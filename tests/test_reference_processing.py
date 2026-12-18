@@ -491,6 +491,237 @@ def test_cli6_recorded_manifest_mismatch_rejects_intact_bgzf_and_redownloads(
     assert installed.read_bytes() == good
 
 
+def _write_source_receipt(lib: Path, genome: dict[str, str], payload: bytes) -> Path:
+    """The trust-on-first-use record download_file keeps for an unpinned genome."""
+    import json
+
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        genome_source_manifest_key,
+        manifest_path,
+    )
+
+    receipt = manifest_path(
+        genome_source_manifest_key(lib, genome["final"], genome["url"])
+    )
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(
+        json.dumps(
+            {
+                "verification": "trust-on-first-use",
+                "url_sha256": hashlib.sha256(genome["url"].encode()).hexdigest(),
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "size": len(payload),
+                "etag": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return receipt
+
+
+def _install_stopped_before_indexing(lib: Path, genome: dict[str, str]) -> Path:
+    """Run an install that recompresses the download, then is cancelled as its
+    first index starts; return the FASTA it left unindexed."""
+    stop = threading.Event()
+
+    def stop_at_dictionary(message: str) -> None:
+        if "Dictionary" in message:
+            stop.set()
+
+    assert not rp.download_and_process_genome(
+        genome, str(lib), cancel_event=stop, status_callback=stop_at_dictionary
+    )
+    fasta = lib / "genomes" / genome["final"]
+    assert get_genome_status(genome["final"], str(lib)) == "unindexed"
+    assert is_bgzf(str(fasta))
+    return fasta
+
+
+@needs_htslib
+@pytest.mark.parametrize("evidence", ["pinned", "recorded"])
+def test_cli6_resume_after_recompression_reuses_recompressed_fasta_without_redownload(
+    tmp_path, monkeypatch, evidence
+):
+    """A gzip download recompressed to BGZF by an install that stopped before
+    indexing no longer matches the download's checksum; the next install
+    recognises its own BGZF instead of deleting it and downloading again."""
+    payload = gzip.compress(FASTA)
+    genome = _genome()
+    receipt = None
+    if evidence == "pinned":
+        genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    else:
+        receipt = _write_source_receipt(tmp_path, genome, payload)
+        receipt_bytes = receipt.read_bytes()
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    fasta = _install_stopped_before_indexing(tmp_path, genome)
+    recompressed = fasta.read_bytes()
+    assert recompressed != payload
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 1
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert installed.read_bytes() == recompressed
+    if receipt is not None:
+        assert receipt.read_bytes() == receipt_bytes
+
+
+@needs_htslib
+def test_cli6_resume_after_recompressing_a_reused_download_without_redownload(
+    tmp_path, monkeypatch
+):
+    """An install that reused a verified gzip download and stopped after
+    recompressing it resumes from the BGZF too."""
+    payload = gzip.compress(FASTA)
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    (genomes_dir / genome["final"]).write_bytes(payload)
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    recompressed = _install_stopped_before_indexing(tmp_path, genome).read_bytes()
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert calls == []
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert installed.read_bytes() == recompressed
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "tamper", ["changed_fasta", "other_source_record", "ordinary_same_url_receipt"]
+)
+def test_cli6_recompressed_record_never_overrides_download_checksum(
+    tmp_path, monkeypatch, tamper
+):
+    """The record of a recompressed FASTA vouches only for the bytes it names
+    and only for the same source: anything else, including an ordinary download
+    receipt for the same URL and those bytes, still faces the download's pinned
+    checksum, which deletes the FASTA and downloads again."""
+    import json
+
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
+    payload = gzip.compress(FASTA)
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    fasta = _install_stopped_before_indexing(tmp_path, genome)
+    record = manifest_path(fasta)
+    fields = json.loads(record.read_text(encoding="utf-8"))
+    if tamper == "changed_fasta":
+        fasta.write_bytes(_bgzip(b">wrong\nACGTACGT\n"))
+    else:
+        # An ordinary receipt names only its download URL.
+        source_url = (
+            "https://example.org/other"
+            if tamper == "other_source_record"
+            else genome["url"]
+        )
+        fields["url_sha256"] = hashlib.sha256(source_url.encode()).hexdigest()
+        record.write_text(json.dumps(fields), encoding="utf-8")
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 2
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert gzip.decompress(installed.read_bytes()) == FASTA
+    assert not record.exists()
+
+
+@needs_htslib
+@pytest.mark.parametrize("evidence", ["pinned", "recorded"])
+def test_cli6_recompression_record_lapses_when_the_source_checksum_changes(
+    tmp_path, monkeypatch, evidence
+):
+    """A recompressed FASTA is resumed only while the pinned or recorded
+    SHA-256 its download was verified against is still the source's: after a
+    new pin or receipt for the same URL it is downloaded again."""
+    payload = gzip.compress(FASTA)
+    changed = gzip.compress(FASTA, compresslevel=1)
+    assert changed != payload
+    genome = _genome()
+    if evidence == "pinned":
+        genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    else:
+        _write_source_receipt(tmp_path, genome, payload)
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+    _install_stopped_before_indexing(tmp_path, genome)
+
+    if evidence == "pinned":
+        genome["sha256"] = hashlib.sha256(changed).hexdigest()
+    else:
+        _write_source_receipt(tmp_path, genome, changed)
+    _fake_download(monkeypatch, {genome["url"]: changed}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 2
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert gzip.decompress(installed.read_bytes()) == FASTA
+
+
+@needs_htslib
+def test_cli6_fasta_replaced_after_recompression_is_not_recorded(tmp_path, monkeypatch):
+    """A FASTA replaced between publishing the BGZF and hashing it gets no
+    recompression record, so it can't be resumed as this program's output."""
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
+    payload = gzip.compress(FASTA)
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+    fasta = tmp_path / "genomes" / genome["final"]
+    real_open = rp.open_regular_nofollow
+    replaced: list[Path] = []
+
+    def replace_once_recompressed(path: Path) -> Any:
+        if path == fasta and not replaced and is_bgzf(str(path)):
+            swap = path.with_name("replacement.fa.gz")
+            swap.write_bytes(_bgzip(b">wrong\nACGTACGT\n"))
+            swap.replace(path)
+            replaced.append(path)
+        return real_open(path)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(rp, "open_regular_nofollow", replace_once_recompressed)
+        assert not rp.download_and_process_genome(genome, str(tmp_path))
+    assert replaced == [fasta]
+    assert not manifest_path(fasta).exists()
+    assert get_genome_status(genome["final"], str(tmp_path)) == "unindexed"
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 2
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert gzip.decompress(installed.read_bytes()) == FASTA
+
+
+@needs_htslib
+def test_cli6_first_use_receipt_does_not_record_recompression(tmp_path, monkeypatch):
+    """An unpinned install's first receipt is removed when the install stops, so
+    it writes no recompression record; the intact BGZF resumes as before and no
+    record is left beside the installed FASTA."""
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
+    payload = gzip.compress(FASTA)
+    genome = _genome()
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    fasta = _install_stopped_before_indexing(tmp_path, genome)
+    assert not manifest_path(fasta).exists()
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 1
+    _assert_installed(tmp_path, genome["final"])
+
+
 @needs_htslib
 @pytest.mark.parametrize("pinned", [False, True])
 def test_cli6_unindexed_symlink_is_rejected_and_redownloaded(
