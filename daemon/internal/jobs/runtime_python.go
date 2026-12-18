@@ -38,14 +38,14 @@ func ResolveInstalledRuntimeRoot(appSupportDir string) (executable string, appDi
 		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.Prefix) != "" {
 			candidate := filepath.Join(doc.Prefix, pythonRel)
 			if info, serr := os.Stat(candidate); serr == nil && !info.IsDir() {
-				return candidate, filepath.Clean(appDir), buildActivationEnv(doc)
+				return candidate, filepath.Clean(appDir), bundledPixiEnv(appDir, buildActivationEnv(doc))
 			}
 		}
 	}
 
 	candidate := filepath.Join(appDir, ".pixi", "envs", "default", pythonRel)
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		return candidate, filepath.Clean(appDir), nil
+		return candidate, filepath.Clean(appDir), bundledPixiEnv(appDir, nil)
 	}
 	return "", "", nil
 }
@@ -57,6 +57,31 @@ func ResolveInstalledRuntimeRoot(appSupportDir string) (executable string, appDi
 func ResolveInstalledRuntimePython(appSupportDir string) (executable string, extraEnv []string) {
 	executable, _, extraEnv = ResolveInstalledRuntimeRoot(appSupportDir)
 	return executable, extraEnv
+}
+
+// Native jobs bypass the shell wrapper, so they must also keep bundled Pixi's
+// state inside the removable runtime rather than creating ~/.pixi/bin and envs.
+func bundledPixiEnv(appDir string, env []string) []string {
+	home := filepath.Join(filepath.Dir(appDir), ".pixi")
+	name := "pixi"
+	if runtime.GOOS == "windows" {
+		name = "pixi.exe"
+	}
+	if info, err := os.Stat(filepath.Join(home, "bin", name)); err != nil || info.IsDir() {
+		return env
+	}
+	if env == nil {
+		env = scrubBridgeEnv(nil)
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "PIXI_HOME" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PIXI_HOME")) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "PIXI_HOME="+home)
 }
 
 func buildActivationEnv(doc pixiActivationDocument) []string {

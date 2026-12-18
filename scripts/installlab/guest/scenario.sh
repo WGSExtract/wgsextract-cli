@@ -161,7 +161,10 @@ mark_user_data() {
 DATA="$DATA_PARENT/hg19-mini-hg00096"
 install_optional_tools() {
     pixi="$INSTALL_DIR/.pixi/bin/pixi"
-    if [ ! -x "$pixi" ]; then
+    if [ -x "$pixi" ]; then
+        # Keep the embedded Pixi's own bin/envs skeleton inside the runtime too.
+        export PIXI_HOME="$INSTALL_DIR/.pixi"
+    else
         pixi="$(command -v pixi || printf '%s' "$HOME/.pixi/bin/pixi")"
     fi
     PIXI_CACHE_DIR="$INSTALL_DIR/.pixi/cache" \
