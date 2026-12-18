@@ -309,9 +309,11 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         tool = _WINDOWS_HEALTH_TOOLS.get(subcommand or "")
     elif (
         command == "data"
-        and subcommand in ("get", "check")
+        and subcommand == "get"
         and getattr(args, "dataset", None) in ("phylop", "gerp")
     ):
+        # Only the bigWig download needs pyBigWig; `data check` also verifies
+        # tabix-indexed PhyloP tables, which work on Windows.
         tool = "pyBigWig"
     elif is_align_cmd and getattr(args, "aligner", None) == "pbmm2":
         tool = "pbmm2"

@@ -173,6 +173,15 @@ def test_windows_phylop_tables_remain_supported(
     _passes_platform_check(argv, "win32", monkeypatch)
 
 
+@pytest.mark.parametrize("dataset", ["phylop", "gerp"])
+def test_windows_data_check_of_score_tracks_remains_supported(
+    dataset: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only `data get` downloads a bigWig; `data check` replaces
+    # `ref status --verify-resource`, which Windows never refused.
+    _passes_platform_check(["data", "check", dataset], "win32", monkeypatch)
+
+
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
 def test_windows_restrictions_do_not_change_unix_dispatch(
     platform: str, monkeypatch: pytest.MonkeyPatch
