@@ -75,10 +75,10 @@ Each comparison kept the decoded records in order, including auxiliary tags.
 | BAM level 1, standalone encode | −61.5% | 666 vs 597 MiB (+12%) |
 
 These are slice timings, not whole-genome speedups or timings of the staged
-Metal path. `--output-profile fast` uses level 1 only for staged alignment's
-short-lived raw BAM before duplicate marking. It does not change a user BAM,
-samtools sort spill files or the duplicate marker. The staged disk preflight
-increases the raw-BAM allowance only for this profile.
+Metal path. Staged alignment's short-lived raw BAM before duplicate marking
+and chunked long-read alignment's reference groups now use level 1 for every
+output profile, and their disk allowances include its larger files. Level 1
+does not change a user BAM, samtools sort spill files or the duplicate marker.
 
 ### Public HG002 30× full genome
 
@@ -252,7 +252,7 @@ already excludes them. Do not sum peaks from non-overlapping stages.
 | --- | --- |
 | HG00096 30× paired reads, streamed vs. FASTQ files | **83.1 vs. 138.5 GiB** measured on one volume (15.21 vs. 15.54 hours). Both runs used markdup and bypassed the streaming RAM gate; the comparison does not guarantee streaming on a 16 GiB laptop. |
 | HG002 30× paired reads, FASTQ reuse after interruption | **55.56 GiB** extraction peak and **47.55 GiB** FASTQs; **119.25 GiB** simultaneous resume peak, **53.14 GiB** peak scratch at a different instant, and **31.43 GiB** final BAM (17 minutes to interruption; 2.15 hours to resume and validate). For split volumes, allow about **56 GiB** SSD scratch if the FASTQs are kept in `--outdir`, or **104 GiB** if staged on the SSD. The **31.25 GiB** source was separate. |
-| ONT, ~61 GB input CRAM, chunked to CRAM | **~125–140 GiB** one-volume planning allowance, not a measured 30× peak. Full ~51× HG002 runs measured **~211–212 GiB** peak and **~172 GiB** final CRAM (15–21 hours across builds and hosts). Chunk and group sizes determine SSD scratch; the output volume holds groups and assembly. |
+| ONT, ~61 GB input CRAM, chunked to CRAM | **~125–140 GiB** one-volume planning allowance, not a measured 30× peak, modeled before chunk groups became level-1 BAM; the current allowance is larger. Full ~51× HG002 runs measured **~211–212 GiB** peak and **~172 GiB** final CRAM (15–21 hours across builds and hosts). Chunk and group sizes determine SSD scratch; the output volume holds groups and assembly. |
 | Same ONT input, unchunked | Modeled **~170–177 GiB** scratch and **~102 GiB** CRAM or **~156 GiB** BAM on the output volume; allow **~57 GiB** more if copying the source there. A kept tagged FASTQ adds **~82 GiB**. |
 
 Prefer direct CRAM output when downstream tools can use the exact reference.
@@ -334,8 +334,9 @@ extraction left out single-end reads, recovery reports the saved count even
 after extraction scratch files are gone.
 The HG002 35× calibration budgets 108/115 bytes per short input read for raw/marked
 BAM checkpoints and 2 GiB rolling scratch; longer reads scale those allowances.
-With `--output-profile fast`, the raw BAM allowance rises to 125 bytes per
-short input read, leaving the marked parts and rolling scratch unchanged. Preflight also
+The raw BAM is written at level 1 for every output profile, so its allowance
+rises to 125 bytes per short input read, leaving the marked parts and rolling
+scratch unchanged. Preflight also
 includes the guard's safety reserve once per guarded filesystem, the extraction
 collation phase, and one bounded intermediate merge group. Merge fan-in stays
 at64 regardless of the operating system's file-descriptor limit.
@@ -553,6 +554,11 @@ at a time when pysam 0.24.1 or newer is installed. It no longer writes a
 temporary BAM and CSI for each chunk. The external sort spills still need
 scratch space, and the groups and assembly stay on disk so the run can resume.
 Installations without this pysam version keep using the indexed BAM handoff.
+The groups are level-1 BAM whatever the output format. The output volume's
+estimate budgets them at 2.75 × 125/108 (about 3.2) bytes per input CRAM byte:
+level-6 BAM output raised by the staged raw checkpoint's level-1 allowance,
+not yet measured for long reads. Assembly then peaks with every group and the
+first group's sorted output, or with the whole output and the last group.
 
 `reads realign --tmp-dir` on another volume needs the spills there, and the output and
 FASTQ in the output directory. For the 103.7 GB HG002 ONT CRAM at `--threads 5

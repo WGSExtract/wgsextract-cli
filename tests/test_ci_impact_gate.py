@@ -1131,7 +1131,7 @@ def test_sota6_escape_rate_summary_trips_kill_switch_above_threshold() -> None:
     assert ok["kill_switch_var"] is None
 
     empty = escape_rate_summary(0, 0)
-    assert empty["escape_rate"] == 0.0
+    assert empty["escape_rate"] is None
     assert empty["trip_kill_switch"] is False
 
 
@@ -1248,6 +1248,10 @@ def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
         "threshold": 0.05,
         "trip_kill_switch": True,
         "kill_switch_var": "CI_DISABLE_SYMBOL_SELECTION=true",
+        # test_beta never reproduces, so 50% is a lower bound for this nightly.
+        "attribution": "partial",
+        "attribution_reason": "1 of 2 failing test files not attributed",
+        "scope": "single-nightly",
     }
     assert "::warning::" in inv_stdout
     assert "CI_DISABLE_SYMBOL_SELECTION=true" in inv_stdout
@@ -1302,3 +1306,242 @@ def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
     assert "CI_DISABLE_SYMBOL_SELECTION=true" not in quiet_summary.read_text(
         encoding="utf-8"
     )
+
+
+def _unattributable_nightly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, commits: int
+) -> Path:
+    """A failing nightly whose replay is stubbed: one failing file, no Git."""
+    from scripts import ci_impact_backstop as backstop
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text(
+        "def test_a():\n    assert False\n", encoding="utf-8"
+    )
+    junit = tmp_path / "pytest.xml"
+    junit.write_text(
+        "<testsuites><testsuite>"
+        '<testcase classname="tests.test_alpha" name="test_a">'
+        '<failure message="AssertionError">E assert False</failure></testcase>'
+        "</testsuite></testsuites>\n",
+        encoding="utf-8",
+    )
+    history = [f"{n:040x}" for n in range(1, commits + 1)]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        backstop,
+        "git",
+        lambda _root, *args: "a" * 40 if args[0] == "rev-parse" else "\n".join(history),
+    )
+    return junit
+
+
+def test_2786_escape_rate_summary_without_attribution_has_no_rate() -> None:
+    from scripts.ci_impact_backstop import escape_rate_summary
+
+    stats = escape_rate_summary(
+        0, 3, attribution="unavailable", reason="no previous full nightly pass"
+    )
+    assert stats["escape_rate"] is None
+    assert stats["trip_kill_switch"] is False
+    assert stats["attribution"] == "unavailable"
+    assert stats["scope"] == "single-nightly"
+    assert escape_rate_summary(0, 0)["escape_rate"] is None
+    with pytest.raises(ValueError, match="cannot confirm misses"):
+        escape_rate_summary(1, 3, attribution="unavailable")
+    with pytest.raises(ValueError, match="unknown attribution state"):
+        escape_rate_summary(0, 3, attribution="standing")
+
+
+@pytest.mark.parametrize(
+    ("baseline", "commits", "reason"),
+    [
+        (None, 1, "no previous full nightly pass"),
+        ("b" * 40, 101, "replay exceeds the automatic attribution budget"),
+    ],
+)
+def test_2786_backstop_unattributed_nightly_is_not_reported_within_threshold(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    baseline: str | None,
+    commits: int,
+    reason: str,
+) -> None:
+    from scripts import ci_impact_backstop as backstop
+
+    junit = _unattributable_nightly(tmp_path, monkeypatch, commits=commits)
+    monkeypatch.setattr(backstop, "green_nightly", lambda *_a, **_kw: baseline)
+    replays: list[str] = []
+    monkeypatch.setattr(backstop, "replay", lambda *args: replays.append(args[2]))
+    report = tmp_path / "out" / "report.json"
+    summary = tmp_path / "out" / "summary.md"
+
+    stats = backstop.investigate(
+        GitHub("owner/repo"), junit, 7, report, summary=summary
+    )
+
+    assert replays == []
+    stdout = capsys.readouterr().out
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["escape_rate"] == stats
+    assert stats["observed_failures"] == 1
+    assert stats["escape_rate"] is None
+    assert stats["attribution"] == "unavailable"
+    assert stats["attribution_reason"] == reason
+    assert "within threshold" not in stdout
+    assert f"unattributed: {reason}" in stdout
+    markdown = summary.read_text(encoding="utf-8")
+    assert "| OK |" not in markdown
+    assert "0.00%" not in markdown.replace("threshold", "")
+    assert f"UNATTRIBUTED ({reason})" in markdown
+    assert "this nightly only" in markdown
+
+
+def test_2786_backstop_partial_attribution_is_a_lower_bound(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failure the replay cannot reproduce leaves the rate a lower bound,
+    and an interrupted replay never leaves a measured report behind."""
+    from scripts import ci_impact_backstop as backstop
+
+    junit = _unattributable_nightly(tmp_path, monkeypatch, commits=1)
+    monkeypatch.setattr(backstop, "green_nightly", lambda *_a, **_kw: "b" * 40)
+    report = tmp_path / "out" / "report.json"
+    interim: list[str] = []
+
+    def replay(*args: Any) -> str:
+        interim.append(json.loads(report.read_text())["escape_rate"]["attribution"])
+        return "pass"
+
+    monkeypatch.setattr(backstop, "replay", replay)
+    stats = backstop.investigate(GitHub("owner/repo"), junit, 7, report)
+
+    assert interim == ["partial"]
+    assert stats["attribution"] == "partial"
+    assert stats["attribution_reason"] == "1 of 1 failing test files not attributed"
+    assert stats["escape_rate"] == 0.0
+    assert stats["trip_kill_switch"] is False
+    stdout = capsys.readouterr().out
+    assert "within threshold" not in stdout
+    assert "at least 0.00%" in stdout
+
+
+@pytest.mark.parametrize(
+    ("escape", "action"),
+    [
+        (
+            {
+                "observed_failures": 4,
+                "attribution": "unavailable",
+                "attribution_reason": "no previous full nightly pass",
+            },
+            "UNATTRIBUTED (no previous full nightly pass)",
+        ),
+        ({"observed_failures": 4}, "PARTIAL (report does not record attribution"),
+    ],
+)
+def test_2786_publish_keeps_unattributed_reports_out_of_ok(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    escape: dict[str, Any],
+    action: str,
+) -> None:
+    from scripts import ci_impact_backstop as backstop
+
+    monkeypatch.setattr(backstop, "IssueReports", lambda _gh: None)
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"misses": [], "escape_rate": escape}))
+    summary = tmp_path / "summary.md"
+
+    stats = backstop.publish(GitHub("owner/repo"), 7, report, summary=summary)
+
+    assert stats is not None
+    assert stats["trip_kill_switch"] is False
+    markdown = summary.read_text(encoding="utf-8")
+    assert "| OK |" not in markdown
+    assert action in markdown
+
+
+def test_2786_publish_issue_body_names_the_single_nightly_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import ci_impact_backstop as backstop
+
+    bodies: list[str] = []
+
+    class FakeIssueReports:
+        def __init__(self, _gh: Any) -> None:
+            pass
+
+        def issue(self, _title: str, _marker: str, body: str) -> None:
+            bodies.append(body)
+
+    monkeypatch.setattr(backstop, "IssueReports", FakeIssueReports)
+    miss = {
+        "test": "tests/test_alpha.py",
+        "commit": "c" * 40,
+        "pr": 12,
+        "pr_run": 34,
+    }
+    report = tmp_path / "report.json"
+    report.write_text(
+        json.dumps(
+            {
+                "misses": [miss],
+                "escape_rate": {
+                    "observed_failures": 3,
+                    "attribution": "partial",
+                    "attribution_reason": "attribution did not finish",
+                },
+            }
+        )
+    )
+
+    stats = backstop.publish(GitHub("owner/repo"), 7, report)
+
+    assert stats is not None and stats["trip_kill_switch"] is True
+    assert len(bodies) == 1
+    assert "Standing" not in bodies[0]
+    assert "this nightly only (not a rolling rate): 1/3 (at least 33.33%" in bodies[0]
+
+
+@pytest.mark.parametrize("attribution", ["measured", "partial"])
+@pytest.mark.parametrize(
+    ("confirmed", "observed", "threshold", "trips"),
+    [
+        (1, 3, 0.3333, True),  # 0.33333... rounds to the threshold but exceeds it
+        (1, 6, 0.16669, False),  # 0.16666... rounds above the threshold but is below
+        (1, 20, 0.05, False),  # exactly at the threshold does not trip
+    ],
+)
+def test_2786_escape_rate_trips_on_the_unrounded_ratio(
+    attribution: str, confirmed: int, observed: int, threshold: float, trips: bool
+) -> None:
+    from scripts.ci_impact_backstop import escape_rate_summary
+
+    stats = escape_rate_summary(
+        confirmed, observed, threshold=threshold, attribution=attribution
+    )
+    assert stats["trip_kill_switch"] is trips
+    assert stats["escape_rate"] == round(confirmed / observed, 4)
+
+
+def test_2786_emit_undefined_rate_is_never_within_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.ci_impact_backstop import (
+        emit_escape_rate_summary,
+        escape_rate_summary,
+    )
+
+    summary = tmp_path / "summary.md"
+    line = emit_escape_rate_summary(escape_rate_summary(0, 0), summary=summary)
+
+    assert "within threshold" not in line
+    assert "within threshold" not in capsys.readouterr().out
+    markdown = summary.read_text(encoding="utf-8")
+    assert "| OK |" not in markdown
+    assert "UNATTRIBUTED (no observed failing test files)" in markdown

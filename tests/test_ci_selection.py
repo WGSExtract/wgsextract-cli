@@ -2104,6 +2104,164 @@ def test_2606_cross_module_local_cli_wrapper_verifies_every_importer(
     ]
 
 
+_LAZY_WRAPPER_OWNER = (
+    "from wgsextract_cli.cli.parser import build_parser, parse_args\n"
+    "def _run(*argv):\n"
+    "    args, _ = parse_args(*build_parser(lazy=True), list(argv))\n"
+    'def test_o(): _run("ancestry")\n'
+)
+
+
+def test_2786_unverified_lazy_factory_without_boundary_import_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """A re-exported build_parser factory with an unverified use selects every group."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": _LAZY_WRAPPER_OWNER,
+            "tests/test_importer.py": (
+                "from tests.test_owner import _run, build_parser\n"
+                "def _lazy():\n    return build_parser(lazy=True)\n"
+                "def test_l():\n"
+                '    _run("reads")\n'
+                "    p, _ = _lazy()\n"
+                '    p.parse_args(["vcf"])\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+
+
+def test_2786_verified_lazy_factory_groups_kept_without_boundary_import(
+    tmp_path: Path,
+) -> None:
+    """Groups proven through a local factory join the imported wrapper's groups."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": _LAZY_WRAPPER_OWNER,
+            "tests/test_importer.py": (
+                "from tests.test_owner import _run, build_parser\n"
+                "def _lazy():\n    return build_parser(lazy=True)\n"
+                "def test_l():\n"
+                '    _run("reads")\n'
+                '    _lazy()[0].parse_args(["vcf"])\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == []
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "direct",
+            "from tests.test_owner import build_parser\n"
+            'def test_l(): build_parser(lazy=True)[0].parse_args(["vcf"])\n',
+        ),
+        (
+            "aliased",
+            "from tests.test_owner import build_parser as bp\n"
+            'def test_l(): bp(lazy=True)[0].parse_args(["vcf"])\n',
+        ),
+        (
+            "factory",
+            "from tests.test_owner import build_parser\n"
+            "def _lazy():\n    return build_parser(lazy=True)\n"
+            'def test_l(): _lazy()[0].parse_args(["vcf"])\n',
+        ),
+    ],
+    ids=["direct", "aliased", "factory"],
+)
+def test_2786_reexported_build_parser_without_wrapper_selects_invoked_group(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """A build_parser re-exported by a verified module counts as a CLI call."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": _LAZY_WRAPPER_OWNER,
+            f"tests/test_{case_name}.py": source,
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == []
+
+
+@pytest.mark.parametrize(
+    ("case_name", "files"),
+    [
+        (
+            "unverified_factory",
+            {
+                "tests/test_unverified_factory.py": (
+                    "from tests.test_owner import build_parser\n"
+                    "def _lazy():\n    return build_parser(lazy=True)\n"
+                    "def test_l():\n"
+                    "    p, _ = _lazy()\n"
+                    '    p.parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+        (
+            "module_attribute",
+            {
+                "tests/test_module_attribute.py": (
+                    "from tests import test_owner\n"
+                    "def test_l():\n"
+                    '    test_owner.build_parser(lazy=True)[0].parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+        (
+            "nested_import",
+            {
+                "tests/test_nested_import.py": (
+                    "def test_l():\n"
+                    "    from tests.test_owner import build_parser\n"
+                    '    build_parser(lazy=True)[0].parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+        (
+            "chained_reexport",
+            {
+                "tests/relay.py": "from tests.test_owner import build_parser\n",
+                "tests/test_chained_reexport.py": (
+                    "from tests.relay import build_parser\n"
+                    'def test_l(): build_parser(lazy=True)[0].parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+    ],
+    ids=["unverified_factory", "module_attribute", "nested_import", "chained_reexport"],
+)
+def test_2786_unproven_reexported_build_parser_fails_closed(
+    tmp_path: Path, case_name: str, files: dict[str, str]
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path, {"tests/test_owner.py": _LAZY_WRAPPER_OWNER, **files}
+    )
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
+
+
 def test_2606_unrecognized_dynamic_boundary_import_fails_closed_never_zero(
     tmp_path: Path,
 ) -> None:

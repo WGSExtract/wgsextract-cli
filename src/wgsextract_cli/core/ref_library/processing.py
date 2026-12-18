@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO, NamedTuple
 
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.annotation_resources import (
@@ -83,7 +84,10 @@ from wgsextract_cli.core.ref_library.catalog import get_genome_status
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_key,
     manifest_path,
+    record_recompressed_download,
+    recorded_recompression_sha256,
     recorded_sha256,
+    stream_digest,
     verify_if_recorded,
     warn_unpinned,
 )
@@ -278,7 +282,14 @@ def process_reference_file(
     *,
     reference_uri: str | None = None,
     expected_identity: RegularFileIdentity | None = None,
+    after_recompress: Callable[[str, RegularFileIdentity], None] | None = None,
 ) -> bool:
+    """Recompress ``fasta_path`` to BGZF if needed, then index it.
+
+    With ``expected_identity``, ``after_recompress`` gets the BGZF path and the
+    identity it was published with once recompression has replaced the input,
+    before indexing starts.
+    """
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
     logging.info(f"Processing reference: {fasta_path}")
@@ -347,6 +358,8 @@ def process_reference_file(
                         )
                     _require_reuse_identity(bgzf_path, published_identity)
                     active_identity = published_identity
+                    if after_recompress is not None:
+                        after_recompress(bgzf_path, published_identity)
         else:
             bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
     except (OnlineOnlyError, VerifiedInputChangedError):
@@ -437,19 +450,92 @@ def _prepare_genome(
         return False
 
 
-def _can_reuse_unindexed_fasta(
-    final_path: str,
-    expected_sha256: str | None,
-    manifest_for: Path | None,
-    url: str,
-    cancel_event: CancelEvent | None,
-) -> RegularFileIdentity | None:
-    """Validate an unindexed regular FASTA on disk and return its stable identity.
+class _RecompressionRecord:
+    """The record beside a FASTA of the BGZF this program made from it in place.
 
-    Returns None when the file is missing, a symlink/reparse link, unverified,
-    or changes identity during verification. Never falls through to BGZF checks
-    when a pinned or recorded SHA-256 exists and mismatches.
+    It names the source URL and the SHA-256 its download was verified against
+    before recompression, so a resumed install trusts it only while that is
+    still the source's checksum. ``owned`` is set once this install wrote or
+    matched it.
     """
+
+    def __init__(
+        self, final_path: str, url: str, source_sha256: str, cancel: CancelEvent | None
+    ) -> None:
+        self.path = Path(final_path)
+        self.url = url
+        self.source_sha256 = source_sha256
+        self.cancel = cancel
+        self.owned = False
+
+    def matches(self, stream: BinaryIO) -> bool:
+        """Whether ``stream``, opened from the FASTA, holds the recorded BGZF."""
+        try:
+            recorded = recorded_recompression_sha256(
+                self.path, self.url, self.source_sha256
+            )
+        except WGSExtractError:
+            # An unreadable record proves nothing; the source checksum decides.
+            return False
+        if recorded is None:
+            return False
+        try:
+            actual, _ = stream_digest(stream, self.cancel, name=self.path.name)
+        except OSError as e:
+            if dataless_read_refused(e):
+                raise
+            return False
+        self.owned = actual == recorded
+        return self.owned
+
+    def write(self, bgzf_path: str, published: RegularFileIdentity) -> None:
+        """Record the BGZF published as ``published``, unless the FASTA has been
+        replaced since or already has a record this install doesn't own."""
+        path = Path(bgzf_path)
+        if path != self.path or manifest_path(path).exists():
+            return
+        try:
+            with reference_read(path):
+                opened = open_regular_nofollow(path)
+                if opened is None:
+                    return
+                stream, ident = opened
+                with stream:
+                    if ident != published:
+                        return
+                    digest = stream_digest(stream, self.cancel, name=path.name)
+                    if fd_regular_file_identity(stream.fileno()) != published:
+                        return
+                if regular_file_identity(path) != published:
+                    return
+            record_recompressed_download(path, self.url, self.source_sha256, digest)
+            self.owned = True
+        except OSError as e:
+            if dataless_read_refused(e):
+                raise
+            # Without the record an interrupted install downloads again.
+            logging.warning(f"Could not record the recompressed {path.name}: {e}")
+
+    def remove_owned(self) -> None:
+        if self.owned:
+            manifest_path(self.path).unlink(missing_ok=True)
+
+
+class _ReusableFasta(NamedTuple):
+    identity: RegularFileIdentity
+    # The pinned or recorded SHA-256 the FASTA, or the file it was recompressed
+    # from, was verified against; None when only checked as intact BGZF.
+    source_sha256: str | None
+    # Whether the FASTA matched this program's record of recompressing it.
+    recompressed: bool
+
+
+def _verified_download_identity(
+    final_path: str, source_sha256: str
+) -> RegularFileIdentity | None:
+    """The identity of a just-downloaded FASTA that recompression will replace,
+    once its bytes are verified again as ``source_sha256``; None if it is
+    already BGZF or its identity can't be taken."""
     path = Path(final_path)
     with reference_read(path):
         opened = open_regular_nofollow(path)
@@ -457,14 +543,61 @@ def _can_reuse_unindexed_fasta(
             return None
         stream, ident = opened
         with stream:
-            if expected_sha256 is not None:
-                if not verify_sha256(final_path, expected_sha256, opened=stream):
+            try:
+                if is_bgzf_stream(stream):
                     return None
-            elif (
-                manifest_for is not None
-                and (recorded := recorded_sha256(manifest_for, url=url)) is not None
-            ):
-                if not verify_sha256(final_path, recorded, opened=stream):
+            except OSError as e:
+                if dataless_read_refused(e):
+                    raise
+                return None
+            if not verify_sha256(final_path, source_sha256, opened=stream):
+                raise VerifiedInputChangedError(
+                    f"Downloaded reference changed before processing: {final_path}"
+                )
+            if fd_regular_file_identity(stream.fileno()) != ident:
+                raise VerifiedInputChangedError(
+                    f"Downloaded reference changed before processing: {final_path}"
+                )
+        if regular_file_identity(path) != ident:
+            raise VerifiedInputChangedError(
+                f"Downloaded reference changed before processing: {final_path}"
+            )
+        return ident
+
+
+def _can_reuse_unindexed_fasta(
+    final_path: str,
+    expected_sha256: str | None,
+    manifest_for: Path | None,
+    url: str,
+    cancel_event: CancelEvent | None,
+) -> _ReusableFasta | None:
+    """Validate an unindexed regular FASTA on disk and return its stable identity.
+
+    Returns None when the file is missing, a symlink/reparse link, unverified,
+    or changes identity during verification. A FASTA this program recompressed
+    matches its record only while the pinned or recorded SHA-256 it was made
+    under is still the source's; anything else faces that SHA-256. Never falls
+    through to BGZF checks when a pinned or recorded SHA-256 exists and
+    mismatches.
+    """
+    path = Path(final_path)
+    source = expected_sha256
+    if source is None and manifest_for is not None:
+        source = recorded_sha256(manifest_for, url=url)
+    recompressed = False
+    with reference_read(path):
+        opened = open_regular_nofollow(path)
+        if opened is None:
+            return None
+        stream, ident = opened
+        with stream:
+            if source is not None:
+                record = _RecompressionRecord(final_path, url, source, cancel_event)
+                recompressed = record.matches(stream)
+                if recompressed:
+                    logging.info(f"{path.name} matches its recompression record.")
+                elif not verify_sha256(final_path, source, opened=stream):
                     return None
             elif not is_intact_bgzf(final_path, cancel_event, opened=stream):
                 return None
@@ -472,7 +605,7 @@ def _can_reuse_unindexed_fasta(
                 return None
         if regular_file_identity(path) != ident:
             return None
-        return ident
+        return _ReusableFasta(ident, source, recompressed)
 
 
 def _prepare_genome_checked(
@@ -490,6 +623,8 @@ def _prepare_genome_checked(
     uri = Path(os.path.abspath(final_path)).as_uri() if staging is not None else None
     status = get_genome_status(genome_data["final"], reflib_dir)
     processed = False
+    # The recompressed FASTA no longer matches the download's checksum.
+    record: _RecompressionRecord | None = None
     if restart or status != "installed":
         url = genome_data["url"]
         expected = genome_data.get("sha256") or None
@@ -498,28 +633,35 @@ def _prepare_genome_checked(
             if expected is None
             else None
         )
-        reused_identity: RegularFileIdentity | None = None
+        reused: _ReusableFasta | None = None
         if not restart and status == "unindexed":
-            reused_identity = _can_reuse_unindexed_fasta(
+            reused = _can_reuse_unindexed_fasta(
                 final_path, expected, manifest_for, url, cancel_event
             )
             if cancel_event and cancel_event.is_set():
                 return False
-        if reused_identity is not None:
+        if reused is not None:
+            if reused.source_sha256 is not None:
+                record = _RecompressionRecord(
+                    final_path, url, reused.source_sha256, cancel_event
+                )
+                record.owned = reused.recompressed
             try:
                 logging.info(
                     "Reusing verified unindexed reference %s; resuming indexing.",
                     genome_data["final"],
                 )
-                _require_reuse_identity(final_path, reused_identity)
-                verify_if_recorded(Path(final_path))
-                _require_reuse_identity(final_path, reused_identity)
+                _require_reuse_identity(final_path, reused.identity)
+                if not reused.recompressed:
+                    verify_if_recorded(Path(final_path))
+                    _require_reuse_identity(final_path, reused.identity)
                 if not process_reference_file(
                     target,
                     status_callback,
                     cancel_event,
                     reference_uri=uri,
-                    expected_identity=reused_identity,
+                    expected_identity=reused.identity,
+                    after_recompress=record.write if record else None,
                 ):
                     return False
                 processed = True
@@ -529,7 +671,7 @@ def _prepare_genome_checked(
                     genome_data["final"],
                 )
                 _remove_genome_indexes(target)
-                reused_identity = None
+                record = None
         if not processed:
             if staging is not None:
                 replacement = genome_restart_target(Path(final_path), url)
@@ -558,9 +700,11 @@ def _prepare_genome_checked(
                 and Path(target).is_file()
                 and verify_download_sha256(target, expected)
             )
+            receipt_kept = False
             if manifest_for is not None:
                 path = manifest_path(manifest_for)
-                if not path.exists():
+                receipt_kept = path.exists()
+                if not receipt_kept:
                     cleanup.callback(path.unlink, missing_ok=True)
             if not ready and not download_file(
                 url,
@@ -575,12 +719,39 @@ def _prepare_genome_checked(
                 manifest_path(Path(final_path)).unlink(missing_ok=True)
             if cancel_event and cancel_event.is_set():
                 return False
+            # A receipt first written now is removed if this install fails, so
+            # it can't vouch for a recompressed FASTA on resume.
+            source = expected
+            if manifest_for is not None and receipt_kept:
+                source = recorded_sha256(manifest_for, url=url)
+            record = None
+            if staging is None and source is not None:
+                record = _RecompressionRecord(final_path, url, source, cancel_event)
     else:
         verify_if_recorded(Path(final_path))
-    if not processed and not process_reference_file(
-        target, status_callback, cancel_event, reference_uri=uri
-    ):
-        return False
+    if not processed:
+        try:
+            download_identity = (
+                _verified_download_identity(final_path, record.source_sha256)
+                if record is not None
+                else None
+            )
+            if not process_reference_file(
+                target,
+                status_callback,
+                cancel_event,
+                reference_uri=uri,
+                expected_identity=download_identity,
+                after_recompress=record.write if record else None,
+            ):
+                return False
+        except VerifiedInputChangedError as e:
+            logging.error(f"{e}; download it again.")
+            _remove_genome_indexes(target)
+            return False
+    if record is not None:
+        # Indexed: an installed FASTA isn't checksummed on every use.
+        record.remove_owned()
     expected = genome_data.get("md5")
     if expected:
         try:

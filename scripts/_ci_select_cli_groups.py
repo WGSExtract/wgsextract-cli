@@ -768,7 +768,8 @@ def _scan_cli_groups(
 ) -> tuple[list[str] | None, dict[str, str], list[str]]:
     """Return ``(verified_cli_groups_or_None, {local_wrapper: kind}, verified_boundary_targets)``.
 
-    Returns ``([], {}, [])`` if the module has no direct interaction with ``CLI_BOUNDARY``.
+    Returns ``([], {}, [])`` if the module has no direct interaction with
+    ``CLI_BOUNDARY`` and defines no local lazy parser factory.
     """
     result = _scan_cli_groups_inner(
         name,
@@ -1099,7 +1100,13 @@ def _scan_cli_groups_inner(
             ) or val.startswith(APP_PREFIX):
                 has_boundary_string = True
 
-    if not touched_boundary and not has_boundary_string:
+    # A local lazy parser factory can call a re-exported build_parser with no
+    # boundary import, so its uses must still be validated below.
+    if (
+        not touched_boundary
+        and not has_boundary_string
+        and not local_lazy_parser_factories
+    ):
         return [], {}, []
 
     mutated_rebound = _mutated_or_rebound_names(nodes, shadowed)
@@ -1789,7 +1796,7 @@ def _scan_cli_groups_inner(
         **local_wrappers,
         **dict.fromkeys(local_lazy_parser_factories, "lazy_parser_factory"),
     }
-    if not touched_boundary:
+    if not touched_boundary and not local_lazy_parser_factories:
         return [], {}, []
     return sorted(groups), used_wrappers, sorted(verified_boundaries)
 

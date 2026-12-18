@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts._ci_select_ast import _runtime_nodes
 from scripts._ci_select_cli_groups import _verify_imported_wrapper_calls
 from scripts._ci_select_constants import (
     CLI_BOUNDARY,
@@ -20,6 +21,9 @@ from scripts._ci_select_constants import (
     FileScan,
 )
 from scripts._ci_select_scan import _scan_files, scan_module
+
+# String-valued module attributes that cannot reach a re-exported binding.
+_INERT_MODULE_DUNDERS = frozenset({"__doc__", "__file__", "__name__", "__package__"})
 
 
 class ImportGraph:
@@ -163,9 +167,14 @@ class ImportGraph:
                         if bucket is not None:
                             bucket.update(attrs)
         known_cmds = set(self.registry_map)
+        reexport_scans = self._boundary_reexport_scans(external_uses)
         for mod, scan in self.scans.items():
             if mod in CLI_BOUNDARY:
                 continue
+            if mod in reexport_scans:
+                # Calls through a re-exported boundary name make mod a CLI caller.
+                self.extra_cli_callers.add(mod)
+                scan = reexport_scans[mod]
             if scan is None or scan.get("cli_groups") is None:
                 self.module_cli_groups[mod] = None
                 continue
@@ -209,6 +218,7 @@ class ImportGraph:
                 self.module_cli_groups[mod] = None
         # Verify cross-module imports of any local CLI wrappers.
         for mod, scan in self.scans.items():
+            scan = reexport_scans.get(mod, scan)
             if mod in CLI_BOUNDARY or scan is None:
                 continue
             wrappers: dict[str, str] = scan.get("local_cli_wrappers") or {}
@@ -256,6 +266,161 @@ class ImportGraph:
                     existing = self.module_cli_groups[other_mod]
                     assert existing is not None
                     self.module_cli_groups[other_mod] = existing | extra
+
+    def _boundary_reexport_scans(
+        self, external_uses: dict[str, dict[str, set[str] | None]]
+    ) -> dict[str, FileScan | None]:
+        """Rescan modules that import CLI boundary names re-exported by a verified module.
+
+        An importer's own scan cannot tell that ``from tests.test_owner import
+        build_parser`` is the parser, so it is rescanned with those top-level
+        imports pointed at the boundary module. Uses that cannot be remapped
+        (star, module-attribute, nested or chained re-exports) fail closed as
+        ``None``.
+        """
+        # reexports[mod][local] = (boundary module, attr or None for the module
+        # itself); None marks a binding that cannot be remapped.
+        reexports: dict[str, dict[str, tuple[str, str | None] | None]] = {}
+        for mod, scan in self.scans.items():
+            # A re-exporter whose own CLI scan failed is already a fail-closed
+            # caller for everything that reaches it.
+            if mod in CLI_BOUNDARY or scan is None or scan.get("cli_groups") is None:
+                continue
+            for entry in scan.get("module_exports", ()):
+                if entry[0] == "from":
+                    _, local, prefix, attr, full = entry
+                    if (target := self._canonical_name(full)) in CLI_BOUNDARY:
+                        reexports.setdefault(mod, {})[local] = (target, None)
+                    elif (target := self._canonical_name(prefix)) in CLI_BOUNDARY:
+                        reexports.setdefault(mod, {})[local] = (target, attr)
+                elif entry[0] == "module":
+                    _, local, module_name = entry
+                    if (target := self._canonical_name(module_name)) in CLI_BOUNDARY:
+                        reexports.setdefault(mod, {})[local] = (target, None)
+                elif self._canonical_name(entry[1]) in CLI_BOUNDARY:
+                    reexports.setdefault(mod, {})["*"] = None
+        changed = True
+        while changed:
+            changed = False
+            for mod, scan in self.scans.items():
+                if mod in CLI_BOUNDARY or scan is None:
+                    continue
+                for entry in scan.get("module_exports", ()):
+                    if entry[0] == "from":
+                        _, local, prefix, attr, full = entry
+                        source = reexports.get(self._canonical_name(prefix), {})
+                        relayed = (
+                            attr in source
+                            or "*" in source
+                            or self._canonical_name(full) in reexports
+                        )
+                    elif entry[0] == "module":
+                        _, local, module_name = entry
+                        relayed = self._canonical_name(module_name) in reexports
+                    else:
+                        local = "*"
+                        relayed = self._canonical_name(entry[1]) in reexports
+                    if relayed and local not in reexports.get(mod, {}):
+                        reexports.setdefault(mod, {})[local] = None
+                        changed = True
+        used_by_importer: dict[str, set[str]] = {}
+        rescans: dict[str, FileScan | None] = {}
+        for reexporter, names in reexports.items():
+            for importer, attrs in external_uses.get(reexporter, {}).items():
+                if importer in CLI_BOUNDARY or importer == reexporter:
+                    continue
+                if attrs is None or "*" in names:
+                    rescans[importer] = None
+                    continue
+                used = attrs & names.keys()
+                reflective = any(
+                    a.startswith("__") and a not in _INERT_MODULE_DUNDERS for a in attrs
+                )
+                if reflective or any(names[a] is None for a in used):
+                    rescans[importer] = None
+                elif used:
+                    used_by_importer.setdefault(importer, set()).add(reexporter)
+        for importer, reexporters in used_by_importer.items():
+            if importer not in rescans:
+                rescans[importer] = self._rescan_with_boundary_imports(
+                    importer, {r: reexports[r] for r in reexporters}
+                )
+        return rescans
+
+    def _rescan_with_boundary_imports(
+        self, mod: str, reexports: dict[str, dict[str, tuple[str, str | None] | None]]
+    ) -> FileScan | None:
+        """Scan ``mod`` with top-level imports of re-exported boundary names remapped."""
+        scan = self.scans[mod]
+        assert scan is not None
+        for kind, value in scan["ops"]:
+            # Module-object bindings (``from tests import test_owner``) reach
+            # the names through attributes, which the rescan cannot remap.
+            if kind == "bound_module" and (
+                names := reexports.get(self._canonical_name(value[0]))
+            ):
+                if value[1] is None or set(value[1]) & names.keys():
+                    return None
+        file = self.files[mod]
+        try:
+            tree = (
+                self._parse_fn(file)
+                if self._parse_fn is not None
+                else ast.parse(file.read_text(encoding="utf-8"))
+            )
+        except (SyntaxError, ValueError, OSError):
+            return None
+        is_package = file.name == "__init__.py"
+        package = mod if is_package else mod.rpartition(".")[0]
+
+        def reexported_names(
+            node: ast.ImportFrom,
+        ) -> dict[str, tuple[str, str | None] | None]:
+            prefix = node.module or ""
+            if node.level:
+                parts = package.split(".")
+                prefix = ".".join(parts[: len(parts) - node.level + 1])
+                if node.module:
+                    prefix += "." + node.module
+            return reexports.get(self._canonical_name(prefix), {})
+
+        top_level = set(tree.body)
+        for node in _runtime_nodes(tree):
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node not in top_level
+                and any(a.name in reexported_names(node) for a in node.names)
+            ):
+                return None
+        body: list[ast.stmt] = []
+        for stmt in tree.body:
+            names = reexported_names(stmt) if isinstance(stmt, ast.ImportFrom) else {}
+            if not names:
+                body.append(stmt)
+                continue
+            assert isinstance(stmt, ast.ImportFrom)
+            kept: list[ast.alias] = []
+            for alias in stmt.names:
+                target = names.get(alias.name)
+                if target is None:
+                    kept.append(alias)
+                    continue
+                boundary, attr = target
+                local = alias.asname or alias.name
+                if attr is None:
+                    body.append(ast.Import(names=[ast.alias(boundary, local)]))
+                else:
+                    body.append(
+                        ast.ImportFrom(
+                            boundary,
+                            [ast.alias(attr, None if local == attr else local)],
+                            0,
+                        )
+                    )
+            if kept:
+                body.append(ast.ImportFrom(stmt.module, kept, stmt.level))
+        remapped = ast.fix_missing_locations(ast.Module(body, tree.type_ignores))
+        return scan_module(mod, is_package, remapped)
 
     @staticmethod
     def checkout_files(root: Path) -> dict[str, Path]:
