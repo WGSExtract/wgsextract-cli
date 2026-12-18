@@ -134,7 +134,10 @@ jobs:
       - name: Require clean PR metadata
         if: steps.pr-metadata.outcome == 'success'
         run: python3 -m scripts.ci_pr_metadata pull-request "$GITHUB_EVENT_PATH" out/pr-metadata/pr.json
+      # A merge-group ref is short-lived and cannot reuse a PR's cache.
+      # Keep the router itself unconditional for merged-tree checks.
       - name: Restore AST scan cache
+        if: github.event_name == 'pull_request'
         id: scan-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -168,7 +171,7 @@ jobs:
           fi
           python3 scripts/ci_changes.py --base "$BASE" --head "$HEAD" --scan-cache out/ci-scan-cache --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save AST scan cache
-        if: steps.scan-cache.outputs.cache-hit != 'true' && hashFiles('out/ci-scan-cache/**') != ''
+        if: github.event_name == 'pull_request' && steps.scan-cache.outputs.cache-hit != 'true' && hashFiles('out/ci-scan-cache/**') != ''
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
