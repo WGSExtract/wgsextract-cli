@@ -2709,8 +2709,8 @@
 "next.jobs.logSessionExpired" = "Sua sessão foi atualizada — recarregue a página para carregar o log da tarefa."  # i18n-source-hash:75406d8c
 "next.jobs.logTruncated" = "A saída anterior não é mostrada. Baixe o log completo para vê-lo."  # i18n-source-hash:d75e9816
 "next.jobs.logUnavailable" = "Não foi possível conectar ao aplicativo para carregar o log. Aguarde um momento e tente novamente."  # i18n-source-hash:25dcf5e3
-"next.jobs.microarraySaved.one" = "Um arquivo de microarray salvo localmente."  # i18n-source-hash:35362b69
-"next.jobs.microarraySaved.other" = "%{count} arquivos de microarray salvos localmente."  # i18n-source-hash:79c5db2b
+"next.jobs.microarraySaved.one" = "Um arquivo de microarray salvo."  # i18n-source-hash:0b9e7380
+"next.jobs.microarraySaved.other" = "%{count} arquivos de microarray salvos."  # i18n-source-hash:3ece0ca6
 "next.jobs.moreInputs" = "+%{count}"  # i18n-ignore
 "next.jobs.noDownloads" = "Sem downloads em execução ou fila."  # i18n-source-hash:300015ae
 "next.jobs.noFiles" = "Nenhum arquivo de saída foi registrado para esta tarefa."  # i18n-source-hash:7c3fda25
@@ -4175,7 +4175,7 @@
 "next.recipe.pgs.trait.t2d" = "Diabetes tipo 2"  # i18n-source-hash:cb6c8de5
 "next.recipe.pgs.trait.thyroidCancer" = "Câncer de tireoide"  # i18n-source-hash:22030f86
 "next.recipe.pgs.trait.triglycerides" = "Triglicerídeos"  # i18n-source-hash:95ae7ff0
-"next.recipe.pgs.traitHelp" = "Escolha na lista integrada. Isso não verifica se os pesos estão em cache."  # i18n-source-hash:93332c0f
+"next.recipe.pgs.traitHelp" = "Escolha na lista integrada. Os pesos para o cálculo do escore são verificados antes de iniciar."  # i18n-source-hash:b2dd7832
 "next.recipe.pgs.traitLabel" = "Traço"  # i18n-source-hash:b36366d4
 "next.recipe.pgs.traitUnset" = "Escolher um traço selecionado"  # i18n-source-hash:592ba433
 "next.recipe.pgsIdLines" = "Digite um ID do catálogo PGS por linha, na ordem desejada para o cálculo."  # i18n-source-hash:ec46be5a
@@ -5380,7 +5380,7 @@
 "next.tools.form.select-at-least-two-samples-or" = "Selecione pelo menos duas amostras, ou uma amostra e um esboço.somalier."  # i18n-source-hash:ec34e3ad
 "next.tools.form.the-server-has-not-recorded-this" = "Esta tarefa não foi registrada. Você pode tentar enviá-la novamente."  # i18n-source-hash:17e57b44
 "next.tools.form.this-server-does-not-offer-preflight" = "As verificações de entrada não estão disponíveis nesta versão do WGS Extract. Execute esta ferramenta no modo clássico ou atualize o WGS Extract."  # i18n-source-hash:1706276c
-"next.tools.multiSources.healthPgx.accepts" = "um arquivo local de chamadas externas do PharmCAT"  # i18n-source-hash:9cc95bd8
+"next.tools.multiSources.healthPgx.accepts" = "um arquivo de chamadas externas do PharmCAT"  # i18n-source-hash:bb9e743e
 "next.tools.multiSources.healthPgx.guidance" = "Procure arquivos com colunas de gene e diplótipo, uma chamada por gene."  # i18n-source-hash:60e7d33d
 "next.tools.multiSources.healthPgx.title" = "Chamadas externas (opcional)"  # i18n-source-hash:b4cc2eed
 "next.tools.multiSources.microarrayMerge.accepts" = "um arquivo bruto de microarray"  # i18n-source-hash:5f531c3c
@@ -5395,7 +5395,7 @@
 "next.tools.multiSources.relate.accepts" = "um BAM ou CRAM indexado, um VCF, um dFASTA ou um esboço .somalier"  # i18n-source-hash:a831ede7
 "next.tools.multiSources.relate.guidance" = "Escolha pelo menos duas amostras. Você pode usar um VCF conjunto ou adicionar um esboço .somalier de uma execução anterior."  # i18n-source-hash:817484ba
 "next.tools.multiSources.relate.title" = "De quem são os genomas?"  # i18n-source-hash:13ec8ddb
-"next.tools.multiSources.signCreate.accepts" = "um arquivo ou pasta local"  # i18n-source-hash:e22e9b19
+"next.tools.multiSources.signCreate.accepts" = "um arquivo ou pasta"  # i18n-source-hash:00e20967
 "next.tools.multiSources.signCreate.title" = "Arquivos e pastas para soma de verificação"  # i18n-source-hash:16f176f6
 "next.tools.multiSources.vcfMerge.accepts" = "um VCF, gVCF ou BCF"  # i18n-source-hash:9fe0a534
 "next.tools.multiSources.vcfMerge.guidance" = "Escolha chamadas da mesma amostra e versão de referência. O primeiro arquivo é o VCF principal."  # i18n-source-hash:85d2c863
