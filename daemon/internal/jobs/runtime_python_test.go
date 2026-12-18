@@ -174,6 +174,142 @@ func TestResolveInstalledRuntimeRootPixiCache(t *testing.T) {
 	}
 }
 
+func TestResolveInstalledRuntimeRootPixiCacheActivationOrder(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		for _, tc := range []struct {
+			name       string
+			inherited  string
+			missing    bool
+			activation map[string]string
+			want       string
+		}{
+			{name: "inherited-missing", missing: true, want: "default"},
+			{name: "inherited-empty", want: "default"},
+			{name: "inherited-value", inherited: "user-cache", want: "user-cache"},
+			{name: "activation-empty-inherited-missing", missing: true, activation: map[string]string{"PIXI_CACHE_DIR": ""}},
+			{name: "activation-empty-inherited-empty", activation: map[string]string{"PIXI_CACHE_DIR": ""}},
+			{name: "activation-empty-inherited-value", inherited: "user-cache", activation: map[string]string{"PIXI_CACHE_DIR": ""}},
+			{name: "activation-value", inherited: "user-cache", activation: map[string]string{"PIXI_CACHE_DIR": "activation-cache"}, want: "activation-cache"},
+			{name: "mixed-case-activation-empty", inherited: "user-cache", activation: map[string]string{"pIxI_cAcHe_DiR": ""}, want: "user-cache"},
+			{name: "mixed-case-activation-value", inherited: "user-cache", activation: map[string]string{"pIxI_cAcHe_DiR": "activation-cache"}, want: "user-cache"},
+		} {
+			if !cached && tc.activation != nil {
+				continue
+			}
+			name := "uncached/"
+			if cached {
+				name = "cached/"
+			}
+			t.Run(name+tc.name, func(t *testing.T) {
+				supportDir := t.TempDir()
+				appDir := filepath.Join(supportDir, "runtime", "wgsextract-cli", "app")
+				prefix := filepath.Join(appDir, ".pixi", "envs", "default")
+				pythonRel := filepath.Join("bin", "python")
+				if runtime.GOOS == "windows" {
+					pythonRel = "python.exe"
+				}
+				writeRuntimeFile(t, filepath.Join(prefix, pythonRel), []byte("python"))
+				t.Setenv("WGSEXTRACT_APP_DIR", "")
+				t.Setenv("WGSEXTRACT_PIXI_BASE_DIR", "")
+				t.Setenv("LOCALAPPDATA", filepath.Join(supportDir, "local"))
+				t.Setenv("PIXI_CACHE_DIR", tc.inherited)
+				if tc.missing {
+					if err := os.Unsetenv("PIXI_CACHE_DIR"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if cached {
+					raw, err := json.Marshal(pixiActivationDocument{Prefix: prefix, Variables: tc.activation})
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeRuntimeFile(t, filepath.Join(appDir, ".pixi", "wgsextract-activation.json"), raw)
+				}
+				want := tc.want
+				if want == "default" {
+					want = filepath.Join(supportDir, "runtime", "wgsextract-cli", ".pixi", "cache")
+					if runtime.GOOS == "windows" {
+						want = filepath.Join(supportDir, "local", "WGSExtractPixi", "cache")
+					}
+				}
+				if runtime.GOOS == "windows" {
+					if value, ok := tc.activation["pIxI_cAcHe_DiR"]; ok {
+						want = value
+					}
+				}
+				executable, _, env := ResolveInstalledRuntimeRoot(supportDir)
+				if executable != filepath.Join(prefix, pythonRel) {
+					t.Fatalf("resolved executable %q, want installed Python", executable)
+				}
+				assertRuntimePixiCache(t, env, []string{want})
+			})
+		}
+	}
+}
+
+func TestResolveInstalledRuntimeRootPixiCacheAppOverride(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX app override uses the app-support runtime cache")
+	}
+	for _, cached := range []bool{false, true} {
+		for _, supportRoot := range []string{"managed", "missing", "blank"} {
+			name := "uncached/"
+			if cached {
+				name = "cached/"
+			}
+			t.Run(name+supportRoot, func(t *testing.T) {
+				root := t.TempDir()
+				appDir := filepath.Join(root, "custom", "app")
+				prefix := filepath.Join(appDir, ".pixi", "envs", "default")
+				writeRuntimeFile(t, filepath.Join(prefix, "bin", "python"), []byte("python"))
+				t.Setenv("WGSEXTRACT_APP_DIR", appDir)
+				t.Setenv("PIXI_CACHE_DIR", "")
+				if err := os.Unsetenv("PIXI_CACHE_DIR"); err != nil {
+					t.Fatal(err)
+				}
+				if cached {
+					raw, err := json.Marshal(pixiActivationDocument{Prefix: prefix})
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeRuntimeFile(t, filepath.Join(appDir, ".pixi", "wgsextract-activation.json"), raw)
+				}
+				supportDir := filepath.Join(root, "managed-support")
+				var want []string
+				if supportRoot == "managed" {
+					want = []string{filepath.Join(supportDir, "runtime", "wgsextract-cli", ".pixi", "cache")}
+				} else if supportRoot == "missing" {
+					supportDir = ""
+				} else {
+					supportDir = "  "
+				}
+				executable, resolvedAppDir, env := ResolveInstalledRuntimeRoot(supportDir)
+				if executable != filepath.Join(prefix, "bin", "python") || resolvedAppDir != appDir {
+					t.Fatalf("resolved (%q, %q), want custom runtime Python and %q", executable, resolvedAppDir, appDir)
+				}
+				assertRuntimePixiCache(t, env, want)
+			})
+		}
+	}
+}
+
+func assertRuntimePixiCache(t *testing.T, env, want []string) {
+	t.Helper()
+	if env == nil {
+		env = os.Environ()
+	}
+	var values []string
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if key == "PIXI_CACHE_DIR" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PIXI_CACHE_DIR")) {
+			values = append(values, value)
+		}
+	}
+	if len(values) != len(want) || (len(want) == 1 && values[0] != want[0]) {
+		t.Fatalf("PIXI_CACHE_DIR entries = %q, want %q", values, want)
+	}
+}
+
 func TestInstalledRuntimeCacheEnvProcess(t *testing.T) {
 	if os.Getenv("WGSE_RUNTIME_CACHE_ENV_FIXTURE") != "1" {
 		return
