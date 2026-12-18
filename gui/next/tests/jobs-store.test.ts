@@ -19,7 +19,7 @@ async function loadCompiledJobsStore(): Promise<typeof JobsStoreModule> {
         if (url.endsWith(".svelte.ts")) {
           const filename = fileURLToPath(url);
           const source = readFileSync(filename, "utf8");
-          const stripped = stripTypeScriptTypes(source, { mode: "transform" });
+          const stripped = stripTypeScriptTypes(source);
           const compiled = compileModule(stripped, { filename, generate: "client" });
           return { format: "module", source: compiled.js.code, shortCircuit: true };
         }
