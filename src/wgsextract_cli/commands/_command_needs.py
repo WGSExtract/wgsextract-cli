@@ -173,15 +173,15 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             "tabix",
             optional="GLIMPSE2_ligate GLIMPSE2_phase",
         ),  # fmt: skip
-        "call sv": _n(HOURS, *_CALL, "bgzip", optional="delly pbsv sambamba sniffles"),
+        "call sv": _n(HOURS, *_CALL, "bgzip", optional="delly pbsv sniffles"),
         "call cnv": _n(HOURS, "bcftools", "bgzip", "delly", "samtools", "tabix"),
         "call small": _n(
             HOURS,
             "samtools",
             "tabix",
-            optional="bcftools bgzip docker freebayes gatk rgatk run_clair3.sh run_deepvariant sambamba wgse-clair3 wgse-deepvariant",
+            optional="bcftools bgzip docker freebayes gatk rgatk run_clair3.sh run_deepvariant wgse-clair3 wgse-deepvariant",
         ),
-        "call all": _n(HOURS, *_CALL, optional="bgzip delly pbsv sambamba sniffles"),
+        "call all": _n(HOURS, *_CALL, optional="bgzip delly pbsv sniffles"),
         "call y": _n(
             MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="sambamba"
         ),
@@ -291,7 +291,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads basecall": _n(
             HOURS, "dorado", "samtools", scale=" for a MinION flow cell on a GPU"
         ),
-        "reads convert": _n(HOURS, *_SAM, optional="bcftools sambamba"),
+        "reads convert": _n(HOURS, *_SAM, optional="bcftools"),
         "reads sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
         "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
