@@ -177,9 +177,8 @@ def test_python_server_constants_match_central_policy() -> None:
     assert queries._MAX_TSV_LINE == limits.queries.max_tsv_line_bytes
     assert lookup_inputs.MAX_ROWS == limits.queries.max_rows
 
-    assert library.MAX_DEPTH == limits.library.max_depth
-    assert library.MAX_ENTRIES == limits.library.max_entries
-    assert library.MAX_FILES == limits.library.max_files
+    # The scan bounds (max_depth, max_entries, max_files) moved with the scanner
+    # to the Go daemon; TestServerConstantsMatchCentralPolicy checks them there.
     assert library.MAX_WORKSPACE_BYTES == limits.library.max_workspace_bytes
     assert library_browse.MAX_BROWSE_ENTRIES == limits.library.max_browse_entries
     assert library_browse.MAX_PATH_DEPTH == limits.library.max_browse_path_depth

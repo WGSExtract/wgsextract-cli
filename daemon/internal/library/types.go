@@ -14,7 +14,8 @@ import (
 	"unicode/utf16"
 )
 
-// Scanner and metadata bounds matching src/wgsextract_cli/server/library.py.
+// Scanner and metadata bounds. MaxDepth, MaxEntries and MaxFiles match the
+// central policy library limits (see TestServerConstantsMatchCentralPolicy).
 const (
 	MaxDepth          = 8
 	MaxEntries        = 20_000
