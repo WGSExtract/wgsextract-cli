@@ -79,6 +79,22 @@ test("#2785: core and non-learn files never reference route-only locale sections
   assert.deepEqual(taskViolations, []);
 });
 
+test("#2785: glossary terms and tooltip definitions ship in core for TermLink outside Learn", async () => {
+  const glossary = JSON.parse(
+    readFileSync(path.join(SRC_ROOT, "routes/learn/content/glossary.json"), "utf8")
+  ) as Record<string, { term: string; short: string; more: string }>;
+  for (const locale of ["en", "de", "fr", "pt-BR"]) {
+    const core = await loadLocaleSection(locale, "core");
+    for (const [id, entry] of Object.entries(glossary)) {
+      assert.equal(classifyCatalogueKey(entry.term), "core", `${id}: term`);
+      assert.equal(classifyCatalogueKey(entry.short), "core", `${id}: short`);
+      assert.equal(classifyCatalogueKey(entry.more), "learn", `${id}: more stays with Learn`);
+      assert.equal(typeof core[entry.term], "string", `${locale}: ${entry.term}`);
+      assert.equal(typeof core[entry.short], "string", `${locale}: ${entry.short}`);
+    }
+  }
+});
+
 test("#2785: ensureCatalogueSection lazily loads route sections and syncs them across locale switches", async (t) => {
   const original = snapshotCatalogues();
   t.after(() => {
