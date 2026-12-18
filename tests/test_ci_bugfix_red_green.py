@@ -795,6 +795,55 @@ def test_2607_preflight_selects_only_changed_new_ui_test_files(
     }
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+@pytest.mark.parametrize("package", ["next", "app"])
+def test_2818_node_replay_imports_reporter_as_file_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package: str
+) -> None:
+    scripts = tmp_path / "scripts with spaces # and %"
+    scripts.mkdir()
+    shutil.copyfile(
+        ci_bugfix_gui.SCRIPTS / "ci_bugfix_node_reporter.mjs",
+        scripts / "ci_bugfix_node_reporter.mjs",
+    )
+    monkeypatch.setattr(ci_bugfix_gui, "SCRIPTS", scripts)
+    suffix = ".browser.mjs" if package == "next" else ".test.mjs"
+    target = f"gui/{package}/tests/portable{suffix}"
+    tree = tmp_path / "tree"
+    _write_files(
+        tree,
+        {target: 'import { test } from "node:test";\ntest("portable", () => {});\n'},
+    )
+    reporter_specifiers: list[str] = []
+    original_popen = subprocess.Popen
+
+    def capture_popen(command: list[str], **kwargs: Any) -> subprocess.Popen[str]:
+        reporter_specifiers.extend(
+            arg.removeprefix("--test-reporter=")
+            for arg in command
+            if arg.startswith("--test-reporter=")
+        )
+        return original_popen(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", capture_popen)
+    runs = ci_bugfix_gui.run_gui_tests(
+        tree,
+        "head",
+        {target: [{"name": "portable", "line": 2, "column": 1}]},
+        timeout=30.0,
+    )
+
+    # Node imports custom reporters as ESM, so drive letters must not be schemes.
+    assert len(reporter_specifiers) == 1
+    assert reporter_specifiers[0].startswith("file:")
+    assert "%23" in reporter_specifiers[0]
+    assert "%25" in reporter_specifiers[0]
+    assert len(runs) == 1
+    assert runs[0].exit_code == 0, runs[0].stderr
+    assert len(runs[0].passed) == 1
+    assert not runs[0].collection_errors
+
+
 @pytest.fixture(scope="module")
 def typescript_entry() -> str:
     if (
