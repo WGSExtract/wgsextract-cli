@@ -22,7 +22,9 @@ CACHE_SUBDIRS = ("lists", "archives")
 # Install Lab's hosted cache keys hash this file and apt-install.sh.
 LINUX_PACKAGES = ("curl", "ca-certificates")
 LINUX_UPDATE_PACKAGES = ("git",)
-LINUX_APP_PACKAGES = ("sudo", "python3", "fontconfig", "xvfb", "xauth")
+LINUX_APP_PACKAGES = (
+    "sudo", "python3", "fontconfig", "xvfb", "xauth", "gstreamer1.0-tools",
+)  # fmt: skip
 WINDOWS_ISO_PACKAGES = ("aria2", "cabextract", "wimtools", "chntpw", "genisoimage")
 WINDOWS_MEDIA_PACKAGES = ("genisoimage",)
 WINDOWS_GUI_BUILD_PACKAGES = (

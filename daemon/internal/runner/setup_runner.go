@@ -286,6 +286,13 @@ func RunSetup(
 		if manifest != nil && manifest.Setup != nil {
 			steps = SetupStepsForPlatform(manifest.Setup.Steps, "")
 		}
+		if len(steps) != 0 && pm != nil {
+			// The reference installer reads the user's config. Initialize it
+			// under the setup lock before any step chooses a destination.
+			if err := bootstrapBundleConfigFiles(ctx, manifest, bundleRoot, opts.UsersWorkspace, opts.AppDataDir, pm); err != nil {
+				return SetupSummary{}, err
+			}
+		}
 		return runStepSet(ctx, steps, bundleRoot, pm, emit, opts)
 	}
 	if opts.Locker != nil {

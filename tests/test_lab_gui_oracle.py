@@ -459,7 +459,11 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX guest script")
-def test_optional_tools_install_into_the_workspace_runtime(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bundled", [True, False])
+@pytest.mark.parametrize("inherited_home", [True, False])
+def test_optional_tools_install_into_the_workspace_runtime(
+    tmp_path: Path, bundled: bool, inherited_home: bool
+) -> None:
     # Regression: once v0.8.5 (PR #531) became the latest app, its CLI runtime
     # lived in ~/wgs-extract, and the lab's optional-tools step looked only in
     # app data, so every app Install Lab failed its gatk action.
@@ -467,17 +471,36 @@ def test_optional_tools_install_into_the_workspace_runtime(tmp_path: Path) -> No
     manifest = workspace / "runtime" / "wgsextract-cli" / "app" / "pixi.toml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text("", encoding="utf-8")
-    pixi = manifest.parents[1] / ".pixi" / "bin" / "pixi"
+    managed_home = manifest.parents[1] / ".pixi"
+    user_home = tmp_path / "home"
+    configured_home = tmp_path / "existing-pixi"
+    configured_home.mkdir()
+    sentinel = configured_home / "preexisting.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+    pixi = (managed_home if bundled else tmp_path / "external-pixi") / "bin" / "pixi"
     pixi.parent.mkdir(parents=True)
     calls = tmp_path / "pixi-args"
-    pixi.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{calls}"\n', encoding="utf-8")
+    pixi.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > "{calls}"\n'
+        'mkdir -p "${PIXI_HOME:-$HOME/.pixi}/bin" "${PIXI_HOME:-$HOME/.pixi}/envs"\n',
+        encoding="utf-8",
+    )
     pixi.chmod(0o755)
+    env = {
+        **os.environ,
+        "HOME": str(user_home),
+        "PATH": f"{pixi.parent}{os.pathsep}{os.defpath}",
+    }
+    env.pop("PIXI_HOME", None)
+    if inherited_home:
+        env["PIXI_HOME"] = str(configured_home)
     app_data = tmp_path / "app-data"
     (app_data / "WebKitCache").mkdir(parents=True)
     script = LAB_SCRIPTS / "guest" / "install-optional-tools.sh"
 
     found = subprocess.run(
         ["sh", str(script), str(app_data), str(workspace)],
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -490,6 +513,19 @@ def test_optional_tools_install_into_the_workspace_runtime(tmp_path: Path) -> No
     )
 
     assert found.returncode == 0, found.stderr
+    expected_home = (
+        managed_home
+        if bundled
+        else configured_home
+        if inherited_home
+        else user_home / ".pixi"
+    )
+    assert (expected_home / "bin").is_dir()
+    assert (expected_home / "envs").is_dir()
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+    if bundled:
+        assert not (user_home / ".pixi").exists()
+        assert not (configured_home / "envs").exists()
     # contract: the gatk env must be installed into the app's own runtime.
     assert calls.read_text(encoding="utf-8").split() == [
         "install",

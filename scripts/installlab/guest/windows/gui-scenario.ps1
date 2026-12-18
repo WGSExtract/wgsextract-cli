@@ -117,7 +117,7 @@ function Invoke-InSession([string]$Action, [hashtable]$Request, [int]$Seconds) {
 }
 
 function Get-AppProcesses {
-    # Everything the app started: its window, the Node backend and anything they run.
+    # Everything the app started: its window, the backend and anything they run.
     $install = (Get-ItemProperty -LiteralPath $UninstallKey -ErrorAction SilentlyContinue).InstallLocation
     Get-Process -ErrorAction SilentlyContinue | Where-Object {
         # Read Path once: a process can exit between reads, and then Path is null.
@@ -276,6 +276,7 @@ PsStep "setup" {
         Add-Mark "app-launched $($main.Id)"
         $started = Get-Date
         $deadline = $started.AddHours(3)
+        $backendSeen = $false
         $complete = $null
         while (-not $complete) {
             Add-EventsMark $events
@@ -287,9 +288,15 @@ PsStep "setup" {
                 Add-EventsMark $events
                 throw "the app exited during setup"
             }
-            # The window starts setup as soon as it has loaded; without its backend it never will.
+            # The window may still be starting its backend before the first event.
+            # Both Go layouts (sidecar and daemon resource) run as wgsextractd;
+            # older packages use Node. Only count processes scoped by Get-AppProcesses.
             if (-not (Test-Path -LiteralPath $events)) {
-                if (-not ($running | Where-Object { $_.ProcessName -eq "node" })) { throw "the app's backend (node) is not running" }
+                if ($running | Where-Object { $_.ProcessName -in @("wgsextractd", "node") }) {
+                    $backendSeen = $true
+                } elseif ($backendSeen) {
+                    throw "the app's backend (wgsextractd or node) exited before setup started"
+                }
                 if ((Get-Date) -ge $started.AddMinutes(20)) { throw "setup did not start within 20 minutes" }
             }
             Start-Sleep -Seconds 5

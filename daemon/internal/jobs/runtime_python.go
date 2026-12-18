@@ -38,14 +38,15 @@ func ResolveInstalledRuntimeRoot(appSupportDir string) (executable string, appDi
 		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.Prefix) != "" {
 			candidate := filepath.Join(doc.Prefix, pythonRel)
 			if info, serr := os.Stat(candidate); serr == nil && !info.IsDir() {
-				return candidate, filepath.Clean(appDir), buildActivationEnv(doc)
+				env := buildActivationEnv(doc, installedRuntimeCacheEnv(appSupportDir))
+				return candidate, filepath.Clean(appDir), bundledPixiEnv(appDir, env)
 			}
 		}
 	}
 
 	candidate := filepath.Join(appDir, ".pixi", "envs", "default", pythonRel)
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		return candidate, filepath.Clean(appDir), nil
+		return candidate, filepath.Clean(appDir), bundledPixiEnv(appDir, installedRuntimeCacheEnv(appSupportDir))
 	}
 	return "", "", nil
 }
@@ -59,8 +60,74 @@ func ResolveInstalledRuntimePython(appSupportDir string) (executable string, ext
 	return executable, extraEnv
 }
 
-func buildActivationEnv(doc pixiActivationDocument) []string {
-	base := scrubBridgeEnv(nil)
+// Native Python launches bypass the shell wrapper's per-run cache default.
+// Apply it before activation, which may explicitly override it with an empty value.
+func installedRuntimeCacheEnv(appSupportDir string) []string {
+	env := scrubBridgeEnv(nil)
+	isCacheKey := func(key string) bool {
+		return key == "PIXI_CACHE_DIR" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PIXI_CACHE_DIR"))
+	}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if isCacheKey(key) && value != "" {
+			return env
+		}
+	}
+	var cacheDir string
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("WGSEXTRACT_PIXI_BASE_DIR")
+		if base == "" {
+			local := os.Getenv("LOCALAPPDATA")
+			if local == "" {
+				return env
+			}
+			base = filepath.Join(local, "WGSExtractPixi")
+		}
+		cacheDir = filepath.Join(base, "cache")
+	} else {
+		if strings.TrimSpace(appSupportDir) == "" {
+			return env
+		}
+		// WGSEXTRACT_APP_DIR changes the selected app, not the managed cache root.
+		cacheDir = filepath.Join(appSupportDir, "runtime", "wgsextract-cli", ".pixi", "cache")
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if !isCacheKey(key) {
+			out = append(out, entry)
+		}
+	}
+	return append(out, "PIXI_CACHE_DIR="+cacheDir)
+}
+
+// Native jobs bypass the shell wrapper, so they must also keep bundled Pixi's
+// state inside the removable runtime rather than creating ~/.pixi/bin and envs.
+func bundledPixiEnv(appDir string, env []string) []string {
+	home := filepath.Join(filepath.Dir(appDir), ".pixi")
+	name := "pixi"
+	if runtime.GOOS == "windows" {
+		name = "pixi.exe"
+	}
+	if info, err := os.Stat(filepath.Join(home, "bin", name)); err != nil || info.IsDir() {
+		return env
+	}
+	if env == nil {
+		env = scrubBridgeEnv(nil)
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "PIXI_HOME" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PIXI_HOME")) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "PIXI_HOME="+home)
+}
+
+func buildActivationEnv(doc pixiActivationDocument, base []string) []string {
+	base = scrubBridgeEnv(base)
 	var validPath []string
 	for _, entry := range doc.Path {
 		if entry != "" && !strings.ContainsRune(entry, '\x00') {
