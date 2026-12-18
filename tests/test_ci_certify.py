@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from scripts import ci_certify, ci_run_tests
+from scripts import ci_certify, ci_certify_inputs, ci_certify_setup, ci_run_tests
 from scripts.ci_certifications import (
     CertificationTestFailure,
     certifications,
@@ -35,6 +35,7 @@ from scripts.ci_certify_inputs import (
     check_wheel,
     locked_packages,
     validate_bootstrap,
+    validate_host_prerequisites,
 )
 from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
@@ -1283,3 +1284,126 @@ def test_2607_no_skips_guard_strips_pytest_addopts_and_requires_junit_xml(
             post,
         )
     assert posted == ["pending", "error"]
+
+
+@pytest.mark.parametrize("missing", ["bash", "pwsh", "both"])
+def test_2820_windows_preflight_names_each_missing_shell_and_fix(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        ci_certify_inputs.shutil,
+        "which",
+        lambda name: None if missing in {name, "both"} else name,
+    )
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: "7.6.1\n")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
+    with pytest.raises(ValueError) as caught:
+        validate_host_prerequisites()
+    message = str(caught.value)
+    if missing in {"bash", "both"}:
+        assert "Git Bash (bash)" in message
+        assert "Git for Windows" in message
+        assert "PATH" in message
+    if missing in {"pwsh", "both"}:
+        assert "PowerShell 7.x (pwsh)" in message
+        assert "install PowerShell 7" in message
+
+
+@pytest.mark.parametrize("version", ["5.1.0", "8.0.0", "invalid"])
+def test_2820_windows_preflight_rejects_non_7_pwsh(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: version)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
+    with pytest.raises(ValueError, match="PowerShell 7.x"):
+        validate_host_prerequisites()
+
+
+@pytest.mark.parametrize("version", ["7.0.0", "7.6.11"])
+def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
+
+    def powershell_version(args: list[str], **kwargs: Any) -> str:
+        # contract: query the selected pwsh without profiles or interactive prompts.
+        assert args[0] == "pwsh"
+        assert {"-NoProfile", "-NonInteractive"} <= set(args)
+        assert "$PSVersionTable.PSVersion.ToString()" in args
+        assert kwargs["timeout"] > 0
+        return version + "\n"
+
+    def offline_modules(args: list[str], **kwargs: Any) -> None:
+        # contract: use locked dev Go, no installation or network, in daemon/.
+        assert args[0] == "pixi"
+        assert "--no-install" in args
+        assert args[args.index("-e") + 1] == "dev"
+        assert args[-3:] == ["go", "mod", "download"]
+        assert kwargs["cwd"] == tmp_path / "daemon"
+        env = kwargs["env"]
+        assert env["GOPROXY"] == "off"
+        assert env["GONOPROXY"] == "none"
+        assert env["GOSUMDB"] == "off"
+        assert env["GOTOOLCHAIN"] == "local"
+        assert kwargs["timeout"] > 0
+        assert kwargs["check"] is True
+
+    monkeypatch.setattr(subprocess, "check_output", powershell_version)
+    monkeypatch.setattr(subprocess, "run", offline_modules)
+    validate_host_prerequisites()
+
+
+@pytest.mark.parametrize("failure", ["missing-modules", "missing-pixi", "timeout"])
+def test_2820_setup_refuses_offline_go_gap_before_downloading_wheels(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "argv", ["ci_certify_setup.py"])
+
+    def fail_go(args: list[str], **kwargs: Any) -> None:
+        if failure == "missing-pixi":
+            raise FileNotFoundError("pixi")
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(args, 120)
+        raise subprocess.CalledProcessError(
+            1, args, stderr="go-toml: module lookup disabled by GOPROXY=off"
+        )
+
+    def unexpected_wheel_download(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Setup downloaded wheels before reporting host prerequisites")
+
+    monkeypatch.setattr(subprocess, "run", fail_go)
+    monkeypatch.setattr(
+        ci_certify_setup.urllib.request, "urlopen", unexpected_wheel_download
+    )
+    with pytest.raises(ValueError) as caught:
+        ci_certify_setup.main()
+    message = str(caught.value)
+    assert "Offline daemon Go module cache" in message
+    assert "pixi install --locked -e dev" in message
+    assert "cd daemon; pixi run --no-install -e dev go mod download" in message
+    if failure == "missing-modules":
+        assert "go-toml" in message
+
+
+def test_2820_windows_shell_and_go_gaps_are_reported_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: None)
+
+    def missing_go(*args: Any, **kwargs: Any) -> None:
+        raise FileNotFoundError("pixi")
+
+    monkeypatch.setattr(subprocess, "run", missing_go)
+    with pytest.raises(ValueError) as caught:
+        validate_host_prerequisites()
+    message = str(caught.value)
+    assert "Git Bash (bash)" in message
+    assert "PowerShell 7.x (pwsh)" in message
+    assert "Offline daemon Go module cache" in message

@@ -998,3 +998,54 @@ def test_2803_remote_host_rejects_invalid_mem_lease(
     )
     with pytest.raises(ValueError, match="invalid certification host mem lease"):
         hosts_for("mac-a", config)
+
+
+@pytest.mark.parametrize("prepared_only", [False, True])
+def test_2820_remote_native_worker_refuses_go_gap_before_tests_or_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prepared_only: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+            text=True,
+            encoding="utf-8",
+        ).strip()
+
+    git("init", "-q")
+    (tmp_path / "tests").mkdir()
+    suite = tmp_path / "tests/test_selected.py"
+    suite.write_text("def test_selected(): assert True\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    suite.write_text("def test_selected(): assert 1 == 1\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "head")
+    sha = git("rev-parse", "HEAD")
+    real_run = subprocess.run
+
+    def offline_cache_gap(
+        args: list[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[Any]:
+        if args[0] == "pixi":
+            if args[-3:] == ["go", "mod", "download"]:
+                raise subprocess.CalledProcessError(
+                    1, args, stderr="module lookup disabled"
+                )
+            pytest.fail(
+                "Remote worker started setup/tests before host preflight passed"
+            )
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", offline_cache_gap)
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: type(usage)(100 * 1024**3, 0, 100 * 1024**3)
+    )
+    platform = host_platform()
+    with pytest.raises(ValueError, match="Offline daemon Go module cache"):
+        ci_certify_remote_worker.execute(
+            sha, base, platform, platform, 1, prepared_only=prepared_only
+        )

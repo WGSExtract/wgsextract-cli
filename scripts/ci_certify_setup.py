@@ -19,6 +19,7 @@ from scripts.ci_certify_inputs import (  # noqa: E402
     digest,
     locked_packages,
     validate_environments,
+    validate_host_prerequisites,
 )
 from scripts.ci_reference_store import ReferenceStore  # noqa: E402
 from wgsextract_cli.core.errors import WGSExtractError  # noqa: E402
@@ -189,6 +190,7 @@ def main() -> None:
             linked = store.link_existing_hs38(fasta)
             print(f"{'Linked' if linked else 'Already linked'}: {fasta}", flush=True)
         return
+    validate_host_prerequisites()
     environments = list(dict.fromkeys(args.environments or ["default", "dev"]))
     for name in environments:
         prepare_wheels(locked_packages(name))

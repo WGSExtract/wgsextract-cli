@@ -501,6 +501,26 @@ pixi install --locked -e default -e dev
 just certify-setup
 ```
 
+Before downloading wheels, setup checks host prerequisites. On Windows, the
+certification session (including non-interactive SSH) must resolve Git Bash's
+`bash` and PowerShell 7.x's `pwsh` on PATH. Install/configure these explicitly;
+Windows PowerShell 5.1 is not a substitute. No tools are installed by preflight.
+All native test hosts need the daemon's Go modules cached for offline builds.
+With network access explicitly enabled, prepare them using the locked Go:
+
+```sh
+cd daemon
+pixi run --no-install -e dev go mod download
+```
+
+Unset offline `GOPROXY`/`GOSUMDB` overrides for that preparation command. Setup
+and native certification (including remote `--prepared-only`) check the cache
+using the same command with `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off` and
+`GOTOOLCHAIN=local`. This can unpack cached archives, but cannot fetch modules
+or toolchains. Unlike `go list -m all`, it checks source archives, not just
+module metadata; the daemon tests build with `GOPROXY=off`. Missing shell and
+Go prerequisites are reported together with repair commands before tests run.
+
 `certify-setup` downloads the exact PyPI wheels in `pixi list --locked`, checks
 their lockfile SHA-256, retains them under `out/certify/inputs/wheels/`, and
 validates the installed environments against them. It does not install tools,
@@ -556,6 +576,15 @@ scratch on each certification.
 is an offline way to replace an individual ignored FASTA in a linked checkout:
 it checks the full SHA-256, leaves nonmatching files and sidecars alone, and
 should be run only while nothing is writing to that path.
+
+A new exact-head `scratch/certify-<sha>` worktree needs its own locked
+environments, retained wheels and `reference` link, even when the shared store
+validates. Run setup in that exact worktree; use `--link-reference` for an
+already verified store or `--reference` to prepare missing shared inputs.
+The shared bootstrap archive stays in the store, not in every worktree's
+`out/certify/inputs/`. An absent link selects legacy per-checkout validation,
+which reports a missing bootstrap archive; repair the link rather than copying
+the shared archive into the worktree.
 
 Each checkout still needs its wheel archives. Generic-only and CI-policy-only
 certifications do not need reference setup.

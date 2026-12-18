@@ -41,6 +41,9 @@ class ReleaseCheckout:
         def run_fixture_command(
             command: list[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[Any]:
+            if command[0] == "pixi" and command[-3:] == ["go", "mod", "download"]:
+                # This dependency-free release fixture has no daemon modules.
+                return subprocess.CompletedProcess(command, 0)
             if command == ["bash", "scripts/test_install_sh.sh"]:
                 # The simulated macOS runner must not depend on the host's Bash.
                 return subprocess.CompletedProcess(command, 0)

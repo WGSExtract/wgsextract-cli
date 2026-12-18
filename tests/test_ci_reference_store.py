@@ -653,3 +653,43 @@ def test_2620_bgzf_fasta_indexes_matches_samtools_faidx(
     actual_fai, actual_gzi = ci_certify_inputs.expected_bgzf_fasta_indexes(fasta)
     assert actual_fai == samtools_fai.read_bytes()
     assert actual_gzi == samtools_gzi.read_bytes()
+
+
+def test_2820_new_exact_head_worktree_needs_its_own_reference_link(
+    shared_reference: ReferenceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(Path.cwd().parent / "second")
+    assert shared_reference.ensure_verified()
+    assert not (Path.cwd() / "reference").exists()
+    with pytest.raises(ValueError) as caught:
+        validate_reference()
+    message = str(caught.value)
+    assert "this exact-head worktree" in message
+    assert "just certify-setup --link-reference" in message
+    assert "just certify-setup --reference" in message
+    prepare_reference(download=False)
+    validate_reference()
+    assert (Path.cwd() / "reference").resolve() == shared_reference.library
+
+
+def test_2820_prepared_host_reports_go_and_reference_gaps_together(
+    shared_reference: ReferenceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(Path.cwd().parent / "second")
+    real_run = subprocess.run
+
+    def no_cached_modules(
+        args: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        if "download" in args:
+            raise subprocess.CalledProcessError(
+                1, args, stderr="module lookup disabled"
+            )
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", no_cached_modules)
+    with pytest.raises(ValueError) as caught:
+        ci_certify_inputs.validate_host_prerequisites(reference=True)
+    message = str(caught.value)
+    assert "Offline daemon Go module cache" in message
+    assert "just certify-setup --link-reference" in message
