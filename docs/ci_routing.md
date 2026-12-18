@@ -1728,8 +1728,22 @@ observations.
 The [CI consolidation audit (#1929)](https://github.com/WGSExtract/wgsextract-cli/issues/1929#issuecomment-7366471068)
 found 52 observed test-file failures across 215 retained receipts. Decisive,
 symbol, tight and wide each included 48, with no unique hits; the legacy safety
-net included all 52. The line arm had no eligible comparisons. Hosted PRs no
-longer recompute those advisory sets or run the advisory import probe. Nightly
+net included all 52. The line arm had no eligible comparisons.
+
+The four advisory symbol omissions involved three files across three runs.
+The legacy fallback selected all of them. The count is per file per run,
+so one file appears twice:
+
+| Run | Failing files omitted by the advisory selector | Why the legacy selection ran |
+| --- | --- | --- |
+| [45873363199](https://github.com/WGSExtract/wgsextract-cli/actions/runs/45873363199) | `test_ci_selection.py` | Test harness changed since the map was recorded |
+| [46119657171](https://github.com/WGSExtract/wgsextract-cli/actions/runs/46119657171) | `test_command_certification.py` | Unmatched fixture metadata |
+| [46124440862](https://github.com/WGSExtract/wgsextract-cli/actions/runs/46124440862) | `test_command_certification.py`, `test_ref_acmg_data.py` | Unmatched GUI inputs and an empty advisory selection |
+
+None of these observations establishes a missed failure in the enforced
+selection. The receipts alone do not identify what caused the failures.
+
+Hosted PRs no longer recompute those advisory sets or run the advisory import probe. Nightly
 no longer exports or scores an advisory line map. The retired offline
 comparison tools have since been removed from `scripts/`; check out a
 pre-removal revision in Git history (before
@@ -1792,3 +1806,13 @@ the legacy selection must have included the test. A receipt can come from an
 earlier attempt of the same run when only failed jobs reran. Logs explain
 unverified outcomes and the stable case marker deduplicates a confirmed miss
 across nights.
+
+The nightly summary divides the number of distinct files with a confirmed
+miss by the number of failing files observed that night. It reports a lower
+bound when replay is incomplete and no rate when attribution is unavailable.
+A replay can locate a first bad commit without finding a matching PR receipt,
+so zero confirmed misses does not prove that every failure was covered.
+The summary compares the unrounded fraction with the threshold (5% by
+default). Exceeding it prints a warning and identifies the repository
+variable to set. The summary does not change that variable or calculate a
+rolling rate.
