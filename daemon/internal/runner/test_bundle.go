@@ -1227,7 +1227,11 @@ func bootstrapBundleTestConfigFiles(
 					return err
 				}
 				if _, serr := os.Stat(targetPath); errors.Is(serr, os.ErrNotExist) {
-					if err := os.WriteFile(targetPath, []byte(res.Stdout), 0o644); err != nil {
+					contents, err := bootstrapTOML(res.Stdout)
+					if err != nil {
+						return fmt.Errorf("config bootstrap script %s: %w", bs.Script.Path, err)
+					}
+					if err := os.WriteFile(targetPath, contents, 0o644); err != nil {
 						return err
 					}
 				}
@@ -1235,6 +1239,30 @@ func bootstrapBundleTestConfigFiles(
 		}
 	}
 	return nil
+}
+
+// The desktop scripts return a JSON document containing TOML. Keep the
+// manifest's target path and accept scripts that emit TOML directly, too.
+func bootstrapTOML(stdout string) ([]byte, error) {
+	if strings.HasPrefix(strings.TrimSpace(stdout), "{") {
+		var document struct {
+			Contents *string `json:"contents"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &document); err != nil {
+			return nil, err
+		}
+		if document.Contents == nil {
+			return nil, errors.New("missing config contents")
+		}
+		stdout = *document.Contents
+	}
+	// Don't leave a malformed file that would break every subsequent run.
+	contents := []byte(stdout)
+	var config map[string]any
+	if err := toml.Unmarshal(contents, &config); err != nil {
+		return nil, err
+	}
+	return contents, nil
 }
 
 func readFlatTOMLStrings(filePath string) (map[string]string, error) {
