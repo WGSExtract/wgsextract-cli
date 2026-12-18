@@ -178,3 +178,88 @@ def test_oracle_rejects_missing_or_incomplete_policy(
     oracle.check_gatekeeper_enabled()
     assert oracle.checks[0].ok
     assert not oracle.checks[1].ok
+
+
+@pytest.fixture
+def ocr_compiler(
+    policy: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Path:
+    """A compiler substitute records builds and emits a runnable OCR substitute."""
+    source = tmp_path / "macos_policy_ocr.swift"
+    source.write_text("first source", encoding="utf-8")
+    monkeypatch.setattr(policy, "HERE", tmp_path)
+    compiler = tmp_path / "swiftc"
+    compiler.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, sys\n"
+        "root = pathlib.Path(__file__).parent\n"
+        "with (root / 'builds.jsonl').open('a') as log:\n"
+        "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "output = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+        f"output.write_text('#!{sys.executable}\\nimport json, sys\\n'"
+        ' + \'print(json.dumps([{"text": sys.argv[1], "x": 12, "y": 34}]))\\n\')\n'
+        "output.chmod(0o755)\n",
+        encoding="utf-8",
+    )
+    compiler.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    return source
+
+
+def test_ocr_compiles_once_and_rebuilds_for_changed_source(
+    policy: ModuleType, ocr_compiler: Path, tmp_path: Path
+) -> None:
+    cache = tmp_path / "lab-state" / "tools"
+    first = policy.compile_ocr(cache)
+    assert first.is_file()
+    assert policy.compile_ocr(cache) == first
+    ocr_compiler.write_text("changed source", encoding="utf-8")
+    second = policy.compile_ocr(cache)
+    assert second != first
+    assert first.is_file()  # A different worktree may still use the old helper.
+    builds = [
+        json.loads(line)
+        for line in (tmp_path / "builds.jsonl").read_text().splitlines()
+    ]
+    assert len(builds) == 2
+    for source, flag, output in builds:
+        assert source == str(ocr_compiler)
+        assert flag == "-o"
+        assert Path(output).parent.parent == cache
+    image = tmp_path / "settings with spaces.png"
+    assert policy.read_labels(second, image) == [policy.Label(str(image), 12, 34)]
+
+
+def test_failed_ocr_compile_is_not_cached(
+    policy: ModuleType,
+    ocr_compiler: Path,
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "tools"
+    compiler = tmp_path / "swiftc"
+    compiler.write_text(f"#!{sys.executable}\nraise SystemExit(1)\n", encoding="utf-8")
+    with pytest.raises(subprocess.CalledProcessError):
+        policy.compile_ocr(cache)
+    assert list(cache.iterdir()) == []
+
+
+@pytest.mark.parametrize("operation, timeout", [("compile", 600), ("recognize", 60)])
+def test_ocr_subprocesses_have_separate_bounded_timeouts(
+    policy: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    operation: str,
+    timeout: int,
+) -> None:
+    def timeout_run(command: list[str], **kwargs: object) -> None:
+        assert kwargs["timeout"] == timeout
+        assert kwargs["check"] is True
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(policy.subprocess, "run", timeout_run)
+    with pytest.raises(subprocess.TimeoutExpired):
+        if operation == "compile":
+            policy.compile_ocr(tmp_path / "tools")
+        else:
+            policy.read_labels(tmp_path / "ocr", tmp_path / "settings.png")
+    assert not list(tmp_path.rglob("macos-policy-ocr-*"))

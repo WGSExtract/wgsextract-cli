@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +30,7 @@ def standard_policy(state: object) -> bool:
 
 
 def require_ui_tools() -> None:
-    if importlib.util.find_spec("vncdotool") is None or not shutil.which("swift"):
+    if importlib.util.find_spec("vncdotool") is None or not shutil.which("swiftc"):
         raise SystemExit(
             "macOS policy provisioning requires Swift and the dev Pixi environment; "
             "use pixi run -e dev python scripts/installlab/lab.py prepare macos."
@@ -67,6 +69,36 @@ class Label:
     y: float
 
 
+def compile_ocr(cache: Path) -> Path:
+    """Publish only completed builds; worktrees share helpers by source content."""
+    source = HERE / "macos_policy_ocr.swift"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    binary = cache / f"macos-policy-ocr-{digest}"
+    if not binary.is_file():
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache) as building:
+            output = Path(building) / "ocr"
+            # Cold Swift/SDK compilation can take minutes on a busy host. Keep it
+            # outside the UI polling deadline and the per-screenshot timeout.
+            subprocess.run(
+                ["swiftc", str(source), "-o", str(output)], check=True, timeout=600
+            )
+            output.replace(binary)
+    return binary
+
+
+def read_labels(binary: Path, image: Path) -> list[Label]:
+    result = subprocess.run(
+        [str(binary), str(image)],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    return [Label(**row) for row in json.loads(result.stdout)]
+
+
 def locate(labels: list[Label], captions: set[str]) -> Label | None:
     names = {" ".join(caption.split()).casefold() for caption in captions}
     matches = [
@@ -85,6 +117,7 @@ def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
         return
     print(before.stderr.strip(), flush=True)
     require_ui_tools()
+    ocr = compile_ocr(evidence / "tools")
     from vncdotool import api
 
     match = re.search(r"vnc://[^\s]+", vnc_log.read_text(encoding="utf-8"))
@@ -126,15 +159,7 @@ def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
         def labels() -> list[Label]:
             image = evidence / "settings.png"
             client.captureScreen(str(image))
-            result = subprocess.run(
-                ["swift", str(HERE / "macos_policy_ocr.swift"), str(image)],
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
-            return [Label(**row) for row in json.loads(result.stdout)]
+            return read_labels(ocr, image)
 
         def wait(captions: set[str]) -> Label:
             deadline = time.monotonic() + 90

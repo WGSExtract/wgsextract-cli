@@ -221,8 +221,11 @@ machine: even a correctly notarized app is rejected. On macOS 26 the old
 **App Store & Known Developers** in System Settings and approve the normal
 authorization dialog with the disposable image's public `admin` account.
 Apple Vision reads the screenshots to locate controls instead of relying on
-screen coordinates. Swift (the host's Command Line Tools) and the dev Pixi
-environment are prerequisites; the lab does not install host tools. No host
+screen coordinates. Swift's compiler (`swiftc`, from the host's Command Line
+Tools) and the dev Pixi environment are prerequisites; the lab does not install
+host tools. The OCR helper is compiled once per source hash in the shared lab's
+`macos-policy/tools/` directory, with a ten-minute compilation timeout. Each
+screenshot recognition still has a separate 60-second timeout. No host
 credentials, TCC changes, policy-database edits, Gatekeeper bypasses, or app
 exceptions are involved.
 
