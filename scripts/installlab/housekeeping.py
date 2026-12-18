@@ -254,6 +254,7 @@ def _lab_file_items(runs: float, images: float, downloads: float) -> list[Item]:
         if (
             re.fullmatch(r"macos-policy-ocr-[0-9a-f]{64}", helper.name)
             and helper.is_file()
+            and not helper.is_symlink()
         ):
             items.append(_file_item("images", helper, images))
     for win in WIN_DIRS:
