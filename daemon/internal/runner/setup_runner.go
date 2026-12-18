@@ -597,7 +597,7 @@ func isContextProbeErr(err error) bool {
 }
 
 // HasStaleSetupTools reports whether any platform setup step's managed tool is missing
-// or no longer matches the bundle's pinned version (matching forgetSetupWithStaleTools in setup-runner.ts).
+// or no longer matches the bundle's pinned version.
 func HasStaleSetupTools(manifest *BundleManifest, bundleRoot, usersWorkspace, appDataDir string) bool {
 	return HasStaleSetupToolsWithOptions(context.Background(), manifest, bundleRoot, usersWorkspace, appDataDir, nil)
 }
