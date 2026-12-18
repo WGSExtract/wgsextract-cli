@@ -1308,7 +1308,7 @@ def test_2820_windows_preflight_names_each_missing_shell_and_fix(
         validate_host_prerequisites()
     message = str(caught.value)
     if missing in {"bash", "both"}:
-        assert "Git Bash/MSYS (bash)" in message
+        assert "native MSYS2/Cygwin bash" in message
         assert "Git for Windows" in message
         assert "PATH" in message
     if missing in {"pwsh", "both"}:
@@ -1332,7 +1332,9 @@ def test_2820_windows_preflight_rejects_non_7_pwsh(
         validate_host_prerequisites()
 
 
-@pytest.mark.parametrize("version,shell_os", [("7.0.0", "msys"), ("7.6.11", "msys2")])
+@pytest.mark.parametrize(
+    "version,shell_os", [("7.0.0", "msys"), ("7.6.11", "msys2"), ("7.6.11", "cygwin")]
+)
 def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str, shell_os: str
 ) -> None:
@@ -1430,14 +1432,12 @@ def test_2820_windows_shell_and_go_gaps_are_reported_together(
     with pytest.raises(ValueError) as caught:
         validate_host_prerequisites()
     message = str(caught.value)
-    assert "Git Bash/MSYS (bash)" in message
+    assert "native MSYS2/Cygwin bash" in message
     assert "PowerShell 7.x (pwsh)" in message
     assert "Offline daemon Go module cache" in message
 
 
-@pytest.mark.parametrize(
-    "bash_result", ["linux-gnu", "cygwin", "unknown", "failed", "timeout"]
-)
+@pytest.mark.parametrize("bash_result", ["linux-gnu", "unknown", "failed", "timeout"])
 def test_2820_windows_preflight_rejects_resolvable_wsl_or_broken_bash(
     monkeypatch: pytest.MonkeyPatch, bash_result: str
 ) -> None:
@@ -1460,7 +1460,7 @@ def test_2820_windows_preflight_rejects_resolvable_wsl_or_broken_bash(
     monkeypatch.setattr(subprocess, "run", probes)
     with pytest.raises(ValueError) as caught:
         validate_host_prerequisites()
-    assert "Git Bash/MSYS (bash)" in str(caught.value)
+    assert "native MSYS2/Cygwin bash" in str(caught.value)
     assert "WSL launcher" in str(caught.value)
     assert "PATH" in str(caught.value)
 

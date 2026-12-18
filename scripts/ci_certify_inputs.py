@@ -74,14 +74,15 @@ def validate_host_prerequisites(*, reference: bool = False) -> None:
                 if bash
                 else ""
             )
-            if not shell_os.startswith("msys"):
+            # Current Git for Windows builds can report cygwin, not msys.
+            if not shell_os.startswith(("msys", "cygwin")):
                 raise ValueError(f"found {shell_os or 'no bash'}")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             gaps.append(
-                f"Git Bash/MSYS (bash) is missing or unusable ({error}); install Git "
-                "for Windows explicitly and add its Git\\bin directory before "
-                "any Cygwin or WSL launcher on the certification session PATH "
-                "(including SSH sessions)"
+                "Git Bash (or another native MSYS2/Cygwin bash), not the WSL "
+                f"launcher, is required ({error}); install Git for Windows "
+                "explicitly and put its Git\\bin directory on the certification "
+                "session PATH (including SSH sessions)"
             )
         pwsh = shutil.which("pwsh")
         try:
