@@ -307,6 +307,11 @@ def attribution(
 
 
 DEFAULT_ESCAPE_RATE_THRESHOLD = 0.05
+# The rate covers one nightly replay; no rolling window is stored across runs.
+ESCAPE_RATE_SCOPE = "single-nightly"
+# measured: every failing file was replayed; partial: a lower bound because some
+# failing files were not attributed; unavailable: attribution did not run.
+ATTRIBUTION_STATES = frozenset({"measured", "partial", "unavailable"})
 
 
 def escape_rate_summary(
@@ -314,58 +319,94 @@ def escape_rate_summary(
     observed_failures: int,
     *,
     threshold: float = DEFAULT_ESCAPE_RATE_THRESHOLD,
+    attribution: str = "measured",
+    reason: str | None = None,
 ) -> dict[str, Any]:
-    """Compute standing selector escape rate and whether to trip the kill switch."""
+    """Compute one nightly's selector escape rate and whether to trip the kill switch.
+
+    Only a measured or partial attribution has a rate. A partial rate is a lower
+    bound, so it still trips the kill switch when it exceeds the threshold.
+    """
     if confirmed_misses < 0 or observed_failures < 0:
         raise ValueError("counts must be non-negative")
     if confirmed_misses > observed_failures:
         raise ValueError("confirmed_misses cannot exceed observed_failures")
     if not 0.0 <= threshold <= 1.0:
         raise ValueError("threshold must be between 0.0 and 1.0")
-    rate = confirmed_misses / observed_failures if observed_failures else 0.0
-    trip = observed_failures > 0 and rate > threshold
+    if attribution not in ATTRIBUTION_STATES:
+        raise ValueError(f"unknown attribution state: {attribution!r}")
+    if attribution == "unavailable" and confirmed_misses:
+        raise ValueError("unavailable attribution cannot confirm misses")
+    rate = (
+        round(confirmed_misses / observed_failures, 4)
+        if attribution != "unavailable" and observed_failures
+        else None
+    )
+    trip = rate is not None and rate > threshold
     return {
         "confirmed_misses": confirmed_misses,
         "observed_failures": observed_failures,
-        "escape_rate": round(rate, 4),
+        "escape_rate": rate,
         "threshold": threshold,
         "trip_kill_switch": trip,
         "kill_switch_var": "CI_DISABLE_SYMBOL_SELECTION=true" if trip else None,
+        "attribution": attribution,
+        "attribution_reason": reason,
+        "scope": ESCAPE_RATE_SCOPE,
     }
 
 
 def emit_escape_rate_summary(
     stats: dict[str, Any], *, summary: Path | None = None
 ) -> str:
-    """Emit standing escape-rate status to stdout and an optional step summary."""
+    """Emit this nightly's escape-rate status to stdout and an optional step summary."""
     confirmed = int(stats["confirmed_misses"])
     observed = int(stats["observed_failures"])
-    rate = float(stats["escape_rate"])
+    raw_rate = stats["escape_rate"]
     threshold = float(stats["threshold"])
     trip = bool(stats["trip_kill_switch"])
     kill_switch = stats.get("kill_switch_var")
+    attribution = stats["attribution"]
+    reason = stats.get("attribution_reason")
+    if raw_rate is None:
+        rate_text = "not measured"
+    elif attribution == "partial":
+        rate_text = f"at least {float(raw_rate):.2%}"
+    else:
+        rate_text = f"{float(raw_rate):.2%}"
+    prefix = (
+        f"Selector escape rate for this nightly only: {confirmed}/{observed} "
+        f"({rate_text}, threshold {threshold:.2%})"
+    )
     if trip and kill_switch:
         line = (
-            f"Selector escape rate: {confirmed}/{observed} "
-            f"({rate:.2%}, threshold {threshold:.2%}) — "
-            f"kill switch triggered: set repository variable {kill_switch}"
+            f"{prefix} — kill switch triggered: set repository variable {kill_switch}"
         )
         print(line)
         print(f"::warning::{line}")
-    else:
-        line = (
-            f"Selector escape rate: {confirmed}/{observed} "
-            f"({rate:.2%}, threshold {threshold:.2%}) — within threshold"
-        )
+        status = f"TRIP KILL SWITCH (`{kill_switch}`)"
+    elif attribution == "unavailable":
+        line = f"{prefix} — unattributed: {reason or 'attribution did not run'}"
         print(line)
+        status = f"UNATTRIBUTED ({reason or 'attribution did not run'})"
+    elif attribution == "partial":
+        line = f"{prefix} — partial attribution: {reason or 'attribution incomplete'}"
+        print(line)
+        status = f"PARTIAL ({reason or 'attribution incomplete'})"
+    else:
+        line = f"{prefix} — within threshold"
+        print(line)
+        status = "OK"
     if summary is not None:
         summary.parent.mkdir(parents=True, exist_ok=True)
-        status = f"TRIP KILL SWITCH (`{kill_switch}`)" if trip and kill_switch else "OK"
         markdown = (
-            "\n### Linux symbol selector escape rate\n\n"
-            "| Confirmed misses | Observed failing files | Escape rate | Threshold | Action |\n"
-            "| ---: | ---: | ---: | ---: | --- |\n"
-            f"| {confirmed} | {observed} | {rate:.2%} | {threshold:.2%} | {status} |\n"
+            "\n### Linux symbol selector escape rate (this nightly only)\n\n"
+            "One nightly replay, not a rolling or standing rate.\n\n"
+            "| Confirmed misses | Observed failing files | Escape rate | Threshold "
+            "| Attribution | Action |\n"
+            "| ---: | ---: | ---: | ---: | --- | --- |\n"
+            f"| {confirmed} | {observed} | {rate_text} | {threshold:.2%} "
+            f"| {attribution} | {status} |\n"
         )
         with summary.open("a", encoding="utf-8") as stream:
             stream.write(markdown)
@@ -381,6 +422,26 @@ def _write_backstop_report(
     )
 
 
+def _unattributed(
+    output: Path,
+    observed_failures: int,
+    reason: str,
+    *,
+    summary: Path | None,
+    threshold: float,
+) -> dict[str, Any]:
+    stats = escape_rate_summary(
+        0,
+        observed_failures,
+        threshold=threshold,
+        attribution="unavailable",
+        reason=reason,
+    )
+    _write_backstop_report(output, [], stats)
+    emit_escape_rate_summary(stats, summary=summary)
+    return stats
+
+
 def investigate(
     gh: GitHub,
     junit: Path,
@@ -393,31 +454,69 @@ def investigate(
     root = Path.cwd().resolve()
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    stats = escape_rate_summary(0, 0, threshold=threshold)
-    _write_backstop_report(output, [], stats)
+    # Interim reports stay partial so an interrupted replay is never read as measured.
+    incomplete = "attribution did not finish"
+    _write_backstop_report(
+        output,
+        [],
+        escape_rate_summary(
+            0, 0, threshold=threshold, attribution="partial", reason=incomplete
+        ),
+    )
     if not junit.is_file():
         print("No regular Linux JUnit; selector attribution unavailable.")
-        emit_escape_rate_summary(stats, summary=summary)
-        return stats
+        return _unattributed(
+            output, 0, "no regular Linux JUnit", summary=summary, threshold=threshold
+        )
     tests = {p.as_posix() for p in test_module_paths(Path())}
     failed = failing_targets(junit, {test for test in tests if TEST.fullmatch(test)})
     observed_failures = len(failed)
-    stats = escape_rate_summary(0, observed_failures, threshold=threshold)
-    _write_backstop_report(output, [], stats)
+    _write_backstop_report(
+        output,
+        [],
+        escape_rate_summary(
+            0,
+            observed_failures,
+            threshold=threshold,
+            attribution="partial",
+            reason=incomplete,
+        ),
+    )
     head = git(root, "rev-parse", "HEAD")
     baseline = green_nightly(gh, root, run, head)
-    if not baseline or not failed:
-        print("No previous full nightly pass or no identifiable failing test files.")
-        emit_escape_rate_summary(stats, summary=summary)
-        return stats
+    if not failed:
+        print("No identifiable failing test files.")
+        return _unattributed(
+            output,
+            0,
+            "no identifiable failing test files",
+            summary=summary,
+            threshold=threshold,
+        )
+    if not baseline:
+        print("No previous full nightly pass.")
+        return _unattributed(
+            output,
+            observed_failures,
+            "no previous full nightly pass",
+            summary=summary,
+            threshold=threshold,
+        )
     commits = git(
         root, "rev-list", "--reverse", "--first-parent", f"{baseline}..{head}"
     ).splitlines()
     if len(commits) > 100 or sum(map(len, failed.values())) > 20:
         print("Nightly replay exceeds the automatic attribution budget.")
-        emit_escape_rate_summary(stats, summary=summary)
-        return stats
+        return _unattributed(
+            output,
+            observed_failures,
+            "replay exceeds the automatic attribution budget",
+            summary=summary,
+            threshold=threshold,
+        )
     reports: list[dict[str, Any]] = []
+    # A file is attributed once a replay reaches a first bad commit for any case.
+    attributed: set[str] = set()
     for test, nodes in sorted(failed.items()):
         for node, signature in sorted(nodes.items()):
 
@@ -433,6 +532,7 @@ def investigate(
             print(f"{test}: {bad or 'unattributed'} ({why})")
             if not bad:
                 continue
+            attributed.add(test)
             miss = attribution(gh, root, bad, test)
             if miss and not any(
                 r["test"] == test and r["commit"] == bad for r in reports
@@ -440,11 +540,28 @@ def investigate(
                 reports.append(miss)
                 confirmed = len({r["test"] for r in reports})
                 stats = escape_rate_summary(
-                    confirmed, observed_failures, threshold=threshold
+                    confirmed,
+                    observed_failures,
+                    threshold=threshold,
+                    attribution="partial",
+                    reason=incomplete,
                 )
                 _write_backstop_report(output, reports, stats)
     confirmed = len({r["test"] for r in reports})
-    stats = escape_rate_summary(confirmed, observed_failures, threshold=threshold)
+    unattributed = observed_failures - len(attributed)
+    if unattributed:
+        stats = escape_rate_summary(
+            confirmed,
+            observed_failures,
+            threshold=threshold,
+            attribution="partial",
+            reason=(
+                f"{unattributed} of {observed_failures} failing test files "
+                "not attributed"
+            ),
+        )
+    else:
+        stats = escape_rate_summary(confirmed, observed_failures, threshold=threshold)
     _write_backstop_report(output, reports, stats)
     emit_escape_rate_summary(stats, summary=summary)
     return stats
@@ -494,16 +611,29 @@ def publish(
         and type(raw_escape.get("observed_failures")) is int
     ):
         confirmed = len({test for test, _, _, _ in validated})
+        # Reports without a known state predate it: their rate is only a lower bound.
+        state = raw_escape.get("attribution")
+        reason = raw_escape.get("attribution_reason")
+        if not isinstance(state, str) or state not in ATTRIBUTION_STATES:
+            state, reason = "partial", "report does not record attribution state"
+        elif state == "unavailable" and confirmed:
+            state = "partial"
         stats = escape_rate_summary(
-            confirmed, raw_escape["observed_failures"], threshold=threshold
+            confirmed,
+            raw_escape["observed_failures"],
+            threshold=threshold,
+            attribution=state,
+            reason=reason if isinstance(reason, str) else None,
         )
         emit_escape_rate_summary(stats, summary=summary)
 
     extra = ""
     if stats is not None and stats["trip_kill_switch"]:
+        bound = "at least " if stats["attribution"] == "partial" else ""
         extra = (
-            f"\n\nStanding selector escape rate: {stats['confirmed_misses']}/"
-            f"{stats['observed_failures']} ({stats['escape_rate']:.2%}, "
+            "\n\nSelector escape rate for this nightly only (not a rolling rate): "
+            f"{stats['confirmed_misses']}/{stats['observed_failures']} "
+            f"({bound}{stats['escape_rate']:.2%}, "
             f"threshold {stats['threshold']:.2%}). "
             f"Set repository variable `{stats['kill_switch_var']}` to disable "
             "symbol selection until the missed edges are fixed."
