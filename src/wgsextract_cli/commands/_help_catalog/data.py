@@ -19,7 +19,8 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract data get vep --assembly GRCh38",
     ),
     "data check": _h(
-        "Prints verification results for the chosen dataset; writes no files.",
+        "Prints verification results for the chosen dataset. Checking gnomAD v4.1 "
+        "without --build can create a missing index from local files, without downloading.",
         "wgsextract data check clinvar --build hg38",
         "wgsextract data check vep --assembly GRCh38",
     ),

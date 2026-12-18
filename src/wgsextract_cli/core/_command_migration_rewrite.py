@@ -634,6 +634,14 @@ def _rewrite_legacy_verify_resource_argv(args: list[str]) -> list[str] | None:
     return rewritten
 
 
+def _rewrite_legacy_ref_status_argv(args: list[str]) -> list[str] | None:
+    """Migrate verification or discard inert resource options from ordinary status."""
+    if (verified := _rewrite_legacy_verify_resource_argv(args)) is not None:
+        return verified
+    cleaned = _strip_value_flag_argv(args, {"--resource-build", "--resource-release"})
+    return ["ref", "status", *cleaned] if cleaned != args else None
+
+
 def _rewrite_legacy_data_params(
     old: str, current: object, *, for_job: bool = False
 ) -> tuple[str, dict[str, Any]] | None:
@@ -839,7 +847,7 @@ def _rewrite_command_prefix(
     ):
         with contextlib.suppress(ValueError):
             if (
-                vr_argv := _rewrite_legacy_verify_resource_argv(
+                vr_argv := _rewrite_legacy_ref_status_argv(
                     shlex.split(body[len("ref status") :])
                 )
             ) is not None:
@@ -978,7 +986,7 @@ def _rewrite_step_argv(
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
         return None
     if argv[:2] == ["ref", "status"]:
-        return _rewrite_legacy_verify_resource_argv(argv[2:])
+        return _rewrite_legacy_ref_status_argv(argv[2:])
     for target in set(renamed_commands.values()):
         target_words = target.split()
         if argv[: len(target_words)] == target_words:

@@ -183,6 +183,15 @@ def test_every_runnable_command_meets_the_help_contract(entries):
     assert set(COMMAND_HELP) - paths == set(), "help catalog has stale commands"
 
 
+def test_2181_data_check_help_discloses_offline_gnomad_index_writes():
+    outputs = COMMAND_HELP["data check"].outputs
+    assert "writes no files" not in outputs
+    assert "gnomAD v4.1" in outputs
+    assert "without --build" in outputs
+    assert "missing index" in outputs
+    assert "without downloading" in outputs
+
+
 def test_every_group_and_command_renders_its_help(root):
     """#468: 'wgsextract panel --help' crashed on a bare % in a subcommand's
     summary, which argparse %-formats in its parent's help. --help-all also
