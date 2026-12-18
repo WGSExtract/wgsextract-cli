@@ -3,6 +3,7 @@ package jobs
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -100,6 +101,10 @@ func AcquireJobAdmission(exclusive bool) (*AdmissionLease, error) {
 // AcquireJobAdmissionInDir reserves a cross-server job-activity lease in dir, matching
 // job_admission() in src/wgsextract_cli/server/job_admission.py.
 func AcquireJobAdmissionInDir(dir string, exclusive bool) (*AdmissionLease, error) {
+	return acquireJobAdmissionInDir(dir, exclusive, os.OpenFile)
+}
+
+func acquireJobAdmissionInDir(dir string, exclusive bool, openFile func(string, int, os.FileMode) (*os.File, error)) (*AdmissionLease, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, &RequestError{
 			Status:  http.StatusServiceUnavailable,
@@ -129,23 +134,30 @@ func AcquireJobAdmissionInDir(dir string, exclusive bool) (*AdmissionLease, erro
 		kind = "remove"
 	}
 	name := fmt.Sprintf("%s-%d-%d-%s", kind, pid, startUS, hex.EncodeToString(rnd[:]))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, &RequestError{
-			Status:  http.StatusServiceUnavailable,
-			Code:    "busy",
-			Message: "Could not reserve server job activity.",
-		}
-	}
 	markerPath := filepath.Join(dir, name)
-	f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, &RequestError{
-			Status:  http.StatusServiceUnavailable,
-			Code:    "busy",
-			Message: "Could not reserve server job activity.",
+	for attempt := 0; ; attempt++ {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, &RequestError{
+				Status:  http.StatusServiceUnavailable,
+				Code:    "busy",
+				Message: "Could not reserve server job activity.",
+			}
 		}
+		f, err := openFile(markerPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if attempt == 0 && errors.Is(err, os.ErrNotExist) {
+			// Desktop shutdown can remove the empty directory after MkdirAll.
+			continue
+		}
+		if err != nil {
+			return nil, &RequestError{
+				Status:  http.StatusServiceUnavailable,
+				Code:    "busy",
+				Message: "Could not reserve server job activity.",
+			}
+		}
+		_ = f.Close()
+		break
 	}
-	_ = f.Close()
 
 	lease := &AdmissionLease{
 		name:       name,
