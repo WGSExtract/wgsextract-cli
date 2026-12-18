@@ -174,9 +174,11 @@ def test_fq2bam_aligns_with_the_read_group_and_alt_file(tmp_path, gpu, genome, p
         encoding="utf-8"
     ) == "chr1_KI1_alt\n"
     # Parabricks' chromosome list isn't left beside the output.
-    assert sorted(p.name for p in out.iterdir() if not p.name.startswith(".")) == [
+    assert sorted(p.name for p in out.iterdir()) == [
+        f".{stem}_aligned.cram.steps.json.lock.guard",
         f"{stem}_aligned.cram",
         f"{stem}_aligned.cram.crai",
+        f"{stem}_aligned.cram.steps.json",
     ]
 
 
@@ -263,7 +265,13 @@ def test_gpu_alignment_without_a_parabricks_equivalent_is_refused(
             "reads", "align", "--gpu", "--r1", str(tmp_path / "r1.fq"), "--ref", str(ref),
             "--outdir", str(out), *options,
         )  # fmt: skip
-    assert not out.exists() or not any(out.iterdir())
+    if "--platform" in options and options[options.index("--platform") + 1] == "ont":
+        assert not out.exists()
+    else:
+        assert sorted(p.name for p in out.iterdir()) == [
+            ".r1_aligned.bam.steps.json.lock.guard",
+            "r1_aligned.bam.steps.json",
+        ]
 
 
 @posix_only

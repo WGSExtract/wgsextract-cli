@@ -713,7 +713,7 @@ def test_1293_absent_ucsc_annotation_requires_explicit_download(tmp_path):
         outdir=tmp_path / "results",
     )
     result = methylation.regions(params, check=False)
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert result.error and "cpgIslandExt" in result.error.message
     assert "--download" in result.error.message
     assert not (tmp_path / "library").exists()
