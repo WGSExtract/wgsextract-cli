@@ -206,6 +206,9 @@ type Service struct {
 	flushClosed  bool
 	flushWG      sync.WaitGroup
 
+	// observationClockNs supplies observation times for the racily-clean rule (cache.go).
+	observationClockNs func() int64
+
 	// Optional white-box test hooks (nil in production).
 	onBeforePolicyLock   func(op string)
 	onPolicyLockAcquired func(op string)
@@ -244,10 +247,11 @@ func NewService(opts Options) *Service {
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		opts:     opts,
-		cache:    newScanCache(),
-		bgCtx:    bgCtx,
-		bgCancel: bgCancel,
+		opts:               opts,
+		cache:              newScanCache(),
+		bgCtx:              bgCtx,
+		bgCancel:           bgCancel,
+		observationClockNs: defaultObservationClockNs,
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
@@ -265,6 +269,14 @@ func NewService(opts Options) *Service {
 		migrateLegacyRegistryToMyGenomes(context.Background(), opts.MyGenomesRoot, opts.RegistryPath, isOnlineOnly)
 	}
 	return svc
+}
+
+// defaultObservationClockNs is the wall clock; the package tests replace it in TestMain.
+var defaultObservationClockNs = func() int64 { return time.Now().UnixNano() }
+
+// observationNs returns a time no later than any filesystem read that follows the call.
+func (s *Service) observationNs() int64 {
+	return s.observationClockNs()
 }
 
 // Close cancels background revalidation, stops the async cache flush timer, and flushes
@@ -982,6 +994,7 @@ func (s *Service) tryResolveCachedFileLocation(
 	s.cache.mu.Lock()
 	pub := s.cache.published
 	if pub == nil ||
+		pub.racilyClean ||
 		s.cache.invalidationGen != startGen ||
 		pub.builtGen != startGen ||
 		pub.publishGen != s.cache.publishGen ||
@@ -1332,6 +1345,7 @@ func (s *Service) loadFullSnapshotLocked(
 		if isOnlineOnly == nil {
 			isOnlineOnly = dataless.IsOnlineOnlyPath
 		}
+		observedAtNs := s.observationNs()
 
 		normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
 		normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
@@ -1353,6 +1367,7 @@ func (s *Service) loadFullSnapshotLocked(
 		pub := s.cache.published
 		canFastCheck := s.cache.lastSnapshot != nil &&
 			pub != nil &&
+			!pub.racilyClean &&
 			pub.snapshot == s.cache.lastSnapshot &&
 			pub.builtGen == startGen &&
 			pub.publishGen == s.cache.publishGen &&
@@ -1397,7 +1412,7 @@ func (s *Service) loadFullSnapshotLocked(
 			}
 		}
 
-		full, locs, stamps, extDeps, pubDirs, err := s.scanAndBuild(ctx, opts, startGen, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly, &dirsMutated)
+		full, locs, stamps, extDeps, pubDirs, err := s.scanAndBuild(ctx, opts, startGen, observedAtNs, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly, &dirsMutated)
 		if err != nil {
 			clearUnpublished()
 			return nil, nil, nil, nil, Options{}, 0, nil, err
@@ -1459,6 +1474,7 @@ func (s *Service) loadFullSnapshotLocked(
 			scope:        curScope,
 			dirs:         pubDirs,
 			truncated:    full.Truncated,
+			racilyClean:  publishedStampsRacilyClean(pubDirs, extDeps, curScope, observedAtNs),
 		}
 		s.cache.lastSnapshot = full
 		s.cache.lastDesktopSnapshot = nil
@@ -1955,6 +1971,7 @@ func (s *Service) computeConfinedFingerprint(
 		}
 	}
 	base := parts[len(parts)-1]
+	observedAtNs := s.observationNs()
 	fp, err := ComputeFingerprint(cur, base)
 	if err != nil || fp == "" {
 		return ""
@@ -1963,7 +1980,7 @@ func (s *Service) computeConfinedFingerprint(
 	if serr != nil || !meta.IsRegular || meta.IsOnlineOnly || stampFromMeta(meta) != expectedStamp {
 		return ""
 	}
-	s.cache.putFingerprint(filePath, expectedStamp, fp)
+	s.cache.putFingerprint(filePath, expectedStamp, fp, observedAtNs)
 	return fp
 }
 
@@ -2276,6 +2293,7 @@ func (s *Service) scanAndBuild(
 	ctx context.Context,
 	opts Options,
 	startGen uint64,
+	observedAtNs int64,
 	normRoots []string,
 	scanRoots []string,
 	normRefRoots []string,
@@ -2365,7 +2383,7 @@ func (s *Service) scanAndBuild(
 		s.cache.mu.Unlock()
 
 		reused := false
-		if prev != nil && !prev.IsRefFolder && !prev.HitEntryLimit && sameDirStamp(prev.Stamp, dirStamp) &&
+		if prev != nil && !prev.IsRefFolder && !prev.HitEntryLimit && !prev.RacilyClean && sameDirStamp(prev.Stamp, dirStamp) &&
 			s.validateSingleDir(ctx, dirFD, prev, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
 			if totalEntries+prev.EntryCount <= opts.MaxEntries && totalFiles+len(prev.Files) <= opts.MaxFiles {
 				s.cache.mu.Lock()
@@ -2446,9 +2464,10 @@ func (s *Service) scanAndBuild(
 					f.Fingerprint = fp
 					continue
 				}
+				fpObservedAtNs := s.observationNs()
 				if fp, ferr := ComputeFingerprint(dirFD, f.Name); ferr == nil && fp != "" {
 					f.Fingerprint = fp
-					s.cache.putFingerprint(f.Path, f.Stamp, fp)
+					s.cache.putFingerprint(f.Path, f.Stamp, fp, fpObservedAtNs)
 				}
 			}
 		}
@@ -2555,7 +2574,7 @@ func (s *Service) scanAndBuild(
 				s.cache.mu.Lock()
 				cPrev := s.cache.dirs[childPath]
 				s.cache.mu.Unlock()
-				if cPrev != nil && !cPrev.IsRefFolder && !cPrev.HitEntryLimit && sameDirStamp(cPrev.Stamp, cStamp) &&
+				if cPrev != nil && !cPrev.IsRefFolder && !cPrev.HitEntryLimit && !cPrev.RacilyClean && sameDirStamp(cPrev.Stamp, cStamp) &&
 					s.validateSingleDir(ctx, childFD, cPrev, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
 					results[i].entry = cPrev
 					results[i].reused = true
@@ -2607,9 +2626,10 @@ func (s *Service) scanAndBuild(
 							f.Fingerprint = fp
 							continue
 						}
+						fpObservedAtNs := s.observationNs()
 						if fp, ferr := ComputeFingerprint(childFD, f.Name); ferr == nil && fp != "" {
 							f.Fingerprint = fp
-							s.cache.putFingerprint(f.Path, f.Stamp, fp)
+							s.cache.putFingerprint(f.Path, f.Stamp, fp, fpObservedAtNs)
 						}
 					}
 				}
@@ -2864,6 +2884,7 @@ func (s *Service) scanAndBuild(
 			Path:        refPath,
 			Stamp:       refStamp,
 			IsRefFolder: true,
+			RacilyClean: stampRacilyClean(refStamp, observedAtNs),
 		}
 	}
 	for _, sd := range scannedDirs {
@@ -2909,6 +2930,7 @@ func (s *Service) scanAndBuild(
 			CatalogOnline:      sd.entry.Catalog.OnlineOnly,
 			HitEntryLimit:      sd.entry.HitEntryLimit,
 			IsRefFolder:        sd.entry.IsRefFolder,
+			RacilyClean:        sd.entry.RacilyClean,
 		}
 	}
 	return lib, locs, stamps, meta.externalDeps, pubDirs, nil
@@ -3135,9 +3157,10 @@ func (s *Service) walkAllowedRoots(
 					f.Fingerprint = fp
 					continue
 				}
+				fpObservedAtNs := s.observationNs()
 				if fp, ferr := ComputeFingerprint(dirFD, f.Name); ferr == nil && fp != "" {
 					f.Fingerprint = fp
-					s.cache.putFingerprint(f.Path, f.Stamp, fp)
+					s.cache.putFingerprint(f.Path, f.Stamp, fp, fpObservedAtNs)
 				}
 			}
 		}
@@ -3424,6 +3447,9 @@ func (s *Service) scanSingleDir(
 	totalEntries, totalFiles *int,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) (*cachedDirEntry, bool, bool, bool, error) {
+	// Taken before the catalog, workspace and listing reads so a write after any of them
+	// lands at or after this time.
+	observedAtNs := s.observationNs()
 	entry := &cachedDirEntry{
 		Path:               dirPath,
 		Root:               rootPath,
@@ -3463,6 +3489,7 @@ func (s *Service) scanSingleDir(
 	remainingEntries := opts.MaxEntries - *totalEntries
 	if remainingEntries <= 0 {
 		entry.HitEntryLimit = true
+		entry.RacilyClean = entry.hasRacilyCleanStamp(observedAtNs)
 		return entry, true, true, false, nil
 	}
 
@@ -3645,7 +3672,7 @@ func (s *Service) scanSingleDir(
 					if ierr != nil {
 						continue
 					}
-					s.cache.putHeader(wi.path, wi.stamp, info)
+					s.cache.putHeader(wi.path, wi.stamp, info, observedAtNs)
 					results[idx] = info
 					validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
 				}
@@ -3671,7 +3698,7 @@ func (s *Service) scanSingleDir(
 								if ierr != nil {
 									continue
 								}
-								s.cache.putHeader(wi.path, wi.stamp, info)
+								s.cache.putHeader(wi.path, wi.stamp, info, observedAtNs)
 								results[idx] = info
 								validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
 							}
@@ -3711,6 +3738,7 @@ func (s *Service) scanSingleDir(
 	if err := ctx.Err(); err != nil {
 		return nil, false, false, false, err
 	}
+	entry.RacilyClean = entry.hasRacilyCleanStamp(observedAtNs)
 	return entry, dirTruncated, true, dirProvIncomplete, nil
 }
 
@@ -4033,6 +4061,7 @@ func (s *Service) verifyAliasAssignment(
 	} else if cached, ok := s.cache.getHeader(targetFullPath, stamp); useHeaderCache && ok {
 		info = cached
 	} else {
+		observedAtNs := s.observationNs()
 		insp, ierr := inspectChildFile(targetParentFD, filepath.Base(filepath.Dir(targetFullPath)), targetBase, meta, suffixKind, needsContent)
 		if ierr != nil {
 			if errors.Is(ierr, confined.ErrOnlineOnly) || isDatalessReadRefused(ierr) {
@@ -4048,7 +4077,7 @@ func (s *Service) verifyAliasAssignment(
 			info = insp
 		} else {
 			if useHeaderCache {
-				s.cache.putHeader(targetFullPath, stamp, insp)
+				s.cache.putHeader(targetFullPath, stamp, insp, observedAtNs)
 			}
 			info = insp
 		}
@@ -4127,11 +4156,12 @@ func (s *Service) verifyRegistryFile(
 		info = cached
 	} else {
 		parentName := filepath.Base(filepath.Dir(fullPath))
+		observedAtNs := s.observationNs()
 		insp, ierr := inspectChildFile(parentFD, parentName, base, meta, suffixKind, needsContent)
 		if ierr != nil {
 			return cachedFileEntry{}, false
 		}
-		s.cache.putHeader(fullPath, stamp, insp)
+		s.cache.putHeader(fullPath, stamp, insp, observedAtNs)
 		info = insp
 	}
 	if info.Kind == "" || info.HeaderOnlySkipped {
@@ -4168,6 +4198,7 @@ func (s *Service) getOrComputeBrowseFP(parentFD *os.File, name, fullPath string,
 	if fp, ok := s.cache.getBrowseFP(fullPath, expectedStamp); ok {
 		return fp, nil
 	}
+	observedAtNs := s.observationNs()
 	fp, actualStamp, err := ComputeBrowseFingerprint(parentFD, name)
 	if err != nil {
 		return "", err
@@ -4175,7 +4206,7 @@ func (s *Service) getOrComputeBrowseFP(parentFD *os.File, name, fullPath string,
 	if actualStamp != expectedStamp {
 		return "", os.ErrInvalid
 	}
-	s.cache.putBrowseFP(fullPath, expectedStamp, fp)
+	s.cache.putBrowseFP(fullPath, expectedStamp, fp, observedAtNs)
 	return fp, nil
 }
 
@@ -5275,8 +5306,9 @@ func (s *Service) applyHeaderFactsAndReadiness(
 		case isVCF && info.Indexable && (readiness.Index == "missing" || readiness.Index == "stale"):
 			orderProblem, ok := s.cache.getVCFOrder(f.Path, f.Stamp)
 			if !ok {
+				observedAtNs := s.observationNs()
 				orderProblem = checkVCFOrderOnDisk(f.Path, f.Stamp, true)
-				s.cache.putVCFOrder(f.Path, f.Stamp, orderProblem)
+				s.cache.putVCFOrder(f.Path, f.Stamp, orderProblem, observedAtNs)
 			}
 			if orderProblem == unsortedVCFMessage {
 				vcfSortCopy = applyVCFSortReadiness(&readiness, f.Path, normAllowedRoots)
@@ -5502,8 +5534,9 @@ func (s *Service) relateVCFCopies(
 		}
 		same, cached := s.cache.getVCFCopy(cacheKey)
 		if !cached {
+			observedAtNs := s.observationNs()
 			same = compareLocalVCFCopy(ctx, srcPath, destPath, srcStamp, copyStamp, customOnlineHook, isOnlineOnly)
-			s.cache.putVCFCopy(cacheKey, same)
+			s.cache.putVCFCopy(cacheKey, same, observedAtNs)
 		}
 		if same {
 			source.CompressedCopyID = copyFile.ID
