@@ -1,10 +1,21 @@
 import { getContext, setContext } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { saveDesktopState } from "../settings/api.ts";
-import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
+import {
+  active,
+  userJobs,
+  type GlobalStreamUpdate,
+  type Job,
+  type JobStatus,
+  type JobsApi,
+  type Progress,
+  type ProgressUpdate,
+} from "./api.ts";
 import { rememberStep, type ObservedStep } from "./details.ts";
 import {
   IDLE_BACKOFF_POLLS,
+  STREAM_RETRY_BASE_MS,
+  STREAM_RETRY_MAX_MS,
   canOpenStream,
   nextPollDelayMs,
   recordStreamFailure,
@@ -33,11 +44,36 @@ type RerunAttempt =
   | { state: "accepted"; childId: string }
   | ({ known: ReadonlySet<string> } & ({ state: "sending" } | { state: "uncertain"; after: number }));
 
+type TerminalStatus = Exclude<JobStatus, "queued" | "running">;
+
+interface JobSubscriber {
+  onProgress?: (progress: Progress) => void;
+  onStatus?: (status: JobStatus | "cancelling") => void;
+  onSnapshot?: (job: Job | undefined) => void;
+}
+
 const FOCUS_DEBOUNCE_MS = 100;
+const WAIT_FOR_JOB_MAX_RETRIES = 3;
+const WAIT_FOR_JOB_RETRY_BASE_MS = 250;
+
+function abortError(signal: AbortSignal, fallbackMessage = "Aborted"): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage, "AbortError");
+}
+
+function isNonRetryableFetchError(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("status" in error) || typeof error.status !== "number") {
+    return false;
+  }
+  return error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
 
 interface ManagedStream {
   controller: AbortController;
   healthy: boolean;
+}
+
+function isTerminalStatus(status: JobStatus | "cancelling"): status is TerminalStatus {
+  return status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted";
 }
 
 export function createJobsStore(api: JobsApi) {
@@ -51,6 +87,7 @@ export function createJobsStore(api: JobsApi) {
   const reruns = new SvelteMap<string, RerunAttempt>();
   const alternateAttempts = new SvelteMap<string, AlternateAttempt>();
   const dismissed = new SvelteSet<string>();
+  const subscribers = new SvelteMap<string, SvelteSet<JobSubscriber>>();
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
@@ -58,6 +95,12 @@ export function createJobsStore(api: JobsApi) {
   let disconnected = $state(false);
   let updated = $state<number>();
   let snapshotRevision = $state(0);
+  let globalStream: ManagedStream | undefined;
+  let globalStreamId = 0;
+  let globalStreamHealthy = $state(false);
+  let globalStreamUnsupported = false;
+  let globalFailures = 0;
+  let globalRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -69,6 +112,10 @@ export function createJobsStore(api: JobsApi) {
 
   function isHidden() {
     return typeof document !== "undefined" && document.hidden;
+  }
+
+  function isGlobalHealthy() {
+    return globalStreamHealthy && Boolean(globalStream?.healthy && !globalStream.controller.signal.aborted);
   }
 
   function pollDelayMs() {
@@ -84,6 +131,7 @@ export function createJobsStore(api: JobsApi) {
       disconnected,
       activeJobIds,
       healthyStreamIds,
+      globalStreamHealthy: isGlobalHealthy(),
       unchangedIdlePolls,
     });
   }
@@ -97,6 +145,25 @@ export function createJobsStore(api: JobsApi) {
       timer = undefined;
       if (pollDelayMs() !== undefined) void refresh();
     }, delayMs);
+  }
+
+  function notifyProgress(id: string, progress: Progress) {
+    const set = subscribers.get(id);
+    if (!set) return;
+    for (const listener of [...set]) listener.onProgress?.(progress);
+  }
+
+  function notifyStatus(id: string, status: JobStatus | "cancelling") {
+    const set = subscribers.get(id);
+    if (!set) return;
+    for (const listener of [...set]) listener.onStatus?.(status);
+  }
+
+  function notifySnapshots() {
+    for (const [id, set] of subscribers) {
+      const job = jobs.get(id);
+      for (const listener of [...set]) listener.onSnapshot?.(job);
+    }
   }
 
   function onFocusOrVisible() {
@@ -113,6 +180,7 @@ export function createJobsStore(api: JobsApi) {
       focusTimer = undefined;
       if (!scope.signal.aborted && !isHidden()) {
         unchangedIdlePolls = 0;
+        syncStreams();
         void refresh();
       }
     }, FOCUS_DEBOUNCE_MS);
@@ -124,7 +192,135 @@ export function createJobsStore(api: JobsApi) {
     if (next !== history) steps.set(id, next);
   }
 
-  function follow(id: string) {
+  function handleGlobalEvent(event: GlobalStreamUpdate) {
+    const id = event.jobId;
+    if (event.type === "progress") {
+      const seq = event.progress.seq;
+      if (seq !== undefined) {
+        if (seq <= (last.get(id) ?? -1)) return;
+        last.set(id, seq);
+      }
+      updates.set(id, event.progress);
+      recordStep(id, event.progress, ++revision);
+      notifyProgress(id, event.progress);
+      if (!jobs.has(id)) void reconcile(false);
+      return;
+    }
+    notifyStatus(id, event.status);
+    const existing = jobs.get(id);
+    if (!existing) {
+      void reconcile(false);
+      return;
+    }
+    if (isTerminalStatus(event.status)) {
+      if (active(existing)) {
+        const nextJob: Job = { ...existing, status: event.status };
+        jobs.set(id, nextJob);
+        serialized.set(id, JSON.stringify(nextJob));
+        snapshot = [...jobs.values()];
+        updated = Date.now();
+      }
+      updates.delete(id);
+      last.delete(id);
+      void reconcile(false);
+    } else if (event.status !== "cancelling" && existing.status !== event.status) {
+      const nextJob: Job = { ...existing, status: event.status };
+      jobs.set(id, nextJob);
+      serialized.set(id, JSON.stringify(nextJob));
+      snapshot = [...jobs.values()];
+      updated = Date.now();
+      void reconcile(false);
+    } else if (event.status === "cancelling") {
+      void reconcile(false);
+    }
+  }
+
+  function stopGlobalStream() {
+    clearTimeout(globalRetryTimer);
+    globalRetryTimer = undefined;
+    globalStreamHealthy = false;
+    if (globalStream) {
+      globalStreamId += 1;
+      const activeStream = globalStream;
+      globalStream = undefined;
+      activeStream.controller.abort();
+    }
+  }
+
+  function openGlobalStream() {
+    if (
+      !started ||
+      scope.signal.aborted ||
+      disconnected ||
+      globalStreamUnsupported ||
+      globalStream ||
+      typeof api.followGlobal !== "function"
+    ) {
+      return;
+    }
+    clearTimeout(globalRetryTimer);
+    globalRetryTimer = undefined;
+    const controller = new AbortController();
+    const streamId = ++globalStreamId;
+    const managed: ManagedStream = { controller, healthy: false };
+    globalStream = managed;
+    globalStreamHealthy = false;
+
+    const markHealthy = () => {
+      if (controller.signal.aborted || globalStreamId !== streamId || globalStream !== managed) return;
+      if (!managed.healthy) {
+        managed.healthy = true;
+        globalStreamHealthy = true;
+        globalFailures = 0;
+        schedulePoll();
+      }
+    };
+
+    void api
+      .followGlobal(
+        controller.signal,
+        (event) => {
+          if (controller.signal.aborted) return;
+          markHealthy();
+          handleGlobalEvent(event);
+        },
+        markHealthy
+      )
+      .then((result) => {
+        if (result?.unsupported) {
+          globalStreamUnsupported = true;
+        }
+      })
+      .catch(() => {
+        /* Reconnect with exponential backoff and reconcile via list poll. */
+      })
+      .finally(() => {
+        if (globalStreamId === streamId && globalStream === managed) {
+          globalStream = undefined;
+          globalStreamHealthy = false;
+        }
+        if (scope.signal.aborted || controller.signal.aborted) return;
+        if (globalStreamUnsupported) {
+          syncStreams();
+          schedulePoll();
+          return;
+        }
+        globalFailures += 1;
+        const delayMs = Math.min(STREAM_RETRY_BASE_MS * 2 ** (globalFailures - 1), STREAM_RETRY_MAX_MS);
+        schedulePoll();
+        if (!disconnected && !isHidden()) {
+          globalRetryTimer = setTimeout(() => {
+            globalRetryTimer = undefined;
+            if (!scope.signal.aborted && !disconnected && !isHidden()) {
+              void reconcile(false);
+              openGlobalStream();
+            }
+          }, delayMs);
+        }
+      });
+  }
+
+  function followFallbackPerJob(id: string) {
     const controller = new AbortController();
     const managed: ManagedStream = { controller, healthy: false };
     streams.set(id, managed);
@@ -153,7 +349,9 @@ export function createJobsStore(api: JobsApi) {
             }
             updates.set(id, event.progress);
             recordStep(id, event.progress, ++revision);
+            notifyProgress(id, event.progress);
           } else if (event.status !== "running" && event.status !== "queued") {
+            notifyStatus(id, event.status);
             const job = jobs.get(id);
             if (job && active(job) && event.status !== "cancelling") {
               sawTerminal = true;
@@ -180,7 +378,6 @@ export function createJobsStore(api: JobsApi) {
           streams.delete(id);
           updates.delete(id);
           if (failed) {
-            // Back off failed stream opens (such as 503 busy) and rely on timed list polling.
             schedulePoll();
           } else if (!controller.signal.aborted && !scope.signal.aborted) {
             if (!sawTerminal) {
@@ -194,7 +391,26 @@ export function createJobsStore(api: JobsApi) {
       });
   }
 
+  function closeAllFallbackStreams() {
+    for (const [id, managed] of streams) {
+      managed.controller.abort();
+      streams.delete(id);
+      updates.delete(id);
+    }
+  }
+
   function syncStreams() {
+    if (!started || disconnected || scope.signal.aborted) {
+      stopGlobalStream();
+      closeAllFallbackStreams();
+      return;
+    }
+    if (!globalStreamUnsupported && typeof api.followGlobal === "function") {
+      closeAllFallbackStreams();
+      if (!globalStream && !globalRetryTimer) openGlobalStream();
+      return;
+    }
+    // Fallback for servers/mocks without GET /jobs/events.
     const nowMs = Date.now();
     const running = tracking && !disconnected ? userJobs(jobs.values()).filter((job) => job.status === "running") : [];
     const runningIds = new SvelteSet(running.map((job) => job.id));
@@ -204,7 +420,6 @@ export function createJobsStore(api: JobsApi) {
     const analysis = running.filter((job) => job.lane !== "download" && job.kind !== "query");
     const downloads = running.filter((job) => job.lane === "download");
     const queries = running.filter((job) => job.kind === "query" && job.lane !== "download");
-    // Give each work lane a stream before spending the remaining slots.
     const wanted = new SvelteSet(
       [analysis[0], downloads[0], ...analysis.slice(1), ...downloads.slice(1), ...queries]
         .filter((job): job is Job => !!job)
@@ -219,7 +434,7 @@ export function createJobsStore(api: JobsApi) {
       }
     }
     for (const id of wanted) {
-      if (!streams.has(id) && canOpenStream(streamBackoff, id, nowMs)) follow(id);
+      if (!streams.has(id) && canOpenStream(streamBackoff, id, nowMs)) followFallbackPerJob(id);
     }
   }
 
@@ -231,35 +446,38 @@ export function createJobsStore(api: JobsApi) {
         const listed = await api.list(scope.signal, connect);
         if (scope.signal.aborted) return;
         complete = api.lastListComplete?.() === true;
+        const notModified = api.lastListUnchanged?.() === true && updated !== undefined && !disconnected;
         let changed = updated === undefined || disconnected;
-        const current = new SvelteSet(listed.map((job) => job.id));
-        for (const id of jobs.keys()) {
-          if (!current.has(id)) {
-            jobs.delete(id);
-            serialized.delete(id);
-            steps.delete(id);
-            changed = true;
+        if (!notModified) {
+          const current = new SvelteSet(listed.map((job) => job.id));
+          for (const id of jobs.keys()) {
+            if (!current.has(id)) {
+              jobs.delete(id);
+              serialized.delete(id);
+              steps.delete(id);
+              changed = true;
+            }
           }
-        }
-        for (const job of listed) {
-          const encoded = JSON.stringify(job);
-          if (serialized.get(job.id) !== encoded) {
-            serialized.set(job.id, encoded);
-            jobs.set(job.id, job);
-            changed = true;
+          for (const job of listed) {
+            const encoded = JSON.stringify(job);
+            if (serialized.get(job.id) !== encoded) {
+              serialized.set(job.id, encoded);
+              jobs.set(job.id, job);
+              changed = true;
+            }
+            recordStep(job.id, job.progress, observedAt);
+            if (!job.rerun_of) continue;
+            const attempt = reruns.get(job.rerun_of);
+            if (
+              (attempt?.state === "accepted" && attempt.childId === job.id) ||
+              (attempt?.state === "uncertain" && !attempt.known.has(job.id))
+            )
+              reruns.delete(job.rerun_of);
           }
-          recordStep(job.id, job.progress, observedAt);
-          if (!job.rerun_of) continue;
-          const attempt = reruns.get(job.rerun_of);
-          if (
-            (attempt?.state === "accepted" && attempt.childId === job.id) ||
-            (attempt?.state === "uncertain" && !attempt.known.has(job.id))
-          )
-            reruns.delete(job.rerun_of);
-        }
-        if (changed) {
-          snapshot = listed;
-          updated = Date.now();
+          if (changed) {
+            snapshot = listed;
+            updated = Date.now();
+          }
         }
         snapshotRevision = observedAt;
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
@@ -267,6 +485,7 @@ export function createJobsStore(api: JobsApi) {
         const hasActiveJobs = [...jobs.values()].some(active);
         unchangedIdlePolls = changed || hasActiveJobs ? 0 : Math.min(unchangedIdlePolls + 1, IDLE_BACKOFF_POLLS);
         disconnected = false;
+        notifySnapshots();
         syncStreams();
         schedulePoll();
       } catch {
@@ -325,6 +544,199 @@ export function createJobsStore(api: JobsApi) {
     };
   }
 
+  function subscribeJob(id: string, listener: JobSubscriber): () => void {
+    let set = subscribers.get(id);
+    if (!set) {
+      set = new SvelteSet();
+      subscribers.set(id, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = subscribers.get(id);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) subscribers.delete(id);
+    };
+  }
+
+  function watchJob(
+    id: string,
+    onProgress: (progress: Progress) => void,
+    onFinished: (status: TerminalStatus) => void,
+    onStopped?: () => void
+  ): () => void {
+    let done = false;
+    let unsub: () => void = () => {};
+    let sawMissingCount = 0;
+
+    const finish = (status: TerminalStatus) => {
+      if (done) return;
+      done = true;
+      unsub();
+      onFinished(status);
+    };
+
+    const stop = () => {
+      if (done) return;
+      done = true;
+      unsub();
+      onStopped?.();
+    };
+
+    const existing = jobs.get(id);
+    if (existing) {
+      if (isTerminalStatus(existing.status)) {
+        queueMicrotask(() => finish(existing.status as TerminalStatus));
+        return () => {
+          done = true;
+        };
+      }
+      const liveProgress = updates.get(id) ?? existing.progress;
+      if (liveProgress) queueMicrotask(() => !done && onProgress(liveProgress));
+    }
+
+    unsub = subscribeJob(id, {
+      onProgress(progress) {
+        if (!done) onProgress(progress);
+      },
+      onStatus(status) {
+        if (!done && isTerminalStatus(status)) finish(status);
+      },
+      onSnapshot(job) {
+        if (done) return;
+        if (!job) {
+          if (complete) {
+            sawMissingCount += 1;
+            if (sawMissingCount >= 2) stop();
+          }
+          return;
+        }
+        sawMissingCount = 0;
+        if (isTerminalStatus(job.status)) {
+          finish(job.status);
+        } else if (job.progress) {
+          onProgress(updates.get(id) ?? job.progress);
+        }
+      },
+    });
+
+    if (!existing && started && !disconnected) {
+      void reconcile(false);
+    }
+
+    return () => {
+      done = true;
+      unsub();
+    };
+  }
+
+  function waitForJob(id: string, signal: AbortSignal): Promise<Job> {
+    if (signal.aborted) {
+      return Promise.reject(abortError(signal));
+    }
+    if (scope.signal.aborted) {
+      return Promise.reject(abortError(scope.signal, "Jobs store disposed"));
+    }
+    return new Promise<Job>((resolve, reject) => {
+      const waitController = new AbortController();
+      let settled = false;
+      let fetchInFlight = false;
+      let fetchFailures = 0;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
+      let unsub: () => void = () => {};
+
+      const cleanup = () => {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        unsub();
+        signal.removeEventListener("abort", onCallerAbort);
+        scope.signal.removeEventListener("abort", onDisposeAbort);
+        if (!waitController.signal.aborted) waitController.abort();
+      };
+
+      const succeed = (job: Job) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(job);
+      };
+
+      const fail = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      };
+
+      const onCallerAbort = () => {
+        fail(abortError(signal));
+      };
+
+      const onDisposeAbort = () => {
+        fail(abortError(scope.signal, "Jobs store disposed"));
+      };
+
+      const fetchFinal = () => {
+        if (settled || fetchInFlight) return;
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        fetchInFlight = true;
+        void api
+          .get(id, waitController.signal)
+          .then((full) => {
+            fetchInFlight = false;
+            if (settled) return;
+            fetchFailures = 0;
+            if (isTerminalStatus(full.status)) {
+              succeed(full);
+            }
+          })
+          .catch((error: unknown) => {
+            fetchInFlight = false;
+            if (settled) return;
+            if (signal.aborted) {
+              fail(abortError(signal));
+              return;
+            }
+            if (scope.signal.aborted) {
+              fail(abortError(scope.signal, "Jobs store disposed"));
+              return;
+            }
+            fetchFailures += 1;
+            if (isNonRetryableFetchError(error) || fetchFailures > WAIT_FOR_JOB_MAX_RETRIES) {
+              fail(error);
+              return;
+            }
+            const delayMs = WAIT_FOR_JOB_RETRY_BASE_MS * 2 ** (fetchFailures - 1);
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              if (!settled) fetchFinal();
+            }, delayMs);
+          });
+      };
+
+      signal.addEventListener("abort", onCallerAbort, { once: true });
+      scope.signal.addEventListener("abort", onDisposeAbort, { once: true });
+
+      unsub = subscribeJob(id, {
+        onStatus(status) {
+          if (!settled && isTerminalStatus(status)) fetchFinal();
+        },
+        onSnapshot(job) {
+          if (!settled && job && isTerminalStatus(job.status)) fetchFinal();
+        },
+      });
+
+      const existing = jobs.get(id);
+      if (existing && isTerminalStatus(existing.status)) {
+        fetchFinal();
+        return;
+      }
+
+      void reconcile(false);
+    });
+  }
+
   return {
     jobs,
     dismissed,
@@ -352,12 +764,18 @@ export function createJobsStore(api: JobsApi) {
     },
     progress: (job: Job) => updates.get(job.id) ?? job.progress,
     steps: (job: Job) => steps.get(job.id) ?? [],
+    subscribeJob,
+    watchJob,
+    waitForJob,
     setTracking(value: boolean) {
       const entering = value && !tracking;
       tracking = value;
       syncStreams();
       schedulePoll();
       if (entering) void reconcile(true);
+    },
+    get globalStreamHealthy() {
+      return isGlobalHealthy();
     },
     get loading() {
       return loading;
@@ -397,13 +815,15 @@ export function createJobsStore(api: JobsApi) {
       timer = undefined;
       clearTimeout(focusTimer);
       focusTimer = undefined;
+      stopGlobalStream();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onFocusOrVisible);
       }
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", onFocusOrVisible);
       }
-      for (const managed of streams.values()) managed.controller.abort();
+      closeAllFallbackStreams();
+      subscribers.clear();
     },
   };
 }

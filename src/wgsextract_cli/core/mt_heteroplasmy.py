@@ -49,6 +49,10 @@ HOMOPLASMIC_LEVEL = 0.95
 SUPPORTED_LEVEL = 0.10
 EVIDENCE_LEVEL = 0.01
 MIN_DEPTH = 100
+# Width (bp) on each side of the linear chrM 16,569 -> 1 junction where reads
+# spanning the circular origin drop out without shifted-reference realignment.
+CIRCULAR_JUNCTION_FLANK = 300
+JUNCTION_DEPTH_RATIO_WARN = 0.5
 # How far a call's level may differ from its reads' ALT fraction: mutserve
 # prints levels to 2-3 decimals; HG002's calls agree with their reads to 0.0005.
 LEVEL_TOLERANCE = 0.02
@@ -265,6 +269,46 @@ def depth_summary(reads: Mapping[int, Reads], length: int) -> dict[str, float]:
         "min_depth_fraction": sum(d >= MIN_DEPTH for d in depths) / length
         if length
         else 0.0,
+    }
+
+
+def junction_depth_summary(
+    reads: Mapping[int, Reads],
+    length: int,
+    *,
+    flank: int = CIRCULAR_JUNCTION_FLANK,
+) -> dict[str, float]:
+    """Compare read depth near the linear chrM ends (positions ``1..flank``
+    and ``length-flank+1..length``) against the interior, detecting drop-off
+    from circular-origin reads when no shifted mtDNA reference was used."""
+    if length <= 0:
+        return {
+            "junction_median_depth": 0.0,
+            "interior_median_depth": 0.0,
+            "junction_depth_ratio": 1.0,
+        }
+    edge = min(flank, length // 4)
+    if edge <= 0:
+        med = depth_summary(reads, length)["median_depth"]
+        return {
+            "junction_median_depth": med,
+            "interior_median_depth": med,
+            "junction_depth_ratio": 1.0,
+        }
+    junction_depths = [
+        reads[p].depth if p in reads else 0
+        for p in (*range(1, edge + 1), *range(length - edge + 1, length + 1))
+    ]
+    interior_depths = [
+        reads[p].depth if p in reads else 0 for p in range(edge + 1, length - edge + 1)
+    ]
+    junction_med = float(statistics.median(junction_depths))
+    interior_med = float(statistics.median(interior_depths)) if interior_depths else 0.0
+    ratio = junction_med / interior_med if interior_med > 0 else 1.0
+    return {
+        "junction_median_depth": junction_med,
+        "interior_median_depth": interior_med,
+        "junction_depth_ratio": ratio,
     }
 
 

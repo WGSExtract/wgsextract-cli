@@ -45,9 +45,11 @@ in the same position, the last wins. A command's help lists globals in one line.
 
 Try a small region (`--region chrM`, where supported) before a whole genome.
 Large jobs can take hours and hundreds of gigabytes; see
-[resource estimates](resource_estimates.md). Exit codes are 1 for failure,
-2 for usage errors (including missing input), and 3 for missing, unusable or
-too-old required tools. They make commands safe to chain in scripts.
+[resource estimates](resource_estimates.md). Exit code 1 means a general
+failure, 2 a usage error (including missing input), and 3 a recognized
+missing prerequisite such as a tool or reference genome. Some missing data
+still cause exit 1. In scripts, check for any nonzero exit and read the
+[error details](error-codes.md) before retrying.
 
 Literal regions use 1-based positions. `chr20` selects the whole contig,
 `chr20:1000000` selects one base, and `chr20:1000000-2000000` includes both

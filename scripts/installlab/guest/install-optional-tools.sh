@@ -14,7 +14,10 @@ done
 [ -n "$manifest" ] || { echo "No installed CLI manifest under: $*" >&2; exit 1; }
 install_dir="$(dirname "$(dirname "$manifest")")"
 pixi="$install_dir/.pixi/bin/pixi"
-if [ ! -x "$pixi" ]; then
+if [ -x "$pixi" ]; then
+    # Pixi initializes bin/envs in its home even when only installing a project.
+    export PIXI_HOME="$install_dir/.pixi"
+else
     pixi="$(command -v pixi || printf '%s' "$HOME/.pixi/bin/pixi")"
 fi
 PIXI_CACHE_DIR="$install_dir/.pixi/cache" \

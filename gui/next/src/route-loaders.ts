@@ -1,3 +1,4 @@
+import { ensureCatalogueSection } from "./locale.ts";
 import { parseRoute } from "./router.ts";
 import { learnLocation } from "./routes/learn/routes.ts";
 import { referenceSection } from "./references/routes.ts";
@@ -8,7 +9,7 @@ export interface LazyComponent<T> {
   load(): Promise<T>;
 }
 
-function makeLazy<T>(factory: () => Promise<{ default: T }>): LazyComponent<T> {
+export function makeLazy<T>(factory: () => Promise<{ default: T }>): LazyComponent<T> {
   let cached: T | undefined;
   let pending: Promise<T> | undefined;
   return {
@@ -35,12 +36,18 @@ export const AddGenomeRoute = makeLazy(() => import("./AddGenome.svelte"));
 export const DesktopAccessRoute = makeLazy(() => import("./routes/access/DesktopAccess.svelte"));
 export const JobResultRoute = makeLazy(() => import("./jobs/JobResult.svelte"));
 export const JobsPageRoute = makeLazy(() => import("./jobs/JobsPage.svelte"));
-export const LearnPageRoute = makeLazy(() => import("./routes/learn/LearnPage.svelte"));
+export const LearnPageRoute = makeLazy(async () => {
+  const [mod] = await Promise.all([import("./routes/learn/LearnPage.svelte"), ensureCatalogueSection("learn")]);
+  return mod;
+});
 export const ReferencesRoute = makeLazy(() => import("./references/References.svelte"));
 export const ReportIssuePageRoute = makeLazy(() => import("./settings/ReportIssuePage.svelte"));
 export const SettingsPageRoute = makeLazy(() => import("./settings/SettingsPage.svelte"));
 export const StatesPageRoute = makeLazy(() => import("./jobs/StatesPage.svelte"));
-export const TaskRouteView = makeLazy(() => import("./tasks/TaskRoute.svelte"));
+export const TaskRouteView = makeLazy(async () => {
+  const [mod] = await Promise.all([import("./tasks/TaskRoute.svelte"), ensureCatalogueSection("tasks")]);
+  return mod;
+});
 export const ToolsRoute = makeLazy(() => import("./settings/Tools.svelte"));
 export const ViewerViewRoute = makeLazy(() => import("./routes/access/ViewerView.svelte"));
 

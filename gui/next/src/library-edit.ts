@@ -1,4 +1,4 @@
-import { desktopFetch, desktopJson, desktopProblem } from "./desktop-api.ts";
+import { DesktopApiError, desktopFetch, desktopJson, desktopProblem, desktopRequest } from "./desktop-api.ts";
 import type { GenomeFile, Person } from "./library.ts";
 
 export interface Location {
@@ -113,27 +113,25 @@ export type LibraryAction =
   | { kind: "file"; file: GenomeFile; listed: boolean }
   | { kind: "move"; file: GenomeFile; currentPersonId?: string };
 
-export class LibraryError extends Error {
-  readonly status: number;
-  readonly code?: string;
-
+export class LibraryError extends DesktopApiError {
   constructor(status: number, code?: string) {
-    super(code ?? "library_request_failed");
-    this.status = status;
-    this.code = code;
+    super(status, { code, message: code ?? "library_request_failed" });
   }
 }
 
 async function request<T>(path: `/v1/${string}`, signal: AbortSignal, data?: object): Promise<T> {
-  const response = await desktopFetch(path, {
-    signal,
-    ...(data ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {}),
-  });
-  if (!response.ok) {
-    const { code } = await desktopProblem(response);
-    throw new LibraryError(response.status, code);
+  try {
+    const response = await desktopRequest(path, {
+      signal,
+      ...(data ? { method: "POST", json: data } : {}),
+    });
+    return desktopJson<T>(response);
+  } catch (error) {
+    if (error instanceof DesktopApiError) {
+      throw new LibraryError(error.status, error.code);
+    }
+    throw error;
   }
-  return desktopJson<T>(response);
 }
 
 export function browse(location: Location | undefined, signal: AbortSignal) {

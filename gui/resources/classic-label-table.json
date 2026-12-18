@@ -1,0 +1,1258 @@
+{
+  "labels": [
+    [
+      "standardOptionsSectionTitle",
+      "app.standardOptions.title",
+      "Standard UI Options"
+    ],
+    [
+      "languageSectionTitle",
+      "language.setting.title",
+      "Interface Language"
+    ],
+    [
+      "languagePickerLabel",
+      "language.setting.label",
+      "Language"
+    ],
+    [
+      "languageSearchPlaceholder",
+      "language.setting.searchPlaceholder",
+      "Search languages"
+    ],
+    [
+      "languageSystemDefaultLabel",
+      "language.setting.systemDefault",
+      "Use system default"
+    ],
+    [
+      "languageAITranslatedLabel",
+      "language.setting.aiTranslated",
+      "AI translated"
+    ],
+    [
+      "iconSetPickerLabel",
+      "app.iconSet.label",
+      "Icons"
+    ],
+    [
+      "iconSetSwiftSymbolsLabel",
+      "app.iconSet.sfSymbols",
+      "SF Symbols"
+    ],
+    [
+      "iconSetBootstrapIconsLabel",
+      "app.iconSet.bootstrapIcons",
+      "Bootstrap Icons"
+    ],
+    [
+      "iconSetEmojiLabel",
+      "app.iconSet.emoji",
+      "Emoji"
+    ],
+    [
+      "colorThemePickerLabel",
+      "app.colorTheme.label",
+      "Theme"
+    ],
+    [
+      "colorThemeSystemLabel",
+      "app.colorTheme.system",
+      "System"
+    ],
+    [
+      "colorThemeLightLabel",
+      "app.colorTheme.light",
+      "Light"
+    ],
+    [
+      "colorThemeDarkLabel",
+      "app.colorTheme.dark",
+      "Dark"
+    ],
+    [
+      "webUIFontPickerLabel",
+      "app.webUIFont.label",
+      "Web Font"
+    ],
+    [
+      "webUIFontSystemLabel",
+      "app.webUIFont.system",
+      "Current priority"
+    ],
+    [
+      "webUIFontSFProLabel",
+      "app.webUIFont.sfPro",
+      "SF Pro when available"
+    ],
+    [
+      "networkTitle",
+      "app.network.title",
+      "Network & Privacy"
+    ],
+    [
+      "networkConfirmSetup",
+      "app.network.confirmSetup",
+      "Low network mode is active. Run setup and allow large downloads?"
+    ],
+    [
+      "networkConsentQuestion",
+      "app.network.consentQuestion",
+      "Go online to set up this app?"
+    ],
+    [
+      "networkConsentDetail",
+      "app.network.consentDetail",
+      "OK lets setup download tools and public reference data and allows update checks. On limited connections, start setup yourself. Not now keeps startup offline and turns off update checks. You can still start downloads or block all network access in Settings."
+    ],
+    [
+      "networkNotNow",
+      "app.network.notNow",
+      "Not now"
+    ],
+    [
+      "networkSaveError",
+      "app.network.saveError",
+      "Could not save network settings. Try again."
+    ],
+    [
+      "networkMode",
+      "app.network.mode",
+      "Network mode"
+    ],
+    [
+      "nextUIClassicLabel",
+      "app.next.classic",
+      "Classic"
+    ],
+    [
+      "nextUIPreferenceLabel",
+      "app.next.interface",
+      "Interface"
+    ],
+    [
+      "nextUIPreviewLabel",
+      "app.next.preview",
+      "New interface"
+    ],
+    [
+      "uiSwitchBusyLabel",
+      "app.next.switchBusy",
+      "Finish the current setup or wait for jobs to start before switching."
+    ],
+    [
+      "uiSwitchDetachError",
+      "app.next.switchDetachError",
+      "Could not switch without interrupting running jobs. Try again."
+    ],
+    [
+      "uiSwitchHelp",
+      "app.next.switchHelp",
+      "Running jobs keep going."
+    ],
+    [
+      "uiSwitchNewLabel",
+      "app.next.switchNew",
+      "Switch to new"
+    ],
+    [
+      "uiSwitchOnceLabel",
+      "app.next.switchOnce",
+      "Switch once"
+    ],
+    [
+      "uiSwitchSaveError",
+      "app.next.switchSaveError",
+      "The interface preference wasn’t saved."
+    ],
+    [
+      "networkAllowUpdateChecks",
+      "app.network.allowUpdateChecks",
+      "Allow check for updates"
+    ],
+    [
+      "networkAllowUpdateChecksTooltip",
+      "app.network.allowUpdateChecksTooltip",
+      "Check GitHub for a newer version of the app at launch and when setup runs. File > Check for Updates... still works while this is off. Unavailable while Network mode is Off."
+    ],
+    [
+      "networkModeTooltip",
+      "app.network.modeTooltip",
+      "Automatic uses Low on metered, constrained, or unknown connections. Otherwise, Full is used and means no restrictions. Low requires confirmation for large downloads. Off blocks all network access, including the update checks at startup and during setup. To stop only the update checks, turn off Allow check for updates."
+    ],
+    [
+      "networkOffBadgeTitle",
+      "app.network.offBadge.title",
+      "NETWORK OFF"
+    ],
+    [
+      "networkOffBadgeTooltip",
+      "app.network.offBadge.tooltip",
+      "Network mode is Off, so the app makes no network requests. Change it under Setup in Settings."
+    ],
+    [
+      "networkModeAutomatic",
+      "app.network.modeAutomatic",
+      "Automatic"
+    ],
+    [
+      "networkModeFull",
+      "app.network.modeFull",
+      "Full"
+    ],
+    [
+      "networkModeLow",
+      "app.network.modeLow",
+      "Low"
+    ],
+    [
+      "networkModeOff",
+      "app.network.modeOff",
+      "Off"
+    ],
+    [
+      "uiModeLabel",
+      "app.uiMode.label",
+      "Mode"
+    ],
+    [
+      "uiModeBasicLabel",
+      "app.uiMode.basic",
+      "Basic"
+    ],
+    [
+      "uiModeAdvancedLabel",
+      "app.uiMode.advanced",
+      "Advanced"
+    ],
+    [
+      "uiModeBasicTooltip",
+      "app.uiMode.basic.tooltip",
+      "Show the common tasks, with recommended settings chosen for you."
+    ],
+    [
+      "uiModeAdvancedTooltip",
+      "app.uiMode.advanced.tooltip",
+      "Show every feature and option."
+    ],
+    [
+      "viewerTitle",
+      "viewer.title",
+      "Genome viewer"
+    ],
+    [
+      "geneTitle",
+      "gene.title",
+      "Gene page"
+    ],
+    [
+      "terminalMainTabTitle",
+      "app.terminal.mainTab.title",
+      "Jobs"
+    ],
+    [
+      "terminalRunningCountFormat",
+      "app.terminal.runningCount.format",
+      "%{title} · %{count} running"
+    ],
+    [
+      "jobsEmptyLabel",
+      "app.jobs.empty",
+      "No jobs to show yet."
+    ],
+    [
+      "jobsHistoryLabel",
+      "app.jobs.history",
+      "Run history"
+    ],
+    [
+      "jobsHistoryCardUnavailable",
+      "app.jobs.history.cardUnavailable",
+      "This run’s result card is no longer available."
+    ],
+    [
+      "jobsColumnJobLabel",
+      "app.jobs.column.job",
+      "Job"
+    ],
+    [
+      "jobsColumnStatusLabel",
+      "app.jobs.column.status",
+      "Status"
+    ],
+    [
+      "jobsColumnStartedLabel",
+      "app.jobs.column.started",
+      "Started"
+    ],
+    [
+      "jobsColumnFileLabel",
+      "app.jobs.column.file",
+      "File"
+    ],
+    [
+      "jobsColumnActionsLabel",
+      "app.jobs.column.actions",
+      "Actions"
+    ],
+    [
+      "jobsStatusQueuedLabel",
+      "app.jobs.status.queued",
+      "Queued"
+    ],
+    [
+      "jobsStatusRunningLabel",
+      "app.jobs.status.running",
+      "Running"
+    ],
+    [
+      "jobsStatusSucceededLabel",
+      "app.jobs.status.succeeded",
+      "Succeeded"
+    ],
+    [
+      "jobsStatusWarningLabel",
+      "app.jobs.status.warning",
+      "Finished with warnings"
+    ],
+    [
+      "jobsStatusWarningOneFormat",
+      "app.jobs.status.warning.one",
+      "Completed · %{count} warning"
+    ],
+    [
+      "jobsStatusWarningManyFormat",
+      "app.jobs.status.warning.other",
+      "Completed · %{count} warnings"
+    ],
+    [
+      "jobsStatusFailedLabel",
+      "app.jobs.status.failed",
+      "Failed"
+    ],
+    [
+      "jobsStatusCancelledLabel",
+      "app.jobs.status.cancelled",
+      "Cancelled"
+    ],
+    [
+      "jobsStatusUnknownLabel",
+      "app.jobs.status.unknown",
+      "Status unknown"
+    ],
+    [
+      "jobsStopAccessibleLabel",
+      "app.jobs.stop.accessibleLabel",
+      "Stop job: %{title}…"
+    ],
+    [
+      "jobsStopActionLabel",
+      "app.jobs.stop.action",
+      "Stop job…"
+    ],
+    [
+      "jobsDeleteActionLabel",
+      "app.jobs.delete.action",
+      "Delete"
+    ],
+    [
+      "jobsDeleteDisabledLabel",
+      "app.jobs.delete.disabled",
+      "Check jobs in the list first."
+    ],
+    [
+      "jobsDeleteTooltip",
+      "app.jobs.delete.tooltip",
+      "Remove the checked jobs from the list. Their output files are kept."
+    ],
+    [
+      "jobsSelectAllLabel",
+      "app.jobs.selectAll.label",
+      "Check all the jobs listed"
+    ],
+    [
+      "jobsStopConfirmLabel",
+      "app.jobs.stop.confirmButton",
+      "Stop job"
+    ],
+    [
+      "jobsStopConfirmationTitle",
+      "app.jobs.stop.confirmTitle",
+      "Stop job?"
+    ],
+    [
+      "jobsStopFailedLabel",
+      "app.jobs.stop.failed",
+      "Could not request a stop."
+    ],
+    [
+      "jobsStopFileMessage",
+      "app.jobs.stop.fileMessage",
+      "Stop “%{title}” for %{file}?"
+    ],
+    [
+      "jobsStopMessage",
+      "app.jobs.stop.message",
+      "Stop “%{title}”?"
+    ],
+    [
+      "jobsMessagesLabel",
+      "app.jobs.messages",
+      "Messages"
+    ],
+    [
+      "terminalCommandOutputLabel",
+      "app.terminal.commandOutput.label",
+      "Command output"
+    ],
+    [
+      "terminalShowOutputLabel",
+      "app.terminal.showOutput.label",
+      "Show Command Output"
+    ],
+    [
+      "terminalHideOutputLabel",
+      "app.terminal.hideOutput.label",
+      "Hide Command Output"
+    ],
+    [
+      "sidebarShowLabel",
+      "app.sidebar.show.label",
+      "Show Sidebar"
+    ],
+    [
+      "sidebarHideLabel",
+      "app.sidebar.hide.label",
+      "Hide Sidebar"
+    ],
+    [
+      "openBundleWorkspaceTitle",
+      "actions.settings.settings-paths.open-bundle-workspace.title",
+      "Open App Data Folder"
+    ],
+    [
+      "openBundleWorkspaceTooltip",
+      "actions.settings.settings-paths.open-bundle-workspace.tooltip",
+      "Open the app’s internal data folder."
+    ],
+    [
+      "workspaceLocationTitle",
+      "app.workspaceLocation.title",
+      "Users Workspace Location"
+    ],
+    [
+      "workspaceLocationFolderLabel",
+      "app.workspaceLocation.folder.label",
+      "Change {{usersWorkspace}}"
+    ],
+    [
+      "workspaceLocationCurrentLabel",
+      "app.workspaceLocation.current.label",
+      "Current {{usersWorkspace}}"
+    ],
+    [
+      "workspaceLocationUseDefaultTitle",
+      "app.workspaceLocation.useDefault.title",
+      "Use Default"
+    ],
+    [
+      "workspaceLocationNote",
+      "app.workspaceLocation.note",
+      "Holds the settings file and the default location for folders you manage. Moving this workspace moves everything still in it. Folders already moved out of the workspace stay where they are. Allows you to manage where large folders of data are placed in your system."
+    ],
+    [
+      "cloudOutputAdvice",
+      "app.storage.cloudOutputAdvice",
+      "This folder appears to sync to the cloud. Write to a non-synced folder, then copy finished files here if needed."
+    ],
+    [
+      "cloudWorkloadAdvice",
+      "app.storage.cloudWorkloadAdvice",
+      "This folder appears to sync to the cloud. Choose a non-synced local SSD with plenty of free space."
+    ],
+    [
+      "storageSummaryTitle",
+      "app.storage.title",
+      "Storage Used"
+    ],
+    [
+      "storageTotalLabel",
+      "app.storage.total",
+      "Total"
+    ],
+    [
+      "storageAppDataLabel",
+      "app.storage.appData",
+      "GUI App Data"
+    ],
+    [
+      "storageRuntimeLabel",
+      "app.storage.runtime",
+      "Installed tools"
+    ],
+    [
+      "storageWorkspaceLabel",
+      "app.storage.workspace",
+      "Users Workspace"
+    ],
+    [
+      "storageCalculatingLabel",
+      "app.storage.calculating",
+      "Calculating..."
+    ],
+    [
+      "workspaceLocationMoveTitle",
+      "app.workspaceLocation.move.title",
+      "Move"
+    ],
+    [
+      "workspaceLocationMoveConfirm",
+      "app.workspaceLocation.move.confirm",
+      "Move the users workspace and everything in it to %{path}? Running actions are stopped."
+    ],
+    [
+      "workspaceLocationMovingFormat",
+      "app.workspaceLocation.moving.format",
+      "Moving: %{percent}%"
+    ],
+    [
+      "workspaceLocationCancelTitle",
+      "app.workspaceLocation.cancel.title",
+      "Cancel"
+    ],
+    [
+      "workspaceLocationFolderMoveConfirm",
+      "app.workspaceLocation.folderMove.confirm",
+      "Move what is in %{from} to %{path}? Running actions are stopped. Change Setting Only leaves it where it is."
+    ],
+    [
+      "workspaceLocationSettingOnlyTitle",
+      "app.workspaceLocation.settingOnly.title",
+      "Change Setting Only"
+    ],
+    [
+      "workspaceMoveBusy",
+      "app.workspaceLocation.error.busy",
+      "The workspace is in use. Finish running commands, saves or other moves, then try again."
+    ],
+    [
+      "workspaceMoveInProgress",
+      "app.workspaceLocation.error.inProgress",
+      "The workspace is being moved. Try again when the move has finished."
+    ],
+    [
+      "workspaceMoveSettingsLocked",
+      "app.workspaceLocation.error.settingsLocked",
+      "The settings file is locked. Finish saving settings, then try the move again."
+    ],
+    [
+      "workspaceMoveStale",
+      "app.workspaceLocation.error.stale",
+      "Another window moved the workspace. Reopen the app before using it."
+    ],
+    [
+      "workspaceMoveProtectedFolder",
+      "app.workspaceLocation.error.protectedFolder",
+      "This folder contains app data and cannot be moved."
+    ],
+    [
+      "workspaceLocationLinkedFolderFormat",
+      "app.workspaceLocation.linkedFolder.format",
+      "Cannot move a folder from or to the link “%{link}” (target: “%{target}”). Move the target yourself and update the setting, or choose a destination that is not a link."
+    ],
+    [
+      "workspaceLocationRemainingSourceFormat",
+      "app.workspaceLocation.remainingSource.format",
+      "The new location is active. The original folder was kept at %{path}. Check it for files that arrived or changed during the move before deleting it to free space."
+    ],
+    [
+      "workspaceLocationLinkTargetUnavailable",
+      "app.workspaceLocation.linkTargetUnavailable",
+      "unavailable"
+    ],
+    [
+      "terminalCopyTextLabel",
+      "app.terminal.copyText.label",
+      "Copy terminal text"
+    ],
+    [
+      "terminalCopiedTextLabel",
+      "app.terminal.copiedText.label",
+      "Copied!"
+    ],
+    [
+      "setupTitle",
+      "app.setup.status.title",
+      "Setup"
+    ],
+    [
+      "setupBundleChanged",
+      "app.setup.bundleChanged",
+      "The active app changed. Open Setup again."
+    ],
+    [
+      "bundleStateStale",
+      "app.bundle.stateStale",
+      "The app changed in another window — reload to continue."
+    ],
+    [
+      "setupRunButtonTitle",
+      "app.setup.runButton.title",
+      "Run Setup"
+    ],
+    [
+      "setupRerunButtonTitle",
+      "app.setup.rerunButton.title",
+      "Rerun Setup"
+    ],
+    [
+      "setupPromptBodyFormat",
+      "app.setup.prompt.bodyFormat",
+      "Do you want to run setup? %{app} will probably not work properly without running setup."
+    ],
+    [
+      "setupPromptAppNameFallback",
+      "app.setup.prompt.appNameFallback",
+      "This app"
+    ],
+    [
+      "setupInitialInstallSizeFormat",
+      "app.setup.initialInstallSize.format",
+      "Initial setup will install about %{size} GB."
+    ],
+    [
+      "setupDiskSpaceCheckingTitle",
+      "app.setup.diskSpace.checking",
+      "Checking available disk space..."
+    ],
+    [
+      "setupDiskSpaceCheckFailedFormat",
+      "app.setup.diskSpace.checkFailedFormat",
+      "Could not check available disk space: %{error}"
+    ],
+    [
+      "setupRunningTitle",
+      "app.setup.status.running",
+      "Running setup..."
+    ],
+    [
+      "setupNoStepsTitle",
+      "app.setup.status.none",
+      "No setup steps are needed."
+    ],
+    [
+      "setupStatusReadyTitle",
+      "app.setup.status.ready",
+      "Review and run the setup steps."
+    ],
+    [
+      "setupStatusOkTitle",
+      "app.setup.status.ok",
+      "Setup completed successfully."
+    ],
+    [
+      "setupStatusFailedTitle",
+      "app.setup.status.failed",
+      "Setup failed. Review command output for details."
+    ],
+    [
+      "setupToolLabel",
+      "app.setup.tool.label",
+      "Tool"
+    ],
+    [
+      "setupVersionLabel",
+      "app.setup.version.label",
+      "Version"
+    ],
+    [
+      "appVersionDevLabel",
+      "app.version.dev",
+      "Dev"
+    ],
+    [
+      "appVersionDevTooltip",
+      "app.version.devTooltip",
+      "A development build from a source checkout, based on release %{version}. It always counts as out of date."
+    ],
+    [
+      "appVersionOutOfDateTooltip",
+      "app.version.outOfDateTooltip",
+      "A newer version is available. Use File > Check for Updates... or Rerun Setup."
+    ],
+    [
+      "setupStepPendingTitle",
+      "app.setup.step.pending",
+      "Pending"
+    ],
+    [
+      "setupStepRunningTitle",
+      "app.setup.step.running",
+      "Running"
+    ],
+    [
+      "setupStepOkTitle",
+      "app.setup.step.ok",
+      "OK"
+    ],
+    [
+      "setupStepWarningTitle",
+      "app.setup.step.warning",
+      "Warning"
+    ],
+    [
+      "setupStepFailedTitle",
+      "app.setup.step.failed",
+      "Failed"
+    ],
+    [
+      "setupStepUnavailableTitle",
+      "app.setup.step.unavailable",
+      "Unavailable"
+    ],
+    [
+      "setupStepUpdateAvailableTitle",
+      "app.setup.step.updateAvailable",
+      "Update available"
+    ],
+    [
+      "setupStepUpdateCheckOffTitle",
+      "app.setup.step.updateCheckOff",
+      "Off"
+    ],
+    [
+      "setupStepAppUpdateTitle",
+      "app.setup.step.appUpdate",
+      "Check for app updates"
+    ],
+    [
+      "setupStepKindAppUpdateLabel",
+      "app.setup.step.kind.appUpdate",
+      "App updater"
+    ],
+    [
+      "setupStepKindScriptLabel",
+      "app.setup.step.kind.script",
+      "Script"
+    ],
+    [
+      "setupStepKindPathToolLabel",
+      "app.setup.step.kind.pathTool",
+      "Tool on PATH"
+    ],
+    [
+      "setupStepKindHomebrewPackageLabel",
+      "app.setup.step.kind.homebrewPackage",
+      "Homebrew package"
+    ],
+    [
+      "setupStepKindPixiInstallLabel",
+      "app.setup.step.kind.pixiInstall",
+      "Pixi install"
+    ],
+    [
+      "setupStepKindPixiRunLabel",
+      "app.setup.step.kind.pixiRun",
+      "Pixi command"
+    ],
+    [
+      "chooseButtonTitle",
+      "app.pathPicker.chooseButton.title",
+      "Choose..."
+    ],
+    [
+      "pathPickerErrorTitle",
+      "app.pathPicker.error.title",
+      "Could not choose path"
+    ],
+    [
+      "settingsFileLabel",
+      "app.settingsFile.label",
+      "Settings File"
+    ],
+    [
+      "loadButtonTitle",
+      "app.loadButton.title",
+      "Load"
+    ],
+    [
+      "saveButtonTitle",
+      "app.saveButton.title",
+      "Save"
+    ],
+    [
+      "actionsColumnTitle",
+      "app.actionsColumn.title",
+      "Actions"
+    ],
+    [
+      "loadingTitle",
+      "app.loading.title",
+      "Loading..."
+    ],
+    [
+      "refreshingTitle",
+      "app.refreshing.title",
+      "Refreshing..."
+    ],
+    [
+      "retryButtonTitle",
+      "app.retryButton.title",
+      "Retry"
+    ],
+    [
+      "dataSourceCommandUnavailableTitle",
+      "app.dataSource.commandUnavailable.title",
+      "A command needed to load this data is unavailable."
+    ],
+    [
+      "dataSourceDetailsTitle",
+      "app.dataSource.details.title",
+      "Details"
+    ],
+    [
+      "dataSourceLoadFailedTitle",
+      "app.dataSource.loadFailed.title",
+      "Could not load this data."
+    ],
+    [
+      "dataSourceRuntimeMissingTitle",
+      "app.dataSource.runtimeMissing.title",
+      "WGS Extract tools aren’t installed yet."
+    ],
+    [
+      "dataSourceSetupRequiredTitle",
+      "app.dataSource.setupRequired.title",
+      "Finish setting up WGS Extract to use this page"
+    ],
+    [
+      "sectionExpandLabel",
+      "app.section.expand.label",
+      "Expand Section"
+    ],
+    [
+      "sectionExpandAllLabel",
+      "app.section.expandAll.label",
+      "Expand all"
+    ],
+    [
+      "sectionCollapseLabel",
+      "app.section.collapse.label",
+      "Collapse Section"
+    ],
+    [
+      "loadWebUITitle",
+      "app.error.loadWebUI.title",
+      "Could not load Web UI"
+    ],
+    [
+      "libraryEmptyTitle",
+      "app.library.empty",
+      "No library items are defined."
+    ],
+    [
+      "libraryFilterLabel",
+      "app.library.filter.label",
+      "Filter by keyword"
+    ],
+    [
+      "librarySelectAllLabel",
+      "app.library.selectAll.label",
+      "Check all the rows shown"
+    ],
+    [
+      "librarySortColumnTooltip",
+      "app.library.sort.columnTooltip",
+      "Sort by this column. Click again to reverse the order."
+    ],
+    [
+      "librarySortDefaultTitle",
+      "app.library.sort.default.title",
+      "Default Sort"
+    ],
+    [
+      "librarySortDefaultTooltip",
+      "app.library.sort.default.tooltip",
+      "Clear the column sort and show the rows in their original order."
+    ],
+    [
+      "libraryNoMatchesTitle",
+      "app.library.noMatches",
+      "No items match the filter."
+    ],
+    [
+      "actionEstimateLabelFormat",
+      "app.action.estimate.labelFormat",
+      "Estimated time: about %{duration}"
+    ],
+    [
+      "actionMissingInputsFormat",
+      "app.action.missingInputs.format",
+      "Missing: %{inputs}"
+    ],
+    [
+      "actionUnavailableTitle",
+      "app.action.unavailable.title",
+      "This action is not available."
+    ],
+    [
+      "terminalCloseTabLabelFormat",
+      "app.terminal.closeTab.labelFormat",
+      "Close log for %{title}"
+    ],
+    [
+      "terminalExitCodeTitleFormat",
+      "app.terminal.exitCode.titleFormat",
+      "Exit code %{code}"
+    ],
+    [
+      "terminalExitDetailFormat",
+      "app.terminal.exitCode.detailFormat",
+      "%{command} exited with code %{code}."
+    ],
+    [
+      "terminalNonzeroExitSummary",
+      "app.terminal.nonzeroExit.summary",
+      "The command exited with a non-zero status. Check the command output for details."
+    ],
+    [
+      "terminalProcessErrorTitle",
+      "app.terminal.processError.title",
+      "Command failed"
+    ],
+    [
+      "terminalJobSubmissionUnknown",
+      "app.terminal.jobSubmissionUnknown",
+      "The server may still be running this job. Check its status before trying again."
+    ],
+    [
+      "terminalProcessErrorSummary",
+      "app.terminal.processError.summary",
+      "The command could not complete."
+    ],
+    [
+      "configLoadedFormat",
+      "app.config.loaded.format",
+      "Loaded settings from %{path}"
+    ],
+    [
+      "configLoadErrorFormat",
+      "app.config.loadError.format",
+      "Could not load %{label}: %{error}"
+    ],
+    [
+      "configSavedFormat",
+      "app.config.saved.format",
+      "Saved %{count} setting(s) to %{path}"
+    ],
+    [
+      "configSaveErrorFormat",
+      "app.config.saveError.format",
+      "Could not save %{label}: %{error}"
+    ],
+    [
+      "actionPrecheckDiskSpaceTitle",
+      "app.action.precheck.diskSpace.title",
+      "Not enough free disk space"
+    ],
+    [
+      "actionPrecheckDiskSpaceMessageFormat",
+      "app.action.precheck.diskSpace.messageFormat",
+      "Need %{required} GB free at %{path}, only %{available} GB available."
+    ],
+    [
+      "actionPrecheckDiskSpaceInfoTitle",
+      "app.action.precheck.diskSpace.infoTitle",
+      "Disk space estimate"
+    ],
+    [
+      "actionPrecheckDiskSpaceInfoFormat",
+      "app.action.precheck.diskSpace.infoFormat",
+      "Estimated %{required} GB needed at %{path} (%{available} GB free)."
+    ],
+    [
+      "resultTitle",
+      "app.result.title",
+      "Result"
+    ],
+    [
+      "resultStatusOkTitle",
+      "app.result.status.ok",
+      "Completed"
+    ],
+    [
+      "resultStatusFailedTitle",
+      "app.result.status.failed",
+      "Failed"
+    ],
+    [
+      "resultStatusCancelledTitle",
+      "app.result.status.cancelled",
+      "Cancelled"
+    ],
+    [
+      "resultWarningsTitle",
+      "app.result.warnings.title",
+      "Warnings"
+    ],
+    [
+      "resultMetricsTitle",
+      "app.result.metrics.title",
+      "Key metrics"
+    ],
+    [
+      "resultOutputsTitle",
+      "app.result.outputs.title",
+      "Output files"
+    ],
+    [
+      "resultOpenTitle",
+      "app.result.open.title",
+      "Open"
+    ],
+    [
+      "resultRevealTitle",
+      "app.result.reveal.title",
+      "Show in Folder"
+    ],
+    [
+      "resultManifestLabel",
+      "app.result.manifest.label",
+      "Result manifest"
+    ],
+    [
+      "resultDocumentTitle",
+      "app.result.document.title",
+      "Full result (JSON)"
+    ],
+    [
+      "resultUsageTitle",
+      "app.result.usage.title",
+      "Check the selected options"
+    ],
+    [
+      "resultTroubleshootingTitle",
+      "app.result.troubleshooting.title",
+      "Troubleshooting guide"
+    ],
+    [
+      "resultTroubleshootingOpenError",
+      "app.result.troubleshooting.openError",
+      "Could not open the troubleshooting guide"
+    ],
+    [
+      "resultLineageLinkConfirmTitle",
+      "app.result.lineageLink.confirmTitle",
+      "Open external public tree?"
+    ],
+    [
+      "resultLineageLinkConfirmMessage",
+      "app.result.lineageLink.confirmMessage",
+      "This opens %{host} in your browser and sends the predicted haplogroup or marker %{value} in the URL (%{url}). No other sample data is sent."
+    ],
+    [
+      "resultLineageLinkConfirmCancel",
+      "app.result.lineageLink.confirmCancel",
+      "Cancel"
+    ],
+    [
+      "resultLineageLinkConfirmOpen",
+      "app.result.lineageLink.confirmOpen",
+      "Open link"
+    ],
+    [
+      "resultMissingDependencyTitle",
+      "app.result.missingDependency.title",
+      "A required tool is not installed"
+    ],
+    [
+      "resultOpenSetupTitle",
+      "app.result.openSetup.title",
+      "Open Setup"
+    ],
+    [
+      "resultCardTitle",
+      "app.result.card.title",
+      "Result card"
+    ],
+    [
+      "resultCardSourceFormat",
+      "app.result.card.sourceFormat",
+      "Shown from %{file}"
+    ],
+    [
+      "resultCardViewTitle",
+      "app.result.card.view.title",
+      "View Card"
+    ],
+    [
+      "resultCardCloseTitle",
+      "app.result.card.close.title",
+      "Close"
+    ],
+    [
+      "resultCardRerunTitle",
+      "app.result.card.rerun.title",
+      "Force Run Again"
+    ],
+    [
+      "alreadyRunTitle",
+      "app.alreadyRun.title",
+      "Command already run"
+    ],
+    [
+      "alreadyRunMessage",
+      "app.alreadyRun.message",
+      "This command has already been run and its output files are newer than the input:"
+    ],
+    [
+      "alreadyRunQuestion",
+      "app.alreadyRun.question",
+      "Would you like to force run it again?"
+    ],
+    [
+      "alreadyRunForceButtonTitle",
+      "app.alreadyRun.force",
+      "Force Run Again"
+    ],
+    [
+      "alreadyRunCancelButtonTitle",
+      "app.alreadyRun.cancel",
+      "Cancel"
+    ],
+    [
+      "alreadyRunMoreFilesFormat",
+      "app.alreadyRun.moreFiles",
+      "and %{count} more"
+    ],
+    [
+      "prerequisitesTitle",
+      "app.prerequisites.title",
+      "Something this command needs is missing"
+    ],
+    [
+      "prerequisitesMessage",
+      "app.prerequisites.message",
+      "This command needs data or tools that aren't installed yet:"
+    ],
+    [
+      "prerequisitesStillMissingMessage",
+      "app.prerequisites.stillMissing",
+      "It still isn't installed. Install it, or install it yourself and click Continue again."
+    ],
+    [
+      "prerequisitesManualNote",
+      "app.prerequisites.manualNote",
+      "To install it yourself, use the library or Tools pages, then click Continue."
+    ],
+    [
+      "prerequisitesInstallButtonTitle",
+      "app.prerequisites.install",
+      "Install and Continue"
+    ],
+    [
+      "prerequisitesContinueButtonTitle",
+      "app.prerequisites.continue",
+      "Continue"
+    ],
+    [
+      "prerequisitesCancelButtonTitle",
+      "app.prerequisites.cancel",
+      "Cancel"
+    ],
+    [
+      "prerequisitesCheckingTitle",
+      "app.prerequisites.checking",
+      "Checking for required data and tools…"
+    ],
+    [
+      "prerequisitesInstallTitleFormat",
+      "app.prerequisites.installTitleFormat",
+      "Install %{name}"
+    ]
+  ],
+  "prefixSubmaps": [
+    [
+      "certificationStrings",
+      "certification."
+    ],
+    [
+      "viewerStrings",
+      "viewer."
+    ],
+    [
+      "jobHistoryStrings",
+      "app.jobHistory."
+    ],
+    [
+      "workingCopyStrings",
+      "app.workingCopy."
+    ],
+    [
+      "nextSettingsStrings",
+      "app.nextSettings."
+    ],
+    [
+      "nextSetupStrings",
+      "app.nextSetup."
+    ],
+    [
+      "geneStrings",
+      "gene."
+    ]
+  ],
+  "libraryStatusLabels": [
+    [
+      "installed",
+      "library.status.installed",
+      "installed"
+    ],
+    [
+      "unindexed",
+      "library.status.unindexed",
+      "unindexed"
+    ],
+    [
+      "incomplete",
+      "library.status.incomplete",
+      "incomplete"
+    ],
+    [
+      "missing",
+      "library.status.missing",
+      "missing"
+    ],
+    [
+      "unavailable",
+      "library.status.unavailable",
+      "not available"
+    ],
+    [
+      "update-available",
+      "library.status.updateAvailable",
+      "update available"
+    ]
+  ],
+  "libraryTagDefaults": [
+    [
+      "recommended",
+      "library.tags.recommended",
+      "Recommended"
+    ],
+    [
+      "mandatory",
+      "library.tags.mandatory",
+      "Mandatory"
+    ],
+    [
+      "pre-installed",
+      "library.tags.preInstalled",
+      "Pre-Installed"
+    ],
+    [
+      "optional",
+      "library.tags.optional",
+      "Optional"
+    ]
+  ]
+}

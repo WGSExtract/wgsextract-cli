@@ -1,3 +1,4 @@
+import { DesktopApiError, desktopRequest, desktopToken, type ApiPath } from "../desktop-api.ts";
 import { jobHref } from "../jobs/format.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 
@@ -21,44 +22,23 @@ export function localPathProblem(value: string): "notLocal" | "parentComponent" 
   if (path.split(path.startsWith("/") ? "/" : /[/\\]/).includes("..")) return "parentComponent";
 }
 
-function headers(): Record<string, string> {
-  const token =
-    (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__ ??
-    document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content;
-  return token ? { "content-type": "application/json", "x-gfc-token": token } : { "content-type": "application/json" };
-}
-
-export class RequestError extends Error {
-  readonly status: number;
-  readonly code?: string;
-  readonly field?: string;
-  readonly path?: string;
-
+export class RequestError extends DesktopApiError {
   constructor(status: number, code?: string, field?: string, path?: string) {
-    super(`Request failed (${status})`);
-    this.status = status;
-    this.code = code;
-    this.field = field;
-    this.path = path;
+    super(status, { code, field, path, message: `Request failed (${status})` });
   }
 }
 
 async function fetchResponse(path: string, init?: RequestInit): Promise<Response> {
-  const requestHeaders = new Headers(init?.headers);
-  for (const [name, value] of Object.entries(headers())) requestHeaders.set(name, value);
-  const response = await fetch(path, { ...init, headers: requestHeaders, redirect: "error", cache: "no-store" });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as
-      { error?: { code?: unknown; field?: unknown; path?: unknown } } | undefined;
-    const error = body?.error;
-    throw new RequestError(
-      response.status,
-      typeof error?.code === "string" ? error.code : undefined,
-      typeof error?.field === "string" ? error.field : undefined,
-      typeof error?.path === "string" ? error.path : undefined
-    );
+  try {
+    const requestHeaders = new Headers(init?.headers);
+    if (!requestHeaders.has("content-type")) requestHeaders.set("content-type", "application/json");
+    return await desktopRequest(path as ApiPath, { ...init, headers: requestHeaders });
+  } catch (error) {
+    if (error instanceof DesktopApiError) {
+      throw new RequestError(error.status, error.code, error.field, error.path);
+    }
+    throw error;
   }
-  return response;
 }
 
 export async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
@@ -74,7 +54,7 @@ export async function readJobLog(id: string, signal: AbortSignal) {
 }
 
 export async function operationSchema(op: string, signal: AbortSignal): Promise<InputSchema | undefined> {
-  if (import.meta.env.DEV && !headers()["x-gfc-token"] && !__WGSE_MOCK_GUIDED__) return;
+  if (import.meta.env.DEV && !desktopToken() && !__WGSE_MOCK_GUIDED__) return;
   try {
     const value = (await request(`/v1/ops/${op}`, { signal })) as { op?: string; params?: InputSchema } | undefined;
     if (value?.op === op && value.params?.properties) return value.params;

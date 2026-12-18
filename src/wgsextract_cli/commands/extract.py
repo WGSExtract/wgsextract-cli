@@ -41,7 +41,6 @@ from wgsextract_cli.core.raw.dfasta_evidence import (
 )
 from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
-from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.region_selection import (
     READS_EXTRACT_PRESETS,
@@ -59,7 +58,6 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 from wgsextract_cli.core.variant_files import (
-    calculate_bam_md5,
     ensure_vcf_indexed,
     get_chr_name,
     publish_indexed_vcf,
@@ -158,18 +156,9 @@ def require_reference(
     resolved_ref: str | None, task: str, input_path: str | None = None
 ) -> str:
     if not resolved_ref:
-        hint = ""
-        if input_path:
-            header = get_bam_header(input_path) or ""
-            signature = calculate_bam_md5(input_path, header=header)
-            genome = catalog_genome_for(header, signature)
-            if genome:
-                hint = f" Install the matching reference explicitly: wgsextract ref get {genome['code']}"
-        if not hint:
-            hint = " Select the matching reference with wgsextract ref list, then pass its FASTA with --ref."
-        raise UsageError(
-            SHARED_LOG_MESSAGES["ref_required_for"].format(task=task) + hint
-        )
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(task, input_path=input_path)
     return resolved_ref
 
 

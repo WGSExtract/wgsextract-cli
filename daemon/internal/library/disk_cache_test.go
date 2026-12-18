@@ -53,6 +53,7 @@ func TestDiskCacheColdRestartSkipsHeaderAndFingerprintReinspection(t *testing.T)
 	}
 
 	svc1 := NewService(opts)
+	useSettledObservationClock(svc1)
 	snap1, err := svc1.Snapshot(context.Background(), SnapshotOptions{
 		IncludeUnlisted: true,
 		CoverageLookup:  coverageLookup,

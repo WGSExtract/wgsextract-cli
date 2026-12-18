@@ -1,6 +1,6 @@
+import { DesktopApiError, desktopRequest, desktopToken } from "../desktop-api.ts";
 import { readDownloadConsent } from "../jobs/consent.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
-import { desktopToken } from "../settings/api.ts";
 
 export type CatalogGenome = {
   code: string;
@@ -111,36 +111,29 @@ export type ResourceSelection = {
   expected: string;
 };
 
-export class ReferenceRequestError extends Error {
-  readonly status: number;
-  readonly code?: string;
-
+export class ReferenceRequestError extends DesktopApiError {
   constructor(status: number, message?: string, code?: string) {
-    super(message ?? `HTTP ${status}`);
-    this.status = status;
-    this.code = code;
+    super(status, { message: message ?? `HTTP ${status}`, code });
   }
 }
 
 async function request(path: string, body: Record<string, unknown>, signal?: AbortSignal, origin?: SubmissionOrigin) {
-  const headers: Record<string, string> = { "content-type": "application/json", "x-gfc-token": desktopToken() };
+  const headers: Record<string, string> = {};
   if (origin) headers["X-WGSE-Origin"] = originHeader(origin);
-  const response = await fetch(`/api/next/references${path}`, {
-    method: "POST",
-    redirect: "error",
-    signal,
-    headers,
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const data = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
-    throw new ReferenceRequestError(
-      response.status,
-      typeof data?.error === "string" ? data.error : undefined,
-      typeof data?.code === "string" ? data.code : undefined
-    );
+  try {
+    return await desktopRequest(`/api/next/references${path}`, {
+      method: "POST",
+      signal,
+      headers,
+      json: body,
+      timeoutMs: null,
+    });
+  } catch (error) {
+    if (error instanceof DesktopApiError) {
+      throw new ReferenceRequestError(error.status, error.message, error.code);
+    }
+    throw error;
   }
-  return response;
 }
 
 let lastReferencesCache: { token: string; inventory: Inventory } | undefined;

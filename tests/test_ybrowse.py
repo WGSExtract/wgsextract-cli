@@ -379,7 +379,7 @@ def test_a_bootstrap_ybrowse_vcf_is_not_used_issue_509(
     )
     monkeypatch.setitem(settings, "reference_library", str(library))
     out = tmp_path / "output"
-    with pytest.raises(WGSExtractError, match="data get ybrowse"):
+    with pytest.raises(WGSExtractError, match="wgsextract data get ybrowse"):
         run_wgsextract(
             "call",
             "y",

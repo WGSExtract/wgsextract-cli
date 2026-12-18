@@ -9,13 +9,14 @@ import type { GenomeFile } from "../../library.ts";
 import { formatNumber, message } from "../../locale.ts";
 import { text } from "../../strings.ts";
 import type glossary from "../learn/content/glossary.json";
+import type { Params } from "../../tools/schema.ts";
 import { extractFileOrigin, formatLabValue } from "./file-origin.ts";
 import { extractMicroarrayStatsSummary } from "./microarray-stats.ts";
 import { buildName, fileIssue, lineageEvidence, onlineOnlyReason } from "./model.ts";
 
 export type GlossaryTerm = keyof typeof glossary;
 export type FastqcRole = "r1" | "r2";
-export type QualityCardKind = "fastqc" | "vcf" | "dfasta";
+export type QualityCardKind = "fastqc" | "vcf" | "dfasta" | "hfasta";
 
 export interface FormatBadge {
   label: string;
@@ -32,6 +33,7 @@ export function fileFormatBadge(tag: string): FormatBadge {
   if (upper === "BCF") return { label: "BCF", term: "vcf" };
   if (upper === "RAW") return { label: "MICROARRAY", term: "kit" };
   if (upper === "DFASTA" || upper === "DFNA") return { label: "dFASTA", term: "fasta" };
+  if (upper === "HFASTA" || upper === "HFNA") return { label: "hFASTA", term: "fasta" };
   if (upper === "POD5") return { label: "POD5", term: "pod5" };
   if (upper === "UNKNOWN") return { label: text.unknown };
   return { label: tag };
@@ -140,6 +142,14 @@ export function canLaunchQualityCard(input: {
   return true;
 }
 
+/** Extra launch parameters for a FileQualityCard's one-click run.
+ *  hFASTA cards request detailed inspection so single-contig N-count (`unread_bases`) is populated. */
+export function qualityCardExtraParams(kind: QualityCardKind, mate?: GenomeFile): Params | undefined {
+  if (kind === "fastqc" && mate?.path && localPath(mate.path)) return { r2: mate.path };
+  if (kind === "hfasta") return { detailed: true };
+  return undefined;
+}
+
 export interface VcfQcSummary {
   samples?: number;
   variants?: number;
@@ -171,7 +181,10 @@ export interface DfastaInfoSummary {
   contigs?: number;
   totalBases?: number;
   calledBases?: number;
+  unreadBases?: number;
   hetSnvs?: number;
+  homDels?: number;
+  insertions?: number;
   sex?: string;
   indexState?: string;
   integrityIssues?: number;
@@ -186,7 +199,10 @@ export function extractDfastaInfoSummary(job: Pick<SavedResult, "result">): Dfas
   const contigs = nonNegativeInt(metrics?.contig_count);
   const totalBases = nonNegativeInt(metrics?.total_bases);
   const calledBases = nonNegativeInt(metrics?.called_bases);
+  const unreadBases = nonNegativeInt(metrics?.unread_bases);
   const hetSnvs = nonNegativeInt(metrics?.het_snvs);
+  const homDels = nonNegativeInt(metrics?.hom_dels);
+  const insertions = nonNegativeInt(metrics?.insertions);
   const sex = nonEmptyText(metrics?.inferred_sex) ?? nonEmptyText(details?.inferred_sex);
   const indexState = nonEmptyText(metrics?.index_state) ?? nonEmptyText(details?.index_state);
   const integrityIssues = nonNegativeInt(metrics?.integrity_issues);
@@ -195,7 +211,10 @@ export function extractDfastaInfoSummary(job: Pick<SavedResult, "result">): Dfas
     ...(contigs !== undefined ? { contigs } : {}),
     ...(totalBases !== undefined ? { totalBases } : {}),
     ...(calledBases !== undefined ? { calledBases } : {}),
+    ...(unreadBases !== undefined ? { unreadBases } : {}),
     ...(hetSnvs !== undefined ? { hetSnvs } : {}),
+    ...(homDels !== undefined ? { homDels } : {}),
+    ...(insertions !== undefined ? { insertions } : {}),
     ...(sex ? { sex } : {}),
     ...(indexState ? { indexState } : {}),
     ...(integrityIssues !== undefined ? { integrityIssues } : {}),

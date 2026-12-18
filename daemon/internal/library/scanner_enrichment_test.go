@@ -166,6 +166,7 @@ func TestSnapshotCacheFastPathDoesNotDropLineageEnrichment(t *testing.T) {
 	writeFile(t, outVCF, vcfBody)
 
 	svc := NewService(Options{AllowedRoots: []string{root}})
+	useSettledObservationClock(svc)
 	defer func() { _ = svc.Close() }()
 
 	covLookup := func(_ context.Context, _ []CoverageFileTarget, _ func(string, FileStamp) string) map[string]*CoverageSummary {

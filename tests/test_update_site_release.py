@@ -110,34 +110,34 @@ def test_select_verified_version_checks_live_urls() -> None:
 
 
 def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) -> None:
-    # Start clean at v0.15.0, then promote once v0.16.0 is verified.
-    changed = site_release.update_site_files(site_tree, "0.16.0", rebuild_gui_site=True)
+    # Start clean at v0.16.1, then promote once v0.17.0 is verified.
+    changed = site_release.update_site_files(site_tree, "0.17.0", rebuild_gui_site=True)
     assert len(changed) == 5
     cli_home = (site_tree / "site_src/index.md").read_text(encoding="utf-8")
     cli_install = (site_tree / "site_src/install.md").read_text(encoding="utf-8")
     gui_home = (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8")
     gui_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
-    assert "The current release is [v0.16.0]" in cli_home
-    assert "WGS Extract CLI v0.16.0 uses Pixi" in cli_install
+    assert "The current release is [v0.17.0]" in cli_home
+    assert "WGS Extract CLI v0.17.0 uses Pixi" in cli_install
     assert "Since v0.6.6" in cli_install
     expected_url = (
         "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
-        "v0.16.0/WGSExtract_0.16.0_x64-setup.exe"
+        "v0.17.0/WGSExtract_0.17.0_x64-setup.exe"
     )
     assert expected_url in gui_home
     assert expected_url in gui_html
 
     # Without allow_downgrade, public pages never move backwards.
-    assert site_release.update_site_files(site_tree, "0.15.0") == []
+    assert site_release.update_site_files(site_tree, "0.16.1") == []
 
-    # With allow_downgrade (--pin-to-verified), pages revert cleanly to v0.15.0.
+    # With allow_downgrade (--pin-to-verified), pages revert cleanly to v0.16.1.
     reverted = site_release.update_site_files(
-        site_tree, "0.15.0", allow_downgrade=True, rebuild_gui_site=True
+        site_tree, "0.16.1", allow_downgrade=True, rebuild_gui_site=True
     )
     assert len(reverted) == 5
     reverted_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
-    assert "v0.15.0/WGSExtract_0.15.0_x64-setup.exe" in reverted_html
-    assert "0.16.0" not in reverted_html
+    assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in reverted_html
+    assert "0.17.0" not in reverted_html
 
 
 def test_main_refuses_unpublished_version_and_leaves_tree_unchanged(
@@ -147,9 +147,9 @@ def test_main_refuses_unpublished_version_and_leaves_tree_unchanged(
     monkeypatch.setattr(
         site_release,
         "fetch_releases",
-        lambda _repo: [_release_payload("0.15.0")],
+        lambda _repo: [_release_payload("0.16.1")],
     )
-    assert site_release.main(["--version", "0.16.0"]) == 1
+    assert site_release.main(["--version", "0.17.0"]) == 1
     assert (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8") == before
     assert not list(site_tree.rglob("*.sitebump"))
 
@@ -163,15 +163,15 @@ def test_main_from_github_prints_and_updates_only_complete_release(
         site_release,
         "fetch_releases",
         lambda _repo: [
-            _release_payload("0.16.0", omit=("WGSExtract_0.16.0_aarch64.dmg",)),
-            _release_payload("0.15.0"),
+            _release_payload("0.17.0", omit=("WGSExtract_0.17.0_aarch64.dmg",)),
+            _release_payload("0.16.1"),
         ],
     )
     assert site_release.main(["--from-github", "--print-verified-tag"]) == 0
-    assert capsys.readouterr().out.strip() == "v0.15.0"
+    assert capsys.readouterr().out.strip() == "v0.16.1"
 
-    # Pinning leaves files on v0.15.0 when v0.16.0 is incomplete.
+    # Pinning leaves files on v0.16.1 when v0.17.0 is incomplete.
     assert site_release.main(["--from-github", "--pin-to-verified"]) == 0
-    assert "v0.15.0/WGSExtract_0.15.0_x64-setup.exe" in (
+    assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in (
         site_tree / "gui/site_src/index.md"
     ).read_text(encoding="utf-8")

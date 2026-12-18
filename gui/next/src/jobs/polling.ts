@@ -16,6 +16,8 @@ export interface PollScheduleInput {
   disconnected: boolean;
   activeJobIds: readonly string[];
   healthyStreamIds: ReadonlySet<string>;
+  /** True when the single global job SSE stream is open and healthy (GUI-2). */
+  globalStreamHealthy?: boolean;
   /** Consecutive unchanged idle polls since the last change, active job, or focus return. */
   unchangedIdlePolls?: number;
 }
@@ -28,6 +30,7 @@ export function nextPollDelayMs(
 ): number | undefined {
   if (!input.started || input.aborted || input.hidden) return undefined;
   if (input.disconnected) return activeIntervalMs;
+  if (input.globalStreamHealthy) return undefined;
   if (input.activeJobIds.length === 0) {
     const idlePolls = input.unchangedIdlePolls ?? IDLE_BACKOFF_POLLS;
     return idlePolls < IDLE_BACKOFF_POLLS ? activeIntervalMs : idleIntervalMs;

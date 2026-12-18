@@ -123,6 +123,7 @@ def upstream_bwa_records(tmp_path_factory):
     """Align the shared short reads once with upstream bwa (without samblaster,
     matching ``bwa_bin``) for parity checks."""
     import os
+    import sys
 
     from tests.fake_tool_launchers import HOST_IS_WINDOWS
 
@@ -139,6 +140,8 @@ def upstream_bwa_records(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("PATH", str(bindir))
         mp.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+        # As fake_pixi does: a Pixi sys.prefix would supply its own samblaster.
+        mp.setattr(sys, "prefix", str(root / "host-python"))
         install_tool_version_cache(mp)
         reads = _prepared_short_reads(root, index_bwa=True)
         upstream, _ = _align(reads, root / "off", "--native-aligners", "off")

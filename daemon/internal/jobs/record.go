@@ -14,11 +14,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
@@ -2291,10 +2293,255 @@ func OpenJobLogInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error)
 	return f, info, nil
 }
 
+const (
+	logGenerationAnchorBytes int64 = 256
+	logGenerationEmpty             = "v2-empty"
+)
+
+// LogStreamMeta describes the file boundary and cursor-bound file-generation identity for a streamed log response.
+type LogStreamMeta struct {
+	Start      int64
+	End        int64
+	Size       int64
+	Truncated  bool
+	Generation string
+	Reset      bool
+}
+
+type parsedLogGeneration struct {
+	fileID       string
+	prefixLen    int64
+	prefixHash   string
+	deliveredEnd int64
+	tailHash     string
+}
+
+func isLowerHex32(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// computeLogGeneration binds a log cursor token to the file's device/inode identity,
+// its leading prefix (up to logGenerationAnchorBytes bytes), the exact deliveredEnd offset,
+// and the trailing content window immediately preceding deliveredEnd.
+func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
+	if f == nil {
+		return logGenerationEmpty, nil
+	}
+	meta, err := confined.FileHandleMeta(f)
+	if err != nil {
+		return "", err
+	}
+	if deliveredEnd < 0 {
+		deliveredEnd = 0
+	}
+	if deliveredEnd > meta.Size {
+		return "", io.ErrUnexpectedEOF
+	}
+	prefixLen := deliveredEnd
+	if prefixLen > logGenerationAnchorBytes {
+		prefixLen = logGenerationAnchorBytes
+	}
+
+	fh := sha256.New()
+	_, _ = fmt.Fprintf(fh, "wgse-log-gen-v2-file\x00%d:%d", meta.Dev, meta.Ino)
+	fileID := hex.EncodeToString(fh.Sum(nil)[:16])
+
+	ph := sha256.New()
+	_, _ = fmt.Fprintf(ph, "wgse-log-gen-v2-prefix\x00%d:%d:%d\x00", meta.Dev, meta.Ino, prefixLen)
+	if prefixLen > 0 {
+		prefix := make([]byte, prefixLen)
+		n, rerr := f.ReadAt(prefix, 0)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return "", rerr
+		}
+		if int64(n) < prefixLen {
+			return "", io.ErrUnexpectedEOF
+		}
+		_, _ = ph.Write(prefix[:n])
+	}
+	prefixHash := hex.EncodeToString(ph.Sum(nil)[:16])
+
+	tailStart := deliveredEnd - logGenerationAnchorBytes
+	if tailStart < 0 {
+		tailStart = 0
+	}
+	tailLen := deliveredEnd - tailStart
+	th := sha256.New()
+	_, _ = fmt.Fprintf(th, "wgse-log-gen-v2-tail\x00%d:%d:%d:%d\x00", meta.Dev, meta.Ino, tailStart, tailLen)
+	if tailLen > 0 {
+		tail := make([]byte, tailLen)
+		n, rerr := f.ReadAt(tail, tailStart)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return "", rerr
+		}
+		if int64(n) < tailLen {
+			return "", io.ErrUnexpectedEOF
+		}
+		_, _ = th.Write(tail[:n])
+	}
+	tailHash := hex.EncodeToString(th.Sum(nil)[:16])
+
+	return fmt.Sprintf("v2:%s:%d:%s:%d:%s", fileID, prefixLen, prefixHash, deliveredEnd, tailHash), nil
+}
+
+func parseLogGeneration(gen string) (parsedLogGeneration, bool) {
+	parts := strings.Split(gen, ":")
+	if len(parts) != 6 || parts[0] != "v2" {
+		return parsedLogGeneration{}, false
+	}
+	if !isLowerHex32(parts[1]) || !isLowerHex32(parts[3]) || !isLowerHex32(parts[5]) {
+		return parsedLogGeneration{}, false
+	}
+	prefixLen, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || prefixLen < 0 || prefixLen > logGenerationAnchorBytes {
+		return parsedLogGeneration{}, false
+	}
+	deliveredEnd, err := strconv.ParseInt(parts[4], 10, 64)
+	if err != nil || deliveredEnd < 0 {
+		return parsedLogGeneration{}, false
+	}
+	wantPrefixLen := deliveredEnd
+	if wantPrefixLen > logGenerationAnchorBytes {
+		wantPrefixLen = logGenerationAnchorBytes
+	}
+	if prefixLen != wantPrefixLen {
+		return parsedLogGeneration{}, false
+	}
+	return parsedLogGeneration{
+		fileID:       parts[1],
+		prefixLen:    prefixLen,
+		prefixHash:   parts[3],
+		deliveredEnd: deliveredEnd,
+		tailHash:     parts[5],
+	}, true
+}
+
+func verifyLogGeneration(f *os.File, from, safeEnd int64, sinceGeneration string) (bool, string) {
+	if sinceGeneration == "" {
+		return true, ""
+	}
+	if f == nil {
+		return sinceGeneration == logGenerationEmpty, logGenerationEmpty
+	}
+	parsed, ok := parseLogGeneration(sinceGeneration)
+	if !ok {
+		return false, ""
+	}
+	if parsed.deliveredEnd != from {
+		return false, ""
+	}
+	if parsed.deliveredEnd == 0 {
+		expected, err := computeLogGeneration(f, 0)
+		if err != nil || expected != sinceGeneration {
+			return false, ""
+		}
+		if safeEnd > 0 {
+			// File grew from empty to non-empty; reset once so the client receives a content-anchored generation.
+			return false, ""
+		}
+		return true, expected
+	}
+	if safeEnd < parsed.deliveredEnd {
+		return false, ""
+	}
+	expected, err := computeLogGeneration(f, parsed.deliveredEnd)
+	if err != nil || expected != sinceGeneration {
+		return false, ""
+	}
+	return true, expected
+}
+
+func safeIncrementalEnd(f *os.File, start, size int64, holdIncomplete bool) int64 {
+	if !holdIncomplete || f == nil || size <= start {
+		return size
+	}
+	probeLen := size - start
+	if probeLen > utf8.UTFMax {
+		probeLen = utf8.UTFMax
+	}
+	var tail [utf8.UTFMax]byte
+	probeStart := size - probeLen
+	n, err := f.ReadAt(tail[:probeLen], probeStart)
+	if n <= 0 || (err != nil && !errors.Is(err, io.EOF)) {
+		return size
+	}
+	slice := tail[:n]
+	if split := trailingIncompleteUTF8Start(slice); split < len(slice) {
+		end := probeStart + int64(split)
+		if end < start {
+			return start
+		}
+		return end
+	}
+	if slice[len(slice)-1] == '\r' {
+		end := probeStart + int64(len(slice)-1)
+		if end < start {
+			return start
+		}
+		return end
+	}
+	return size
+}
+
+func previewSnapshotBounds(f *os.File, size int64, tail int, maxBytes int64, holdIncomplete bool) (int64, int64, error) {
+	if size == 0 {
+		return 0, 0, nil
+	}
+	var floor int64
+	if maxBytes > 0 && size > maxBytes {
+		floor = size - maxBytes
+	}
+	start := floor
+	if tail > 0 {
+		start = tailStartOffset(f, size, tail, floor)
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return 0, 0, err
+	}
+	if start == floor && start > 0 {
+		// Skip up to 3 UTF-8 continuation bytes when maxBytes cut mid-rune.
+		var one [1]byte
+		for i := 0; i < 3; i++ {
+			n, rerr := f.Read(one[:])
+			if n == 0 || rerr != nil || (one[0]&0xC0) != 0x80 {
+				break
+			}
+			start++
+		}
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return 0, 0, err
+		}
+	}
+	end := safeIncrementalEnd(f, start, size, holdIncomplete)
+	if end < start {
+		end = start
+	}
+	return start, end, nil
+}
+
 // StreamJobLogInRoot streams a bounded tail snapshot of name inside root directly to dst in
 // fixed 64 KiB chunks with incremental UTF-8 and CR/CRLF->LF normalization (never buffering
 // the selected range in memory).
 func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, onHeader func(truncated bool), dst io.Writer) error {
+	return StreamJobLogInRootWithSize(root, name, tail, maxBytes, func(truncated bool, _ int64) {
+		if onHeader != nil {
+			onHeader(truncated)
+		}
+	}, dst)
+}
+
+// StreamJobLogInRootWithSize streams a bounded tail snapshot of name inside root and passes
+// both the truncation flag and the exact end byte offset read from the file to onHeader.
+func StreamJobLogInRootWithSize(root *os.Root, name string, tail int, maxBytes int64, onHeader func(truncated bool, size int64), dst io.Writer) error {
 	if tail < 0 || maxBytes < 0 {
 		return &RequestError{
 			Status:  http.StatusBadRequest,
@@ -2308,7 +2555,7 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 	}
 	if f == nil {
 		if onHeader != nil {
-			onHeader(false)
+			onHeader(false, 0)
 		}
 		return nil
 	}
@@ -2317,23 +2564,188 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 	size := info.Size()
 	if size == 0 {
 		if onHeader != nil {
-			onHeader(false)
+			onHeader(false, 0)
 		}
 		return nil
 	}
-	var floor int64
-	if maxBytes > 0 && size > maxBytes {
-		floor = size - maxBytes
+	start, end, err := previewSnapshotBounds(f, size, tail, maxBytes, false)
+	if err != nil {
+		return err
 	}
-	start := floor
-	if tail > 0 {
-		start = tailStartOffset(f, size, tail, floor)
+	if onHeader != nil {
+		onHeader(start > 0, end)
+	}
+	if start >= end || dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, end-start, dst, true)
+}
+
+// StreamJobLogPreviewInRoot streams an incremental-safe bounded tail preview of name inside root.
+// It never injects a synthetic trailing newline, holds back incomplete trailing UTF-8 bytes and
+// a trailing lone CR while active is true, and reports a stable file-generation token in LogStreamMeta.
+func StreamJobLogPreviewInRoot(
+	root *os.Root,
+	name string,
+	tail int,
+	maxBytes int64,
+	active bool,
+	onHeader func(LogStreamMeta),
+	dst io.Writer,
+) error {
+	if tail < 0 || maxBytes < 0 {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "tail and max_bytes must be nonnegative integers.",
+		}
+	}
+	f, info, err := OpenJobLogInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		if onHeader != nil {
+			onHeader(LogStreamMeta{Generation: logGenerationEmpty})
+		}
+		return nil
+	}
+	defer f.Close()
+
+	size := info.Size()
+	start, end, err := previewSnapshotBounds(f, size, tail, maxBytes, active)
+	if err != nil {
+		return err
+	}
+	gen, _ := computeLogGeneration(f, end)
+	if onHeader != nil {
+		onHeader(LogStreamMeta{
+			Start:      start,
+			End:        end,
+			Size:       size,
+			Truncated:  start > 0,
+			Generation: gen,
+		})
+	}
+	if start >= end || dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, end-start, dst, false)
+}
+
+// StreamJobLogRangeInRoot streams new normalized UTF-8 log bytes starting at byte offset `from`
+// (bounded to at most `maxBytes` of the newest tail if the log grew past `maxBytes`).
+// While active is true, incomplete trailing UTF-8 sequences and a trailing lone CR are held back
+// so the byte cursor only advances across safe boundaries. When sinceGeneration does not match
+// the open file's device/inode identity, prefix anchor, deliveredEnd cursor, and trailing content
+// window ending at `from`, it streams a fresh bounded snapshot with Reset=true.
+func StreamJobLogRangeInRoot(
+	root *os.Root,
+	name string,
+	from int64,
+	tail int,
+	maxBytes int64,
+	active bool,
+	sinceGeneration string,
+	onHeader func(LogStreamMeta),
+	dst io.Writer,
+) error {
+	if from < 0 || tail < 0 || maxBytes < 0 {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "offset, tail, and max_bytes must be nonnegative integers.",
+		}
+	}
+	f, info, err := OpenJobLogInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		matched, gen := verifyLogGeneration(nil, from, 0, sinceGeneration)
+		if gen == "" {
+			gen = logGenerationEmpty
+		}
+		if onHeader != nil {
+			start := from
+			if !matched {
+				start = 0
+			}
+			onHeader(LogStreamMeta{
+				Start:      start,
+				End:        0,
+				Size:       0,
+				Generation: gen,
+				Reset:      !matched,
+			})
+		}
+		return nil
+	}
+	defer f.Close()
+
+	size := info.Size()
+	safeEnd := safeIncrementalEnd(f, 0, size, active)
+	matched, verifiedGen := verifyLogGeneration(f, from, safeEnd, sinceGeneration)
+	if !matched {
+		start, end, berr := previewSnapshotBounds(f, size, tail, maxBytes, active)
+		if berr != nil {
+			return berr
+		}
+		resetGen, _ := computeLogGeneration(f, end)
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      start,
+				End:        end,
+				Size:       size,
+				Truncated:  start > 0,
+				Generation: resetGen,
+				Reset:      true,
+			})
+		}
+		if start >= end || dst == nil {
+			return nil
+		}
+		return streamNormalizedLog(f, end-start, dst, false)
+	}
+
+	if from > size {
+		gen, _ := computeLogGeneration(f, safeEnd)
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      from,
+				End:        safeEnd,
+				Size:       size,
+				Generation: gen,
+			})
+		}
+		return nil
+	}
+	end := safeIncrementalEnd(f, from, size, active)
+	if from >= end {
+		gen := verifiedGen
+		if gen == "" {
+			gen, _ = computeLogGeneration(f, end)
+		}
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      from,
+				End:        end,
+				Size:       size,
+				Generation: gen,
+			})
+		}
+		return nil
+	}
+	start := from
+	jumped := false
+	if maxBytes > 0 && end-start > maxBytes {
+		start = end - maxBytes
+		jumped = true
 	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return err
 	}
-	if start == floor && start > 0 {
-		// Skip up to 3 UTF-8 continuation bytes when maxBytes cut mid-rune.
+	if jumped && start > 0 {
 		var one [1]byte
 		for i := 0; i < 3; i++ {
 			n, rerr := f.Read(one[:])
@@ -2346,13 +2758,35 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 			return err
 		}
 	}
-	if onHeader != nil {
-		onHeader(start > 0)
-	}
-	if start >= size || dst == nil {
+	if start >= end {
+		gen := verifiedGen
+		if gen == "" {
+			gen, _ = computeLogGeneration(f, from)
+		}
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      from,
+				End:        from,
+				Size:       size,
+				Generation: gen,
+			})
+		}
 		return nil
 	}
-	return streamNormalizedLog(f, size-start, dst)
+	nextGen, _ := computeLogGeneration(f, end)
+	if onHeader != nil {
+		onHeader(LogStreamMeta{
+			Start:      start,
+			End:        end,
+			Size:       size,
+			Truncated:  jumped,
+			Generation: nextGen,
+		})
+	}
+	if dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, end-start, dst, false)
 }
 
 // ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization.
@@ -2383,7 +2817,7 @@ func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
 	return buf.Bytes(), truncated, nil
 }
 
-func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer) error {
+func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer, ensureTrailingLF bool) error {
 	const chunkSize = 64 * 1024
 	buf := make([]byte, chunkSize)
 	var (
@@ -2468,7 +2902,7 @@ func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer) error {
 			return err
 		}
 	}
-	if wroteAny && !endedLF {
+	if ensureTrailingLF && wroteAny && !endedLF {
 		if _, err := dst.Write([]byte{'\n'}); err != nil {
 			return err
 		}

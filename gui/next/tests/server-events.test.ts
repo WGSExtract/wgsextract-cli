@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBeingMadeWatchers } from "../src/being-made-watchers.ts";
 import { watchJob, type JobUpdate, type Library } from "../src/library.ts";
-import { watchServerEvents } from "../src/server-events.ts";
+import { streamServerEventsOnce, watchServerEvents } from "../src/server-events.ts";
 import * as formValidation from "../src/tools/form-validation.ts";
 import { exploreSchedules, installControlledTimers } from "./schedule.ts";
 
@@ -866,4 +866,154 @@ test("#2648: watchJob SSE 503 exhaustion, fallback status polling, and teardown 
     };
   });
   assert.ok(schedules > 1);
+});
+
+test("#2785: streamServerEventsOnce forwards Last-Event-ID, decodes multi-line frames, ignores keepalives, and returns HTTP status on failure", async (t) => {
+  const encoder = new TextEncoder();
+  let seenLastEventId: string | null = null;
+  let call = 0;
+  installMockEnvironment(t, (_path, init) => {
+    call += 1;
+    seenLastEventId = new Headers(init?.headers).get("last-event-id");
+    if (call === 2) {
+      return new Response("gone", { status: 404 });
+    }
+    if (call === 3) {
+      return new Response("unauthorized", { status: 401 });
+    }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            ": keepalive\n\n" + "id: 7\n" + "event: progress\n" + "data: first line\n" + "data: second line\n\n"
+          )
+        );
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+  });
+
+  const frames: Array<{ id?: string; event: string; data: string }> = [];
+  let opened = 0;
+  let healthy = 0;
+  const okResult = await streamServerEventsOnce(
+    "/api/next/jobs/events",
+    (event, data, id) => {
+      frames.push({ id, event, data });
+    },
+    {
+      signal: new AbortController().signal,
+      lastEventId: "6",
+      onOpen: () => {
+        opened += 1;
+      },
+      onHealthy: () => {
+        healthy += 1;
+      },
+    }
+  );
+  assert.equal(seenLastEventId, "6");
+  assert.equal(opened, 1);
+  assert.ok(healthy >= 1);
+  assert.equal(okResult.status, 200);
+  assert.equal(okResult.lastId, "7");
+  assert.deepEqual(frames, [{ id: "7", event: "progress", data: "first line\nsecond line" }]);
+
+  const notFound = await streamServerEventsOnce("/api/next/jobs/events", () => undefined, {
+    signal: new AbortController().signal,
+  });
+  assert.equal(notFound.status, 404);
+
+  let unauthorizedCalls = 0;
+  const unauth = await streamServerEventsOnce("/api/next/jobs/events", () => undefined, {
+    signal: new AbortController().signal,
+    onUnauthorized: () => {
+      unauthorizedCalls += 1;
+    },
+  });
+  assert.equal(unauth.status, 401);
+  assert.equal(unauthorizedCalls, 1);
+});
+
+test("#2785: watchServerEvents preserves last accepted Last-Event-ID across read error and heartbeat timeout interrupts", async (t) => {
+  const encoder = new TextEncoder();
+  const seenLastIds: Array<string | null> = [];
+  const received: Array<{ id?: string; data: string }> = [];
+  let attempt = 0;
+
+  installMockEnvironment(t, (_path, init) => {
+    const headers = new Headers(init?.headers);
+    seenLastIds.push(headers.get("last-event-id"));
+    attempt += 1;
+
+    if (attempt === 1) {
+      // Stream 1 delivers accepted frames 41 and 42, starts an incomplete frame 43, then errors on read.
+      let pulled = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          if (pulled === 1) {
+            controller.enqueue(
+              encoder.encode("id: 41\ndata: first\n\nid: 42\ndata: second\n\nid: 43\ndata: partial-without-end")
+            );
+            return;
+          }
+          controller.error(new Error("connection reset by peer"));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+
+    if (attempt === 2) {
+      // Stream 2 delivers accepted frame 77, then stalls until heartbeatTimeoutMs interrupts it.
+      let pulled = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          if (pulled === 1) {
+            controller.enqueue(encoder.encode("id: 77\ndata: resumed\n\n"));
+            return;
+          }
+          // Leave reader.read() pending so heartbeat timeout fires.
+          return new Promise<void>(() => undefined);
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+
+    // Stream 3 stops cleanly after recording its Last-Event-ID header.
+    return new Response("done", { status: 410 });
+  });
+
+  let stopReason: string | undefined;
+  const stop = watchServerEvents(
+    "/v1/jobs/j-resume/events",
+    (_event, data, id) => {
+      received.push({ id, data });
+    },
+    () => undefined,
+    {
+      baseDelayMs: 5,
+      maxDelayMs: 10,
+      heartbeatTimeoutMs: 25,
+      onStop: (reason) => {
+        stopReason = reason;
+      },
+    }
+  );
+  t.after(stop);
+
+  const deadline = Date.now() + 2_000;
+  while (stopReason === undefined && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.equal(stopReason, "client_error");
+  assert.deepEqual(received, [
+    { id: "41", data: "first" },
+    { id: "42", data: "second" },
+    { id: "77", data: "resumed" },
+  ]);
+  assert.deepEqual(seenLastIds, [null, "42", "77"]);
 });

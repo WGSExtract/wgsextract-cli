@@ -2,6 +2,7 @@ import errno
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import signal
@@ -232,6 +233,15 @@ def _persistent_version_cache_path() -> Path:
     return wgsextract_cache_root() / "tool-versions" / f"{lock_key}.json"
 
 
+def _persistent_version_key(key: tuple[str, ...]) -> str:
+    """The on-disk entry key: the probe command plus the platform identity.
+
+    Unlike the in-memory cache, the file is shared by every process that uses
+    this cache root, which can run under another architecture (Rosetta, x64
+    emulation on Windows on Arm)."""
+    return json.dumps([sys.platform, platform.machine(), *key], separators=(",", ":"))
+
+
 def _serialize_fingerprint(fingerprint: tuple[object, ...]) -> list[object]:
     def _encode(value: object) -> object:
         if isinstance(value, Path):
@@ -259,7 +269,7 @@ def _load_persistent_version(
     entries = payload.get("entries")
     if not isinstance(entries, dict):
         return None
-    serialized_key = json.dumps(list(key), separators=(",", ":"))
+    serialized_key = _persistent_version_key(key)
     entry = entries.get(serialized_key)
     if not isinstance(entry, dict):
         return None
@@ -279,7 +289,7 @@ def _store_persistent_version(
     from wgsextract_cli.core.atomic_output import atomic_write
 
     path = _persistent_version_cache_path()
-    serialized_key = json.dumps(list(key), separators=(",", ":"))
+    serialized_key = _persistent_version_key(key)
     serialized_fp = _serialize_fingerprint(fingerprint)
     try:
         with _VERSION_CACHE_LOCK:

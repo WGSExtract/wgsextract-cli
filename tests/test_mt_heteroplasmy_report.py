@@ -981,3 +981,27 @@ def test_1175_invalid_calls_file_never_produces_a_supported_negative(
     section = report["sections"]["mitochondrial"]
     assert "mt_evidence_missing" in {warning["code"] for warning in section["warnings"]}
     assert _sites(report)["m.1555A>G"]["state"] == "not_assessed"
+
+
+def test_2787_junction_depth_summary_detects_circular_origin_dropoff():
+    from wgsextract_cli.core import mt_heteroplasmy as mt
+
+    def _site(depth: int) -> mt.Reads:
+        half = depth // 2
+        return mt.Reads("A", half, depth - half, {"A": 1.0}, {"A": 1.0})
+
+    length = 16569
+    uniform = {p: _site(400) for p in range(1, length + 1)}
+    uniform_summary = mt.junction_depth_summary(uniform, length)
+    assert uniform_summary["junction_median_depth"] == 400.0
+    assert uniform_summary["interior_median_depth"] == 400.0
+    assert uniform_summary["junction_depth_ratio"] == 1.0
+
+    dropped = {
+        p: _site(80 if p <= 300 or p > length - 300 else 400)
+        for p in range(1, length + 1)
+    }
+    dropped_summary = mt.junction_depth_summary(dropped, length)
+    assert dropped_summary["junction_median_depth"] == 80.0
+    assert dropped_summary["interior_median_depth"] == 400.0
+    assert dropped_summary["junction_depth_ratio"] < mt.JUNCTION_DEPTH_RATIO_WARN

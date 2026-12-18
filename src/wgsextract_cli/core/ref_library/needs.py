@@ -38,6 +38,7 @@ GENOME_COMMANDS = frozenset(
         "microarray make",
         "qc contamination",
         "consensus dfasta",
+        "consensus hfasta",
         "health cyp2d6",
         "health repeats",
         "call all",
@@ -865,3 +866,84 @@ def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingRefere
             ],
         )
     ]
+
+
+def missing_reference_error(
+    task: str,
+    *,
+    input_path: str | Path | None = None,
+    header: str | None = None,
+    signature: str | None = None,
+    ref: str | Path | None = None,
+    message: str | None = None,
+) -> Any:
+    """Build a ``CodedError('reference_missing', ...)`` naming the needed
+    reference genome and how to install it whenever identifiable."""
+    import os
+    import shlex
+
+    from wgsextract_cli.core.errors import ArtifactProblem, CodedError
+
+    artifact_source = (
+        os.fspath(ref)
+        if ref is not None
+        else (os.fspath(input_path) if input_path is not None else "")
+    )
+    artifact = ArtifactProblem(artifact_source) if artifact_source else None
+    if message:
+        return CodedError("reference_missing", message, artifact=artifact)
+
+    ref_text = os.fspath(ref) if ref is not None else None
+    library_opt = _library_option(ref_text)
+    input_text = os.fspath(input_path) if input_path is not None else None
+
+    resolved_header = header or ""
+    resolved_sig = signature
+    if not resolved_header and input_text:
+        low = input_text.lower()
+        if low.endswith((".bam", ".cram")) and Path(input_text).is_file():
+            try:
+                from wgsextract_cli.core.alignment.metadata import get_bam_header
+
+                resolved_header = get_bam_header(input_text) or ""
+            except Exception:
+                resolved_header = ""
+    if resolved_header and not resolved_sig and input_text:
+        try:
+            from wgsextract_cli.core.variant_files import calculate_bam_md5
+
+            resolved_sig = calculate_bam_md5(input_text, header=resolved_header)
+        except Exception:
+            resolved_sig = None
+
+    genome: dict[str, Any] | None = None
+    model_name: str | None = None
+    if resolved_header:
+        from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
+        from wgsextract_cli.core.ref_library.models import identify_reference
+
+        genome = catalog_genome_for(resolved_header, resolved_sig or "")
+        if not genome:
+            model = identify_reference(resolved_header, resolved_sig or "")
+            model_name = model.name if model else None
+
+    if genome:
+        code = str(genome["code"])
+        install_cmd = shlex.join(["wgsextract", "ref", "get", code, *library_opt])
+        text = (
+            f"--ref is required for {task}: matching reference genome {code} is not "
+            f"installed. Install it with '{install_cmd}', or pass its FASTA with --ref."
+        )
+    elif model_name:
+        text = (
+            f"--ref is required for {task}: matching reference ({model_name}) is not "
+            "installed. List available genomes with 'wgsextract ref list', install "
+            "with 'wgsextract ref get <CODE>', or pass its FASTA with --ref."
+        )
+    else:
+        text = (
+            f"--ref is required for {task}. List available genomes with "
+            "'wgsextract ref list', install with 'wgsextract ref get <CODE>', "
+            "or pass a matching FASTA with --ref."
+        )
+    return CodedError("reference_missing", text, artifact=artifact)

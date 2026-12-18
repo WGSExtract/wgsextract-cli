@@ -1,14 +1,10 @@
+import type { JobOrigin } from "../../../app/shared/generated/server-transport.ts";
 import { message } from "../locale.ts";
 
 type Surface = "tools" | "person" | "library" | "guided" | "references" | "batch";
 
 export type SubmissionOrigin = { surface: Surface; people?: string[] };
-export type JobOrigin = {
-  surface: Surface | "api" | "automatic";
-  people?: string[];
-  position?: number;
-  total?: number;
-};
+export type { JobOrigin };
 
 export function originHeader(origin: SubmissionOrigin) {
   const people = [...new Set(origin.people)]

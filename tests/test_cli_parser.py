@@ -298,25 +298,21 @@ def test_every_default_config_entry_is_a_setting_once_uncommented():
 
 
 def test_2650_desktop_config_aliases_match_python_config_aliases():
-    """Daemon routes_desktop.go must mirror every alias in core/config.py."""
+    """Desktop setup and settings must use every CLI alias in the same order."""
     go_path = (
         Path(__file__).resolve().parents[1]
-        / "daemon"
-        / "internal"
-        / "server"
-        / "routes_desktop.go"
+        / "daemon/internal/runner/config_bootstrap.go"
     )
     source = go_path.read_text(encoding="utf-8")
-    start = source.index("configAliases = map[string]string{")
-    body = source[source.index("{", start) + 1 : source.index("}", start)]
-    go_aliases: dict[str, str] = {}
-    for line in body.splitlines():
+    body = source.split("var ConfigAliases =", 1)[1].split("\n}", 1)[0]
+    pairs = []
+    for line in body.splitlines()[1:]:
         line = line.strip().rstrip(",")
         if not line or line.startswith("//"):
             continue
-        alias, canonical = (part.strip().strip('"') for part in line.split(":", 1))
-        go_aliases[alias] = canonical
-    assert go_aliases == config.CONFIG_ALIASES
+        alias, canonical = json.loads(f"[{line[1:-1]}]")
+        pairs.append((alias, canonical))
+    assert pairs == list(config.CONFIG_ALIASES.items())
 
 
 # --genome replaces the inputs the user didn't give with the genome folder's.

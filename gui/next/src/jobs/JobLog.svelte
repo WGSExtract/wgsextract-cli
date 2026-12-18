@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import ArtifactActions from "../components/ArtifactActions.svelte";
   import { desktopLocation, desktopWebview } from "../desktop-location.ts";
   import { message } from "../locale.ts";
   import { describeLogLoadError, type LogLoadErrorInfo } from "./action-errors.ts";
   import type { JobInvocation, JobsApi } from "./api.ts";
   import JobCommand from "./JobCommand.svelte";
+  import { LOG_POLL_BASE_MS, nextLogPollDelayMs } from "./log.ts";
   import { jobsText as text } from "./text.ts";
+  import { pollWhileVisible } from "../poll-visible.ts";
   const { installed, remote } = desktopLocation();
 
   let {
@@ -29,6 +31,8 @@
     open?: boolean;
   } = $props();
   let initializedDefault = false;
+  let latestJobId: string | undefined;
+  let lastRefresh = 0;
   let latest = $state.raw<Awaited<ReturnType<JobsApi["log"]>>>();
   let shown = $state.raw<typeof latest>();
   let logState = $state<"loading" | "error" | "ready">("loading");
@@ -60,6 +64,8 @@
     const live = running;
     const jobApi = api;
     const revision = refresh;
+    const forcedRefresh = revision !== lastRefresh;
+    lastRefresh = revision;
     const request = new AbortController();
     if (showCommand) {
       void jobApi
@@ -69,32 +75,59 @@
         })
         .catch(() => undefined);
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    if (revision) logState = "loading";
+    const previousForJob = untrack(() => (latestJobId === jobId ? latest : undefined));
+    let currentSnapshot = forcedRefresh ? undefined : previousForJob;
+    let unchangedPolls = 0;
+    if (forcedRefresh || latestJobId !== jobId) {
+      latestJobId = jobId;
+      latest = undefined;
+      shown = undefined;
+      logState = "loading";
+    }
     void tick().then(() => {
       if (viewport && !paused) viewport.scrollTop = viewport.scrollHeight;
     });
 
-    async function read() {
-      try {
-        const value = await jobApi.log(jobId, request.signal);
-        if (request.signal.aborted) return;
-        const changed = latest?.text !== value.text || latest.truncated !== value.truncated;
-        latest = value;
-        logError = undefined;
-        logState = "ready";
-        if (!paused && changed) follow();
-      } catch (failure) {
-        if (!request.signal.aborted) {
-          logError = describeLogLoadError(failure);
-          logState = "error";
+    const stopPolling = pollWhileVisible(
+      async (pollSignal) => {
+        try {
+          const value = await jobApi.log(jobId, pollSignal, currentSnapshot);
+          if (pollSignal.aborted) return null;
+          const contentChanged =
+            currentSnapshot === undefined ||
+            value.unchanged === false ||
+            (value.unchanged === undefined &&
+              (currentSnapshot.text !== value.text ||
+                currentSnapshot.truncated !== value.truncated ||
+                currentSnapshot.generation !== value.generation));
+          const fullUrlChanged = currentSnapshot?.fullUrl !== value.fullUrl;
+          currentSnapshot = value;
+          logError = undefined;
+          logState = "ready";
+          if (contentChanged || fullUrlChanged) {
+            latestJobId = jobId;
+            latest = value;
+          }
+          if (contentChanged) {
+            unchangedPolls = 0;
+            if (!paused) follow();
+          } else {
+            unchangedPolls += 1;
+          }
+        } catch (failure) {
+          if (!pollSignal.aborted) {
+            logError = describeLogLoadError(failure);
+            logState = "error";
+            unchangedPolls += 1;
+          }
         }
-      }
-      if (live && !request.signal.aborted) timer = setTimeout(() => void read(), 1200);
-    }
-    void read();
+        return live ? nextLogPollDelayMs(unchangedPolls) : null;
+      },
+      LOG_POLL_BASE_MS,
+      { signal: request.signal }
+    );
     return () => {
-      clearTimeout(timer);
+      stopPolling();
       request.abort();
     };
   });

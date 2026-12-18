@@ -1,15 +1,18 @@
+import type {
+  Capabilities,
+  Diagnostic as ServerDiagnostic,
+  DiskEstimate,
+  Estimate as ServerEstimate,
+  PublicDownloadTarget,
+} from "../../../app/shared/generated/server-transport.ts";
 import type { InputSchema, Params } from "./schema.ts";
-import { desktopFetch, desktopJson, desktopProblem } from "../desktop-api.ts";
+import { DesktopApiError, desktopFetch, desktopJson, desktopRequest } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Person } from "../library.ts";
-import {
-  readOnlineOnlyDisclosure,
-  type OnlineOnlyApproval,
-  type OnlineOnlyDisclosure,
-  type Progress,
-} from "../jobs/api.ts";
+import type { OnlineOnlyApproval, OnlineOnlyDisclosure, Progress } from "../jobs/api.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
-import type { RepairHint } from "../repair.ts";
+
+export type { Capabilities, PublicDownloadTarget };
 
 export interface Operation {
   op: string;
@@ -24,67 +27,30 @@ export interface Description extends Operation {
   command?: string;
 }
 
-export interface PublicDownloadTarget {
-  kind: "analysis" | "resource" | "reference";
-  id: string;
-  label: string;
-  options?: Record<string, string | boolean>;
-}
-
-export interface Diagnostic {
-  code: string;
-  field?: string;
-  severity?: "error" | "warning";
-  message: string;
+export interface Diagnostic extends Omit<ServerDiagnostic, "field" | "severity" | "repair_op"> {
+  field?: ServerDiagnostic["field"];
+  severity?: ServerDiagnostic["severity"];
   repair_op?: string;
-  repair?: RepairHint;
-  download?: PublicDownloadTarget;
-  path?: string;
-  tool?: string;
-  environment?: string;
 }
 
-export interface Estimate {
-  ready: boolean;
+export interface Estimate extends Omit<
+  ServerEstimate,
+  "params" | "working_copy_mode" | "diagnostics" | "threads" | "wall_time_class" | "disk" | "unknown"
+> {
+  params?: ServerEstimate["params"];
+  working_copy_mode?: ServerEstimate["working_copy_mode"];
   diagnostics: Diagnostic[];
-  steps: string[];
-  output_bytes: number | null;
-  temp_bytes: number | null;
-  memory_bytes: number | null;
-  download_bytes: number | null;
-  threads?: number | null;
-  wall_time_class?: "under_hour" | "one_to_four_hours" | "over_four_hours" | null;
-  disk?: Array<{
-    paths: string[];
-    estimated_bytes: number | null;
-    available_bytes: number | null;
-    components: Record<string, number>;
-  }> | null;
-  uncertainty: string[];
-  removal_targets?: string[];
-  retains_combined_kit?: boolean;
-  /** Approves exactly the online-only files this check named (#2375) and its `online_only_references`. */
-  online_only_digest?: string;
-  /** The folders or manifests that left the job's reference FASTA unconfirmed (#2411); absent from older CLIs. */
-  online_only_references?: string[];
+  threads?: ServerEstimate["threads"];
+  wall_time_class?: ServerEstimate["wall_time_class"];
+  disk?: DiskEstimate[] | null;
+  unknown?: ServerEstimate["unknown"];
 }
 
-export interface Capabilities {
-  architecture: string | null;
-  logical_cpus: number | null;
-  memory_bytes: number | null;
-  gpu: string | null;
-}
-
-export class ApiError extends Error {
-  readonly code: string;
-  readonly status: number;
-  readonly onlineOnly?: OnlineOnlyDisclosure;
+export class ApiError extends DesktopApiError {
+  override readonly code: string;
   constructor(status: number, code: string, message: string, onlineOnly?: OnlineOnlyDisclosure) {
-    super(message);
+    super(status, { code, message, onlineOnly });
     this.code = code;
-    this.status = status;
-    this.onlineOnly = onlineOnly;
   }
 }
 
@@ -96,25 +62,27 @@ async function request<T>(
   origin?: SubmissionOrigin
 ): Promise<T> {
   const headers = new Headers();
-  if (body !== undefined) headers.set("content-type", "application/json");
   if (id) headers.set("X-WGSE-Job-ID", id);
   if (origin) headers.set("X-WGSE-Origin", originHeader(origin));
-  const response = await desktopFetch(`/v1/${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers,
-    signal,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const { code, message, onlineOnly } = await desktopProblem(response);
-    throw new ApiError(
-      response.status,
-      code ?? "request_failed",
-      message ?? "Could not reach the operation.",
-      readOnlineOnlyDisclosure(onlineOnly)
-    );
+  try {
+    const response = await desktopRequest(`/v1/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      signal,
+      json: body,
+    });
+    return desktopJson<T>(response);
+  } catch (error) {
+    if (error instanceof DesktopApiError) {
+      throw new ApiError(
+        error.status,
+        error.code ?? "request_failed",
+        error.message || "Could not reach the operation.",
+        error.onlineOnly
+      );
+    }
+    throw error;
   }
-  return desktopJson<T>(response);
 }
 
 const opPath = (op: string) => `ops/${op.split("/").map(encodeURIComponent).join("/")}`;

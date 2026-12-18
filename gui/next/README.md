@@ -9,9 +9,10 @@ see the same files, jobs and settings.
 
 _The Library with the built-in demo data. People and files are fictional._
 
-Classic is still the default. Switch with **Switch to new** in Classic's
-sidebar, or **Switch to classic** in the New UI's. The choice is remembered
-for the next launch, and running jobs keep going.
+The New UI is the default interface unless Classic is selected in Settings or
+via `--ui classic`. Switch with **Switch to classic** in the New UI's sidebar,
+or **Switch to new** in Classic's. The choice is remembered for the next
+launch, and running jobs keep going.
 
 ## What's in it
 
@@ -38,9 +39,10 @@ folder actions.
 ## How it fits together
 
 - A **Svelte 5 + Vite** single-page app in this folder (`gui/next`).
-- The desktop app's Node server (`gui/app/web/src/server`) serves the
-  built app at `/next/` and Classic at `/classic/`. Same-origin `/api/next/*`
-  routes bridge to the local Python job server (`wgsextract serve`).
+- The desktop app's Go daemon (`daemon/`, built as `wgsextractd`) serves the
+  built app at `/next/` (default) and Classic at `/classic/`. Same-origin
+  `/api/next/*` and `/v1/*` routes handle native jobs, library state, settings,
+  and CLI operations.
 - The Tauri shell (`gui/app/src-tauri`) packages both interfaces into one
   installed app.
 - Default operations stay offline. Downloads and other network use are

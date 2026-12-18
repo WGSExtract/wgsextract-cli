@@ -78,6 +78,7 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed, shouldQueueStartupAutoRunSetup } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
+  import { registerUnauthorizedHandler } from "./desktop-api.ts";
   import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
   import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
@@ -186,9 +187,11 @@
   const adding = $derived(!remote && libraryEdits && parsed.isAdding);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const liveFixes = $derived(resolveLiveFixes(fixes, files));
-  const jobsApi = createJobsApi(demo, desktopToken, () => {
+  const handleUnauthorized = () => {
     if (remoteSession) remoteSignOut?.signOut(true);
-  });
+  };
+  $effect(() => registerUnauthorizedHandler(handleUnauthorized));
+  const jobsApi = createJobsApi(demo, desktopToken, handleUnauthorized);
   const jobs = provideJobsStore(createJobsStore(jobsApi));
   const progressClaims = provideProgressClaims();
   const refreshJobs = () => void jobs.refresh();
@@ -260,22 +263,22 @@
       const analysis = analyses.find((recipe) => recipe.op === op);
       return !!(person && analysis && currentAnalysisSource(analysis, person, item));
     },
-    (id) => jobsApi.cancel(id)
+    (id) => jobsApi.cancel(id),
+    (id, signal) => jobs.waitForJob(id, signal)
   );
   const callerBatch = createBatchRun(
     () => jobs.jobs,
     refreshJobs,
     () => true,
-    (id) => jobsApi.cancel(id)
+    (id) => jobsApi.cancel(id),
+    (id, signal) => jobs.waitForJob(id, signal)
   );
   const batchReview = createBatchReview(() => main, batch, callerBatch);
   const repairFailures = new SvelteMap<string, string>();
   const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
   const libraryRepairs = $derived(
     repairPlan(orderedPeople, unassigned, (file) =>
-      batch.isReserved(file.id)
-        ? "An earlier index submission is still being checked. See Batch results."
-        : repairFailure(file)
+      batch.isReserved(file.id) ? message("next.library.indexSubmissionChecking") : repairFailure(file)
     )
   );
   $effect(() => {

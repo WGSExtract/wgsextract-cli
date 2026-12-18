@@ -582,6 +582,9 @@ func (s *Service) applyDiskCachePayload(payload *diskScanCachePayload) {
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
 
+	// Builds since #2787 persist only content entries read outside the racily-clean window.
+	// Version 1 files from earlier builds may still hold a racily clean entry; bumping
+	// diskCacheSchemaVersion would drop them all at the cost of one cold re-read.
 	for i, e := range payload.Headers {
 		if i >= maxHeaderCacheEntries {
 			break
