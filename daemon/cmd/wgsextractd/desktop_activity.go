@@ -30,6 +30,7 @@ func prepareDesktopJobActivity() func() {
 	}
 	if state := jobs.UserStateDir(); state != "" {
 		if home, err := os.UserHomeDir(); err == nil && filepath.Dir(state) == filepath.Join(home, ".local", "state") {
+			mkdir(filepath.Join(home, ".local"))
 			mkdir(filepath.Dir(state))
 		}
 		mkdir(state)

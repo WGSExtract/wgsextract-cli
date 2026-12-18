@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,76 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
+
+func TestDesktopJobActivityDefaultStateLifecycle(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux default state directory hierarchy")
+	}
+	for _, tc := range []struct {
+		name        string
+		preexisting int
+		sharedLease bool
+	}{
+		{name: "clean-home"},
+		{name: "existing-local", preexisting: 1},
+		{name: "existing-state-home", preexisting: 2},
+		{name: "existing-app-state", preexisting: 3},
+		{name: "existing-activity", preexisting: 4},
+		{name: "shared-activity", sharedLease: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("HOME", root)
+			t.Setenv("XDG_DATA_HOME", filepath.Join(root, "app-data"))
+			t.Setenv("XDG_STATE_HOME", "")
+			if err := os.MkdirAll(runner.AppSupportDirectory(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{
+				filepath.Join(root, ".local"),
+				filepath.Join(root, ".local", "state"),
+				jobs.UserStateDir(),
+				jobs.DefaultServerActivityDir(),
+			}
+			if tc.preexisting > 0 {
+				if err := os.MkdirAll(paths[tc.preexisting-1], 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cleanup := prepareDesktopJobActivity()
+			t.Cleanup(cleanup)
+			for _, path := range paths {
+				if info, err := os.Stat(path); err != nil || !info.IsDir() {
+					t.Fatalf("activity directory not prepared: %s: %v", path, err)
+				}
+			}
+			lease, err := jobs.AcquireJobAdmission(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lease.Release()
+			if !tc.sharedLease {
+				lease.Release()
+			}
+			cleanup()
+			for i, path := range paths {
+				_, err := os.Stat(path)
+				if i < tc.preexisting || tc.sharedLease {
+					if err != nil {
+						t.Errorf("preexisting or shared directory removed: %s: %v", path, err)
+					}
+				} else if !os.IsNotExist(err) {
+					t.Errorf("empty session directory remains: %s: %v", path, err)
+				}
+			}
+			if tc.sharedLease {
+				if _, err := os.Stat(filepath.Join(jobs.DefaultServerActivityDir(), lease.Name())); err != nil {
+					t.Fatalf("shared activity marker removed: %v", err)
+				}
+			}
+		})
+	}
+}
 
 func TestDesktopShutdownPreservesSharedJobActivity(t *testing.T) {
 	root := t.TempDir()
