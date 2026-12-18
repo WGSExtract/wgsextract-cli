@@ -3,7 +3,7 @@
 Install the opt-in GRCh38 track, then annotate a coordinate-sorted VCF or BCF:
 
 ```sh
-wgsextract data get regulatory --source screen --build hg38 --download
+wgsextract data get regulatory --source screen --build hg38
 wgsextract annotate regulatory --input sample.vcf.gz
 wgsextract vcf export --input regulatory_annotated.vcf.gz
 ```
@@ -17,7 +17,8 @@ and no reference FASTA requirement.
 
 ## Data, privacy and provenance
 
-`--download` requests the public [GRCh38 BED](https://downloads.wenglab.org/Registry-V4/GRCh38-cCREs.bed)
+Without `--bed`, `data get regulatory` fetches the public
+[GRCh38 BED](https://downloads.wenglab.org/Registry-V4/GRCh38-cCREs.bed)
 from Weng Lab (~129 MB). No sample data are sent. The exact upstream file is
 pinned to SHA-256 `a292aea64edea7efbef275140b78116efdef1bea5b729dc9e5513421dc868dda`.
 Credit: the ENCODE Project and [SCREEN cCRE Registry v4](https://screen.wenglab.org/downloads).
@@ -30,12 +31,13 @@ columns (chromosome, zero-based start, exclusive end, DHS accession, cCRE
 accession, class), with each chromosome grouped and sorted by start. Only
 import data you know use native GRCh38 coordinates. Imports replace the
 local track; they are recorded as local, not verified upstream releases.
-`--download` restores the pinned release over an import.
+Run `wgsextract data get regulatory` without `--bed` to replace a local
+import with the pinned release.
 
 The reference library's `downloads/` folder holds the BGZF BED, tabix index
-and JSON provenance (assembly, release, source and installed hashes). `ref
-status` reports the track, `tools needs` identifies a missing install, and `ref
-regulatory` alone verifies the local files. Annotation checks the files and
+and JSON provenance (assembly, release, source and installed hashes).
+`data status` reports the track, `tools needs` identifies a missing install,
+and `data check regulatory` verifies the local files. Annotation checks the files and
 never fetches a missing or damaged track.
 
 ## Reading the results

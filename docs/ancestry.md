@@ -203,8 +203,8 @@ the reference represents the person. A share of zero is where the fit ends
 The K=7 mixture shares of at least 0.5% are recorded in the
 [sample workspace](sample-workspace.md) as the `ancestry` fact, and the
 [personal report](personal-report.md) shows each view, the regions largest
-first. `wgsextract ref status` lists the regional file, and
-`--verify-resource ancestry` checks it against its pin when it is installed.
+first. `wgsextract data status` lists the regional file, and
+`wgsextract data check ancestry` checks it against its pin when it is installed.
 
 ## Accuracy
 
