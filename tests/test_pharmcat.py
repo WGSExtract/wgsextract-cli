@@ -916,7 +916,7 @@ def test_1052_pharmcat_reference_requires_consent_and_cached_runs_stay_offline(
         vcf_input=sample, pharmcat_dir=release, outdir=tmp_path / "out"
     )
     refused = api.health.pgx(params, check=False)
-    assert refused.exit_code == 2
+    assert refused.exit_code == 3
     assert refused.error and "reference.fna.bgz" in refused.error.message
     assert "--download" in refused.error.message
     assert not (release / REFERENCE_FASTA).exists()

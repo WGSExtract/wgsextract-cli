@@ -655,7 +655,7 @@ def test_1176_manifest_records_cpic_release_and_context_and_needs_download_conse
     code, _ = _cli(
         "report", "make", "--workspace", str(folder), "--pgx-context", str(context)
     )
-    assert code == 2 and served_cpic.downloads == []
+    assert code == 3 and served_cpic.downloads == []
 
     def run() -> Any:
         return api.report.make(
@@ -686,7 +686,7 @@ def test_1176_manifest_records_cpic_release_and_context_and_needs_download_conse
     code, _ = _cli(
         "report", "make", "--workspace", str(folder), "--pgx-context", str(context)
     )
-    assert code == 2
+    assert code == 3
 
 
 def test_1176_an_invalid_context_file_is_a_usage_error(tmp_path, served_cpic):
