@@ -38,14 +38,14 @@ func ResolveInstalledRuntimeRoot(appSupportDir string) (executable string, appDi
 		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.Prefix) != "" {
 			candidate := filepath.Join(doc.Prefix, pythonRel)
 			if info, serr := os.Stat(candidate); serr == nil && !info.IsDir() {
-				return candidate, filepath.Clean(appDir), bundledPixiEnv(appDir, buildActivationEnv(doc))
+				return candidate, filepath.Clean(appDir), installedRuntimeEnv(appDir, buildActivationEnv(doc))
 			}
 		}
 	}
 
 	candidate := filepath.Join(appDir, ".pixi", "envs", "default", pythonRel)
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		return candidate, filepath.Clean(appDir), bundledPixiEnv(appDir, nil)
+		return candidate, filepath.Clean(appDir), installedRuntimeEnv(appDir, nil)
 	}
 	return "", "", nil
 }
@@ -57,6 +57,44 @@ func ResolveInstalledRuntimeRoot(appSupportDir string) (executable string, appDi
 func ResolveInstalledRuntimePython(appSupportDir string) (executable string, extraEnv []string) {
 	executable, _, extraEnv = ResolveInstalledRuntimeRoot(appSupportDir)
 	return executable, extraEnv
+}
+
+// Native Python launches bypass the shell wrapper's per-run cache default.
+// Match that default without changing inherited or cached activation overrides.
+func installedRuntimeEnv(appDir string, env []string) []string {
+	env = bundledPixiEnv(appDir, env)
+	if env == nil {
+		env = scrubBridgeEnv(nil)
+	}
+	isCacheKey := func(key string) bool {
+		return key == "PIXI_CACHE_DIR" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PIXI_CACHE_DIR"))
+	}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if isCacheKey(key) && value != "" {
+			return env
+		}
+	}
+	cacheDir := filepath.Join(filepath.Dir(appDir), ".pixi", "cache")
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("WGSEXTRACT_PIXI_BASE_DIR")
+		if base == "" {
+			local := os.Getenv("LOCALAPPDATA")
+			if local == "" {
+				return env
+			}
+			base = filepath.Join(local, "WGSExtractPixi")
+		}
+		cacheDir = filepath.Join(base, "cache")
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if !isCacheKey(key) {
+			out = append(out, entry)
+		}
+	}
+	return append(out, "PIXI_CACHE_DIR="+cacheDir)
 }
 
 // Native jobs bypass the shell wrapper, so they must also keep bundled Pixi's
