@@ -1293,8 +1293,10 @@ def test_1399_glimpse_201_marker_rebuilds_offline_for_210(
         imputation_panel.require("chr20", str(reflib), current)
 
     fetched = len(panel_downloads)
-    api.ref.imputation(
-        api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", ref=reflib, chromosomes="chr20", threads=2
+        )
     )
     assert len(panel_downloads) == fetched
     refreshed = json.loads(marker.read_text(encoding="utf-8"))
