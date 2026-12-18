@@ -616,6 +616,59 @@ def test_2646_two_waiters_with_stale_lock_and_stale_guard_fail_closed_without_ov
     assert guard_path.read_text(encoding="utf-8") == stale_guard
 
 
+@pytest.mark.parametrize("phase", ["publish", "reclaim"])
+def test_reclaim_guard_released_during_owner_check_is_not_abandoned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    target = tmp_path / "config.toml"
+    lock_path = tmp_path / ".config.toml.lock"
+    guard = file_lock._LockFile(tmp_path / ".config.toml.lock.reclaim")
+    owner = file_lock._shared_lock_record()
+    stale = file_lock._shared_lock_record()
+    if phase == "publish":
+        assert file_lock._create_shared_lock(guard, owner)
+    else:
+        # Make the guard appear only after the waiter finds the stale main lock.
+        lock_path.write_bytes(stale)
+
+    guard_read = released = False
+    real_read = Path.read_bytes
+    real_lstat = os.lstat
+
+    def read_record(path: Path) -> bytes:
+        nonlocal guard_read
+        record = real_read(path)
+        if path == lock_path and record == stale and not released:
+            assert file_lock._create_shared_lock(guard, owner)
+            guard_read = False  # Ignore the creator's own read-back.
+        elif path == guard.path:
+            guard_read = True
+        return record
+
+    def after_stat(
+        path: os.PathLike[str] | str, *, dir_fd: int | None = None
+    ) -> os.stat_result:
+        nonlocal released
+        info = real_lstat(path, dir_fd=dir_fd)
+        if path == guard.path and guard_read and not released:
+            # Release after the waiter reads both the guard record and its age.
+            released = True
+            file_lock._release_shared_lock(guard, owner)
+        return info
+
+    monkeypatch.setattr(Path, "read_bytes", read_record)
+    monkeypatch.setattr(os, "lstat", after_stat)
+    try:
+        with shared_file_lock_at(target, timeout=5) as confirm_held:
+            assert released
+            confirm_held()
+    finally:
+        if not released:
+            file_lock._release_shared_lock(guard, owner)
+    assert not guard.exists()
+    assert not lock_path.exists()
+
+
 def test_2646_two_waiters_with_stale_lock_never_overlap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

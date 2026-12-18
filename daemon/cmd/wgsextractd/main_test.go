@@ -553,6 +553,17 @@ func TestRunServeNativeLibraryFlag(t *testing.T) {
 		base = real
 	}
 	wsDir := filepath.Join(base, "workspace")
+	appSupportDir := filepath.Join(base, "app-support")
+	// Keep the OS cache separate so this catches desktop writes outside app-owned storage.
+	t.Setenv("HOME", base)
+	t.Setenv("USERPROFILE", base)
+	t.Setenv("LOCALAPPDATA", filepath.Join(base, "local-app-data"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "cache"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
+	osCacheDir, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	allowedDir := filepath.Join(base, "genomes")
 	if err := os.MkdirAll(wsDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -572,6 +583,7 @@ func TestRunServeNativeLibraryFlag(t *testing.T) {
 			"--host", "127.0.0.1",
 			"--port", "0",
 			"--workspace-dir", wsDir,
+			"--app-support-dir", appSupportDir,
 			"--native-library",
 			"--mygenomes-dir", allowedDir,
 			"--allow", allowedDir,
@@ -657,6 +669,13 @@ func TestRunServeNativeLibraryFlag(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for --native-library runServe exit")
+	}
+	cacheFiles, err := filepath.Glob(filepath.Join(appSupportDir, "library-cache", "*", "library-scan-cache.v1.json"))
+	if err != nil || len(cacheFiles) != 1 {
+		t.Fatalf("desktop scan cache must be inside app-owned storage: files=%v err=%v", cacheFiles, err)
+	}
+	if _, err := os.Stat(filepath.Join(osCacheDir, "wgsextract", "library-cache")); !os.IsNotExist(err) {
+		t.Fatalf("desktop must not leave a shared CLI library-cache hierarchy: %v", err)
 	}
 }
 

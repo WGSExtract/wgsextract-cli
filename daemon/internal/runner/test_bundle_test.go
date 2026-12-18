@@ -205,6 +205,19 @@ func TestRunBundleTest_SetupAndActionProgressAndUsersWorkspace(t *testing.T) {
 	}
 }
 
+func TestBootstrapTOML(t *testing.T) {
+	t.Parallel()
+	const raw = "# Preserve comments\nthreads = 2\n"
+	if got, err := bootstrapTOML(raw); err != nil || string(got) != raw {
+		t.Fatalf("plain TOML changed: %q (%v)", got, err)
+	}
+	for _, invalid := range []string{`{"path":"config.toml"}`, `{"contents":`, `{"contents":"threads = "}`} {
+		if _, err := bootstrapTOML(invalid); err == nil {
+			t.Errorf("accepted malformed bootstrap result %q", invalid)
+		}
+	}
+}
+
 func TestRunBundleTest_RealWGSExtractPlanDryRun(t *testing.T) {
 	t.Parallel()
 	bundleRoot := filepath.Join("..", "..", "..", "gui", "examples", "WGSExtract")
@@ -216,34 +229,44 @@ func TestRunBundleTest_RealWGSExtractPlanDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBundleTestPlan: %v", err)
 	}
-	var dsSteps []BundleTestStep
+	var actions, sources int
 	for _, s := range plan.Steps {
-		if s.Kind == "dataSource" {
-			dsSteps = append(dsSteps, s)
+		switch s.Kind {
+		case "action":
+			actions++
+		case "dataSource":
+			sources++
 		}
 	}
-	if len(dsSteps) == 0 {
-		t.Fatal("expected dataSource steps in wgsextract-plan.json")
+	if actions == 0 || sources == 0 {
+		t.Fatal("expected both action and dataSource steps in wgsextract-plan.json")
 	}
-	noBootstrap := false
+	// Exercise the shipped bootstrap script and resolve the entire plan offline.
+	// Install Lab starts with separate app and user workspaces and no config.
+	bootstrap := true
 	tmp := t.TempDir()
-	report, err := RunBundleTest(context.Background(), bundleRoot, BundleTestPlan{
-		Name:   plan.Name,
-		Inputs: plan.Inputs,
-		Steps:  dsSteps,
-	}, BundleTestOptions{
-		WorkspaceDir:    filepath.Join(tmp, "ws"),
-		AppDataDir:      filepath.Join(tmp, "appdata"),
-		BootstrapConfig: &noBootstrap,
-		DryRun:          true,
+	users := filepath.Join(tmp, "user files")
+	report, err := RunBundleTest(context.Background(), bundleRoot, plan, BundleTestOptions{
+		WorkspaceDir:      filepath.Join(tmp, "ws"),
+		UsersWorkspaceDir: users,
+		AppDataDir:        filepath.Join(tmp, "appdata"),
+		BootstrapConfig:   &bootstrap,
+		DryRun:            true,
 	})
 	if err != nil {
 		t.Fatalf("RunBundleTest dryRun: %v", err)
 	}
-	if report.Status != "passed" {
-		t.Fatalf("expected all dataSource dry-run steps to resolve, got %+v", report.Steps)
+	config, err := readFlatTOMLStrings(filepath.Join(users, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if report.Summary.Skipped != len(dsSteps) {
-		t.Fatalf("expected %d skipped dry-run steps, got %+v", len(dsSteps), report.Summary)
+	if got := config["reference_library"]; got != filepath.Join(users, "reference") {
+		t.Fatalf("unexpected bootstrapped reference library: %q", got)
+	}
+	if report.Status != "passed" {
+		t.Fatalf("expected all dry-run steps to resolve, got %+v", report.Steps)
+	}
+	if report.Summary.Skipped != len(plan.Steps) {
+		t.Fatalf("expected %d skipped dry-run steps, got %+v", len(plan.Steps), report.Summary)
 	}
 }

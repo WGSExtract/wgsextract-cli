@@ -86,10 +86,18 @@ jobs:
       # update existing installs rather than installing fresh.
       - name: Install into a folder whose path has a space
         run: python3 scripts/installlab/lab.py run linux ${{ inputs.no_apt_cache && '--no-apt-cache' || '' }} --install-dir "WGS Extract" --out out/installlab/ci-linux-spaced
-      - name: Update the latest published release to this tree
+      - name: Find the newest published stable CLI release
+        id: cli-release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          latest=$(curl -fsIL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 30 --retry-max-time 60 -o /dev/null -w '%{url_effective}' https://github.com/WGSExtract/wgsextract-cli/releases/latest)
-          python3 scripts/installlab/lab.py run linux ${{ inputs.no_apt_cache && '--no-apt-cache' || '' }} --update-from "${latest##*/}" --out out/installlab/ci-linux-update
+          latest=$(python3 -m scripts.ci_installlab_release --repo "$GITHUB_REPOSITORY")
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+      - name: Update the latest published release to this tree
+        env:
+          CLI_RELEASE: ${{ steps.cli-release.outputs.tag }}
+        run: |
+          python3 scripts/installlab/lab.py run linux ${{ inputs.no_apt_cache && '--no-apt-cache' || '' }} --update-from "$CLI_RELEASE" --out out/installlab/ci-linux-update
       - name: Save container apt cache
         if: ${{ !inputs.no_apt_cache && github.ref == 'refs/heads/main' && steps.apt-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

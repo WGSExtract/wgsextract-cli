@@ -117,9 +117,11 @@ def test_sv_on_ont_runs_sniffles_and_finds_the_truth_deletion(aligned, tmp_path)
 
 
 @pytest.fixture
-def deepvariant_plan(tmp_path, monkeypatch) -> Path:
+def deepvariant_plan(tmp_path, monkeypatch, ram) -> Path:
     """A stand-in run_deepvariant on PATH that records its arguments and
     prints a run plan; returns the file the arguments go to."""
+    # Model selection must not depend on RAM left by other test workers.
+    ram(8 * 1024**3)
     calls = tmp_path / "run_deepvariant.json"
     python_tool(
         tmp_path / "bin",

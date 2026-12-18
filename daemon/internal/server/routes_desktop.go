@@ -53,50 +53,6 @@ var (
 		"working_copy_idle_hours": "storage",
 	}
 
-	// configAliasOrder preserves the exact deterministic precedence of CONFIG_ALIASES
-	// in src/wgsextract_cli/core/config.py (e.g. dataset_library before genome_library before genomes).
-	configAliasOrder = []struct {
-		alias     string
-		canonical string
-	}{
-		{"input", "input_path"},
-		{"outdir", "output_directory"},
-		{"ref", "reference_fasta"},
-		{"reflib", "reference_library"},
-		{"dataset_library", "mygenomes_library"},
-		{"genome_library", "mygenomes_library"},
-		{"genomes", "mygenomes_library"},
-		{"threads", "cpu_threads"},
-		{"memory", "memory_limit"},
-		{"haplogrep_path", "haplogrep_executable"},
-		{"haplocheck_path", "haplocheck_executable"},
-		{"jar_dir", "jar_directory"},
-		{"vep_cache", "vep_cache_directory"},
-		{"input_vcf", "default_input_vcf"},
-		{"mother_vcf", "mother_vcf_path"},
-		{"father_vcf", "father_vcf_path"},
-	}
-
-	// configAliases mirrors CONFIG_ALIASES in src/wgsextract_cli/core/config.py.
-	configAliases = map[string]string{
-		"input":           "input_path",
-		"outdir":          "output_directory",
-		"ref":             "reference_fasta",
-		"reflib":          "reference_library",
-		"dataset_library": "mygenomes_library",
-		"genome_library":  "mygenomes_library",
-		"genomes":         "mygenomes_library",
-		"threads":         "cpu_threads",
-		"memory":          "memory_limit",
-		"haplogrep_path":  "haplogrep_executable",
-		"haplocheck_path": "haplocheck_executable",
-		"jar_dir":         "jar_directory",
-		"vep_cache":       "vep_cache_directory",
-		"input_vcf":       "default_input_vcf",
-		"mother_vcf":      "mother_vcf_path",
-		"father_vcf":      "father_vcf_path",
-	}
-
 	nextEditableSettings = map[string]struct{}{
 		"output_directory":             {},
 		"temp_directory":               {},
@@ -1011,9 +967,9 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 				}
 				tbl[k] = normalized
 			} else {
-				for alias, canonical := range configAliases {
-					if canonical == k {
-						delete(doc, alias)
+				for _, pair := range runner.ConfigAliases {
+					if pair.Canonical == k {
+						delete(doc, pair.Alias)
 					}
 				}
 				doc[k] = normalized
@@ -1680,9 +1636,9 @@ func extractEditableSettings(doc map[string]any) map[string]any {
 		} else if v, exists := doc[k]; exists {
 			values[k] = v
 		} else {
-			for _, pair := range configAliasOrder {
-				if pair.canonical == k {
-					if av, aok := doc[pair.alias]; aok {
+			for _, pair := range runner.ConfigAliases {
+				if pair.Canonical == k {
+					if av, aok := doc[pair.Alias]; aok {
 						values[k] = av
 						break
 					}
@@ -1908,12 +1864,12 @@ func normalizeConfigAliases(doc map[string]any) map[string]any {
 	for k, v := range doc {
 		out[k] = v
 	}
-	for _, pair := range configAliasOrder {
-		if val, hasAlias := out[pair.alias]; hasAlias {
-			if _, hasCanonical := out[pair.canonical]; !hasCanonical {
-				out[pair.canonical] = val
+	for _, pair := range runner.ConfigAliases {
+		if val, hasAlias := out[pair.Alias]; hasAlias {
+			if _, hasCanonical := out[pair.Canonical]; !hasCanonical {
+				out[pair.Canonical] = val
 			}
-			delete(out, pair.alias)
+			delete(out, pair.Alias)
 		}
 	}
 	return out

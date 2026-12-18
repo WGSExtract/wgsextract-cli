@@ -87,6 +87,8 @@ foreach ($key in "reference_fasta", "default_input_vcf", "mother_vcf_path", "fat
     Add-Setting $key ""
 }
 
+# The daemon decodes redirected stdout as UTF-8, not the Windows console code page.
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 [ordered]@{
     path = $configPath
     contents = $contents.ToString()
