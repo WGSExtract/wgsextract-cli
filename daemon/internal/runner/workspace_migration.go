@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,15 +41,14 @@ func migrateLegacyDesktopState(ctx context.Context, manifest *BundleManifest, us
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var state map[string]any
-	if err := dec.Decode(&state); err != nil {
-		return fmt.Errorf("decode legacy workspace state: %w", err)
-	}
+	decodeErr := dec.Decode(&state)
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("legacy workspace state must contain one JSON object")
-	}
-	if state == nil {
-		return fmt.Errorf("legacy workspace state must contain a JSON object")
+	malformed := decodeErr != nil || state == nil || dec.Decode(&extra) != io.EOF
+	if malformed {
+		// An empty object lets the server supply its normal defaults. Persist it
+		// so a launch before the next UI save does not reimport corrupt bytes.
+		// Keep the legacy original untouched for recovery, including truncation.
+		state = map[string]any{}
 	}
 	encoded, err := json.MarshalIndent(migrateLegacyWorkspaceTokens(state), "", "  ")
 	if err != nil {
@@ -64,7 +64,13 @@ func migrateLegacyDesktopState(ctx context.Context, manifest *BundleManifest, us
 	}
 	defer dir.Close()
 	// Publish only complete state; the legacy copy remains available for recovery.
-	return confined.WriteFileAtomicInDir(dir, "state.json", append(encoded, '\n'), 0o600)
+	if err := confined.WriteFileAtomicInDir(dir, "state.json", append(encoded, '\n'), 0o600); err != nil {
+		return err
+	}
+	if malformed {
+		log.Printf("Saved app state could not be read; it was reset and the old file was kept at %s.", filepath.Join(usersRoot, "state.json"))
+	}
+	return nil
 }
 
 func migrateLegacyWorkspaceTokens(value any) any {

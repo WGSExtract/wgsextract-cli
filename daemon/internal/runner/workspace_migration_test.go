@@ -1,13 +1,18 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 func writeMigrationFile(t *testing.T, root, name, text string) {
@@ -135,16 +140,21 @@ func TestPrepareDesktopWorkspaceMigratesLegacyState(t *testing.T) {
 }
 
 func TestPrepareDesktopWorkspaceLegacyMigrationPreservesDestination(t *testing.T) {
-	source, appData, users := legacyMigrationFixture(t, false)
-	writeMigrationFile(t, users, "state.json", `{"selectedPageID":"old"}`)
-	workspace := filepath.Join(appData, "BundleWorkspaces", "migration-test")
-	writeMigrationFile(t, workspace, workspaceSentinelFileName, workspaceSentinelContents)
-	current := `{"selectedPageID":"current","fieldValues":{"input":"{{bundleWorkspace}}/current"}}`
-	writeMigrationFile(t, workspace, "state.json", current)
-	if _, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, ""); err != nil {
-		t.Fatal(err)
+	for _, legacy := range []string{`{"selectedPageID":"old"}`, `{"broken":`} {
+		t.Run(legacy, func(t *testing.T) {
+			source, appData, users := legacyMigrationFixture(t, false)
+			writeMigrationFile(t, users, "state.json", legacy)
+			workspace := filepath.Join(appData, "BundleWorkspaces", "migration-test")
+			writeMigrationFile(t, workspace, workspaceSentinelFileName, workspaceSentinelContents)
+			current := `{"selectedPageID":"current","fieldValues":{"input":"{{bundleWorkspace}}/current"}}`
+			writeMigrationFile(t, workspace, "state.json", current)
+			if _, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, ""); err != nil {
+				t.Fatal(err)
+			}
+			requireMigrationFile(t, workspace, "state.json", current)
+			requireMigrationFile(t, users, "state.json", legacy)
+		})
 	}
-	requireMigrationFile(t, workspace, "state.json", current)
 }
 
 func TestPrepareDesktopWorkspaceLegacyMigrationRequiresMatchingBundle(t *testing.T) {
@@ -179,19 +189,67 @@ func TestPrepareDesktopWorkspaceLegacyMigrationRequiresMatchingBundle(t *testing
 	}
 }
 
-func TestPrepareDesktopWorkspaceLegacyMigrationKeepsMalformedState(t *testing.T) {
-	for _, legacy := range []string{`{"broken":`, `null`, `[]`, `{} {}`} {
+func TestPrepareDesktopWorkspaceLegacyMigrationRecoversMalformedState(t *testing.T) {
+	for _, legacy := range []string{`{"broken":`, `null`, `[]`, `{} {}`, `{} garbage`, `"text"`, `42`, `true`, ``} {
 		t.Run(legacy, func(t *testing.T) {
 			source, appData, users := legacyMigrationFixture(t, false)
 			writeMigrationFile(t, users, "state.json", legacy)
-			workspace := filepath.Join(appData, "BundleWorkspaces", "migration-test")
-			writeMigrationFile(t, workspace, workspaceSentinelFileName, workspaceSentinelContents)
-			if _, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, ""); err == nil {
-				t.Fatal("accepted malformed legacy state")
+			var warnings bytes.Buffer
+			previousOutput := log.Writer()
+			log.SetOutput(&warnings)
+			t.Cleanup(func() { log.SetOutput(previousOutput) })
+			workspace, gotUsers, err := PrepareDesktopWorkspace(context.Background(), source, appData, "")
+			if err != nil || gotUsers != users {
+				t.Fatalf("malformed legacy state blocked startup: users=%q err=%v", gotUsers, err)
 			}
 			requireMigrationFile(t, users, "state.json", legacy)
+			requireMigrationFile(t, workspace, "state.json", "{}\n")
+			if warning := warnings.String(); !strings.Contains(warning, "reset") || !strings.Contains(warning, filepath.Join(users, "state.json")) {
+				t.Fatalf("missing recovery warning with original location: %q", warning)
+			}
+			warnings.Reset()
+			// A second launch must not reimport the corrupt bytes or warn again,
+			// even before the UI has saved any state.
+			if _, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, ""); err != nil {
+				t.Fatal(err)
+			}
+			requireMigrationFile(t, users, "state.json", legacy)
+			requireMigrationFile(t, workspace, "state.json", "{}\n")
+			if warnings.Len() != 0 {
+				t.Fatalf("repeated corrupt state migration: %s", &warnings)
+			}
+			current := `{"selectedPageID":"current"}`
+			writeMigrationFile(t, workspace, "state.json", current)
+			if _, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, ""); err != nil {
+				t.Fatal(err)
+			}
+			requireMigrationFile(t, workspace, "state.json", current)
+			requireMigrationFile(t, users, "state.json", legacy)
+		})
+	}
+}
+
+func TestPrepareDesktopWorkspaceLegacyMigrationRejectsReadErrors(t *testing.T) {
+	for _, mode := range []string{"directory", "too-large"} {
+		t.Run(mode, func(t *testing.T) {
+			source, appData, users := legacyMigrationFixture(t, false)
+			var wantErr error
+			switch mode {
+			case "directory":
+				if err := os.Mkdir(filepath.Join(users, "state.json"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				wantErr = confined.ErrNotRegular
+			case "too-large":
+				writeMigrationFile(t, users, "state.json", strings.Repeat(" ", (8<<20)+1))
+				wantErr = confined.ErrTooLarge
+			}
+			if _, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, ""); !errors.Is(err, wantErr) {
+				t.Fatalf("read error was treated as malformed JSON: got %v; want %v", err, wantErr)
+			}
+			workspace := filepath.Join(appData, "BundleWorkspaces", "migration-test")
 			if _, err := os.Stat(filepath.Join(workspace, "state.json")); !os.IsNotExist(err) {
-				t.Fatalf("published malformed state: %v", err)
+				t.Fatalf("published defaults after read error: %v", err)
 			}
 		})
 	}
