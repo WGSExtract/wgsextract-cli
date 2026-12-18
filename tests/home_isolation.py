@@ -45,7 +45,10 @@ def snapshot_state(root: Path) -> StateSnapshot:
             rel = f"{prefix}/{child.name}" if prefix else child.name
             child_path = Path(child.path)
             try:
-                child_stat = child.stat(follow_symlinks=False)
+                # Not child.stat(): on Windows it reads the parent's index,
+                # which NTFS refreshes only once that directory is opened, so
+                # a directory could change between two snapshots unwritten.
+                child_stat = child_path.lstat()
             except FileNotFoundError:
                 continue
             entries[rel] = _entry_for(child_path, child_stat)
