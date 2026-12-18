@@ -27,6 +27,7 @@ const coreRunKeys = new Set([
   "next.data.run.info-calculate-coverage.action",
 ]);
 const coreGuidedPrefixes = ["next.ui.guided.guidedRun.", "next.ui.guided.convertJob.", "next.ui.guided.dnaTest."];
+const glossaryLabelKey = /^next\.learn\.glossary\.[\w-]+\.(?:term|short)$/;
 const coreToolsPrefixes = [
   "next.ui.tools.libraryPedigree.",
   "next.ui.tools.multiSources.",
@@ -81,6 +82,8 @@ export async function loadLocaleCatalogue(locale, watch = () => {}) {
 
 export function classifyCatalogueKey(key) {
   if (key === "next.ui.routes.reference.genome-build") return "core";
+  // TermLink renders glossary terms and their tooltip definitions outside Learn, before any route section loads.
+  if (glossaryLabelKey.test(key)) return "core";
   if (key.startsWith("next.learn.glossary.") || learnRoutePrefixes.some((prefix) => key.startsWith(prefix))) {
     return "learn";
   }

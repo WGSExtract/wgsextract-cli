@@ -1383,6 +1383,34 @@ test(
   }
 );
 
+test("#2785: a job result opened first renders glossary term labels without visiting Learn", async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  const kitName = "example_CombinedKit.txt";
+  const job = {
+    id: "first-render-export",
+    op: "microarray/make",
+    status: "succeeded",
+    created: "2026-01-01",
+    result: { outputs: [{ path: `/data/wgse/${kitName}`, role: "combined_kit" }] },
+  };
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.route("**/api/next/jobs/first-render-export?connect=1", (route) => route.fulfill({ json: job }));
+  await page.route("**/api/next/jobs/first-render-export/outputs", (route) =>
+    route.fulfill({
+      json: { files: [{ name: kitName, role: "combined_kit", state: "available", size_bytes: 240 }] },
+    })
+  );
+  await page.goto(`${url}/next/jobs/first-render-export`);
+  const outputs = page.getByRole("region", { name: "Files made" });
+  const kitTerm = outputs.getByRole("button", { name: "Microarray file", exact: true });
+  await kitTerm.click();
+  assert.match(await outputs.getByRole("tooltip").innerText(), /selected marker genotypes/i);
+  assert.doesNotMatch(await page.getByRole("main").innerText(), /next\.learn\.glossary\./);
+});
+
 test(
   "#2053: the Jobs timeline keeps later polled steps and ignores a slow stale snapshot",
   { timeout: 30_000 },
