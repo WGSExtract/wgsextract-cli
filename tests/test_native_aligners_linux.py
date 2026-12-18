@@ -763,7 +763,12 @@ def test_727_explicit_bwa_mem3_that_crashes_stops_with_the_cause(
     message = str(raised.value)
     assert f"{' '.join(options)} needs bwa-mem3" in message
     assert "crashed (SIGSEGV)" in message and "glibc 2.44" in message
-    assert not list(out.glob("*_aligned.*"))
+    if command == "align":
+        assert sorted(p.name for p in out.iterdir()) == [
+            ".reads_aligned.bam.steps.json.lock.guard"
+        ]
+    else:
+        assert not out.exists()
 
 
 @pytest.mark.usefixtures("apple_silicon")
