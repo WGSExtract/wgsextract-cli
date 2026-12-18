@@ -85,6 +85,7 @@ _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
         "phase_blocks": _DATA + r"\phased.blocks.tsv",
     },
     ("call/impute", "vcf_input"): {"input": None, "vcf_input": _FILE},
+    ("call/impute", "raw_input"): {"input": None, "raw_input": _FILE},
     ("health/panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
     ("health/panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
     ("data/get", "bed"): {"dataset": "regulatory", "ref": _DATA},
