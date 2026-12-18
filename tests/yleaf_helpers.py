@@ -59,6 +59,7 @@ def make_data(root: Path) -> Path:
             f"ftdna_positions_{build}",
             f"ftdna_positions_ancient_{build}",
             f"isogg_positions_{build}",
+            f"isogg_positions_ancient_{build}",
         ):
             (root / build / f"{name}.txt").write_text(MARKERS, encoding="utf-8")
     # Synthetic tables have no polarity reversals; still bind their audit to
@@ -96,8 +97,8 @@ def native_tables(tmp_path, monkeypatch):
         analysis,
         "manifest",
         lambda: {
-            "upstream": {"tag": "v4.1.6"},
-            "release_tag": "yleaf-data-v4.1.6",
+            "upstream": {"tag": "v4.1.9"},
+            "release_tag": "yleaf-data-v4.1.9",
         },
     )
     return root

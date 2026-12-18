@@ -51,8 +51,8 @@ Yleaf-derived Y-DNA analysis
 ==========================
 
 src/wgsextract_cli/ydna/yleaf_native contains modified code derived from
-Yleaf v4.1.6, https://github.com/genid/Yleaf, commit
-c167c4e8951623a53c370e7c300a0cfc7f411b62.
+Yleaf v4.1.9, https://github.com/genid/Yleaf, commit
+a230e4fdd0d86c2e2b0e222a014a9d9bfe1fe523.
 
 Yleaf was developed at the Department of Genetic Identification, Erasmus MC
 University Medical Centre Rotterdam, The Netherlands, by Arwin Ralf,

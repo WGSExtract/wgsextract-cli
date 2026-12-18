@@ -15,7 +15,7 @@ the T2T consortium's grch38-chm13v2 (--chains: a folder holding them, such as
 a reference library).
 
     pixi run python scripts/build_y_polarity.py \
-        --data out/reference/yleaf/v4.1.6 --chains <reference library> \
+        --data out/reference/yleaf/v4.1.9 --chains <reference library> \
         --ybrowse out/ybrowse-snps_hg38-2026-11-05.csv.gz \
         --ref-hg38 hs38.fa.gz --ref-hg19 hg19.fa --ref-t2t hs1.fa \
         --output out/y-polarity --write-manifest

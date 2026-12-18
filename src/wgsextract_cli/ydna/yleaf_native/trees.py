@@ -2,7 +2,7 @@
 """The Yleaf Y haplogroup tree registry: each tree's version, license, files
 and QC rules.
 
-``trees.json`` lists the built-in trees. Yleaf v4.1.6's data archives carry the
+``trees.json`` lists the built-in trees. Yleaf v4.1.9's data archives carry the
 ftdna and isogg trees and their marker tables. The yfull tree comes
 as two separately licensed data modules built by ``scripts/build_yfull_tree.py``:
 the YFull YTree (CC-BY-4.0) and its YBrowse-derived marker tables (CC-BY-SA).

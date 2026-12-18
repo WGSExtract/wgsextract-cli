@@ -137,10 +137,10 @@
     {
       "catalog": "yleaf-archive",
       "entries": ["hg19", "hg38", "hg_prediction_tables", "t2t"],
-      "source_url": "https://github.com/genid/Yleaf/tree/c167c4e8951623a53c370e7c300a0cfc7f411b62",
+      "source_url": "https://github.com/genid/Yleaf/tree/a230e4fdd0d86c2e2b0e222a014a9d9bfe1fe523",
       "license": "unspecified",
-      "license_url": "https://github.com/genid/Yleaf/blob/v4.1.6/LICENSE.txt",
-      "attribution": "Yleaf v4.1.6 and the original YFull, YBrowse/YSEQ, FamilyTreeDNA and ISOGG contributors where their files occur.",
+      "license_url": "https://github.com/genid/Yleaf/blob/v4.1.9/LICENSE.txt",
+      "attribution": "Yleaf v4.1.9 and the original YFull, YBrowse/YSEQ, FamilyTreeDNA and ISOGG contributors where their files occur.",
       "restrictions": "Mixed rights; the Yleaf software licence is not a grant for the entire archive.",
       "reason": "Legacy YFull, FamilyTreeDNA and ISOGG exact payload grants are not established."
     },
@@ -175,10 +175,10 @@
     {
       "catalog": "yleaf-tree",
       "entries": ["yfull_v10"],
-      "source_url": "https://github.com/genid/Yleaf/tree/c167c4e8951623a53c370e7c300a0cfc7f411b62",
+      "source_url": "https://github.com/genid/Yleaf/tree/a230e4fdd0d86c2e2b0e222a014a9d9bfe1fe523",
       "license": "unspecified",
       "license_url": "https://github.com/YFullTeam/YTree",
-      "attribution": "YFull YTree 10.01.0 as packaged by Yleaf v4.1.6 (non-selectable legacy files still present in the upstream archive).",
+      "attribution": "YFull YTree 10.01.0 as packaged by Yleaf v4.1.9 (non-selectable legacy files still present in the upstream archive).",
       "restrictions": "Unspecified for the legacy positions and exact imported tree snapshot.",
       "reason": "The newer YFull YTree licence and the Yleaf code grant do not establish terms for every legacy table in the archive."
     },
@@ -188,7 +188,7 @@
       "source_url": "https://discover.familytreedna.com/y-dna",
       "license": "unspecified",
       "license_url": "https://www.familytreedna.com/legal/copyright-policy",
-      "attribution": "FamilyTreeDNA Y-DNA Haplotree, via Yleaf v4.1.6.",
+      "attribution": "FamilyTreeDNA Y-DNA Haplotree, via Yleaf v4.1.9.",
       "restrictions": "FamilyTreeDNA's published policy requires written permission to rehost, modify or redistribute its content.",
       "reason": "No written grant for the exact imported tables and QC data was identified in the provider policy or Yleaf release."
     },
@@ -198,7 +198,7 @@
       "source_url": "https://isogg.org/tree/",
       "license": "unspecified",
       "license_url": "https://isogg.org/tree/",
-      "attribution": "International Society of Genetic Genealogy, ISOGG Y-DNA Haplogroup Tree, via Yleaf v4.1.6.",
+      "attribution": "International Society of Genetic Genealogy, ISOGG Y-DNA Haplogroup Tree, via Yleaf v4.1.9.",
       "restrictions": "The project website states all rights reserved; no redistribution permission was established.",
       "reason": "The ISOGG tree page and Yleaf release do not show a reuse grant for the exact imported tables."
     },

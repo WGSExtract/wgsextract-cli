@@ -18,6 +18,14 @@
           "sha256": "27d80d25f9fcd9e459ff599d738c4f557e08b64ec4b4c3a30e699ccae95d3742",
           "size": 33466193
         },
+        "hg19/isogg_positions_ancient_hg19.bed": {
+          "sha256": "dee48bbdd0be610821f38fdc431246f81f5ecd7451172e0f513729117c11b6f4",
+          "size": 1936566
+        },
+        "hg19/isogg_positions_ancient_hg19.txt": {
+          "sha256": "34d9944c451ae81be564712a017fe7509ea25269a49a16c5fb4a94a50512119a",
+          "size": 2356817
+        },
         "hg19/isogg_positions_hg19.bed": {
           "sha256": "1f0c8ab7228fa5155b334fa1055c6316b1896810119ac5a95d3a77c2e1a7631a",
           "size": 3081704
@@ -35,12 +43,12 @@
           "size": 9548973
         },
         "hg19/new_positions_ancient.bed": {
-          "sha256": "349af1d6e262b2ad99dc1715ae870701a54bc1ae44362f6f78215e2d1164e424",
-          "size": 4546109
+          "sha256": "bf9c42d82c7b3d1c77eef5a66f8255cc03f2da5261f6e9e7c46369d04fd62509",
+          "size": 4825812
         },
         "hg19/new_positions_ancient.txt": {
-          "sha256": "52fdabaf26c00c8cb205b24bf6ddaab02370d4afd1234346e49e5761ece0ed95",
-          "size": 5678859
+          "sha256": "f900e664418e431c2ae2e911bfcc561a04ab2fd5b7472f3e6fa41da41f0f2610",
+          "size": 6033825
         },
         "hg19/old_positions.bed": {
           "sha256": "13654f03f1b03e5579693a40ec8ae446c54545a2dd4303ffffbe6b7ed2714a3d",
@@ -62,6 +70,14 @@
           "sha256": "316b11cb9942d752a68037e52ed89b06cdf6c053436f331843e4a8cb11251357",
           "size": 2070193
         },
+        "hg19/yfull_v10_positions_ancient_hg19.bed": {
+          "sha256": "13be5e45e342b10e367f6866c12ed2aaca0f2923ac94736ff9f81a7f17addd68",
+          "size": 2540026
+        },
+        "hg19/yfull_v10_positions_ancient_hg19.txt": {
+          "sha256": "6450671bcd7c695904cc5f706906ca53b8db7e990ecd81cc7b33c6ed127d6d39",
+          "size": 3157655
+        },
         "hg19/yfull_v10_positions_hg19.bed": {
           "sha256": "19c0eff486150990f769f4af5d685a1d6d782dd8a3e005de718aa0c37bd6d37f",
           "size": 3987433
@@ -71,9 +87,9 @@
           "size": 4956309
         }
       },
-      "sha256": "e38c6e29ad3854bfbc0bee03f518060b9a102e8cf7221217dca81d1da35101d9",
-      "size": 45407382,
-      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.6-2/yleaf-v4.1.6-hg19.tar.gz"
+      "sha256": "511dbaf5d2cfbf8d9f1cab81dd723a76da0b5681003821c327c6341d1dadc2c0",
+      "size": 47852840,
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.9/yleaf-v4.1.9-hg19.tar.gz"
     },
     "hg38": {
       "files": {
@@ -93,6 +109,14 @@
           "sha256": "69632f8ee9baa3c8bed4ecd956ee6f33035f9df1949ae871154904d71ad651ec",
           "size": 34488216
         },
+        "hg38/isogg_positions_ancient_hg38.bed": {
+          "sha256": "ab2c07bdadef51cca5711a65f0fa16ca649167177f57e6db8202ea700437bded",
+          "size": 1938066
+        },
+        "hg38/isogg_positions_ancient_hg38.txt": {
+          "sha256": "7dcaad4f22cb9d3ddb246a3cd53327bd60196d4f9151a0c39bc08647608d700c",
+          "size": 2357956
+        },
         "hg38/isogg_positions_hg38.bed": {
           "sha256": "c2254ae713b1b40561be31707b40af4decf474cb4897d1d6707f6c7bf6b5700c",
           "size": 3083821
@@ -110,12 +134,12 @@
           "size": 9711935
         },
         "hg38/new_positions_ancient.bed": {
-          "sha256": "c4b00d751bf4c0fe2b4fe072fd21742ef0aea0f0f91078ee8a0d9911233394ce",
-          "size": 4624731
+          "sha256": "a97d413e8c159410dd4b5278d7a5d1d8e1baaa2749ebce18e383f002294b0b65",
+          "size": 4909497
         },
         "hg38/new_positions_ancient.txt": {
-          "sha256": "22d3a077a1c91c33f2b166b1575a7cbceecd58d25f10cd7a9789940d1bb87df8",
-          "size": 5774083
+          "sha256": "ed3cbacc7365f124cc1d8d7b54097854d86753f72bb4e6eb97ac8b29ca665c92",
+          "size": 6135320
         },
         "hg38/old_positions.bed": {
           "sha256": "eec8e8bf4db001ac8b13a3c6ee8e7df27e247762d23728f6ffbba2737d9b2136",
@@ -137,6 +161,14 @@
           "sha256": "49b0c62d50f57da742609f40eabd0ce57dcef64d6b4c15df321f53e7a10a8171",
           "size": 1637488
         },
+        "hg38/yfull_v10_positions_ancient_hg38.bed": {
+          "sha256": "6df70e38fa91fa94bed159e071c7becb90c269d7ff5220950983207a629ee02f",
+          "size": 2557224
+        },
+        "hg38/yfull_v10_positions_ancient_hg38.txt": {
+          "sha256": "4f24cbb7a133509852e788537d8c97e38baf4bce0920d9e9b99b916333bcd3ad",
+          "size": 3177658
+        },
         "hg38/yfull_v10_positions_hg38.bed": {
           "sha256": "bff1bdf67a942a7b647a1af365344da857191f5d479a2ddacc545e3e5612bca9",
           "size": 4016374
@@ -146,9 +178,9 @@
           "size": 4990196
         }
       },
-      "sha256": "dec47fc71e19fb5c14a865a01823e80dbc904cdb860c38e78837c05c524ad928",
-      "size": 46548011,
-      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.6-2/yleaf-v4.1.6-hg38.tar.gz"
+      "sha256": "a7d632b44f622ae4f7a9c03c562e235c2dcc8708def9cb1e7df831ff6bcc8b1d",
+      "size": 49209379,
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.9/yleaf-v4.1.9-hg38.tar.gz"
     },
     "hg_prediction_tables": {
       "files": {
@@ -991,7 +1023,7 @@
       },
       "sha256": "9ed14219c95bd8fccf89890657d2bca5a1fdc4dba8cc45e0b1f804835e19889f",
       "size": 2779791,
-      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.6-2/yleaf-v4.1.6-hg_prediction_tables.tar.gz"
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.9/yleaf-v4.1.9-hg_prediction_tables.tar.gz"
     },
     "t2t": {
       "files": {
@@ -1015,6 +1047,14 @@
           "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "size": 0
         },
+        "t2t/isogg_positions_ancient_t2t.bed": {
+          "sha256": "a65ff2a6993852ef6a1252c58ca77280ae1343986022193e3f74d63fe185180e",
+          "size": 1933508
+        },
+        "t2t/isogg_positions_ancient_t2t.txt": {
+          "sha256": "2a3dcd063a0081f0f42fbbf3a7f1b77e1fc02c67b57012b17057e0db7fe60b7f",
+          "size": 2352136
+        },
         "t2t/isogg_positions_t2t.bed": {
           "sha256": "48748212c8c19925e85b5ebe0a074063f0f2ee3dc5ce61ecf7b085d30ff4946f",
           "size": 3077386
@@ -1032,12 +1072,12 @@
           "size": 7149310
         },
         "t2t/new_positions_ancient.bed": {
-          "sha256": "9c6f0980fa4e1f5807229b137d39facd01276dfa6b922ba79687a102e69e297b",
-          "size": 3421531
+          "sha256": "6b18e53d8ac51fe2319499001de22cdc4ceb274cf195ad1f8a3f0984aa2ce5f7",
+          "size": 3710213
         },
         "t2t/new_positions_ancient.txt": {
-          "sha256": "ef8162c711eac34bdeb5339c4222ebded70eb7ad28f51bb5a6a8061afb7aa213",
-          "size": 4264639
+          "sha256": "502d17ed1c5f04c1ed94ec074d92116ca8df30b55f617e1719b1cdc0f7a5d1d0",
+          "size": 4630541
         },
         "t2t/old_positions.bed": {
           "sha256": "34a949aa946a7b368f25eabcb4c29fe00aa4a15e1d35e9c88e8dc331a3744238",
@@ -1059,6 +1099,14 @@
           "sha256": "d405bf63388ef3c510fbb9bfdf67b297fc5bde2a7be0ddb71af62ddcc735e504",
           "size": 1636546
         },
+        "t2t/yfull_v10_positions_ancient_t2t.bed": {
+          "sha256": "f7b7a2b84b939feb9047bd1072837129011d6feab8e40d9da4ac1080e08b9fb5",
+          "size": 2527855
+        },
+        "t2t/yfull_v10_positions_ancient_t2t.txt": {
+          "sha256": "0d16285b11ce169ad71663e12e64c0c140458c6e0a458ed1f27f8ec7e7a2f9fb",
+          "size": 3140578
+        },
         "t2t/yfull_v10_positions_t2t.bed": {
           "sha256": "0d5719dc614c2d2f79745e561c1903c8c0609a5d8a685d4999d0e8a6ce3fb776",
           "size": 3973365
@@ -1068,15 +1116,15 @@
           "size": 4935815
         }
       },
-      "sha256": "808054b71eed2b9a554aec19a6e03df070febde1cb489b3e3a5a1a1044691b49",
-      "size": 43389984,
-      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.6-2/yleaf-v4.1.6-t2t.tar.gz"
+      "sha256": "37136b3cc79bbc610a908ed892766509aa053bac5b9ba51c9b775ceb4699f77f",
+      "size": 46486552,
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-data-v4.1.9/yleaf-v4.1.9-t2t.tar.gz"
     }
   },
-  "release_tag": "yleaf-data-v4.1.6-2",
+  "release_tag": "yleaf-data-v4.1.9",
   "schema_version": 1,
   "upstream": {
-    "commit": "c167c4e8951623a53c370e7c300a0cfc7f411b62",
+    "commit": "a230e4fdd0d86c2e2b0e222a014a9d9bfe1fe523",
     "files": [
       "yleaf/predict_haplogroup.py",
       "yleaf/tree.py",
@@ -1084,6 +1132,6 @@
       "yleaf/yleaf_constants.py"
     ],
     "repository": "https://github.com/genid/Yleaf",
-    "tag": "v4.1.6"
+    "tag": "v4.1.9"
   }
 }
