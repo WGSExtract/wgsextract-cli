@@ -40,18 +40,22 @@ The script comes from `main` but installs the latest published release into
 Command Line Tools. Linux x86_64 and native ARM64 use the same installer;
 see [Linux ARM64 support and limitations](docs/linux-arm64.md).
 
-On Windows, download `install_windows.bat` into an empty local folder (it
-downloads and verifies the latest published release automatically) — or clone
-or unzip the release — then run in PowerShell:
+On Windows, download the current `install_windows.bat` from
+[`main`](https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat)
+into an empty local folder (it downloads and verifies the latest published
+release automatically) — or clone or unzip the release — then run in PowerShell:
 
 ```powershell
 .\install_windows.bat
 ```
 
-This installs Pixi when missing, installs native Windows tools, and writes a
-`wgsextract.cmd` launcher in that folder (use `--scope machine` from an
-administrator PowerShell to install `wgsextract` onto every user's `PATH`).
-No WSL or MSYS2 is needed. See the [Windows guide](docs/windows.md).
+This installs Pixi when missing and installs native Windows tools. The current
+source installer also writes a user-scope `wgsextract.cmd` launcher in that
+folder; this launcher is an unreleased installer feature, absent from the
+published v0.16.1 installer. With that release's installer, run
+`pixi run wgsextract` from the install folder instead. Use `--scope machine`
+from an administrator PowerShell to install `wgsextract` onto every user's
+`PATH`. No WSL or MSYS2 is needed. See the [Windows guide](docs/windows.md).
 
 [Installer options and uninstall details](docs/installation.md) cover pinned
 versions, custom directories, verification and preserved data.
@@ -63,7 +67,8 @@ also walks through platform setup and the reference library.
 | Install type | Command |
 | :--- | :--- |
 | macOS/Linux installer | `./wgsextract-cli/wgsextract`, or add `wgsextract-cli/` to `PATH` |
-| Windows installer (user scope) | `.\wgsextract.cmd`, or add the install folder to `PATH` |
+| Current source Windows installer (user scope; unreleased) | `.\wgsextract.cmd`, or add the install folder to `PATH` |
+| Published v0.16.1 Windows installer (user scope) | `pixi run wgsextract`, from the install folder |
 | Windows installer (`--scope machine`) | `wgsextract` (already on `PATH`) |
 | Source checkout | `pixi run wgsextract`, from the repository directory |
 

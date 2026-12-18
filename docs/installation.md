@@ -37,15 +37,19 @@ instead of a release, select `main` explicitly:
 curl -fsSL https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install.sh | WGSEXTRACT_REF=main sh
 ```
 
-On Windows, download `install_windows.bat` alone into an empty local NTFS/ReFS
-folder (it downloads and verifies the latest published release ZIP automatically),
-or clone/unzip the release, then run `.\install_windows.bat` from PowerShell.
-It installs Pixi if missing, installs the CLI and WGS Extract's native builds
-of samtools, bcftools, BWA, bwa-mem2, minimap2, fastp and samblaster into Pixi,
-and writes a `wgsextract.cmd` launcher in the install folder. The standalone
-installer checks the downloaded source archive in a private staging directory
-before publishing it into the install directory, without overwriting existing
-files. Rerun it in the same folder if source publication is interrupted. No WSL
+On Windows, download the current `install_windows.bat` from
+[`main`](https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat)
+alone into an empty local NTFS/ReFS folder (it downloads and verifies the latest
+published release ZIP automatically), or clone/unzip the release, then run
+`.\install_windows.bat` from PowerShell. It installs Pixi if missing and installs
+the CLI and WGS Extract's native builds of samtools, bcftools, BWA, bwa-mem2,
+minimap2, fastp and samblaster into Pixi. The current source installer also writes
+a user-scope `wgsextract.cmd` launcher in the install folder. This is an
+unreleased installer feature: the installer shipped in v0.16.1 does not write
+that launcher; run `pixi run wgsextract` from its install folder instead.
+The current standalone installer checks the downloaded source archive in a
+private staging directory before publishing it into the install directory,
+without overwriting existing files. Rerun it in the same folder if source publication is interrupted. No WSL
 or MSYS2 is needed. See [Windows](windows.md).
 
 ## Installer options
@@ -93,7 +97,8 @@ Reference installation has separate [sequence-dictionary checks](reference-genom
 | Install type | Command |
 | :--- | :--- |
 | `install.sh` | `./wgsextract-cli/wgsextract`, or add `wgsextract-cli/` to `PATH` |
-| `install_windows.bat` (user scope) | `.\wgsextract.cmd`, or add the install folder to `PATH` |
+| Current source `install_windows.bat` (user scope; unreleased) | `.\wgsextract.cmd`, or add the install folder to `PATH` |
+| Published v0.16.1 `install_windows.bat` (user scope) | `pixi run wgsextract`, from the install folder |
 | `install_windows.bat --scope machine` | `wgsextract` (added to machine `PATH`) |
 | Source checkout | `pixi run wgsextract`, from the repository directory |
 
