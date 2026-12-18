@@ -635,10 +635,18 @@ class _LockFile:
             os.unlink(self.path.name, dir_fd=self.dir_fd)
 
 
-def _abandoned_reclaim_guard_error(
-    lock: _LockFile, guard: _LockFile
-) -> WGSExtractError:
-    return WGSExtractError(
+def _check_reclaim_guard(lock: _LockFile, guard: _LockFile) -> None:
+    record = _read_abandoned_record(guard)
+    if record is None:
+        return
+    # The owner can unlink the guard and drop its record from _HELD between
+    # our read and the liveness check. Only report the same guard still there.
+    try:
+        if guard.read() != record:
+            return
+    except FileNotFoundError:
+        return
+    raise WGSExtractError(
         f"Abandoned lock reclaim guard {guard} prevents automatic "
         f"recovery of {lock}. If no other WGS Extract command or "
         f"the app is saving this file, delete {guard} and {lock} "
@@ -705,8 +713,7 @@ def _publish_shared_lock(
     reclaim_guard: _LockFile | None = None,
 ) -> bool:
     if reclaim_guard is not None and reclaim_guard.exists():
-        if _read_abandoned_record(reclaim_guard) is not None:
-            raise _abandoned_reclaim_guard_error(lock, reclaim_guard)
+        _check_reclaim_guard(lock, reclaim_guard)
         return False
     try:
         fd = lock.create()
@@ -811,8 +818,7 @@ def _reclaim_abandoned_shared_lock(lock: _LockFile) -> None:
     record = _shared_lock_record()
     try:
         if not _create_shared_lock(guard, record):
-            if _read_abandoned_record(guard) is not None:
-                raise _abandoned_reclaim_guard_error(lock, guard)
+            _check_reclaim_guard(lock, guard)
             return
     except OSError as error:
         if _windows_busy(error):
