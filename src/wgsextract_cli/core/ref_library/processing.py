@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.annotation_resources import (
@@ -26,6 +28,7 @@ from wgsextract_cli.core.bgzf import (
     VerifiedInputChangedError,
     ensure_bgzf,
     fd_regular_file_identity,
+    is_bgzf,
     is_bgzf_stream,
     is_intact_bgzf,
     open_regular_nofollow,
@@ -83,7 +86,9 @@ from wgsextract_cli.core.ref_library.catalog import get_genome_status
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_key,
     manifest_path,
+    record_transformed_download,
     recorded_sha256,
+    stream_digest,
     verify_if_recorded,
     warn_unpinned,
 )
@@ -278,7 +283,13 @@ def process_reference_file(
     *,
     reference_uri: str | None = None,
     expected_identity: RegularFileIdentity | None = None,
+    after_recompress: Callable[[str], None] | None = None,
 ) -> bool:
+    """Recompress ``fasta_path`` to BGZF if needed, then index it.
+
+    ``after_recompress`` gets the BGZF path once recompression has replaced
+    the input, before indexing starts.
+    """
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
     logging.info(f"Processing reference: {fasta_path}")
@@ -347,8 +358,13 @@ def process_reference_file(
                         )
                     _require_reuse_identity(bgzf_path, published_identity)
                     active_identity = published_identity
+                    if after_recompress is not None:
+                        after_recompress(bgzf_path)
         else:
+            recompress = after_recompress is not None and not is_bgzf(fasta_path)
             bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
+            if bgzf_path and recompress and after_recompress is not None:
+                after_recompress(bgzf_path)
     except (OnlineOnlyError, VerifiedInputChangedError):
         raise
     except WGSExtractError as e:
@@ -437,6 +453,51 @@ def _prepare_genome(
         return False
 
 
+def _record_recompressed_download(
+    final_path: str, url: str, cancel_event: CancelEvent | None
+) -> None:
+    """Record the BGZF just made in place from ``url``'s verified download, so
+    an install stopped before indexing can resume from it."""
+    path = Path(final_path)
+    try:
+        with reference_read(path):
+            opened = open_regular_nofollow(path)
+            if opened is None:
+                return
+            stream, ident = opened
+            with stream:
+                digest = stream_digest(stream, cancel_event, name=path.name)
+                if fd_regular_file_identity(stream.fileno()) != ident:
+                    return
+        record_transformed_download(path, url, digest)
+    except OSError as e:
+        if dataless_read_refused(e):
+            raise
+        # Without the record an interrupted install downloads again.
+        logging.warning(f"Could not record the recompressed {path.name}: {e}")
+
+
+def _matches_recompressed_record(
+    path: Path, url: str, stream: BinaryIO, cancel_event: CancelEvent | None
+) -> bool:
+    """Whether ``stream`` holds the BGZF an earlier install recorded making
+    from ``url``'s download."""
+    try:
+        recorded = recorded_sha256(path, url=url)
+    except WGSExtractError:
+        # Another source's or an unreadable record: the download's checksum decides.
+        return False
+    if recorded is None:
+        return False
+    try:
+        actual, _ = stream_digest(stream, cancel_event, name=path.name)
+    except OSError as e:
+        if dataless_read_refused(e):
+            raise
+        return False
+    return actual == recorded
+
+
 def _can_reuse_unindexed_fasta(
     final_path: str,
     expected_sha256: str | None,
@@ -447,8 +508,10 @@ def _can_reuse_unindexed_fasta(
     """Validate an unindexed regular FASTA on disk and return its stable identity.
 
     Returns None when the file is missing, a symlink/reparse link, unverified,
-    or changes identity during verification. Never falls through to BGZF checks
-    when a pinned or recorded SHA-256 exists and mismatches.
+    or changes identity during verification. A FASTA this program recompressed
+    from the same source's download matches the record it wrote beside it;
+    anything else faces the download's checksum. Never falls through to BGZF
+    checks when a pinned or recorded SHA-256 exists and mismatches.
     """
     path = Path(final_path)
     with reference_read(path):
@@ -457,7 +520,9 @@ def _can_reuse_unindexed_fasta(
             return None
         stream, ident = opened
         with stream:
-            if expected_sha256 is not None:
+            if _matches_recompressed_record(path, url, stream, cancel_event):
+                logging.info(f"{path.name} matches its recompression record.")
+            elif expected_sha256 is not None:
                 if not verify_sha256(final_path, expected_sha256, opened=stream):
                     return None
             elif (
@@ -490,8 +555,14 @@ def _prepare_genome_checked(
     uri = Path(os.path.abspath(final_path)).as_uri() if staging is not None else None
     status = get_genome_status(genome_data["final"], reflib_dir)
     processed = False
+    record_recompressed: Callable[[str], None] | None = None
     if restart or status != "installed":
         url = genome_data["url"]
+        if staging is None:
+            # The recompressed FASTA no longer matches the download's checksum.
+            record_recompressed = functools.partial(
+                _record_recompressed_download, url=url, cancel_event=cancel_event
+            )
         expected = genome_data.get("sha256") or None
         manifest_for = (
             genome_source_manifest_key(Path(reflib_dir), Path(final_path).name, url)
@@ -520,6 +591,7 @@ def _prepare_genome_checked(
                     cancel_event,
                     reference_uri=uri,
                     expected_identity=reused_identity,
+                    after_recompress=record_recompressed,
                 ):
                     return False
                 processed = True
@@ -578,9 +650,16 @@ def _prepare_genome_checked(
     else:
         verify_if_recorded(Path(final_path))
     if not processed and not process_reference_file(
-        target, status_callback, cancel_event, reference_uri=uri
+        target,
+        status_callback,
+        cancel_event,
+        reference_uri=uri,
+        after_recompress=record_recompressed,
     ):
         return False
+    if record_recompressed is not None:
+        # Indexed: an installed FASTA isn't checksummed on every use.
+        manifest_path(Path(final_path)).unlink(missing_ok=True)
     expected = genome_data.get("md5")
     if expected:
         try:

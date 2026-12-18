@@ -423,6 +423,24 @@ def stage_derived_manifest(
     )
 
 
+def record_transformed_download(
+    installed: Path, url: str, digest: tuple[str, int]
+) -> None:
+    """Record bytes made in place from ``url``'s verified download, whose
+    SHA-256 and size are ``digest``."""
+    sha256, size = digest
+    _write_staged_record(
+        installed,
+        {
+            "verification": _METHOD,
+            "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+            "sha256": sha256,
+            "size": size,
+            "etag": None,
+        },
+    )
+
+
 def _write_staged_record(installed: Path, record: dict[str, object]) -> None:
     atomic_write(
         manifest_path(installed),
