@@ -1295,7 +1295,7 @@ test(
     await heading.waitFor();
     await page.reload();
     await heading.waitFor();
-    await page.getByText(/^2 microarray files saved locally/).waitFor();
+    await page.getByText(/^2 microarray files saved\./).waitFor();
     const outputs = page.getByRole("region", { name: "Files made" });
     await outputs
       .getByRole("listitem")
@@ -1723,6 +1723,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    const digest = "c".repeat(64);
     const bodies = [];
     await page.route("**/api/next/jobs?*", (route) =>
       route.fulfill({
@@ -1751,6 +1752,7 @@ test(
               code: "file_online_only",
               message: "Make cloud.bam available on this device first.",
             },
+            online_only: { files: ["cloud.bam"], digest },
           },
         });
         return;
@@ -1764,7 +1766,7 @@ test(
     await dialog.getByText(/cloud\.bam/).waitFor();
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await page.getByText("Queued the new job.").waitFor();
-    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true }]);
+    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true, onlineOnlyDigest: digest }]);
   }
 );
 
@@ -1924,6 +1926,7 @@ test(
       makeJob("pgs-cloud-result"),
       makeJob("pgs-cloud-person", { origin: { surface: "person", people: ["ada"] } }),
     ];
+    const onlineOnlyDigest = "d".repeat(64);
     const bodiesByJob = new Map();
     const pendingTickets = new Map();
     let ticketSeq = 0;
@@ -1996,6 +1999,7 @@ test(
               code: "file_online_only",
               message: "Make cloud.vcf.gz available on this device first.",
             },
+            online_only: { files: ["cloud.vcf.gz"], digest: onlineOnlyDigest },
           },
         });
         return;
@@ -2026,8 +2030,8 @@ test(
       return [
         { resume: false, review: true },
         { resume: false, approval: firstTicket, review: true },
-        { resume: false, approval: firstTicket, review: true, allowOnlineOnly: true },
-        { resume: false, approval: secondTicket, review: true, allowOnlineOnly: true },
+        { resume: false, approval: firstTicket, review: true, allowOnlineOnly: true, onlineOnlyDigest },
+        { resume: false, approval: secondTicket, review: true, allowOnlineOnly: true, onlineOnlyDigest },
       ];
     }
 
