@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -2534,6 +2535,127 @@ def test_2181_workflow_step_journal_migrates_ref_status_verify_resource(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "retired",
+    [
+        ["--resource-build", "hg19"],
+        ["--resource-build=hg19"],
+        ["--resource-release", "4.1"],
+        ["--resource-release=4.1"],
+    ],
+)
+@pytest.mark.parametrize("status", ["running", "interrupted"])
+def test_2181_workflow_ref_status_strips_retired_resource_options(
+    tmp_path: Path, retired: list[str], status: str
+) -> None:
+    """Ordinary saved status argv resumes with only the inert resource flags removed."""
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite
+    from wgsextract_cli.core.step_documents import SCHEMA as STEPS_SCHEMA
+
+    retained = [
+        "--ref",
+        "library with spaces",
+        "--input",
+        "sample with 'quotes'.vcf",
+        "--inventory-only",
+        "--annotation-vcf=unrelated --resource-release=4.1.vcf",
+        "--mygenomes-library=--resource-build",
+        "--config",
+        "config with spaces.toml",
+        "--threads",
+        "3",
+        "--json",
+    ]
+    expected = ["ref", "status", *retained]
+    journal = tmp_path / "workflow.steps.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "schema": STEPS_SCHEMA,
+                "workflow": "workflow run",
+                "steps": {
+                    "status": {
+                        "status": status,
+                        "token": "keep-retry-token",
+                        "params": {"command": ["ref", "status", *retained, *retired]},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert command_migration.migrate_paths([tmp_path]).rewritten == 1
+    saved = json.loads(journal.read_text(encoding="utf-8"))["steps"]["status"]
+    # contract: saved argv must preserve every unaffected option and value, in order.
+    assert saved["params"]["command"] == expected
+    assert saved["status"] == status
+    assert saved["token"] == "keep-retry-token"
+    parser, base = cli_parser.build_parser(lazy=True)
+    parsed, _ = cli_parser.parse_args(parser, base, saved["params"]["command"])
+    assert parsed._command == "ref status"
+    assert str(parsed.input) == "sample with 'quotes'.vcf"
+    assert parsed.inventory_only is True
+    assert parsed.threads == 3
+    assert parsed.json is True
+    assert str(parsed.ref) == "library with spaces"
+    assert str(parsed.mygenomes_library) == "--resource-build"
+    assert str(parsed.config_path) == "config with spaces.toml"
+    assert str(parsed.annotation_vcf) == "unrelated --resource-release=4.1.vcf"
+
+    # The string path must preserve shell-quoted values as the argv path does.
+    text = "wgsextract " + shlex.join([*expected, *retired])
+    migrated = rewrite._rewrite_command_prefix(text, command_migration.RENAMED_COMMANDS)
+    assert migrated is not None
+    assert shlex.split(migrated) == ["wgsextract", *expected]
+    assert (
+        rewrite._rewrite_command_prefix(migrated, command_migration.RENAMED_COMMANDS)
+        is None
+    )
+    assert command_migration.migrate_paths([tmp_path]).rewritten == 0
+
+
+@pytest.mark.parametrize(
+    "tail", [[], ["--resource-build", "hg19", "--resource-release=4.1"]]
+)
+def test_2181_workflow_ref_status_preserves_option_delimiter(
+    tmp_path: Path, tail: list[str]
+) -> None:
+    """Retired-looking arguments after -- are not options to migrate."""
+    from wgsextract_cli.core.step_documents import SCHEMA as STEPS_SCHEMA
+
+    expected = ["ref", "status", "--inventory-only", "--", *tail]
+    journal = tmp_path / "workflow.steps.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "schema": STEPS_SCHEMA,
+                "workflow": "workflow run",
+                "steps": {
+                    "status": {
+                        "status": "running",
+                        "params": {
+                            "command": [
+                                "ref",
+                                "status",
+                                "--resource-build=hg19",
+                                *expected[2:],
+                            ]
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert command_migration.migrate_paths([tmp_path]).rewritten == 1
+    saved = json.loads(journal.read_text(encoding="utf-8"))["steps"]["status"]
+    # contract: preserve the delimiter and all literal arguments following it.
+    assert saved["params"]["command"] == expected
+    assert command_migration.migrate_paths([tmp_path]).rewritten == 0
 
 
 def test_2181_acmg_delete_migration_preserves_chromosomes_for_rejection(
