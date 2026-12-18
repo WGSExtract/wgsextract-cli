@@ -1,4 +1,4 @@
-"""Read-only checks for the installed tools and reference inputs CI prepares."""
+"""Checks for the installed tools and reference inputs CI prepares."""
 
 from __future__ import annotations
 
@@ -31,11 +31,27 @@ def validate_host_prerequisites(*, reference: bool = False) -> None:
     """Report host gaps together, without installing tools or using the network."""
     gaps = []
     if sys.platform == "win32":
-        if shutil.which("bash") is None:
+        bash = shutil.which("bash")
+        try:
+            shell_os = (
+                subprocess.check_output(
+                    [bash, "--noprofile", "--norc", "-c", "uname -o"],
+                    text=True,
+                    encoding="utf-8",
+                    stderr=subprocess.STDOUT,
+                    timeout=10,
+                ).strip()
+                if bash
+                else ""
+            )
+            if shell_os not in {"Msys", "Cygwin"}:
+                raise ValueError(f"found {shell_os or 'no bash'}")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
             gaps.append(
-                "Git Bash (bash) is missing from PATH; install Git for Windows "
-                "explicitly and add its Git\\bin directory to the certification "
-                "session PATH (including SSH sessions)"
+                f"Git Bash (bash) is missing or unusable ({error}); install Git "
+                "for Windows explicitly and add its Git\\bin directory before "
+                "the WSL launcher on the certification session PATH "
+                "(including SSH sessions)"
             )
         pwsh = shutil.which("pwsh")
         try:
@@ -74,18 +90,24 @@ def validate_host_prerequisites(*, reference: bool = False) -> None:
                 "-e",
                 "dev",
                 "go",
-                "mod",
-                "download",
+                "list",
+                "-mod=readonly",
+                "-deps",
+                "-test",
+                "./...",
             ],
             cwd=Path.cwd() / "daemon",
-            # Match the offline daemon build tests. go.sum verifies source zips;
-            # disable sumdb too so checksum lookups cannot contact the network.
+            # Load test dependencies without editing go.mod/go.sum or using a
+            # parent workspace. Go may maintain/extract its own cached archives.
+            # Match offline daemon builds; go.sum verifies source zips, not sumdb.
             env={
                 **os.environ,
                 "GOPROXY": "off",
                 "GONOPROXY": "none",
                 "GOSUMDB": "off",
                 "GOTOOLCHAIN": "local",
+                "GOFLAGS": "-mod=readonly",
+                "GOWORK": "off",
             },
             check=True,
             capture_output=True,

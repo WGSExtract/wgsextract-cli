@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -1296,7 +1297,11 @@ def test_2820_windows_preflight_names_each_missing_shell_and_fix(
         "which",
         lambda name: None if missing in {name, "both"} else name,
     )
-    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: "7.6.1\n")
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda args, **kw: "Msys\n" if args[0] == "bash" else "7.6.1\n",
+    )
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
     with pytest.raises(ValueError) as caught:
         validate_host_prerequisites()
@@ -1316,21 +1321,30 @@ def test_2820_windows_preflight_rejects_non_7_pwsh(
 ) -> None:
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
-    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: version)
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda args, **kw: "Msys\n" if args[0] == "bash" else version,
+    )
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
     with pytest.raises(ValueError, match="PowerShell 7.x"):
         validate_host_prerequisites()
 
 
-@pytest.mark.parametrize("version", ["7.0.0", "7.6.11"])
+@pytest.mark.parametrize("version,shell_os", [("7.0.0", "Msys"), ("7.6.11", "Cygwin")])
 def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str, shell_os: str
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
 
     def powershell_version(args: list[str], **kwargs: Any) -> str:
+        if args[0] == "bash":
+            # contract: bounded, noninteractive probe rejects Windows' WSL launcher.
+            assert {"--noprofile", "--norc", "-c", "uname -o"} <= set(args)
+            assert kwargs["timeout"] <= 10
+            return shell_os + "\n"
         # contract: query the selected pwsh without profiles or interactive prompts.
         assert args[0] == "pwsh"
         assert {"-NoProfile", "-NonInteractive"} <= set(args)
@@ -1341,15 +1355,17 @@ def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
     def offline_modules(args: list[str], **kwargs: Any) -> None:
         # contract: use locked dev Go, no installation or network, in daemon/.
         assert args[0] == "pixi"
-        assert "--no-install" in args
+        assert {"--no-install", "--locked"} <= set(args)
         assert args[args.index("-e") + 1] == "dev"
-        assert args[-3:] == ["go", "mod", "download"]
+        assert {"go", "list", "-mod=readonly", "-deps", "-test", "./..."} <= set(args)
         assert kwargs["cwd"] == tmp_path / "daemon"
         env = kwargs["env"]
         assert env["GOPROXY"] == "off"
         assert env["GONOPROXY"] == "none"
         assert env["GOSUMDB"] == "off"
         assert env["GOTOOLCHAIN"] == "local"
+        assert env["GOFLAGS"] == "-mod=readonly"
+        assert env["GOWORK"] == "off"
         assert kwargs["timeout"] > 0
         assert kwargs["check"] is True
 
@@ -1407,3 +1423,130 @@ def test_2820_windows_shell_and_go_gaps_are_reported_together(
     assert "Git Bash (bash)" in message
     assert "PowerShell 7.x (pwsh)" in message
     assert "Offline daemon Go module cache" in message
+
+
+@pytest.mark.parametrize("bash_result", ["GNU/Linux", "failed", "timeout"])
+def test_2820_windows_preflight_rejects_resolvable_wsl_or_broken_bash(
+    monkeypatch: pytest.MonkeyPatch, bash_result: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
+
+    def shell_probe(args: list[str], **kwargs: Any) -> str:
+        if args[0] == "pwsh":
+            return "7.6.11\n"
+        if bash_result == "failed":
+            raise subprocess.CalledProcessError(1, args, output="No WSL distribution")
+        if bash_result == "timeout":
+            raise subprocess.TimeoutExpired(args, 10)
+        return bash_result + "\n"
+
+    monkeypatch.setattr(subprocess, "check_output", shell_probe)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
+    with pytest.raises(ValueError) as caught:
+        validate_host_prerequisites()
+    assert "Git Bash (bash)" in str(caught.value)
+    assert "WSL launcher" in str(caught.value)
+    assert "PATH" in str(caught.value)
+
+
+def test_2820_simulated_release_controls_windows_prerequisite_shells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ReleaseCheckout(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+    validate_host_prerequisites()
+
+
+def test_2820_real_go_load_requires_cached_source_without_editing_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = Path(sys.prefix)
+    go = next(
+        (
+            path
+            for path in (
+                prefix / "bin/go",
+                prefix / "bin/go.exe",
+                prefix / "Library/bin/go.exe",
+            )
+            if path.is_file()
+        ),
+        None,
+    )
+    if go is None:
+        pytest.skip(
+            "Locked environment Go unavailable; subprocess contract is covered separately"
+        )
+    go = go.resolve()
+    monkeypatch.chdir(tmp_path)
+    # Shell behavior is tested separately; this regression exercises real Go.
+    monkeypatch.setattr(sys, "platform", "linux")
+    daemon = tmp_path / "daemon"
+    daemon.mkdir()
+    module_text = "module example.org/prereq\n\ngo 1.20\n"
+    proxy = tmp_path / "proxy/example.org/prereq/@v"
+    proxy.mkdir(parents=True)
+    (proxy / "v1.0.0.mod").write_text(module_text, encoding="utf-8")
+    (proxy / "v1.0.0.info").write_text(
+        '{"Version":"v1.0.0","Time":"2020-01-01T00:00:00Z"}', encoding="utf-8"
+    )
+    with zipfile.ZipFile(proxy / "v1.0.0.zip", "w") as archive:
+        archive.writestr("example.org/prereq@v1.0.0/go.mod", module_text)
+        archive.writestr(
+            "example.org/prereq@v1.0.0/prereq.go", "package prereq\nconst Answer = 42\n"
+        )
+    (daemon / "go.mod").write_text(
+        "module example.org/check\n\ngo 1.20\nrequire example.org/prereq v1.0.0\n",
+        encoding="utf-8",
+    )
+    (daemon / "check_test.go").write_text(
+        'package check\nimport ("testing"; "example.org/prereq")\nfunc TestAnswer(t *testing.T) { if prereq.Answer != 42 { t.Fatal("answer") } }\n',
+        encoding="utf-8",
+    )
+    cache = tmp_path / "modules"
+    env = {
+        **os.environ,
+        "GOMODCACHE": str(cache),
+        "GOCACHE": str(tmp_path / "build-cache"),
+        "GOPROXY": (tmp_path / "proxy").as_uri(),
+        "GONOPROXY": "none",
+        "GOSUMDB": "off",
+        "GOTOOLCHAIN": "local",
+        "GOWORK": "off",
+        "GOFLAGS": "",
+    }
+    # Seed only from the tiny local file proxy; no external module downloads.
+    subprocess.run(
+        [str(go), "mod", "download", "example.org/prereq"],
+        cwd=daemon,
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    before = {path.name: path.read_bytes() for path in daemon.iterdir()}
+    for key in ("GOMODCACHE", "GOCACHE"):
+        monkeypatch.setenv(key, env[key])
+    real_run = subprocess.run
+
+    def locked_go_boundary(
+        args: list[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[Any]:
+        if args[0] == "pixi":
+            # Replace activation only; run the production Go load and env unchanged.
+            args = [str(go), *args[args.index("go") + 1 :]]
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", locked_go_boundary)
+    validate_host_prerequisites()
+    assert {path.name: path.read_bytes() for path in daemon.iterdir()} == before
+    metadata_cache = tmp_path / "metadata-only"
+    metadata = metadata_cache / "cache/download/example.org/prereq/@v"
+    metadata.mkdir(parents=True)
+    for suffix in ("mod", "info"):
+        shutil.copyfile(proxy / f"v1.0.0.{suffix}", metadata / f"v1.0.0.{suffix}")
+    monkeypatch.setenv("GOMODCACHE", str(metadata_cache))
+    with pytest.raises(ValueError, match="Offline daemon Go module cache"):
+        validate_host_prerequisites()
+    assert {path.name: path.read_bytes() for path in daemon.iterdir()} == before

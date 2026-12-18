@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from scripts import ci_certify_remote_worker
+from scripts import ci_certify, ci_certify_remote_worker
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
@@ -1015,7 +1015,7 @@ def test_2820_remote_native_worker_refuses_go_gap_before_tests_or_setup(
 
     git("init", "-q")
     (tmp_path / "tests").mkdir()
-    suite = tmp_path / "tests/test_selected.py"
+    suite = tmp_path / "tests/test_arm64_selected.py"
     suite.write_text("def test_selected(): assert True\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-qm", "base")
@@ -1030,7 +1030,7 @@ def test_2820_remote_native_worker_refuses_go_gap_before_tests_or_setup(
         args: list[str], **kwargs: Any
     ) -> subprocess.CompletedProcess[Any]:
         if args[0] == "pixi":
-            if args[-3:] == ["go", "mod", "download"]:
+            if "go" in args and "list" in args:
                 raise subprocess.CalledProcessError(
                     1, args, stderr="module lookup disabled"
                 )
@@ -1044,8 +1044,106 @@ def test_2820_remote_native_worker_refuses_go_gap_before_tests_or_setup(
     monkeypatch.setattr(
         shutil, "disk_usage", lambda path: type(usage)(100 * 1024**3, 0, 100 * 1024**3)
     )
+    # This fixture must select native tests even when the real host is ARM64.
+    assert ci_certify.head_selection(base, sha, "linux-arm64").platform_targets
     platform = host_platform()
     with pytest.raises(ValueError, match="Offline daemon Go module cache"):
         ci_certify_remote_worker.execute(
             sha, base, platform, platform, 1, prepared_only=prepared_only
         )
+
+
+@pytest.mark.parametrize("entrypoint", ["local", "remote", "remote-prepared"])
+def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entrypoint: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+            text=True,
+            encoding="utf-8",
+        ).strip()
+
+    git("init", "-q", "-b", "optional-preflight")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_contamination.py").write_text(
+        "def test_optional(): pass\n", encoding="utf-8"
+    )
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    workflow = tmp_path / ".github/workflows/optional_tools.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: optional tests\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "optional workflow")
+    sha = git("rev-parse", "HEAD")
+    origin = tmp_path / ".git/upstream.git"
+    git("clone", "-q", "--bare", ".", str(origin))
+    git("remote", "add", "origin", str(origin))
+    selection = ci_certify.head_selection(base, sha, "linux-x64")
+    assert selection.platform_targets == []
+    assert selection.optional_tests == ("tests/test_contamination.py",)
+    pr = {
+        "number": 1,
+        "state": "open",
+        "base": {"sha": base},
+        "head": {
+            "sha": sha,
+            "ref": "optional-preflight",
+            "repo": {"full_name": REPOSITORY},
+        },
+    }
+    real_run = subprocess.run
+
+    def boundary(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if args[0] == "pixi":
+            if "go" in args and "list" in args:
+                raise subprocess.CalledProcessError(
+                    1, args, stderr="module lookup disabled"
+                )
+            pytest.fail(
+                "Optional tests or setup started before native preflight passed"
+            )
+        if args[:2] == ["gh", "repo"]:
+            data = {"nameWithOwner": REPOSITORY, "isFork": False}
+        elif args[:2] == ["gh", "pr"]:
+            data = {"number": 1}
+        elif args[:2] == ["gh", "api"]:
+            if "statuses" in args[2]:
+                return subprocess.CompletedProcess(args, 0)
+            if args[2] == "user":
+                data = {"login": "certifier"}
+            elif args[2].endswith("/permission"):
+                data = {"permission": "write"}
+            else:
+                data = pr
+        else:
+            return real_run(args, **kwargs)
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(data))
+
+    monkeypatch.setattr(subprocess, "run", boundary)
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: type(usage)(100 * 1024**3, 0, 100 * 1024**3)
+    )
+    monkeypatch.setattr(sys, "argv", ["ci_certify.py", "--platform-only"])
+    with pytest.raises(ValueError) as caught:
+        if entrypoint == "local":
+            ci_certify.main()
+        else:
+            ci_certify_remote_worker.execute(
+                sha,
+                base,
+                "linux-x64",
+                "linux-x64",
+                1,
+                prepared_only=entrypoint == "remote-prepared",
+            )
+    message = str(caught.value)
+    assert "Offline daemon Go module cache" in message
+    assert "reference" not in message

@@ -59,7 +59,9 @@ def execute(
         and bool(targets)
         and platform in {"linux-x64", "macos-arm64", "macos-x64"}
     )
-    if name != "generic" and targets:
+    if name != "generic" and (
+        targets or (platform == "linux-x64" and head.optional_tests)
+    ):
         validate_host_prerequisites(reference=prepared_only and needs_reference)
     environments = required_environments(
         name, platform, cli, targets, optional_tests=head.optional_tests

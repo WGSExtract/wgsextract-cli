@@ -898,9 +898,12 @@ def main() -> None:
             name: str = name,
             commands: list[list[str]] = commands,
         ) -> tuple[str, str]:
-            if name != "generic" and head.platform_targets:
+            if name != "generic" and (
+                head.platform_targets or (host == "linux-x64" and head.optional_tests)
+            ):
                 validate_host_prerequisites(
                     reference=head.cli
+                    and bool(head.platform_targets)
                     and host in {"linux-x64", "macos-arm64", "macos-x64"}
                 )
             validate_environments(

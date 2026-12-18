@@ -503,7 +503,8 @@ just certify-setup
 
 Before downloading wheels, setup checks host prerequisites. On Windows, the
 certification session (including non-interactive SSH) must resolve Git Bash's
-`bash` and PowerShell 7.x's `pwsh` on PATH. Install/configure these explicitly;
+`bash` and PowerShell 7.x's `pwsh` on PATH. Install/configure these explicitly.
+The bounded Bash probe requires MSYS/Cygwin, not Windows' WSL launcher.
 Windows PowerShell 5.1 is not a substitute. No tools are installed by preflight.
 All native test hosts need the daemon's Go modules cached for offline builds.
 With network access explicitly enabled, prepare them using the locked Go:
@@ -515,11 +516,17 @@ pixi run --no-install -e dev go mod download
 
 Unset offline `GOPROXY`/`GOSUMDB` overrides for that preparation command. Setup
 and native certification (including remote `--prepared-only`) check the cache
-using the same command with `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off` and
-`GOTOOLCHAIN=local`. This can unpack cached archives, but cannot fetch modules
-or toolchains. Unlike `go list -m all`, it checks source archives, not just
-module metadata; the daemon tests build with `GOPROXY=off`. Missing shell and
-Go prerequisites are reported together with repair commands before tests run.
+using `pixi run --locked --no-install -e dev go list -mod=readonly -deps -test
+./...` in `daemon/`, with `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off`,
+`GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` and `GOWORK=off` (this repository
+has no Go workspace). It loads the daemon's source and test dependencies,
+not just module metadata. It does not modify the checkout, including `go.mod`
+and `go.sum`. The certifier's clean-tree checks also guard the checkout before
+and after execution. Go may extract cached archives and perform its normal
+maintenance inside its own module cache; the check does not promise cache
+immutability. Module and toolchain downloads remain disabled. Missing shell
+and Go prerequisites are reported together with repair commands before tests,
+including optional-only Linux x64 native tests.
 
 `certify-setup` downloads the exact PyPI wheels in `pixi list --locked`, checks
 their lockfile SHA-256, retains them under `out/certify/inputs/wheels/`, and

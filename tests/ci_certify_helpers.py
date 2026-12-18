@@ -1,6 +1,7 @@
 """Offline Git and Pixi fixtures for the release certification entry point."""
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -37,11 +38,23 @@ class ReleaseCheckout:
             ci_certify_macos, "certify_macos_build_gates", lambda *_: True
         )
         run = subprocess.run
+        which = shutil.which
+        monkeypatch.setattr(
+            shutil,
+            "which",
+            lambda name, *a, **kw: (
+                name if name in {"bash", "pwsh"} else which(name, *a, **kw)
+            ),
+        )
 
         def run_fixture_command(
             command: list[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[Any]:
-            if command[0] == "pixi" and command[-3:] == ["go", "mod", "download"]:
+            if command[0] == "bash" and command[-1] == "uname -o":
+                return subprocess.CompletedProcess(command, 0, stdout="Msys\n")
+            if command[0] == "pwsh":
+                return subprocess.CompletedProcess(command, 0, stdout="7.6.11\n")
+            if command[0] == "pixi" and "go" in command and "list" in command:
                 # This dependency-free release fixture has no daemon modules.
                 return subprocess.CompletedProcess(command, 0)
             if command == ["bash", "scripts/test_install_sh.sh"]:

@@ -681,7 +681,7 @@ def test_2820_prepared_host_reports_go_and_reference_gaps_together(
     def no_cached_modules(
         args: list[str], **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
-        if "download" in args:
+        if "go" in args and "list" in args:
             raise subprocess.CalledProcessError(
                 1, args, stderr="module lookup disabled"
             )
