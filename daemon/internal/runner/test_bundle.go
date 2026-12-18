@@ -1100,25 +1100,12 @@ func bootstrapBundleConfigFiles(
 				return fmt.Errorf("Config bootstrap script %s failed: %s", bs.Script.Path, strings.TrimSpace(res.Stderr))
 			}
 			if strings.TrimSpace(res.Stdout) != "" {
-				if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-					return err
+				contents, err := bootstrapTOML(res.Stdout)
+				if err != nil {
+					return fmt.Errorf("config bootstrap script %s: %w", bs.Script.Path, err)
 				}
-				if _, serr := os.Stat(targetPath); errors.Is(serr, os.ErrNotExist) {
-					contents, err := bootstrapTOML(res.Stdout)
-					if err != nil {
-						return fmt.Errorf("config bootstrap script %s: %w", bs.Script.Path, err)
-					}
-					file, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-					if errors.Is(err, os.ErrExist) {
-						continue // Another writer created the user's settings first.
-					}
-					if err != nil {
-						return err
-					}
-					_, writeErr := file.Write(contents)
-					if err := errors.Join(writeErr, file.Close()); err != nil {
-						return err
-					}
+				if err := applyBootstrapConfig(targetPath, bs.Mode, contents); err != nil {
+					return fmt.Errorf("initialize %s: %w", targetPath, err)
 				}
 			}
 		}
@@ -1129,6 +1116,7 @@ func bootstrapBundleConfigFiles(
 // The desktop scripts return a JSON document containing TOML. Keep the
 // manifest's target path and accept scripts that emit TOML directly, too.
 func bootstrapTOML(stdout string) ([]byte, error) {
+	stdout = strings.TrimPrefix(stdout, "\uFEFF")
 	if strings.HasPrefix(strings.TrimSpace(stdout), "{") {
 		var document struct {
 			Contents *string `json:"contents"`
@@ -1159,7 +1147,7 @@ func readFlatTOMLStrings(filePath string) (map[string]string, error) {
 		return nil, err
 	}
 	var doc map[string]any
-	if err := toml.Unmarshal(raw, &doc); err != nil {
+	if err := toml.Unmarshal(bytes.TrimPrefix(raw, []byte("\uFEFF")), &doc); err != nil {
 		return nil, err
 	}
 	out := make(map[string]string, len(doc))
