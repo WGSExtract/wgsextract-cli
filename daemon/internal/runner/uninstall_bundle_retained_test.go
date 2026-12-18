@@ -45,7 +45,7 @@ func TestRunBundleUninstallRetainedLogsAllowReinstall(t *testing.T) {
 			}
 			// Run the shipped config bootstrap, but do not install the CLI or tools.
 			pm := NewProcessManager(ProcessManagerOptions{})
-			if err := bootstrapBundleTestConfigFiles(ctx, manifest, workspace, users, appData, pm); err != nil {
+			if err := bootstrapBundleConfigFiles(ctx, manifest, workspace, users, appData, pm); err != nil {
 				t.Fatal(err)
 			}
 			configPath := filepath.Join(users, "config.toml")
