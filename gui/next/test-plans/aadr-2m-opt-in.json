@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "aadr-2m-opt-in",
   "title": "AADR 2M opt-in — install panel from Reference Data, then export",
-  "description": "End-to-end New UI migration of the Classic AADR 2M opt-in scenario covering Reference Data inventory, explicit AADR download consent (ref/aadr), and microarray/make AADR 2M export.",
+  "description": "End-to-end New UI migration of the Classic AADR 2M opt-in scenario covering Reference Data inventory, explicit AADR download consent (data/get), and microarray/make AADR 2M export.",
   "classicSource": "gui/examples/WGSExtract/test-plans/aadr-2m-opt-in.json",
   "requiresNetwork": true,
   "inputs": {
@@ -45,7 +45,7 @@
       "title": "Review consent and install AADR SNP panels",
       "kind": "reference-action",
       "route": "/next/references/data",
-      "op": "ref/aadr",
+      "op": "data/get",
       "dependsOn": ["reference-data-inventory"],
       "requiresNetwork": true,
       "consent": {
@@ -58,12 +58,13 @@
           "type": "review-consent",
           "triggerName": "Install AADR v66.p1 SNP panels (HO, 1240K, 2M)…",
           "dialogName": "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?",
-          "confirmName": "Allow and download"
+          "confirmName": "Allow and download",
+          "request": { "path": "/api/next/references/download", "body": { "kind": "resource", "id": "aadr" } }
         }
       ],
       "assertions": [
         { "type": "heading", "name": "Reference data" },
-        { "type": "api-op", "op": "ref/aadr", "status": "succeeded" }
+        { "type": "api-op", "op": "data/get", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },

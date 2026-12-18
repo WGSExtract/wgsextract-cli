@@ -104,7 +104,12 @@ test("all 4 shipped scenario plans validate against the declarative schema and u
   const aadrPlan = byId.get("aadr-2m-opt-in");
   assert.ok(aadrPlan);
   assert.equal(aadrPlan.requiresNetwork, true);
-  assert.ok(aadrPlan.steps.some((step) => step.op === "ref/aadr"));
+  const install = aadrPlan.steps.find((step) => step.id === "aadr-2m-install");
+  assert.equal(install?.op, "data/get");
+  assert.deepEqual(install?.actions.find((action) => action.type === "review-consent")?.request?.body, {
+    kind: "resource",
+    id: "aadr",
+  });
   assert.ok(aadrPlan.steps.some((step) => step.op === "microarray/make"));
 });
 
@@ -1482,7 +1487,7 @@ test("real API observer keeps explicit-ID and ID-less same-op siblings strict an
   }
 });
 
-test("real API observer records reference downloads only for returned jobs and labels ancestry ref/ancestry", async () => {
+test("real API observer records reference downloads only for returned jobs and labels ancestry data/get", async () => {
   const { observer, emitResponse } = createFakeRealObserverPage();
   observer.clearStepOps();
   const approved = { kind: "reference", id: "hg19", approval: "ticket" };
@@ -1503,7 +1508,7 @@ test("real API observer records reference downloads only for returned jobs and l
   emitResponse("POST", "/api/next/references/download", { job: { id: "hg19-1" } }, { postBody: approved });
   await settleObserver();
   const observed = observer.getObservedOps();
-  assert.equal(observed.get("ref/ancestry"), "submitted");
+  assert.equal(observed.get("data/get"), "submitted");
   assert.equal(observed.get("ref/get"), "submitted");
   emitResponse("GET", "/api/next/jobs", {
     jobs: [
@@ -1512,7 +1517,7 @@ test("real API observer records reference downloads only for returned jobs and l
     ],
   });
   await settleObserver();
-  assert.equal(await assertObservedOp(observer, "ref/ancestry", "succeeded"), "succeeded");
+  assert.equal(await assertObservedOp(observer, "data/get", "succeeded"), "succeeded");
   await assert.rejects(assertObservedOp(observer, "ref/get", "succeeded"), /observed "running"/);
 });
 
@@ -1575,7 +1580,7 @@ test("mock bridge answers unknown job details with 404 instead of another job", 
   });
   const ancestryId = (ancestry?.json as { job: { id: string } }).job.id;
   const ancestryJob = await call("/api/next/jobs/*", `${baseUrl}/api/next/jobs/${ancestryId}`);
-  assert.equal((ancestryJob?.json as { op: string }).op, "ref/ancestry");
+  assert.equal((ancestryJob?.json as { op: string }).op, "data/get");
 });
 
 // Fake Playwright page for executeBrowserStep: locators always resolve and requests are

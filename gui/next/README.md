@@ -121,7 +121,7 @@ just gui-ci                           # lint, tests and native Tauri checks; bro
 
 Declarative JSON scenario plans under `gui/next/test-plans/` mirror the four
 Classic fixture scenarios using current server operation names (`inspect`,
-`qc/coverage`, `microarray/make`, `ref/get`, `ref/aadr`, `qc/multiqc`, etc.).
+`qc/coverage`, `microarray/make`, `ref/get`, `data/get`, `qc/multiqc`, etc.).
 Run them via `npm --prefix gui/next run test:plan -- <options>`:
 
 - `--plan <path>` or `--all`: select one plan or all four shipped plans.
