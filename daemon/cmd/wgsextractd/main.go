@@ -314,6 +314,18 @@ func runServe(args []string) error {
 		}()
 	}
 
+	if !*cliOnly && *bundleRoot != "" {
+		if *appSupportDir == "" {
+			*appSupportDir = runner.AppSupportDirectory()
+		}
+		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspace(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir)
+		if err != nil {
+			return fmt.Errorf("prepare desktop workspace: %w", err)
+		}
+		*bundleRoot = managedRoot
+		*workspaceDir = usersRoot
+	}
+
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
 
 	var (
