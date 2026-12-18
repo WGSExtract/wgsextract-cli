@@ -39,6 +39,9 @@ func PrepareDesktopWorkspace(ctx context.Context, sourceRoot, appDataDir, usersR
 			return "", "", err
 		}
 	}
+	if err := migrateLegacyDesktopState(ctx, manifest, usersRoot, workspaceRoot); err != nil {
+		return "", "", err
+	}
 	if err := os.WriteFile(filepath.Join(workspaceRoot, workspaceSentinelFileName), []byte(workspaceSentinelContents), 0o644); err != nil {
 		return "", "", err
 	}
