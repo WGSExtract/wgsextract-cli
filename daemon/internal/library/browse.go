@@ -645,6 +645,7 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 							kind = cached.Kind
 						}
 					} else {
+						observedAtNs := s.observationNs()
 						insp, ierr := inspectChildFile(targetParentFD, filepath.Base(filepath.Dir(fullPath)), targetBase, meta, suffixKind, needsContent)
 						if ierr != nil {
 							if errors.Is(ierr, confined.ErrOnlineOnly) || isDatalessReadRefused(ierr) {
@@ -657,7 +658,7 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 							onlineOnly = true
 						} else {
 							if useHeaderCache {
-								s.cache.putHeader(fullPath, stamp, insp)
+								s.cache.putHeader(fullPath, stamp, insp, observedAtNs)
 							}
 							if !insp.HeaderOnlySkipped {
 								kind = insp.Kind
