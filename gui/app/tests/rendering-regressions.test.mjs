@@ -454,7 +454,9 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
     const remove = rowActions.find((action) => rowMatch(action, "row.id") === rowID && rowMatch(action, "row.status") === "installed" && action.role === "destructive");
     assert.ok(remove, `${rowID} has a destructive delete row action once installed`);
     assert.ok(remove.confirm?.message, `${remove.id} asks first`);
-    assert.ok(remove.command.arguments.includes("--delete") || remove.command.arguments.includes("delete"), `${remove.id} runs a delete`);
+    const dataset = install.command.arguments[2];
+    assert.ok(dataset && !dataset.startsWith("-"), `${install.id} names a dataset`);
+    assert.deepEqual(remove.command.arguments.slice(0, 3), ["data", "remove", dataset], `${remove.id} removes the same dataset`);
   }
   // Required bootstrap has no delete button once installed.
   assert.equal(rowActions.some((action) => rowMatch(action, "row.id") === "bootstrap" && action.role === "destructive"), false);

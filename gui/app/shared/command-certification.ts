@@ -21,6 +21,11 @@ export function actionCertification(action: ActionSpec) {
             if (argument.startsWith("-") || argument.includes("{{")) break;
             words.push(argument);
         }
+        // In `data get bootstrap` the dataset is an argument, not a subcommand.
+        const [group, verb] = words;
+        if (words.length === 3 && group === "data" && (verb === "get" || verb === "check" || verb === "remove")) {
+            words.pop();
+        }
         path = words.join(" ");
     }
     // Tools page buttons install, remove or check one tool: a badge there reads
