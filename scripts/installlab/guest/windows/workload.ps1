@@ -24,7 +24,8 @@ function W([string]$Name, [string[]]$CliArgs) {
 
 W "help" @("--help")
 W "deps" @("tools", "check")
-W "bootstrap" @("ref", "bootstrap", "--ref", (Join-Path $Out "reference"))
+# Save the library path: microarray's --ref FASTA is outside the vendor templates.
+W "bootstrap" @("ref", "bootstrap", "--ref", (Join-Path $Out "reference"), "--save-config")
 # The truncated mini genome cannot infer HG00096's known male sex.
 W "sample_sex" @("library", "facts", "set", "--input", $BAM, "--sex", "Male")
 W "info" @("inspect", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "info"), "--detailed")
@@ -32,7 +33,9 @@ W "info_cram" @("inspect", "--input", $CRAM, "--ref", $REF, "--outdir", (Join-Pa
 W "mt_bam" @("reads", "extract", "--region", "mt", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_bam"))
 W "mito_vcf" @("call", "mt", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mito_vcf"))
 W "mt_haplo" @("lineage", "mt", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_haplo"))
-W "y_haplo" @("lineage", "y", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "y_haplo"))
+# The rebased hg19 fixture needs a build declaration to reach Yleaf's expected
+# no-matching-markers result instead of an unknown-build refusal.
+W "y_haplo" @("lineage", "y", "--download", "--input", $BAM, "--ref", $REF, "--build", "hg19", "--outdir", (Join-Path $Out "y_haplo"))
 # Evidence includes predictions, not the downloaded reference-table cache.
 foreach ($Cache in @("reference/yleaf", "reference/haplogrep3")) {
     $CachePath = Join-Path $Out $Cache

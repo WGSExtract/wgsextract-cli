@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -956,20 +955,11 @@ func prepareBundleTestWorkspace(
 		}
 	}
 
-	if err := os.MkdirAll(workspaceRoot, 0o755); err != nil {
+	if err := prepareBundleWorkspaceCopy(manifest, sourceRoot, workspaceRoot); err != nil {
 		return "", "", err
 	}
 	if usersRoot != workspaceRoot {
 		if err := os.MkdirAll(usersRoot, 0o755); err != nil {
-			return "", "", err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(workspaceRoot, workspaceSentinelFileName), []byte(workspaceSentinelContents), 0o644); err != nil {
-		return "", "", err
-	}
-
-	if filepath.Clean(sourceRoot) != filepath.Clean(workspaceRoot) {
-		if err := syncBundleSourceToWorkspace(manifest, sourceRoot, workspaceRoot); err != nil {
 			return "", "", err
 		}
 	}
@@ -1000,121 +990,6 @@ func assertSafeExplicitBundleWorkspace(workspaceRoot, sourceRoot string) error {
 		return nil
 	}
 	return fmt.Errorf("Refusing to reuse non-empty directory as a bundle workspace: %s", cleanWS)
-}
-
-func syncBundleSourceToWorkspace(manifest *BundleManifest, sourceRoot, workspaceRoot string) error {
-	preserved := preservedWorkspaceNames(manifest, workspaceRoot)
-	entries, err := os.ReadDir(sourceRoot)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		dst := filepath.Join(workspaceRoot, name)
-		if _, keep := preserved[name]; keep {
-			if _, serr := os.Stat(dst); serr == nil {
-				continue
-			}
-		}
-		src := filepath.Join(sourceRoot, name)
-		if name == "state.json" {
-			if _, serr := os.Stat(dst); serr == nil {
-				continue
-			}
-		}
-		if err := os.RemoveAll(dst); err != nil {
-			return err
-		}
-		if err := copyPathRecursive(src, dst); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func preservedWorkspaceNames(manifest *BundleManifest, workspaceRoot string) map[string]struct{} {
-	out := map[string]struct{}{
-		"state.json": {},
-	}
-	for _, ctrl := range manifestConfigEditorControls(manifest) {
-		if ctrl.ConfigFile == nil || ctrl.ConfigFile.Path == "" {
-			continue
-		}
-		expanded := ExpandPathTokens(ctrl.ConfigFile.Path, workspaceRoot, workspaceRoot, AppSupportDirectory(), "")
-		rel, err := filepath.Rel(workspaceRoot, ResolveUserPath(expanded, workspaceRoot))
-		if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-			continue
-		}
-		top := strings.Split(filepath.ToSlash(rel), "/")[0]
-		if top != "" && top != "." {
-			out[top] = struct{}{}
-		}
-	}
-	return out
-}
-
-func copyPathRecursive(src, dst string) error {
-	info, err := os.Lstat(src)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(src)
-		if err != nil {
-			return err
-		}
-		return os.Symlink(target, dst)
-	}
-	if info.IsDir() {
-		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(src)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if err := copyPathRecursive(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
-}
-
-func markBundleScriptsExecutable(workspaceRoot string) {
-	if runtime.GOOS == "windows" {
-		return
-	}
-	scriptsDir := filepath.Join(workspaceRoot, "scripts")
-	_ = filepath.WalkDir(scriptsDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		if strings.HasSuffix(strings.ToLower(d.Name()), ".sh") {
-			if info, serr := d.Info(); serr == nil {
-				_ = os.Chmod(p, info.Mode().Perm()|0o755)
-			}
-		}
-		return nil
-	})
 }
 
 func manifestAllControls(manifest *BundleManifest) []ControlSpec {
@@ -1179,7 +1054,9 @@ func resolveManifestConfigPath(ctrl ControlSpec, workspaceRoot, usersRoot, appDa
 	return ResolveUserPath(expanded, workspaceRoot)
 }
 
-func bootstrapBundleTestConfigFiles(
+// bootstrapBundleConfigFiles creates the same user config for desktop setup
+// and test-bundle, so both resolve reference data outside the installed CLI.
+func bootstrapBundleConfigFiles(
 	ctx context.Context,
 	manifest *BundleManifest,
 	workspaceRoot, usersRoot, appDataDir string,
@@ -1223,18 +1100,46 @@ func bootstrapBundleTestConfigFiles(
 				return fmt.Errorf("Config bootstrap script %s failed: %s", bs.Script.Path, strings.TrimSpace(res.Stderr))
 			}
 			if strings.TrimSpace(res.Stdout) != "" {
-				if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-					return err
+				contents, err := bootstrapTOML(res.Stdout)
+				if err != nil {
+					return fmt.Errorf("config bootstrap script %s: %w", bs.Script.Path, err)
 				}
-				if _, serr := os.Stat(targetPath); errors.Is(serr, os.ErrNotExist) {
-					if err := os.WriteFile(targetPath, []byte(res.Stdout), 0o644); err != nil {
-						return err
-					}
+				users := usersRoot
+				if users == "" {
+					users = workspaceRoot
+				}
+				if err := applyBootstrapConfig(targetPath, bs.Mode, contents, users); err != nil {
+					return fmt.Errorf("initialize %s: %w", targetPath, err)
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// The desktop scripts return a JSON document containing TOML. Keep the
+// manifest's target path and accept scripts that emit TOML directly, too.
+func bootstrapTOML(stdout string) ([]byte, error) {
+	stdout = strings.TrimPrefix(stdout, "\uFEFF")
+	if strings.HasPrefix(strings.TrimSpace(stdout), "{") {
+		var document struct {
+			Contents *string `json:"contents"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &document); err != nil {
+			return nil, err
+		}
+		if document.Contents == nil {
+			return nil, errors.New("missing config contents")
+		}
+		stdout = *document.Contents
+	}
+	// Don't leave a malformed file that would break every subsequent run.
+	contents := []byte(stdout)
+	var config map[string]any
+	if err := toml.Unmarshal(contents, &config); err != nil {
+		return nil, err
+	}
+	return contents, nil
 }
 
 func readFlatTOMLStrings(filePath string) (map[string]string, error) {
@@ -1246,7 +1151,7 @@ func readFlatTOMLStrings(filePath string) (map[string]string, error) {
 		return nil, err
 	}
 	var doc map[string]any
-	if err := toml.Unmarshal(raw, &doc); err != nil {
+	if err := toml.Unmarshal(bytes.TrimPrefix(raw, []byte("\uFEFF")), &doc); err != nil {
 		return nil, err
 	}
 	out := make(map[string]string, len(doc))
@@ -1283,7 +1188,7 @@ func makeBundleTestRuntime(
 	pm *ProcessManager,
 ) (*bundleTestRuntime, error) {
 	if bootstrapConfig {
-		if err := bootstrapBundleTestConfigFiles(ctx, manifest, workspaceRoot, usersRoot, appDataDir, pm); err != nil {
+		if err := bootstrapBundleConfigFiles(ctx, manifest, workspaceRoot, usersRoot, appDataDir, pm); err != nil {
 			return nil, err
 		}
 	}

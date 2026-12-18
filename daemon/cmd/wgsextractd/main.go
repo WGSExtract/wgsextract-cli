@@ -314,6 +314,18 @@ func runServe(args []string) error {
 		}()
 	}
 
+	if !*cliOnly && *bundleRoot != "" {
+		if *appSupportDir == "" {
+			*appSupportDir = runner.AppSupportDirectory()
+		}
+		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspace(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir)
+		if err != nil {
+			return fmt.Errorf("prepare desktop workspace: %w", err)
+		}
+		*bundleRoot = managedRoot
+		*workspaceDir = usersRoot
+	}
+
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
 
 	var (
@@ -448,7 +460,7 @@ func runServe(args []string) error {
 			BrowseRoots:      browseAllowed,
 			MyGenomesRoot:    mgDir,
 			RegistryPath:     regPath,
-			CacheDir:         resolveLocalLibraryCacheDir(regPath),
+			CacheDir:         resolveLocalLibraryCacheDir(regPath, *appSupportDir, *cliOnly),
 			AllowDestructive: *allowDestructive,
 		})
 		defer func() {
@@ -510,6 +522,10 @@ func runServe(args []string) error {
 		}
 
 		if *nativeJobs {
+			if !*cliOnly && *bundleRoot != "" {
+				cleanupActivity := prepareDesktopJobActivity()
+				defer cleanupActivity()
+			}
 			// Run one-time on-disk command/op migration before NewManager loads resolvedJobsDir.
 			// Skip in --cli-only mode because `wgsextract serve` already runs ensure_migrated()
 			// under the CLI state directory's lock before spawning wgsextractd.
@@ -889,23 +905,25 @@ func writeMCPDiscoveryAtomic(dest, mcpURL, token string) error {
 	return os.Rename(tmpName, dest)
 }
 
-// resolveLocalLibraryCacheDir returns a per-registry local OS cache directory under
-// os.UserCacheDir()/wgsextract/library-cache/<hash> so the SSD scan cache never derives
-// its storage location from a user-supplied --library-registry path (which may sit on NAS).
-// Returns "" (disabling disk persistence cleanly) if os.UserCacheDir() is unavailable.
-func resolveLocalLibraryCacheDir(registryPath string) string {
-	base, err := os.UserCacheDir()
-	if err != nil {
-		return ""
-	}
-	base = strings.TrimSpace(base)
-	if base == "" {
-		return ""
+// resolveLocalLibraryCacheDir keeps desktop caches inside app-owned local data so
+// uninstall can remove them without touching shared CLI state. CLI-only servers
+// retain their OS cache location. Neither derives storage from the registry's
+// parent directory, which may sit on NAS.
+func resolveLocalLibraryCacheDir(registryPath, appSupportDir string, cliOnly bool) string {
+	base := strings.TrimSpace(appSupportDir)
+	if cliOnly {
+		cacheDir, err := os.UserCacheDir()
+		if err != nil || strings.TrimSpace(cacheDir) == "" {
+			return ""
+		}
+		base = filepath.Join(strings.TrimSpace(cacheDir), "wgsextract")
+	} else if base == "" {
+		base = runner.AppSupportDirectory()
 	}
 	key := strings.TrimSpace(registryPath)
 	if abs, aerr := filepath.Abs(key); aerr == nil {
 		key = filepath.Clean(abs)
 	}
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(base, "wgsextract", "library-cache", hex.EncodeToString(sum[:8]))
+	return filepath.Join(base, "library-cache", hex.EncodeToString(sum[:8]))
 }

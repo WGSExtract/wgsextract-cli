@@ -75,6 +75,13 @@ class DockerMachine(Machine):
             subprocess.run(
                 [self.docker, "exec", self.name, "sh", "-c", user], check=True
             )
+            if "gstreamer1.0-tools" in self.prerequisites:
+                # WebKitGTK initializes the shared GStreamer plugin registry
+                # on first use. Provision it with the installed system tool
+                # before the scenario's baseline; keep its output and every
+                # registry path in the evidence.
+                if self.exec({}, "gst-inspect-1.0 > /results/gstreamer-plugins.txt"):
+                    raise RuntimeError("Initializing the GStreamer registry failed")
         except BaseException:
             self.destroy()
             raise
