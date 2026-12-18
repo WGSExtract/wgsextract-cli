@@ -480,6 +480,8 @@ def run_pytest(
         "-c",
         str(config_path),
         f"--rootdir={tree}",
+        # rootdir controls node IDs; confcutdir also bounds ancestor collection.
+        f"--confcutdir={tree}",
         f"--basetemp={basetemp}",
         f"--junitxml={junit_path}",
     ]
