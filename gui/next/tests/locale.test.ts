@@ -83,7 +83,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   setLocale("en");
   assert.equal(message("next.shell.allTools"), "Tasks");
   assert.equal(message("next.shell.programTools"), "Installed programs");
-  assert.equal(message("next.settings.toolsHelp"), "Check required and optional programs already on this computer.");
+  assert.equal(message("next.settings.toolsHelp"), "Required and optional programs used for analyses.");
   assert.equal(message("next.settings.workspace"), "Your files folder");
   assert.equal(message("next.settings.bundle"), "App data folder");
   assert.equal(message("next.settings.next"), "New interface");

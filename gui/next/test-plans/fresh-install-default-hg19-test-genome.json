@@ -1,0 +1,417 @@
+{
+  "schemaVersion": 1,
+  "id": "fresh-install-default-hg19-test-genome",
+  "title": "Fresh install — default tools with hg19 and downloaded benchmark genome",
+  "description": "End-to-end New UI migration of the Classic fresh-install hg19 mini benchmark scenario covering setup, reference & test-genome downloads, tool inventory, QC, read conversion/alignment/extraction, microarray export, variant calling/filtering/trio, and mtDNA haplogroup.",
+  "classicSource": "gui/examples/WGSExtract/test-plans/fresh-install-default-hg19-test-genome.json",
+  "requiresNetwork": true,
+  "inputs": {
+    "values": {
+      "bam_path": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini.bam",
+      "cram_path": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini.cram",
+      "vcf_path": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini.vcf.gz",
+      "fastq_r1": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini_R1.fastq.gz",
+      "fastq_r2": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini_R2.fastq.gz",
+      "ref_fasta": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/hg19-mini.fa.gz",
+      "ref_path": "{{workspace}}/reference",
+      "mygenomes_library": "{{workspace}}/mygenomes",
+      "out_dir": "{{workspace}}/output",
+      "extract_region": "20:1-250000",
+      "vcf_filter_expr": "QUAL>=0"
+    },
+    "options": {
+      "microarray_formats": ["23andme_v5", "ancestry_v2ab", "ftdna_v3", "myheritage_v2"]
+    }
+  },
+  "overrides": {
+    "allowed": [
+      "bam_path",
+      "cram_path",
+      "vcf_path",
+      "fastq_r1",
+      "fastq_r2",
+      "ref_fasta",
+      "ref_path",
+      "mygenomes_library",
+      "out_dir",
+      "extract_region",
+      "vcf_filter_expr"
+    ],
+    "required": []
+  },
+  "steps": [
+    {
+      "id": "fresh-install-setup",
+      "title": "Verify first-run setup page",
+      "kind": "setup",
+      "route": "/next/setup",
+      "assertions": [{ "type": "heading", "name": "Welcome to WGS Extract" }, { "type": "no-horizontal-overflow" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "download-test-genome",
+      "title": "Review consent and install small test genome",
+      "kind": "reference-action",
+      "route": "/next/references/examples",
+      "op": "library/examples",
+      "dependsOn": ["fresh-install-setup"],
+      "requiresNetwork": true,
+      "consent": {
+        "kind": "download",
+        "label": "Small test genome",
+        "resource": "test-genome"
+      },
+      "actions": [
+        {
+          "type": "review-consent",
+          "triggerName": "Install Small test genome…",
+          "dialogName": "Download Small test genome?",
+          "confirmName": "Allow and download"
+        }
+      ],
+      "assertions": [
+        { "type": "heading", "name": "Datasets" },
+        { "type": "api-op", "op": "library/examples", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "download-hg19",
+      "title": "Review consent and download hg19 reference genome",
+      "kind": "reference-action",
+      "route": "/next/references/genomes?genome=hg19",
+      "op": "ref/get",
+      "dependsOn": ["fresh-install-setup"],
+      "requiresNetwork": true,
+      "consent": {
+        "kind": "download",
+        "label": "hg19",
+        "resource": "hg19"
+      },
+      "actions": [
+        {
+          "type": "review-consent",
+          "triggerName": "Download… for hg19",
+          "dialogName": "Download hg19?",
+          "confirmName": "Allow and download",
+          "request": {
+            "path": "/api/next/references/download",
+            "body": { "kind": "reference", "id": "hg19" }
+          }
+        }
+      ],
+      "assertions": [
+        { "type": "heading", "name": "Reference genomes" },
+        { "type": "api-op", "op": "ref/get", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "verify-hg19",
+      "title": "Verify installed hg19 reference and count N bases",
+      "kind": "reference-action",
+      "route": "/next/references/genomes?genome=hg19",
+      "op": "ref/check",
+      "dependsOn": ["download-hg19"],
+      "actions": [
+        {
+          "type": "click",
+          "role": "button",
+          "name": "Verify hg19",
+          "request": {
+            "path": "/api/next/references/check",
+            "body": { "file": "hg19.fa.gz", "action": "verify" }
+          }
+        },
+        {
+          "type": "click",
+          "role": "button",
+          "name": "Count N bases in hg19",
+          "request": {
+            "path": "/api/next/references/check",
+            "body": { "file": "hg19.fa.gz", "action": "count-ns" }
+          }
+        }
+      ],
+      "assertions": [
+        { "type": "visible", "role": "link", "name": "View job result" },
+        { "type": "api-op", "op": "ref/check", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "tools-inventory",
+      "title": "Confirm installed programs inventory includes samtools",
+      "kind": "inventory",
+      "route": "/next/programs",
+      "op": "tools/list",
+      "dependsOn": ["fresh-install-setup"],
+      "assertions": [
+        { "type": "heading", "name": "Installed programs" },
+        { "type": "text", "text": "samtools" },
+        { "type": "no-horizontal-overflow" }
+      ],
+      "timeoutMs": 45000
+    },
+    {
+      "id": "inspect-bam",
+      "title": "Inspect BAM file metadata and build",
+      "kind": "task",
+      "route": "/next/task/check?tool=file-info&op=inspect",
+      "op": "inspect",
+      "dependsOn": ["download-test-genome", "tools-inventory"],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Check a genome file" },
+        { "type": "api-op", "op": "inspect", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "coverage-sample-and-full",
+      "title": "Run quick coverage estimate and detailed coverage",
+      "kind": "task",
+      "route": "/next/task/check?tool=coverage&op=qc%2Fcoverage",
+      "op": "qc/coverage",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Check a genome file" },
+        { "type": "api-op", "op": "qc/coverage", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "convert-bam-cram",
+      "title": "Open the alignment conversion page (reads/convert)",
+      "kind": "task",
+      "route": "/next/task/convert",
+      "op": "reads/convert",
+      "dependsOn": ["inspect-bam"],
+      "assertions": [{ "type": "heading", "name": "Convert" }, { "type": "no-horizontal-overflow" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "sort-and-index-bam",
+      "title": "Sort and index BAM alignment",
+      "kind": "task",
+      "route": "/next/task/check?tool=sort-index&op=reads%2Fsort",
+      "op": "reads/sort",
+      "dependsOn": ["convert-bam-cram"],
+      "params": { "input": "{{input.bam_path}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "reads/sort", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "realign-and-align-reads",
+      "title": "Check realignment and FASTQ alignment routes",
+      "kind": "task",
+      "route": "/next/task/align?tool=realign",
+      "op": "reads/realign",
+      "dependsOn": ["verify-hg19"],
+      "params": { "input": "{{input.cram_path}}", "ref": "{{input.ref_fasta}}" },
+      "actions": [{ "type": "check-inputs" }],
+      "assertions": [
+        { "type": "heading", "name": "Align to a reference" },
+        { "type": "api-op", "op": "reads/realign", "status": "ok" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "align-fastq",
+      "title": "Open FASTQ alignment form",
+      "kind": "task",
+      "route": "/next/task/align?tool=align",
+      "op": "reads/align",
+      "dependsOn": ["verify-hg19"],
+      "assertions": [
+        { "type": "heading", "name": "Align to a reference" },
+        { "type": "api-op", "op": "reads/align", "status": "ok" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "read-quality-fastqc",
+      "title": "Run FastQC read quality analysis",
+      "kind": "task",
+      "route": "/next/task/check?tool=read-quality&op=qc%2Ffastqc",
+      "op": "qc/fastqc",
+      "dependsOn": ["download-test-genome"],
+      "params": { "input": "{{input.fastq_r1}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "qc/fastqc", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "read-quality-fastp",
+      "title": "Run fastp read quality analysis",
+      "kind": "task",
+      "route": "/next/task/check?tool=read-quality&op=qc%2Ffastp",
+      "op": "qc/fastp",
+      "dependsOn": ["download-test-genome"],
+      "params": { "r1": "{{input.fastq_r1}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "qc/fastp", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "extract-regions-and-subset",
+      "title": "Extract custom/mt/Y regions and random read subset",
+      "kind": "task",
+      "route": "/next/task/extract?tool=region",
+      "op": "reads/extract",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "region": "{{input.extract_region}}" },
+      "actions": [{ "type": "check-inputs" }],
+      "assertions": [
+        { "type": "heading", "name": "Extract part of a genome" },
+        { "type": "api-op", "op": "reads/extract", "status": "ok" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "extract-bam-subset",
+      "title": "Downsample reads with reads/subset",
+      "kind": "task",
+      "route": "/next/task/extract?tool=read-subset",
+      "op": "reads/subset",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "fraction": 0.25 },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "reads/subset", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "microarray-from-vcf",
+      "title": "Generate microarray files from VCF",
+      "kind": "task",
+      "route": "/next/task/microarray",
+      "op": "microarray/make",
+      "dependsOn": ["download-test-genome"],
+      "params": {
+        "input": "{{input.vcf_path}}",
+        "formats": ["23andme_v5", "ancestry_v2ab", "ftdna_v3", "myheritage_v2"]
+      },
+      "actions": [{ "type": "submit-task", "buttonName": "Make the files" }],
+      "assertions": [
+        { "type": "heading", "name": "Microarray files" },
+        { "type": "api-op", "op": "microarray/make", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "call-variants",
+      "title": "Run variant calling (call/all)",
+      "kind": "task",
+      "route": "/next/task/variants?tool=call-variants",
+      "op": "call/all",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Find variants" },
+        { "type": "api-op", "op": "call/all", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "call-structural-variants",
+      "title": "Check structural variant calling (call/sv)",
+      "kind": "task",
+      "route": "/next/task/variants?tool=structural-variants",
+      "op": "call/sv",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
+      "actions": [{ "type": "check-inputs" }],
+      "assertions": [{ "type": "api-op", "op": "call/sv", "status": "ok" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "call-small-freebayes",
+      "title": "Check small-variant caller form (call/small)",
+      "kind": "task",
+      "route": "/next/task/variants?tool=freebayes",
+      "op": "call/small",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
+      "actions": [{ "type": "check-inputs" }],
+      "assertions": [{ "type": "api-op", "op": "call/small", "status": "ok" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "filter-and-qc-vcf",
+      "title": "Filter variants and run VCF QC",
+      "kind": "task",
+      "route": "/next/task/annotate?tool=filter-vcf",
+      "op": "vcf/filter",
+      "dependsOn": ["call-variants"],
+      "params": { "input": "{{input.vcf_path}}", "expr": "{{input.vcf_filter_expr}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Annotate variants" },
+        { "type": "api-op", "op": "vcf/filter", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "vcf-quality-check",
+      "title": "Run VCF quality report (qc/vcf)",
+      "kind": "task",
+      "route": "/next/task/check?tool=vcf-quality",
+      "op": "qc/vcf",
+      "dependsOn": ["filter-and-qc-vcf"],
+      "params": { "input": "{{input.vcf_path}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "qc/vcf", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "trio-analysis",
+      "title": "Open Family trio analysis (vcf/trio)",
+      "kind": "task",
+      "route": "/next/task/trio",
+      "op": "vcf/trio",
+      "dependsOn": ["call-variants"],
+      "assertions": [
+        { "type": "heading", "name": "Family trio" },
+        { "type": "api-op", "op": "vcf/trio", "status": "ok" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "mt-haplogroup",
+      "title": "Open mtDNA haplogroup analysis (lineage/mt)",
+      "kind": "task",
+      "route": "/next/task/haplogroups?tool=mt-haplogroup",
+      "op": "lineage/mt",
+      "dependsOn": ["download-test-genome"],
+      "assertions": [
+        { "type": "heading", "name": "Haplogroups and Ancestral Roots" },
+        { "type": "no-horizontal-overflow" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "unindex-alignment",
+      "title": "Open alignment unsort/unindex tools (reads/unsort)",
+      "kind": "task",
+      "route": "/next/task/indexes?tool=sort-index&op=reads%2Funsort",
+      "op": "reads/unsort",
+      "dependsOn": ["sort-and-index-bam"],
+      "assertions": [{ "type": "api-op", "op": "reads/unsort", "status": "ok" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "jobs-summary",
+      "title": "Verify submitted jobs are visible on the Jobs page",
+      "kind": "navigate",
+      "route": "/next/jobs",
+      "dependsOn": ["microarray-from-vcf", "vcf-quality-check"],
+      "assertions": [{ "type": "heading", "name": "Jobs" }, { "type": "no-horizontal-overflow" }],
+      "timeoutMs": 45000
+    }
+  ]
+}

@@ -35,3 +35,228 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+.dev-build-bar-annotate-setup {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 0;
+  height: 17px;
+  margin-inline: 8px;
+  padding: 0 7px;
+  border: 1px solid rgb(28 25 23 / 0.45);
+  border-radius: 3px;
+  background: rgb(28 25 23 / 0.12);
+  color: #1c1917;
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dev-build-bar-annotate-setup:hover:not(:disabled) {
+  background: rgb(28 25 23 / 0.24);
+}
+
+.dev-build-bar-annotate-setup:focus-visible {
+  outline: 2px solid #1c1917;
+  outline-offset: 1px;
+}
+
+.dev-annotate-setup-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-block-size: calc(100vh - var(--dev-build-bar-height, 0px) - 32px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 30%);
+  overflow: hidden;
+}
+
+.dev-annotate-setup-dialog::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+
+.dev-annotate-setup-content {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100vh - var(--dev-build-bar-height, 0px) - 32px);
+}
+
+.dev-annotate-setup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dev-annotate-setup-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.dev-annotate-setup-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--button-border);
+  border-radius: 6px;
+  background: var(--button-bg);
+  color: var(--button-text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dev-annotate-setup-close:hover:not(:disabled) {
+  background: var(--button-bg-hover);
+}
+
+.dev-annotate-setup-body {
+  display: grid;
+  gap: 16px;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.dev-annotate-setup-intro {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.dev-annotate-setup-section {
+  display: grid;
+  gap: 8px;
+}
+
+.dev-annotate-setup-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dev-annotate-setup-section-head h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dev-annotate-setup-copy-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dev-annotate-setup-feedback {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--success);
+}
+
+.dev-annotate-setup-feedback[data-state="failed"] {
+  color: var(--danger);
+}
+
+.dev-annotate-setup-code {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--terminal-bg);
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: all;
+}
+
+.dev-annotate-setup-command {
+  overflow-x: auto;
+  white-space: pre;
+  word-break: normal;
+}
+
+.dev-annotate-setup-primary,
+.dev-annotate-setup-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.dev-annotate-setup-primary {
+  border: 1px solid #14182a;
+  background: #14182a;
+  color: #ffffff;
+}
+
+.dev-annotate-setup-primary:hover:not(:disabled) {
+  border-color: #2b3152;
+  background: #2b3152;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dev-annotate-setup-primary {
+    border-color: #f5f5f7;
+    background: #f5f5f7;
+    color: #1b1c20;
+  }
+
+  :root:not([data-theme="light"]) .dev-annotate-setup-primary:hover:not(:disabled) {
+    border-color: #dcdce2;
+    background: #dcdce2;
+  }
+}
+
+:root[data-theme="dark"] .dev-annotate-setup-primary {
+  border-color: #f5f5f7;
+  background: #f5f5f7;
+  color: #1b1c20;
+}
+
+:root[data-theme="dark"] .dev-annotate-setup-primary:hover:not(:disabled) {
+  border-color: #dcdce2;
+  background: #dcdce2;
+}
+
+.dev-annotate-setup-secondary {
+  border: 1px solid var(--button-border);
+  background: var(--button-bg);
+  color: var(--button-text);
+}
+
+.dev-annotate-setup-secondary:hover:not(:disabled) {
+  background: var(--button-bg-hover);
+}
+
+.dev-annotate-setup-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}

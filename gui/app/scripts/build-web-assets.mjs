@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveDevBuildInfo } from "./dev-build-info.mjs";
@@ -7,6 +7,23 @@ import { buildStyles } from "./web-styles.mjs";
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = path.resolve(appRoot, "../..");
 const defaultDistDir = path.join(appRoot, "dist");
+const builtinStringsDir = path.join(appRoot, "..", "resources", "BuiltinStrings");
+// Dev bar strings stay out of the shipped desktop catalogue; only dev banners embed them.
+const devBuildKeyPrefix = "app.devBuild.";
+
+export async function loadDevBuildCatalogues(distDir) {
+  const { parseTomlStrings } = await import(pathToFileURL(path.join(distDir, "shared", "localization.js")).href);
+  const catalogues = {};
+  for (const name of (await readdir(builtinStringsDir)).sort()) {
+    const match = /^strings\.(.+)\.toml$/.exec(name);
+    if (!match) continue;
+    const table = parseTomlStrings(await readFile(path.join(builtinStringsDir, name), "utf8"));
+    catalogues[match[1]] = Object.fromEntries(
+      Object.entries(table).filter(([key]) => key.startsWith(devBuildKeyPrefix)),
+    );
+  }
+  return catalogues;
+}
 
 export async function writeClassicBuildBanner({
   distDir = defaultDistDir,
@@ -27,11 +44,13 @@ export async function writeClassicBuildBanner({
   await mkdir(clientDir, { recursive: true });
 
   if (info) {
+    const catalogues = await loadDevBuildCatalogues(distDir);
     const code = [
       'import { mountDevBuildBar } from "./dev-build-bar-runtime.js";',
       `const devBuildInfo = ${JSON.stringify(info)};`,
+      `const devBuildCatalogues = ${JSON.stringify(catalogues)};`,
       "export function mountBuildBanner(doc, now) {",
-      "  return mountDevBuildBar(devBuildInfo, doc, now);",
+      "  return mountDevBuildBar(devBuildInfo, devBuildCatalogues, doc, now);",
       "}",
       "",
     ].join("\n");

@@ -7,9 +7,6 @@ export const formText = {
   get loadingToolOptions() {
     return message("next.ui.tools.toolForm.loading-tool-options");
   },
-  get configureTheOptionsSupportedByThis() {
-    return message("next.ui.tools.toolForm.configure-the-options-supported-by-this");
-  },
   get whatIsThisFor() {
     return message("next.ui.tools.toolForm.what-is-this-for");
   },

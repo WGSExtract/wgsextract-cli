@@ -9,7 +9,7 @@
   const lessonHref = $derived(toolLearnHref(slug, recipe?.topic));
 </script>
 
-<p class="summary">{recipe?.summary ?? formText.configureTheOptionsSupportedByThis}</p>
+{#if recipe?.summary}<p class="summary">{recipe.summary}</p>{/if}
 {#if recipe?.externalLink}
   <p class="external-guide">
     {#if recipe.externalLink.intro}{recipe.externalLink.intro}

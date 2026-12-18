@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "id": "aadr-2m-opt-in",
+  "title": "AADR 2M opt-in — install panel from Reference Data, then export",
+  "description": "End-to-end New UI migration of the Classic AADR 2M opt-in scenario covering Reference Data inventory, explicit AADR download consent (ref/aadr), and microarray/make AADR 2M export.",
+  "classicSource": "gui/examples/WGSExtract/test-plans/aadr-2m-opt-in.json",
+  "requiresNetwork": true,
+  "inputs": {
+    "values": {
+      "bam_path": "",
+      "ref_fasta": "",
+      "ref_path": "{{workspace}}/reference",
+      "out_dir": "{{workspace}}/output/aadr-2m",
+      "aadr_sample_id": "research_sample",
+      "aadr_sex": "U"
+    },
+    "options": {
+      "microarray_formats": ["aadr_2m"]
+    }
+  },
+  "overrides": {
+    "allowed": ["bam_path", "ref_fasta", "ref_path", "out_dir", "aadr_sample_id", "aadr_sex"],
+    "required": ["bam_path", "ref_fasta"],
+    "defaults": {
+      "bam_path": "{{workspace}}/mygenomes/research-sample.bam",
+      "ref_fasta": "{{workspace}}/reference/genomes/hg19.fa.gz"
+    }
+  },
+  "steps": [
+    {
+      "id": "reference-data-inventory",
+      "title": "Inspect Reference Data table before installing AADR panels",
+      "kind": "inventory",
+      "route": "/next/references/data",
+      "op": "ref/status",
+      "assertions": [
+        { "type": "heading", "name": "Reference data" },
+        { "type": "text", "text": "AADR v66.p1 SNP panels (HO, 1240K, 2M)" },
+        { "type": "no-horizontal-overflow" }
+      ],
+      "timeoutMs": 45000
+    },
+    {
+      "id": "aadr-2m-install",
+      "title": "Review consent and install AADR SNP panels",
+      "kind": "reference-action",
+      "route": "/next/references/data",
+      "op": "ref/aadr",
+      "dependsOn": ["reference-data-inventory"],
+      "requiresNetwork": true,
+      "consent": {
+        "kind": "download",
+        "label": "AADR v66.p1 SNP panels (HO, 1240K, 2M)",
+        "resource": "aadr"
+      },
+      "actions": [
+        {
+          "type": "review-consent",
+          "triggerName": "Install AADR v66.p1 SNP panels (HO, 1240K, 2M)…",
+          "dialogName": "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?",
+          "confirmName": "Allow and download"
+        }
+      ],
+      "assertions": [
+        { "type": "heading", "name": "Reference data" },
+        { "type": "api-op", "op": "ref/aadr", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "aadr-2m-export",
+      "title": "Export AADR 2M format via microarray/make",
+      "kind": "task",
+      "route": "/next/task/microarray",
+      "op": "microarray/make",
+      "dependsOn": ["aadr-2m-install"],
+      "params": {
+        "input": "{{input.bam_path}}",
+        "ref": "{{input.ref_fasta}}",
+        "outdir": "{{input.out_dir}}",
+        "formats": ["aadr_2m"],
+        "aadr_sample_id": "{{input.aadr_sample_id}}",
+        "aadr_sex": "{{input.aadr_sex}}"
+      },
+      "actions": [{ "type": "submit-task", "buttonName": "Make the files" }],
+      "assertions": [
+        { "type": "heading", "name": "Microarray files" },
+        { "type": "api-op", "op": "microarray/make", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "jobs-verify",
+      "title": "Verify AADR export job appears on Jobs page",
+      "kind": "navigate",
+      "route": "/next/jobs",
+      "dependsOn": ["aadr-2m-export"],
+      "assertions": [{ "type": "heading", "name": "Jobs" }, { "type": "no-horizontal-overflow" }],
+      "timeoutMs": 45000
+    }
+  ]
+}

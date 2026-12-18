@@ -4,6 +4,9 @@ import { parse } from "smol-toml";
 
 const id = "virtual:next-catalogues";
 const localePrefix = "virtual:next-catalogue/";
+// Only the dev build bar imports this module, so release bundles drop it with the bar.
+const devBuildId = "virtual:next-dev-build-catalogues";
+const devBuildKeyPrefix = "app.devBuild.";
 const supportedLocales = new Set(["en", "de", "fr", "pt-BR"]);
 const sharedKeys = new Set([
   "app.colorTheme.system",
@@ -35,10 +38,14 @@ const sharedKeys = new Set([
   "viewer.remoteUnavailable",
 ]);
 
-export async function loadLocaleCatalogue(locale, watch = () => {}) {
+async function loadLocaleEntries(locale, watch) {
   const path = fileURLToPath(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url));
   watch(path);
-  const entries = Object.entries(parse(await readFile(path, "utf8")));
+  return Object.entries(parse(await readFile(path, "utf8")));
+}
+
+export async function loadLocaleCatalogue(locale, watch = () => {}) {
+  const entries = await loadLocaleEntries(locale, watch);
   return Object.fromEntries(
     entries.filter(
       ([key]) =>
@@ -48,6 +55,16 @@ export async function loadLocaleCatalogue(locale, watch = () => {}) {
         sharedKeys.has(key)
     )
   );
+}
+
+export async function loadDevBuildCatalogues(watch = () => {}) {
+  const catalogues = await Promise.all(
+    [...supportedLocales].map(async (locale) => {
+      const entries = await loadLocaleEntries(locale, watch);
+      return [locale, Object.fromEntries(entries.filter(([key]) => key.startsWith(devBuildKeyPrefix)))];
+    })
+  );
+  return Object.fromEntries(catalogues);
 }
 
 export async function loadCatalogues(watch = () => {}) {
@@ -61,7 +78,7 @@ export function localeCatalogues() {
   return {
     name: "next-catalogues",
     resolveId(source) {
-      if (source === id) return `\0${id}`;
+      if (source === id || source === devBuildId) return `\0${source}`;
       if (source.startsWith(localePrefix)) {
         const locale = source.slice(localePrefix.length);
         if (supportedLocales.has(locale)) return `\0${source}`;
@@ -70,6 +87,9 @@ export function localeCatalogues() {
     async load(source) {
       if (source === `\0${id}`) {
         return `export default ${JSON.stringify(await loadCatalogues((path) => this.addWatchFile(path)))}`;
+      }
+      if (source === `\0${devBuildId}`) {
+        return `export default ${JSON.stringify(await loadDevBuildCatalogues((path) => this.addWatchFile(path)))}`;
       }
       if (source.startsWith(`\0${localePrefix}`)) {
         const locale = source.slice(localePrefix.length + 1);

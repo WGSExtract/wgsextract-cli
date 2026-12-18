@@ -20,7 +20,7 @@ export async function geneRequest<T>(route: string, body?: object, signal?: Abor
     ...(body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     signal,
   });
-  if (!response.ok) throw new Error("Local gene request failed");
+  if (!response.ok) throw new Error("Gene request failed");
   return response.json() as Promise<T>;
 }
 

@@ -280,12 +280,12 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       await page.locator("#tool-field-pgs_ids").fill("PGS000018\nPGS000002");
       await page.getByRole("button", { name: "Move PGS000002 earlier" }).click();
       assert.equal(await page.locator("#tool-field-pgs_ids").inputValue(), "PGS000002\nPGS000018");
-      await chooseRadio(page, "Local file");
+      await chooseRadio(page, "Custom file");
       assert.ok(await page.locator("#tool-field-scoring_file").isVisible());
       assert.equal(await page.getByRole("list", { name: "Processing order" }).count(), 0);
       await page.locator("#tool-field-scoring_file").fill("https://example.invalid/score.tsv");
       await page.getByRole("button", { name: "Check inputs" }).click();
-      await page.getByText("Choose a local file or folder for an offline check.").first().waitFor();
+      await page.getByText("Enter a full file or folder path, not a URL.", { exact: true }).first().waitFor();
       await page.locator("#tool-field-scoring_file").fill("/allowed/link/../score.tsv");
       await page.getByRole("button", { name: "Check inputs" }).click();
       await page.getByText("Use the file's direct path, without `..`.", { exact: true }).first().waitFor();

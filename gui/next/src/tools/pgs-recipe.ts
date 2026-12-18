@@ -33,7 +33,7 @@ export const pgsRecipe: Recipe = {
       control: "select",
       unset: "Choose a curated trait",
       choices: traits,
-      help: "Choose from the built-in list. This does not check whether its weights are cached.",
+      help: "Choose from the built-in list. Scoring weights are checked before starting.",
     },
     "pgs_id",
     {
