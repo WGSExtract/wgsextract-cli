@@ -16,7 +16,9 @@ footer_link_href: 'workflows.html'
 ::: split
 ::: block
 ## Global options
-{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 failure, 2 usage error, 3 missing prerequisite: tool, reference or public data), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it as `<output>.manifest.json`. Examples write plain `wgsextract`; see [Running the CLI](install.html#running){.inline-link} for the launcher that matches your install. }}
+{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 general failure, 2 usage error, 3 recognized missing prerequisite), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it as `<output>.manifest.json`. Examples write plain `wgsextract`; see [Running the CLI](install.html#running){.inline-link} for the launcher that matches your install. }}
+
+Exit `3` covers missing tools and environments, download-required errors, and the structured `reference_missing`, `public_data_missing`, and `vep_cache_missing` errors. It does not cover every missing-data path: missing gnomAD SV tables and a missing vep-rs cache reported by `data check vep` still exit `1`. Do not rely on exit `3` alone to detect all missing public data.
 
 For long jobs, `--log-file out/run.log` records diagnostics and provenance, `--tmp-dir /data/work` selects a writable staging volume, and opt-in `--keep-awake` requests sleep inhibition. `--atomic-output` protects existing results for supported writers. Memory/disk preflight is advisory; it does not replace existing safety guards.
 :::
@@ -117,11 +119,19 @@ pixi run -e pacbio wgsextract call sv --pacbio
 :::
 
 ::: card
-### vep
-Optional Ensembl VEP environment (`--engine ensembl`) for `annotate vep`, `data get vep`, and `data check vep`. The default VEP engine (`vep-rs`) runs natively on Linux, macOS, and Windows with no extra environment (`wgsextract annotate vep --input calls.vcf.gz`); only the optional Ensembl Perl environment is unavailable on native Windows.
+### vep-rs and vep
+The default VEP engine (`vep-rs`) runs natively on Linux, macOS, and Windows, but requires its separate `vep-rs` Pixi environment and its own cache. From the app folder or a source checkout, install the environment and explicitly download/build the cache for your assembly before annotation. The CLI routes tools through the installed environment; it does not install it for you.
 
 ```
-pixi run -e vep wgsextract annotate vep --input calls.vcf.gz --engine ensembl
+pixi install --locked -e vep-rs
+pixi run wgsextract data get vep --assembly GRCh38
+pixi run wgsextract annotate vep --input calls.vcf.gz --assembly GRCh38
+```
+
+Optional Ensembl VEP (`--engine ensembl`) uses the separate `vep` environment and Ensembl cache: install with `pixi install --locked -e vep`, then prepare the cache with `pixi run wgsextract data get vep --engine ensembl --assembly GRCh38`. This Perl engine is unavailable on native Windows. See [VEP engines](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/vep-engines.md){.inline-link} for cache requirements and assembly selection.
+
+```
+pixi run -e vep wgsextract annotate vep --input calls.vcf.gz --engine ensembl --assembly GRCh38
 ```
 :::
 
