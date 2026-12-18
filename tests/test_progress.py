@@ -5,11 +5,12 @@ import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from wgsextract_cli.api._runtime import ProgressEvent
-from wgsextract_cli.core import execution_context, utils
+from wgsextract_cli.core import execution_context, progress, utils
 from wgsextract_cli.core.progress import Heartbeat
 from wgsextract_cli.core.results import CommandResult, collecting
 
@@ -354,24 +355,25 @@ def test_sorting_after_the_aligner_exits_is_not_a_slow_batch(
     bwa has exited; that is neither a slow aligner batch nor a stall."""
     stop = tmp_path / "stop"
     ticks_past_stall = 0
+    now = 0.0
+    # Scheduler delays during Python startup are not the sorting phase under test.
+    # Advance only the heartbeat's clock, and only after the aligner has exited.
+    monkeypatch.setattr(progress, "time", SimpleNamespace(monotonic=lambda: now))
 
     class _SignalingHeartbeat(Heartbeat):
         def report(self) -> None:
-            nonlocal ticks_past_stall
+            nonlocal now, ticks_past_stall
+            exited = self.worker is not None and not self.worker.running()
+            if exited:
+                now += self.stall_after
             super().report()
-            if (
-                self.worker is not None
-                and not self.worker.running()
-                and time.monotonic() - self._progressed >= 0.20
-            ):
+            if exited and now - self._progressed >= self.stall_after:
                 ticks_past_stall += 1
                 if ticks_past_stall >= 2:
                     stop.touch()
 
     monkeypatch.setattr(
-        utils,
-        "Heartbeat",
-        lambda *a, **k: _SignalingHeartbeat(*a, interval=0.025, stall_after=0.15, **k),
+        utils, "Heartbeat", partial(_SignalingHeartbeat, interval=0.025)
     )
     aligner = [
         sys.executable,
@@ -390,3 +392,4 @@ def test_sorting_after_the_aligner_exits_is_not_a_slow_batch(
             utils.run_pipeline([aligner, sort], stdout=output, heartbeat=True)
     assert "no progress for" not in caplog.text
     assert [w.code for w in result.warnings] == []
+    assert ticks_past_stall >= 2

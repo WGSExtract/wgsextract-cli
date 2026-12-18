@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -13,28 +14,81 @@ from wgsextract_cli.core.utils import run_command
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 _TOOL_CACHE: dict[str, bool] = {}
+# Set once a shared probe fails; later checks then probe one tool each.
+_BATCH_UNUSABLE = False
+# The tools the smoke modules check; the first check probes them together.
+_SMOKE_TOOLS = (
+    "bcftools",
+    "bgzip",
+    "bwa",
+    "bwa-mem2",
+    "deepvariant",
+    "freebayes",
+    "gatk",
+    "haplogrep3",
+    "samtools",
+    "tabix",
+    "vep",
+)
+_AVAILABILITY_PROBE = """
+import json, sys
+from wgsextract_cli.core.dependencies import get_tool_path
+
+def found(tool):
+    try:
+        return bool(get_tool_path(tool))
+    except Exception:
+        return False
+
+print(json.dumps([found(tool) for tool in sys.argv[1:]]))
+"""
 
 
 def check_tool(tool_name: str) -> bool:
     """Whether the CLI, run the way these tests run it (an isolated home and no
     PIXI_EXE, see conftest), can find a tool: on PATH or in a Pixi environment."""
+    global _BATCH_UNUSABLE
     if tool_name not in _TOOL_CACHE:
-        probe = (
-            "import sys; from wgsextract_cli.core.dependencies import get_tool_path; "
-            "sys.exit(0 if get_tool_path(sys.argv[1]) else 1)"
-        )
-        with tempfile.TemporaryDirectory() as home:
-            env = {**os.environ, **isolated_home_env(Path(home))}
-            # conftest's _fresh_tool_caches hides it from every test, too.
-            env.pop("PIXI_EXE", None)
-            result = subprocess.run(
-                [sys.executable, "-c", probe, tool_name],
-                env=env,
-                capture_output=True,
-                timeout=300,
-            )
-        _TOOL_CACHE[tool_name] = result.returncode == 0
+        tools = [tool_name]
+        if not _BATCH_UNUSABLE:
+            tools += [t for t in _SMOKE_TOOLS if t not in {*_TOOL_CACHE, tool_name}]
+        found = _probe_availability(tools)
+        if found is None and len(tools) > 1:
+            # A failed shared report says nothing about the other tools, so
+            # each one is checked on its own from now on.
+            _BATCH_UNUSABLE = True
+            tools = [tool_name]
+            found = _probe_availability(tools)
+        # As before batching, a lone check that fails counts as missing.
+        _TOOL_CACHE.update(zip(tools, found or [False], strict=True))
     return _TOOL_CACHE[tool_name]
+
+
+def _probe_availability(tools: list[str]) -> list[bool] | None:
+    """One isolated child's answer for each tool, or None if it gave none."""
+    with tempfile.TemporaryDirectory() as home:
+        env = {**os.environ, **isolated_home_env(Path(home))}
+        # conftest's _fresh_tool_caches hides it from every test, too.
+        env.pop("PIXI_EXE", None)
+        result = subprocess.run(
+            [sys.executable, "-c", _AVAILABILITY_PROBE, *tools],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    lines = result.stdout.strip().splitlines()
+    if result.returncode != 0 or not lines:
+        return None
+    try:
+        found = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(found, list) or len(found) != len(tools):
+        return None
+    if not all(isinstance(answer, bool) for answer in found):
+        return None
+    return found
 
 
 def vep_cache_dir(ref: str | Path | None) -> Path:

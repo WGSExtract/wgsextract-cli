@@ -1413,11 +1413,13 @@ def test_2526_dfasta_retention_follows_its_reference_header(
         "consensus/dfasta",
     ],
 )
+@pytest.mark.parametrize("wait", [0, 15], ids=["async", "sync-wait"])
 def test_1998_estimate_and_job_admission_use_the_same_params(
     tmp_path: Path,
     _indexed_sample_template: tuple[Path, Path],
     _yleaf_tables_template: Path,
     op: str,
+    wait: int,
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -1498,8 +1500,21 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not destination.exists()
 
-        status, job = client.request("POST", f"/ops/{op}?wait=15&full=1", params)
+        status, job = client.request("POST", f"/ops/{op}?wait={wait}&full=1", params)
+        if status == 202:
+            # A POST wait budget can expire before the admitted job finishes (#2806).
+            assert job["status"] in {"queued", "running"}, job
+            job_id = job["id"]
+            status, job = client.request("GET", f"/jobs/{job_id}?wait=60&full=1")
+            assert job["id"] == job_id, job
         assert status == 200, job
+        # GET returns 200 even if its own wait budget expires.
+        assert job["status"] in {
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted",
+        }, job
         if op == "lineage/y":
             job_out = Path(job["params"][destination_field])
             assert (

@@ -134,7 +134,7 @@ test(
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/unavailable");
     await page.clock.fastForward(250);
-    await page.getByText("Offline estimate unavailable.").waitFor();
+    await page.getByText("Time and space estimate unavailable.").waitFor();
     assert.equal(await page.getByText("Internal service detail").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(
       checks.find((body) => body.op === "reads/subset" && body.params.outdir?.startsWith("/unavailable/"))?.params
@@ -910,7 +910,7 @@ test(
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     const checkAgain = action.getByRole("button", { name: "Check again", exact: true });
 
-    await action.getByText("Offline estimate unavailable.").waitFor();
+    await action.getByText("Time and space estimate unavailable.").waitFor();
     await checkAgain.waitFor();
     assert.equal(await convert.isDisabled(), true);
 
@@ -919,7 +919,7 @@ test(
     await convert.and(page.locator(":enabled")).waitFor();
     assert.equal(cramAttempts, 2);
     assert.equal(await checkAgain.count(), 0);
-    assert.equal(await action.getByText("Offline estimate unavailable.").count(), 0);
+    assert.equal(await action.getByText("Time and space estimate unavailable.").count(), 0);
 
     // On a 4xx rejection (no auto-retry), Check again stays available and recovers when clicked.
     await page.getByRole("group", { name: "Convert to" }).getByRole("radio", { name: /^BAM/ }).check();

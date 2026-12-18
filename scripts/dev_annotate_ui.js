@@ -1,6 +1,7 @@
 (() => {
   if (window.__WGSE_DEV_ANNOTATE_INIT__) return;
   window.__WGSE_DEV_ANNOTATE_INIT__ = true;
+  window.__wgseAnnotateInstalled = true;
 
   const API_BASE = "/__dev/annotations";
   let picking = false;
@@ -873,9 +874,17 @@
     updateBarButtons();
   }
 
+  function hideSetupButtons(bar) {
+    for (const setupBtn of bar.querySelectorAll('[data-wgse-annotate-setup="1"]')) {
+      setupBtn.hidden = true;
+      setupBtn.style.display = "none";
+    }
+  }
+
   function mountBarButtons() {
     const bar = document.querySelector('[data-testid="dev-build-bar"]');
     if (!bar) return;
+    hideSetupButtons(bar);
     if (bar.querySelector(".wgse-ann-bar-controls")) return;
     ensureStyles();
 
@@ -916,8 +925,10 @@
 
     controls.append(pickBtn, queueBtn);
 
+    const setupBtn = bar.querySelector('[data-wgse-annotate-setup="1"]');
     const right = bar.querySelector(".dev-build-bar-right");
-    if (right) bar.insertBefore(controls, right);
+    if (setupBtn && setupBtn.parentNode === bar) bar.insertBefore(controls, setupBtn);
+    else if (right) bar.insertBefore(controls, right);
     else bar.appendChild(controls);
 
     updateBarButtons();

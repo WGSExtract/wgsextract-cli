@@ -1295,7 +1295,7 @@ test(
     await heading.waitFor();
     await page.reload();
     await heading.waitFor();
-    await page.getByText(/^2 microarray files saved locally/).waitFor();
+    await page.getByText(/^2 microarray files saved\./).waitFor();
     const outputs = page.getByRole("region", { name: "Files made" });
     await outputs
       .getByRole("listitem")

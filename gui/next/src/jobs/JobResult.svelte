@@ -375,7 +375,7 @@
       {#if job}
         {#if exportRun && job.status === "succeeded" && kitCount}
           <p>
-            {kitCount === 1 ? "One microarray file saved locally." : `${kitCount} microarray files saved locally.`}
+            {kitCount === 1 ? "One microarray file saved." : `${kitCount} microarray files saved.`}
             {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
           </p>
         {:else if job.op !== moveOp || remote()}

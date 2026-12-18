@@ -113,7 +113,7 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.goto(`${url}/next/viewer`, { waitUntil: "domcontentloaded" });
       assert.equal(await page.locator('a[href="/next/phone"]').count(), 0);
       await page.getByRole("heading", { name: "Genome viewer", exact: true }).waitFor();
-      await page.getByText(/available in the installed app/).waitFor();
+      await page.getByText(/available in the desktop app/).waitFor();
       assert.equal(await page.getByRole("link", { name: "Choose files manually" }).count(), 0);
       assert.equal(await page.getByText("View files on a remote server").count(), 0);
       assert.equal(await page.getByRole("heading", { name: "Library tracks" }).count(), 0);

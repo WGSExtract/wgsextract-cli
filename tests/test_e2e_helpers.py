@@ -1,11 +1,12 @@
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from tests import e2e_base
+from tests import e2e_base, smoke_utils
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fakes.pixi import fake_pixi as fake_pixi
@@ -50,6 +51,37 @@ def test_optional_tool_needs_its_pixi_environment_installed(fake_pixi, monkeypat
 def test_optional_tool_on_the_host_is_installed(fake_pixi):
     python_tool(fake_pixi.host_bin, "freebayes", "")
     assert e2e_base.optional_tool_installed("freebayes")
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout"),
+    [(1, ""), (0, ""), (0, "not json"), (0, "[false]"), (0, json.dumps([0] * 11))],
+)
+def test_check_tool_unusable_shared_probe_hides_no_sibling_tool(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str
+) -> None:
+    monkeypatch.setattr(smoke_utils, "_TOOL_CACHE", {})
+    monkeypatch.setattr(smoke_utils, "_BATCH_UNUSABLE", False)
+    monkeypatch.setenv("PIXI_EXE", "/hidden/pixi")
+    probes: list[tuple[list[str], bool]] = []
+
+    def run(
+        argv: list[str], *, env: dict[str, str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        tools = argv[3:]
+        probes.append((tools, "PIXI_EXE" in env))
+        if len(tools) > 1:  # the shared probe fails or gives no usable answer
+            return subprocess.CompletedProcess(argv, returncode, stdout, "")
+        found = json.dumps([tools == ["samtools"]])
+        return subprocess.CompletedProcess(argv, 0, found, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert not smoke_utils.check_tool("bcftools")
+    assert smoke_utils._TOOL_CACHE == {"bcftools": False}
+    assert smoke_utils.check_tool("samtools")
+    assert len(probes[0][0]) == 11
+    assert probes[1:] == [(["bcftools"], False), (["samtools"], False)]
+    assert not probes[0][1]
 
 
 @needs_htslib
