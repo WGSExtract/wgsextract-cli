@@ -624,7 +624,6 @@ class JobQueueRequired(TypedDict):
 
 class JobQueue(JobQueueRequired, total=False):
     blocking_job: str
-    eta_s: float
 
 
 class JobOriginRequired(TypedDict):
@@ -666,19 +665,12 @@ class FailureAdvice(FailureAdviceRequired, total=False):
     tools: list[str]
 
 
-class JobInvocation(TypedDict):
-    argv: list[str]
-    shell: Literal["posix", "powershell"]
-    command: str
-
-
 class JobDetail(JobDetailRequired, total=False):
     lane: Literal["download"]
     started: Timestamp
     finished: Timestamp
     cancel_requested: Timestamp
     progress: JobProgress
-    working_copy: WorkingCopyUsage
     error: JobError
     rerun_of: str
     reference_download: ReferenceDownload
@@ -689,14 +681,18 @@ class JobDetail(JobDetailRequired, total=False):
     failure: FailureAdvice
     review_download: Literal[True]
     destructive: Literal[True]
-    y_sex_override: Literal[True]
     analysis_key: str
     recipe_selector: str
-    invocation: JobInvocation
 
 
 class DetailedJobs(TypedDict):
     jobs: list[JobDetail]
+
+
+class JobInvocation(TypedDict):
+    argv: list[str]
+    shell: Literal["posix", "powershell"]
+    command: str
 
 
 class Job(JobRequired, total=False):
@@ -721,11 +717,6 @@ class Job(JobRequired, total=False):
     failure: FailureAdvice
     review_download: Literal[True]
     destructive: Literal[True]
-    supports_step_resume: bool
-    warning_count: int
-    output_count: int
-    analysis_key: str
-    reference_download: ReferenceDownload
 
 
 class VariantPageRequired(TypedDict):

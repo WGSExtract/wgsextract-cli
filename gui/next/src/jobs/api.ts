@@ -1,5 +1,6 @@
 import type {
   Job as ServerJob,
+  JobDetail as ServerJobDetail,
   JobError as ServerJobError,
   JobInputs as ServerJobInputs,
   JobInvocation,
@@ -79,25 +80,34 @@ export interface JobProvenance {
 
 export type Diagnostic = Omit<ServerJobError, "code"> & { code?: string };
 
-export interface Job extends Omit<
-  ServerJob,
-  | "kind"
-  | "inputs"
-  | "queue"
-  | "error"
-  | "result"
-  | "destructive"
-  | "y_sex_override"
-  | "batch_member"
-  | "review_download"
-> {
+/** `?detail=1` list rows (`JobDetail`) carry these; single-job reads (`Job`) leave them out. */
+type ServerJobDetailOnly = Pick<
+  ServerJobDetail,
+  "supports_step_resume" | "output_count" | "warning_count" | "analysis_key" | "reference_download"
+>;
+
+export interface Job
+  extends
+    Omit<
+      ServerJob,
+      | "kind"
+      | "inputs"
+      | "queue"
+      | "error"
+      | "result"
+      | "destructive"
+      | "y_sex_override"
+      | "batch_member"
+      | "review_download"
+    >,
+    Partial<ServerJobDetailOnly> {
   kind?: ServerJob["kind"];
   destructive?: boolean;
   y_sex_override?: boolean;
   batch_member?: boolean;
   review_download?: boolean;
   inputs?: Omit<ServerJobInputs, "sample_selected"> & { sample_selected?: boolean };
-  queue?: Partial<Omit<ServerJobQueue, "reason">> & { reason?: string };
+  queue?: Partial<Omit<ServerJobQueue, "reason">> & { reason?: string; eta_s?: number };
   error?: Diagnostic;
   result?: {
     inputs?: JobOutput[];
