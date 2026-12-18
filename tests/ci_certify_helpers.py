@@ -50,10 +50,12 @@ class ReleaseCheckout:
         def run_fixture_command(
             command: list[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[Any]:
-            if command[0] == "bash" and command[-1] == "uname -o":
-                return subprocess.CompletedProcess(command, 0, stdout="Msys\n")
+            if command[0] == "bash" and command[-1] == 'printf %s "$OSTYPE"':
+                kwargs["stdout"].write(b"msys")
+                return subprocess.CompletedProcess(command, 0)
             if command[0] == "pwsh":
-                return subprocess.CompletedProcess(command, 0, stdout="7.6.11\n")
+                kwargs["stdout"].write(b"7.6.11")
+                return subprocess.CompletedProcess(command, 0)
             if command[0] == "pixi" and "go" in command and "list" in command:
                 # This dependency-free release fixture has no daemon modules.
                 return subprocess.CompletedProcess(command, 0)

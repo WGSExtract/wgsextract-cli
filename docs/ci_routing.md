@@ -504,7 +504,10 @@ just certify-setup
 Before downloading wheels, setup checks host prerequisites. On Windows, the
 certification session (including non-interactive SSH) must resolve Git Bash's
 `bash` and PowerShell 7.x's `pwsh` on PATH. Install/configure these explicitly.
-The bounded Bash probe requires MSYS/Cygwin, not Windows' WSL launcher.
+The bounded Bash probe checks Bash's own `OSTYPE` for an `msys` prefix;
+Cygwin and Windows' WSL launcher are not substitutes. Host probes close stdin
+and capture output in a temporary file rather than pipes, so descendants
+retaining output handles cannot extend the launcher's timeout.
 Windows PowerShell 5.1 is not a substitute. No tools are installed by preflight.
 All native test hosts need the daemon's Go modules cached for offline builds.
 With network access explicitly enabled, prepare them using the locked Go:

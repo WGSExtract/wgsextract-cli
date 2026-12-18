@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -1297,17 +1298,17 @@ def test_2820_windows_preflight_names_each_missing_shell_and_fix(
         "which",
         lambda name: None if missing in {name, "both"} else name,
     )
-    monkeypatch.setattr(
-        subprocess,
-        "check_output",
-        lambda args, **kw: "Msys\n" if args[0] == "bash" else "7.6.1\n",
-    )
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
+
+    def probes(args: list[str], **kwargs: Any) -> None:
+        if args[0] in {"bash", "pwsh"}:
+            kwargs["stdout"].write(b"msys" if args[0] == "bash" else b"7.6.1")
+
+    monkeypatch.setattr(subprocess, "run", probes)
     with pytest.raises(ValueError) as caught:
         validate_host_prerequisites()
     message = str(caught.value)
     if missing in {"bash", "both"}:
-        assert "Git Bash (bash)" in message
+        assert "Git Bash/MSYS (bash)" in message
         assert "Git for Windows" in message
         assert "PATH" in message
     if missing in {"pwsh", "both"}:
@@ -1321,17 +1322,17 @@ def test_2820_windows_preflight_rejects_non_7_pwsh(
 ) -> None:
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
-    monkeypatch.setattr(
-        subprocess,
-        "check_output",
-        lambda args, **kw: "Msys\n" if args[0] == "bash" else version,
-    )
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
+
+    def probes(args: list[str], **kwargs: Any) -> None:
+        if args[0] in {"bash", "pwsh"}:
+            kwargs["stdout"].write(("msys" if args[0] == "bash" else version).encode())
+
+    monkeypatch.setattr(subprocess, "run", probes)
     with pytest.raises(ValueError, match="PowerShell 7.x"):
         validate_host_prerequisites()
 
 
-@pytest.mark.parametrize("version,shell_os", [("7.0.0", "Msys"), ("7.6.11", "Cygwin")])
+@pytest.mark.parametrize("version,shell_os", [("7.0.0", "msys"), ("7.6.11", "msys2")])
 def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str, shell_os: str
 ) -> None:
@@ -1342,7 +1343,7 @@ def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
     def powershell_version(args: list[str], **kwargs: Any) -> str:
         if args[0] == "bash":
             # contract: bounded, noninteractive probe rejects Windows' WSL launcher.
-            assert {"--noprofile", "--norc", "-c", "uname -o"} <= set(args)
+            assert {"--noprofile", "--norc", "-c", 'printf %s "$OSTYPE"'} <= set(args)
             assert kwargs["timeout"] <= 10
             return shell_os + "\n"
         # contract: query the selected pwsh without profiles or interactive prompts.
@@ -1369,8 +1370,17 @@ def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
         assert kwargs["timeout"] > 0
         assert kwargs["check"] is True
 
-    monkeypatch.setattr(subprocess, "check_output", powershell_version)
-    monkeypatch.setattr(subprocess, "run", offline_modules)
+    def probes(args: list[str], **kwargs: Any) -> None:
+        # contract: every host probe closes stdin and avoids inherited pipes.
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        assert kwargs["stdout"] != subprocess.PIPE
+        assert kwargs["stderr"] == subprocess.STDOUT
+        if args[0] == "pixi":
+            offline_modules(args, **kwargs)
+        else:
+            kwargs["stdout"].write(powershell_version(args, **kwargs).encode())
+
+    monkeypatch.setattr(subprocess, "run", probes)
     validate_host_prerequisites()
 
 
@@ -1420,12 +1430,14 @@ def test_2820_windows_shell_and_go_gaps_are_reported_together(
     with pytest.raises(ValueError) as caught:
         validate_host_prerequisites()
     message = str(caught.value)
-    assert "Git Bash (bash)" in message
+    assert "Git Bash/MSYS (bash)" in message
     assert "PowerShell 7.x (pwsh)" in message
     assert "Offline daemon Go module cache" in message
 
 
-@pytest.mark.parametrize("bash_result", ["GNU/Linux", "failed", "timeout"])
+@pytest.mark.parametrize(
+    "bash_result", ["linux-gnu", "cygwin", "unknown", "failed", "timeout"]
+)
 def test_2820_windows_preflight_rejects_resolvable_wsl_or_broken_bash(
     monkeypatch: pytest.MonkeyPatch, bash_result: str
 ) -> None:
@@ -1441,11 +1453,14 @@ def test_2820_windows_preflight_rejects_resolvable_wsl_or_broken_bash(
             raise subprocess.TimeoutExpired(args, 10)
         return bash_result + "\n"
 
-    monkeypatch.setattr(subprocess, "check_output", shell_probe)
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: None)
+    def probes(args: list[str], **kwargs: Any) -> None:
+        if args[0] in {"bash", "pwsh"}:
+            kwargs["stdout"].write(shell_probe(args, **kwargs).encode())
+
+    monkeypatch.setattr(subprocess, "run", probes)
     with pytest.raises(ValueError) as caught:
         validate_host_prerequisites()
-    assert "Git Bash (bash)" in str(caught.value)
+    assert "Git Bash/MSYS (bash)" in str(caught.value)
     assert "WSL launcher" in str(caught.value)
     assert "PATH" in str(caught.value)
 
@@ -1550,3 +1565,58 @@ def test_2820_real_go_load_requires_cached_source_without_editing_checkout(
     with pytest.raises(ValueError, match="Offline daemon Go module cache"):
         validate_host_prerequisites()
     assert {path.name: path.read_bytes() for path in daemon.iterdir()} == before
+
+
+def test_2820_host_probe_timeout_does_not_wait_for_descendant_output_handle(
+    tmp_path: Path,
+) -> None:
+    release = tmp_path / "release-child"
+    child_started = tmp_path / "child.pid"
+    child_done = tmp_path / "child.done"
+    child = (
+        "import pathlib, time; "
+        f"release = pathlib.Path({str(release)!r}); "
+        "deadline = time.monotonic() + 10\n"
+        "while not release.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        f"pathlib.Path({str(child_done)!r}).touch()\n"
+    )
+    launcher = (
+        "import pathlib, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {child!r}], "
+        "stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr)\n"
+        f"pathlib.Path({str(child_started)!r}).write_text(str(child.pid))\n"
+        "time.sleep(30)\n"
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            ci_certify_inputs.run_host_probe(
+                [sys.executable, "-c", launcher], timeout=1.5
+            )
+        elapsed = time.monotonic() - started
+        assert child_started.is_file(), "Launcher must start an output-holding child"
+        assert not child_done.exists(), "Probe must return while child holds output"
+        assert elapsed < 4, f"Timeout waited for inherited output: {elapsed:.2f}s"
+    finally:
+        release.touch()
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_2820_host_probe_captures_output_and_closes_stdin(exit_code: int) -> None:
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; assert sys.stdin.read() == ''; "
+        "print('stdout'); print('stderr', file=sys.stderr); "
+        f"sys.exit({exit_code})",
+    ]
+    if exit_code:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            ci_certify_inputs.run_host_probe(command, timeout=5)
+        output = caught.value.stderr
+        assert caught.value.returncode == exit_code
+    else:
+        output = ci_certify_inputs.run_host_probe(command, timeout=5)
+    assert "stdout" in output
+    assert "stderr" in output

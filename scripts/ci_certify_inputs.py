@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -27,6 +28,38 @@ from scripts.ci_reference_store import ReferenceStore, fingerprint, hs38_pin  # 
 from scripts.reference_store_paths import is_store_library  # noqa: E402
 
 
+def run_host_probe(
+    command: list[str],
+    *,
+    timeout: float,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
+    """Bound the launcher wait even if a descendant retains its output handle."""
+    with tempfile.TemporaryFile() as output:
+        try:
+            # No pipes: run kills/reaps the launcher on timeout without draining
+            # a pipe until its descendants close their inherited output handles.
+            subprocess.run(
+                command,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=timeout,
+            )
+        except subprocess.CalledProcessError as error:
+            output.seek(0)
+            error.stderr = (
+                output.read().decode("utf-8", errors="replace") or error.stderr
+            )
+            raise
+        output.seek(0)
+        return output.read().decode("utf-8", errors="replace")
+
+
 def validate_host_prerequisites(*, reference: bool = False) -> None:
     """Report host gaps together, without installing tools or using the network."""
     gaps = []
@@ -34,29 +67,26 @@ def validate_host_prerequisites(*, reference: bool = False) -> None:
         bash = shutil.which("bash")
         try:
             shell_os = (
-                subprocess.check_output(
-                    [bash, "--noprofile", "--norc", "-c", "uname -o"],
-                    text=True,
-                    encoding="utf-8",
-                    stderr=subprocess.STDOUT,
+                run_host_probe(
+                    [bash, "--noprofile", "--norc", "-c", 'printf %s "$OSTYPE"'],
                     timeout=10,
                 ).strip()
                 if bash
                 else ""
             )
-            if shell_os not in {"Msys", "Cygwin"}:
+            if not shell_os.startswith("msys"):
                 raise ValueError(f"found {shell_os or 'no bash'}")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             gaps.append(
-                f"Git Bash (bash) is missing or unusable ({error}); install Git "
+                f"Git Bash/MSYS (bash) is missing or unusable ({error}); install Git "
                 "for Windows explicitly and add its Git\\bin directory before "
-                "the WSL launcher on the certification session PATH "
+                "any Cygwin or WSL launcher on the certification session PATH "
                 "(including SSH sessions)"
             )
         pwsh = shutil.which("pwsh")
         try:
             version = (
-                subprocess.check_output(
+                run_host_probe(
                     [
                         pwsh,
                         "-NoProfile",
@@ -64,9 +94,6 @@ def validate_host_prerequisites(*, reference: bool = False) -> None:
                         "-Command",
                         "$PSVersionTable.PSVersion.ToString()",
                     ],
-                    text=True,
-                    encoding="utf-8",
-                    stderr=subprocess.STDOUT,
                     timeout=30,
                 ).strip()
                 if pwsh
@@ -81,7 +108,7 @@ def validate_host_prerequisites(*, reference: bool = False) -> None:
                 "Windows PowerShell 5.1 is not a substitute"
             )
     try:
-        subprocess.run(
+        run_host_probe(
             [
                 "pixi",
                 "run",
@@ -109,10 +136,6 @@ def validate_host_prerequisites(*, reference: bool = False) -> None:
                 "GOFLAGS": "-mod=readonly",
                 "GOWORK": "off",
             },
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
             timeout=120,
         )
     except (OSError, subprocess.SubprocessError) as error:
