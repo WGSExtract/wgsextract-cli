@@ -1054,7 +1054,9 @@ func resolveManifestConfigPath(ctrl ControlSpec, workspaceRoot, usersRoot, appDa
 	return ResolveUserPath(expanded, workspaceRoot)
 }
 
-func bootstrapBundleTestConfigFiles(
+// bootstrapBundleConfigFiles creates the same user config for desktop setup
+// and test-bundle, so both resolve reference data outside the installed CLI.
+func bootstrapBundleConfigFiles(
 	ctx context.Context,
 	manifest *BundleManifest,
 	workspaceRoot, usersRoot, appDataDir string,
@@ -1106,7 +1108,15 @@ func bootstrapBundleTestConfigFiles(
 					if err != nil {
 						return fmt.Errorf("config bootstrap script %s: %w", bs.Script.Path, err)
 					}
-					if err := os.WriteFile(targetPath, contents, 0o644); err != nil {
+					file, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+					if errors.Is(err, os.ErrExist) {
+						continue // Another writer created the user's settings first.
+					}
+					if err != nil {
+						return err
+					}
+					_, writeErr := file.Write(contents)
+					if err := errors.Join(writeErr, file.Close()); err != nil {
 						return err
 					}
 				}
@@ -1186,7 +1196,7 @@ func makeBundleTestRuntime(
 	pm *ProcessManager,
 ) (*bundleTestRuntime, error) {
 	if bootstrapConfig {
-		if err := bootstrapBundleTestConfigFiles(ctx, manifest, workspaceRoot, usersRoot, appDataDir, pm); err != nil {
+		if err := bootstrapBundleConfigFiles(ctx, manifest, workspaceRoot, usersRoot, appDataDir, pm); err != nil {
 			return nil, err
 		}
 	}
