@@ -423,8 +423,8 @@ def verify_vep_rs_cache(params: DataCheckParams) -> None:
     logging.info(f"Verifying the vep-rs cache in {version_dir}")
     if not version_dir.is_dir():
         raise WGSExtractError(
-            f"No vep-rs cache in {version_dir}; build it with 'wgsextract vep "
-            f"download --engine vep-rs --vep-version {params.vep_version} "
+            f"No vep-rs cache in {version_dir}; build it with 'wgsextract data get "
+            f"vep --engine vep-rs --vep-version {params.vep_version} "
             f"--assembly {params.assembly}'."
         )
     try:

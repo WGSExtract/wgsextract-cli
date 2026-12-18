@@ -65,13 +65,12 @@ def _tables(
     if not tables:
         raise WGSExtractError(
             f"REQUIRED DATA MISSING: no gnomAD SV table for {build} in the "
-            f"reference library.\nTo fix this, run: wgsextract data get gnomad-sv "
-            "--install"
+            "reference library.\nTo fix this, run: wgsextract data get gnomad-sv"
         )
     if build == "hg38" and not (given["lr"] or "lr" in library):
         logging.info(
             "gnomAD-LR (long-read SVs) is not installed; 'wgsextract data get gnomad-sv "
-            "--install --source lr' adds it."
+            "--source lr' adds it."
         )
     return tables
 
