@@ -113,7 +113,7 @@
       "version": "2026-03-26",
       "date": "2026-03-26",
       "license": "no licence published",
-      "source": "Yleaf v4.1.6 data (ftdna_tree.json, ftdna_positions_<build>.txt)",
+      "source": "Yleaf v4.1.9 data (ftdna_tree.json, ftdna_positions_<build>.txt)",
       "terms": "FamilyTreeDNA publishes no licence for its haplotree. Its copyright policy (https://www.familytreedna.com/legal/copyright-policy) prohibits modifying, rehosting or redistributing its materials without written permission (checked 2026-11-14).",
       "builds": [
         "hg19",
@@ -156,7 +156,7 @@
       "version": "2023-08",
       "date": "2023-08",
       "license": "all rights reserved",
-      "source": "Yleaf v4.1.6 data (isogg_tree.json, isogg_positions_<build>.txt: ISOGG 2020-07 SNP table, 2023-08 SNP index)",
+      "source": "Yleaf v4.1.9 data (isogg_tree.json, isogg_positions_<build>.txt: ISOGG 2020-07 SNP table, 2023-08 SNP index)",
       "terms": "ISOGG's tree pages (https://isogg.org/tree/) state \"Copyright 2019. International Society of Genetic Genealogy. All Rights Reserved.\" and ask to be cited; no licence is published (checked 2026-11-14).",
       "builds": [
         "hg19",
@@ -166,7 +166,7 @@
       "data": "yleaf",
       "tree": "hg_prediction_tables/isogg_tree.json",
       "positions": "{build}/isogg_positions_{build}.txt",
-      "positions_ancient": "{build}/isogg_positions_{build}.txt",
+      "positions_ancient": "{build}/isogg_positions_ancient_{build}.txt",
       "qc": "isogg",
       "modules": {
         "polarity": {
