@@ -179,7 +179,11 @@
   {#if canAdd}<a class="nav" href="/next/add" aria-current={route.startsWith("add") ? "page" : undefined}>
       <Plus size={18} aria-hidden="true" />{text.add}
     </a>{/if}
-  <div class="rail-label">{text.onComputer}</div>
+  {#if remote}
+    <div class="rail-divider"></div>
+  {:else}
+    <div class="rail-label">{text.onComputer}</div>
+  {/if}
   <a class="nav" href="/next/jobs" aria-current={jobsRoute ? "page" : undefined}>
     <ListTodo size={18} aria-hidden="true" />{text.jobs}
     {#if activeJobs > 0 || attentionJobs > 0}

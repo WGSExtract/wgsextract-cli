@@ -15,6 +15,7 @@
   } from "../../sample-sex.ts";
   import { preferredLineage } from "../../y-result.ts";
   import LineageExternalLinks from "../../components/LineageExternalLinks.svelte";
+  import StateSpinner from "../../components/StateSpinner.svelte";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
@@ -69,6 +70,29 @@
     calc ? calc.stateFor("ancestry/admixture", person.id, admixtureSource?.path) : undefined
   );
   const canRunAdmixture = $derived(Boolean(calc && !remote() && admixtureSource?.path));
+  const loadingLabel = $derived(message("next.ui.routes.personAncestry.looking-for-saved-results"));
+  const firstLoadingLineageOp = $derived.by(() => {
+    if (!loading) return undefined;
+    for (const line of orderedLineageOptions) {
+      const entry = preferredLineage(
+        results.filter(({ file, job }) => job.op === line.op && file.path && supportsLineage(file.path, line.key)),
+        person,
+        loading
+      );
+      const haplogroup = entry?.job.result?.metrics?.haplogroup;
+      if (entry && typeof haplogroup === "string" && haplogroup) continue;
+      if (line.key === "y" && yBlocked) continue;
+      const lineState = line.key === "y" ? yState : mtState;
+      if (lineState && (lineState.starting || lineState.jobId)) continue;
+      const lineSource = line.key === "y" ? ySource : mtSource;
+      if (lineSource) return line.op;
+    }
+    return undefined;
+  });
+  const lineageLoading = $derived(firstLoadingLineageOp !== undefined);
+  const ancestryLoading = $derived(
+    loading && !(proportions && rows.length) && !(admixtureState && (admixtureState.starting || admixtureState.jobId))
+  );
 
   /** Bind callbacks to an immutable snapshot of person + op + source so switching
    *  people or files mid-flight never attributes a receipt or retry to the wrong context. */
@@ -106,7 +130,7 @@
       {message("next.ui.routes.personAncestry.no-sequencing-file-is-ready-for")}
     </p>
   {:else}
-    <dl class="sheet lineage">
+    <dl class="sheet lineage" aria-busy={lineageLoading || undefined}>
       {#each orderedLineageOptions as line (line.op)}
         {@const entry = preferredLineage(
           results.filter(({ file, job }) => job.op === line.op && file.path && supportsLineage(file.path, line.key)),
@@ -207,37 +231,73 @@
               />
             </dd>
           {:else if lineSource}
-            <dd>
-              {loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved result."}
-              {#if !loading && canRunLine && lineSource.path}
-                <div class="lineage-action">
-                  <button
-                    type="button"
-                    class="ui-button"
-                    data-size="small"
-                    disabled={lineState?.busy}
-                    onclick={() => lineSource.path && void calc?.launch(line.op, person.id, lineSource.path)}
-                  >
-                    {line.key === "y" ? message("next.personCalc.findY") : message("next.personCalc.findMt")}
-                  </button>
-                </div>
-              {/if}
-              {#if lineState?.error}
-                {@const handlers = boundCalcCallbacks(line.op, lineSource.path)}
-                {#key `${person.id}:${line.op}:${lineSource.path ?? ""}`}
-                  <PersonCalcStatus
-                    op={line.op}
-                    error={lineState.error}
-                    optionsHref={lineOptionsHref}
-                    {api}
-                    onStarted={handlers.onStarted}
-                    onRetry={handlers.onRetry}
-                    onRepairSubmitted={onSubmitted}
-                    compact
-                  />
-                {/key}
-              {/if}
-            </dd>
+            {#if loading}
+              <dd class="lineage-loading">
+                <span class="skeleton-bar skeleton-call" aria-hidden="true"></span>
+                <span class="skeleton-pills" aria-hidden="true">
+                  <span class="skeleton-pill" style:--pill-w="68px"></span>
+                  <span class="skeleton-pill" style:--pill-w="73px"></span>
+                  <span class="skeleton-pill" style:--pill-w="80px"></span>
+                </span>
+                {#if line.op === firstLoadingLineageOp}
+                  <span class="loading-caption" role="status">
+                    <StateSpinner />
+                    <span>{loadingLabel}</span>
+                  </span>
+                {:else}
+                  <span class="skeleton-footer" aria-hidden="true">
+                    <span class="skeleton-bar skeleton-detail"></span>
+                  </span>
+                {/if}
+                {#if lineState?.error}
+                  {@const handlers = boundCalcCallbacks(line.op, lineSource.path)}
+                  {#key `${person.id}:${line.op}:${lineSource.path ?? ""}`}
+                    <PersonCalcStatus
+                      op={line.op}
+                      error={lineState.error}
+                      optionsHref={lineOptionsHref}
+                      {api}
+                      onStarted={handlers.onStarted}
+                      onRetry={handlers.onRetry}
+                      onRepairSubmitted={onSubmitted}
+                      compact
+                    />
+                  {/key}
+                {/if}
+              </dd>
+            {:else}
+              <dd class="lineage-empty">
+                {unavailable ? "No result confirmed." : "No saved result."}
+                {#if canRunLine && lineSource.path}
+                  <div class="lineage-action">
+                    <button
+                      type="button"
+                      class="ui-button"
+                      data-size="small"
+                      disabled={lineState?.busy}
+                      onclick={() => lineSource.path && void calc?.launch(line.op, person.id, lineSource.path)}
+                    >
+                      {line.key === "y" ? message("next.personCalc.findY") : message("next.personCalc.findMt")}
+                    </button>
+                  </div>
+                {/if}
+                {#if lineState?.error}
+                  {@const handlers = boundCalcCallbacks(line.op, lineSource.path)}
+                  {#key `${person.id}:${line.op}:${lineSource.path ?? ""}`}
+                    <PersonCalcStatus
+                      op={line.op}
+                      error={lineState.error}
+                      optionsHref={lineOptionsHref}
+                      {api}
+                      onStarted={handlers.onStarted}
+                      onRetry={handlers.onRetry}
+                      onRepairSubmitted={onSubmitted}
+                      compact
+                    />
+                  {/key}
+                {/if}
+              </dd>
+            {/if}
           {:else}
             <dd>{message("next.ui.routes.personAncestry.needs-a-bam-cram-or-vcf")}</dd>
           {/if}
@@ -283,7 +343,13 @@
       </a>
     {/if}
   </div>
-  <div class={proportions && rows.length ? "sheet sheet-pad ancestry-body" : "empty ancestry-body"}>
+  <div
+    class="sheet sheet-pad ancestry-body"
+    class:empty={!(proportions && rows.length) &&
+      !ancestryLoading &&
+      !(admixtureState && (admixtureState.starting || admixtureState.jobId))}
+    aria-busy={ancestryLoading || undefined}
+  >
     {#if proportions && rows.length}
       <AncestryBar {rows} />
       <ul class="shares" aria-label={message("next.ui.routes.personAncestry.largest-reported-components")}>
@@ -301,9 +367,26 @@
           </small>
         </div>
       </details>
+    {:else if ancestryLoading}
+      <div class="skeleton-ancestry-bar" aria-hidden="true">
+        <span style:flex-grow={46}></span>
+        <span style:flex-grow={28}></span>
+        <span style:flex-grow={16}></span>
+        <span style:flex-grow={10}></span>
+      </div>
+      <div class="skeleton-shares" aria-hidden="true">
+        <span class="skeleton-share" style:inline-size="96px"></span>
+        <span class="skeleton-share" style:inline-size="116px"></span>
+        <span class="skeleton-share" style:inline-size="88px"></span>
+        <span class="skeleton-share" style:inline-size="104px"></span>
+      </div>
+      <div class="loading-caption ancestry-loading-caption" role="status">
+        <StateSpinner />
+        <span>{loadingLabel}</span>
+      </div>
     {:else if !(admixtureState && (admixtureState.starting || admixtureState.jobId))}
       <p>
-        {loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved ancestry result."}
+        {unavailable ? "No result confirmed." : "No saved ancestry result."}
       </p>
     {/if}
     {#if admixtureState && (admixtureState.starting || admixtureState.jobId || admixtureState.error)}
@@ -351,6 +434,13 @@
   .ancestry-body {
     display: grid;
     gap: var(--sp-2);
+    min-block-size: 112px;
+  }
+  .ancestry-body.empty {
+    align-content: center;
+  }
+  .ancestry-body > .quiet {
+    justify-self: start;
   }
   h2 {
     margin: 0;
@@ -374,6 +464,9 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 10px 16px;
+  }
+  .lineage > div {
+    container-type: inline-size;
   }
   dt {
     display: flex;
@@ -477,5 +570,115 @@
     background-color: var(--swatch);
     outline: 1px solid var(--c-text-3);
     outline-offset: -1px;
+  }
+  .lineage-loading {
+    display: grid;
+    gap: var(--sp-1);
+  }
+  .lineage-empty {
+    min-block-size: 79px;
+  }
+  @container (width < 231px) {
+    .lineage-empty {
+      min-block-size: 110px;
+    }
+  }
+  .skeleton-bar {
+    display: block;
+    border-radius: var(--r-xs);
+    background: var(--c-surface-3);
+  }
+  .skeleton-call {
+    inline-size: 46%;
+    max-inline-size: 160px;
+    block-size: 29px;
+  }
+  .skeleton-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .skeleton-pill {
+    display: block;
+    inline-size: var(--pill-w);
+    block-size: 26px;
+    border-radius: var(--r-pill);
+    background: var(--c-surface-3);
+  }
+  .skeleton-footer {
+    display: flex;
+    align-items: center;
+    min-block-size: 16px;
+  }
+  .skeleton-detail {
+    inline-size: 56px;
+    block-size: 10px;
+  }
+  .loading-caption {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 16px;
+    font-size: var(--fs-xs);
+    line-height: 1.3;
+    color: var(--c-text-2);
+  }
+  .ancestry-loading-caption {
+    margin-block-start: var(--sp-1);
+  }
+  .skeleton-ancestry-bar {
+    display: flex;
+    gap: 2px;
+    overflow: hidden;
+    border-radius: var(--r-xs);
+  }
+  .skeleton-ancestry-bar span {
+    flex-basis: 0;
+    block-size: 18px;
+    background: var(--c-surface-3);
+  }
+  .skeleton-shares {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    margin: 0 0 4px;
+    min-block-size: 20px;
+  }
+  .skeleton-share {
+    display: block;
+    block-size: 12px;
+    margin-block: 4px;
+    border-radius: var(--r-xs);
+    background: var(--c-surface-3);
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    .skeleton-pill {
+      inline-size: calc(var(--pill-w) + 4px);
+      min-block-size: var(--touch-target);
+      block-size: var(--touch-target);
+    }
+    .loading-caption,
+    .skeleton-footer {
+      min-block-size: var(--touch-target);
+    }
+    .lineage-empty {
+      min-block-size: 125px;
+    }
+    @container (width < 243px) {
+      .lineage-empty {
+        min-block-size: 174px;
+      }
+    }
+    .ancestry-body {
+      container-type: inline-size;
+      min-block-size: 140px;
+    }
+    @media (max-width: 560px) {
+      .ancestry-body {
+        min-block-size: 164px;
+      }
+    }
   }
 </style>

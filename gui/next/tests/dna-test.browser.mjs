@@ -145,7 +145,7 @@ test(
     await preview.getByText(/23andMe · v5/).waitFor();
     await preview.getByText(/CombinedKit v5/).waitFor();
     await preview.getByText("2 microarray files", { exact: true }).waitFor();
-    await preview.getByText("Saves locally. Find the files and next steps in Jobs.").waitFor();
+    await preview.getByText("Results appear in Jobs.").waitFor();
     await run.and(page.locator(":enabled")).waitFor();
     assert.equal(await preview.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
     await mkdir(output, { recursive: true });
@@ -237,7 +237,7 @@ test(
           ["SelfDecode · v1", "Build 38 (GRCh38)"],
           [
             "AADR · 2M",
-            "AADR formats (HO, 1240K, 2M) are unavailable until the AADR v66.p1 SNP panels (~38 MB) are installed locally.",
+            "AADR formats (HO, 1240K, 2M) are unavailable until the AADR v66.p1 SNP panels (~38 MB) are installed.",
           ],
         ]) {
           assert.equal(await matrix.getByRole("checkbox", { name, exact: true }).count(), 1);
@@ -468,7 +468,7 @@ test(
     // Once the install job finishes and inventory refreshes, AADR 2M unlocks.
     await aadr2m.and(page.locator(":enabled")).waitFor();
     assert.equal(await aadr2m.getAttribute("aria-describedby"), null);
-    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
 
     await page.getByRole("button", { name: "Select all" }).click();
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
@@ -703,7 +703,7 @@ test(
     aadrState = "installed";
     await triggerJobsPoll(page, () => jobsPolls);
     await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
-    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
 
     // A microarray-targets install started elsewhere finishes in JobsStore, clearing the missing notice and rechecking preflight.
     targetsState = "installed";

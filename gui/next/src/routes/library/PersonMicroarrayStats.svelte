@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StateSpinner from "../../components/StateSpinner.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
@@ -18,6 +19,7 @@
     person,
     select,
     saved = [],
+    loading = false,
     installed = false,
     showSource = true,
     calc,
@@ -30,6 +32,7 @@
     person?: Person;
     select: (id: string) => void;
     saved?: { file: GenomeFile; job: SavedResult }[];
+    loading?: boolean;
     installed?: boolean;
     showSource?: boolean;
     calc?: PersonCalcRunner;
@@ -46,6 +49,22 @@
   const onlineOnlyMessage = $derived(onlineOnlyReason([file]));
   const latestJob = $derived(latestMicroarrayStatsJob(file, saved));
   const summary = $derived(latestJob ? extractMicroarrayStatsSummary(latestJob) : undefined);
+  const statsLoading = $derived(
+    loading && !latestJob && !onlineOnlyMessage && !remote() && !(calcState && (calcState.starting || calcState.jobId))
+  );
+
+  const loadingFacts = $derived.by(() => {
+    const knownChip = file.kit?.trim() || undefined;
+    const knownBuild = file.build ? (buildName(file.build) ?? file.build) : undefined;
+    return [
+      { key: "chip", label: message("next.microarrayStats.chip"), value: knownChip, skeletonWidth: "160px" },
+      { key: "build", label: message("next.microarrayStats.build"), value: knownBuild, skeletonWidth: "72px" },
+      { key: "markers", label: message("next.microarrayStats.markers"), value: undefined, skeletonWidth: "84px" },
+      { key: "callRate", label: message("next.microarrayStats.callRate"), value: undefined, skeletonWidth: "56px" },
+      { key: "zygosity", label: message("next.microarrayStats.zygosity"), value: undefined, skeletonWidth: "96px" },
+      { key: "sex", label: message("next.microarrayStats.sex"), value: undefined, skeletonWidth: "60px" },
+    ];
+  });
 
   const facts = $derived.by(() => {
     const items: { key: string; label: string; value: string }[] = [];
@@ -118,7 +137,7 @@
       {message("next.microarrayStats.section")}
     </h2>
   </div>
-  <div class="sheet sheet-pad microarray-stats">
+  <div class="sheet sheet-pad microarray-stats" aria-busy={statsLoading || undefined}>
     {#if showSource}
       {#if files.length > 1}
         <div class="microarray-stats-source">
@@ -163,6 +182,11 @@
             ? message("next.microarrayStats.openReport")
             : message("next.microarrayStats.openResult")}
         </a>
+      {:else if statsLoading}
+        <span class="microarray-stats-loading" role="status">
+          <StateSpinner />
+          <span>{message("next.fileOrigin.loading")}</span>
+        </span>
       {/if}
     </div>
     {#if onlineOnlyMessage}
@@ -186,7 +210,22 @@
         />
       {/key}
     {/if}
-    {#if facts.length}
+    {#if statsLoading}
+      <dl class="microarray-stats-facts">
+        {#each loadingFacts as fact (fact.key)}
+          <div class:microarray-stats-fact-wide={fact.key === "chip"}>
+            <dt>{fact.label}</dt>
+            <dd>
+              {#if fact.value}
+                {fact.value}
+              {:else}
+                <span class="skeleton-bar" style:inline-size={fact.skeletonWidth} aria-hidden="true"></span>
+              {/if}
+            </dd>
+          </div>
+        {/each}
+      </dl>
+    {:else if facts.length}
       <dl class="microarray-stats-facts">
         {#each facts as fact (fact.key)}
           <div class:microarray-stats-fact-wide={fact.key === "chip"}>
@@ -196,7 +235,7 @@
         {/each}
       </dl>
     {/if}
-    {#if !latestJob && !onlineOnlyMessage && !remote()}
+    {#if !latestJob && !statsLoading && !onlineOnlyMessage && !remote()}
       <p>{message("next.microarrayStats.measurePrompt")}</p>
     {/if}
   </div>
@@ -257,5 +296,20 @@
     margin: 0;
     font-size: 13px;
     color: var(--c-text-2);
+  }
+  .microarray-stats-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+  }
+  .skeleton-bar {
+    display: block;
+    block-size: 14px;
+    max-inline-size: 100%;
+    margin-block: 3px;
+    border-radius: var(--r-xs);
+    background: var(--c-surface-3);
   }
 </style>

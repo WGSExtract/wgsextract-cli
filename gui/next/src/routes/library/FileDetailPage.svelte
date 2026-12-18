@@ -449,6 +449,7 @@
       {person}
       select={() => {}}
       saved={savedForMicroarray}
+      loading={isHistoryChecking}
       {installed}
       showSource={false}
       {calc}

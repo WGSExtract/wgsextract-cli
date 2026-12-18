@@ -87,7 +87,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
   "health/pgx": {
     field: "outside_call",
     title: "Outside calls (optional)",
-    accepts: "a local PharmCAT outside-call file",
+    accepts: "a PharmCAT outside-call file",
     formats: [],
     minimum: 0,
     anyFile: true,
@@ -96,7 +96,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
   "sign/create": {
     field: "paths",
     title: "Files and folders to checksum",
-    accepts: "a local file or folder",
+    accepts: "a file or folder",
     formats: [...reads, ...variants, "DFASTA", "RAW", "FASTQ", "OTHER"],
     minimum: 1,
     folders: true,

@@ -478,7 +478,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await triggerDebouncedResponse(page, () => source.fill("/data/fixture.txt"), isEstimateRequest, 250, {
     waitForReady: async () => {
       await (await kitAdmixtureSchema).finished();
-      await admixtureRegion.getByText("Checking local inputs and disk space…").waitFor();
+      await admixtureRegion.getByText("Checking inputs and disk space…").waitFor();
     },
   });
   await page.getByText("From a microarray, so less exact than from a genome").waitFor();
@@ -532,7 +532,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
     {
       waitForReady: async () => {
         await (await cramAdmixtureSchema).finished();
-        await admixtureRegion.getByText("Checking local inputs and disk space…").waitFor();
+        await admixtureRegion.getByText("Checking inputs and disk space…").waitFor();
       },
     }
   );
@@ -590,8 +590,7 @@ test("#2301: guided Y-STR preflight and submission accept only schema fields", {
     },
     250,
     {
-      waitForReady: () =>
-        page.locator("details.task-options").getByText("Checking local inputs and disk space…").waitFor(),
+      waitForReady: () => page.locator("details.task-options").getByText("Checking inputs and disk space…").waitFor(),
     }
   );
   assert.equal(defaultEstimate.ok(), true, await defaultEstimate.text());
@@ -1362,7 +1361,7 @@ test(
             isEstimateRequest,
             250,
             {
-              waitForReady: () => page.getByText("Checking local inputs and disk space…").nth(2).waitFor(),
+              waitForReady: () => page.getByText("Checking inputs and disk space…").nth(2).waitFor(),
             }
           );
           await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).and(page.locator(":enabled")).waitFor();
@@ -1380,7 +1379,7 @@ test(
             isEstimateRequest,
             250,
             {
-              waitForReady: () => page.getByText("Checking local inputs and disk space…").nth(2).waitFor(),
+              waitForReady: () => page.getByText("Checking inputs and disk space…").nth(2).waitFor(),
             }
           );
           await page.locator(".estimate-summary").nth(2).waitFor();
@@ -1414,7 +1413,7 @@ test(
             isEstimateRequest,
             250,
             {
-              waitForReady: () => page.getByText("Checking local inputs and disk space…").waitFor(),
+              waitForReady: () => page.getByText("Checking inputs and disk space…").waitFor(),
             }
           );
           await preview.locator(".estimate-summary").waitFor();

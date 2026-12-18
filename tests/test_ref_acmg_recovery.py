@@ -141,17 +141,20 @@ def test_1760_stream_reduced_cancels_stalled_http_stream(
         threading.Event(),
     )
     _http_publisher.files["gnomad/stalled.vcf.bgz"] = b"#" * 100
+    # Neither side may time out before a delayed stream starts: only client
+    # cancellation (or the explicit cleanup below) should end this stall.
+    _http_publisher.body_pause_timeout = None
     _http_publisher.body_pauses["gnomad/stalled.vcf.bgz"] = (1, streaming, release)
     _http_publisher.body_disconnects["gnomad/stalled.vcf.bgz"] = disconnected
 
     def trigger_cancel() -> None:
-        if streaming.wait(10):
-            cancel.set()
+        streaming.wait()
+        cancel.set()
 
     canceller = threading.Thread(target=trigger_cancel, daemon=True)
     canceller.start()
-    gc.collect()
     try:
+        gc.collect()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", ResourceWarning)
             with pytest.raises(WGSExtractError, match="Cancelled"):
@@ -163,11 +166,14 @@ def test_1760_stream_reduced_cancels_stalled_http_stream(
                     attempts=1,
                 )
             gc.collect()
+        # Observe the real client disconnect before cleanup releases the server.
+        assert disconnected.wait(5), "cancellation left the HTTP stream open"
     finally:
         release.set()
+        streaming.set()  # Unblock the canceller even if no request started.
         canceller.join(timeout=5)
+        assert not canceller.is_alive(), "cancellation thread did not stop"
 
-    assert disconnected.is_set()
     assert not [w.message for w in caught if issubclass(w.category, ResourceWarning)]
 
 

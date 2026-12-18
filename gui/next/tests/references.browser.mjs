@@ -425,7 +425,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await remove.click();
       const confirm = page.getByRole("dialog", { name: "Remove GRCh37 primary assembly?" });
       const warning = await confirm.innerText();
-      assert.match(warning, /local FASTA and its indexes, or the leftover partial download/);
+      assert.match(warning, /This deletes the reference’s FASTA and its indexes, or the leftover partial download\./);
       assert.match(warning, /Genome files and completed results stay where they are/);
       assert.doesNotMatch(warning, /%\{/);
       await confirm.getByRole("button", { name: "Keep it" }).click();
@@ -438,15 +438,15 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByText("GRCh37 primary assembly removed.").waitFor(); // locator-guard: dynamic — fixture reference name
       await table.getByRole("row", { name: /GRCh37 primary assembly.*Not installed/ }).waitFor();
 
-      // Check Reference data page shows annotations and Offline viewer data.
+      // Check Reference data page shows annotations and Viewer data.
       await page.getByRole("link", { name: "Reference data" }).click();
       await page.getByRole("heading", { name: "Reference data" }).waitFor();
       const dataTable = page.getByRole("table", { name: "Reference data" });
       const clinvar = dataTable.getByRole("row", { name: /ClinVar/ });
       await clinvar.getByText("GRCh38 · Needs index", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
       await clinvar.getByText("GRCh37 · Not installed", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
-      await page.getByText("Offline viewer data", { exact: true }).click();
-      const viewerData = page.getByRole("region", { name: "Offline viewer data" });
+      await page.locator("summary", { hasText: /^Viewer data$/ }).click();
+      const viewerData = page.getByRole("region", { name: "Viewer data" });
       await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
       await viewerData.getByText("wgsextract ref cytobands --build hg38 --download", { exact: true }).waitFor();
       assert.doesNotMatch(await viewerData.innerText(), /\/fixtures\/reference|Not installed/);
@@ -1346,7 +1346,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       const beforeY = await dataTable.evaluate((el) => Math.round(el.getBoundingClientRect().y));
       holdRefresh = Promise.withResolvers();
       await page.getByRole("button", { name: "Refresh" }).click();
-      await page.locator(".refresh-status").getByText("Checking the local reference library…").waitFor();
+      await page.locator(".refresh-status").getByText("Checking reference library…").waitFor();
       const duringY = await dataTable.evaluate((el) => Math.round(el.getBoundingClientRect().y));
       assert.equal(duringY, beforeY, `Table shifted vertically during Refresh: before=${beforeY}, during=${duringY}`);
       holdRefresh.resolve();

@@ -10,3 +10,7 @@ declare module "virtual:next-catalogue/*" {
   const catalogue: Readonly<Record<string, string>>;
   export default catalogue;
 }
+declare module "virtual:next-dev-build-catalogues" {
+  const catalogues: import("./dev-build-bar.ts").DevAnnotateSetupCatalogues;
+  export default catalogues;
+}

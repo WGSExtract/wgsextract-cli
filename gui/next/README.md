@@ -91,6 +91,7 @@ Useful dev server options (`npm --prefix gui/next run dev -- <options>`):
 | `src/coverage/`, `src/batch/`, `src/caller-batch/` | Coverage readers and multi-file runs                         |
 | `src/styles/`                                      | Design tokens (`v2-tokens.css`) and shared styles            |
 | `dev-mock/`                                        | Demo data and mock server for the dev preview                |
+| `test-plans/`                                      | Declarative E2E scenario plans covering Classic fixtures     |
 | `tests/`                                           | Unit tests (`*.test.ts`) and browser tests (`*.browser.mjs`) |
 
 ### Strings and translations
@@ -112,8 +113,29 @@ python gui/tools/tasks.py lint        # Prettier, type-aware ESLint, svelte-chec
 npm --prefix gui/next run test        # unit tests
 npm --prefix gui/next run test:browser         # browser tests in Chromium
 npm --prefix gui/next run test:browser:webkit  # browser tests in WebKit
+npm --prefix gui/next run test:plan -- --dry-run --plan test-plans/post-v063-mini-opt-in.json
 just gui-ci                           # lint, tests and native Tauri checks; browser suites run separately
 ```
+
+### E2E test-plan runner
+
+Declarative JSON scenario plans under `gui/next/test-plans/` mirror the four
+Classic fixture scenarios using current server operation names (`inspect`,
+`qc/coverage`, `microarray/make`, `ref/get`, `ref/aadr`, `qc/multiqc`, etc.).
+Run them via `npm --prefix gui/next run test:plan -- <options>`:
+
+- `--plan <path>` or `--all`: select one plan or all four shipped plans.
+- `--dry-run`: validate schema, paths, overrides, step dependencies, and
+  consent/network requirements without launching a browser or mutating disk.
+- `--mock` (default) or `--real`: drive Playwright against the bundled offline
+  mock preview or a real `wgsextractd` + CLI desktop server (`--desktop-url` /
+  `--url` optional in `--real` mode to target a running `wgsextractd`).
+- `--override <[plan-id:]key=value>`: override declared plan inputs globally or
+  scoped to a specific plan ID (repeatable).
+- `--allow-network`: required opt-in for plans that declare
+  `requiresNetwork: true` (offline mode is enforced by default).
+- `--out <dir>`: output folder strictly inside `out/` for `report.json` and
+  per-step logs under `steps/` (defaults to `out/next-test-plans/`).
 
 See [gui/AGENTS.md](../AGENTS.md) and the repository's
 [developer setup](../../docs/developer_setup.md) for contribution and testing

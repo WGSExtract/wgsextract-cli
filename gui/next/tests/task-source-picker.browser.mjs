@@ -256,13 +256,13 @@ test(
     await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
     assert.equal(await grch38Radio.isChecked(), true);
 
-    // Non-genome path field (Local scoring file TSV) keeps Browse but hides From Library….
-    await page.getByText("Local file", { exact: true }).click();
+    // Non-genome path field (Scoring file TSV) keeps Browse but hides From Library….
+    await page.getByText("Custom file", { exact: true }).click();
     assert.equal(
-      await page.getByRole("button", { name: "Browse for Local scoring file", exact: true }).count(), // locator-guard: dynamic — composed PathPicker aria-label
+      await page.getByRole("button", { name: "Browse for Scoring file", exact: true }).count(), // locator-guard: dynamic — composed PathPicker aria-label
       1
     );
-    assert.equal(await page.getByRole("button", { name: /From Library.*Local scoring file/ }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /From Library.*Scoring file/ }).count(), 0);
     await page.getByText("Curated trait", { exact: true }).click();
 
     // Header picker strictly uses active op primary formats (VCF/dFASTA) and NEVER offers FASTQ.
@@ -538,12 +538,12 @@ test(
     assert.equal(submittedPgs[0].input, "/data/byron_calls.vcf.gz");
     assert.equal(submittedPgs[0].build, "GRCh38");
 
-    // 2. Populate Trait, then switch mode to Local file + fill scoring_file, then switch person -> Local file stays active & submits scoring_file.
+    // 2. Populate Trait, then switch mode to Custom file + fill scoring_file, then switch person -> Custom file stays active & submits scoring_file.
     await page.goto(`${url}/next/task/pgs/${slugFor("byron-1")}/${slugFor("byron-vcf")}`);
     await buildGroup.getByRole("radio", { name: "GRCh38", exact: true, checked: true }).waitFor();
     await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
-    await page.getByText("Local file", { exact: true }).click();
-    await page.getByRole("textbox", { name: "Local scoring file" }).fill("/data/custom_weights.tsv");
+    await page.getByText("Custom file", { exact: true }).click();
+    await page.getByRole("textbox", { name: "Scoring file" }).fill("/data/custom_weights.tsv");
 
     await page.getByRole("button", { name: "Change person or file…" }).click();
     const headerDialog = page.getByRole("dialog", { name: "Choose a person and file" });
@@ -554,10 +554,7 @@ test(
     );
 
     await buildGroup.getByRole("radio", { name: "GRCh37", exact: true, checked: true }).waitFor();
-    assert.equal(
-      await page.getByRole("textbox", { name: "Local scoring file" }).inputValue(),
-      "/data/custom_weights.tsv"
-    );
+    assert.equal(await page.getByRole("textbox", { name: "Scoring file" }).inputValue(), "/data/custom_weights.tsv");
     await runBtn.and(page.locator(":enabled")).click();
     assert.equal(submittedPgs.length, 2);
     assert.equal(submittedPgs[1].input, "/data/ken_hg19.vcf.gz");
