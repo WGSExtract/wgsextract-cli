@@ -2709,8 +2709,8 @@
 "next.jobs.logSessionExpired" = "Ihre Sitzung wurde aktualisiert — laden Sie die Seite neu, um das Auftragsprotokoll zu laden."  # i18n-source-hash:75406d8c
 "next.jobs.logTruncated" = "Frühere Ausgaben werden nicht angezeigt. Laden Sie das vollständige Protokoll herunter, um es zu sehen."  # i18n-source-hash:d75e9816
 "next.jobs.logUnavailable" = "Die App konnte nicht erreicht werden, um das Auftragsprotokoll zu laden. Warten Sie einen Moment und versuchen Sie es erneut."  # i18n-source-hash:25dcf5e3
-"next.jobs.microarraySaved.one" = "Eine Microarray-Datei lokal gespeichert."  # i18n-source-hash:35362b69
-"next.jobs.microarraySaved.other" = "%{count} Microarray-Dateien lokal gespeichert."  # i18n-source-hash:79c5db2b
+"next.jobs.microarraySaved.one" = "Eine Microarray-Datei gespeichert."  # i18n-source-hash:0b9e7380
+"next.jobs.microarraySaved.other" = "%{count} Microarray-Dateien gespeichert."  # i18n-source-hash:3ece0ca6
 "next.jobs.moreInputs" = "+%{count}"  # i18n-ignore
 "next.jobs.noDownloads" = "Keine Downloads laufen oder stehen an."  # i18n-source-hash:300015ae
 "next.jobs.noFiles" = "Für diesen Auftrag wurden keine Ausgabedateien aufgezeichnet."  # i18n-source-hash:7c3fda25
@@ -4175,7 +4175,7 @@
 "next.recipe.pgs.trait.t2d" = "Typ-2-Diabetes"  # i18n-source-hash:cb6c8de5
 "next.recipe.pgs.trait.thyroidCancer" = "Schilddrüsenkrebs"  # i18n-source-hash:22030f86
 "next.recipe.pgs.trait.triglycerides" = "Triglyceride"  # i18n-source-hash:95ae7ff0
-"next.recipe.pgs.traitHelp" = "Aus der eingebauten Liste wählen. Dabei wird nicht geprüft, ob die Gewichte zwischengespeichert sind."  # i18n-source-hash:93332c0f
+"next.recipe.pgs.traitHelp" = "Aus der eingebauten Liste wählen. Die Gewichtungsdaten werden vor dem Start geprüft."  # i18n-source-hash:b2dd7832
 "next.recipe.pgs.traitLabel" = "Merkmal"  # i18n-source-hash:b36366d4
 "next.recipe.pgs.traitUnset" = "Kuratierte Eigenschaft wählen"  # i18n-source-hash:592ba433
 "next.recipe.pgsIdLines" = "Geben Sie pro Zeile eine PGS-Katalog-ID in der gewünschten Reihenfolge ein."  # i18n-source-hash:ec46be5a
@@ -5380,7 +5380,7 @@
 "next.tools.form.select-at-least-two-samples-or" = "Wählen Sie mindestens zwei Samples oder ein Sample und eine.somalier Skizze aus."  # i18n-source-hash:ec34e3ad
 "next.tools.form.the-server-has-not-recorded-this" = "Dieser Auftrag wurde nicht aufgezeichnet. Sie können ihn erneut senden."  # i18n-source-hash:17e57b44
 "next.tools.form.this-server-does-not-offer-preflight" = "Eingabeprüfungen sind in dieser Version von WGS Extract nicht verfügbar. Führen Sie dieses Werkzeug in Classic aus oder aktualisieren Sie WGS Extract."  # i18n-source-hash:1706276c
-"next.tools.multiSources.healthPgx.accepts" = "eine lokale PharmCAT-Datei mit externen Aufrufen"  # i18n-source-hash:9cc95bd8
+"next.tools.multiSources.healthPgx.accepts" = "eine PharmCAT-Datei mit externen Befunden"  # i18n-source-hash:bb9e743e
 "next.tools.multiSources.healthPgx.guidance" = "Wählen Sie Dateien mit Gen- und Diplotyp-Spalten, ein Aufruf pro Gen."  # i18n-source-hash:60e7d33d
 "next.tools.multiSources.healthPgx.title" = "Externe Aufrufe (optional)"  # i18n-source-hash:b4cc2eed
 "next.tools.multiSources.microarrayMerge.accepts" = "eine Roh-Microarray-Datei"  # i18n-source-hash:5f531c3c
@@ -5395,7 +5395,7 @@
 "next.tools.multiSources.relate.accepts" = "eine indizierte BAM- oder CRAM-Datei, eine VCF-, eine dFASTA- oder eine .somalier-Skizze"  # i18n-source-hash:a831ede7
 "next.tools.multiSources.relate.guidance" = "Wählen Sie mindestens zwei Proben aus. Sie können eine gemeinsame VCF-Datei verwenden oder eine .somalier-Skizze aus einem früheren Lauf hinzufügen."  # i18n-source-hash:817484ba
 "next.tools.multiSources.relate.title" = "Wessen Genome?"  # i18n-source-hash:13ec8ddb
-"next.tools.multiSources.signCreate.accepts" = "eine lokale Datei oder ein lokaler Ordner"  # i18n-source-hash:e22e9b19
+"next.tools.multiSources.signCreate.accepts" = "eine Datei oder ein Ordner"  # i18n-source-hash:00e20967
 "next.tools.multiSources.signCreate.title" = "Dateien und Ordner für Prüfsummen"  # i18n-source-hash:16f176f6
 "next.tools.multiSources.vcfMerge.accepts" = "eine VCF-, gVCF- oder BCF-Datei"  # i18n-source-hash:9fe0a534
 "next.tools.multiSources.vcfMerge.guidance" = "Wählen Sie Aufrufe derselben Probe und desselben Referenz-Builds. Die erste Datei ist die Haupt-VCF."  # i18n-source-hash:85d2c863

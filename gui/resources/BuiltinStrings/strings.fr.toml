@@ -2709,8 +2709,8 @@
 "next.jobs.logSessionExpired" = "Votre session a été actualisée — rechargez la page pour charger le journal."  # i18n-source-hash:75406d8c
 "next.jobs.logTruncated" = "La sortie précédente n'est pas affichée. Téléchargez le journal complet pour le voir."  # i18n-source-hash:d75e9816
 "next.jobs.logUnavailable" = "Impossible de joindre l’application pour charger le journal. Patientez un instant puis réessayez."  # i18n-source-hash:25dcf5e3
-"next.jobs.microarraySaved.one" = "Un fichier de puce enregistré localement."  # i18n-source-hash:35362b69
-"next.jobs.microarraySaved.other" = "%{count} fichiers de puce enregistrés localement."  # i18n-source-hash:79c5db2b
+"next.jobs.microarraySaved.one" = "Un fichier de puce enregistré."  # i18n-source-hash:0b9e7380
+"next.jobs.microarraySaved.other" = "%{count} fichiers de puce enregistrés."  # i18n-source-hash:3ece0ca6
 "next.jobs.moreInputs" = "+%{count}"  # i18n-ignore
 "next.jobs.noDownloads" = "Aucun téléchargement en cours d'exécution ou en attente."  # i18n-source-hash:300015ae
 "next.jobs.noFiles" = "Aucun fichier de sortie n’a été enregistré pour cette tâche."  # i18n-source-hash:7c3fda25
@@ -4175,7 +4175,7 @@
 "next.recipe.pgs.trait.t2d" = "Diabète de type 2"  # i18n-source-hash:cb6c8de5
 "next.recipe.pgs.trait.thyroidCancer" = "Cancer de la thyroïde"  # i18n-source-hash:22030f86
 "next.recipe.pgs.trait.triglycerides" = "Triglycérides"  # i18n-source-hash:95ae7ff0
-"next.recipe.pgs.traitHelp" = "Choisissez dans la liste intégrée. Cela ne vérifie pas si ses poids sont en cache."  # i18n-source-hash:93332c0f
+"next.recipe.pgs.traitHelp" = "Choisissez dans la liste intégrée. Les poids de calcul du score sont vérifiés avant le démarrage."  # i18n-source-hash:b2dd7832
 "next.recipe.pgs.traitLabel" = "Caractère"  # i18n-source-hash:b36366d4
 "next.recipe.pgs.traitUnset" = "Choisir un caractère sélectionné"  # i18n-source-hash:592ba433
 "next.recipe.pgsIdLines" = "Saisissez un ID du catalogue PGS par ligne, dans l’ordre de calcul souhaité."  # i18n-source-hash:ec46be5a
@@ -5380,7 +5380,7 @@
 "next.tools.form.select-at-least-two-samples-or" = "Choisir au moins deux échantillons, ou un échantillon et un croquis de .somalier."  # i18n-source-hash:ec34e3ad
 "next.tools.form.the-server-has-not-recorded-this" = "Cette tâche n’a pas été enregistrée. Vous pouvez réessayer de l’envoyer."  # i18n-source-hash:17e57b44
 "next.tools.form.this-server-does-not-offer-preflight" = "Les vérifications d’entrée ne sont pas disponibles dans cette version de WGS Extract. Exécutez cet outil dans Classic ou mettez à jour WGS Extract."  # i18n-source-hash:1706276c
-"next.tools.multiSources.healthPgx.accepts" = "un fichier local d’appels externes PharmCAT"  # i18n-source-hash:9cc95bd8
+"next.tools.multiSources.healthPgx.accepts" = "un fichier d’appels externes PharmCAT"  # i18n-source-hash:bb9e743e
 "next.tools.multiSources.healthPgx.guidance" = "Parcourez les fichiers contenant des colonnes de gène et de diplotype, un appel par gène."  # i18n-source-hash:60e7d33d
 "next.tools.multiSources.healthPgx.title" = "Appels externes (facultatif)"  # i18n-source-hash:b4cc2eed
 "next.tools.multiSources.microarrayMerge.accepts" = "un fichier brut de puce"  # i18n-source-hash:5f531c3c
@@ -5395,7 +5395,7 @@
 "next.tools.multiSources.relate.accepts" = "un BAM ou CRAM indexé, un VCF, un dFASTA ou une esquisse .somalier"  # i18n-source-hash:a831ede7
 "next.tools.multiSources.relate.guidance" = "Choisissez au moins deux échantillons. Vous pouvez utiliser un VCF conjoint ou ajouter une esquisse .somalier d’une exécution précédente."  # i18n-source-hash:817484ba
 "next.tools.multiSources.relate.title" = "Quels génomes ?"  # i18n-source-hash:13ec8ddb
-"next.tools.multiSources.signCreate.accepts" = "un fichier ou un dossier local"  # i18n-source-hash:e22e9b19
+"next.tools.multiSources.signCreate.accepts" = "un fichier ou un dossier"  # i18n-source-hash:00e20967
 "next.tools.multiSources.signCreate.title" = "Fichiers et dossiers à contrôler par somme de contrôle"  # i18n-source-hash:16f176f6
 "next.tools.multiSources.vcfMerge.accepts" = "un VCF, gVCF ou BCF"  # i18n-source-hash:9fe0a534
 "next.tools.multiSources.vcfMerge.guidance" = "Choisissez des appels du même échantillon et de la même version de référence. Le premier fichier est le VCF principal."  # i18n-source-hash:85d2c863
