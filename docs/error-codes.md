@@ -21,11 +21,12 @@ format and any extra options under [Advanced mode](../gui/docs/modes.md).
 
 ### `missing_dependency`
 
-A required prerequisite isn't available to WGS Extract (exit code 3): an
-external program, a matching reference genome (`reference_missing`), or a
-required public data asset (`public_data_missing`). Use the resource named
-in the message to install it, or run `wgsextract tools needs --check -- ...`
-to list every missing prerequisite and its install command. In the app, open
+Exit code 3 means WGS Extract identified a missing prerequisite, such as
+an external program, a matching reference genome (`reference_missing`), or
+public data (`public_data_missing`). Some missing data still cause exit 1,
+including missing gnomAD SV tables and a missing vep-rs cache when running
+`data check vep`. Follow the installation instructions in the error or run
+`wgsextract tools needs --check -- ...` to check the command’s requirements. In the app, open
 [Tools](../gui/docs/tools.md) for programs or
 [Reference Data](../gui/docs/reference-data.md) for references and public data.
 

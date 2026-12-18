@@ -123,9 +123,9 @@ copy with DELETE /v1/working-copies/{id}.
   1       the command failed; the error says why
   2       usage error: an unknown command or option, or a bad value; nothing
           ran ('Did you mean ...?' suggests a fix)
-  3       a prerequisite is missing: a required external tool, reference
-          genome, or public data asset ('wgsextract tools check',
-          'wgsextract tools ready', or 'wgsextract tools needs --check')
+  3       a missing prerequisite was identified (tool, environment,
+          reference genome or public data). Some missing data still cause
+          exit 1. Use 'wgsextract tools needs --check' to check requirements.
   128+N   stopped by signal N (130 is Ctrl-C)
 
 With --json, the result document's exit_code and error.kind say the same
