@@ -93,8 +93,8 @@ warning `acmg_contigs_not_classified`, and listed in the summary's
   `Homo_sapiens.GRCh38.116.gff3.gz` from
   <https://ftp.ensembl.org/pub/release-116/gff3/homo_sapiens/>. fastVEP
   writes a transcript cache beside it on first use.
-- The folder of fastVEP databases and the GFF3 that `wgsextract ref
-  acmg-data` builds (below). `health acmg` reads them from the reference library
+- The folder of fastVEP databases and the GFF3 that
+  `wgsextract data get acmg-data` builds (below). `health acmg` reads them from the reference library
   unless `--sa-dir` and `--gff3` (or `acmg_sa_dir` and `acmg_gff3` in
   config.toml) name others. A folder built with `fastvep sa-build` yourself
   (see fastVEP's `docs/ACMG_SETUP.md`) works too, one database per source, all
@@ -128,7 +128,7 @@ databases with `fastvep sa-build`:
   fastVEP uses those flags to withhold unreliable frequency evidence for
   BA1, BS1, BS2 and PM2_Supporting. An allele absent from the source has no
   gnomAD record to flag. The same tracks, when installed, are applied to
-  per-run site databases. `ref status` lists installed tracks and flagged
+  per-run site databases. `data status` lists installed tracks and flagged
   library chromosomes.
 - BP3 uses UCSC RepeatMasker `Simple_repeat` and `Low_complexity` intervals
   on the primary nuclear chromosomes. Other repeat classes are not assumed
@@ -142,22 +142,20 @@ databases with `fastvep sa-build`:
   gnomAD, SpliceAI, REVEL and phyloP; the others are genome-wide. `health acmg`
   can read gnomAD and SpliceAI per run only with explicit opt-in (below).
 - `--site-data per-run` doesn't build gnomAD and SpliceAI at all (below); the
-  folder remembers it, and `ref status` says so.
+  folder remembers it, and `data status` says so.
 - It's resumable: a rerun builds only what is missing, resuming interrupted
   downloads (a failed run keeps them), and a source that failed doesn't stop
   the others. Ctrl-C stops the builds running and starts no more. To take a new
   ClinVar or ClinGen release, delete its database (`clinvar.osa2`,
   `clinvar_protein.oga`, `omim.oga`) and its download, and rerun.
-- On an existing library, `--download --chromosomes chr22` adds the tracks
+- On an existing library, `data get acmg-data --chromosomes chr22` adds the tracks
   and rebuilds gnomAD for chr22 only if it lacks current region flags. It
   reuses unaffected databases. Upgrading all chromosomes can re-stream the
   entire joint release; use `--site-data per-run` to prepare just the tracks
   for opted-in per-run use without rebuilding library gnomAD.
-- `--dry-run` prints the plan and terms without reaching the network. With
-  `--download` it queries publisher servers for sizes without downloading
-  files. Without `--download`, a non-preview run names missing sources and
-  stops without reaching the network.
-  the build refuses to start without the free space it needs on each drive
+- `data get acmg-data --dry-run` prints the plan and terms offline.
+  `data check acmg-data` lists missing or outdated sources without downloading
+  them. The build refuses to start without the free space it needs on each drive
   it writes (the library's, and `--sa-dir`'s when that is elsewhere).
   `--threads` sets how many chromosomes build at a time (default 4); REVEL is
   cut into per-chromosome files only as fast as they are built.
