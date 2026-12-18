@@ -116,11 +116,11 @@ advertised depth usually describes the autosomes.
 ## Y haplogroups and STRs
 
 `lineage y` uses native code derived from
-[Yleaf v4.1.6](https://github.com/genid/Yleaf), not an external installation.
+[Yleaf v4.1.9](https://github.com/genid/Yleaf), not an external installation.
 Predictions, marker/QC tables and version provenance go to `<outdir>/yleaf/`;
 the user's directory is never deleted. Missing build tables require explicit
 `--download` consent for SHA-256-verified downloads from this repository's
-`yleaf-data-v4.1.6-2` release into the configured reference library. Cached tables
+`yleaf-data-v4.1.9` release into the configured reference library. Cached tables
 work offline; see [network consent](privacy.md).
 CRAM decoding and gVCF block expansion require a matching `--ref`;
 use `--no-ref-inference` for targeted VCF panels. Align FASTQ first.
@@ -412,7 +412,7 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 | --- | --- | --- |
 | `yfull-tree` | `lineage y --tree yfull` (default) | CC-BY-4.0, YFull |
 | `yfull-ybrowse-positions` | Same, unless `--pos-file` is given; `lineage y-private` | CC-BY-SA (version unspecified), Thomas Krahn YSEQ (2022) |
-| Yleaf data `v4.1.6` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
+| Yleaf data `v4.1.9` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
 | YBrowse SNP VCF | `data get ybrowse`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
 | Ensembl GRCh38->GRCh37 chain | `data get ybrowse --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
 

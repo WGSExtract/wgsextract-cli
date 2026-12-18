@@ -124,7 +124,7 @@ def _hg38_sample(tmp_path) -> tuple[str, str]:
     # Its unrelated Yleaf tables don't make it the marker library (review).
     reference = tmp_path / "other-library/genomes/ref.fa"
     reference.parent.mkdir(parents=True)
-    (tmp_path / "other-library/yleaf/v4.1.6/hg_prediction_tables").mkdir(parents=True)
+    (tmp_path / "other-library/yleaf/v4.1.9/hg_prediction_tables").mkdir(parents=True)
     full_chunks, remainder = divmod(ybrowse.Y_LENGTH, 100_000)
     chunk = b"A" * 100_000 + b"\n"
     with reference.open("wb") as stream:

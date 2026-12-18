@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/genid/Yleaf",
-  "tag": "v4.1.6",
-  "commit": "c167c4e8951623a53c370e7c300a0cfc7f411b62",
+  "tag": "v4.1.9",
+  "commit": "a230e4fdd0d86c2e2b0e222a014a9d9bfe1fe523",
   "files": [
     "yleaf/predict_haplogroup.py",
     "yleaf/tree.py",

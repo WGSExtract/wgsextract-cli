@@ -31,7 +31,7 @@ exactly one GRCh38 chrY single-base substitution in YBrowse. Rows are
 - dropped in each build unless that build's reference base is the ancestral or
   the derived allele;
 - also written to ``new_positions_ancient.txt`` unless the mutation is C->T or
-  G->A (post-mortem deamination; Yleaf v4.1.6's ancient-DNA rule).
+  G->A (post-mortem deamination; Yleaf v4.1.9's ancient-DNA rule).
 
 The output is two separately licensed data modules, each a reproducible
 tar.gz with its own build_info.json, so the share-alike positions never mix
