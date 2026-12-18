@@ -12,14 +12,19 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-// Scanner and metadata bounds. MaxDepth, MaxEntries and MaxFiles match the
-// central policy library limits (see TestServerConstantsMatchCentralPolicy).
+// Scanner bounds come from the central policy library limits.
+var (
+	MaxDepth   = policy.Default().Limits.Library.MaxDepth
+	MaxEntries = policy.Default().Limits.Library.MaxEntries
+	MaxFiles   = policy.Default().Limits.Library.MaxFiles
+)
+
+// Metadata size bounds.
 const (
-	MaxDepth          = 8
-	MaxEntries        = 20_000
-	MaxFiles          = 2_000
 	MaxWorkspaceBytes = 1 << 20 // 1 MiB
 	MaxCatalogBytes   = 1 << 20 // 1 MiB
 	MaxRegistryBytes  = 4 << 20 // 4 MiB
