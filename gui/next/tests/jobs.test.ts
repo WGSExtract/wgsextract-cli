@@ -30,6 +30,7 @@ import type {
   Capabilities as GeneratedCapabilities,
   Estimate as GeneratedEstimate,
   Job as GeneratedJob,
+  JobDetail as GeneratedJobDetail,
   OnlineOnlyDisclosure as GeneratedOnlineOnlyDisclosure,
 } from "../../app/shared/generated/server-transport.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
@@ -1002,11 +1003,7 @@ test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay align
     kind: "job",
     status: "running",
     created: "2026-12-16T00:00:00Z",
-    supports_step_resume: true,
-    warning_count: 1,
-    output_count: 2,
-    analysis_key: "coverage:hg38",
-    queue: { position: 1, reason: "analysis_slot", eta_s: 12.5 },
+    queue: { position: 1, reason: "analysis_slot" },
     invocation: { argv: ["wgsextract", "qc", "coverage"], shell: "posix", command: "wgsextract qc coverage" },
     working_copy: { bytes: 1024, idle_hours: 12 },
   };
@@ -1015,10 +1012,27 @@ test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay align
     error: undefined,
     result: undefined,
   };
-  assert.equal(guiJob.queue?.eta_s, 12.5);
-  assert.equal(guiJob.supports_step_resume, true);
+  assert.equal(guiJob.queue?.position, 1);
   assert.equal(guiJob.invocation?.shell, "posix");
   assert.equal(guiJob.working_copy?.bytes, 1024);
+
+  const generatedDetail: GeneratedJobDetail = {
+    id: "j-gen",
+    op: "qc/coverage",
+    kind: "job",
+    status: "succeeded",
+    created: "2026-12-16T00:00:00Z",
+    supports_step_resume: true,
+    warning_count: 1,
+    output_count: 2,
+    analysis_key: "coverage:hg38",
+    reference_download: { code: "hs38", library: "/refs" },
+  };
+  const guiDetail: Job = { ...generatedDetail, error: undefined };
+  assert.equal(guiDetail.supports_step_resume, true);
+  assert.equal(guiDetail.output_count, 2);
+  assert.equal(guiDetail.analysis_key, "coverage:hg38");
+  assert.equal(guiDetail.reference_download?.code, "hs38");
 
   const disclosure: GeneratedOnlineOnlyDisclosure = {
     files: ["cloud.bam"],
