@@ -9,6 +9,49 @@ import (
 	"testing"
 )
 
+func TestWorkspaceSyncPreservesAliasedStateAndRuntime(t *testing.T) {
+	source, appData, users := desktopWorkspaceFixture(t)
+	if err := os.WriteFile(filepath.Join(source, "State.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(source, "Runtime"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func() string {
+		t.Helper()
+		root, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, users)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	root := prepare()
+	state := filepath.Join(root, "state.json")
+	if _, err := os.Stat(state); os.IsNotExist(err) {
+		// On case-sensitive systems, model the two names for one file with a hard link.
+		if err := os.Link(filepath.Join(root, "State.json"), state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(state, []byte(`{"saved":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(root, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(runtimeDir, "user-tool")
+	if err := os.WriteFile(tool, []byte("installed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prepare()
+	for name, want := range map[string]string{filepath.Join(root, "State.json"): `{"saved":true}`, tool: "installed"} {
+		if data, err := os.ReadFile(name); err != nil || string(data) != want {
+			t.Errorf("replaced %s on restart: %q, %v", name, data, err)
+		}
+	}
+}
+
 func TestWorkspaceSyncPhysicalAliases(t *testing.T) {
 	for _, alias := range []string{"relative", "symlink", "case"} {
 		t.Run(alias, func(t *testing.T) {
