@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -204,7 +205,18 @@ func syncBundleSourceToWorkspace(manifest *BundleManifest, sourceRoot, workspace
 	if err != nil || same {
 		return err
 	}
-	preserved := preservedWorkspaceNames(manifest, workspaceRoot)
+	// A seed spelled State.json can name the user's state.json on Windows
+	// and macOS. Compare existing entries by identity before replacing any.
+	protected := preservedWorkspaceNames(manifest, workspaceRoot)
+	var preserved []os.FileInfo
+	for name := range protected {
+		info, err := os.Lstat(filepath.Join(workspaceRoot, name))
+		if err == nil {
+			preserved = append(preserved, info)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
 	entries, err := os.ReadDir(sourceRoot)
 	if err != nil {
 		return err
@@ -215,17 +227,15 @@ func syncBundleSourceToWorkspace(manifest *BundleManifest, sourceRoot, workspace
 			continue
 		}
 		dst := filepath.Join(workspaceRoot, name)
-		if _, keep := preserved[name]; keep {
-			if _, serr := os.Stat(dst); serr == nil {
+		if info, err := os.Lstat(dst); err == nil {
+			_, exact := protected[name]
+			if exact || slices.ContainsFunc(preserved, func(keep os.FileInfo) bool { return os.SameFile(keep, info) }) {
 				continue
 			}
+		} else if !os.IsNotExist(err) {
+			return err
 		}
 		src := filepath.Join(sourceRoot, name)
-		if name == "state.json" {
-			if _, serr := os.Stat(dst); serr == nil {
-				continue
-			}
-		}
 		if err := os.RemoveAll(dst); err != nil {
 			return err
 		}
