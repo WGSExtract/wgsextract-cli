@@ -698,7 +698,7 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
         .getByText("Reading selected byte ranges from https://genomes.example/v1. Closing this view revokes access.")
         .waitFor();
       await page.getByText("Remote reference", { exact: true }).waitFor();
-      assert.equal(await page.getByText("Reads and calls stay on this computer.").count(), 0);
+      assert.equal(await page.getByText("Reads and calls stay on this computer.").count(), 0); // locator-guard: dynamic — removed copy must not return
       await page
         .frameLocator('iframe[src="/viewer/context"]')
         .locator("#ready")

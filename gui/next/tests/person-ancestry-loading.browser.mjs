@@ -703,7 +703,11 @@ describe("Person page loading stability", () => {
       const during = await measureMicroarray();
       assert.equal(during.busy, "true", "Expected Microarray stats card to set aria-busy while loading");
       assert.equal(
-        await statsSection.getByText("Measure marker count, call rate and inferred sex.").count(),
+        await statsSection
+          .getByText(
+            "Calculate microarray stats to see chip revision, call rate, zygosity, and inferred sex for this file."
+          )
+          .count(),
         0,
         "Empty measure prompt must not flash while saved microarray stats are still loading"
       );
