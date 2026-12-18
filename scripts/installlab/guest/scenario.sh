@@ -159,7 +159,7 @@ mark_user_data() {
 }
 
 DATA="$DATA_PARENT/hg19-mini-hg00096"
-install_optional_tools() {
+install_optional_tools() (
     pixi="$INSTALL_DIR/.pixi/bin/pixi"
     if [ -x "$pixi" ]; then
         # Keep the embedded Pixi's own bin/envs skeleton inside the runtime too.
@@ -170,7 +170,7 @@ install_optional_tools() {
     PIXI_CACHE_DIR="$INSTALL_DIR/.pixi/cache" \
     RATTLER_CACHE_DIR="$INSTALL_DIR/.pixi/cache/rattler" \
         "$pixi" install --locked --manifest-path "$INSTALL_DIR/app/pixi.toml" -e gatk
-}
+)
 
 if [ -n "${LAB_UPDATE_FROM:-}" ]; then
     # Update a real earlier release, then test what the update produced.

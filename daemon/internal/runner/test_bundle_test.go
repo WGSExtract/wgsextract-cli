@@ -229,25 +229,24 @@ func TestRunBundleTest_RealWGSExtractPlanDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBundleTestPlan: %v", err)
 	}
-	var dsSteps []BundleTestStep
+	var actions, sources int
 	for _, s := range plan.Steps {
-		if s.Kind == "dataSource" {
-			dsSteps = append(dsSteps, s)
+		switch s.Kind {
+		case "action":
+			actions++
+		case "dataSource":
+			sources++
 		}
 	}
-	if len(dsSteps) == 0 {
-		t.Fatal("expected dataSource steps in wgsextract-plan.json")
+	if actions == 0 || sources == 0 {
+		t.Fatal("expected both action and dataSource steps in wgsextract-plan.json")
 	}
-	// Exercise the shipped bootstrap script without executing any data sources.
+	// Exercise the shipped bootstrap script and resolve the entire plan offline.
 	// Install Lab starts with separate app and user workspaces and no config.
 	bootstrap := true
 	tmp := t.TempDir()
 	users := filepath.Join(tmp, "user files")
-	report, err := RunBundleTest(context.Background(), bundleRoot, BundleTestPlan{
-		Name:   plan.Name,
-		Inputs: plan.Inputs,
-		Steps:  dsSteps,
-	}, BundleTestOptions{
+	report, err := RunBundleTest(context.Background(), bundleRoot, plan, BundleTestOptions{
 		WorkspaceDir:      filepath.Join(tmp, "ws"),
 		UsersWorkspaceDir: users,
 		AppDataDir:        filepath.Join(tmp, "appdata"),
@@ -265,9 +264,9 @@ func TestRunBundleTest_RealWGSExtractPlanDryRun(t *testing.T) {
 		t.Fatalf("unexpected bootstrapped reference library: %q", got)
 	}
 	if report.Status != "passed" {
-		t.Fatalf("expected all dataSource dry-run steps to resolve, got %+v", report.Steps)
+		t.Fatalf("expected all dry-run steps to resolve, got %+v", report.Steps)
 	}
-	if report.Summary.Skipped != len(dsSteps) {
-		t.Fatalf("expected %d skipped dry-run steps, got %+v", len(dsSteps), report.Summary)
+	if report.Summary.Skipped != len(plan.Steps) {
+		t.Fatalf("expected %d skipped dry-run steps, got %+v", len(plan.Steps), report.Summary)
 	}
 }
