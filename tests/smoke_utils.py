@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -13,27 +14,56 @@ from wgsextract_cli.core.utils import run_command
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 _TOOL_CACHE: dict[str, bool] = {}
+# The tools the smoke modules check; the first check probes them together.
+_SMOKE_TOOLS = (
+    "bcftools",
+    "bgzip",
+    "bwa",
+    "bwa-mem2",
+    "deepvariant",
+    "freebayes",
+    "gatk",
+    "haplogrep3",
+    "samtools",
+    "tabix",
+    "vep",
+)
+_AVAILABILITY_PROBE = """
+import json, sys
+from wgsextract_cli.core.dependencies import get_tool_path
+
+def found(tool):
+    try:
+        return bool(get_tool_path(tool))
+    except Exception:
+        return False
+
+print(json.dumps([found(tool) for tool in sys.argv[1:]]))
+"""
 
 
 def check_tool(tool_name: str) -> bool:
     """Whether the CLI, run the way these tests run it (an isolated home and no
     PIXI_EXE, see conftest), can find a tool: on PATH or in a Pixi environment."""
     if tool_name not in _TOOL_CACHE:
-        probe = (
-            "import sys; from wgsextract_cli.core.dependencies import get_tool_path; "
-            "sys.exit(0 if get_tool_path(sys.argv[1]) else 1)"
-        )
+        tools = [tool_name]
+        tools += [tool for tool in _SMOKE_TOOLS if tool not in {*_TOOL_CACHE, *tools}]
         with tempfile.TemporaryDirectory() as home:
             env = {**os.environ, **isolated_home_env(Path(home))}
             # conftest's _fresh_tool_caches hides it from every test, too.
             env.pop("PIXI_EXE", None)
             result = subprocess.run(
-                [sys.executable, "-c", probe, tool_name],
+                [sys.executable, "-c", _AVAILABILITY_PROBE, *tools],
                 env=env,
                 capture_output=True,
+                text=True,
                 timeout=300,
             )
-        _TOOL_CACHE[tool_name] = result.returncode == 0
+        # A probe that cannot start or report counts every tool as missing.
+        found = [False] * len(tools)
+        if result.returncode == 0 and result.stdout.strip():
+            found = json.loads(result.stdout.strip().splitlines()[-1])
+        _TOOL_CACHE.update(zip(tools, found, strict=True))
     return _TOOL_CACHE[tool_name]
 
 
