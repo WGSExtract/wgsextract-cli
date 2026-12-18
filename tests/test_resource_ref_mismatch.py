@@ -43,7 +43,6 @@ from wgsextract_cli.api.annotate import (
     clinvar,
     revel,
 )
-from wgsextract_cli.commands.vcf import matching
 from wgsextract_cli.commands.vcf.matching import normalized_inputs
 from wgsextract_cli.core import utils
 from wgsextract_cli.core.results import CommandResult
@@ -145,13 +144,7 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
     shutdown_finished = Event()
     watchdog = 60
     real_open, real_popen = gzip.open, utils.popen
-    real_normalize_resource = matching._normalize_resource
     children: list[subprocess.Popen[bytes]] = []
-    resource_stream_started = Event()
-
-    def normalize_resource(*args: Any, **kwargs: Any) -> Any:
-        resource_stream_started.set()
-        return real_normalize_resource(*args, **kwargs)
 
     def tail() -> Iterator[str]:
         # Never reach EOF until test cleanup; none of these rows writes to bcftools.
@@ -176,9 +169,7 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
         return real_open(path, mode, *args, **kwargs)
 
     def start_consumer(cmd: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
-        # The query is normalized first through its own stdin-fed bcftools
-        # stream; only the resource stream's consumers are under test.
-        if not kwargs.get("stdin") or not resource_stream_started.is_set():
+        if not kwargs.get("stdin"):
             return real_popen(cmd, **kwargs)
         consumer = cmd[:2] == ["bcftools", "norm"]
         if consumer:
@@ -207,13 +198,14 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
 
     monkeypatch.setattr(gzip, "open", open_with_tail)
     monkeypatch.setattr(utils, "popen", start_consumer)
-    monkeypatch.setattr(matching, "_normalize_resource", normalize_resource)
     work = tmp_path / "work"
     work.mkdir()
     with ThreadPoolExecutor(max_workers=1) as pool:
+        # A pre-normalized query skips the query's own stdin-fed bcftools norm
+        # stream, so the only stdin-fed children are the resource's consumers.
         result = pool.submit(
             normalized_inputs, sample, resource, str(ref), str(work), False,
-            columns=columns,
+            columns=columns, pre_normalized=True,
         )  # fmt: skip
         result.add_done_callback(lambda _: shutdown_finished.set())
         try:
