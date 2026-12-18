@@ -522,6 +522,10 @@ func runServe(args []string) error {
 		}
 
 		if *nativeJobs {
+			if !*cliOnly && *bundleRoot != "" {
+				cleanupActivity := prepareDesktopJobActivity()
+				defer cleanupActivity()
+			}
 			// Run one-time on-disk command/op migration before NewManager loads resolvedJobsDir.
 			// Skip in --cli-only mode because `wgsextract serve` already runs ensure_migrated()
 			// under the CLI state directory's lock before spawning wgsextractd.

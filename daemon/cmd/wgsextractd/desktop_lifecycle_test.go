@@ -14,15 +14,46 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
+
+func TestDesktopShutdownPreservesSharedJobActivity(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("LOCALAPPDATA", filepath.Join(root, "local-data"))
+	t.Setenv("XDG_STATE_HOME", "")
+	state := jobs.UserStateDir()
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cleanup := prepareDesktopJobActivity()
+	other, err := jobs.AcquireJobAdmission(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Release()
+	cleanup()
+	if _, err := os.Stat(filepath.Join(jobs.DefaultServerActivityDir(), other.Name())); err != nil {
+		t.Fatalf("lost another server's activity marker: %v", err)
+	}
+	other.Release()
+	// Both directories already exist for the next session, even if empty.
+	cleanup = prepareDesktopJobActivity()
+	cleanup()
+	if _, err := os.Stat(jobs.DefaultServerActivityDir()); err != nil {
+		t.Fatalf("pre-existing activity directory removed: %v", err)
+	}
+}
 
 func TestRunServeManagedWorkspaceSetupUninstall(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	t.Setenv("USERPROFILE", root)
 	t.Setenv("LOCALAPPDATA", filepath.Join(root, "local-data"))
-	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "lifecycle-test")
 	appData := runner.AppSupportDirectory()
 	source := filepath.Join(root, "bundle-source")
@@ -61,7 +92,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- runServe([]string{"--host", "127.0.0.1", "--port", "0", "--bundle", source, "--workspace-dir", users, "--app-support-dir", appData, "--app-settings-file", settings})
+		done <- runServe([]string{"--host", "127.0.0.1", "--port", "0", "--bundle", source, "--native-jobs", "--workspace-dir", users, "--app-support-dir", appData, "--app-settings-file", settings})
 	}()
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	var port int
@@ -135,11 +166,19 @@ if (-not (Test-Path -LiteralPath (Join-Path $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
 	if _, err := os.Stat(filepath.Join(source, "setup-ran")); !os.IsNotExist(err) {
 		t.Fatalf("setup modified installed source: %v", err)
 	}
+	lease, err := jobs.AcquireJobAdmission(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.Release()
 	post("/api/shutdown", "{}")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	stopped = true
+	if _, err := os.Stat(jobs.UserStateDir()); !os.IsNotExist(err) {
+		t.Fatalf("empty job admission directories left after desktop shutdown: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(users, "keep.txt"), []byte("user data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
