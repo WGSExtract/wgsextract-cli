@@ -5,6 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -35,7 +38,9 @@ var ConfigAliases = []struct{ Alias, Canonical string }{
 
 // applyBootstrapConfig reads the latest settings under the editor's lock.
 // A user can save preferences before running setup for the first time.
-func applyBootstrapConfig(path, mode string, defaults []byte) error {
+// users is the users workspace, whose reference-genomes/ folder is the
+// fallback for reference genomes.
+func applyBootstrapConfig(path, mode string, defaults []byte, users string) error {
 	return auth.WithSettingsFileLock(path, func(target string) error {
 		raw, err := os.ReadFile(target)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -47,7 +52,7 @@ func applyBootstrapConfig(path, mode string, defaults []byte) error {
 			if mode != "mergeMissing" {
 				return nil
 			}
-			contents, err = mergeMissingConfig(raw, defaults)
+			contents, err = mergeMissingConfig(raw, defaults, users)
 			if err != nil || contents == nil {
 				return err
 			}
@@ -64,7 +69,7 @@ func applyBootstrapConfig(path, mode string, defaults []byte) error {
 	})
 }
 
-func mergeMissingConfig(raw, defaults []byte) ([]byte, error) {
+func mergeMissingConfig(raw, defaults []byte, users string) ([]byte, error) {
 	var existing, missing map[string]any
 	bom := []byte("\uFEFF")
 	body := bytes.TrimPrefix(raw, bom)
@@ -80,6 +85,13 @@ func mergeMissingConfig(raw, defaults []byte) ([]byte, error) {
 	for _, pair := range ConfigAliases {
 		if _, ok := existing[pair.Alias]; ok {
 			delete(missing, pair.Canonical)
+		}
+	}
+	if proposed, ok := missing["reference_genome_library"].(string); ok {
+		if folder, ok := referenceGenomeLibrary(existing, proposed, users); ok {
+			missing["reference_genome_library"] = folder
+		} else {
+			delete(missing, "reference_genome_library")
 		}
 	}
 	if len(missing) == 0 {
@@ -100,4 +112,64 @@ func mergeMissingConfig(raw, defaults []byte) ([]byte, error) {
 		return nil, err
 	}
 	return merged, nil
+}
+
+// referenceGenomeLibrary picks reference_genome_library for an existing config
+// without one, from its settings parsed as TOML: the bootstrap scripts only read
+// `key = "value"` lines, so they miss literal strings, compact lines and
+// aliases. A reference library still holding genomes in <library>/genomes keeps
+// them there, as default_genomes_dir does. No choice is ever one of the user's
+// own genomes libraries; the users workspace's reference-genomes/ is the
+// fallback when the script's proposal is.
+func referenceGenomeLibrary(existing map[string]any, proposed, users string) (string, bool) {
+	var mygenomes []string
+	for _, key := range []string{"mygenomes_library", "dataset_library", "genome_library", "genomes"} {
+		if folder, ok := existing[key].(string); ok && folder != "" {
+			mygenomes = append(mygenomes, folder)
+		}
+	}
+	library, configured := existing["reference_library"]
+	if !configured {
+		library = existing["reflib"]
+	}
+	var candidates []string
+	if library, ok := library.(string); ok && filepath.IsAbs(library) {
+		if nested := filepath.Join(library, "genomes"); hasEntries(nested) {
+			candidates = append(candidates, nested)
+		}
+	}
+	candidates = append(candidates, proposed)
+	if users != "" {
+		candidates = append(candidates, filepath.Join(users, "reference-genomes"))
+	}
+	for _, candidate := range candidates {
+		if !slices.ContainsFunc(mygenomes, func(folder string) bool { return sameFolder(candidate, folder) }) {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+func hasEntries(folder string) bool {
+	dir, err := os.Open(folder)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	names, _ := dir.Readdirnames(1)
+	return len(names) > 0
+}
+
+// sameFolder compares existing folders by identity, others by cleaned path.
+func sameFolder(left, right string) bool {
+	if leftInfo, err := os.Stat(left); err == nil {
+		if rightInfo, err := os.Stat(right); err == nil {
+			return os.SameFile(leftInfo, rightInfo)
+		}
+	}
+	left, right = filepath.Clean(left), filepath.Clean(right)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }
