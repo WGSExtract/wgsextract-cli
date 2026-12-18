@@ -489,7 +489,7 @@ def _run_node(
         *options,
         "--test",
         "--test-concurrency=1",
-        f"--test-reporter={SCRIPTS / 'ci_bugfix_node_reporter.mjs'}",
+        f"--test-reporter={(SCRIPTS / 'ci_bugfix_node_reporter.mjs').as_uri()}",
         "--",
         *relative_targets,
     ]
