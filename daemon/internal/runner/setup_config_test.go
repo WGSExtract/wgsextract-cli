@@ -91,12 +91,16 @@ func TestDesktopSetupKeepsNestedReferenceGenomes(t *testing.T) {
 		{"explicit blank", "reference_library = '@lib'\nreference_genome_library = ''\n", ""},
 		{"nested user genomes literal", "reference_library = '@lib'\nmygenomes_library = '@nested'\n", "@usergenomes"},
 		{"nested user genomes basic", "reference_library = #lib\nmygenomes_library = #nested\n", "@refgenomes"},
+		{"home-relative reference", "reference_library = '~/custom reference 東京'\n", "@nested"},
+		{"home-relative user genomes", "reference_library = '@lib'\nmygenomes_library = '~/custom reference 東京/genomes'\n", "@usergenomes"},
 		{"old user genomes literal", "mygenomes_library = '@usergenomes'\n", "@refgenomes"},
 		{"old user genomes alias", "genomes = #usergenomes\n", "@refgenomes"},
 		{"old user genomes link", "mygenomes_library = '@link'\n", "@refgenomes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
+			t.Setenv("HOME", root)
+			t.Setenv("USERPROFILE", root)
 			appData := filepath.Join(root, "app data")
 			workspace, users, err := PrepareDesktopWorkspace(ctx, source, appData, filepath.Join(root, "user files"))
 			if err != nil {

@@ -118,14 +118,14 @@ func mergeMissingConfig(raw, defaults []byte, users string) ([]byte, error) {
 // without one, from its settings parsed as TOML: the bootstrap scripts only read
 // `key = "value"` lines, so they miss literal strings, compact lines and
 // aliases. A reference library still holding genomes in <library>/genomes keeps
-// them there, as default_genomes_dir does. No choice is ever one of the user's
-// own genomes libraries; the users workspace's reference-genomes/ is the
-// fallback when the script's proposal is.
+// them there, as default_genomes_dir does. If a candidate is already used for
+// My Genomes, try the users workspace's reference-genomes/ instead.
 func referenceGenomeLibrary(existing map[string]any, proposed, users string) (string, bool) {
+	home, _ := os.UserHomeDir()
 	var mygenomes []string
 	for _, key := range []string{"mygenomes_library", "dataset_library", "genome_library", "genomes"} {
 		if folder, ok := existing[key].(string); ok && folder != "" {
-			mygenomes = append(mygenomes, folder)
+			mygenomes = append(mygenomes, expandHomePrefix(folder, home))
 		}
 	}
 	library, configured := existing["reference_library"]
@@ -133,8 +133,10 @@ func referenceGenomeLibrary(existing map[string]any, proposed, users string) (st
 		library = existing["reflib"]
 	}
 	var candidates []string
-	if library, ok := library.(string); ok && filepath.IsAbs(library) {
-		if nested := filepath.Join(library, "genomes"); hasEntries(nested) {
+	root, _ := library.(string)
+	root = expandHomePrefix(root, home)
+	if filepath.IsAbs(root) {
+		if nested := filepath.Join(root, "genomes"); hasEntries(nested) {
 			candidates = append(candidates, nested)
 		}
 	}

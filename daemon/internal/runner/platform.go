@@ -315,11 +315,7 @@ func ExpandPathTokens(value, bundleRoot, usersWorkspace, appDataDir, configPathV
 	expanded = strings.ReplaceAll(expanded, "{{configPath}}", configPathValue)
 	expanded = replacePathToken(expanded, "{{configDir}}", configDir)
 
-	if expanded == "~" {
-		expanded = home
-	} else if strings.HasPrefix(expanded, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(expanded, `~\`)) {
-		expanded = filepath.Join(home, expanded[2:])
-	}
+	expanded = expandHomePrefix(expanded, home)
 
 	expanded = envVarPattern.ReplaceAllStringFunc(expanded, func(match string) string {
 		key := match[2 : len(match)-1]
@@ -329,6 +325,19 @@ func ExpandPathTokens(value, bundleRoot, usersWorkspace, appDataDir, configPathV
 		return match
 	})
 	return expanded
+}
+
+func expandHomePrefix(path, home string) string {
+	if home == "" {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	if strings.HasPrefix(path, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(path, `~\`)) {
+		return filepath.Join(home, path[2:])
+	}
+	return path
 }
 
 func replacePathToken(value, token, replacement string) string {
