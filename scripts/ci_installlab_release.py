@@ -1,8 +1,8 @@
 """Print the newest published stable CLI tag for Install Lab's upgrade source.
 
 GitHub's latest release can be a data release, not a CLI. Reuse the release
-publisher's paginated lookup and vX.Y.Z grammar, but require a matching release
-before running an upgrade.
+publisher's paginated lookup and vX.Y.Z grammar, but require an ASCII tag to
+match the installer and a matching release before running an upgrade.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
         releases = {
             parsed: tag
             for tag in published_tags(args.repo)
-            if (parsed := version(tag)) is not None
+            if tag.isascii() and (parsed := version(tag)) is not None
         }
         if not releases:
             raise ValueError("No published stable vX.Y.Z CLI release found")

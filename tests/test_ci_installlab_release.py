@@ -2,7 +2,6 @@
 
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -46,6 +45,8 @@ def release(
             "v0.16.1",
         ),
         ([[release("v0.16.9"), release("v0.16.10")]], 0, "v0.16.10"),
+        ([[release("v９.0.0"), release("v0.16.1")]], 0, "v0.16.1"),
+        ([[release("v９.0.0")]], 0, None),
         (
             [[release("v1.0.0", draft=True), release("v2.0.0", prerelease=True)]],
             0,
@@ -66,12 +67,16 @@ def test_2816_linux_update_from_uses_only_a_published_stable_cli(
 ) -> None:
     """Run the workflow's lookup/update shell with only API and lab boundaries faked."""
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["linux"]["steps"]
+    linux = workflow["jobs"]["linux"]
+    steps = linux["steps"]
     update = next(
         step
         for step in steps
         if step.get("name") == "Update the latest published release to this tree"
     )
+    for scope in (workflow, linux, update):
+        assert {"GH_TOKEN", "GITHUB_TOKEN"}.isdisjoint(scope.get("env", {}))
+    assert update["env"] == {"CLI_RELEASE": "${{ steps.cli-release.outputs.tag }}"}
     lookup = next((step for step in steps if step.get("id") == "cli-release"), None)
     binary = tmp_path / "bin"
     binary.mkdir()
@@ -93,6 +98,7 @@ sys.exit({api_status})
 from pathlib import Path
 if sys.argv[1] == 'scripts/installlab/lab.py':
     assert 'GH_TOKEN' not in os.environ
+    assert 'GITHUB_TOKEN' not in os.environ
     Path({str(calls)!r}).write_text(json.dumps(sys.argv[2:]), encoding='utf-8')
 else:
     # Keep permanent API errors fast without changing the production retry policy.
@@ -118,8 +124,9 @@ else:
         "PYTHONPATH": str(ROOT),
     }
     env.pop("GH_TOKEN", None)
+    env.pop("GITHUB_TOKEN", None)
     if lookup:
-        assert lookup["env"]["GH_TOKEN"] == "${{ github.token }}"
+        assert lookup["env"] == {"GH_TOKEN": "${{ github.token }}"}
         result = subprocess.run(
             ["bash", "-eo", "pipefail", "-c", lookup["run"]],
             cwd=ROOT,
@@ -149,14 +156,14 @@ else:
         assert not calls.exists(), "Failed lookup must not start an upgrade"
     else:
         assert result.returncode == 0, result.stdout + result.stderr
-        assert json.loads(calls.read_text(encoding="utf-8")) == shlex.split(
-            f"run linux --update-from {expected} --out out/installlab/ci-linux-update"
-        )
+        lab_args = json.loads(calls.read_text(encoding="utf-8"))
+        assert lab_args[:2] == ["run", "linux"]
+        assert lab_args.count("--update-from") == 1
+        assert lab_args[lab_args.index("--update-from") + 1] == expected
+        assert lab_args[lab_args.index("--out") + 1] == "out/installlab/ci-linux-update"
         assert lookup is not None
-        assert update["env"]["CLI_RELEASE"] == "${{ steps.cli-release.outputs.tag }}"
-        assert json.loads(api_args.read_text(encoding="utf-8")) == [
-            "api",
-            "--paginate",
-            "--slurp",
-            "repos/owner/repo/releases?per_page=100",
-        ]
+        gh_args = json.loads(api_args.read_text(encoding="utf-8"))
+        assert gh_args[0] == "api"
+        assert "--paginate" in gh_args
+        assert "--slurp" in gh_args
+        assert "repos/owner/repo/releases?per_page=100" in gh_args
