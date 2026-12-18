@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Derived from genid/Yleaf v4.1.6, yleaf/Yleaf.py: run_vcf,
+# Derived from genid/Yleaf v4.1.9, yleaf/Yleaf.py: run_vcf,
 # _infer_from_reference, extract_haplogroups, get_frequencies, _find_digit.
 # Copyright Diego Montiel Gonzalez and Bram van Wersch, Erasmus MC.
 # Modified 2026-11-01 by WGS Extract contributors: typed records instead of pandas,
@@ -172,7 +172,7 @@ def pileup_call(ref: str, reads: int, sequence: str) -> Call:
     bases = ("A", "T", "G", "C")
     base = max(bases, key=lambda value: counts[value])
     total = sum(counts[value] for value in bases)
-    # v4.1.6 rounds to one decimal and then truncates to an integer for BAM/CRAM.
+    # v4.1.9 rounds to one decimal and then truncates to an integer for BAM/CRAM.
     percentage = int(round(counts[base] / total * 100, 1)) if total else 0
     return Call(base, reads, percentage)
 

@@ -64,7 +64,7 @@ const PROVENANCE = {
     },
     "yleaf-tables": {
         summary: "Every built-in Yleaf Y-DNA tree — YFull YTree, FamilyTreeDNA and ISOGG — with Yleaf's prediction tables and marker positions for all builds, so Y haplogroups can be called on any or all trees.",
-        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/yleaf-data-v4.1.6",
+        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/yleaf-data-v4.1.9",
         organization: "Yleaf (Erasmus MC), YFull YTree, YBrowse / YSEQ, FamilyTreeDNA and ISOGG",
         license: "Mixed upstream terms: YFull YTree 14.06.0 (CC-BY-4.0), YBrowse positions (CC-BY-SA); FamilyTreeDNA and ISOGG trees have no published licence (non-commercial use only).",
     },
