@@ -8,7 +8,7 @@ from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.core.command_messages.info import CLI_HELP
 
 cmd_inspect = command_handler("wgsextract_cli.commands.inspect", "cmd_inspect")
-cmd_build = command_handler("wgsextract_cli.commands.bam", "cmd_build")
+cmd_build = command_handler("wgsextract_cli.commands.reads.files", "cmd_build")
 
 
 def register(

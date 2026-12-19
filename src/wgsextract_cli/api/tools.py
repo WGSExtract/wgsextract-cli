@@ -88,7 +88,7 @@ def check(
     check: bool = True,
 ) -> CommandResult:
     """Check the installed tools (see ``ToolsCheckParams``)."""
-    from wgsextract_cli.commands._deps_status import run
+    from wgsextract_cli.commands.tools._status import run
 
     return execute(params, run, progress=progress, cancel=cancel, check=check)
 
@@ -101,7 +101,7 @@ def list(
     check: bool = True,
 ) -> CommandResult:
     """List every tool and its status (see ``ToolsListParams``)."""
-    from wgsextract_cli.commands._deps_status import run_list
+    from wgsextract_cli.commands.tools._status import run_list
 
     return execute(params, run_list, progress=progress, cancel=cancel, check=check)
 
@@ -140,7 +140,7 @@ def install(
     check: bool = True,
 ) -> CommandResult:
     """Install an optional tool's Pixi environment (see ``ToolsInstallParams``)."""
-    from wgsextract_cli.commands._deps_status import run_install
+    from wgsextract_cli.commands.tools._status import run_install
 
     return execute(params, run_install, progress=progress, cancel=cancel, check=check)
 
@@ -153,7 +153,7 @@ def remove(
     check: bool = True,
 ) -> CommandResult:
     """Remove an optional tool's Pixi environment (see ``ToolsRemoveParams``)."""
-    from wgsextract_cli.commands._deps_status import run_uninstall
+    from wgsextract_cli.commands.tools._status import run_uninstall
 
     return execute(params, run_uninstall, progress=progress, cancel=cancel, check=check)
 

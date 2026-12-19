@@ -437,8 +437,8 @@ def test_atomic_special_alignment_failure_preserves_the_existing_bam(
     tmp_path, monkeypatch, backend
 ):
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    from wgsextract_cli.commands import align
     from wgsextract_cli.commands.alignment import backends, gpu
+    from wgsextract_cli.commands.reads import align
     from wgsextract_cli.core import parabricks
     from wgsextract_cli.core.atomic_output import atomic_output_mode
 
@@ -821,8 +821,8 @@ def test_bad_alignment_fails_cleanly_before_inference(tmp_path, command, capsys)
 
 
 def test_atomic_alignment_failure_keeps_the_previous_bam(tmp_path, monkeypatch):
-    from wgsextract_cli.commands import align
     from wgsextract_cli.commands.alignment import output as alignment_output
+    from wgsextract_cli.commands.reads import align
     from wgsextract_cli.core.atomic_output import atomic_output_mode
 
     output = tmp_path / "alignment.bam"
@@ -860,8 +860,8 @@ def test_atomic_alignment_failure_keeps_the_previous_bam(tmp_path, monkeypatch):
 def test_failed_atomic_alignment_index_never_publishes_partial_sidecar(
     tmp_path, monkeypatch, extension
 ):
-    from wgsextract_cli.commands import align
     from wgsextract_cli.commands.alignment import output as alignment_output
+    from wgsextract_cli.commands.reads import align
     from wgsextract_cli.core.atomic_output import atomic_output_mode
 
     output = tmp_path / f"alignment.{extension}"

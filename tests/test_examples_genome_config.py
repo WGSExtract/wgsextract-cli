@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from wgsextract_cli import api
-from wgsextract_cli.commands import examples
+from wgsextract_cli.commands.library import examples
 from wgsextract_cli.core import genome_library
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import load_entry

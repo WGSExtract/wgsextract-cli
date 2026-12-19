@@ -49,6 +49,6 @@ def build(
     """Identify the reference genome a BAM/CRAM was aligned to: the
     ``reference_md5_signature`` metric is the MD5 of its sequence names and
     lengths. With ``header``, the full SAM header is also returned in ``text``."""
-    from wgsextract_cli.commands.bam import run_identify
+    from wgsextract_cli.commands.reads.files import run_identify
 
     return execute(params, run_identify, progress=progress, cancel=cancel, check=check)

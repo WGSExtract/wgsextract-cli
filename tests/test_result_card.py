@@ -507,7 +507,7 @@ def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(
 def test_analyze_does_not_take_its_steps_cards(tmp_path):
     """PR #1143 review: analyze copied each step's result_card into its own
     outputs, so the app showed a step's card instead of the analyze card."""
-    from wgsextract_cli.commands._analyze_workflows import record_step_result
+    from wgsextract_cli.commands.workflow._workflows import record_step_result
 
     step = tmp_path / "step.json"
     step.write_text(

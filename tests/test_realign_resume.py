@@ -63,7 +63,7 @@ from tests.tool_version_cache import (
     _worker_cache_key,
 )
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from wgsextract_cli.commands import realign
+from wgsextract_cli.commands.reads import realign
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core import dependency_checks, file_lock

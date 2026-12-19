@@ -6,7 +6,7 @@
 ``long_reads`` runs single-pass and chunked long-read realignment.
 ``steps`` coordinates extraction, streaming, retained FASTQs and resumption.
 
-The commands.realign facade remains the command entry point and preserves
+The commands.reads.realign facade remains the command entry point and preserves
 existing helper and job imports. Helpers depend only on earlier layers above,
 not on the realign facade.
 """

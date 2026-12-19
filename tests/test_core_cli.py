@@ -15,11 +15,9 @@ from tests.home_isolation import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
 from wgsextract_cli.cli.registration import serve as serve_registration
-from wgsextract_cli.commands import (
-    _deps_status,
-    examples,
-    methylation,
-)
+from wgsextract_cli.commands import methylation
+from wgsextract_cli.commands.library import examples
+from wgsextract_cli.commands.tools import _status as _deps_status
 from wgsextract_cli.core import (
     config,
     gatk_engines,

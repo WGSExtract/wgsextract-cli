@@ -32,9 +32,9 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
-from wgsextract_cli.commands import align
 from wgsextract_cli.commands._extract_helpers import alignments_to_fastq
-from wgsextract_cli.commands.align import AlignJob
+from wgsextract_cli.commands.reads import align
+from wgsextract_cli.commands.reads.align import AlignJob
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.cram_staging import cram_version, needs_cram30

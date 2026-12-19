@@ -10,7 +10,7 @@ from wgsextract_cli.core.alignment.read_group_values import validate_read_group_
 from wgsextract_cli.core.genome_library import pair_stem
 
 if TYPE_CHECKING:
-    from ..align import AlignJob
+    from wgsextract_cli.commands.reads.align import AlignJob
 
 # SAM-spec @RG PL values for --platform.
 _RG_PLATFORMS = {

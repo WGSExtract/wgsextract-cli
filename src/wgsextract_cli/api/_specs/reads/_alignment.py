@@ -1,4 +1,4 @@
-"""Parameter declarations for the bam API and command runners."""
+"""Shared alignment parameter declarations for reads command runners."""
 
 from __future__ import annotations
 
@@ -6,16 +6,15 @@ from dataclasses import MISSING, dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core import mimalloc
-from wgsextract_cli.core.messages import CLI_HELP
-
-from .._params import Params, param
-from .._shared import (
+from wgsextract_cli.api._params import Params, param
+from wgsextract_cli.api._shared import (
     input_param,
     outdir_param,
     ref_param,
     threads_param,
 )
+from wgsextract_cli.core import mimalloc
+from wgsextract_cli.core.messages import CLI_HELP
 
 MIMALLOC_SETTINGS = mimalloc.SETTINGS
 

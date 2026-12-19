@@ -25,8 +25,8 @@ from tests.test_server_preflight_yfull import (
     _tool_hider,
 )
 from tests.tool_version_cache import install_tool_version_cache
-from wgsextract_cli.commands import align
 from wgsextract_cli.commands._readiness_tools import command_tools
+from wgsextract_cli.commands.reads import align
 from wgsextract_cli.core import (
     bwa_mem2,
     config,

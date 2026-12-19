@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
     least_mapping_memory,
@@ -40,7 +41,6 @@ from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.warnings import get_free_space_needed
 
-from .. import align as align_cmd
 from .preparation import (
     RealignJob,
 )

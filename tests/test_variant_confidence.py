@@ -25,7 +25,7 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import parse_args
-from wgsextract_cli.commands._analyze_results import run_discovery_filter
+from wgsextract_cli.commands.workflow._results import run_discovery_filter
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds, label_records, label_vcf

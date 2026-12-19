@@ -32,7 +32,7 @@ from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateRevelParams,
     AnnotateSpliceaiParams,
 )
-from wgsextract_cli.commands import basecall, lineage
+from wgsextract_cli.commands import lineage
 from wgsextract_cli.commands.annotate import (
     chain,
     clinvar_revel,
@@ -41,6 +41,7 @@ from wgsextract_cli.commands.annotate import (
 )
 from wgsextract_cli.commands.health import acmg, cyp2d6
 from wgsextract_cli.commands.health import pgs as health_pgs
+from wgsextract_cli.commands.reads import basecall
 from wgsextract_cli.commands.ref import acmg_data as ref_acmg_data
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.commands.vcf import clair3_models

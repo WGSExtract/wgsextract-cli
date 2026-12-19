@@ -21,6 +21,189 @@ import psutil as psutil
 from wgsextract_cli.api._specs.reads import ALIGNERS as ALIGNERS
 from wgsextract_cli.api._specs.reads import PLATFORMS as PLATFORMS
 from wgsextract_cli.api._specs.reads import ReadsAlignParams as ReadsAlignParams
+from wgsextract_cli.commands._extract_helpers import cleanup_files as cleanup_files
+from wgsextract_cli.commands.alignment.backends import (
+    ULTIMA_DUPLICATE_ARGS as ULTIMA_DUPLICATE_ARGS,
+)
+from wgsextract_cli.commands.alignment.backends import (
+    _minimap2_command as _minimap2_command,
+)
+from wgsextract_cli.commands.alignment.backends import (
+    _sort_and_mark_ultima as _sort_and_mark_ultima,
+)
+from wgsextract_cli.commands.alignment.backends import align_minimap2 as align_minimap2
+from wgsextract_cli.commands.alignment.backends import align_pbmm2 as align_pbmm2
+from wgsextract_cli.commands.alignment.backends import align_ultima as align_ultima
+from wgsextract_cli.commands.alignment.common import BWA_BATCH_BASES as BWA_BATCH_BASES
+from wgsextract_cli.commands.alignment.common import AlignJob as AlignJob
+from wgsextract_cli.commands.alignment.common import InputReads as InputReads
+from wgsextract_cli.commands.alignment.common import (
+    StreamingMemoryUnavailable as StreamingMemoryUnavailable,
+)
+from wgsextract_cli.commands.alignment.common import _AlignSetup as _AlignSetup
+from wgsextract_cli.commands.alignment.common import _Job as _Job
+from wgsextract_cli.commands.alignment.common import (
+    aligned_output_path as aligned_output_path,
+)
+from wgsextract_cli.commands.alignment.common import alt_contigs as alt_contigs
+from wgsextract_cli.commands.alignment.common import (
+    duplicate_marker as duplicate_marker,
+)
+from wgsextract_cli.commands.alignment.common import (
+    ensure_bwa_alt_file as ensure_bwa_alt_file,
+)
+from wgsextract_cli.commands.alignment.common import (
+    ensure_bwa_index as ensure_bwa_index,
+)
+from wgsextract_cli.commands.alignment.common import (
+    ensure_fasta_index as ensure_fasta_index,
+)
+from wgsextract_cli.commands.alignment.gpu import (
+    _GPU_MINIMAP2_PRESETS as _GPU_MINIMAP2_PRESETS,
+)
+from wgsextract_cli.commands.alignment.gpu import _align_gpu_bwa as _align_gpu_bwa
+from wgsextract_cli.commands.alignment.gpu import (
+    _align_gpu_minimap2 as _align_gpu_minimap2,
+)
+from wgsextract_cli.commands.alignment.gpu import _gpu_align as _gpu_align
+from wgsextract_cli.commands.alignment.gpu import (
+    _gpu_memory_options as _gpu_memory_options,
+)
+from wgsextract_cli.commands.alignment.gpu import _gpu_output_path as _gpu_output_path
+from wgsextract_cli.commands.alignment.gpu import _run_gpu as _run_gpu
+from wgsextract_cli.commands.alignment.output import (
+    _ensure_read_group_sample as _ensure_read_group_sample,
+)
+from wgsextract_cli.commands.alignment.output import _index_output as _index_output
+from wgsextract_cli.commands.alignment.output import (
+    _sort_and_mark_stages as _sort_and_mark_stages,
+)
+from wgsextract_cli.commands.alignment.output import (
+    record_alignment as record_alignment,
+)
+from wgsextract_cli.commands.alignment.output import (
+    run_streamed_alignment as run_streamed_alignment,
+)
+from wgsextract_cli.commands.alignment.preparation import _bwa_setup as _bwa_setup
+from wgsextract_cli.commands.alignment.preparation import (
+    _prepare_alignment as _prepare_alignment,
+)
+from wgsextract_cli.commands.alignment.preparation import (
+    _require_unambiguous_library as _require_unambiguous_library,
+)
+from wgsextract_cli.commands.alignment.preparation import (
+    _validated_read_setup as _validated_read_setup,
+)
+from wgsextract_cli.commands.alignment.read_groups import _RG_PLATFORMS as _RG_PLATFORMS
+from wgsextract_cli.commands.alignment.read_groups import (
+    _ultima_read_group as _ultima_read_group,
+)
+from wgsextract_cli.commands.alignment.read_groups import read_group as read_group
+from wgsextract_cli.commands.alignment.read_groups import (
+    read_group_descriptions as read_group_descriptions,
+)
+from wgsextract_cli.commands.alignment.read_groups import (
+    ultima_read_groups as ultima_read_groups,
+)
+from wgsextract_cli.commands.alignment.reads import (
+    _READ_FILE_SUFFIXES as _READ_FILE_SUFFIXES,
+)
+from wgsextract_cli.commands.alignment.reads import LONG_READ_TAGS as LONG_READ_TAGS
+from wgsextract_cli.commands.alignment.reads import (
+    _alignment_file_platform as _alignment_file_platform,
+)
+from wgsextract_cli.commands.alignment.reads import _cram_reference as _cram_reference
+from wgsextract_cli.commands.alignment.reads import (
+    _is_alignment_file as _is_alignment_file,
+)
+from wgsextract_cli.commands.alignment.reads import (
+    _long_read_length as _long_read_length,
+)
+from wgsextract_cli.commands.alignment.reads import (
+    _needs_read_extraction as _needs_read_extraction,
+)
+from wgsextract_cli.commands.alignment.reads import (
+    _refuse_short_read_alignment_file as _refuse_short_read_alignment_file,
+)
+from wgsextract_cli.commands.alignment.reads import (
+    _refuse_unreadable_reads as _refuse_unreadable_reads,
+)
+from wgsextract_cli.commands.alignment.reads import (
+    long_read_fastq_command as long_read_fastq_command,
+)
+from wgsextract_cli.commands.alignment.reads import reads_stem as reads_stem
+from wgsextract_cli.commands.alignment.reads import resolve_platform as resolve_platform
+from wgsextract_cli.commands.alignment.selection import (
+    _LONG_READ_PLATFORMS as _LONG_READ_PLATFORMS,
+)
+from wgsextract_cli.commands.alignment.selection import (
+    _MINIMAP2_PRESET_ALIASES as _MINIMAP2_PRESET_ALIASES,
+)
+from wgsextract_cli.commands.alignment.selection import _PBMM2_PRESETS as _PBMM2_PRESETS
+from wgsextract_cli.commands.alignment.selection import BWA_ALIGNERS as BWA_ALIGNERS
+from wgsextract_cli.commands.alignment.selection import (
+    PACBIO_PLATFORMS as PACBIO_PLATFORMS,
+)
+from wgsextract_cli.commands.alignment.selection import (
+    _minimap2_preset as _minimap2_preset,
+)
+from wgsextract_cli.commands.alignment.selection import is_long_read as is_long_read
+from wgsextract_cli.commands.alignment.selection import (
+    requested_aligner as requested_aligner,
+)
+from wgsextract_cli.commands.alignment.selection import select_aligner as select_aligner
+from wgsextract_cli.commands.alignment.selection import (
+    short_read_tool as short_read_tool,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    _GPU_HEADROOM_BYTES as _GPU_HEADROOM_BYTES,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    _GPU_SORT_MEMORY_STEPS_MIB as _GPU_SORT_MEMORY_STEPS_MIB,
+)
+from wgsextract_cli.commands.alignment.short_reads import _bwa_gpu_fit as _bwa_gpu_fit
+from wgsextract_cli.commands.alignment.short_reads import _gpu_budget as _gpu_budget
+from wgsextract_cli.commands.alignment.short_reads import _gpu_name as _gpu_name
+from wgsextract_cli.commands.alignment.short_reads import (
+    aligner_gpu_bytes as aligner_gpu_bytes,
+)
+from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
+from wgsextract_cli.commands.alignment.short_reads import (
+    bwa_mem2_index_ready as bwa_mem2_index_ready,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    bwa_mem2_memory_model as bwa_mem2_memory_model,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    bwa_mem3_build as bwa_mem3_build,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    bwa_mem3_command as bwa_mem3_command,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    bwa_mem3_stand_in as bwa_mem3_stand_in,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    native_short_read_aligner as native_short_read_aligner,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    require_bwa_mem3_index as require_bwa_mem3_index,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    short_read_aligner as short_read_aligner,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    short_read_command as short_read_command,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    short_read_sort_memory as short_read_sort_memory,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    stand_in_label as stand_in_label,
+)
+from wgsextract_cli.commands.alignment.short_reads import (
+    streaming_mapping_fits as streaming_mapping_fits,
+)
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import dense_suffix_array as dense_suffix_array
 from wgsextract_cli.core import ultima as ultima
@@ -121,184 +304,6 @@ from wgsextract_cli.core.warnings import (
     warn_alignment_sort_space as warn_alignment_sort_space,
 )
 
-from ._extract_helpers import cleanup_files as cleanup_files
-from .alignment.backends import (
-    ULTIMA_DUPLICATE_ARGS as ULTIMA_DUPLICATE_ARGS,
-)
-from .alignment.backends import (
-    _minimap2_command as _minimap2_command,
-)
-from .alignment.backends import (
-    _sort_and_mark_ultima as _sort_and_mark_ultima,
-)
-from .alignment.backends import (
-    align_minimap2 as align_minimap2,
-)
-from .alignment.backends import (
-    align_pbmm2 as align_pbmm2,
-)
-from .alignment.backends import (
-    align_ultima as align_ultima,
-)
-from .alignment.common import (
-    BWA_BATCH_BASES as BWA_BATCH_BASES,
-)
-from .alignment.common import (
-    AlignJob as AlignJob,
-)
-from .alignment.common import (
-    InputReads as InputReads,
-)
-from .alignment.common import (
-    StreamingMemoryUnavailable as StreamingMemoryUnavailable,
-)
-from .alignment.common import (
-    _AlignSetup as _AlignSetup,
-)
-from .alignment.common import (
-    _Job as _Job,
-)
-from .alignment.common import (
-    aligned_output_path as aligned_output_path,
-)
-from .alignment.common import (
-    alt_contigs as alt_contigs,
-)
-from .alignment.common import (
-    duplicate_marker as duplicate_marker,
-)
-from .alignment.common import (
-    ensure_bwa_alt_file as ensure_bwa_alt_file,
-)
-from .alignment.common import (
-    ensure_bwa_index as ensure_bwa_index,
-)
-from .alignment.common import (
-    ensure_fasta_index as ensure_fasta_index,
-)
-from .alignment.gpu import (
-    _GPU_MINIMAP2_PRESETS as _GPU_MINIMAP2_PRESETS,
-)
-from .alignment.gpu import (
-    _align_gpu_bwa as _align_gpu_bwa,
-)
-from .alignment.gpu import (
-    _align_gpu_minimap2 as _align_gpu_minimap2,
-)
-from .alignment.gpu import (
-    _gpu_align as _gpu_align,
-)
-from .alignment.gpu import (
-    _gpu_memory_options as _gpu_memory_options,
-)
-from .alignment.gpu import (
-    _gpu_output_path as _gpu_output_path,
-)
-from .alignment.gpu import (
-    _run_gpu as _run_gpu,
-)
-from .alignment.output import _ensure_read_group_sample as _ensure_read_group_sample
-from .alignment.output import _index_output as _index_output
-from .alignment.output import _sort_and_mark_stages as _sort_and_mark_stages
-from .alignment.output import record_alignment as record_alignment
-from .alignment.output import run_streamed_alignment as run_streamed_alignment
-from .alignment.preparation import (
-    _bwa_setup as _bwa_setup,
-)
-from .alignment.preparation import (
-    _prepare_alignment as _prepare_alignment,
-)
-from .alignment.preparation import (
-    _require_unambiguous_library as _require_unambiguous_library,
-)
-from .alignment.preparation import (
-    _validated_read_setup as _validated_read_setup,
-)
-from .alignment.read_groups import _RG_PLATFORMS as _RG_PLATFORMS
-from .alignment.read_groups import _ultima_read_group as _ultima_read_group
-from .alignment.read_groups import read_group as read_group
-from .alignment.read_groups import read_group_descriptions as read_group_descriptions
-from .alignment.read_groups import ultima_read_groups as ultima_read_groups
-from .alignment.reads import _READ_FILE_SUFFIXES as _READ_FILE_SUFFIXES
-from .alignment.reads import LONG_READ_TAGS as LONG_READ_TAGS
-from .alignment.reads import _alignment_file_platform as _alignment_file_platform
-from .alignment.reads import _cram_reference as _cram_reference
-from .alignment.reads import _is_alignment_file as _is_alignment_file
-from .alignment.reads import _long_read_length as _long_read_length
-from .alignment.reads import _needs_read_extraction as _needs_read_extraction
-from .alignment.reads import (
-    _refuse_short_read_alignment_file as _refuse_short_read_alignment_file,
-)
-from .alignment.reads import _refuse_unreadable_reads as _refuse_unreadable_reads
-from .alignment.reads import long_read_fastq_command as long_read_fastq_command
-from .alignment.reads import reads_stem as reads_stem
-from .alignment.reads import resolve_platform as resolve_platform
-from .alignment.selection import _LONG_READ_PLATFORMS as _LONG_READ_PLATFORMS
-from .alignment.selection import _MINIMAP2_PRESET_ALIASES as _MINIMAP2_PRESET_ALIASES
-from .alignment.selection import _PBMM2_PRESETS as _PBMM2_PRESETS
-from .alignment.selection import BWA_ALIGNERS as BWA_ALIGNERS
-from .alignment.selection import PACBIO_PLATFORMS as PACBIO_PLATFORMS
-from .alignment.selection import _minimap2_preset as _minimap2_preset
-from .alignment.selection import is_long_read as is_long_read
-from .alignment.selection import requested_aligner as requested_aligner
-from .alignment.selection import select_aligner as select_aligner
-from .alignment.selection import short_read_tool as short_read_tool
-from .alignment.short_reads import (
-    _GPU_HEADROOM_BYTES as _GPU_HEADROOM_BYTES,
-)
-from .alignment.short_reads import (
-    _GPU_SORT_MEMORY_STEPS_MIB as _GPU_SORT_MEMORY_STEPS_MIB,
-)
-from .alignment.short_reads import (
-    _bwa_gpu_fit as _bwa_gpu_fit,
-)
-from .alignment.short_reads import (
-    _gpu_budget as _gpu_budget,
-)
-from .alignment.short_reads import (
-    _gpu_name as _gpu_name,
-)
-from .alignment.short_reads import (
-    aligner_gpu_bytes as aligner_gpu_bytes,
-)
-from .alignment.short_reads import bwa_index_suffixes
-from .alignment.short_reads import (
-    bwa_mem2_index_ready as bwa_mem2_index_ready,
-)
-from .alignment.short_reads import (
-    bwa_mem2_memory_model as bwa_mem2_memory_model,
-)
-from .alignment.short_reads import (
-    bwa_mem3_build as bwa_mem3_build,
-)
-from .alignment.short_reads import (
-    bwa_mem3_command as bwa_mem3_command,
-)
-from .alignment.short_reads import (
-    bwa_mem3_stand_in as bwa_mem3_stand_in,
-)
-from .alignment.short_reads import (
-    native_short_read_aligner as native_short_read_aligner,
-)
-from .alignment.short_reads import (
-    require_bwa_mem3_index as require_bwa_mem3_index,
-)
-from .alignment.short_reads import (
-    short_read_aligner as short_read_aligner,
-)
-from .alignment.short_reads import (
-    short_read_command as short_read_command,
-)
-from .alignment.short_reads import (
-    short_read_sort_memory as short_read_sort_memory,
-)
-from .alignment.short_reads import (
-    stand_in_label as stand_in_label,
-)
-from .alignment.short_reads import (
-    streaming_mapping_fits as streaming_mapping_fits,
-)
-
 if TYPE_CHECKING:
     pass
 
@@ -306,7 +311,7 @@ if TYPE_CHECKING:
 def run_align(params: ReadsAlignParams) -> None:
     """The ``reads align`` operation (``api.reads.align``)."""
     if params.species != "human":
-        from .pet import run_pet
+        from wgsextract_cli.commands.reads.pet import run_pet
 
         run_pet(params)
         return
@@ -358,7 +363,10 @@ def run(job: AlignJob, *, before_write: Callable[[], None] | None = None) -> Non
     elif aligner == "minimap2":
         align_minimap2(job, before_write=before_write)
     elif aligner == "bonefish":
-        from .alignment.bonefish import align_bonefish, record_bonefish_certification
+        from wgsextract_cli.commands.alignment.bonefish import (
+            align_bonefish,
+            record_bonefish_certification,
+        )
 
         record_bonefish_certification()
         align_bonefish(job, before_write=before_write)

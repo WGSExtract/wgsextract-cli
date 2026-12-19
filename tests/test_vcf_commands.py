@@ -161,7 +161,7 @@ def test_vep_requires_input():
 
 @needs_bcftools
 def test_discovery_spliceai_expression_matches_high_scores(tmp_path):
-    from wgsextract_cli.commands._analyze_results import SPLICEAI_HIGH_EXPR
+    from wgsextract_cli.commands.workflow._results import SPLICEAI_HIGH_EXPR
 
     vcf = _write_vcf(
         tmp_path / "s.vcf.gz",

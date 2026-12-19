@@ -23,7 +23,7 @@ from tests.fake_tool_launchers import python_tool
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.cli.parser import build_parser
-from wgsextract_cli.commands import _analyze_workflows as wf
+from wgsextract_cli.commands.workflow import _workflows as wf
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import run_command

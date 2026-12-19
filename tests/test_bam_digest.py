@@ -21,7 +21,7 @@ from wgsextract_cli.api._specs._server_bam import (
     RemoveSourceParams,
     VerifyConversionParams,
 )
-from wgsextract_cli.commands import bam as bam_module
+from wgsextract_cli.commands.reads import files as bam_module
 from wgsextract_cli.core import (
     conversion_evidence,
     conversion_verification,

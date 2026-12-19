@@ -205,9 +205,9 @@ Correctness, S, verified.
 
 Performance, S per site, read (not timed).
 
-- `commands/bam.py:266-267`: the `samtools view` stage has no thread option;
+- `commands/reads/files.py:266-267`: the `samtools view` stage has no thread option;
   `:285` and `:313-314` index afterwards.
-- `commands/bam.py:638-643`: with sambamba installed, `to-bam` views then
+- `commands/reads/files.py:638-643`: with sambamba installed, `to-bam` views then
   indexes; the other branch already writes the index while it writes.
 - Same pattern: `commands/alignment/gpu.py:197-216`,
   `commands/alignment/backends.py:300-318`,

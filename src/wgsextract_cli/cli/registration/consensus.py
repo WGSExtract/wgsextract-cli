@@ -23,8 +23,10 @@ cmd_dfasta = command_handler("wgsextract_cli.commands.consensus.dfasta", "cmd_to
 cmd_from_fasta = command_handler(
     "wgsextract_cli.commands.consensus.dfasta", "cmd_from_fasta"
 )
-cmd_compare = command_handler("wgsextract_cli.commands.raw_compare", "cmd_compare")
-cmd_phase = command_handler("wgsextract_cli.commands.raw_phase", "cmd_phase")
+cmd_compare = command_handler(
+    "wgsextract_cli.commands.consensus.compare", "cmd_compare"
+)
+cmd_phase = command_handler("wgsextract_cli.commands.consensus.phase", "cmd_phase")
 
 
 def register(

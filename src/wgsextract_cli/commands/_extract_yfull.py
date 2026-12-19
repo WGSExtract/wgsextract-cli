@@ -57,8 +57,7 @@ def _realigned(reads: str, target: str, work: Path, threads: int | None) -> str:
     """Realign ``reads`` to ``target`` in ``work``; the aligned BAM. Its
     intermediate outputs stay out of this command's result."""
     from wgsextract_cli.api._specs.reads import ReadsRealignParams
-
-    from .realign import run_realign
+    from wgsextract_cli.commands.reads.realign import run_realign
 
     outdir = work / "realign"
     params = ReadsRealignParams(

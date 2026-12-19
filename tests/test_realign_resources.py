@@ -63,8 +63,8 @@ from tests.test_realign import (
 )
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.api.reads import realign as realign_api
-from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.alignment import short_reads
+from wgsextract_cli.commands.reads import realign
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
