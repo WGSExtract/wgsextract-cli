@@ -25,7 +25,7 @@ from tests.online_only_helpers import (
 )
 from tests.server_preflight_client import _serve
 from tests.server_preflight_helpers import estimate_adapter
-from wgsextract_cli.api._specs.extract import ReadsExtractParams
+from wgsextract_cli.api._specs.reads.extract import ReadsExtractParams
 from wgsextract_cli.core import quick_sex
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.paths import (

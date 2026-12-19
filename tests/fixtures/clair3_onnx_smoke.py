@@ -65,7 +65,7 @@ def _make_stage(
 
 
 def _smoke_stage(output: Path, stage: str, labels: int) -> None:
-    from wgsextract_cli.api._clair3_onnx import CallClair3OnnxParams
+    from wgsextract_cli.api._specs.call_clair3_onnx import CallClair3OnnxParams
     from wgsextract_cli.commands.call.clair3_onnx import run_tensor_inference
 
     model_path = output / f"synthetic {stage}.onnx"

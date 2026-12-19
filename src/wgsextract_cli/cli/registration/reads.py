@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli_args import add_arguments
-from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.api._specs.reads import (
     ExtractRegionParams,
     ReadsAlignParams,
@@ -21,6 +20,7 @@ from wgsextract_cli.api._specs.reads import (
     ReadsUnindexParams,
     ReadsUnsortParams,
 )
+from wgsextract_cli.api._specs.reads.extract import ReadsExtractParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.bam import CLI_HELP as BAM_HELP
 from wgsextract_cli.commands._messages.reads import CLI_HELP as READS_HELP

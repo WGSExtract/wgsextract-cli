@@ -45,6 +45,20 @@ parameter types and behavior. The ONNX CLI and `api.call` / `api.tools` facades
 also retain their invocations and parameter types; ARM64 platform selection
 tracks both task runners and their shared support module.
 
+## Split private parameter declarations
+
+Extraction fields live in `api/_specs/reads/extract.py`, `api/_specs/call.py`
+and `api/_specs/consensus.py`, matching reads extraction, mitochondrial/Y
+calling and mitochondrial consensus. `api/_specs/_extract_common.py` retains
+the shared alignment fields and Y-contig selection mechanics.
+
+Clair3 ONNX calling and model-export parameters live in
+`api/_specs/call_clair3_onnx.py` and `api/_specs/tools_model_clair3_onnx.py`;
+`api/_specs/_clair3_onnx_common.py` retains their shared stage field. The
+separate ONNX modules preserve evaluated annotations. Public parameter exports
+and field definitions are unchanged. Root lazy exports, CLI registration, server spec-only loaders and
+the ONNX workflow path filters use the task-owned declarations.
+
 ## Remaining internal work
 
 These are not claimed complete by the single-domain move. They need a separate
@@ -56,9 +70,7 @@ split or move with import, API, selection and regeneration checks:
 | `commands/info/`, `commands/inspect.py` | Separate coverage QC from inspection, then consolidate the inspect implementation under its task name. |
 | `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
-| `api/_specs/extract.py` | Split reads extraction, mitochondrial consensus and mitochondrial/Y calling declarations. |
 | `api/vcf_specs/` | Split calling, annotation, consensus and VCF declarations along the existing public facade boundaries. |
-| `api/_clair3_onnx.py` | Separate calling parameters from tools-model parameters. |
 | `api/_server_bam.py`, `api/_specs/_server_bam.py`, `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private server/reference declarations against the task boundaries. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format

@@ -7,10 +7,10 @@ from wgsextract_cli.api._specs.consensus import (
     ConsensusCompareParams,
     ConsensusDfastaParams,
     ConsensusHfastaParams,
+    ConsensusMtParams,
     ConsensusPhaseParams,
     ConsensusToGvcfParams,
 )
-from wgsextract_cli.api._specs.extract import ConsensusMtParams
 from wgsextract_cli.api.vcf_specs.files import ConsensusApplyParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command

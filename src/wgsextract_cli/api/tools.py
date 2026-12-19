@@ -63,11 +63,11 @@ from __future__ import annotations
 from dataclasses import dataclass as dataclass
 from typing import Any as Any
 
-from wgsextract_cli.core.results import CommandResult
-
-from ._clair3_onnx import (
+from wgsextract_cli.api._specs.tools_model_clair3_onnx import (
     ToolsModelClair3OnnxParams as ToolsModelClair3OnnxParams,
 )
+from wgsextract_cli.core.results import CommandResult
+
 from ._params import Params as Params
 from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
