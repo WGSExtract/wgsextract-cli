@@ -14,6 +14,15 @@ from wgsextract_cli.api._shared import (
     ref_param,
     threads_param,
 )
+
+# Retain former defining-module lookups under the developer setup pickle contract.
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateCustomParams as AnnotateCustomParams,
+)
+from wgsextract_cli.api._specs.call_variants import CallImputeParams as CallImputeParams
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusApplyParams as ConsensusApplyParams,
+)
 from wgsextract_cli.api.vcf_specs.shared import (
     _region_param,
     _resource_param,
