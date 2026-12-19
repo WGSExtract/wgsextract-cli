@@ -119,20 +119,21 @@ def test_2763_delly_environment_is_isolated_across_unix_platforms(
         assert any("'delly'" in part for cmd in commands for part in cmd)
 
 
-def test_cnvpytor_and_spectre_environments_are_locked_across_unix_platforms() -> None:
+def test_cnvpytor_and_spectre_environments_are_locked_across_unix_platforms(
+    lock_environments: LockEnvironments,
+) -> None:
     """CNVpytor and Spectre resolve in isolated Pixi envs across Linux and macOS."""
-    environments = _load_lock_environments()
     unix_platforms = {"linux-64", "linux-aarch64", "osx-64", "osx-arm64"}
-    assert set(environments["cnvpytor"]) == unix_platforms
-    assert set(environments["spectre"]) == unix_platforms
+    assert set(lock_environments["cnvpytor"]) == unix_platforms
+    assert set(lock_environments["spectre"]) == unix_platforms
     for platform in unix_platforms:
-        cnvpytor_pkgs = _conda_versions(environments["cnvpytor"][platform])
+        cnvpytor_pkgs = _conda_versions(lock_environments["cnvpytor"][platform])
         assert "cnvpytor" in cnvpytor_pkgs
-        spectre_pkgs = _conda_versions(environments["spectre"][platform])
+        spectre_pkgs = _conda_versions(lock_environments["spectre"][platform])
         assert "mosdepth" in spectre_pkgs
         assert any(
             isinstance(entry.get("pypi"), str) and "spectre_cnv" in entry["pypi"]
-            for entry in environments["spectre"][platform]
+            for entry in lock_environments["spectre"][platform]
         )
     assert PIXI_TOOL_ENVS["cnvpytor"] == "cnvpytor"
     assert PIXI_TOOL_ENVS["spectre"] == "spectre"
