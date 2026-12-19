@@ -313,11 +313,171 @@ def attribution(
     return None
 
 
+COVERAGE_SCHEMA = 1
+
+
+def coverage_verdict(receipt: dict[str, Any]) -> str:
+    """Verify selector evidence, not merely a successful first-bad replay."""
+    selection = receipt.get("selection_receipt")
+    test = receipt.get("test")
+    if not (
+        receipt.get("schema") == COVERAGE_SCHEMA
+        and isinstance(test, str)
+        and TEST.fullmatch(test)
+        and isinstance(receipt.get("case"), str)
+        and (receipt["case"] == test or receipt["case"].startswith(test + "::"))
+        and receipt.get("reproduced") is True
+        and all(
+            isinstance(receipt.get(key), str) and SHA.fullmatch(receipt[key])
+            for key in (
+                "commit",
+                "first_bad_tree",
+                "pr_head",
+                "baseline",
+                "nightly_head",
+            )
+        )
+        and type(receipt.get("pr")) is int
+        and receipt["pr"] > 0
+        and type(receipt.get("pr_run")) is int
+        and receipt["pr_run"] > 0
+        and isinstance(selection, dict)
+    ):
+        return "unresolved"
+    if not (
+        selection.get("schema") in (1, 2)
+        and selection.get("run_id") == receipt["pr_run"]
+        and selection.get("pr_head") == receipt["pr_head"]
+        and selection.get("tested_git_tree") == receipt["first_bad_tree"]
+        and selection.get("run_outcome") == "success"
+        and isinstance(selection.get("effective_selected"), list)
+        and isinstance(selection.get("gate_mode"), str)
+        and selection["gate_mode"]
+        and not selection["gate_mode"].startswith("unknown")
+        and receipt.get("selector_mode") == selection["gate_mode"]
+        and type(receipt.get("included")) is bool
+        and receipt["included"] == (test in selection["effective_selected"])
+    ):
+        return "unresolved"
+    if receipt["included"]:
+        return "verified-non-escape"
+    if verified_omission(
+        selection,
+        receipt["first_bad_tree"],
+        receipt["pr_head"],
+        test,
+        receipt["pr_run"],
+    ):
+        return "confirmed-escape"
+    return "unresolved"
+
+
+def negative_coverage(
+    gh: GitHub,
+    root: Path,
+    commit: str,
+    test: str,
+    case: str,
+    signature: str,
+    baseline: str,
+    head: str,
+) -> dict[str, Any]:
+    """Record the matching PR selection alongside a reproduced failing case."""
+    result: dict[str, Any] = {
+        "schema": COVERAGE_SCHEMA,
+        "test": test,
+        "case": case,
+        "signature": signature,
+        "baseline": baseline,
+        "nightly_head": head,
+        "commit": commit,
+        "first_bad_tree": git(root, "rev-parse", f"{commit}^{{tree}}"),
+        "reproduced": True,
+        "status": "unresolved",
+        "pr": None,
+        "pr_head": None,
+        "pr_run": None,
+        "selector_mode": None,
+        "included": None,
+        "selection_receipt": None,
+    }
+    for pr, tree, pr_head, run, selection in matching_receipts(gh, root, commit):
+        candidate = {
+            **result,
+            "pr": pr,
+            "first_bad_tree": tree,
+            "pr_head": pr_head,
+            "pr_run": int(run["id"]),
+            "selection_receipt": selection,
+            "selector_mode": selection.get("gate_mode"),
+            "included": (
+                test in selection["effective_selected"]
+                if isinstance(selection.get("effective_selected"), list)
+                else None
+            ),
+        }
+        candidate["status"] = coverage_verdict(candidate)
+        if candidate["status"] == "confirmed-escape":
+            return candidate
+        if candidate["status"] == "verified-non-escape":
+            result = candidate
+    return result
+
+
+def coverage_files(payload: dict[str, Any]) -> dict[str, str]:
+    """All observed cases must have verified inclusion to clear a failing file."""
+    coverage = payload.get("coverage")
+    if not isinstance(coverage, dict) or coverage.get("schema") != COVERAGE_SCHEMA:
+        return {}
+    failures, receipts = coverage.get("failures"), coverage.get("receipts")
+    if not isinstance(failures, dict) or not isinstance(receipts, list):
+        return {}
+    result = {}
+    for test, cases in failures.items():
+        if (
+            not isinstance(cases, list)
+            or not cases
+            or not all(isinstance(c, str) for c in cases)
+        ):
+            return {}
+        verdicts = []
+        for case in cases:
+            matches = [
+                r
+                for r in receipts
+                if isinstance(r, dict)
+                and r.get("test") == test
+                and r.get("case") == case
+            ]
+            verdicts.append(
+                coverage_verdict(matches[0]) if len(matches) == 1 else "unresolved"
+            )
+        result[test] = (
+            "confirmed-escape"
+            if "confirmed-escape" in verdicts
+            else "verified-non-escape"
+            if all(v == "verified-non-escape" for v in verdicts)
+            else "unresolved"
+        )
+    return result
+
+
+def complete_coverage(payload: dict[str, Any], observed: int, misses: set[str]) -> bool:
+    files = coverage_files(payload)
+    return (
+        observed > 0
+        and len(files) == observed
+        and "unresolved" not in files.values()
+        and {test for test, status in files.items() if status == "confirmed-escape"}
+        == misses
+    )
+
+
 DEFAULT_ESCAPE_RATE_THRESHOLD = 0.05
 # The rate covers one nightly replay; no rolling window is stored across runs.
 ESCAPE_RATE_SCOPE = "single-nightly"
-# measured: every failing file was replayed; partial: a lower bound because some
-# failing files were not attributed; unavailable: attribution did not run.
+# measured: every failing file has verified selector coverage; partial: a lower
+# bound because some files remain unresolved; unavailable: attribution did not run.
 ATTRIBUTION_STATES = frozenset({"measured", "partial", "unavailable"})
 
 
@@ -429,10 +589,18 @@ def emit_escape_rate_summary(
 
 
 def _write_backstop_report(
-    output: Path, reports: list[dict[str, Any]], stats: dict[str, Any]
+    output: Path,
+    reports: list[dict[str, Any]],
+    stats: dict[str, Any],
+    coverage: dict[str, Any] | None = None,
 ) -> None:
+    if coverage is not None:
+        coverage = {**coverage, "files": coverage_files({"coverage": coverage})}
     output.write_text(
-        json.dumps({"misses": reports, "escape_rate": stats}) + "\n",
+        json.dumps(
+            {"schema": 1, "misses": reports, "escape_rate": stats, "coverage": coverage}
+        )
+        + "\n",
         encoding="utf-8",
     )
 
@@ -444,6 +612,7 @@ def _unattributed(
     *,
     summary: Path | None,
     threshold: float,
+    coverage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     stats = escape_rate_summary(
         0,
@@ -452,7 +621,7 @@ def _unattributed(
         attribution="unavailable",
         reason=reason,
     )
-    _write_backstop_report(output, [], stats)
+    _write_backstop_report(output, [], stats, coverage)
     emit_escape_rate_summary(stats, summary=summary)
     return stats
 
@@ -487,6 +656,20 @@ def investigate(
     tests = {p.as_posix() for p in test_module_paths(Path())}
     failed = failing_targets(junit, {test for test in tests if TEST.fullmatch(test)})
     observed_failures = len(failed)
+    coverage: dict[str, Any] = {
+        "schema": COVERAGE_SCHEMA,
+        "failures": {test: sorted(nodes) for test, nodes in failed.items()},
+        "receipts": [
+            {
+                "schema": COVERAGE_SCHEMA,
+                "test": test,
+                "case": node,
+                "status": "unresolved",
+            }
+            for test, nodes in sorted(failed.items())
+            for node in sorted(nodes)
+        ],
+    }
     _write_backstop_report(
         output,
         [],
@@ -497,6 +680,7 @@ def investigate(
             attribution="partial",
             reason=incomplete,
         ),
+        coverage,
     )
     head = git(root, "rev-parse", "HEAD")
     baseline = green_nightly(gh, root, run, head)
@@ -517,6 +701,7 @@ def investigate(
             "no previous full nightly pass",
             summary=summary,
             threshold=threshold,
+            coverage=coverage,
         )
     commits = git(
         root, "rev-list", "--reverse", "--first-parent", f"{baseline}..{head}"
@@ -529,10 +714,9 @@ def investigate(
             "replay exceeds the automatic attribution budget",
             summary=summary,
             threshold=threshold,
+            coverage=coverage,
         )
     reports: list[dict[str, Any]] = []
-    # A file is attributed once a replay reaches a first bad commit for any case.
-    attributed: set[str] = set()
     for test, nodes in sorted(failed.items()):
         for node, signature in sorted(nodes.items()):
 
@@ -550,8 +734,25 @@ def investigate(
             print(f"{test}: {bad or 'unattributed'} ({why})")
             if not bad:
                 continue
-            attributed.add(test)
-            miss = attribution(gh, root, bad, test)
+            evidence = negative_coverage(
+                gh, root, bad, test, node, signature, baseline, head
+            )
+            coverage["receipts"] = [
+                evidence if r["test"] == test and r["case"] == node else r
+                for r in coverage["receipts"]
+            ]
+            miss = None
+            if coverage_verdict(evidence) == "confirmed-escape":
+                miss = {
+                    "pr": evidence["pr"],
+                    "commit": bad,
+                    "test": test,
+                    "pr_run": evidence["pr_run"],
+                    "rule": "symbol-no-matching-edge",
+                    "rule_reasons": evidence["selection_receipt"].get(
+                        "rule_reasons", {}
+                    ),
+                }
             if miss and not any(
                 r["test"] == test and r["commit"] == bad for r in reports
             ):
@@ -564,9 +765,12 @@ def investigate(
                     attribution="partial",
                     reason=incomplete,
                 )
-                _write_backstop_report(output, reports, stats)
+                _write_backstop_report(output, reports, stats, coverage)
     confirmed = len({r["test"] for r in reports})
-    unattributed = observed_failures - len(attributed)
+    unattributed = sum(
+        status == "unresolved"
+        for status in coverage_files({"coverage": coverage}).values()
+    )
     if unattributed:
         stats = escape_rate_summary(
             confirmed,
@@ -580,7 +784,7 @@ def investigate(
         )
     else:
         stats = escape_rate_summary(confirmed, observed_failures, threshold=threshold)
-    _write_backstop_report(output, reports, stats)
+    _write_backstop_report(output, reports, stats, coverage)
     emit_escape_rate_summary(stats, summary=summary)
     return stats
 
@@ -636,6 +840,16 @@ def publish(
             state, reason = "partial", "report does not record attribution state"
         elif state == "unavailable" and confirmed:
             state = "partial"
+        if (
+            state == "measured"
+            and not (confirmed == raw_escape["observed_failures"] and confirmed > 0)
+            and not complete_coverage(
+                payload,
+                raw_escape["observed_failures"],
+                {test for test, _, _, _ in validated},
+            )
+        ):
+            state, reason = "partial", "negative selector coverage not established"
         stats = escape_rate_summary(
             confirmed,
             raw_escape["observed_failures"],

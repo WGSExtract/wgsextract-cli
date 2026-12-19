@@ -1218,22 +1218,46 @@ def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
         return "fail" if sha == bad_sha and test == "tests/test_alpha.py" else "pass"
 
     monkeypatch.setattr(backstop, "replay", replay_mode)
-    monkeypatch.setattr(
-        backstop,
-        "attribution",
-        lambda _gh, _root, commit, test: (
-            {
-                "pr": 999,
-                "commit": commit,
-                "test": test,
-                "pr_run": 12345,
-                "rule": "symbol-no-matching-edge",
-                "rule_reasons": {},
-            }
-            if test == "tests/test_alpha.py"
-            else None
-        ),
-    )
+
+    def coverage_stub(
+        _gh: Any,
+        _root: Path,
+        commit: str,
+        test: str,
+        case: str,
+        signature: str,
+        baseline: str,
+        head: str,
+    ) -> dict[str, Any]:
+        tree = "a" * 40
+        return {
+            "schema": 1,
+            "test": test,
+            "case": case,
+            "signature": signature,
+            "baseline": baseline,
+            "nightly_head": head,
+            "commit": commit,
+            "first_bad_tree": tree,
+            "pr_head": head,
+            "pr": 999,
+            "pr_run": 12345,
+            "reproduced": True,
+            "selector_mode": "symbol",
+            "included": False,
+            "selection_receipt": {
+                "schema": 2,
+                "run_id": 12345,
+                "pr_head": head,
+                "tested_git_tree": tree,
+                "run_outcome": "success",
+                "gate_mode": "symbol",
+                "effective_selected": [],
+                "legacy_selected": [test],
+            },
+        }
+
+    monkeypatch.setattr(backstop, "negative_coverage", coverage_stub)
     monkeypatch.setattr(backstop, "IssueReports", FakeIssueReports)
 
     # 1. Operational investigate CLI path: 1 confirmed miss / 2 observed failures = 50% > 5%.
@@ -1298,7 +1322,7 @@ def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
     assert "CI_DISABLE_SYMBOL_SELECTION=true" in opened_issues[0][2]
 
     # 3. Below-threshold path (0 confirmed misses / 2 observed failures) stays quiet on kill switch.
-    monkeypatch.setattr(backstop, "attribution", lambda *_a, **_kw: None)
+    monkeypatch.setattr(backstop, "negative_coverage", lambda *_a, **_kw: {})
     quiet_report = tmp_path / "out" / "quiet-report.json"
     quiet_summary = tmp_path / "out" / "quiet-summary.md"
     backstop.main(

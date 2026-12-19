@@ -1989,6 +1989,20 @@ earlier attempt of the same run when only failed jobs reran. Logs explain
 unverified outcomes and the stable case marker deduplicates a confirmed miss
 across nights.
 
+The replay report uses schema 1 with a versioned `coverage` object. Its
+`failures` manifest lists every observed failing file and case; `receipts`
+records each case's failure signature, passing baseline, nightly head,
+reproduced first-bad commit and Git tree, matching PR head/run, embedded
+successful PR selection receipt, effective selector mode and `included`
+boolean. `included` means membership in the effective PR selection, not
+proof of local execution (cached passes may satisfy selected tests).
+Cases without reproducible replay or matching selection evidence remain
+unresolved. The derived `files` map distinguishes `confirmed-escape`,
+`verified-non-escape` and `unresolved`: one confirmed omission establishes
+a file escape; otherwise every observed failing case needs verified
+inclusion to establish a non-escape. First-bad replay alone never clears a
+file. Interrupted reports remain partial.
+
 The nightly summary divides the number of distinct files with a confirmed
 miss by the number of failing files observed that night. It reports a lower
 bound when replay is incomplete and no rate when attribution is unavailable.
@@ -2013,10 +2027,16 @@ previous completed UTC week, linking the nightly, replay artifact (when present)
 and confirmed misses' PR selection receipts. Counts are distinct failing files
 within a nightly, not deduplicated incidents across a rolling window. Missing,
 expired or legacy artifacts without a denominator are **unavailable**, not zero.
-Replay completion alone does not prove negative PR coverage: 0/N is a partial
-lower bound, not a measured zero. N/N with confirmed receipts is measured; 0/0
-has no rate. A true measured zero requires negative-coverage receipts. These
-figures do not change the nightly kill-switch calculation.
+Replay completion alone does not prove negative PR coverage: without complete
+verified receipts, 0/N is a partial lower bound, not a measured zero. A measured
+zero requires a nonzero failing-file denominator and verified inclusion for
+every observed failing case. Mixed confirmed escapes and verified non-escapes
+can also establish a measured rate when every failing file is resolved; N/N
+with confirmed receipts remains measured. Missing or incompatible coverage
+receipts retain lower-bound or unavailable states; 0/0 has no rate. The report
+links both escape and non-escape PR selection receipts. These figures do not
+change the nightly kill-switch calculation (confirmed files / observed failing
+files, compared unrounded with the same threshold).
 
 Reproduce the previous completed week's full report with
 `python -m scripts.ci_efficiency_report --repository WGSExtract/wgsextract-cli --as-of 2026-12-19`.
