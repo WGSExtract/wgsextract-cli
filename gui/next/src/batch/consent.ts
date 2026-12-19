@@ -11,9 +11,8 @@ export function downloadDisclosure(transfers: DownloadConsent[]) {
   return [
     t.download(
       transfers
-        .map(
-          ({ files, origins, folders }) =>
-            `${t.downloadPart(files.join(", "), origins.join(", "))} → ${folders.join(", ")}`
+        .map(({ files, origins, folders }) =>
+          t.downloadPartInto(files.join(", "), origins.join(", "), folders.join(", "))
         )
         .join("; ")
     ),

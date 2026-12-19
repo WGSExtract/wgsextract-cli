@@ -264,7 +264,7 @@ def coverage_map(data: bytes, sha: str, run: int, attempt: int) -> dict[str, set
     with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
         raw = stream.read(MAX_OBSERVATION_BYTES + 1)
     if len(raw) > MAX_OBSERVATION_BYTES:
-        raise ValueError("Oversized observation map")
+        raise ArtifactRejected("size_limit", "Oversized observation map")
     manifest = (observations := json.loads(raw))["manifest"]
     if (
         manifest["schema"] != 2
@@ -321,12 +321,12 @@ def load_coverage(
     ):
         try:
             contents = members(api.repository, artifact, {"linux.json.gz"}, download)
+            evidence.coverage = coverage_map(
+                contents["linux.json.gz"], sha, run_id, attempt
+            )
         except (GhApiError, ArtifactRejected) as error:
             evidence.warn_artifact(artifact, run_id, error)
             continue
-        evidence.coverage = coverage_map(
-            contents["linux.json.gz"], sha, run_id, attempt
-        )
         evidence.map_sha = sha
         return
 

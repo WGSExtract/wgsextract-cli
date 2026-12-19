@@ -7,6 +7,7 @@ import http.client
 import http.server
 import json
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -1577,3 +1578,145 @@ def test_non_ascii_content_length_returns_400_cleanly(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_dev_annotate_ui_replaces_setup_button_in_same_slot() -> None:
+    ui_script_path = (
+        Path(__file__).resolve().parents[1] / "scripts" / "dev_annotate_ui.js"
+    )
+    source = ui_script_path.read_text(encoding="utf-8")
+    assert "window.__wgseAnnotateInstalled = true" in source
+    assert '[data-wgse-annotate-setup="1"]' in source
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return
+
+    harness = """
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+class El {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.attributes = new Map();
+    this.children = [];
+    this.parentNode = null;
+    this.style = {};
+    this.hidden = false;
+    this.textContent = "";
+    this.title = "";
+    this.id = "";
+    this.type = "";
+  }
+  setAttribute(k, v) { this.attributes.set(k, String(v)); }
+  getAttribute(k) { return this.attributes.get(k) ?? null; }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (typeof n === "object" && n) { n.parentNode = this; this.children.push(n); }
+    }
+  }
+  appendChild(n) { this.append(n); return n; }
+  insertBefore(n, ref) {
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    n.parentNode = this;
+    if (idx >= 0) this.children.splice(idx, 0, n);
+    else this.children.push(n);
+    return n;
+  }
+  _matches(sel) {
+    if (sel.startsWith(".")) return this.className.split(/\\s+/).includes(sel.slice(1));
+    const attr = sel.match(/^\\[([^=\\]]+)="([^"]+)"\\]$/);
+    if (attr) return this.getAttribute(attr[1]) === attr[2];
+    const clsAttr = sel.match(/^\\.([^\\[]+)\\[([^=\\]]+)='([^']+)'\\]$/);
+    if (clsAttr) return this.className.split(/\\s+/).includes(clsAttr[1]) && this.getAttribute(clsAttr[2]) === clsAttr[3];
+    return false;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const visit = (node) => {
+      for (const c of node.children) {
+        if (c._matches && c._matches(sel)) out.push(c);
+        if (c.children) visit(c);
+      }
+    };
+    visit(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+}
+
+const root = new El("html");
+const head = new El("head");
+const body = new El("body");
+root.append(head, body);
+const bar = new El("div");
+bar.setAttribute("data-testid", "dev-build-bar");
+const left = new El("span");
+left.className = "dev-build-bar-left";
+const setup = new El("button");
+setup.className = "dev-build-bar-annotate-setup";
+setup.setAttribute("data-wgse-annotate-setup", "1");
+const right = new El("span");
+right.className = "dev-build-bar-right";
+bar.append(left, setup, right);
+body.append(bar);
+
+const document = {
+  readyState: "complete",
+  documentElement: root,
+  head,
+  body,
+  createElement: (tag) => new El(tag),
+  createTextNode: (t) => ({ nodeType: 3, textContent: t }),
+  getElementById: (id) => head.children.find((c) => c.id === id) ?? null,
+  querySelector: (sel) => root.querySelector(sel),
+  querySelectorAll: (sel) => root.querySelectorAll(sel),
+  addEventListener: () => {},
+};
+class MutationObserver { observe() {} disconnect() {} }
+const window = {
+  addEventListener: () => {},
+};
+const sandbox = {
+  window,
+  document,
+  Element: El,
+  MutationObserver,
+  fetch: async () => ({ ok: true, json: async () => ({ sink: "auto", target: null, items: [] }) }),
+  setTimeout,
+  clearTimeout,
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), sandbox);
+const controls = bar.querySelector(".wgse-ann-bar-controls");
+console.log(JSON.stringify({
+  installed: Boolean(window.__wgseAnnotateInstalled),
+  init: Boolean(window.__WGSE_DEV_ANNOTATE_INIT__),
+  setupHidden: setup.hidden,
+  setupDisplay: setup.style.display,
+  controlsAttr: controls ? controls.getAttribute("data-wgse-annotate-ui") : null,
+  order: bar.children.map((c) => c.className),
+  btnCount: bar.querySelectorAll(".wgse-ann-bar-btn").length,
+}));
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(ui_script_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    result = json.loads(proc.stdout)
+    assert result["installed"] is True
+    assert result["init"] is True
+    assert result["setupHidden"] is True
+    assert result["setupDisplay"] == "none"
+    assert result["controlsAttr"] == "1"
+    assert result["order"] == [
+        "dev-build-bar-left",
+        "wgse-ann-bar-controls",
+        "dev-build-bar-annotate-setup",
+        "dev-build-bar-right",
+    ]
+    assert result["btnCount"] == 2

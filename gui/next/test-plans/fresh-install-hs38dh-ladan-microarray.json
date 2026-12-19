@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "fresh-install-hs38dh-ladan-microarray",
+  "title": "Fresh install — hs38DH reference download and Ladan CRAM microarray",
+  "description": "End-to-end New UI migration of the Classic hs38DH + Ladan CRAM microarray scenario covering first-run setup, explicit hs38DH reference download consent, and microarray/make generation.",
+  "classicSource": "gui/examples/WGSExtract/test-plans/fresh-install-hs38dh-ladan-microarray.json",
+  "requiresNetwork": true,
+  "inputs": {
+    "values": {
+      "bam_path": "",
+      "mygenomes_library": "",
+      "out_dir": "{{workspace}}/output/ladan-microarray",
+      "ref_path": "{{workspace}}/reference"
+    },
+    "options": {
+      "microarray_formats": ["all"]
+    }
+  },
+  "overrides": {
+    "allowed": ["bam_path", "mygenomes_library", "out_dir", "ref_path"],
+    "required": ["bam_path", "mygenomes_library"],
+    "defaults": {
+      "bam_path": "{{workspace}}/mygenomes/ladan.hs38DH.cram",
+      "mygenomes_library": "{{workspace}}/mygenomes"
+    }
+  },
+  "steps": [
+    {
+      "id": "fresh-install-setup",
+      "title": "Verify first-run setup page",
+      "kind": "setup",
+      "route": "/next/setup",
+      "assertions": [{ "type": "heading", "name": "Welcome to WGS Extract" }, { "type": "no-horizontal-overflow" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "download-hs38dh",
+      "title": "Review consent and download hs38DH reference genome",
+      "kind": "reference-action",
+      "route": "/next/references/genomes?genome=hs38DH",
+      "op": "ref/get",
+      "dependsOn": ["fresh-install-setup"],
+      "requiresNetwork": true,
+      "consent": {
+        "kind": "download",
+        "label": "hs38DH",
+        "resource": "hs38DH"
+      },
+      "actions": [
+        {
+          "type": "review-consent",
+          "triggerName": "Download… for hs38DH",
+          "dialogName": "Download hs38DH?",
+          "confirmName": "Allow and download",
+          "request": {
+            "path": "/api/next/references/download",
+            "body": { "kind": "reference", "id": "hs38DH" }
+          }
+        }
+      ],
+      "assertions": [
+        { "type": "heading", "name": "Reference genomes" },
+        { "type": "api-op", "op": "ref/get", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "microarray-ladan-cram",
+      "title": "Generate microarray files from Ladan CRAM",
+      "kind": "task",
+      "route": "/next/task/microarray",
+      "op": "microarray/make",
+      "dependsOn": ["download-hs38dh"],
+      "params": {
+        "input": "{{input.bam_path}}",
+        "outdir": "{{input.out_dir}}",
+        "formats": ["all"]
+      },
+      "actions": [{ "type": "submit-task", "buttonName": "Make the files" }],
+      "assertions": [
+        { "type": "heading", "name": "Microarray files" },
+        { "type": "api-op", "op": "microarray/make", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "jobs-verify",
+      "title": "Verify microarray job is listed on Jobs page",
+      "kind": "navigate",
+      "route": "/next/jobs",
+      "dependsOn": ["microarray-ladan-cram"],
+      "assertions": [
+        { "type": "heading", "name": "Jobs" },
+        { "type": "no-horizontal-overflow" },
+        { "type": "job-result", "op": "microarray/make" }
+      ],
+      "timeoutMs": 45000
+    }
+  ]
+}
