@@ -478,3 +478,40 @@ def test_download_plan_adds_mitoleaf_only_with_closest(tmp_path) -> None:
     assert plan.analysis_transfer_size(with_closest, [], {}) == mitoleaf.SIZE
     assert plan.analysis_licences(with_closest) == [mitoleaf.CREDIT]
     assert plan.analysis_licences(without) == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "closest", "threads"),
+    [
+        ([], None, None),
+        (["--closest"], 10, None),
+        (["--closest", "3"], 3, None),
+        (["--closest", "--threads", "2"], 10, 2),
+    ],
+)
+def test_closest_bare_value_through_the_cli_parser(argv, closest, threads) -> None:
+    from wgsextract_cli.cli import parser
+
+    args = parser.build_parser()[0].parse_args(
+        ["lineage", "mt", "--input", "s.bam", *argv]
+    )
+    assert (args.closest, args.threads) == (closest, threads)
+
+
+@pytest.mark.parametrize("value", ["x"])
+def test_closest_rejects_malformed_values(value) -> None:
+    from wgsextract_cli.cli import parser
+
+    with pytest.raises(SystemExit):
+        parser.build_parser()[0].parse_args(
+            ["lineage", "mt", "--input", "s.bam", "--closest", value]
+        )
+
+
+def test_existing_numeric_option_still_needs_a_value() -> None:
+    from wgsextract_cli.cli import parser
+
+    with pytest.raises(SystemExit):
+        parser.build_parser()[0].parse_args(
+            ["lineage", "mt", "--input", "s.bam", "--threads"]
+        )

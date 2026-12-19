@@ -9,8 +9,10 @@ calls and per-position read table, and the table installed with
 positions, and differences as `position:sample/published`),
 `closest_mitogenomes_skipped.tsv` (accession and reason) and
 `details.closest_mitogenomes` in the result. When fewer than 95% of unmasked
-positions are callable it warns with the measured percentage and writes no
-ranking. The HaploGrep result is unchanged. The owner-approved first step for
+positions are callable it warns with the counts and the percentage rounded
+down, before resolving or downloading the table, and reports no comparisons.
+In the desktop app, the download plan for `lineage mt` includes Table S4
+when `closest` is set. The HaploGrep result is unchanged. The owner-approved first step for
 #2167 was shared indel normalization, not a SNP-only comparison.
 
 ## Indel representation
@@ -43,13 +45,11 @@ multi-base deletions and the 514–523 dinucleotide repeat. A regression compare
 real `bcftools norm -f` output against these helpers and checks that the
 original and normalized alleles reconstruct the same sequence.
 
-This is **single-allele normalization**, not whole-haplotype alignment.
-Neighboring substitutions can alter repeat tracts. Independently normalized
-alleles can overlap; `normalize_notation` rejects duplicate or overlapping
-normalized reference spans with a "requires haplotype alignment" error rather
-than collapsing events. Different decompositions of a complex haplotype are
-not guaranteed to converge. Whole-haplotype reconstruction, joint
-normalization and callable-mask transport must be qualified before ranking.
+This is **single-allele normalization**. Independently normalized alleles
+can overlap; `normalize_notation` rejects duplicate or overlapping normalized
+reference spans with a "requires haplotype alignment" error rather than
+collapsing events. Closest-mitogenome ranking (below) does not rely on event
+lists matching: it rebuilds and aligns whole haplotypes.
 
 ## Marshall 2020 positional mask
 
@@ -74,14 +74,12 @@ Additional verified exclusions can be passed as a union with
 `MT_COMPARISON_EXCLUDED_POSITIONS`; HaploGrep hotspot exclusions have not yet
 been verified here.
 
-The 92-position list is complete as published, but **is not yet a transported
-indel-event mask**. Supplement S1 explicitly notes MitoMap's 5′ versus EMPOP's
-3′ indel placement, including `3271del` versus `3273del`. A future comparison
-must keep the excluded evidence excluded when moving indels, including
-insertions at 5537 and 7471 and the 9205–9206 deletion. Removing positions
-only after left-normalization could restore an excluded event under another
-coordinate. No clinical classification or new lineage filtering is enabled
-by this helper.
+The 92-position list is complete as published. Supplement S1 notes
+MitoMap's 5′ versus EMPOP's 3′ indel placement, including `3271del` versus
+`3273del`. Ranking handles this by dropping an indel run when any equivalent
+placement of it lies entirely on excluded positions (see below), so an
+excluded event can't return under another coordinate. No clinical
+classification or new lineage filtering is enabled by this helper.
 
 ## Closest-mitogenome ranking rules
 
@@ -93,7 +91,19 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   affine-gap aligner. Away from events both sequences are identical rCRS, so
   only merged windows around events, with 24 identical flanking bases, are
   aligned. The aligner starts in a diagonal band and widens it until the
-  banded result is provably the full-matrix optimum. Equivalent decompositions, such as `310C` versus deleting 310 and
+  banded result is provably the full-matrix optimum. Its internal costs are
+  100 for a substitution or a gap opening and 50 for each further gap base,
+  and a deletion can't directly follow an insertion. So replacing a stretch
+  with a deletion and an insertion never beats the substitutions it would
+  hide. Excluded positions cost nothing when aligned, so they can't pull a
+  gap onto callable positions, and a gap over them is 1 cheaper, so an
+  equally good indel lands on the mask. A window whose alignment starts or
+  ends in a gap is widened. These costs only choose the alignment; the
+  reported distance still counts one per substitution and one per indel run.
+  A seeded test (500 haplotype pairs, most with events in the 303–315,
+  16184–16193 and 514–524 tracts, 5747–5752 and 9205–9206) checks that the
+  windows give the same distance as one alignment over every event plus
+  200 bp. Equivalent decompositions, such as `310C` versus deleting 310 and
   inserting a C after 315, or `5747del` versus `5752del`, give no difference.
   Positions map back to rCRS through each rebuilt base's origin; an inserted
   base reports its anchor position.
@@ -103,6 +113,9 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   when an equivalent placement of it lies entirely inside excluded positions.
   This keeps the Marshall `9205–9206` deletion excluded although rCRS
   left-aligns it to 9204–9205.
+- **Sample events.** Separate sample calls that normalize to the same or
+  overlapping events, such as two one-base deletions in the 5747–5752 A run,
+  stop `--closest` with an error naming both calls rather than losing one.
 - **Mixed calls.** The sample comes from mutserve's calls and per-position
   read table. A position is callable with at least 100 reads
   (`mt_heteroplasmy.MIN_DEPTH`). A call at an ALT level of 0.95 or more
