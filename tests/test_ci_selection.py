@@ -3709,3 +3709,21 @@ def test_2841_local_check_and_test_ci_use_selected_logical_workers() -> None:
         .split("\n\n", 1)[0]
     )
     assert "ci_run_tests.py --diff-base origin/main" in check
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("native/upstream.toml", "tests/test_ci_native_upstream.py"),
+        ("scripts/site_source_validation.py", "tests/test_ci_site_sources.py"),
+    ],
+)
+def test_2841_local_selection_includes_explicit_ci_routes(
+    path: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(ROOT)
+    outputs = iter(["base", f"{path}\0".encode(), b""])
+    monkeypatch.setattr(subprocess, "check_output", lambda *_a, **_kw: next(outputs))
+    selected = ci_run_tests.local_test_selection("origin/main")
+    assert selected != "all"
+    assert expected in json.loads(selected)

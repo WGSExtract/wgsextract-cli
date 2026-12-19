@@ -187,7 +187,7 @@ def record_executed(
 
 def local_test_selection(base: str) -> str:
     """Select committed, staged, unstaged and untracked changes from the branch base."""
-    from scripts.ci_select_tests import select_tests
+    from scripts.ci_select_tests import ci_test_targets, select_tests
 
     merge_base = subprocess.check_output(
         ["git", "merge-base", base, "HEAD"], text=True, encoding="utf-8"
@@ -200,7 +200,11 @@ def local_test_selection(base: str) -> str:
     )
     paths = sorted(set((changed + untracked).decode("utf-8").split("\0")) - {""})
     selected = select_tests(paths, repository=Path.cwd())
-    return selected if isinstance(selected, str) else json.dumps(selected)
+    if isinstance(selected, str):
+        return selected
+    return json.dumps(
+        sorted(set(selected) | set(ci_test_targets(paths, repository=Path.cwd())))
+    )
 
 
 def main() -> None:
