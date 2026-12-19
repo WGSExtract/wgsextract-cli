@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import tempfile
 import threading
@@ -423,11 +424,16 @@ def verify_vep_rs_cache(params: DataCheckParams) -> None:
     version_dir = params.version_dir()
     logging.info(f"Verifying the vep-rs cache in {version_dir}")
     if not version_dir.is_dir():
+        destination = ""
+        if params.vep_cache is not None:
+            destination = f" --vep-cache {shlex.quote(str(params.vep_cache))}"
+        elif params.ref is not None:
+            destination = f" --ref {shlex.quote(str(params.ref))}"
         raise CodedError(
             "vep_cache_missing",
-            f"No vep-rs cache in {version_dir}; build it with 'wgsextract data get "
+            f"No vep-rs cache in {version_dir}.\nTo fix this, run: wgsextract data get "
             f"vep --engine vep-rs --vep-version {params.vep_version} "
-            f"--assembly {params.assembly}'.",
+            f"--assembly {params.assembly}{destination}",
         )
     try:
         info_path = version_dir / "info.json"

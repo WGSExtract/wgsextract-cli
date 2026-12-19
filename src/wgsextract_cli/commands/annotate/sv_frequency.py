@@ -52,15 +52,17 @@ def _tables(
         )
     library = {cat.source: path for path, cat in gnomad_sv.tables_for(root, build)}
     for source in gnomad_sv.SOURCES:
+        cat = gnomad_sv.catalogue(source, build) if build else None
         if (
             build
+            and cat is not None
             and not given[source]
             and source not in library
             and gnomad_sv.installed(root, source, build)
         ):
             raise WGSExtractError(
-                f"The installed gnomAD {source} SV table for {build} changed since "
-                "install.\nTo fix this, run: wgsextract data get gnomad-sv "
+                f"The installed {cat.label} ({cat.build}) SV table has changed or is "
+                "unreadable since install.\nTo fix this, run: wgsextract data get gnomad-sv "
                 f"--source {source} --build {build}"
             )
     chosen = [given[s] or library.get(s) for s in gnomad_sv.SOURCES]
