@@ -4,7 +4,14 @@ import test from "node:test";
 import { isUseAllowed, resourceLicenseSummary, usePolicyDecision } from "../../app/shared/policy.ts";
 import type { Job } from "../src/jobs/api.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
-import { cachedReferences, clearReferencesCache, readReferences, type Inventory } from "../src/references/api.ts";
+import {
+  cachedReferences,
+  clearReferencesCache,
+  downloadReference,
+  readReferences,
+  type DownloadSelection,
+  type Inventory,
+} from "../src/references/api.ts";
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
 import { buildDataRows, compareBuildKey, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
@@ -1178,4 +1185,32 @@ test("hg18 (NCBI36) legacy reference builds valid catalog row ordered after GRCh
     rows.map((row) => row.code),
     ["hg19", "GRCh37-", "hg18"]
   );
+});
+
+test("#2835: desktop downloads retain the wrapper and selector for resource routing", async (t) => {
+  const calls: { path: string; body: unknown }[] = [];
+  installDesktopGlobals(
+    t,
+    () => (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = input instanceof Request ? input.url : input.toString();
+      calls.push({ path, body: JSON.parse(typeof init?.body === "string" ? init.body : "null") });
+      return Promise.resolve(Response.json({ job: { id: "download-job" } }));
+    },
+    "tok-1"
+  );
+  for (const kind of [
+    "reference",
+    "resource",
+    "analysis",
+    "example",
+    "example-tag",
+    "example-all",
+  ] satisfies DownloadSelection["kind"][]) {
+    const result = await downloadReference({ kind, id: "selected", label: "Selected" }, "approval", undefined);
+    assert.deepEqual(result, { kind: "started", id: "download-job" });
+    assert.deepEqual(calls.at(-1), {
+      path: "/api/next/references/download",
+      body: { kind, id: "selected", approval: "approval" },
+    });
+  }
 });

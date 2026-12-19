@@ -490,7 +490,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 		writeJSON(w, http.StatusOK, res)
 		return true
 
-	case pathname == "/v1/downloads" && method == http.MethodPost:
+	case (pathname == "/v1/data/downloads" || pathname == "/v1/ref/downloads") && method == http.MethodPost:
 		if ws.upstream != nil {
 			return false
 		}

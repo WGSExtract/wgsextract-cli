@@ -478,7 +478,7 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 	}
 	srv.workspace = ws
 
-	// 1. Review via POST /v1/downloads passes empty jobID ("") to PreparePublicDownload.
+	// 1. Review via POST /v1/data/downloads passes empty jobID ("") to PreparePublicDownload.
 	reviewPayload, err := json.Marshal(map[string]any{
 		"kind":    "analysis",
 		"id":      "lineage/mt",
@@ -487,12 +487,12 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	reviewReq := httptest.NewRequest(http.MethodPost, "/v1/downloads", strings.NewReader(string(reviewPayload)))
+	reviewReq := httptest.NewRequest(http.MethodPost, "/v1/data/downloads", strings.NewReader(string(reviewPayload)))
 	reviewReq.Header.Set("Content-Type", "application/json")
 	reviewRec := httptest.NewRecorder()
 	srv.handleNativeV1Downloads(reviewRec, reviewReq, ws, mgr, stub)
 	if reviewRec.Code != http.StatusOK {
-		t.Fatalf("POST /v1/downloads review failed: %d %s", reviewRec.Code, reviewRec.Body.String())
+		t.Fatalf("POST /v1/data/downloads review failed: %d %s", reviewRec.Code, reviewRec.Body.String())
 	}
 	var reviewResp struct {
 		Plan string `json:"plan"`
@@ -501,7 +501,7 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 		t.Fatal(err)
 	}
 
-	// 2. Consented launch via POST /v1/downloads passes the exact X-WGSE-Job-ID UUID to PreparePublicDownload.
+	// 2. Consented launch via POST /v1/data/downloads passes the exact X-WGSE-Job-ID UUID to PreparePublicDownload.
 	launchID := "44444444-4444-4444-8444-444444444444"
 	launchPayload, _ := json.Marshal(map[string]any{
 		"kind":                 "analysis",
@@ -511,13 +511,13 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 		"network":              "full",
 		"allow_large_download": false,
 	})
-	launchReq := httptest.NewRequest(http.MethodPost, "/v1/downloads", strings.NewReader(string(launchPayload)))
+	launchReq := httptest.NewRequest(http.MethodPost, "/v1/data/downloads", strings.NewReader(string(launchPayload)))
 	launchReq.Header.Set("Content-Type", "application/json")
 	launchReq.Header.Set("X-WGSE-Job-ID", launchID)
 	launchRec := httptest.NewRecorder()
 	srv.handleNativeV1Downloads(launchRec, launchReq, ws, mgr, stub)
 	if launchRec.Code != http.StatusAccepted {
-		t.Fatalf("POST /v1/downloads launch failed: %d %s", launchRec.Code, launchRec.Body.String())
+		t.Fatalf("POST /v1/data/downloads launch failed: %d %s", launchRec.Code, launchRec.Body.String())
 	}
 
 	stub.mu.Lock()
@@ -528,6 +528,6 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 	}
 	admitted, err := mgr.Get(launchID)
 	if err != nil || admitted == nil || !admitted.IsolatedOutdir() {
-		t.Fatalf("expected admitted /v1/downloads job %q with IsolatedOutdir=true, got %v err=%v", launchID, admitted, err)
+		t.Fatalf("expected admitted /v1/data/downloads job %q with IsolatedOutdir=true, got %v err=%v", launchID, admitted, err)
 	}
 }

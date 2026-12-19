@@ -160,7 +160,7 @@ func (s *Server) listenerDownloadNetworkPolicy() string {
 	return s.effectiveNetworkMode()
 }
 
-// handleNativeV1Downloads serves POST /v1/downloads natively in Go for CLI-only listeners and enforces
+// handleNativeV1Downloads serves POST /v1/{data,ref}/downloads natively in Go for CLI-only listeners and enforces
 // short-lived, single-use desktop approvals serialized with current network settings
 // (matching routes_rerun.go) on the authenticated desktop bridge.
 func (s *Server) handleNativeV1Downloads(
@@ -231,6 +231,14 @@ func (s *Server) handleNativeV1Downloads(
 	identifier, okID := body["id"].(string)
 	if !okKind || !okID {
 		writeHTTPError(w, publicDownloadUsageErr(), true)
+		return
+	}
+	if (kind == "reference") != (r.URL.Path == "/v1/ref/downloads") {
+		endpoint, code := "/v1/data/downloads", "use_data_downloads"
+		if kind == "reference" {
+			endpoint, code = "/v1/ref/downloads", "use_ref_downloads"
+		}
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: code, Message: "Use POST " + endpoint + " for this download kind."}, true)
 		return
 	}
 	if kind == "analysis" {
