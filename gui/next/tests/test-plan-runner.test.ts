@@ -2336,3 +2336,25 @@ test("offline real execution refuses a network-capable attached server before co
   );
   assert.equal(launches, 0);
 });
+
+test("self-spawned real download scenarios reject deferred desktop consent before launch", async () => {
+  let launches = 0;
+  await assert.rejects(
+    runTestPlan({
+      planPath: path.join(SHIPPED_PLANS_DIR, HG19_PLAN),
+      mode: "real",
+      allowNetwork: true,
+      _deps: {
+        startServer: () => {
+          launches++;
+          throw new Error("must not spawn");
+        },
+      },
+    }),
+    (error: unknown) =>
+      error instanceof PlanValidationError &&
+      error.code === "ERR_REAL_NETWORK_SETUP_UNSUPPORTED" &&
+      error.message.includes("--desktop-url")
+  );
+  assert.equal(launches, 0);
+});

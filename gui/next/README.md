@@ -131,7 +131,10 @@ Run them via `npm --prefix gui/next run test:plan -- <options>`:
   consent/network requirements without launching a browser or mutating disk.
 - `--mock` (default) or `--real`: drive Playwright against the bundled offline
   mock preview or a real `wgsextractd` + CLI desktop server (`--desktop-url` /
-  `--url` optional in `--real` mode to target a running `wgsextractd`).
+  `--url` required for real execution). Self-spawned real scenarios are rejected:
+  isolated startup defers network consent, so download approval is unavailable.
+  Configure consent through desktop Settings on the attached server first;
+  `--allow-network` does not replace desktop consent.
 - `--override <[plan-id:]key=value>`: override declared plan inputs globally or
   scoped to a specific plan ID (repeatable).
 - `--allow-network`: required opt-in for plans that declare

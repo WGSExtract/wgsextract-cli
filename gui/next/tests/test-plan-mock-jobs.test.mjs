@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { attachMockDesktopBridge } from "../scripts/test-plan-mock.mjs";
+
+test("mock ref/check success waits for every same-step job ID", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const baseUrl = "http://127.0.0.1:8789";
+  const routes = new Map();
+  const page = {
+    once() {},
+    async addInitScript() {},
+    async route(pattern, handler) {
+      routes.set(pattern, handler);
+    },
+  };
+  const observer = await attachMockDesktopBridge(page, {
+    baseUrl,
+    allowNetwork: false,
+    workspace: "/fixture",
+    log() {},
+  });
+  const submit = async (action) => {
+    const handler = routes.get(`${baseUrl}/api/next/references/check`);
+    await handler({
+      request: () => ({ postDataJSON: () => ({ file: "hg19.fa.gz", action }) }),
+      async fulfill() {},
+    });
+  };
+  observer.clearStepOps();
+  await submit("verify");
+  t.mock.timers.tick(10);
+  await submit("count-n");
+  t.mock.timers.tick(15);
+  assert.notEqual(observer.getObservedOps().get("ref/check"), "succeeded", "second job is still pending");
+  t.mock.timers.tick(10);
+  assert.equal(observer.getObservedOps().get("ref/check"), "succeeded");
+
+  // A later same-op submission must lower the aggregate, even after prior success.
+  await submit("verify-again");
+  assert.notEqual(observer.getObservedOps().get("ref/check"), "succeeded");
+  t.mock.timers.tick(25);
+  assert.equal(observer.getObservedOps().get("ref/check"), "succeeded");
+});

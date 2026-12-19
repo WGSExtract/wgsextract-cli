@@ -519,6 +519,15 @@ function assertRealExecutionPolicy({ mode, dryRun, allowNetwork }) {
   }
 }
 
+function assertRealNetworkSetup({ mode, dryRun, url, sharedServer }) {
+  if (mode === "real" && !dryRun && !url && !sharedServer) {
+    throw new PlanValidationError(
+      "Self-spawned real network scenarios are unsupported: isolated startup defers desktop network consent. Use --desktop-url with a server authorized through desktop Settings and --allow-network.",
+      { code: "ERR_REAL_NETWORK_SETUP_UNSUPPORTED" }
+    );
+  }
+}
+
 function serializeError(error) {
   if (!error) return null;
   return {
@@ -660,6 +669,7 @@ export async function runTestPlan({
   });
 
   assertRealExecutionPolicy({ mode, dryRun, allowNetwork });
+  assertRealNetworkSetup({ mode, dryRun, url, sharedServer });
 
   const stepById = new Map(plan.steps.map((step) => [step.id, step]));
   const orderedSteps = plan.executionOrder.map((id) => stepById.get(id));
@@ -1038,6 +1048,7 @@ export async function runAllTestPlans({
   }
 
   assertRealExecutionPolicy({ mode, dryRun, allowNetwork });
+  assertRealNetworkSetup({ mode, dryRun, url });
 
   let sharedServer = null;
   let sharedBrowser = null;

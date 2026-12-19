@@ -364,6 +364,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
   const observedOps = new Map();
   const requestLog = createRequestLog();
   const mockJobs = [];
+  const stepJobIds = new Set();
   const pendingTimers = new Set();
   let mockStepGeneration = 0;
 
@@ -420,6 +421,15 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
     };
   };
 
+  const refreshMockOpStatus = (op) => {
+    const statuses = mockJobs.filter((job) => stepJobIds.has(job.id) && job.op === op).map((job) => job.status);
+    const failure = statuses.find((status) => TERMINAL_JOB_STATUSES.has(status) && status !== "succeeded");
+    const leastAdvanced = statuses.reduce((least, status) =>
+      OP_STATUS_RANK[status] < OP_STATUS_RANK[least] ? status : least
+    );
+    observedOps.set(op, failure ?? leastAdvanced);
+  };
+
   const pushJob = (op, params = {}, explicitId = null) => {
     const id = explicitId || `plan-job-${++jobCounter}`;
     const now = new Date().toISOString();
@@ -434,8 +444,9 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       result: null,
     };
     mockJobs.unshift(job);
+    stepJobIds.add(id);
     const generation = mockStepGeneration;
-    recordOp(op, "submitted");
+    refreshMockOpStatus(op);
     // Transition mock job cleanly from submitted/running to terminal "succeeded".
     const timer = setTimeout(() => {
       pendingTimers.delete(timer);
@@ -443,7 +454,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       job.finished = new Date().toISOString();
       job.result = { status: "succeeded", metrics: {}, outputs: [] };
       if (generation === mockStepGeneration) {
-        recordOp(op, "succeeded");
+        refreshMockOpStatus(op);
       }
     }, 25);
     timer.unref?.();
@@ -701,6 +712,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
     getRequestsSince: requestLog.since,
     clearStepOps: () => {
       mockStepGeneration += 1;
+      stepJobIds.clear();
       observedOps.clear();
       requestLog.clear();
     },
