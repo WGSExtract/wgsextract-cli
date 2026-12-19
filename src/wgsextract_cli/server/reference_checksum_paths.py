@@ -52,7 +52,16 @@ if TYPE_CHECKING:
         RefStatusParams,
     )
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
+    from wgsextract_cli.api._specs.annotate import (
+        AnnotateChainParams,
+        AnnotateCustomParams,
+        AnnotateGnomadSvParams,
+    )
     from wgsextract_cli.api._specs.call import CallYParams
+    from wgsextract_cli.api._specs.call_variants import (
+        VcfClair3Params,
+        VcfDeepvariantParams,
+    )
     from wgsextract_cli.api._specs.data import (
         DataCheckParams,
         DataGetParams,
@@ -69,15 +78,6 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.reads import ExtractRegionParams
     from wgsextract_cli.api._specs.workflow import WorkflowRunParams
-    from wgsextract_cli.api.vcf_specs.annotations import (
-        AnnotateChainParams,
-        AnnotateGnomadSvParams,
-    )
-    from wgsextract_cli.api.vcf_specs.calling import (
-        VcfClair3Params,
-        VcfDeepvariantParams,
-    )
-    from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
     from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 
 

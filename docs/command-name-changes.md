@@ -63,9 +63,13 @@ Private extraction parameters now follow `api/_specs/reads/extract.py`,
 `api/_specs/call.py` and `api/_specs/consensus.py`; Clair3 ONNX parameters
 follow `api/_specs/call_clair3_onnx.py` and
 `api/_specs/tools_model_clair3_onnx.py`, preserving evaluated annotations.
-Shared fields remain
-in private common modules. These internal splits do not change the
-invocations below or the public API.
+Private variant-calling parameters now live in
+`api/_specs/call_variants.py`, including imputation; annotation parameters
+live in `api/_specs/annotate.py`, including custom annotations. VCF consensus
+application parameters live in `api/_specs/consensus.py`. Shared fields remain
+in private common modules and `api/vcf_specs/shared.py`; the remaining VCF
+specs describe file-format operations. These internal splits do not change
+the invocations below or the public API.
 
 ## Original 181 commands
 

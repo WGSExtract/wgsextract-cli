@@ -27,7 +27,7 @@ from wgsextract_cli.api._platform_support import (
     PHASING_WINDOWS_UNSUPPORTED,
     require_phasing_platform,
 )
-from wgsextract_cli.api.vcf_specs.calling import CallPhaseParams
+from wgsextract_cli.api._specs.call_variants import CallPhaseParams
 from wgsextract_cli.commands.vcf.basic import setup_caller
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.publication import (

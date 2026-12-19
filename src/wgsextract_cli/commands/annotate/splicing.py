@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import (
+from wgsextract_cli.api._specs.annotate import (
     AnnotateAlphamissenseParams,
     AnnotatePharmgkbParams,
     AnnotateSpliceaiParams,

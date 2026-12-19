@@ -203,7 +203,7 @@ def test_2689_platform_support_resolves_rgatk_on_linux_arm64(
 def test_2689_call_partitioned_allows_cram31_for_rgatk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.api.vcf_specs.calling import VcfGatkParams
+    from wgsextract_cli.api._specs.call_variants import VcfGatkParams
     from wgsextract_cli.commands.vcf import caller_ploidy
 
     cram = tmp_path / "sample.cram"

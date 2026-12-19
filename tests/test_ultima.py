@@ -11,7 +11,7 @@ import pytest
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.commands.alignment import backends
 from wgsextract_cli.commands.reads import align
 from wgsextract_cli.commands.reads._ubam import read_group_from_name

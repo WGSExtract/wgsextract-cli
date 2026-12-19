@@ -15,6 +15,11 @@ from wgsextract_cli.api._shared import (
     threads_param,
 )
 from wgsextract_cli.api._specs._extract_common import _ExtractParams
+from wgsextract_cli.api.vcf_specs.shared import (
+    _region_param,
+    _vcf_input_param,
+    _VcfFileParams,
+)
 from wgsextract_cli.core import messages, online_only, read_scope
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import absolute_path, append_suffix
@@ -447,3 +452,59 @@ class ConsensusMtParams(_ExtractParams):
     reads called haploid with bcftools and applied to the reference's chrM."""
 
     COMMAND = "consensus mt"
+
+
+HAPLOTYPES = ("iupac", "alt", "1", "2")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConsensusApplyParams(_VcfFileParams):
+    """The reference with the VCF's variants applied, as
+    ``<stem>_consensus.fa.gz`` (and optionally a liftover chain)."""
+
+    COMMAND = "consensus apply"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    ref: Path | None = ref_param()
+    threads: int | None = threads_param()
+    region: str | None = _region_param(
+        "Only build this region (e.g. chr21 or 21:30000000-31000000); "
+        "default: the whole reference."
+    )
+    sample: str | None = param(
+        None,
+        help="Sample to use from a multi-sample VCF.",
+        sample_role="input_selector",
+    )
+    haplotype: str = param(
+        "iupac",
+        help="How genotypes are applied: iupac (default) writes heterozygous "
+        "SNVs as IUPAC codes (e.g. R for A/G) and applies homozygous ALTs; alt "
+        "applies every ALT; 1 or 2 applies that haplotype of a phased VCF (for "
+        "unphased genotypes, the first or second allele, so 1 keeps the "
+        "reference at heterozygous sites).",
+        choices=HAPLOTYPES,
+    )
+    uncalled: str = param(
+        "auto",
+        help="What to write where the VCF has no passing call: n (an N), ref "
+        "(the reference base), or auto (default): n for a gVCF, whose reference "
+        "blocks say which positions were called, ref for a variant-only VCF.",
+        choices=("auto", "n", "ref"),
+    )
+    include_filtered: bool = param(
+        False,
+        help="Also apply variants whose FILTER is not PASS.",
+        action="store_true",
+    )
+    mask: Path | None = param(
+        None,
+        help="BED file of regions to replace with N (e.g. low coverage).",
+        path="file",
+    )
+    chain: bool = param(
+        False,
+        help="Also write a chain file mapping reference coordinates to the "
+        "consensus (indels shift positions).",
+        action="store_true",
+    )

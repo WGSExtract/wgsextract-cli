@@ -6,16 +6,16 @@ from typing import Any, Literal, NamedTuple
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateChainParams,
+    AnnotateGtexParams,
+    AnnotateRegulatoryParams,
+)
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayMakeParams,
-)
-from wgsextract_cli.api.vcf_specs.annotations import (
-    AnnotateChainParams,
-    AnnotateGtexParams,
-    AnnotateRegulatoryParams,
 )
 from wgsextract_cli.core import haplogrep_trees, online_only, read_scope
 from wgsextract_cli.core.builds import build_from_path, canonical_build
@@ -698,7 +698,7 @@ def analysis_data_diagnostics(
         elif target and target["kind"] == "resource":
             hint = f"Install {target['label']} first with 'wgsextract data get {target['id']}'."
             if name == "annotate/chain":
-                from wgsextract_cli.api.vcf_specs.annotations import (
+                from wgsextract_cli.api._specs.annotate import (
                     MANDATORY_CHAIN_TRACKS,
                 )
 

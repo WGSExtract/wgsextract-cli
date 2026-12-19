@@ -39,7 +39,7 @@ from wgsextract_cli.api import (
     RefStatusParams,
 )
 from wgsextract_cli.api._specs import _target_cnv_data as giab
-from wgsextract_cli.api.vcf_specs.annotations import (
+from wgsextract_cli.api._specs.annotate import (
     AnnotateGerpParams,
     AnnotatePhylopParams,
 )

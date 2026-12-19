@@ -1,4 +1,4 @@
-"""VCF annotations parameter declarations and their field helpers."""
+"""Annotation task parameter declarations and their field helpers."""
 
 from __future__ import annotations
 
@@ -21,17 +21,18 @@ from wgsextract_cli.api._shared import (
     threads_param,
 )
 from wgsextract_cli.api._vep_shared import engine_param
-from wgsextract_cli.core.messages import LOG_MESSAGES
-from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.core.vep_engines import ASSEMBLIES
-
-from .shared import (
+from wgsextract_cli.api.vcf_specs.shared import (
     _AnnotatorParams,
     _min_score_param,
     _region_param,
     _resource_param,
+    _vcf_input_param,
     _VcfFileParams,
 )
+from wgsextract_cli.core.messages import CLI_HELP as SHARED_CLI_HELP
+from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.vep_engines import ASSEMBLIES
 
 # Tracks that fail `annotate chain` when missing unless --continue-on-error
 # is set; ordinary annotation tracks are skipped without --continue-on-error.
@@ -469,3 +470,24 @@ class AnnotateVepParams(Params):
         # An unindexed .vcf.gz input is indexed beside itself.
         path = self.input.expanduser()
         yield path if path.is_dir() else path.parent
+
+
+@dataclass(frozen=True, kw_only=True)
+class AnnotateCustomParams(_VcfFileParams):
+    """Copy columns from an annotation VCF or tab file into ``annotated.vcf.gz``."""
+
+    COMMAND = "annotate custom"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    ref: Path | None = ref_param()
+    ann_vcf: Path | None = param(
+        None,
+        help="Annotation VCF file (auto-resolved from --ref if possible)",
+        path="file",
+    )
+    cols: str | None = param(
+        None,
+        help="Columns to annotate (e.g. ID,INFO/HG)",
+        doc="bcftools annotate -c columns; default: inferred from the "
+        "annotation file's header.",
+    )

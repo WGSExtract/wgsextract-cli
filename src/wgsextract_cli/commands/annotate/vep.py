@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.vcf_specs.annotations import AnnotateVepParams
+from wgsextract_cli.api._specs.annotate import AnnotateVepParams
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.commands._next_steps import quote
 from wgsextract_cli.commands._vep_resources import preprocess_vcf_chr_prefix
