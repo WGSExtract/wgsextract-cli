@@ -195,7 +195,7 @@ type QueryLookupEvaluator interface {
 // ServerQueryEvaluator is an optional interface implemented alongside PreflightEvaluator
 // for host capability and working-copy cache routes (/v1/system, /v1/working-copies).
 type ServerQueryEvaluator interface {
-	Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error)
+	Capabilities(ctx context.Context, pctx PreflightContext) (*Capabilities, error)
 	ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error)
 	RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error)
 }
@@ -1392,7 +1392,7 @@ func (m *limitedLookupMixin) RunLookup(ctx context.Context, name string, args ma
 	return m.lookups.RunLookup(ctx, name, args, pctx)
 }
 
-func (m *limitedQueryMixin) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+func (m *limitedQueryMixin) Capabilities(ctx context.Context, pctx PreflightContext) (*Capabilities, error) {
 	release, err := m.base.acquire()
 	if err != nil {
 		return nil, err
@@ -1597,7 +1597,7 @@ type PythonPreflightEvaluator struct {
 	sem                    chan struct{}
 	testAfterHandshakeRead func(abortHandshake func()) // optional test seam invoked after reading handshake banner before stopping watcher
 	opsCache               staticPreflightCache[[]OperationSpec]
-	capsCache              staticPreflightCache[map[string]any]
+	capsCache              staticPreflightCache[*Capabilities]
 	openapiCache           staticPreflightCache[map[string]any]
 	pool                   preflightWorkerPool
 }
@@ -1866,7 +1866,7 @@ func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name stri
 
 // Capabilities delegates GET /v1/system host capability inspection to Python
 // preflight.capabilities(), memoized per resolved runtime identity.
-func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (*Capabilities, error) {
 	if pctx.Allowed != nil {
 		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
 			return nil, err
@@ -1880,7 +1880,7 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 		return nil, err
 	}
 	clonedCtx := pctx.Clone()
-	return e.capsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (map[string]any, error) {
+	return e.capsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (*Capabilities, error) {
 		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{
 			Action:  preflightActionCapabilities,
 			Context: clonedCtx,
@@ -1888,12 +1888,8 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 		if err != nil {
 			return nil, err
 		}
-		var out map[string]any
-		if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid capabilities response from preflight."}
-		}
-		return out, nil
-	}, cloneMap)
+		return parseCapabilitiesResponse(raw)
+	}, cloneCapabilities)
 }
 
 // ListWorkingCopies delegates GET /v1/working-copies to Python working_copies.inventory().

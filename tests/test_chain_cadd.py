@@ -15,7 +15,8 @@ import pytest
 from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import run_wgsextract
 from tests.fakes.in_process_cli import run_cli_in_process
-from tests.htslib_helpers import needs_tools, reference_for_vcf
+from tests.htslib_helpers import needs_tools
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.annotate import chain as chain_mod
 from wgsextract_cli.core import process_registry, utils

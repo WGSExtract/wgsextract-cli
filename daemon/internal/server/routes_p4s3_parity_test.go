@@ -20,7 +20,7 @@ import (
 
 type stubServerQueryPreflight struct {
 	capsCalls int
-	caps      map[string]any
+	caps      *jobs.Capabilities
 	wcList    map[string]any
 	removedID string
 	prepareFn func(ctx context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error)
@@ -45,17 +45,14 @@ func (s *stubServerQueryPreflight) PrepareSubmission(ctx context.Context, req jo
 	return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindJob, Params: req.Params}, nil
 }
 
-func (s *stubServerQueryPreflight) Capabilities(_ context.Context, _ jobs.PreflightContext) (map[string]any, error) {
+func (s *stubServerQueryPreflight) Capabilities(_ context.Context, _ jobs.PreflightContext) (*jobs.Capabilities, error) {
 	s.capsCalls++
 	if s.caps != nil {
 		return s.caps, nil
 	}
-	return map[string]any{
-		"architecture": "x86_64",
-		"logical_cpus": 4,
-		"memory_bytes": int64(8 << 30),
-		"gpu":          nil,
-	}, nil
+	architecture := "x86_64"
+	cpus, memory := float64(4), float64(8<<30)
+	return &jobs.Capabilities{Architecture: &architecture, LogicalCpus: &cpus, MemoryBytes: &memory}, nil
 }
 
 func (s *stubServerQueryPreflight) ListWorkingCopies(_ context.Context, _ jobs.PreflightContext) (map[string]any, error) {

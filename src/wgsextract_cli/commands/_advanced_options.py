@@ -29,6 +29,15 @@ _ALIGNERS = (
 _VEP = ("--vep-cache-version", "--vcf-type", "--add-chr", "--vep-args")
 
 ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
+    "qc segments": (
+        "--block-size",
+        "--max-gap",
+        "--hard-match-snps",
+        "--hard-mismatch-snps",
+        "--hard-mismatch-rate",
+        "--shared-mismatch-rate",
+        "--unshared-mismatch-rate",
+    ),
     "microarray make": (
         "--indel-manifest",
         "--strand-ambiguous",

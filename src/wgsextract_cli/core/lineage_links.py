@@ -130,3 +130,10 @@ def tree_links_for(
         return _render_links(ids, _MT_TEMPLATES, value)
     ids = _Y_TREE_LINK_IDS.get(policy_key, _Y_TREE_LINK_IDS["default"])
     return _render_links(ids, _Y_TEMPLATES, value)
+
+
+def candidate_link_target(candidate: Mapping[str, object], *, tree_id: str) -> str:
+    """Clade Finder links use the first derived marker on the terminal branch."""
+    markers = candidate.get("derived_markers")
+    marker = markers[0] if isinstance(markers, list) and markers else None
+    return link_target(candidate.get("haplogroup"), marker=marker, tree_id=tree_id)

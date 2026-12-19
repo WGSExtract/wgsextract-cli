@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.htslib_helpers import needs_tools, reference_for_vcf, write_fasta
+from tests.htslib_helpers import needs_tools, write_fasta
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_annotation_helpers import (
     AM_HEADER,

@@ -5,7 +5,8 @@ from . import CommandHelp, _h
 ENTRIES: dict[str, CommandHelp] = {
     "lineage y": _h(
         "yleaf/: hg_prediction.hg, the per-sample .out/.fmf/.info reports and "
-        "run.json; prints the haplogroup and the tree's name and version.",
+        "run.json; prints the haplogroup and tree version. --engine clade-finder: "
+        "clade_finder/clade_finder.json, tied candidates and branch evidence.",
         "wgsextract lineage y --input sample.cram",
     ),
     "lineage y-private": _h(

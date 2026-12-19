@@ -15,8 +15,9 @@ from typing import Any
 import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
-from tests.htslib_helpers import needs_htslib, reference_for_vcf
+from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text

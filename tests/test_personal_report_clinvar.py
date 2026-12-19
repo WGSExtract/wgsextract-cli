@@ -252,7 +252,7 @@ def _share_normalized_resource_cache(
 
 @pytest.fixture(scope="module")
 def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
-    from tests.htslib_helpers import reference_for_vcf
+    from tests.reference_fixture_helpers import reference_for_vcf
 
     root = tmp_path_factory.mktemp("two-alts-res")
     _, pos = _mid("MUTYH")
@@ -272,7 +272,7 @@ def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, 
 
 @pytest.fixture(scope="module")
 def _mutyh_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
-    from tests.htslib_helpers import reference_for_vcf
+    from tests.reference_fixture_helpers import reference_for_vcf
 
     root = tmp_path_factory.mktemp("mutyh-res")
     info = "".join(

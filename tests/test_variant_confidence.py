@@ -216,7 +216,7 @@ def _table(path: Path) -> list[dict[str, str]]:
 def _shared_calls_clinvar_and_ref(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, Path] | None:
-    from tests.htslib_helpers import reference_for_vcf
+    from tests.reference_fixture_helpers import reference_for_vcf
     from wgsextract_cli.core.dependencies import get_tool_path
 
     if not all(
@@ -255,7 +255,7 @@ def _bind_shared_clinvar(
 def _run(tmp_path: Path, *argv: str) -> dict:
     """Run a command as `wgsextract` does and return its result manifest."""
     if argv[:2] == ("annotate", "clinvar"):
-        from tests.htslib_helpers import reference_for_vcf
+        from tests.reference_fixture_helpers import reference_for_vcf
 
         clinvar_arg = argv[argv.index("--clinvar-file") + 1]
         if _SHARED_REF is not None and clinvar_arg == _SHARED_CLINVAR:

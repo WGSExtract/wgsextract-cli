@@ -246,7 +246,9 @@ test(
       }
       return route.fulfill({ json: pgsOp });
     });
-    await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route(`${url}/v1/system`, (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
     await page.route(`${url}/v1/estimate*`, (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
@@ -351,7 +353,9 @@ test(
     await page.route(`${url}/v1/library*`, (route) => route.fulfill({ json: fixtureLibrary }));
     await page.route(`${url}/v1/ops`, (route) => route.fulfill({ json: { ops: [pgsOp] } }));
     await page.route(`${url}/v1/ops/health/pgs`, (route) => route.fulfill({ json: pgsOp }));
-    await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route(`${url}/v1/system`, (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
 
     // Direct remote URL on guided task (without person)
     await page.goto(`${url}/next/task/microarray`);
@@ -438,7 +442,9 @@ test(
       }
       return route.fulfill({ json: pgsOp });
     });
-    await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route(`${url}/v1/system`, (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
 
     await page.goto(`${url}/next/task/pgs/${slugFor("byron-1")}`);
     const buildGroup = page.getByRole("group", { name: "Reference build" });
@@ -511,7 +517,9 @@ test(
       return route.fulfill({ json: pgsOp });
     });
     await page.route(`${url}/v1/ops/reads/merge`, (route) => route.fulfill({ json: mergeReadsOp }));
-    await page.route(`${url}/v1/system`, (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route(`${url}/v1/system`, (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
     await page.route(`${url}/v1/estimate*`, (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );

@@ -94,6 +94,7 @@ const mixedInputs = new Set([
 ]);
 
 export function sourceFormats(op: string, field: string, slug?: string): readonly string[] {
+  if (op === "qc/segments" && ["input", "input2"].includes(field)) return ["VCF"];
   if (field === "input" || field === "vcf_input") {
     if (op === "vcf/compress") return ["VCF", "GVCF"];
     if (op === "vcf/convert") return ["GVCF"];

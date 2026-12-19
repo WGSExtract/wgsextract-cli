@@ -166,6 +166,53 @@ come from very few markers. The manifest also reports Yleaf's three component
 scores and combined `qc_score`. In older manifests, missing evidence fields
 mean unknown, not zero.
 
+### Opt-in Clade Finder-style scoring
+
+```sh
+wgsextract lineage y --input sample.cram --engine clade-finder
+```
+
+This is **Clade Finder-style scoring (independent implementation; formula
+documented here; not a parity claim with YSEQ's tool)**. It follows the
+method described for [Clade Finder](https://github.com/hprovyn/clade-finder)
+by Hunter Provyn / YSEQ, with no copied Clade Finder or YSEQ code or data.
+It uses exactly the selected native Yleaf tree, marker panel, evidence QC,
+reference inference and sample selection. The default remains `--engine yleaf`;
+its output is unchanged. No new download or sample upload is needed.
+
+For each clade with at least one positive (derived) SNP call, walk from the
+root to that clade and compute:
+
+`score = terminal positive SNP count - negative SNP count on the entire path`
+
+The negative count includes ancestral calls at the terminal clade itself.
+Ancestor positives do not add to the score. Missing calls count as zero,
+including absent sites under `--assume-reference`; untested descendants are
+not candidates. The same native evidence filtering
+excludes approximate placements and recurrent positions. Scores can be zero
+or negative; all maximum-scoring candidates are retained, sorted by name.
+A tie is reported as a tie with no single haplogroup, not broken by tree depth.
+No positive evidence produces an empty candidate list.
+
+Unlike Yleaf's deepest-passing-node selection, this engine has no QC1/QC2/QC3
+score and does not use `--min-score`. The shared marker evidence thresholds
+still apply. Results go to `<outdir>/clade_finder/clade_finder.json`, with
+per-tree candidates, scores, root-to-terminal positive/negative counts,
+negative path conflicts, off-path positives and immediate child evidence.
+The report records tree and primary panel SHA-256 identities. Each candidate
+states whether the tree has no children, all immediate children tested
+negative, no immediate children were tested, or child evidence is partial or
+conflicting. These descriptions do not implement Clade Finder's separate
+basal check and do not establish that all descendants were tested.
+
+This first version accepts the same BAM/CRAM, dFASTA and VCF/BCF inputs as
+native Yleaf; microarray RAW ingestion and automatic dual-engine agreement
+are not included. There is no reference-tool parity or accuracy claim.
+Anything requiring YSEQ's actual code or data, including product-panel
+recommendations, remains outside this implementation under
+[#2172 (YSEQ-dependent work)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
+See [NOTICE](../NOTICE) for method attribution.
+
 Yleaf credits Arwin Ralf, Diego Montiel Gonzalez, Kaiyin Zhong, Manfred Kayser
 and Bram van Wersch at Erasmus MC. Cite Ralf et al.,
 *Molecular Biology and Evolution* 35(5):1291–1294 (2018),

@@ -28,6 +28,7 @@ export const opLabels: Readonly<Record<string, string>> = {
   "methylation/regions": "next.jobs.task.methylationRegions",
   "microarray/to-vcf": "next.jobs.task.microarrayToVcf",
   "dev/fake-data": "next.jobs.task.qcFakeData",
+  "qc/segments": "next.jobs.task.qcSegments",
   "reads/archive": "next.jobs.task.readsArchive",
   "reads/restore": "next.jobs.task.readsRestore",
   "ref/check": "next.jobs.task.refVerify",

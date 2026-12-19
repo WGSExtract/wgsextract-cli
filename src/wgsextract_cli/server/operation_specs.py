@@ -160,6 +160,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "qc/multiqc",
     "qc/vcf",
     "qc/contamination",
+    "qc/segments",
     "reads/align",
     "reads/realign",
     "reads/basecall",

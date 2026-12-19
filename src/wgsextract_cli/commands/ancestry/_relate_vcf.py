@@ -189,15 +189,25 @@ def record_density(vcf: str, header: str) -> float | None:
 
 
 def prepare(
-    vcf: str, header: str, sites_path: str, folder: Path, names: list[str]
+    vcf: str,
+    header: str,
+    sites_path: str,
+    folder: Path,
+    names: list[str],
+    *,
+    command: str = "ancestry relate",
 ) -> tuple[str, list[Coverage]]:
     """A bgzipped VCF of ``vcf``'s calls at the sites (REF and the site's ALT
     only), with missing autosomal sites hom-ref for whole-genome samples."""
     if is_gvcf(vcf, header):
+        alternative = (
+            "Give an all-sites VCF, or a variants-only VCF with an AF panel."
+            if command == "qc segments"
+            else "Give the BAM/CRAM, or a variants-only VCF called from it."
+        )
         raise WGSExtractError(
-            f"{vcf} is a gVCF; ancestry relate can't tell its no-call blocks from "
-            "reference blocks. Give the BAM/CRAM, or a variants-only VCF called "
-            "from it."
+            f"{vcf} is a gVCF; {command} can't tell its no-call blocks from "
+            f"reference blocks. {alternative}"
         )
     sites = read_sites(sites_path)
     text = _query(vcf, header, sites_path)
