@@ -166,7 +166,7 @@ def model_clair3_onnx(
     check: bool = True,
 ) -> CommandResult:
     """Export a pinned local Clair3 checkpoint to ONNX on Linux x64 (see ``ToolsModelClair3OnnxParams``)."""
-    from wgsextract_cli.commands.clair3_onnx import run_export
+    from wgsextract_cli.commands.tools.model_clair3_onnx import run_export
 
     return execute(params, run_export, progress=progress, cancel=cancel, check=check)
 

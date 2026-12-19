@@ -84,7 +84,7 @@ def register(
     add_arguments(clair3_onnx, ToolsModelClair3OnnxParams)
     clair3_onnx.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.clair3_onnx",
+            "wgsextract_cli.commands.tools.model_clair3_onnx",
             "run_export",
             ToolsModelClair3OnnxParams,
         )
