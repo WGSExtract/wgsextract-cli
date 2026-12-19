@@ -31,6 +31,8 @@ func TestPublicDownloadResourcePaths(t *testing.T) {
 		{"/v1/ref/downloads", "resource", "clinvar", 400, "use_data_downloads", "/v1/data/downloads"},
 		{"/v1/ref/downloads", "analysis", "health/pgs", 400, "use_data_downloads", "/v1/data/downloads"},
 		{"/v1/ref/downloads", "example", "example", 400, "use_data_downloads", "/v1/data/downloads"},
+		{"/v1/data/downloads", "typo", "example", 400, "usage", ""},
+		{"/v1/ref/downloads", "typo", "example", 400, "usage", ""},
 		{"/v1/downloads", "resource", "clinvar", 404, "", ""},
 	} {
 		t.Run(tc.path+"/"+tc.kind, func(t *testing.T) {

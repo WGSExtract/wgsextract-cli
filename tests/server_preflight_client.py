@@ -390,7 +390,18 @@ class _WorkerHarnessClient:
             )
 
         if method == "POST" and route in {"/data/downloads", "/ref/downloads"}:
-            if parsed.query:
+            if parsed.query or (
+                isinstance(body, dict)
+                and body.get("kind")
+                not in (
+                    "analysis",
+                    "reference",
+                    "example",
+                    "example-tag",
+                    "example-all",
+                    "resource",
+                )
+            ):
                 return 400, {
                     "error": {
                         "code": "usage",

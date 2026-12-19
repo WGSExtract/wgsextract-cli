@@ -233,6 +233,12 @@ func (s *Server) handleNativeV1Downloads(
 		writeHTTPError(w, publicDownloadUsageErr(), true)
 		return
 	}
+	switch kind {
+	case "analysis", "reference", "example", "example-tag", "example-all", "resource":
+	default:
+		writeHTTPError(w, publicDownloadUsageErr(), true)
+		return
+	}
 	if (kind == "reference") != (r.URL.Path == "/v1/ref/downloads") {
 		endpoint, code := "/v1/data/downloads", "use_data_downloads"
 		if kind == "reference" {
@@ -247,12 +253,6 @@ func (s *Server) handleNativeV1Downloads(
 			return
 		}
 	} else {
-		switch kind {
-		case "reference", "example", "example-tag", "example-all", "resource":
-		default:
-			writeHTTPError(w, publicDownloadUsageErr(), true)
-			return
-		}
 		if !publicDownloadIDRe.MatchString(identifier) || isAllASCIIDigitsString(identifier) {
 			writeHTTPError(w, publicDownloadUsageErr(), true)
 			return
