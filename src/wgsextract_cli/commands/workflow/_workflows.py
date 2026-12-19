@@ -373,7 +373,7 @@ def run_vcf_workflow(
         vep_step_engine,
     )
 
-    chain_mod = sys.modules.get(f"{__package__}.annotate.chain")
+    chain_mod = sys.modules.get("wgsextract_cli.commands.annotate.chain")
     skip_reason_fn = (
         getattr(chain_mod, "skip_reason", skip_reason)
         if chain_mod is not None

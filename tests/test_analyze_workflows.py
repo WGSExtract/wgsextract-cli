@@ -985,6 +985,7 @@ def test_batch_gen_refuses_two_alignments_with_one_sample_name(tmp_path: Path) -
 def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the #2606 lookup contract after the #2836 workflow module moves."""
     from types import SimpleNamespace
 
     from wgsextract_cli.commands.workflow import _results as _analyze_results
@@ -1047,6 +1048,7 @@ def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
 def test_2606_p7_run_vcf_workflow_honors_chain_monkeypatches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep annotation lookup on its canonical module after #2836."""
     from types import SimpleNamespace
 
     from wgsextract_cli.commands.annotate import chain

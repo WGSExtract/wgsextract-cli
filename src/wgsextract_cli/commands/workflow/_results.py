@@ -42,8 +42,8 @@ _T = TypeVar("_T")
 
 
 def _workflows_attr(name: str, default: _T) -> _T:
-    """Honor monkeypatches applied to ``commands._analyze_workflows`` when loaded."""
-    workflows = sys.modules.get(f"{__package__}._analyze_workflows")
+    """Honor monkeypatches applied to ``commands.workflow._workflows`` when loaded."""
+    workflows = sys.modules.get(f"{__package__}._workflows")
     if workflows is not None and hasattr(workflows, name):
         return cast(_T, getattr(workflows, name))
     return default
