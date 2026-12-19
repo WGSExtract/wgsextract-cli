@@ -197,7 +197,7 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 				Command:       "qc coverage",
 				Kind:          jobs.KindQuery,
 				Summary:       "Quick coverage estimate",
-				Certification: "tested",
+				Certification: "Tested",
 			},
 			{
 				Op:            "call/small",
@@ -205,7 +205,7 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 				Command:       "call small",
 				Kind:          jobs.KindJob,
 				Summary:       "Call small variants",
-				Certification: "tested",
+				Certification: "Tested",
 			},
 		},
 	}
@@ -244,6 +244,16 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 	descResp, descBody := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/ops/qc/coverage", nil, hdrs)
 	if descResp.StatusCode != http.StatusOK || !strings.Contains(descBody, `"command":"qc coverage"`) {
 		t.Fatalf("GET /v1/ops/qc/coverage = %d: %s", descResp.StatusCode, descBody)
+	}
+
+	var description any
+	decoder := json.NewDecoder(strings.NewReader(descBody))
+	decoder.UseNumber()
+	if err := decoder.Decode(&description); err != nil {
+		t.Fatalf("decode operation description: %v", err)
+	}
+	if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "OperationDescription", description); err != nil {
+		t.Fatalf("GET /v1/ops/qc/coverage violates OperationDescription schema: %v", err)
 	}
 
 	// 3. POST /v1/estimate enforces offline network=off and forwards caller_checks=1.

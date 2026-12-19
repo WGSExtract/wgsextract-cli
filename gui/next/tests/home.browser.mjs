@@ -2941,6 +2941,8 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
       route.fulfill({
         json: {
           ...operation,
+          certification: "Tested",
+          command: "",
           params: { properties: { [field]: { ...schema, "x-ui-label": label } } },
         },
       })

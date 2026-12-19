@@ -152,13 +152,18 @@ fields preserve the old map writer's bytes.
 
 The producer audit covers Python `Operation.describe`/`describe_http` and the
 plan-helper forwarding path; Go only forwards the validated description. All
-eight producer fields are in the schema. Current and shipped desktop readers
-(v0.15.0, v0.16.0, v0.17.0 and v0.17.2) consume `op`, `params` and the optional
-`destructive_allowed` flag; no reader requires an extra envelope field. Closing
-the envelope removes formerly accepted empty/incomplete objects, null or wrongly
-typed fields, unknown enum values and extra properties, not any shipped producer
-output. Browser description fixtures now include the required fields.
-
+eight producer fields are in the schema. Current and shipped guided desktop
+readers (v0.15.0, v0.16.0, v0.17.0 and v0.17.2) consume `op`, `params` and the
+optional `destructive_allowed` flag. The separate Tools path fetches descriptions
+through `gui/next/src/tools/api.ts:describe`; `tools/Preflight.svelte` reads
+`command` and `certification` (with `op` and parameter-schema fallbacks), and
+`tools/destructive-confirm.ts:needsDestructiveConfirmation` reads `destructive`
+and `params`. `batch/review-analyses.ts:reviewAnalyses` uses the same fetcher and
+reads `op`, `params` and `kind`. All these fields are retained; no reader requires
+an extra envelope field. Closing the envelope removes formerly accepted
+empty/incomplete objects, null or wrongly typed fields, unknown enum values and
+extra properties, not any shipped producer output. Browser description fixtures
+now include the required fields.
 
 ### Capabilities audit and compatibility decision (#2839, Q49)
 
