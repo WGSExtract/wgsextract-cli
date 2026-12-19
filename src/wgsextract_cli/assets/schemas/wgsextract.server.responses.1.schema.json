@@ -221,7 +221,8 @@
         "logical_cpus",
         "memory_bytes",
         "gpu"
-      ]
+      ],
+      "additionalProperties": false
     },
     "RepairTarget": {
       "type": "object",

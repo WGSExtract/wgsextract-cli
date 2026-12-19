@@ -30,7 +30,9 @@ async function routePgsMissing(page, op, extraDiagnostics = () => []) {
   await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
   await page.route("**/v1/ops/health/pgs", (route) => route.fulfill({ json: op }));
-  await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+  await page.route("**/v1/system", (route) =>
+    route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+  );
   await page.route("**/v1/estimate*", (route) =>
     route.fulfill({
       json: {
@@ -173,7 +175,9 @@ test(
     await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
     await page.route("**/v1/ops/annotate/clinvar", (route) => route.fulfill({ json: op }));
-    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/system", (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
     await page.route("**/v1/estimate*", (route) =>
       route.fulfill({
         json: installed
@@ -425,7 +429,9 @@ test(
             const key = route.request().url().split("/v1/ops/")[1];
             return route.fulfill({ json: ops[key] });
           });
-          await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+          await page.route("**/v1/system", (route) =>
+            route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+          );
           await page.route("**/v1/estimate*", (route) => {
             const { op } = route.request().postDataJSON();
             return route.fulfill({
@@ -745,7 +751,9 @@ test(
     await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
     await page.route("**/v1/ops/annotate/clinvar", (route) => route.fulfill({ json: op }));
-    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/system", (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
     await page.route("**/v1/estimate*", (route) =>
       route.fulfill({
         json: finished
