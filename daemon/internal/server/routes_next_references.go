@@ -1142,7 +1142,11 @@ func (s *Server) callUpstreamDownload(ctx context.Context, ws workspaceSnapshot,
 	if err != nil {
 		return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Message: err.Error()}
 	}
-	u := url.URL{Scheme: ws.upstream.Scheme, Host: ws.upstream.Host, Path: "/v1/downloads"}
+	pathname := "/v1/data/downloads"
+	if body["kind"] == "reference" {
+		pathname = "/v1/ref/downloads"
+	}
+	u := url.URL{Scheme: ws.upstream.Scheme, Host: ws.upstream.Host, Path: pathname}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(encoded))
 	if err != nil {
 		return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Message: err.Error()}

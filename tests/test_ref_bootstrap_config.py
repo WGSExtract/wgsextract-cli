@@ -238,7 +238,7 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
 
     with _serve(tmp_path, [library], network="off") as client:
         status, error = client.request(
-            "POST", "/downloads", {"kind": "resource", "id": "bootstrap"}
+            "POST", "/data/downloads", {"kind": "resource", "id": "bootstrap"}
         )
         assert (status, error["error"]["code"]) == (403, "path_not_allowed")
 

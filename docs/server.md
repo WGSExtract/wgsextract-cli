@@ -151,7 +151,8 @@ which have their own sessions. The separate review preview remains read-only.
 Routes the installed CLI does not implement still return its normal 404.
 
 For a first-time transfer in Next, the desktop host uses the guarded
-`POST /v1/downloads` contract. It covers catalog genomes, public examples
+`POST /v1/ref/downloads` contract for catalog genomes and
+`POST /v1/data/downloads` for public examples
 (one, by tag, or all), and selected annotation, VEP, and test-genome installers.
 Review is offline and binds the selected files, origins, destination, and
 transfer options to the request. The generic `/v1/ops/*` desktop bridge stays
@@ -202,7 +203,8 @@ external locations or replace config values.
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
 | `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
-| `POST /v1/downloads` | Review a scoped catalog or public resource download offline, or start the reviewed transfer |
+| `POST /v1/ref/downloads` | Review a catalog reference-genome download offline, or start the reviewed transfer (`kind: reference`) |
+| `POST /v1/data/downloads` | Review a public dataset, example or analysis download offline, or start the reviewed transfer (all other download kinds) |
 | `POST /v1/jobs/{id}/alternate-output` | Check (`?check=1`) or submit an offline attempt with `{"outdir": "..."}`. Submission requires `X-WGSE-Job-ID`. |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf export` output; see [Lookups](#lookups) |

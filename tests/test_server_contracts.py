@@ -1976,3 +1976,40 @@ def test_2181_job_detail_emits_recipe_selector_for_consolidated_ref_modes() -> N
         detail = job.detail()
         validate(detail, "JobDetail")
         assert detail.get("recipe_selector") == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "kinds"),
+    [
+        ("/v1/ref/downloads", ["reference"]),
+        (
+            "/v1/data/downloads",
+            ["example", "example-tag", "example-all", "resource", "analysis"],
+        ),
+    ],
+)
+def test_2835_download_resource_contracts(path: str, kinds: list[str]) -> None:
+    paths = openapi_document()["paths"]
+    assert "/v1/downloads" not in paths
+    contract = paths[path]["post"]
+    request = contract["requestBody"]["content"]["application/json"]["schema"]
+    validator = Draft202012Validator(request)
+    for kind in kinds:
+        validator.validate({"kind": kind, "id": "example"})
+        validator.validate(
+            {
+                "kind": kind,
+                "id": "example",
+                "plan": "a" * 64,
+                "network": "full",
+                "allow_large_download": False,
+            }
+        )
+    other = "resource" if kinds == ["reference"] else "reference"
+    assert not validator.is_valid({"kind": other, "id": "example"})
+    assert contract["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/DownloadRerun"
+    }
+    assert contract["responses"]["202"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/Job"
+    }
