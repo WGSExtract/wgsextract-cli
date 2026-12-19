@@ -105,6 +105,86 @@ CI_POLICY = True
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 
+@pytest.mark.skipif(shutil.which("gofmt") is None, reason="requires the Go toolchain")
+@pytest.mark.parametrize(
+    ("source", "expected", "listed"),
+    [
+        ("package example\n\nvar answer = 42\n", 0, False),
+        ("package example\nvar answer=42\n", 1, True),
+        ("package example\nfunc {\n", 2, False),
+    ],
+)
+@pytest.mark.parametrize("changed_files", [False, True], ids=["ci", "hook"])
+def test_2875_gofmt_check_rejects_unformatted_sources(
+    tmp_path: Path, source: str, expected: int, listed: bool, changed_files: bool
+) -> None:
+    root = WORKFLOWS.parents[1]
+    script = tmp_path / "scripts" / "ci_gofmt.py"
+    script.parent.mkdir()
+    shutil.copyfile(root / "scripts" / "ci_gofmt.py", script)
+    go_file = tmp_path / "daemon" / "internal" / "example.go"
+    go_file.parent.mkdir(parents=True)
+    go_file.write_text(source, encoding="utf-8")
+    args = [str(go_file.relative_to(tmp_path))] if changed_files else []
+    result = subprocess.run(
+        [sys.executable, "scripts/ci_gofmt.py", *args],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected, result.stderr
+    assert ("example.go" in result.stdout) is listed
+    assert go_file.read_text(encoding="utf-8") == source
+
+
+def test_2875_gofmt_hook_and_go_job_use_the_shared_check() -> None:
+    root = WORKFLOWS.parents[1]
+    config = yaml.safe_load(
+        (root / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    )
+    hook = next(
+        hook
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+        if hook["id"] == "gofmt"
+    )
+    # contract: the hook must use Pixi's Go-bearing dev environment and shared checker.
+    assert shlex.split(hook["entry"]) == [
+        "pixi",
+        "run",
+        "-e",
+        "dev",
+        "-x",
+        "python",
+        "scripts/ci_gofmt.py",
+    ]
+    assert hook["language"] == "system"
+    assert hook.get("pass_filenames", True)
+    assert re.search(hook["files"], "daemon/internal/example.go")
+    assert re.search(hook["files"], "daemon/example.go")
+    assert not re.search(hook["files"], "other/example.go")
+    workflow = yaml.safe_load((WORKFLOWS / "gui-ci.yml").read_text(encoding="utf-8"))
+    assert "scripts/ci_gofmt.py" in workflow[True]["pull_request"]["paths"]
+    steps = workflow["jobs"]["checks"]["steps"]
+    setup = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/setup-gui"
+    )
+    check = next(
+        i for i, step in enumerate(steps) if step.get("name") == "Check Go formatting"
+    )
+    build = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name") == "Test and build wgsextractd"
+    )
+    assert setup < check < build
+    assert steps[check]["run"] == "python3 scripts/ci_gofmt.py"
+    assert steps[check]["working-directory"] == "."
+
+
 @pytest.mark.parametrize("result", ["skipped", "failure", "error", "empty"])
 def test_1199_optional_ci_rejects_skipped_or_empty_results(
     tmp_path: Path, result: str
