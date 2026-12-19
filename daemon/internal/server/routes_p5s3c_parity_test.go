@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
@@ -133,10 +135,59 @@ func TestNextSettingsParityAndWorkingCopiesRoutes(t *testing.T) {
 	ts, _ := startDesktopTestServer(t, srv)
 	headers := map[string]string{auth.APITokenHeader: testDesktopToken}
 
-	// 1. POST /api/next/settings returns full parity fields, labels, and manifest defaults.
-	resp, payload := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, headers)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /api/next/settings status=%d body=%+v", resp.StatusCode, payload)
+	// 1. Hold settings after its bundle snapshot, then commit a real bundle switch.
+	// The delayed response must not pair A's fields with B's generation (#2215).
+	srv.bundleMu.RLock()
+	initialGen := srv.bundleGeneration
+	srv.bundleMu.RUnlock()
+	readEntered := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var readOnce, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRead) }) }
+	srv.onSettingsDiskRead = func(kind, _ string) {
+		if kind == "config_toml" {
+			readOnce.Do(func() {
+				close(readEntered)
+				<-releaseRead
+			})
+		}
+	}
+	settingsRec := httptest.NewRecorder()
+	settingsDone := make(chan struct{})
+	go func() {
+		defer close(settingsDone)
+		srv.Handler().ServeHTTP(settingsRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/next/settings", []byte(`{}`), nil))
+	}()
+	defer func() {
+		release()
+		<-settingsDone
+	}()
+	select {
+	case <-readEntered:
+	case <-settingsDone:
+		t.Fatalf("settings returned before disk-read barrier: %d %s", settingsRec.Code, settingsRec.Body.String())
+	}
+	replacement := filepath.Join(tmp, "replacement")
+	writeMinimalBundleManifest(t, replacement, "replacement")
+	srv.RememberPickedBundle(replacement)
+	resp, switched := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/bundle/load", map[string]any{"path": replacement}, headers)
+	srv.bundleMu.RLock()
+	replacementGen := srv.bundleGeneration
+	srv.bundleMu.RUnlock()
+	if resp.StatusCode != http.StatusOK || replacementGen <= initialGen {
+		t.Fatalf("bundle switch failed to advance generation: %d %+v", resp.StatusCode, switched)
+	}
+	release()
+	<-settingsDone
+	var payload map[string]any
+	if err := json.Unmarshal(settingsRec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if settingsRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/next/settings status=%d body=%+v", settingsRec.Code, payload)
+	}
+	if payload["bundleGeneration"] != float64(initialGen) || payload["bundleWorkspace"] != bundleRoot {
+		t.Fatalf("delayed settings mixed bundle snapshots: generation=%v root=%v, want %d %s", payload["bundleGeneration"], payload["bundleWorkspace"], initialGen, bundleRoot)
 	}
 	values, _ := payload["values"].(map[string]any)
 	if values["keep_awake"] != false || values["atomic_outputs"] != false {
