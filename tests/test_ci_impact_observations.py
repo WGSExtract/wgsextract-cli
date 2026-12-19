@@ -7,11 +7,7 @@ from types import SimpleNamespace
 from coverage import Coverage
 from pytest_cov.plugin import TestContextPlugin as PytestCovContexts
 
-from scripts.ci_impact_observations import (
-    FileContextPlugin,
-    Observations,
-    read_observations,
-)
+from scripts.ci_impact_observations import Observations, read_observations
 
 CI_POLICY = True
 
@@ -44,6 +40,8 @@ RUNS = (
 
 
 def _observe(tmp_path: Path, per_file: bool) -> tuple[Coverage, Observations]:
+    from scripts.ci_impact_observations import FileContextPlugin
+
     tmp_path.mkdir()
     source = tmp_path / "module.py"
     source.write_text(MODULE, encoding="utf-8")
