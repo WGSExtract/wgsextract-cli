@@ -52,7 +52,8 @@ publishes only after preflight passes.
    download links until `release.yml` finishes preflight and publishes every
    asset. Once published, `release-watch` triggers `pages.yml` and *App
    release watch*, and `scripts/update_site_release.py --from-github --verify-urls --pin-to-verified`
-   updates both public sites and the install guide in one atomic write
+   updates both public sites and the install guide using staged per-file
+   replacement with best-effort rollback
    (and `wgsextract.github.io`'s v6 row via
    `scripts/update_main_site.py`) only after confirming the new release and
    all its installer and archive files are available.
@@ -61,9 +62,11 @@ publishes only after preflight passes.
    source of truth, not the candidate version in `pyproject.toml`.
    `python scripts/validate_site_sources.py` checks current/published version
    claims, release links and installer filenames in both sites and the install
-   guide against that tag, without network access. Historical release mentions
-   stay unchanged. Run this check after updating the published pin; do not
-   bump individual pages by hand.
+   guide against that tag, without network access. Promotion updates only
+   managed current-release claims, links and filenames. Explicit historical
+   lines starting with `Since v`, `Historical note:`, or `Releases v… and earlier`
+   stay unchanged, including their links. Run this check after updating the
+   published pin; do not bump individual pages by hand.
 
 2. **Write the release notes** in `docs/release-notes/vX.Y.Z.md`, in the same
    PR: what users get, under `## Changed`, `## New` and `## Fixes`, plus

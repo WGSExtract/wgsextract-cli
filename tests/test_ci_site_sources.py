@@ -6,6 +6,7 @@ import importlib
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -15,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from scripts.site_source_validation import PUBLISHED_VERSION_FILES
 from tests.ci_routing_helpers import stage_router
 
 CI_POLICY = True
@@ -70,7 +70,14 @@ def sites(tmp_path: Path) -> Path:
         source = root / "site_src"
         source.mkdir()
         (source / "page.md").write_text(PAGE, encoding="utf-8")
-    for relative in PUBLISHED_VERSION_FILES:
+    for relative in (
+        "site_src/index.md",
+        "site_src/install.md",
+        "gui/site_src/index.md",
+        "gui/site_src/docs.md",
+        "gui/site_src/wgsextract.md",
+        "docs/installation.md",
+    ):
         destination = tmp_path / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, destination)
@@ -162,7 +169,6 @@ def test_1707_both_site_source_gates_report_invalid_markdown(
     [
         ("site_src/install.md", "WGS Extract CLI v{version} uses Pixi"),
         ("docs/installation.md", "Published v{version} `install_windows.bat`"),
-        ("docs/installation.md", "installer shipped in v{version} does not write"),
         ("gui/site_src/docs.md", "Current app and CLI: v{version}"),
         ("gui/site_src/wgsextract.md", "WGSExtract CLI v{version}"),
         ("site_src/index.md", "releases/tag/v{version}"),
@@ -175,10 +181,8 @@ def test_1707_both_site_source_gates_report_invalid_markdown(
 def test_2787_site_validation_rejects_stale_published_versions(
     sites: Path, relative: str, claim: str
 ) -> None:
-    from scripts.site_source_validation import PUBLISHED_VERSION_ANCHOR
-
     home = (sites / "site_src/index.md").read_text(encoding="utf-8")
-    anchor = PUBLISHED_VERSION_ANCHOR.search(home)
+    anchor = re.search(r"The current release is \[v(\d+\.\d+\.\d+)\]", home)
     assert anchor is not None
     current = claim.format(version=anchor[1])
     stale = claim.format(version="0.0.1")
@@ -202,11 +206,9 @@ def test_2787_site_validation_rejects_stale_published_versions(
 def test_2787_site_validation_requires_one_published_pin(
     sites: Path, duplicate: bool
 ) -> None:
-    from scripts.site_source_validation import PUBLISHED_VERSION_ANCHOR
-
     path = sites / "site_src/index.md"
     text = path.read_text(encoding="utf-8")
-    anchor = PUBLISHED_VERSION_ANCHOR.search(text)
+    anchor = re.search(r"The current release is \[v(\d+\.\d+\.\d+)\]", text)
     assert anchor is not None
     text = (
         text + "\n" + anchor[0]
@@ -218,7 +220,8 @@ def test_2787_site_validation_requires_one_published_pin(
     result = run_validator(sites)
 
     assert result.returncode == 1
-    assert "site_src/index.md: expected one current-release marker" in result.stderr
+    assert "site_src/index.md" in result.stderr
+    assert "expected one current-release marker" in result.stderr
 
 
 def test_2787_site_validation_keeps_published_pin_independent_of_candidate(
@@ -320,3 +323,47 @@ def test_1781_shared_site_validator_runs_pages_and_policy_not_product_suites(
     assert selected["cli"] == "false"
     assert selected["ci"] == "true"
     assert json.loads(selected["ci_tests"]) == [test.as_posix()]
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_2787_validator_rejects_missing_or_duplicate_install_marker(
+    sites: Path, duplicate: bool
+) -> None:
+    path = sites / "docs/installation.md"
+    text = path.read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if "| Published v" in line)
+    path.write_text(
+        text + "\n" + row if duplicate else text.replace(row, ""), encoding="utf-8"
+    )
+
+    result = run_validator(sites, in_process=False)
+
+    assert result.returncode == 1
+    assert "expected one published Windows installer marker" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_2787_validator_public_entrypoint_rejects_stale_fixture(sites: Path) -> None:
+    path = sites / "docs/installation.md"
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write("\nPublished v0.0.1 Windows installer\n")
+
+    result = run_validator(sites, in_process=False)
+
+    assert result.returncode == 1
+    assert "docs/installation.md" in result.stderr
+    assert "published version v0.0.1 disagrees" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_2787_validator_accepts_explicit_historical_release_link(sites: Path) -> None:
+    path = sites / "site_src/install.md"
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(
+            "\nSince v0.16.1, see [v0.16.1 release notes]"
+            "(https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.16.1).\n"
+        )
+
+    result = run_validator(sites)
+
+    assert result.returncode == 0, result.stderr

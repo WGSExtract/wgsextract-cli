@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 FRONT_MATTER_DELIMITER = "---"
 KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+INSTALL_DOC_VERSION_ANCHOR = re.compile(
+    r"Published v(\d+\.\d+\.\d+) `install_windows\.bat`"
+)
 PUBLISHED_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
 PUBLISHED_VERSION_FILES = (
     "site_src/index.md",
@@ -37,6 +40,20 @@ PUBLISHED_VERSION_PATTERNS = (
 )
 
 
+HISTORICAL_RELEASE_LINE = re.compile(
+    r"^\s*(?:Since v\d|Historical(?: note)?:|Releases v.* and earlier)",
+    re.IGNORECASE,
+)
+
+
+def published_version_matches(line: str) -> Iterator[re.Match[str]]:
+    """Match managed current claims; explicitly historical lines are not managed."""
+    if HISTORICAL_RELEASE_LINE.match(line):
+        return
+    for pattern in PUBLISHED_VERSION_PATTERNS:
+        yield from pattern.finditer(line)
+
+
 def validate_published_versions(root: Path) -> list[str]:
     """Keep public release claims on the CLI home page's published-release pin.
 
@@ -56,12 +73,16 @@ def validate_published_versions(root: Path) -> list[str]:
         if not path.is_file():
             errors.append(f"{relative}: missing published-release page")
             continue
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            versions = {
-                match[1]
-                for pattern in PUBLISHED_VERSION_PATTERNS
-                for match in pattern.finditer(line)
-            }
+        text = path.read_text(encoding="utf-8")
+        if (
+            relative == "docs/installation.md"
+            and len(INSTALL_DOC_VERSION_ANCHOR.findall(text)) != 1
+        ):
+            errors.append(
+                f"{relative}: expected one published Windows installer marker"
+            )
+        for number, line in enumerate(text.splitlines(), 1):
+            versions = {match[1] for match in published_version_matches(line)}
             for version in sorted(versions - {published}):
                 errors.append(
                     f"{relative}:{number}: published version v{version} disagrees with "
