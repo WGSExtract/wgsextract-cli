@@ -29,6 +29,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     pacbio_platform,
     refuse_mixed_platforms,
 )
+from wgsextract_cli.core.artifact_checks import require_consumable
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import PIXI_TOOL_ENVS, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -325,11 +326,15 @@ def _record_calls(out_vcf: str, role: str, ref: str, region: str | None) -> None
 
 DEFAULT_CNVPYTOR_BIN_SIZE = 10_000
 _CNVPYTOR_OFFLINE_SHIM = (
-    "import sys, cnvpytor.genome as g, cnvpytor.__main__ as m; "
+    "import os, sys, cnvpytor.genome as g, cnvpytor.__main__ as m; "
     "g.Genome.check_resources = classmethod(lambda cls: True); "
+    "[spec.pop(k, None) for spec in g.Genome.reference_genomes.values() "
+    "for k in ('gc_file', 'mask_file') "
+    "if k in spec and not os.path.exists(str(spec[k]))]; "
     "sys.argv = ['cnvpytor', *sys.argv[1:]]; "
     "m.main()"
 )
+_SAFE_INTERNAL_SAMPLE = "sample"
 
 
 def _sample_id_for_alignment(input_file: str, ref: str) -> str:
@@ -344,9 +349,9 @@ def _sample_id_for_alignment(input_file: str, ref: str) -> str:
 
 
 def _cnvpytor_command(args: list[str]) -> list[str]:
-    """Build a cnvpytor command, bypassing its startup resource check when
-    running from its Pixi environment so offline ``-gc <fasta>`` runs work
-    without ``cnvpytor -download``."""
+    """Build a cnvpytor command, bypassing its startup resource check and
+    missing built-in GC/mask files when running from its Pixi environment so
+    offline ``-gc <fasta>`` runs work on recognized human builds too."""
     tool_cmd = get_tool_path("cnvpytor")
     if tool_cmd and is_pixi_tool_command(tool_cmd):
         import shlex
@@ -374,6 +379,113 @@ def _validate_cnvpytor_bin_size(bin_size: int | None) -> int:
             f"--bin-size must be a positive multiple of 100 for CNVpytor (got {resolved})."
         )
     return resolved
+
+
+def _prepare_aux_snv_vcf(
+    vcf_path: str,
+    input_file: str,
+    ref: str,
+    work: str,
+    *,
+    single_sample_copy: bool,
+) -> tuple[str, str]:
+    """Validate an auxiliary SNV VCF against ``input_file`` and ``ref``,
+    resolve the matching sample, and optionally write a single-sample indexed
+    working copy for callers that reject cohort VCFs."""
+    verify_paths_exist({"--vcf-input": vcf_path})
+    listed = run_command(["bcftools", "query", "-l", vcf_path], capture_output=True)
+    vcf_samples = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
+    if not vcf_samples:
+        raise UsageError(f"Auxiliary SNV VCF has no sample columns: {vcf_path}")
+    aln_samples = set(read_group_samples(get_bam_header(input_file, ref)))
+    if len(vcf_samples) == 1:
+        selected = vcf_samples[0]
+    else:
+        aln_sample = next(iter(aln_samples)) if len(aln_samples) == 1 else None
+        if aln_sample is not None and aln_sample in vcf_samples:
+            selected = aln_sample
+        else:
+            raise UsageError(
+                f"Auxiliary SNV VCF {vcf_path} has {len(vcf_samples)} samples "
+                "and does not unambiguously match the alignment read-group "
+                "sample; subset it to one sample first."
+            )
+    require_consumable(
+        [("input", input_file), ("vcf_input", vcf_path)],
+        reference=ref,
+        same_sample=True,
+        selected_samples={"vcf_input": selected},
+    )
+    if single_sample_copy and len(vcf_samples) > 1:
+        subset = str(Path(work, "aux_snv.vcf.gz"))
+        run_command(["bcftools", "view", "-s", selected, "-Oz", "-o", subset, vcf_path])
+        run_command(["tabix", "-f", "-p", "vcf", subset])
+        return subset, selected
+    return vcf_path, selected
+
+
+def _normalize_cnv_vcf(
+    source: Path,
+    dest: Path,
+    *,
+    sample_id: str,
+    contigs: list[tuple[str, int]],
+    intervals: Intervals | None,
+    work: Path,
+) -> Path:
+    """Decompress if gzipped, drop blank lines, ensure contig headers and a
+    single ``sample_id`` sample column, and optionally filter to ``intervals``."""
+    opener = gzip.open if source.suffix.lower() == ".gz" else open
+    clean_sample = sample_id.replace("\t", "_").replace("\n", "_").replace("\r", "_")
+    has_contigs = False
+    has_format_gt = False
+    raw_lines: list[str] = []
+    with opener(source, "rt", encoding="utf-8") as reader:
+        for line in reader:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("##contig="):
+                has_contigs = True
+            elif stripped.startswith("##FORMAT=<ID=GT,"):
+                has_format_gt = True
+            raw_lines.append(stripped)
+
+    plain = work / "normalized.vcf"
+    with plain.open("w", encoding="utf-8", newline="\n") as writer:
+        for line in raw_lines:
+            if line.startswith("#CHROM"):
+                if not has_format_gt:
+                    writer.write(
+                        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                    )
+                if not has_contigs:
+                    for name, length in contigs:
+                        writer.write(f"##contig=<ID={name},length={length}>\n")
+                cols = line.split("\t")
+                if len(cols) <= 8:
+                    cols = [*cols[:8], "FORMAT", clean_sample]
+                elif len(cols) == 9:
+                    cols.append(clean_sample)
+                else:
+                    cols[9] = clean_sample
+                writer.write("\t".join(cols) + "\n")
+            else:
+                writer.write(line + "\n")
+
+    if intervals is None:
+        if plain != dest:
+            plain.replace(dest)
+        return dest
+
+    bed = work / "filter.bed"
+    write_bed_intervals(bed, intervals)
+    bgz = work / "normalized.vcf.gz"
+    with bgz.open("wb") as bgz_out:
+        run_command(["bgzip", "-c", str(plain)], stdout=bgz_out)
+    run_command(["tabix", "-f", "-p", "vcf", str(bgz)])
+    run_command(["bcftools", "view", "-R", str(bed), "-Ov", "-o", str(dest), str(bgz)])
+    return dest
 
 
 def _cnv_caller(params: CallCnvParams) -> tuple[str, str]:
@@ -434,8 +546,6 @@ def _select_cnv_caller(params: CallCnvParams) -> CallCnvParams:
 def run_cnv_cnvpytor(params: CallCnvParams) -> None:
     """``call cnv --caller cnvpytor`` into ``cnv.cnvpytor.vcf.gz``."""
     bin_size = _validate_cnvpytor_bin_size(params.bin_size)
-    if params.vcf_input is not None:
-        verify_paths_exist({"--vcf-input": str(params.vcf_input)})
     verify_dependencies(["cnvpytor", "bcftools", "bgzip", "tabix", "samtools"])
     log_dependency_info(["cnvpytor", "bcftools", "bgzip", "tabix", "samtools"])
     setup = setup_caller(
@@ -445,86 +555,99 @@ def run_cnv_cnvpytor(params: CallCnvParams) -> None:
 
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
 
+    input_file = str(Path(params.input).resolve())
+    ref_abs = str(Path(ref).resolve())
     out_vcf = str(Path(outdir, vcf_output_name(params.input, "cnv", caller="cnvpytor")))
     logging.info(
         LOG_MESSAGES["vcf_calling_cnv"].format(caller="cnvpytor", output=out_vcf)
     )
-    sample_id = _sample_id_for_alignment(str(params.input), ref)
+    sample_id = _sample_id_for_alignment(input_file, ref_abs)
+    contigs = _reference_contigs(ref_abs)
 
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_cnvpytor_"
     ) as work:
-        pytor_file = str(Path(work, f"{sample_id}.pytor"))
-        raw_vcf = str(Path(work, "cnvpytor.vcf"))
-        base = ["-root", pytor_file, "-j", str(threads)]
+        work_path = Path(work)
+        pytor_name = f"{_SAFE_INTERNAL_SAMPLE}.pytor"
+        raw_vcf_name = "cnvpytor.vcf"
+        raw_vcf = work_path / raw_vcf_name
+        aux_vcf: str | None = None
+        aux_sample: str | None = None
+        if params.vcf_input is not None:
+            aux_vcf, aux_sample = _prepare_aux_snv_vcf(
+                str(Path(params.vcf_input).resolve()),
+                input_file,
+                ref_abs,
+                work,
+                single_sample_copy=False,
+            )
+
+        base = ["-root", pytor_name, "-j", str(threads)]
         chrom_args = (
             ["-chrom", *setup.intervals.keys()] if setup.intervals is not None else []
         )
-        with _region_input_bam(
-            str(params.input), setup.intervals, outdir, ref, "CNV"
-        ) as input_file:
-            rd_args = [*base, *chrom_args, "-rd", input_file]
-            if input_file.lower().endswith(".cram"):
-                rd_args.extend(["-T", ref])
-            steps: list[list[str]] = [
-                rd_args,
-                [*base, *chrom_args, "-gc", ref],
-                [*base, *chrom_args, "-his", str(bin_size)],
-                [*base, *chrom_args, "-partition", str(bin_size)],
-            ]
-            if params.vcf_input is not None:
-                steps.extend(
-                    [
-                        [*base, *chrom_args, "-vcf", str(params.vcf_input)],
-                        [*base, *chrom_args, "-baf", str(bin_size)],
-                        [*base, *chrom_args, "-call", "combined", str(bin_size)],
-                    ]
+        rd_args = [*base, *chrom_args, "-rd", input_file]
+        if input_file.lower().endswith(".cram"):
+            rd_args.extend(["-T", ref_abs])
+        steps: list[list[str]] = [
+            rd_args,
+            [*base, *chrom_args, "-gc", ref_abs],
+            [*base, *chrom_args, "-his", str(bin_size)],
+            [*base, *chrom_args, "-partition", str(bin_size)],
+        ]
+        if aux_vcf is not None:
+            vcf_step = [*base, *chrom_args, "-vcf", aux_vcf]
+            if aux_sample is not None:
+                vcf_step.extend(["-sample", aux_sample])
+            steps.extend(
+                [
+                    vcf_step,
+                    [*base, *chrom_args, "-baf", str(bin_size)],
+                    [*base, *chrom_args, "-call", "combined", str(bin_size)],
+                ]
+            )
+        else:
+            steps.append([*base, *chrom_args, "-call", str(bin_size)])
+        try:
+            for step_args in steps:
+                run_command(_cnvpytor_command(step_args), cwd=work)
+            view_script = work_path / "export.txt"
+            lines = []
+            if aux_vcf is not None:
+                lines.append("set callers combined_mosaic")
+            lines.extend(
+                [
+                    f"set print_filename {raw_vcf_name}",
+                    "print calls",
+                    "quit",
+                ]
+            )
+            with view_script.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.write("\n".join(lines) + "\n")
+            with view_script.open("r", encoding="utf-8") as stdin_file:
+                run_command(
+                    _cnvpytor_command([*base, "-view", str(bin_size)]),
+                    stdin=stdin_file,
+                    cwd=work,
                 )
-            else:
-                steps.append([*base, *chrom_args, "-call", str(bin_size)])
-            try:
-                for step_args in steps:
-                    run_command(_cnvpytor_command(step_args))
-                view_script = Path(work, "export.txt")
-                lines = []
-                if params.vcf_input is not None:
-                    lines.append("set callers combined_mosaic")
-                lines.extend(
-                    [
-                        f"set print_filename {raw_vcf}",
-                        "print calls",
-                        "quit",
-                    ]
-                )
-                view_script.write_text("\n".join(lines) + "\n", encoding="utf-8")
-                with view_script.open("r", encoding="utf-8") as stdin_file:
-                    run_command(
-                        _cnvpytor_command([*base, "-view", str(bin_size)]),
-                        stdin=stdin_file,
-                    )
-            except subprocess.CalledProcessError as e:
-                raise WGSExtractError(
-                    f"CNVpytor CNV calling failed with exit code {e.returncode}"
-                ) from e
-        if not Path(raw_vcf).is_file():
+        except subprocess.CalledProcessError as e:
+            raise WGSExtractError(
+                f"CNVpytor CNV calling failed with exit code {e.returncode}"
+            ) from e
+        if not raw_vcf.is_file():
             raise WGSExtractError(
                 f"CNVpytor did not write the expected VCF output: {raw_vcf}"
             )
-        publish_called_vcf(out_vcf, source=raw_vcf)
+        final_plain = _normalize_cnv_vcf(
+            raw_vcf,
+            work_path / "final.vcf",
+            sample_id=sample_id,
+            contigs=contigs,
+            intervals=setup.intervals,
+            work=work_path,
+        )
+        publish_called_vcf(out_vcf, source=str(final_plain))
     _record_calls(out_vcf, "copy_number_variants", ref, params.region)
-
-
-def _clean_vcf_to_plain(source: Path, dest: Path) -> Path:
-    """Decompress if gzipped and drop blank lines so bgzip + tabix succeed."""
-    opener = gzip.open if source.suffix.lower() == ".gz" else open
-    with (
-        opener(source, "rt", encoding="utf-8") as reader,
-        dest.open("w", encoding="utf-8") as writer,
-    ):
-        for line in reader:
-            if line.strip():
-                writer.write(line)
-    return dest
 
 
 def _spectre_vcf_path(spectre_out: Path, sample_id: str) -> Path:
@@ -542,8 +665,6 @@ def _spectre_vcf_path(spectre_out: Path, sample_id: str) -> Path:
 
 def run_cnv_spectre(params: CallCnvParams) -> None:
     """``call cnv --caller spectre`` into ``cnv.spectre.vcf.gz``."""
-    if params.vcf_input is not None:
-        verify_paths_exist({"--vcf-input": str(params.vcf_input)})
     verify_dependencies(
         ["spectre", "mosdepth", "bcftools", "bgzip", "tabix", "samtools"]
     )
@@ -557,67 +678,84 @@ def run_cnv_spectre(params: CallCnvParams) -> None:
 
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
 
+    input_file = str(Path(params.input).resolve())
+    ref_abs = str(Path(ref).resolve())
     out_vcf = str(Path(outdir, vcf_output_name(params.input, "cnv", caller="spectre")))
     logging.info(
         LOG_MESSAGES["vcf_calling_cnv"].format(caller="spectre", output=out_vcf)
     )
-    sample_id = _sample_id_for_alignment(str(params.input), ref)
+    sample_id = _sample_id_for_alignment(input_file, ref_abs)
+    contigs = _reference_contigs(ref_abs)
 
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_spectre_"
     ) as work:
-        mosdepth_prefix = str(Path(work, "mosdepth"))
-        spectre_out = Path(work, "spectre_out")
-        spectre_out.mkdir(parents=True, exist_ok=True)
-        with _region_input_bam(
-            str(params.input), setup.intervals, outdir, ref, "CNV"
-        ) as input_file:
-            mosdepth_cmd = [
-                "mosdepth",
-                "-t",
-                str(threads),
-                "-x",
-                "-n",
-                "-b",
-                "1000",
-                "-Q",
-                "20",
-                "-f",
-                ref,
-                mosdepth_prefix,
+        work_path = Path(work)
+        aux_vcf: str | None = None
+        if params.vcf_input is not None:
+            aux_vcf, _ = _prepare_aux_snv_vcf(
+                str(Path(params.vcf_input).resolve()),
                 input_file,
-            ]
-            coverage_bed = f"{mosdepth_prefix}.regions.bed.gz"
-            spectre_cmd = [
-                "spectre",
-                "CNVCaller",
-                "--coverage",
-                coverage_bed,
-                "--sample-id",
-                sample_id,
-                "--output-dir",
-                str(spectre_out),
-                "--reference",
-                ref,
-                "--threads",
-                str(threads),
-            ]
-            if params.ploidy is not None:
-                spectre_cmd.extend(["--ploidy", str(params.ploidy)])
-            if params.vcf_input is not None:
-                spectre_cmd.extend(["--snv", str(params.vcf_input)])
-            if setup.intervals is not None:
-                spectre_cmd.extend(["--only-chr", ",".join(setup.intervals.keys())])
-            try:
-                run_command(mosdepth_cmd)
-                run_command(spectre_cmd)
-            except subprocess.CalledProcessError as e:
-                raise WGSExtractError(
-                    f"Spectre CNV calling failed with exit code {e.returncode}"
-                ) from e
-        raw_vcf = _spectre_vcf_path(spectre_out, sample_id)
-        cleaned_vcf = _clean_vcf_to_plain(raw_vcf, Path(work, "spectre.vcf"))
-        publish_called_vcf(out_vcf, source=str(cleaned_vcf))
+                ref_abs,
+                work,
+                single_sample_copy=True,
+            )
+        mosdepth_prefix = str(work_path / "mosdepth")
+        spectre_out = work_path / "spectre_out"
+        spectre_out.mkdir(parents=True, exist_ok=True)
+        mosdepth_cmd = [
+            "mosdepth",
+            "-t",
+            str(threads),
+            "-x",
+            "-n",
+            "-b",
+            "1000",
+            "-Q",
+            "20",
+            "-f",
+            ref_abs,
+            mosdepth_prefix,
+            input_file,
+        ]
+        coverage_bed = f"{mosdepth_prefix}.regions.bed.gz"
+        spectre_cmd = [
+            "spectre",
+            "CNVCaller",
+            "--coverage",
+            coverage_bed,
+            "--sample-id",
+            _SAFE_INTERNAL_SAMPLE,
+            "--output-dir",
+            str(spectre_out),
+            "--reference",
+            ref_abs,
+            "--threads",
+            str(threads),
+        ]
+        if params.ploidy is not None:
+            spectre_cmd.extend(["--ploidy", str(params.ploidy)])
+        if aux_vcf is not None:
+            spectre_cmd.extend(["--snv", aux_vcf])
+        if setup.intervals is not None:
+            spectre_cmd.extend(["--only-chr", ",".join(setup.intervals.keys())])
+        try:
+            run_command(mosdepth_cmd)
+            run_command(spectre_cmd)
+        except subprocess.CalledProcessError as e:
+            raise WGSExtractError(
+                f"Spectre CNV calling failed with exit code {e.returncode}"
+            ) from e
+        raw_vcf = _spectre_vcf_path(spectre_out, _SAFE_INTERNAL_SAMPLE)
+        final_plain = _normalize_cnv_vcf(
+            raw_vcf,
+            work_path / "final.vcf",
+            sample_id=sample_id,
+            contigs=contigs,
+            intervals=setup.intervals,
+            work=work_path,
+        )
+        publish_called_vcf(out_vcf, source=str(final_plain))
     _record_calls(out_vcf, "copy_number_variants", ref, params.region)
 
 

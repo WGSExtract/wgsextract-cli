@@ -191,20 +191,17 @@ def caller_diagnostics(
                 else:
                     tools.append("delly")
         elif isinstance(params, CallCnvParams):
-            platforms = read_group_platforms(_alignment_header(reads))
-            if not params.caller:
-                if (
-                    params.ont
-                    or params.pacbio
-                    or params.long_read
-                    or "ont" in platforms
-                    or "pacbio" in platforms
-                ):
-                    tools.extend(["spectre", "mosdepth"])
-                else:
-                    tools.append("delly")
-            elif params.caller == "spectre":
-                tools.append("mosdepth")
+            from wgsextract_cli.core.optional_tools import _effective_cnv_tools
+
+            # Recompute CNV caller tools inside the active read_scope so
+            # input_platform (read groups, read names, workspace overrides)
+            # matches runtime `_cnv_caller` while respecting guard.allows.
+            tools = [
+                t
+                for t in tools
+                if t not in {"delly", "cnvpytor", "spectre", "mosdepth"}
+            ]
+            tools.extend(_effective_cnv_tools(options, caller_attr="caller"))
     return issues + _tool_diagnostics(tools, options)
 
 
