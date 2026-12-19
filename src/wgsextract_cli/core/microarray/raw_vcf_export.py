@@ -479,7 +479,7 @@ def export_raw_vcf(
         "skipped_lines": raw.skipped_lines,
     }
     plain = output.with_suffix("")
-    with plain.open("w", encoding="utf-8") as handle:
+    with plain.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write("##fileformat=VCFv4.3\n")
         handle.write(
             f"##source=wgsextract-cli {__version__} microarray to-vcf\n##wgseSource=microarray\n##wgseAbsentSites=unknown_not_reference\n"
