@@ -84,13 +84,30 @@ against (CHM13v2.0 positions for a CHM13 alignment). `details.heteroplasmy`
 records mutserve's version and settings and that reference (`origin` `rCRS`,
 `CHM13v2.0's chrM`, or null when unconfirmed, with its contig and MD5); the
 metrics add `mt_median_depth`, `mt_min_depth_fraction` (positions with 100 or
-more reads), `mt_homoplasmies` and `mt_heteroplasmies`. If mutserve's read
+more reads), `mt_junction_median_depth`, `mt_homoplasmies` and
+`mt_heteroplasmies`. If mutserve's read
 table is missing or unreadable, lineage keeps the calls and their counts and
 warns (`mt_evidence_missing`); the report does not assess the reviewed sites
 without read evidence. A VCF input keeps nothing: its levels come from
 another caller. See
 [personal-report.md](personal-report.md#mitochondrial-dna-heteroplasmy-at-reviewed-variants)
 for how the report reads them.
+
+#### Heteroplasmy limits: NUMT floor and the circular junction
+
+- **NUMT floor (10%):** mutserve records evidence down to 1% (`--level 0.01`),
+  but calls below **10%** are treated as weak evidence rather than confirmed
+  heteroplasmies. In gnomAD's mtDNA analysis (Laricchia et al., *Genome Res*
+  2022;32:569–582), nuclear copies of mitochondrial DNA (NUMTs) accounted for
+  at least 43% of 1–5% calls and about 1% of 5–10% calls.
+- **Positions near 1 and 16,569:** mitochondrial DNA is circular, while
+  standard alignments map reads onto a linear `chrM` reference without a
+  shifted-reference pass. Reads spanning the 16,569→1 junction can fail to
+  align or drop in mapping quality, lowering depth and heteroplasmy
+  sensitivity within ~300 bp of positions 1 and 16,569. When median depth in
+  those flanks falls below half the interior median depth (with interior
+  depth ≥100×), `lineage mt` emits an `mt_circular_junction_low_depth`
+  warning.
 
 ## Low-pass WGS
 
@@ -132,7 +149,7 @@ incomplete and suggest gVCF/all-sites input. `--assume-reference` explicitly
 opts into upstream Yleaf's unsafe missing-site reference assumption for parity
 checks; it may bias predictions toward the reference genome's Y lineage.
 
-Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run). Default `yfull` pins YFull YTree
+Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run; note that the ISOGG tree has not been updated since 2020). Default `yfull` pins YFull YTree
 14.06.0 by SHA-256 and records the version. Register custom trees in
 `[y_trees.<id>]` in config.toml (local files or SHA-256-pinned URLs), or pass
 `--tree-file` and `--pos-file` for one run. `y_tree` selects the default.

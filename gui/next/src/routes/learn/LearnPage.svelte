@@ -8,6 +8,8 @@
   import { message } from "../../locale.ts";
   import { setContext, tick, untrack, type Component } from "svelte";
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
+  import LazyView from "../../LazyView.svelte";
+  import { makeLazy, type LazyComponent } from "../../route-loaders.ts";
   import Index from "./Index.svelte";
   import Glossary from "./Glossary.svelte";
   import TermLink from "./TermLink.svelte";
@@ -33,12 +35,15 @@
     scroller: () => HTMLElement | undefined;
     backLink: () => HTMLAnchorElement | undefined;
   } = $props();
-  const bodies = import.meta.glob<Component>("./content/lessons/*.svelte", { import: "default", eager: true });
+  const bodyModules = import.meta.glob<{ default: Component }>("./content/lessons/*.svelte");
+  const bodyLoaders: Record<string, LazyComponent<Component>> = Object.fromEntries(
+    Object.entries(bodyModules).map(([path, factory]) => [path, makeLazy(factory)])
+  );
   const index = $derived(lessons.findIndex((entry) => entry.id === page));
   const lesson = $derived(lessons[index]);
   const previous = $derived(lessons[index - 1]);
   const next = $derived(lessons[index + 1]);
-  const Body = $derived(lesson && bodies[`./content/lessons/${lesson.id}.svelte`]);
+  const bodyLoader = $derived(lesson ? bodyLoaders[`./content/lessons/${lesson.id}.svelte`] : undefined);
   setContext(lessonPage, () => page);
   setContext<ExampleDisclosures>(exampleDisclosures, {
     isOpen: (id) => openExamples.includes(id),
@@ -92,23 +97,27 @@
     };
     let active = true;
     let ready = false;
-    void tick().then(() => {
-      if (!active) return;
-      // Read after mount so parent <main bind:this={main}> is bound on preloaded initial visits.
-      viewport = scroller();
-      if (position) {
-        const origin = position.fromShell ? backLink() : linksTo(position.href, position.entryId)[position.linkIndex];
-        (origin ?? target(id))?.focus({ preventScroll: true });
-      } else {
-        focusTarget(id, !restoring);
-      }
-      // Native restoration may have been clamped by the outgoing page's height.
-      if (viewport && lastTop !== undefined) viewport.scrollTop = lastTop;
-      ready = true;
-      rememberScroll();
-      viewport?.addEventListener("scroll", rememberScroll, { passive: true });
-      window.addEventListener("popstate", rememberScroll, true);
-    });
+    const waitForBody =
+      bodyLoader && !bodyLoader.current ? bodyLoader.load().catch(() => undefined) : Promise.resolve();
+    void waitForBody
+      .then(() => tick())
+      .then(() => {
+        if (!active) return;
+        // Read after mount so parent <main bind:this={main}> is bound on preloaded initial visits.
+        viewport = scroller();
+        if (position) {
+          const origin = position.fromShell ? backLink() : linksTo(position.href, position.entryId)[position.linkIndex];
+          (origin ?? target(id))?.focus({ preventScroll: true });
+        } else {
+          focusTarget(id, !restoring);
+        }
+        // Native restoration may have been clamped by the outgoing page's height.
+        if (viewport && lastTop !== undefined) viewport.scrollTop = lastTop;
+        ready = true;
+        rememberScroll();
+        viewport?.addEventListener("scroll", rememberScroll, { passive: true });
+        window.addEventListener("popstate", rememberScroll, true);
+      });
     return () => {
       active = false;
       if (ready && viewport) scrollPositions.set(visit.id, viewport.scrollTop);
@@ -214,7 +223,7 @@
         {message("next.ui.routes.learnPage.start-dna-genomes")}<ChevronRight size={16} aria-hidden="true" />
       </a>
     </nav>
-  {:else if lesson && Body}
+  {:else if lesson && bodyLoader}
     <article class="learn-article">
       <header class="v2-head">
         <div class="v2-head__text">
@@ -230,7 +239,11 @@
         <p class="learn-example-note v2-small v2-muted">{text.exampleNote}</p>
       </header>
       {#key page}
-        <Body />
+        <LazyView loader={bodyLoader}>
+          {#snippet children(Body)}
+            <Body />
+          {/snippet}
+        </LazyView>
       {/key}
       <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
         <a class="v2-link" href={learnHref(previous?.id)} rel="prev">

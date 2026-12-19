@@ -1295,7 +1295,7 @@ test(
     await heading.waitFor();
     await page.reload();
     await heading.waitFor();
-    await page.getByText(/^2 microarray files saved locally/).waitFor();
+    await page.getByText(/^2 microarray files saved\./).waitFor();
     const outputs = page.getByRole("region", { name: "Files made" });
     await outputs
       .getByRole("listitem")
@@ -1382,6 +1382,34 @@ test(
     assert.deepEqual(outbound, []);
   }
 );
+
+test("#2785: a job result opened first renders glossary term labels without visiting Learn", async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  const kitName = "example_CombinedKit.txt";
+  const job = {
+    id: "first-render-export",
+    op: "microarray/make",
+    status: "succeeded",
+    created: "2026-01-01",
+    result: { outputs: [{ path: `/data/wgse/${kitName}`, role: "combined_kit" }] },
+  };
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.route("**/api/next/jobs/first-render-export?connect=1", (route) => route.fulfill({ json: job }));
+  await page.route("**/api/next/jobs/first-render-export/outputs", (route) =>
+    route.fulfill({
+      json: { files: [{ name: kitName, role: "combined_kit", state: "available", size_bytes: 240 }] },
+    })
+  );
+  await page.goto(`${url}/next/jobs/first-render-export`);
+  const outputs = page.getByRole("region", { name: "Files made" });
+  const kitTerm = outputs.getByRole("button", { name: "Microarray file", exact: true });
+  await kitTerm.click();
+  assert.match(await outputs.getByRole("tooltip").innerText(), /selected marker genotypes/i);
+  assert.doesNotMatch(await page.getByRole("main").innerText(), /next\.learn\.glossary\./);
+});
 
 test(
   "#2053: the Jobs timeline keeps later polled steps and ignores a slow stale snapshot",
@@ -1723,6 +1751,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
+    const digest = "c".repeat(64);
     const bodies = [];
     await page.route("**/api/next/jobs?*", (route) =>
       route.fulfill({
@@ -1751,6 +1780,7 @@ test(
               code: "file_online_only",
               message: "Make cloud.bam available on this device first.",
             },
+            online_only: { files: ["cloud.bam"], digest },
           },
         });
         return;
@@ -1764,7 +1794,7 @@ test(
     await dialog.getByText(/cloud\.bam/).waitFor();
     await dialog.getByRole("button", { name: "Download and continue" }).click();
     await page.getByText("Queued the new job.").waitFor();
-    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true }]);
+    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true, onlineOnlyDigest: digest }]);
   }
 );
 
@@ -1924,6 +1954,7 @@ test(
       makeJob("pgs-cloud-result"),
       makeJob("pgs-cloud-person", { origin: { surface: "person", people: ["ada"] } }),
     ];
+    const onlineOnlyDigest = "d".repeat(64);
     const bodiesByJob = new Map();
     const pendingTickets = new Map();
     let ticketSeq = 0;
@@ -1996,6 +2027,7 @@ test(
               code: "file_online_only",
               message: "Make cloud.vcf.gz available on this device first.",
             },
+            online_only: { files: ["cloud.vcf.gz"], digest: onlineOnlyDigest },
           },
         });
         return;
@@ -2026,8 +2058,8 @@ test(
       return [
         { resume: false, review: true },
         { resume: false, approval: firstTicket, review: true },
-        { resume: false, approval: firstTicket, review: true, allowOnlineOnly: true },
-        { resume: false, approval: secondTicket, review: true, allowOnlineOnly: true },
+        { resume: false, approval: firstTicket, review: true, allowOnlineOnly: true, onlineOnlyDigest },
+        { resume: false, approval: secondTicket, review: true, allowOnlineOnly: true, onlineOnlyDigest },
       ];
     }
 
@@ -2681,3 +2713,51 @@ test(
     assert.equal(await probes.count(), 0);
   }
 );
+
+test("#2785: opening a completed job's JobLog fetches once and does not loop", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  page.setDefaultTimeout(10_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const job = {
+    id: "completed-log-once",
+    op: "qc/coverage",
+    status: "succeeded",
+    kind: "job",
+    created: "2026-12-16T00:00:00Z",
+    finished: "2026-12-16T00:01:00Z",
+  };
+  let logFetches = 0;
+  await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+    route.fulfill({ json: { jobs: [job], complete: true } })
+  );
+  await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+  await page.route("**/api/next/jobs/completed-log-once?connect=1", (route) => route.fulfill({ json: job }));
+  await page.route("**/api/next/jobs/completed-log-once/outputs", (route) => route.fulfill({ json: { files: [] } }));
+  await page.route("**/api/next/jobs/completed-log-once/provenance", (route) =>
+    route.fulfill({ json: { provenance: null } })
+  );
+  await page.route("**/api/next/jobs/completed-log-once/log", (route) => {
+    logFetches += 1;
+    return route.fulfill({
+      status: 200,
+      body: "Completed log output\n",
+      headers: {
+        "x-wgse-log-offset": "21",
+        "x-wgse-log-generation": "v1-21-0123456789abcdef0123456789abcdef",
+        "x-wgse-full-log": `/next-job-log/completed-log-once/${"B".repeat(43)}`,
+      },
+    });
+  });
+
+  await page.goto(`${url}/next/jobs/completed-log-once`, { waitUntil: "domcontentloaded" });
+  await page.getByText("Log", { exact: true }).click();
+  const output = page.getByRole("region", { name: "Job output" });
+  await output.waitFor();
+  assert.equal(await output.textContent(), "Completed log output\n");
+
+  // Wait several frames/timers to verify no reactive $effect loop re-fetches the completed job's log.
+  await page.waitForTimeout(500);
+  assert.equal(logFetches, 1, "completed job's JobLog must fetch once and not loop");
+});

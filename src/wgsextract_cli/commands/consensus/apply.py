@@ -472,8 +472,12 @@ def run_to_fasta(params: ConsensusApplyParams) -> None:
 
     ref = ReferenceLibrary(params.ref, None, input_path=input_vcf).fasta
     if not ref or not Path(ref).is_file():
-        raise WGSExtractError(
-            LOG_MESSAGES["ref_required_for"].format(task="consensus generation")
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "consensus generation",
+            input_path=input_vcf,
+            ref=params.ref,
         )
     verify_paths_exist({"--ref": ref})
 

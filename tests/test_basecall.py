@@ -391,7 +391,7 @@ def test_1052_basecall_model_selection_requires_explicit_download(tmp_path):
     source = _pod5(tmp_path / "fake.pod5", {"fake": "ACGT"})
     with pytest.raises(api.CommandFailed) as refused:
         _basecall(tmp_path, source, download=False)
-    assert refused.value.exit_code == 2
+    assert refused.value.exit_code == 3
     assert "--download" in str(refused.value)
     assert "Oxford Nanopore" in str(refused.value)
 

@@ -40,14 +40,22 @@ The script comes from `main` but installs the latest published release into
 Command Line Tools. Linux x86_64 and native ARM64 use the same installer;
 see [Linux ARM64 support and limitations](docs/linux-arm64.md).
 
-On Windows, clone or download this repository, then run in PowerShell:
+On Windows, download the current `install_windows.bat` from
+[`main`](https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat)
+into an empty local folder (it downloads and verifies the latest published
+release automatically) — or clone or unzip the release — then run in PowerShell:
 
 ```powershell
 .\install_windows.bat
 ```
 
-This installs Pixi when missing and native Windows tools; no WSL or MSYS2 is
-needed. See the [Windows guide](docs/windows.md).
+This installs Pixi when missing and installs native Windows tools. The current
+source installer also writes a user-scope `wgsextract.cmd` launcher in that
+folder; this launcher is an unreleased installer feature, absent from the
+published v0.16.1 installer. With that release's installer, run
+`pixi run wgsextract` from the install folder instead. Use `--scope machine`
+from an administrator PowerShell to install `wgsextract` onto every user's
+`PATH`. No WSL or MSYS2 is needed. See the [Windows guide](docs/windows.md).
 
 [Installer options and uninstall details](docs/installation.md) cover pinned
 versions, custom directories, verification and preserved data.
@@ -59,7 +67,10 @@ also walks through platform setup and the reference library.
 | Install type | Command |
 | :--- | :--- |
 | macOS/Linux installer | `./wgsextract-cli/wgsextract`, or add `wgsextract-cli/` to `PATH` |
-| Source checkout or Windows install | `pixi run wgsextract`, from the repository directory |
+| Current source Windows installer (user scope; unreleased) | `.\wgsextract.cmd`, or add the install folder to `PATH` |
+| Published v0.16.1 Windows installer (user scope) | `pixi run wgsextract`, from the install folder |
+| Windows installer (`--scope machine`) | `wgsextract` (already on `PATH`) |
+| Source checkout | `pixi run wgsextract`, from the repository directory |
 
 Examples below write plain `wgsextract`; substitute your launcher.
 Optional tools must be [installed explicitly](docs/developer_setup.md#pixi-environments)
@@ -71,40 +82,46 @@ before use. Feature commands check dependencies; they never install them.
 ./wgsextract-cli/uninstall.sh --yes
 ```
 
-This removes the installation, including reference data inside it.
-Back up anything you want to keep first. Configuration and user-level Pixi
-are kept unless you request `--remove-config` or `--remove-pixi`.
+This removes the installation, launcher, Pixi environments and cache under it.
+If `app/reference/`, `app/genomes/` or `app/jartools/` contain files, move them
+outside the install directory first — `uninstall.sh` refuses to delete them.
+Configuration and user-level Pixi are kept unless you request `--remove-config`
+or `--remove-pixi`.
 For Windows and custom locations, see the [uninstall guide](docs/installation.md#uninstall).
 
 ## Quick start
 
-Use your own BAM/CRAM in place of `sample.cram`. Install the exact reference
-it was aligned to: `hs38` below is an example, not interchangeable with every
-GRCh38 reference.
+Use your own BAM/CRAM in place of `sample.cram`. Start by inspecting the file
+and checking what references or tools the command you want to run needs:
 
 ```bash
-# Explicit downloads: library metadata, then a matching reference genome
+# 1. Validate installed tools (exit 3 if a mandatory tool is missing)
+wgsextract tools check
+
+# 2. Inspect the alignment and its reference build
+wgsextract inspect --input sample.cram --detailed
+
+# 3. Ask which reference genome or data your next command needs (prints the exact install line)
+wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_v5
+
+# 4. Run the explicit downloads printed above (library metadata, then the matching genome)
 wgsextract data get bootstrap
 wgsextract ref list
 wgsextract ref get hs38
 
-# Validate installed tools (exit 3 if a mandatory tool is missing)
-wgsextract tools check
-
-# Inspect the alignment and its reference build
-wgsextract inspect --input sample.cram --detailed
-
-# Simulate a 23andMe v5 raw-data file
+# 5. Simulate a 23andMe v5 raw-data file
 wgsextract microarray make --input sample.cram --formats 23andme_v5
 
-# Extract mitochondrial variants and predict the maternal haplogroup
+# 6. Extract mitochondrial variants and predict the maternal haplogroup
 wgsextract call mt --input sample.cram
 wgsextract lineage mt --input sample.cram --download
 ```
 
-`--download` explicitly allows the first-use public haplogroup tree download,
-which `data get bootstrap` does not include. Omit it for offline use once cached;
-no sample data is uploaded.
+`hs38` above is an example — always install the exact reference printed by
+`tools needs` (not every GRCh38 reference is interchangeable). `--download`
+explicitly allows the first-use public haplogroup tree download, which
+`data get bootstrap` does not include. Omit it for offline use once cached; no
+sample data is uploaded.
 
 Try a small region (`--region chrM`, where supported) before a whole genome:
 large jobs can take hours and hundreds of gigabytes of working space.

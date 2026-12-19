@@ -994,7 +994,7 @@ def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
 
 
 def test_impute_takes_reads_or_a_vcf_not_both(tmp_path):
-    with pytest.raises(UsageError, match="either --input"):
+    with pytest.raises(UsageError, match="exactly one of --input"):
         api.CallImputeParams(
             input=FIXTURE / "reads.bam", vcf_input=FIXTURE / "chip.vcf.gz"
         )
@@ -1495,6 +1495,31 @@ def test_2642_beagle_index_validation_and_pipeline_thread_budget(tmp_path, monke
         assert len(gt_records) == expected_sites
         # All 4 concurrent stages (view, norm, view, annotate) fit within budget 8.
         assert sum(effective_bcftools_threads(s) for s in prep_stages) <= 8
+
+
+@needs_htslib
+@pytest.mark.parametrize("chromosomes", [None, "chr20"])
+def test_2787_missing_imputation_panel_exits_with_code_3(
+    tmp_path: Path, chromosomes: str | None
+) -> None:
+    """Missing imputation panels must follow the exit-code-3 missing-prerequisite
+    contract whether --chromosomes is omitted or named explicitly."""
+    empty_reflib = tmp_path / "empty_reflib"
+    empty_reflib.mkdir()
+    result = api.call.impute(
+        api.CallImputeParams(
+            vcf_input=FIXTURE / "chip.vcf.gz",
+            chromosomes=chromosomes,
+            ref=empty_reflib,
+            outdir=tmp_path / "out",
+        ),
+        check=False,
+    )
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "public_data_missing"
+    assert "data get imputation" in result.error.message
 
 
 def test_2181_imputation_check_and_list_reject_interrupted_install(

@@ -373,9 +373,11 @@ def test_low_available_memory_refuses_mem2_but_bwa_warns_and_runs(
     if tool == "bwa-mem2":
         with pytest.raises(WGSExtractError, match="--memory.*--aligner bwa"):
             _align(ref, r1, r2, out, *options)
-        # Refused before building an index or writing anything.
+        # Refused before building an index or writing result output.
         assert _mem2_index(ref) == before
-        assert not out.exists() or not list(out.iterdir())
+        assert sorted(p.name for p in out.iterdir()) == [
+            ".reads_aligned.bam.steps.json.lock.guard"
+        ]
     else:
         bam = _align(ref, r1, r2, out, *options)
         assert "\tID:bwa\t" in _header(bam)

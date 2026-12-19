@@ -3,6 +3,7 @@ export const opLabels: Readonly<Record<string, string>> = {
   "ancestry/roh": "next.jobs.task.ancestryRoh",
   "bam/remove-source": "next.jobs.task.bamRemoveSource",
   "bam/verify-conversion": "next.jobs.task.bamVerifyConversion",
+  "consensus/hfasta": "next.jobs.task.consensusHfasta",
   "data/check": "next.jobs.task.dataCheck",
   "data/get": "next.jobs.task.dataGet",
   "data/list": "next.jobs.task.dataList",

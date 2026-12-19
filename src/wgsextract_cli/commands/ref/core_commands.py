@@ -443,16 +443,45 @@ def run_list(params: RefListParams) -> None:
         }
     )
 
-    rule = "-" * 80
+    rule = "-" * 108
+    if reflib_dir:
+        human_output(f"\nREFERENCE LIBRARY: {reflib_dir}")
+        if not library.is_dir():
+            human_output(
+                "  (this folder does not exist yet; set reference_library or pass --ref)"
+            )
+    else:
+        human_output("\nREFERENCE CATALOG (local status not checked)")
+    human_output(rule)
     human_output(
-        f"\nREFERENCE LIBRARY: {reflib_dir}"
-        if reflib_dir
-        else "\nREFERENCE CATALOG (local status not checked)"
+        f"{'#':>3}  {'CODE':<16} {'GENOME':<32} {'TAG':<10} {'STATUS':<14} {'SIZE':<10} {'DETAILS'}"
     )
     human_output(rule)
-    human_output(f"{'GENOME':<40} {'TAG':<12} {'STATUS':<15} {'DETAILS'}")
-    human_output(rule)
-    for row, vep in zip(genomes, vep_labels, strict=True):
+
+    # Collapse mirror rows in the human table (preserving each genome's first
+    # 1-based catalog index and code, both of which `ref get` accepts).
+    grouped: list[tuple[int, dict[str, object], str | None, int]] = []
+    by_code: dict[str, int] = {}
+    for catalog_index, (row, vep) in enumerate(
+        zip(genomes, vep_labels, strict=True), start=1
+    ):
+        key = str(row["code"] or row["file"]).upper()
+        if key in by_code:
+            pos = by_code[key]
+            idx, first_row, first_vep, count = grouped[pos]
+            grouped[pos] = (idx, first_row, first_vep, count + 1)
+        else:
+            by_code[key] = len(grouped)
+            grouped.append((catalog_index, row, vep, 1))
+
+    status_labels = {
+        "installed": "installed",
+        "missing": "not installed",
+        "incomplete": "incomplete",
+        "unindexed": "unindexed",
+        "unknown": "unknown",
+    }
+    for catalog_index, row, vep, mirror_count in grouped:
         details = ["N-counts"] if row["n_counts"] else []
         if row["y_par_masked"] is True:
             details.append("Y-PAR masked")
@@ -460,26 +489,41 @@ def run_list(params: RefListParams) -> None:
             details.append("Y-PAR unmasked")
         if vep:
             details.append(vep)
+        if mirror_count > 1:
+            details.append(f"{mirror_count} mirrors")
+        raw_status = str(row["status"])
+        status_text = status_labels.get(raw_status, raw_status)
+        size_text = str(row["size"] or "")
+        remote_bytes = row["remote_bytes"]
+        if not size_text and isinstance(remote_bytes, int) and remote_bytes > 0:
+            size_text = f"~{format_bytes(remote_bytes)}"
+        label = str(row["label"])
+        if len(label) > 32:
+            label = label[:29] + "..."
         human_output(
-            f"{row['label']:<40} {row['tag']:<12} {row['status'].upper():<15} "
+            f"{catalog_index:>3}  {str(row['code']):<16} {label:<32} "
+            f"{str(row['tag']):<10} {status_text:<14} {size_text:<10} "
             f"{', '.join(details)}"
         )
 
     if not reflib_dir:
+        human_output(rule)
+        human_output("Install a genome with: wgsextract ref get <CODE> (or <#>)")
         return
     human_output(rule)
 
     def installed(flag: bool) -> str:
-        return "INSTALLED" if flag else "MISSING"
+        return "installed" if flag else "not installed"
 
-    human_output(f"{'Gene Maps (GRCh37 / GRCh38)':<40} {'':<12} {installed(gene_maps)}")
+    human_output(f"{'Gene Maps (GRCh37 / GRCh38)':<54} {'':<10} {installed(gene_maps)}")
     names = {"clinvar": "ClinVar", "revel": "REVEL", "phylop": "PhyloP"}
     for build, found in builds.items():
         build_name = display_build(build) or build
         for key, flag in found.items():
             name = f"{names.get(key, 'gnomAD')} ({build_name})"
-            human_output(f"{name:<40} {'':<12} {installed(flag)}")
+            human_output(f"{name:<54} {'':<10} {installed(flag)}")
     human_output(rule)
+    human_output("Install a genome with: wgsextract ref get <CODE> (or <#>)")
 
 
 cmd_index = cli_handler(RefIndexParams, run_index)

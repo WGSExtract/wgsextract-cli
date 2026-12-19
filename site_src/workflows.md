@@ -5,12 +5,74 @@ description: 'Common WGS Extract workflows for ancestry, SNP chip simulation, va
 eyebrow: 'Goal-oriented recipes'
 heading: 'Start with what you want to produce.'
 lede: 'Whole genome workflows are easier when you choose the output first: an uploadable microarray / SNP chip file, a smaller Y/MT extract, a VCF, a storage-friendly CRAM, or a full FASTQ-to-BAM alignment. Examples write plain `wgsextract`; see [Running the CLI](install.html#running) for your launcher.'
-toc: 'Microarray / SNP chip|microarray; Y/MT|ymt; Variants|variants; FASTQ|fastq; Storage|storage; Testing|testing; Benchmark|benchmark'
+toc: 'Report & workflow|report; Ancestry & imputation|ancestry; Microarray / SNP chip|microarray; Y/MT|ymt; Variants|variants; FASTQ|fastq; Storage|storage'
 footer_title: 'WGS Extract Workflows'
 footer_text: 'Goal-oriented genome recipes.'
 footer_link_text: 'Next: WGS guide'
 footer_link_href: 'wgs-guide.html'
 ---
+
+::: section id=report
+::: split
+::: block
+{{ kicker-p: End-to-end analysis }}
+## Check prerequisites, run a workflow, and build a personal report
+{{ lede: Start by inspecting your file and asking `tools needs` what references or optional tools are missing. Use `workflow run` to run repeatable multi-step analyses and `report make` to compile a local HTML/JSON personal report from the results. }}
+
+`tools needs` inspects a command line without running it and prints the exact `wgsextract ref get`, `data get`, or `tools install` lines for anything missing (add `--check` in scripts to exit 3 when anything is missing). `tools ready` confirms offline readiness before starting a long job.
+
+Use `library` to register your sample folders so later commands can select a genome by name (`--genome`), or run `library examples` to install a small public test genome before touching real files.
+:::
+
+::: code-panel title=workflow-report.sh subtitle="start here"
+```
+# 1. Inspect the file and check what your command needs
+wgsextract inspect --input sample.cram --detailed
+wgsextract tools needs -- workflow run --input sample.cram --outdir out/sample
+wgsextract tools ready -- workflow run --input sample.cram --outdir out/sample
+
+# 2. Run the resumable multi-step workflow and build a local personal report
+wgsextract workflow run --input sample.cram --outdir out/sample
+wgsextract report make --input sample.cram --outdir out/sample
+
+# 3. Manage saved genomes or try the public example genome
+wgsextract library list
+wgsextract library examples --test-genome --install
+```
+:::
+:::
+:::
+
+::: section id=ancestry
+::: split
+::: block
+{{ kicker-p: Ancestry, relatives & low-pass data }}
+## Ancestral Roots (Admixture), relatedness, and genotype imputation
+{{ lede: Estimate continental and regional Ancestral Roots (Admixture) from WGS or microarray files, check sex and family relationships with `ancestry relate`, and impute low-pass WGS or consumer microarray raw-data files against the GRCh38 1000 Genomes 30x panel with `call impute`. }}
+
+`ancestry admixture` projects your genome onto the pinned HGDP+1KG reference (`data get ancestry` or `--download` once) and reports your Ancestral Roots (Admixture) mixture locally without uploading genotypes. `ancestry relate` uses somalier (`data get somalier`) to verify sex and estimate relatedness reliably out to about third-degree relatives.
+
+`call impute` accepts low-coverage BAM/CRAM reads (`--input`, GLIMPSE2), a genotype-only VCF (`--vcf-input`, Beagle 5), or a consumer microarray raw-data file (`--raw-input`, automatically lifted to GRCh38, conformed to the panel, and imputed with Beagle 5). Imputed genotypes are clearly marked `INFO/IMP` and low-confidence calls are filtered `ImpLowConf`.
+:::
+
+::: code-panel title=ancestry-impute.sh subtitle="local ancestry and imputation"
+```
+# Ancestral Roots (Admixture)
+wgsextract data get ancestry
+wgsextract ancestry admixture --input sample.cram --outdir out/ancestry
+
+# Sex, relatedness and continental group (somalier)
+wgsextract data get somalier
+wgsextract ancestry relate sample.cram relative.cram --outdir out/relate
+
+# Impute low-pass reads (GLIMPSE2) or a microarray raw-data file (Beagle 5)
+wgsextract data get imputation --chromosomes chr20
+wgsextract call impute --input lowpass.cram --chromosomes chr20 --outdir out/impute
+wgsextract call impute --raw-input 23andme_raw.txt --chromosomes chr20 --outdir out/impute-raw
+```
+:::
+:::
+:::
 
 ::: section id=microarray
 ::: split
@@ -38,10 +100,10 @@ Insertion/deletion probes are opt-in with `--indel-manifest FORMAT=PATH`, using 
 
 ::: code-panel title=microarray-snp-chip.sh subtitle="common formats"
 ```
-wgsextract --input sample.bam microarray --formats all
-wgsextract --input sample.bam microarray --formats 23andme_v5
-wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2cd,ftdna_v3
-wgsextract --input sample.bam microarray --formats aadr_1240k,aadr_ho
+wgsextract --input sample.bam microarray make --formats all
+wgsextract --input sample.bam microarray make --formats 23andme_v5
+wgsextract --input sample.bam microarray make --formats 23andme_v5,ancestry_v2cd,ftdna_v3
+wgsextract --input sample.bam microarray make --formats aadr_1240k,aadr_ho
 ```
 :::
 :::
@@ -56,7 +118,7 @@ These outputs are much smaller than a whole genome and are useful for haplogroup
 
 Mitochondrial DNA and Y-DNA workflows are common first checks because they are smaller than autosomal whole-genome jobs. They can confirm that the file is readable, that chromosome naming matches expectations, and that the output directory is configured correctly.
 
-Chromosome naming matters here. Some files use `chrM` and `chrY`; others use `MT` and `Y`. If a command cannot find a region, inspect the alignment header or run an identify/info command before assuming the data is absent.
+Chromosome naming matters here. Some files use `chrM` and `chrY`; others use `MT` and `Y`. If a command cannot find a region, inspect the alignment header or run `inspect` before assuming the data is absent.
 
 ::: grid three
 ::: card
@@ -94,7 +156,7 @@ wgsextract --input sample.bam lineage y
 wgsextract --input sample.bam lineage y-str --panel Y-37
 ```
 
-Native Yleaf-derived results go to `<outdir>/yleaf/`: prediction TSV, marker tables and `run.json` record the upstream/data tag, build, tree and QC settings. No external Yleaf installation is needed. Tables download on demand, with pinned SHA-256 verification, into the configured reference library. CRAM and variant-only VCF inference require the matching `--ref`; targeted VCF panels should use `--no-ref-inference`. Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run); the default `yfull` is a pinned YFull YTree release (14.06.0), whose tree (CC-BY-4.0) and YBrowse-derived marker tables (CC-BY-SA) are separate [data modules](reference.html#licences){.inline-link}, and results and `run.json` record the tree's name, version, date and license. Register your own trees in config.toml `[y_trees.<id>]` tables (local files, or URLs pinned by SHA-256), or pass a one-off `--tree-file` with `--pos-file`; the `y_tree` setting picks the default tree (see the native Yleaf README). A missing or `NA` haplogroup is an error, not a successful prediction. Credits: Yleaf authors at Erasmus MC; Ralf et al., *Mol Biol Evol* (2018), [doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032). Use `lineage mt` for the maternal haplogroup with Haplogrep 3 (version 3 or later is required).
+Native Yleaf-derived results go to `<outdir>/yleaf/`: prediction TSV, marker tables and `run.json` record the upstream/data tag, build, tree and QC settings. No external Yleaf installation is needed. Tables download on demand, with pinned SHA-256 verification, into the configured reference library. CRAM and variant-only VCF inference require the matching `--ref`; targeted VCF panels should use `--no-ref-inference`. Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run; note that the ISOGG tree has not been updated since 2020); the default `yfull` is a pinned YFull YTree release (14.06.0), whose tree (CC-BY-4.0) and YBrowse-derived marker tables (CC-BY-SA) are separate [data modules](reference.html#licences){.inline-link}, and results and `run.json` record the tree's name, version, date and license. Register your own trees in config.toml `[y_trees.<id>]` tables (local files, or URLs pinned by SHA-256), or pass a one-off `--tree-file` with `--pos-file`; the `y_tree` setting picks the default tree (see the native Yleaf README). A missing or `NA` haplogroup is an error, not a successful prediction. Credits: Yleaf authors at Erasmus MC; Ralf et al., *Mol Biol Evol* (2018), [doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032). Use `lineage mt` for the maternal haplogroup with Haplogrep 3 (version 3 or later is required).
 
 `lineage mt` classifies against `--tree phylotree-fu-rcrs` (PhyloTree 17 Forensic Update 1.3, the default), `phylotree-rcrs` (PhyloTree 17.3), `mitotree-rcrs` (Mitotree 2026.05.06) or `yfull-mtree-rcrs` (YFull MTree 1.02.24222); set the default with the `haplogrep_tree` setting. Every run also calls the YFull tree and reports its haplogroup beside the selected trees'. Trees download on first use from their upstream GitHub releases, with pinned SHA-256 verification of the archive and every file, into `<reference library>/haplogrep3/trees/`. `haplogrep_results.txt` and the result manifest record the tree and the Haplogrep version. `--contamination` also runs haplocheck (Weissensteiner et al., *Genome Research* 2021): from a BAM/CRAM it calls heteroplasmies with mutserve first; a VCF must carry heteroplasmy levels (FORMAT/AF). Its report, `haplocheck_contamination.txt`, gives the contamination status and level, and a `YES` adds an `mt_contamination` warning. Haplogrep 3 and haplocheck are Java tools from Bioconda; native Windows ARM64 runs restricted builds of them that accept VCF and BAM/CRAM input but not FASTA.
 
@@ -160,7 +222,7 @@ SV and CNV workflows look for larger changes. These can be sensitive to sequenci
 
 ::: card
 ### Annotation and filtering
-Annotation tools such as VEP add biological context. Download annotation data with the `ref` commands first; `data get spliceai` fetches Ensembl's open hg38 scores, while hg19 needs a manual BaseSpace download. Gene filters need gene maps from `data get gene-map` (hg19/hg38 only). A filtered list is not a diagnosis. Some genes need reads rather than a VCF: `health` calls CYP2D6, HLA and repeat expansions from a whole-genome BAM/CRAM.
+Annotation tools such as VEP add biological context. Download annotation data with `data get` first; `data get spliceai` fetches Ensembl's open hg38 scores, while hg19 needs a manual BaseSpace download. Gene filters need gene maps from `data get gene-map` (hg19/hg38 only). A filtered list is not a diagnosis. Some genes need reads rather than a VCF: `health` calls CYP2D6, HLA and repeat expansions from a whole-genome BAM/CRAM.
 
 For research on noncoding variants, `annotate regulatory` adds offline [SCREEN cCRE overlap](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/regulatory-annotation.md){.inline-link} on GRCh38, including promoter-like and enhancer-like elements.
 `annotate gtex` separately writes offline [GTEx v10 eQTL matches](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/gtex-annotation.md){.inline-link} for exact GRCh38 alleles.
@@ -190,7 +252,7 @@ If you plan to compare outputs with third-party services, choose the reference b
 
 An explicit `--aligner` is always used as given, and combinations that make no sense (for example `--aligner bwa` with a PacBio platform) are rejected rather than silently changed. minimap2 accepts the PacBio preset names `ccs` and `subread`, mapped to `map-hifi` and `map-pb`. `reads realign` checks free disk space before starting and reuses previously extracted FASTQs when they exist. Ultima Genomics BAM/CRAMs (`PL:ULTIMA`) are recognized and aligned with BWA-MEM, preserving available flow tags (`tp`, `t0`) in the correct orientation. GATK supplies flow-mode duplicate marking; without it, samtools marking is used with a warning. bcftools uses `-X ultima`; GATK flow calling and DeepVariant's `ULTIMA` model additionally require flow metadata and tags.
 
-Ultima data includes MyHeritage and Nebula/DNA360 WGS. Automatic DeepVariant `ULTIMA` selection requires an Ultima read group, its flow order (`FO`), and detected flow tags; prepare the experimental `google/deepvariant:gh1100-ultima` image for that path, which is not enabled on ARM64. MyHeritage CRAMs without flow tags are called as ordinary short reads instead: by default DeepVariant selects `WGS`, using `google/deepvariant:1.10.0` on Linux x86_64/macOS or the locally built ARM64 image on Linux ARM64. The selected image must already be installed for the Docker path. Low-pass MyHeritage WGS (about 2x) is too shallow for reliable genotypes without imputation, which WGS Extract does not provide. `info` recognizes MyHeritage's Ultima read names (v0.6.6 and later).
+Ultima data includes MyHeritage and Nebula/DNA360 WGS. Automatic DeepVariant `ULTIMA` selection requires an Ultima read group, its flow order (`FO`), and detected flow tags; prepare the experimental `google/deepvariant:gh1100-ultima` image for that path, which is not enabled on ARM64. MyHeritage CRAMs without flow tags are called as ordinary short reads instead: by default DeepVariant selects `WGS`, using `google/deepvariant:1.10.0` on Linux x86_64/macOS or the locally built ARM64 image on Linux ARM64. The selected image must already be installed for the Docker path. Low-pass MyHeritage WGS (about 2x) is too shallow for direct diploid genotyping without imputation; use `call impute` with the GRCh38 1000 Genomes panel for low-pass autosomal reads. `inspect` recognizes MyHeritage's Ultima read names (v0.6.6 and later).
 
 Oxford Nanopore reads are detected from `PL:ONT` read groups or UUID read names (or set `--platform ont`): alignment uses minimap2's `map-ont` preset and keeps MM/ML methylation tags, DeepVariant selects `ONT_R104` on x86-64, `call sv` uses Sniffles, and `call small --caller clair3` is an optional caller on Linux and Apple Silicon macOS. Whole-genome ONT calling is still **unvalidated**, not a supported end-to-end promise; see the [Nanopore guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/ont.md){.inline-link}. Track real-data validation and caller/model work in [#301](https://github.com/WGSExtract/wgsextract-cli/issues/301){.inline-link}.
 
@@ -251,49 +313,6 @@ wgsextract --input sample_sorted.bam --ref /refs/hs38.fa reads convert --to cram
 ```
 Smaller storage if the reference is preserved. Record the reference path, build, and checksum when possible.
 :::
-:::
-:::
-:::
-
-::: section id=testing
-::: split
-::: block
-{{ kicker-p: Safe experimentation }}
-## Generate fake data before touching real genomes
-{{ lede: Fake data is useful for learning command shapes, testing pipeline plumbing, benchmarking file IO, and creating reproducible bug reports without exposing real genetic data. }}
-
-Fake data lets you practice workflows without risking privacy. It is especially useful for checking output directories, command syntax, reference resolution, logging, and cleanup behavior. It will not reproduce every biological edge case, but it can prove that the pipeline wiring works before you use real data.
-
-Use a small fake dataset first, then scale up only when the command does what you expect. Full-size test data can still consume significant disk and time, so treat it like a real run from an operational perspective.
-
-Fake BAMs come from a fast streaming generator by default, for both scaled and `--full-size` data. It writes coordinate-sorted paired-end reads straight into `samtools view`, uses real reference sequence when a FASTA is resolved, and applies deterministic SNPs with `NM` tags. The older generator, `--legacy-bam`, is slower and scaled-only, but adds randomized placement and indel CIGARs; use it when you specifically need indel-heavy synthetic reads.
-:::
-
-::: code-panel title=fake-data.sh subtitle="test artifacts"
-```
-wgsextract dev fake-data --type bam --coverage 1 --outdir out/fake-fast
-wgsextract dev fake-data --type bam,vcf,fastq --coverage 0.1 --outdir out/fake-all
-wgsextract dev fake-data --type bam --coverage 0.1 --full-size --outdir out/fake-full
-wgsextract dev fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-legacy
-```
-:::
-:::
-:::
-
-::: section id=benchmark
-::: split
-::: block
-## Benchmark a reproducible workflow
-Start with the smoke profile, then choose a larger profile or release-backed dataset with `dev benchmark --help`. The default is synthetic; `--dataset real` uses the mini-genome, while `real-1x` and `real-30x` use public WGS data. Reports record tool versions, machine details, timings and per-step logs. Compare matched inputs, references and resources; a tiny smoke result is not a full-genome speed claim.
-
-The [microarray benchmarks](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/microarray-benchmarks.md){.inline-link} document vendor concordance and parallel measurements.
-:::
-
-::: code-panel title=benchmark.sh subtitle="small first"
-```
-wgsextract dev benchmark --profile smoke --suite core --outdir out/benchmark-smoke
-wgsextract dev benchmark --help
-```
 :::
 :::
 :::

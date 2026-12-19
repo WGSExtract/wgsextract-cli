@@ -34,6 +34,10 @@ export const isDfasta = ({ tag }: Pick<GenomeFile, "tag">) => {
   const upper = tag.trim().toUpperCase();
   return upper === "DFASTA" || upper === "DFNA";
 };
+export const isHfasta = ({ tag }: Pick<GenomeFile, "tag">) => {
+  const upper = tag.trim().toUpperCase();
+  return upper === "HFASTA" || upper === "HFNA";
+};
 export const isGeneratedSubfolder = (file: GenomeFile) => Boolean(relativeFolder(file.folder));
 export const isGeneratedFile = (file: GenomeFile) =>
   isDeletableOrigin(file.origin) || (file.origin === undefined && isGeneratedSubfolder(file));
@@ -166,13 +170,15 @@ export function fileKind(kind: string) {
     ? text.alignmentSource
     : kind === "RAW"
       ? text.chipSource
-      : kind === "dFASTA"
+      : isDfasta({ tag: kind })
         ? "dFASTA"
-        : kind === "FASTQ"
-          ? text.readsSource
-          : kind === "unknown"
-            ? text.unknown
-            : text.callsSource;
+        : isHfasta({ tag: kind })
+          ? "hFASTA"
+          : kind === "FASTQ"
+            ? text.readsSource
+            : kind === "unknown"
+              ? text.unknown
+              : text.callsSource;
 }
 
 export function fileDepth(file: GenomeFile | undefined) {

@@ -15,6 +15,7 @@ const NON_DESKTOP_OPEN_EXTENSIONS = new Set([
   ".cram",
   ".csi",
   ".dfna",
+  ".hfna",
   ".fa",
   ".fasta",
   ".fna",

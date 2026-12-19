@@ -30,7 +30,6 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.errors import CodedError
-from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.assets import fasta_index_build, read_fai_lengths
@@ -470,10 +469,14 @@ def _run_vep_on_input(
         logging.debug(f"Resolved reference: {lib.fasta}")
         if is_bam:
             if not lib.fasta:
-                raise WGSExtractError(
-                    SHARED_LOG_MESSAGES["ref_required_for"].format(
-                        task="variant calling from BAM/CRAM"
-                    )
+                from wgsextract_cli.core.ref_library.needs import (
+                    missing_reference_error,
+                )
+
+                raise missing_reference_error(
+                    "variant calling from BAM/CRAM",
+                    input_path=current_input,
+                    ref=params.ref,
                 )
             reference_build = validate_calling_reference(
                 current_input,

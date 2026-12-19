@@ -83,6 +83,7 @@ class _SmallVariantParams(Params):
         choices=MIMALLOC_SETTINGS,
         config_key="mimalloc",
     )
+    dry_run: bool = dry_run_param()
 
     def __post_init__(self) -> None:
         super().__post_init__()

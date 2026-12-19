@@ -7,15 +7,22 @@ the 1000 Genomes 30x reference panel (3,202 people, NYGC, phased):
   [GLIMPSE2](https://github.com/odelaneau/GLIMPSE) (Rubinacci et al. 2023,
   *Nature Genetics*; MIT). GLIMPSE2 reads the reads at every panel site and
   combines what little they show with the haplotypes of the panel.
-- **Genotype-only VCFs**, such as microarray calls, with
+- **Genotype-only VCFs** (`--vcf-input`) or **consumer microarray raw-data files**
+  (`--raw-input`, e.g. 23andMe, AncestryDNA, FTDNA, MyHeritage) with
   [Beagle 5](https://faculty.washington.edu/browning/beagle/beagle.html)
-  (Browning et al. 2021; GPL-3, run as a separate program).
+  (Browning et al. 2021; GPL-3, run as a separate program). For `--raw-input`,
+  WGS Extract detects the file's build (or uses `--build`), drops no-calls and
+  indel codes (`I`/`D`), corrects known vendor reverse-strand quirks, lifts over
+  to GRCh38 using the reference library's chain files, conforms alleles to the
+  panel (dropping strand-ambiguous A/T and C/G sites), and reports how many
+  sites were kept, flipped, or dropped by reason.
 
 ```sh
 pixi install -e imputation                                    # once: GLIMPSE2, Beagle, Java
 wgsextract data get imputation --chromosomes chr20      # once per chromosome
 wgsextract call impute --input lowpass.cram --chromosomes chr20
 wgsextract call impute --vcf-input chip.vcf.gz
+wgsextract call impute --raw-input 23andme_raw.txt --chromosomes chr20
 ```
 
 Above about 8x, call the reads directly (`call small`, `call small --caller deepvariant`):

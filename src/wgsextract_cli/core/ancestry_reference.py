@@ -19,9 +19,8 @@ A second, optional file, ``wgsextract-ancestry-regions-v2.npz``, holds
 the regional view: the allele frequencies of 58 named regions, each a group of
 reference populations (supervised, unlike K=7 and K=12), over the subset of the
 first file's sites it names in its own row index, and pinned to that file's
-SHA-256. ``data get ancestry
---install`` installs both; ``ancestry admixture`` adds the regional view when
-it is installed (or downloads it with ``--download``).
+SHA-256. ``data get ancestry`` installs both; ``ancestry admixture`` adds the
+regional view when it is installed (or downloads it with ``--download``).
 
 Chromosome painting (``--paint``, #2353) has one file of its own,
 ``wgsextract-ancestry-painting-hgdp1kg-v2.npz``, pinned to the first file's

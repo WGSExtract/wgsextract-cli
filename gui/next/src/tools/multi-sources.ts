@@ -1,4 +1,5 @@
 import { localPath } from "../guided/operations.ts";
+import { message } from "../locale.ts";
 import { orderPeople, type GenomeFile, type Library, type Person } from "../library.ts";
 import { fileLinkSlug, replaceUrl } from "../router.ts";
 import { fieldType, type InputSchema } from "./schema.ts";
@@ -27,76 +28,122 @@ const variants = ["VCF", "GVCF", "BCF"];
 const rules: Readonly<Record<string, SourceRule | undefined>> = {
   "ancestry/relate": {
     field: "inputs",
-    title: "Whose genomes?",
-    accepts: "an indexed BAM or CRAM, a VCF, a dFASTA, or a .somalier sketch",
+    get title() {
+      return message("next.tools.multiSources.relate.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.relate.accepts");
+    },
     formats: [...reads, "VCF", "BCF", "DFASTA", "SOMALIER"],
     minimum: 2,
     oneFilePerPerson: true,
     indexedReads: true,
     excludeGvcf: true,
-    guidance: "Choose at least two samples. You can use a joint VCF or add a .somalier sketch from an earlier run.",
+    get guidance() {
+      return message("next.tools.multiSources.relate.guidance");
+    },
   },
   "reads/merge": {
     field: "inputs",
-    title: "Read files to merge",
-    accepts: "a coordinate-sorted BAM or CRAM",
+    get title() {
+      return message("next.tools.multiSources.readsMerge.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.readsMerge.accepts");
+    },
     formats: reads,
     minimum: 2,
     sortedReads: true,
     onePerson: true,
-    guidance: "Choose reads from the same person, aligned to the same reference.",
+    get guidance() {
+      return message("next.tools.multiSources.readsMerge.guidance");
+    },
   },
   "vcf/merge": {
     field: "extra_vcf",
     primary: "vcf_input",
-    title: "Variant files to merge",
-    accepts: "a VCF, gVCF or BCF",
+    get title() {
+      return message("next.tools.multiSources.vcfMerge.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.vcfMerge.accepts");
+    },
     formats: variants,
     minimum: 2,
     onePerson: true,
-    guidance: "Choose calls from the same sample and reference build. The first file is the main VCF.",
+    get guidance() {
+      return message("next.tools.multiSources.vcfMerge.guidance");
+    },
   },
   "qc/vcf": {
     field: "extra_vcf",
     primary: "vcf_input",
-    title: "Variant files to check",
-    accepts: "a VCF or gVCF",
+    get title() {
+      return message("next.tools.multiSources.qcVcf.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.qcVcf.accepts");
+    },
     formats: ["VCF", "GVCF"],
     minimum: 1,
-    guidance: "Choose one or more compatible VCF files on the same reference build. The first is the main VCF.",
+    get guidance() {
+      return message("next.tools.multiSources.qcVcf.guidance");
+    },
   },
   "microarray/merge": {
     field: "inputs",
-    title: "Microarray files to merge",
-    accepts: "a raw microarray file",
+    get title() {
+      return message("next.tools.multiSources.microarrayMerge.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.microarrayMerge.accepts");
+    },
     formats: ["RAW", "KIT"],
     minimum: 2,
     onePerson: true,
     priorityOrder: true,
-    guidance: "Choose two to ten files from one person on the same reference build, in priority order.",
+    get guidance() {
+      return message("next.tools.multiSources.microarrayMerge.guidance");
+    },
   },
   "workflow/run": {
     field: "vcf_inputs",
-    title: "Existing variant calls (optional)",
-    accepts: "a VCF, gVCF or BCF",
+    get title() {
+      return message("next.tools.multiSources.workflowRun.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.workflowRun.accepts");
+    },
     formats: variants,
     minimum: 0,
     onePerson: true,
-    guidance: "Use variant files from the same sample as the alignment. Leave empty to use the alignment alone.",
+    get guidance() {
+      return message("next.tools.multiSources.workflowRun.guidance");
+    },
   },
   "health/pgx": {
     field: "outside_call",
-    title: "Outside calls (optional)",
-    accepts: "a local PharmCAT outside-call file",
+    get title() {
+      return message("next.tools.multiSources.healthPgx.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.healthPgx.accepts");
+    },
     formats: [],
     minimum: 0,
     anyFile: true,
-    guidance: "Browse for files containing gene and diplotype columns, one call per gene.",
+    get guidance() {
+      return message("next.tools.multiSources.healthPgx.guidance");
+    },
   },
   "sign/create": {
     field: "paths",
-    title: "Files and folders to checksum",
-    accepts: "a local file or folder",
+    get title() {
+      return message("next.tools.multiSources.signCreate.title");
+    },
+    get accepts() {
+      return message("next.tools.multiSources.signCreate.accepts");
+    },
     formats: [...reads, ...variants, "DFASTA", "RAW", "FASTQ", "OTHER"],
     minimum: 1,
     folders: true,

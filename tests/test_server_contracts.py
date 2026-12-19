@@ -1138,7 +1138,10 @@ def test_2062_served_schema_identifies_exclusive_inputs_not_companions(
 ) -> None:
     client, _ = _readonly_daemon
     for op, choices in (
-        ("call/impute", [[["input"], ["vcf_input", "sample"]]]),
+        (
+            "call/impute",
+            [[["input"], ["vcf_input", "sample"], ["raw_input", "build"]]],
+        ),
         ("qc/coverage", [[["with_bins"], ["bins"], ["by"]]]),
         ("call/phase", None),
     ):

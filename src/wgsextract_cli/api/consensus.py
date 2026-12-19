@@ -7,6 +7,7 @@ from wgsextract_cli.core.results import CommandResult
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.consensus import ConsensusCompareParams as ConsensusCompareParams
 from ._specs.consensus import ConsensusDfastaParams as ConsensusDfastaParams
+from ._specs.consensus import ConsensusHfastaParams as ConsensusHfastaParams
 from ._specs.consensus import ConsensusPhaseParams as ConsensusPhaseParams
 from ._specs.consensus import ConsensusToGvcfParams as ConsensusToGvcfParams
 from ._specs.extract import ConsensusMtParams as ConsensusMtParams
@@ -53,6 +54,19 @@ def dfasta(
     from wgsextract_cli.commands.consensus.dfasta import run_to_fasta
 
     return execute(params, run_to_fasta, progress=progress, cancel=cancel, check=check)
+
+
+def hfasta(
+    params: ConsensusHfastaParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Build a guaranteed-haploid consensus FASTA (``.hfna.gz``) for chrM or chrY."""
+    from wgsextract_cli.commands.consensus.hfasta import run_hfasta
+
+    return execute(params, run_hfasta, progress=progress, cancel=cancel, check=check)
 
 
 def to_gvcf(

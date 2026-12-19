@@ -24,6 +24,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
 
   // Reference builds & assemblies
   "36": "next.data.recipe.ncbi36",
+  hg18: "next.data.recipe.ncbi36",
   "37": "next.data.recipe.grch37",
   GRCh37: "next.data.recipe.grch37",
   grch37: "next.data.recipe.grch37",
@@ -266,6 +267,11 @@ export interface ChoiceLabelContext {
 // in one operation (for example, qc/vcf --engine bcftools runs bcftools stats,
 // whereas call/small --caller bcftools runs mpileup/call).
 const contextualChoiceLabels: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>> = {
+  "consensus/hfasta": {
+    het_policy: {
+      alt: "next.data.choice.het-alt",
+    },
+  },
   "qc/vcf": {
     engine: {
       bcftools: "next.data.choice.bcftools-stats",

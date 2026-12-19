@@ -1,6 +1,5 @@
 <script lang="ts">
   import { desktopLocation } from "../../desktop-location.ts";
-  import { localPath } from "../../guided/operations.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
@@ -14,6 +13,7 @@
     extractFastqcSummary,
     extractVcfQcSummary,
     latestSavedJobForOp,
+    qualityCardExtraParams,
     type QualityCardKind,
   } from "./file-detail.ts";
   import { onlineOnlyReason } from "./model.ts";
@@ -49,14 +49,24 @@
   const { remote } = desktopLocation();
   const inputFile = $derived(primaryFile ?? file);
   const op = $derived(kind === "fastqc" ? "qc/fastqc" : kind === "vcf" ? "qc/vcf" : "inspect");
-  const sectionId = $derived(kind === "fastqc" ? "file-fastq-qc" : kind === "vcf" ? "file-vcf-qc" : "file-dfasta-info");
+  const sectionId = $derived(
+    kind === "fastqc"
+      ? "file-fastq-qc"
+      : kind === "vcf"
+        ? "file-vcf-qc"
+        : kind === "hfasta"
+          ? "file-hfasta-info"
+          : "file-dfasta-info"
+  );
   const headingId = $derived(`${sectionId}-heading`);
   const sectionTitle = $derived(
     kind === "fastqc"
       ? message("next.fileDetail.fastqQcSection")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcSection")
-        : message("next.fileDetail.dfastaSection")
+        : kind === "hfasta"
+          ? message("next.fileDetail.hfastaSection")
+          : message("next.fileDetail.dfastaSection")
   );
   const primaryActionLabel = $derived(
     kind === "fastqc"
@@ -66,7 +76,9 @@
         : message("next.fileOrigin.inspectAction")
   );
   const rerunActionLabel = $derived(
-    kind === "dfasta" ? message("next.fileOrigin.reinspect") : message("next.personCalc.recalculate")
+    kind === "dfasta" || kind === "hfasta"
+      ? message("next.fileOrigin.reinspect")
+      : message("next.personCalc.recalculate")
   );
   const optionsHref = $derived(
     kind === "fastqc"
@@ -80,14 +92,18 @@
       ? message("next.fileDetail.fastqQcPrompt")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcPrompt")
-        : message("next.fileDetail.dfastaPrompt")
+        : kind === "hfasta"
+          ? message("next.fileDetail.hfastaPrompt")
+          : message("next.fileDetail.dfastaPrompt")
   );
   const remotePromptText = $derived(
     kind === "fastqc"
       ? message("next.fileDetail.fastqQcRemotePrompt")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcRemotePrompt")
-        : message("next.fileDetail.dfastaRemotePrompt")
+        : kind === "hfasta"
+          ? message("next.fileDetail.hfastaRemotePrompt")
+          : message("next.fileDetail.dfastaRemotePrompt")
   );
 
   const latestJob = $derived(latestSavedJobForOp(results, op));
@@ -106,9 +122,7 @@
       })
     )
   );
-  const extraParams = $derived<Params | undefined>(
-    kind === "fastqc" && mate?.path && localPath(mate.path) ? { r2: mate.path } : undefined
-  );
+  const extraParams = $derived<Params | undefined>(qualityCardExtraParams(kind, mate));
   const scopeKey = $derived(`${person?.id ?? "unassigned"}:${inputFile.id}`);
   const calcState = $derived(calc ? calc.stateFor(op, scopeKey, inputFile.path) : undefined);
 
@@ -165,7 +179,10 @@
     if (summary.calledBases !== undefined) {
       rows.push([message("next.fileDetail.dfastaCalledBases"), formatNumber(summary.calledBases)]);
     }
-    if (summary.hetSnvs !== undefined) {
+    if (kind === "hfasta" && summary.unreadBases !== undefined) {
+      rows.push([message("next.fileDetail.hfastaUnreadBases"), formatNumber(summary.unreadBases)]);
+    }
+    if (kind === "dfasta" && summary.hetSnvs !== undefined) {
       rows.push([message("next.fileDetail.dfastaHetSnvs"), formatNumber(summary.hetSnvs)]);
     }
     if (summary.sex) rows.push([message("next.microarrayStats.sex"), summary.sex]);

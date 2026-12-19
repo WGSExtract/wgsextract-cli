@@ -15,6 +15,13 @@ contract from these actual writer dataclasses and their annotated constraints;
 
 from __future__ import annotations
 
+# PEP 810 (Python 3.15+): defer manifest schema and version-probe helpers until needed.
+__lazy_modules__ = [
+    "importlib.resources",
+    "platform",
+    "wgsextract_cli.core.tool_versions",
+]
+
 import argparse
 import contextlib
 import dataclasses
@@ -535,6 +542,7 @@ def fail_from_exception(
     """
     import signal
 
+    from wgsextract_cli.core.errors import MISSING_PREREQUISITE_CODES
     from wgsextract_cli.core.utils import (
         MissingDependencyError,
         UsageError,
@@ -545,10 +553,24 @@ def fail_from_exception(
         result.fail("usage", str(error), EXIT_USAGE, code=getattr(error, "code", None))
         _log_error(result, str(error))
     elif isinstance(error, MissingDependencyError):
-        result.fail("missing_dependency", str(error), EXIT_MISSING_DEPENDENCY)
+        result.fail(
+            "missing_dependency",
+            str(error),
+            EXIT_MISSING_DEPENDENCY,
+            code=getattr(error, "code", None),
+        )
+        result.failure_artifact = getattr(error, "artifact", None)
         _log_error(result, str(error))
     elif isinstance(error, CodedError):
-        result.fail("failure", str(error), EXIT_FAILURE, code=error.code)
+        if error.code in MISSING_PREREQUISITE_CODES:
+            result.fail(
+                "missing_dependency",
+                str(error),
+                EXIT_MISSING_DEPENDENCY,
+                code=error.code,
+            )
+        else:
+            result.fail("failure", str(error), EXIT_FAILURE, code=error.code)
         result.failure_artifact = error.artifact
         _log_error(result, str(error))
     elif isinstance(error, WGSExtractError):

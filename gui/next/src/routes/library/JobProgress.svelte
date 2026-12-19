@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
+  import { tickWhileVisible } from "../../poll-visible.ts";
   import { fraction, type Job } from "../../jobs/api.ts";
   import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
   import { jobTitle, numberReported } from "../../jobs/details.ts";
@@ -38,12 +39,11 @@
   const wholeJob = $derived(progress?.fraction_scope === "job");
   const value = $derived(progress?.fraction_scope === "step" ? undefined : fraction(progress));
   let now = $state(Date.now());
-  onMount(() => {
-    const timer = setInterval(() => {
+  onMount(() =>
+    tickWhileVisible(() => {
       now = Date.now();
-    }, 1000);
-    return () => clearInterval(timer);
-  });
+    }, 1000)
+  );
   const status = $derived(
     progress?.stage === "download" && progress.message
       ? text.downloading(progress.message)

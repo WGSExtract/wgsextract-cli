@@ -7,6 +7,8 @@
   import Status from "../components/Status.svelte";
   import { formatValue, humanKey } from "./result-values.ts";
   import { active, type Job, type JobsApi } from "../jobs/api.ts";
+  import { sharedJobsStore } from "../jobs/store.svelte.ts";
+  import { pollWhileVisible } from "../poll-visible.ts";
   import JobFailure from "../jobs/JobFailure.svelte";
   import ResultFiles from "../jobs/ResultFiles.svelte";
   import JobCoverage from "../coverage/JobCoverage.svelte";
@@ -22,33 +24,57 @@
     reader = false,
     dryRun = false,
   }: { id: string; op: string; api: JobsApi; openViewer?: OpenViewer; reader?: boolean; dryRun?: boolean } = $props();
+  const jobsStore = sharedJobsStore();
   let job = $state<Job>();
   let loadState = $state<"loading" | "failure" | "ready">("loading");
   const scope = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
   const outcome = $derived(resultReader(op));
   const facts = $derived(inspectionFacts(job?.result?.metrics, job?.result?.details));
 
-  async function load() {
+  async function load(signal: AbortSignal = scope.signal): Promise<boolean> {
     try {
-      job = await api.get(id, scope.signal);
-      if (!verifiedReceipt(job, id, op)) {
+      const loaded = await api.get(id, signal);
+      if (signal.aborted) return false;
+      if (!verifiedReceipt(loaded, id, op)) {
         job = undefined;
         loadState = "failure";
-        return;
+        return false;
       }
+      job = loaded;
       loadState = "ready";
-      if (!scope.signal.aborted && active(job)) timer = setTimeout(load, 1500);
+      return active(loaded);
     } catch {
-      if (!scope.signal.aborted) loadState = "failure";
+      if (!signal.aborted) loadState = "failure";
+      return false;
     }
   }
 
   onMount(() => {
-    void load();
+    let stopPoll: (() => void) | undefined;
+    let unsubStore: (() => void) | undefined;
+    if (jobsStore) {
+      void load();
+      unsubStore = jobsStore.subscribeJob(id, {
+        onStatus(status) {
+          if (status !== "queued" && status !== "running" && status !== "cancelling") {
+            void load();
+          }
+        },
+        onSnapshot(snapshotJob) {
+          if (snapshotJob && snapshotJob.op === op && !active(snapshotJob) && (!job || active(job))) {
+            void load();
+          }
+        },
+      });
+    } else {
+      stopPoll = pollWhileVisible(async (signal) => ((await load(signal)) ? 1500 : null), 1500, {
+        signal: scope.signal,
+      });
+    }
     return () => {
       scope.abort();
-      clearTimeout(timer);
+      unsubStore?.();
+      stopPoll?.();
     };
   });
 </script>
@@ -70,7 +96,9 @@
     <p role="status">{message("next.ui.tools.jobReceipt.reading-job-status")}</p>
   {:else if loadState === "failure"}
     <p role="alert">{message("next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or")}</p>
-    <button class="ui-button" type="button" onclick={load}>{message("next.ui.tools.jobReceipt.refresh-status")}</button>
+    <button class="ui-button" type="button" onclick={() => void load()}>
+      {message("next.ui.tools.jobReceipt.refresh-status")}
+    </button>
   {:else if job}
     <p role="status">
       <Status

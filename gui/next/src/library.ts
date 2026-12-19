@@ -1,8 +1,9 @@
 import { desktopFetch, desktopJson } from "./desktop-api.ts";
 import { HttpStatusError } from "./settings/api.ts";
-import type { Progress } from "./jobs/api.ts";
+import { readProgress as readJobProgress, type Progress } from "./jobs/api.ts";
 import { isRecord } from "./json.ts";
 import { syncPersonPhotoCache } from "./person-photo.ts";
+import { pollWhileVisible } from "./poll-visible.ts";
 import { watchServerEvents } from "./server-events.ts";
 import type { SexEvidence } from "./sample-sex.ts";
 import type { RepairHint } from "./repair.ts";
@@ -209,62 +210,9 @@ export type JobUpdate = Progress;
 
 export type TerminalJobStatus = "succeeded" | "failed" | "cancelled" | "interrupted";
 
-const stepStatuses = new Set<NonNullable<Progress["step_status"]>>([
-  "planned",
-  "running",
-  "skipped",
-  "succeeded",
-  "failed",
-]);
-
-function nonNegativeNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function readStepStatus(value: unknown): Progress["step_status"] {
-  return typeof value === "string" && stepStatuses.has(value as NonNullable<Progress["step_status"]>)
-    ? (value as NonNullable<Progress["step_status"]>)
-    : undefined;
-}
-
-function readWorkingCopy(value: unknown): Progress["working_copy"] {
-  if (!isRecord(value)) return undefined;
-  const bytes = nonNegativeNumber(value.bytes);
-  const idleHours = nonNegativeNumber(value.idle_hours);
-  return bytes !== undefined && idleHours !== undefined ? { bytes, idle_hours: idleHours } : undefined;
-}
-
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
-function positiveNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
-}
-
-function parseProgressRecord(value: Record<string, unknown>): JobUpdate {
-  const fraction = nonNegativeNumber(value.fraction);
-  const scope = value.fraction_scope;
-  const entries: Progress = {
-    stage: optionalString(value.stage),
-    step: optionalString(value.step),
-    step_status: readStepStatus(value.step_status),
-    message: optionalString(value.message),
-    fraction: fraction !== undefined && fraction <= 1 ? fraction : undefined,
-    fraction_scope: scope === "job" || scope === "step" ? scope : undefined,
-    bytes_done: nonNegativeNumber(value.bytes_done),
-    bytes_total: nonNegativeNumber(value.bytes_total),
-    bytes_per_second: positiveNumber(value.bytes_per_second),
-    eta_s: nonNegativeNumber(value.eta_s),
-    working_copy: readWorkingCopy(value.working_copy),
-  };
-  return Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry !== undefined));
-}
-
 export function readProgress(data: string): JobUpdate {
   const value: unknown = JSON.parse(data);
-  if (!isRecord(value)) return {};
-  return parseProgressRecord(value);
+  return readJobProgress(value) ?? {};
 }
 
 function terminalJobStatus(value: unknown): TerminalJobStatus | undefined {
@@ -304,12 +252,13 @@ export function watchJob(
   let pendingStopIfUnresolved = false;
   let confirmedActiveAfterStop = false;
   let pollFailures = 0;
-  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopFallbackPoll: (() => void) | undefined;
   let stopEvents: () => void = () => {};
 
   const teardown = () => {
     done = true;
-    clearTimeout(pollTimer);
+    stopFallbackPoll?.();
+    stopFallbackPoll = undefined;
     reconcileScope.abort();
     stopEvents();
   };
@@ -326,12 +275,16 @@ export function watchJob(
     options.onStopped?.();
   };
 
-  const scheduleStatusPoll = () => {
-    if (done) return;
-    clearTimeout(pollTimer);
-    pollTimer = setTimeout(() => {
-      if (!done) void reconcile(true);
-    }, pollIntervalMs);
+  const ensureFallbackPoll = () => {
+    if (done || stopFallbackPoll) return;
+    stopFallbackPoll = pollWhileVisible(
+      async () => {
+        await reconcile(true);
+        return done ? null : pollIntervalMs;
+      },
+      pollIntervalMs,
+      { signal: reconcileScope.signal, immediate: false }
+    );
   };
 
   async function reconcile(stopIfUnresolved: boolean) {
@@ -339,7 +292,6 @@ export function watchJob(
     if (stopIfUnresolved) pendingStopIfUnresolved = true;
     if (reconciling) return;
     reconciling = true;
-    clearTimeout(pollTimer);
     try {
       const response = await desktopFetch(jobPath, { signal: reconcileScope.signal });
       if (done) return;
@@ -352,11 +304,11 @@ export function watchJob(
           return;
         }
         if (isRecord(value) && activeJobStatus(value.status)) {
-          if (isRecord(value.progress)) update(parseProgressRecord(value.progress));
+          if (isRecord(value.progress)) update(readJobProgress(value.progress) ?? {});
           if (pendingStopIfUnresolved) {
             confirmedActiveAfterStop = true;
             pollFailures = 0;
-            scheduleStatusPoll();
+            ensureFallbackPoll();
           }
           return;
         }
@@ -369,7 +321,7 @@ export function watchJob(
         } else if (pendingStopIfUnresolved) {
           if (confirmedActiveAfterStop && pollFailures < DEFAULT_MAX_POLL_FAILURES) {
             pollFailures += 1;
-            scheduleStatusPoll();
+            ensureFallbackPoll();
           } else {
             cleanup();
           }
@@ -379,7 +331,7 @@ export function watchJob(
       if (!done && pendingStopIfUnresolved) {
         if (confirmedActiveAfterStop && pollFailures < DEFAULT_MAX_POLL_FAILURES) {
           pollFailures += 1;
-          scheduleStatusPoll();
+          ensureFallbackPoll();
         } else {
           cleanup();
         }
