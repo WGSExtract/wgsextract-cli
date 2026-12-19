@@ -491,17 +491,39 @@ def test_weekly_review_bounds_evidence_discovery(
     assert "**Warning:** Coverage artifact discovery" in body
 
 
-@pytest.mark.parametrize("invalid", ["oversized", "duplicate"])
-def test_weekly_review_excludes_unsafe_windows_junit_artifact(
-    tmp_path: Path, invalid: str, _git_templates: Path
+@pytest.mark.parametrize(
+    "invalid", ["oversized", "duplicate", "coverage-fallback", "coverage-missing"]
+)
+def test_weekly_review_excludes_rejected_artifact(
+    tmp_path: Path,
+    invalid: str,
+    _git_templates: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _copy_git_template(_git_templates, "staged", tmp_path)
+    _copy_git_template(_git_templates, "committed", tmp_path)
     api = FixtureGitHub()
     created = "2026-11-18T10:00:00Z"
     xml = pytest_xml({"test_case": ""})
-    api.run(10, created, xml)
+    api.run(10, created, xml, nightly=True)
     member = "pytest.xml"
-    if invalid == "oversized":
+    if invalid.startswith("coverage-"):
+        valid = observation_map(10)
+        raw = gzip.decompress(valid)
+        monkeypatch.setattr(
+            "scripts.ci_test_usefulness_inputs.MAX_OBSERVATION_BYTES", len(raw)
+        )
+        if invalid == "coverage-fallback":
+            api.artifact(
+                10, created, "linux-test-observations-1", "linux.json.gz", valid
+            )
+        api.artifact(
+            10,
+            "2026-11-18T10:01:00Z",
+            "linux-test-observations-1",
+            "linux.json.gz",
+            gzip.compress(raw + b" "),
+        )
+    elif invalid == "oversized":
         api.artifact(
             10, created, "tests-windows-all", member, xml.encode().ljust(17_018_953)
         )
@@ -523,11 +545,26 @@ def test_weekly_review_excludes_unsafe_windows_junit_artifact(
     assert report["junit_artifacts"] == 1
     assert report["tests"][0]["passes"] == 1
     (warning,) = report["artifact_warnings"]
-    assert warning["name"] == "tests-windows-all"
+    assert warning["artifact"] == api.artifacts[-1]["id"]
+    assert warning["run"] == 10
+    if invalid.startswith("coverage-"):
+        assert warning["name"] == "linux-test-observations-1"
+        assert warning["code"] == "size_limit"
+        assert warning["reason"] == "Oversized observation map"
+        if invalid == "coverage-fallback":
+            assert report["coverage_map_sha"] == SHA
+            assert SOURCE in report["coverage_by_test_file"][TEST_FILE]
+            assert "coverage map (unavailable this week)" not in body
+        else:
+            assert report["coverage_map_sha"] is None
+            assert report["coverage_by_test_file"] == {}
+            assert "coverage map (unavailable this week)" in body
+    else:
+        assert warning["name"] == "tests-windows-all"
     if invalid == "oversized":
         assert warning["code"] == "size_limit"
         assert "Expanded" in warning["reason"]
-    else:
+    elif invalid == "duplicate":
         assert warning["code"] == "duplicate_member"
         assert "Duplicate member" in warning["reason"]
     assert "**Warning:**" in body
@@ -785,14 +822,30 @@ def test_duplicate_candidates_need_distinct_runs_not_several_platforms(
     assert report["similar_tests"] == []
 
 
+@pytest.mark.parametrize("corrupt", ["digest", "coverage-provenance", "coverage-json"])
 def test_corrupt_artifact_does_not_publish_a_false_clean_week(
-    tmp_path: Path, _git_templates: Path
+    tmp_path: Path, _git_templates: Path, corrupt: str
 ) -> None:
     _copy_git_template(_git_templates, "empty", tmp_path)
     api = FixtureGitHub()
-    api.run(1, "2026-11-18T10:00:00Z", pytest_xml({}), zip_digest=False)
+    created = "2026-11-18T10:00:00Z"
+    api.run(1, created, pytest_xml({}), zip_digest=corrupt != "digest", nightly=True)
+    message = "digest mismatch"
+    if corrupt.startswith("coverage-"):
+        api.artifact(
+            1,
+            created,
+            "linux-test-observations-1",
+            "linux.json.gz",
+            observation_map(2)
+            if corrupt == "coverage-provenance"
+            else gzip.compress(b"{"),
+        )
+        message = (
+            "provenance mismatch" if corrupt == "coverage-provenance" else "Expecting"
+        )
     output = tmp_path / "report.json"
-    with pytest.raises(ValueError, match="digest mismatch"):
+    with pytest.raises(ValueError, match=message):
         measure(
             api,
             tmp_path,

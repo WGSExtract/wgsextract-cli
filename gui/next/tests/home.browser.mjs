@@ -1938,7 +1938,7 @@ test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2
   );
   await page.goto(`${url}/next/task/annotate?tool=vep`);
   await page.getByRole("combobox", { name: "Library file" }).selectOption("chm13");
-  const readiness = page.getByRole("region", { name: "Local reference data" });
+  const readiness = page.getByRole("region", { name: "Reference data" });
   await readiness.getByText("116_T2T-CHM13v2.0", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   assert.equal(await readiness.getByText(/No matching cache|116_GRCh38/).count(), 0);
 });
@@ -2610,7 +2610,7 @@ test(
       },
       { times: 1 }
     );
-    await page.getByRole("button", { name: "Compare locally" }).click();
+    await page.getByRole("button", { name: "Compare genotypes" }).click();
     await page.getByText("Couldn’t compare files.", { exact: false }).waitFor();
     const pending = page.waitForRequest(
       (request) => request.method() === "POST" && request.url().endsWith("/library/suggest")
@@ -2627,7 +2627,7 @@ test(
       },
       { times: 1 }
     );
-    await page.getByRole("button", { name: "Compare locally" }).click();
+    await page.getByRole("button", { name: "Compare genotypes" }).click();
     const posted = await pending;
     const cancelled = page.waitForResponse(
       (response) =>
@@ -2639,7 +2639,7 @@ test(
     await page.getByText("Comparison cancelled.", { exact: false }).waitFor();
     hold.resolve();
     await routeFinished.promise;
-    await page.getByRole("button", { name: "Compare locally" }).click();
+    await page.getByRole("button", { name: "Compare genotypes" }).click();
     await page.getByText("875 shared sites", { exact: false }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(await page.getByLabel("Whose is it?").inputValue(), "");
     const choice = page.getByRole("button", { name: "Choose Example Sample" });
@@ -2722,7 +2722,7 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   assert.equal(await review.getByRole("listitem").filter({ hasText: "new.vcf" }).count(), 1);
   const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
   await gvcf.getByText("Comparison is available for small single-sample VCFs", { exact: false }).waitFor();
-  assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
+  assert.equal(await gvcf.getByRole("button", { name: "Compare genotypes" }).count(), 0);
 });
 
 test(
@@ -3198,7 +3198,10 @@ test(
     );
     await page.route("**/api/next/jobs?detail=1", (route) =>
       route.fulfill({
-        json: { jobs: [{ id: "align", op: "reads/align", status: "queued", created: "2026-01-01T10:00:00Z" }] },
+        json: {
+          complete: true,
+          jobs: [{ id: "align", op: "reads/align", status: "queued", created: "2026-01-01T10:00:00Z" }],
+        },
       })
     );
 

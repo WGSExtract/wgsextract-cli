@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "typecheck": "svelte-check --tsconfig tsconfig.json && tsc --project tests/tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --import ./tests/use-catalogues.mjs --test --test-timeout=120000 tests/*.test.*",
+    "test:plan": "node scripts/run-test-plan.mjs",
     "test:tools": "node --experimental-strip-types --import ./tests/use-catalogues.mjs tests/tool-recipes-live.mjs",
     "test:browser": "node --test --test-timeout=120000 --test-concurrency=1 \"tests/*.browser.mjs\"",
     "test:browser:fast": "node --test --test-timeout=120000 --test-concurrency=2 \"tests/*.browser.mjs\"",

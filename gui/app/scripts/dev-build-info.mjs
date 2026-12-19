@@ -59,10 +59,16 @@ export function resolveDevBuildInfo({
     branch = headTags[0] || "detached";
   }
 
+  const builtAt = now().toISOString();
+  const rawCommitTime = sha ? runGit(["show", "-s", "--format=%cI", "HEAD"]) : null;
+  const commitTime = rawCommitTime && Number.isFinite(Date.parse(rawCommitTime)) ? rawCommitTime : builtAt;
+
   return {
     branch,
     sha: resolvedSha,
     shortSha,
-    builtAt: now().toISOString(),
+    commitTime,
+    deployTime: builtAt,
+    builtAt,
   };
 }

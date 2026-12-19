@@ -674,12 +674,11 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.75rem;
+    border-bottom: 1px solid var(--c-border);
   }
   .scan-proposal {
-    border: 1px solid var(--c-border);
-    border-radius: var(--r-sm, 8px);
-    padding: 0.75rem;
+    border-top: 1px solid var(--c-border);
+    padding: 0.75rem 0;
     display: grid;
     gap: 0.65rem;
   }

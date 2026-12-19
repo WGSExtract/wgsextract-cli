@@ -126,7 +126,7 @@
       <details class="guided-source-change">
         <summary>{message("next.ui.guided.sourceField.change-source")}</summary>
         {#if candidates.length > 1 || (!selected && candidates.length)}
-          <fieldset class="sheet guided-choices">
+          <fieldset class="guided-choices">
             <legend class="visually-hidden">{message("next.ui.guided.sourceField.assigned-files")}</legend>
             {#each candidates as file (file.id)}
               <label class="guided-choice">

@@ -634,10 +634,10 @@ test("saved selectors seed modes without their own tool slug", () => {
     recipeFor("qc/multiqc", "multiqc", { metrics_only: true }),
     "qc/multiqc"
   ).find(({ name }) => name === "input");
-  assert.equal(reportInput?.label, "Report, manifest or folder");
-  assert.equal(reportInput?.presentation?.help, "Choose a report or result manifest, or a folder to search for them.");
-  assert.equal(metricsInput?.label, "Result manifest or folder");
-  assert.equal(metricsInput?.presentation?.help, "Choose a result manifest, or a folder to search for manifests.");
+  assert.equal(reportInput?.label, "Report or folder");
+  assert.equal(reportInput?.presentation?.help, "Choose a saved report or a folder containing reports.");
+  assert.equal(metricsInput?.label, "Saved result or folder");
+  assert.equal(metricsInput?.presentation?.help, "Choose a saved result or a folder containing saved results.");
   assert.equal(jobTitle({ op: "qc/multiqc" }), "Combined quality report");
   assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }), "MultiQC metrics");
   assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }, "Alice"), "MultiQC metrics for Alice");
