@@ -132,6 +132,95 @@ function Restore-AppSource {
     }
 }
 
+function Request([hashtable]$Options) {
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            return Request-Once $Options
+        } catch {
+            if ($attempt -ge 3) { throw }
+            Start-Sleep -Seconds $attempt
+        }
+    }
+}
+
+function Request-Once([hashtable]$Options) {
+    $current = [uri]$Options.Uri
+    for ($redirect = 0; $redirect -le 10; $redirect++) {
+        if ($current.Scheme -notin @('https', 'http')) { throw 'Source downloads require HTTP or HTTPS.' }
+        $webRequest = [Net.WebRequest]::CreateHttp($current)
+        $webRequest.AllowAutoRedirect = $false
+        $webRequest.Timeout = 60000
+        $webRequest.ReadWriteTimeout = 60000
+        $webRequest.UserAgent = 'wgsextract-cli-installer'
+        if ($Options.Method) { $webRequest.Method = $Options.Method }
+        $response = $null
+        try {
+            $response = $webRequest.GetResponse()
+            $status = [int]$response.StatusCode
+            if ($status -in @(301, 302, 303, 307, 308)) {
+                $location = $response.Headers['Location']
+                if (-not $location) { throw 'Source redirect has no destination.' }
+                $next = [uri]::new($current, $location)
+                if ($current.Scheme -eq 'https' -and $next.Scheme -ne 'https') {
+                    throw 'Refusing a source download redirected away from HTTPS.'
+                }
+                $current = $next
+            } elseif ($status -ne 200) {
+                throw "Unexpected source download response: HTTP $status"
+            } elseif ($Options.Method -eq 'HEAD') {
+                return $response.ResponseUri
+            } elseif ($Options.OutFile) {
+                $file = [IO.File]::Create($Options.OutFile)
+                try { $response.GetResponseStream().CopyTo($file) } finally { $file.Dispose() }
+                return
+            } elseif ($Options.Json) {
+                $reader = [IO.StreamReader]::new($response.GetResponseStream())
+                try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } else {
+                $buffer = [char[]]::new(129)
+                $reader = [IO.StreamReader]::new($response.GetResponseStream())
+                try { $count = $reader.ReadBlock($buffer, 0, $buffer.Length) } finally { $reader.Dispose() }
+                if ($count -eq $buffer.Length) { throw 'Release source SHA-256 response is too large.' }
+                return [string]::new($buffer, 0, $count)
+            }
+        } finally {
+            if ($response) { $response.Dispose() }
+        }
+    }
+    throw 'Too many source download redirects.'
+}
+
+function Resolve-LatestReleaseTag([string]$repo) {
+    $final = (Request @{ Uri = "$repo/releases/latest"; Method = 'HEAD' }).AbsoluteUri
+    $tagPrefix = "$repo/releases/tag/"
+    $ref = ''
+    if ($final.StartsWith($tagPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $ref = $final.Substring($tagPrefix.Length)
+    }
+    if ($ref -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') {
+        $ref = ''
+        if ($repo -match '\Ahttps://github.com/([^/]+/[^/]+)\z') {
+            $releasesUrl = "https://api.github.com/repos/$($Matches[1])/releases?per_page=100"
+            try {
+                $releases = (Request @{ Uri = $releasesUrl; Json = $true }) | ConvertFrom-Json
+                $release = $releases | Where-Object {
+                    $_.tag_name -cmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z' -and
+                    $_.draft -is [bool] -and $_.draft -eq $false -and
+                    $_.prerelease -is [bool] -and $_.prerelease -eq $false -and $_.published_at
+                } | Sort-Object -Property published_at -Descending | Select-Object -First 1
+                if ($release) { $ref = $release.tag_name }
+            } catch {
+                # Keep the same actionable error for failed or invalid API responses.
+                $ref = ''
+            }
+        }
+        if (-not $ref) {
+            throw 'Could not determine latest release tag. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>.'
+        }
+    }
+    return $ref
+}
+
 # Pre-state snapshot so the manifest records who owns each prerequisite.
 $msys2PreInstalled = Test-MsysInstall -Root $msys2Root
 $pixiPreInstalled = ($null -ne (Find-Pixi))
@@ -146,8 +235,7 @@ if ($env:WGSEXTRACT_ARCHIVE_URL) {
     $archiveUrls = @($env:WGSEXTRACT_ARCHIVE_URL)
 } else {
     if ($requestedRef -eq "latest" -or -not $requestedRef) {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri "$repoUrl/releases/latest" -MaximumRedirection 0 -ErrorAction SilentlyContinue
-        $ref = if ($response.Headers.Location) { Split-Path $response.Headers.Location -Leaf } else { "main" }
+        $ref = Resolve-LatestReleaseTag $repoUrl
     } else {
         $ref = $requestedRef
     }

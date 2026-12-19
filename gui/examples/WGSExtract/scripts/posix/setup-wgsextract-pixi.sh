@@ -76,6 +76,90 @@ download_source_archive() {
   return 1
 }
 
+resolve_latest_release_tag() {
+    latest_url="$REPO_URL/releases/latest"
+    case "$latest_url" in
+        https://*) set -- --proto '=https' --proto-redir '=https' ;;
+        *) set -- ;;
+    esac
+    effective_url="$(curl "$@" -fsIL --connect-timeout 15 --max-time 60 -o /dev/null -w '%{url_effective}' -- "$latest_url")" || fail "Could not resolve latest release from $latest_url. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>."
+    case "$effective_url" in
+        "$REPO_URL"/releases/tag/*)
+            latest_tag="${effective_url#"$REPO_URL/releases/tag/"}"
+            if printf '%s\n' "$latest_tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+                printf '%s\n' "$latest_tag"
+                return 0
+            fi
+            ;;
+    esac
+    # Data releases can occupy GitHub's Latest slot. Inspect the recent releases
+    # by publication date rather than assuming that the first entry is the CLI.
+    case "$REPO_URL" in
+        https://github.com/*/*)
+            releases_url="https://api.github.com/repos/${REPO_URL#https://github.com/}/releases?per_page=100"
+            if releases_json="$(curl --proto '=https' --proto-redir '=https' -fsSL \
+                --retry 2 --retry-delay 1 --retry-max-time 120 \
+                --connect-timeout 15 --max-time 60 \
+                -H 'Accept: application/vnd.github+json' -- "$releases_url")"; then
+                latest_tag="$(printf '%s\n' "$releases_json" | select_latest_cli_release)"
+                if [ -n "$latest_tag" ]; then
+                    printf '%s\n' "$latest_tag"
+                    return 0
+                fi
+            fi
+            ;;
+    esac
+    fail "Could not determine latest release tag from $effective_url. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>."
+}
+
+select_latest_cli_release() {
+    # Tokenize strings before inspecting fields: bodies and nested assets may
+    # contain braces or identically named fields. Use only release-level fields.
+    LC_ALL=C awk '
+        function value(token, quoted) {
+            if (depth != 2 || !key) return
+            if (key == "tag_name" && quoted) tag = token
+            if (key == "draft" && !quoted) draft = token
+            if (key == "prerelease" && !quoted) prerelease = token
+            if (key == "published_at" && quoted) published = token
+            key = ""
+        }
+        {
+            for (i = 1; i <= length($0); i++) {
+                c = substr($0, i, 1)
+                if (string) {
+                    if (escaped) { token = token "\\" c; escaped = 0 }
+                    else if (c == "\\") escaped = 1
+                    else if (c == "\"") {
+                        string = 0
+                        last = token
+                        value(token, 1)
+                        token = ""
+                    } else token = token c
+                    continue
+                }
+                if (c == "\"") { string = 1; token = ""; continue }
+                if (c ~ /[[:space:]]/) continue
+                if (c == ":") { if (depth == 2) key = last; continue }
+                if (c == "{" || c == "[") {
+                    depth++
+                    if (depth == 1 && c != "[") invalid = 1
+                    if (depth == 2) tag = draft = prerelease = published = key = ""
+                } else if (c == "," || c == "}" || c == "]") {
+                    if (token != "") { value(token, 0); token = "" }
+                    if (c == "}" && depth == 2 &&
+                        tag ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ &&
+                        draft == "false" && prerelease == "false" &&
+                        published ~ /^[0-9]+-[0-9]+-[0-9]+T[0-9:]+Z$/ &&
+                        published > newest) { newest = published; selected = tag }
+                    if (c != ",") depth--
+                } else token = token c
+            }
+        }
+        END { if (!invalid && !depth && !string) print selected }
+    '
+}
+
 resolve_archive_urls() {
   if [ "${WGSEXTRACT_ARCHIVE_URL:-}" ]; then
     if [ "${WGSEXTRACT_REF:-${WGSEXTRACT_RELEASE_TAG:-}}" ]; then
@@ -91,9 +175,7 @@ resolve_archive_urls() {
   [ -n "$REPO_URL" ] || fail "Set WGSEXTRACT_REPO_URL or WGSEXTRACT_ARCHIVE_URL before running setup."
   case "$REQUESTED_REF" in
     ""|latest)
-      latest_url="$REPO_URL/releases/latest"
-      effective_url="$(curl -fsIL -o /dev/null -w '%{url_effective}' "$latest_url")" || fail "Could not resolve latest release."
-      REF="${effective_url##*/}"
+      REF="$(resolve_latest_release_tag)"
       ;;
     *)
       REF="$REQUESTED_REF"
