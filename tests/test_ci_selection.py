@@ -3731,14 +3731,18 @@ def test_2841_local_selection_includes_explicit_ci_routes(
 
 @pytest.mark.parametrize("selection", ["all", '["tests/test_smoke_real_full.py"]'])
 def test_2841_local_run_retains_local_task_exclusions(
-    selection: str, monkeypatch: pytest.MonkeyPatch
+    selection: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CI-only ignores must not remove synthetic regressions from local checks."""
+    """Local checks retain synthetic regressions and work without existing outputs."""
+    root = repository(tmp_path, {"tests/test_smoke_real_full.py": ""})
+    monkeypatch.chdir(root)
+    assert not (root / "out").exists()
     monkeypatch.setattr(ci_run_tests, "local_test_selection", lambda _base: selection)
     monkeypatch.setattr(sys, "argv", ["ci_run_tests.py", "--diff-base", "origin/main"])
     commands: list[list[str]] = []
 
     def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+        assert (root / "out").is_dir()
         commands.append(command)
         return subprocess.CompletedProcess(command, 0)
 
@@ -3750,6 +3754,8 @@ def test_2841_local_run_retains_local_task_exclusions(
     # contract: local checks dispatch to the original test task, not test-ci.
     assert command[:4] == ["pixi", "run", "--no-install", "test"]
     assert command[4:8] == ["-n", "logical", "--dist", "loadgroup"]
+    assert "--basetemp=out/pytest-tmp" in command
+    assert "--junitxml=out/pytest.xml" in command
     if selection != "all":
         assert command[-1] == "tests/test_smoke_real_full.py"
     assert ci_run_tests.test_targets('["tests/test_smoke_real_full.py"]') == []

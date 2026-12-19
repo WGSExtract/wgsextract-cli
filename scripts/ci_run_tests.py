@@ -314,6 +314,7 @@ def main() -> None:
     if args.record_executed:
         args.record_executed[1].unlink(missing_ok=True)
     if args.diff_base:
+        Path("out").mkdir(exist_ok=True)
         options = [
             "-n",
             "logical",
