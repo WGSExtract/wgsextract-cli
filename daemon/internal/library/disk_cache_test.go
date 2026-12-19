@@ -658,7 +658,7 @@ func TestDiskCacheWarmScopeFingerprintMismatch(t *testing.T) {
 	// 3. Record lacking scope fingerprint (scope_version == 0) MUST be treated as warm miss.
 	legacyCacheDir := realTempDir(t)
 	legacyPayload, _ := json.Marshal(map[string]any{
-		"version": 1,
+		"version": diskCacheSchemaVersion,
 		"last_snapshot": map[string]any{
 			"library": map[string]any{"people": []any{}, "unassigned": []any{}, "unlisted": []any{}, "version": "old"},
 		},
@@ -921,5 +921,40 @@ func TestRemoteNeverServesStaleAndCloseAdmissionRace(t *testing.T) {
 		}
 		_ = s.Close()
 		wg.Wait()
+	}
+}
+
+// Version 1 cache files predate the racily-clean content checks (#2787), so their header
+// and fingerprint entries may describe a file that changed within its timestamp granularity.
+func TestDiskCacheDiscardsVersion1EntriesWrittenBeforeRacilyCleanChecks(t *testing.T) {
+	writePayload := func(t *testing.T, version int) string {
+		t.Helper()
+		cacheDir := realTempDir(t)
+		stamp := FileStamp{Dev: 1, Ino: 2, Size: 3, MtimeNs: 4, CtimeNs: 4}
+		raw, err := json.Marshal(diskScanCachePayload{
+			Version:      version,
+			Headers:      []diskHeaderEntry{{Path: "/genomes/alice.bam", Stamp: stamp}},
+			Fingerprints: []diskFPEntry{{Path: "/genomes/alice.bam", Stamp: stamp, Fingerprint: "wgse-fp1:racily-clean"}},
+		})
+		if err != nil {
+			t.Fatalf("marshal payload: %v", err)
+		}
+		writeFile(t, filepath.Join(cacheDir, DiskCacheFilename), raw)
+		return cacheDir
+	}
+	loadedEntries := func(t *testing.T, cacheDir string) (int, int) {
+		t.Helper()
+		svc := NewService(Options{AllowedRoots: []string{realTempDir(t)}, CacheDir: cacheDir})
+		defer func() { _ = svc.Close() }()
+		svc.cache.mu.Lock()
+		defer svc.cache.mu.Unlock()
+		return len(svc.cache.headers), len(svc.cache.fingerprints)
+	}
+
+	if headers, fps := loadedEntries(t, writePayload(t, diskCacheSchemaVersion)); headers != 1 || fps != 1 {
+		t.Fatalf("current-version cache should load, got headers=%d fingerprints=%d", headers, fps)
+	}
+	if headers, fps := loadedEntries(t, writePayload(t, 1)); headers != 0 || fps != 0 {
+		t.Fatalf("version 1 cache entries must be discarded, got headers=%d fingerprints=%d", headers, fps)
 	}
 }
