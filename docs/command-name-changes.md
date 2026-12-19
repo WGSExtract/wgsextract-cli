@@ -52,6 +52,8 @@ Internal runner ownership is tracked in the
 [task-module inventory](internal-command-modules.md#split-mixed-domain-implementations).
 Read-name repair now lives under `commands/reads/repair.py`; FTDNA VCF repair
 lives under `commands/vcf/repair_ftdna.py`, alongside generic VCF repair.
+Report creation, comparison and HIrisPlex-S export now live under
+`commands/report/make.py`, `diff.py` and `hirisplex.py`, respectively.
 These internal splits do not change the invocations below or the public API.
 
 ## Original 181 commands
