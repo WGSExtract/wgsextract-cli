@@ -692,6 +692,20 @@ def _data_get_tools(args: argparse.Namespace) -> list[str]:
     return []
 
 
+def _cnv_call_tools(args: argparse.Namespace) -> list[str]:
+    caller = getattr(args, "caller", None)
+    if caller == "spectre" or (
+        not caller
+        and (
+            getattr(args, "ont", False)
+            or getattr(args, "pacbio", False)
+            or getattr(args, "long_read", False)
+        )
+    ):
+        return ["spectre", "mosdepth"]
+    return []
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "ancestry admixture": _ancestry_admixture_tools,
@@ -701,6 +715,7 @@ _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "call small": _small_call_tools,
+    "call cnv": _cnv_call_tools,
     "qc multiqc": _qc_multiqc_tools,
     "qc vcf": _qc_vcf_tools,
 }

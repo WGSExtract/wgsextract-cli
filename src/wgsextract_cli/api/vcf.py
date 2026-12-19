@@ -188,6 +188,7 @@ __all__ = [
 
 # The stages of a CPU DeepVariant run, and of its step journal.
 from .vcf_specs.calling import CALL_TYPES as CALL_TYPES
+from .vcf_specs.calling import CNV_CALLERS as CNV_CALLERS
 from .vcf_specs.calling import DEEPVARIANT_MODELS as DEEPVARIANT_MODELS
 from .vcf_specs.calling import DEEPVARIANT_STEPS as DEEPVARIANT_STEPS
 from .vcf_specs.calling import PHASERS as PHASERS

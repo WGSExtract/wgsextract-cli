@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
+    CallCnvParams,
     CallSmallParams,
     CallSvParams,
     VcfClair3Params,
@@ -189,6 +190,21 @@ def caller_diagnostics(
                     )
                 else:
                     tools.append("delly")
+        elif isinstance(params, CallCnvParams):
+            platforms = read_group_platforms(_alignment_header(reads))
+            if not params.caller:
+                if (
+                    params.ont
+                    or params.pacbio
+                    or params.long_read
+                    or "ont" in platforms
+                    or "pacbio" in platforms
+                ):
+                    tools.extend(["spectre", "mosdepth"])
+                else:
+                    tools.append("delly")
+            elif params.caller == "spectre":
+                tools.append("mosdepth")
     return issues + _tool_diagnostics(tools, options)
 
 

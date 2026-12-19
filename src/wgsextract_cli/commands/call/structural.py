@@ -1,4 +1,5 @@
 import dataclasses
+import gzip
 import io
 import logging
 import subprocess
@@ -35,7 +36,11 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
-from wgsextract_cli.core.pixi_tools import pixi_install_command
+from wgsextract_cli.core.pixi_tools import (
+    is_pixi_tool_command,
+    pixi_env_prefix,
+    pixi_install_command,
+)
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
     header_contig_lengths,
@@ -318,8 +323,314 @@ def _record_calls(out_vcf: str, role: str, ref: str, region: str | None) -> None
     record_variants(out_vcf, role, count)
 
 
+DEFAULT_CNVPYTOR_BIN_SIZE = 10_000
+_CNVPYTOR_OFFLINE_SHIM = (
+    "import sys, cnvpytor.genome as g, cnvpytor.__main__ as m; "
+    "g.Genome.check_resources = classmethod(lambda cls: True); "
+    "sys.argv = ['cnvpytor', *sys.argv[1:]]; "
+    "m.main()"
+)
+
+
+def _sample_id_for_alignment(input_file: str, ref: str) -> str:
+    """Single read-group SM from the alignment header, else input stem."""
+    from wgsextract_cli.commands.vcf._naming import vcf_source_base
+
+    header = get_bam_header(input_file, ref)
+    samples = set(read_group_samples(header))
+    if len(samples) == 1:
+        return samples.pop()
+    return vcf_source_base(input_file)
+
+
+def _cnvpytor_command(args: list[str]) -> list[str]:
+    """Build a cnvpytor command, bypassing its startup resource check when
+    running from its Pixi environment so offline ``-gc <fasta>`` runs work
+    without ``cnvpytor -download``."""
+    tool_cmd = get_tool_path("cnvpytor")
+    if tool_cmd and is_pixi_tool_command(tool_cmd):
+        import shlex
+
+        parts = shlex.split(tool_cmd)
+        if parts and parts[-1] == "cnvpytor":
+            return [*parts[:-1], "python", "-c", _CNVPYTOR_OFFLINE_SHIM, *args]
+    if tool_cmd:
+        env_prefix = pixi_env_prefix("cnvpytor")
+        tool_path = Path(tool_cmd)
+        sibling_python = tool_path.parent / "python"
+        if (
+            env_prefix is not None
+            and sibling_python.is_file()
+            and tool_path.resolve().is_relative_to(env_prefix.resolve())
+        ):
+            return [str(sibling_python), "-c", _CNVPYTOR_OFFLINE_SHIM, *args]
+    return ["cnvpytor", *args]
+
+
+def _validate_cnvpytor_bin_size(bin_size: int | None) -> int:
+    resolved = DEFAULT_CNVPYTOR_BIN_SIZE if bin_size is None else bin_size
+    if resolved <= 0 or resolved % 100 != 0:
+        raise UsageError(
+            f"--bin-size must be a positive multiple of 100 for CNVpytor (got {resolved})."
+        )
+    return resolved
+
+
+def _cnv_caller(params: CallCnvParams) -> tuple[str, str]:
+    """(caller, why): explicit flags win, then the detected platform
+    (Spectre for ONT or PacBio), else Delly."""
+    caller = params.caller
+    pacbio, ont, long_read = params.pacbio, params.ont, params.long_read
+    if pacbio and ont:
+        raise UsageError("--pacbio and --ont cannot be combined.")
+    if (pacbio or ont or long_read) and caller in ("delly", "cnvpytor"):
+        flag = "--pacbio" if pacbio else "--ont" if ont else "--long-read"
+        raise UsageError(
+            f"{flag} selects the long-read CNV caller (spectre) and cannot "
+            f"be combined with --caller {caller}."
+        )
+    detected = None
+    if not (ont or pacbio or long_read) and (
+        caller in ("delly", "cnvpytor") or not caller
+    ):
+        detected = _detected_platform(
+            params, None if caller else "--caller (or --ont/--pacbio/--long-read)"
+        )
+    if caller:
+        if caller in ("delly", "cnvpytor") and detected in ("ont", "pacbio", "clr"):
+            name = "ONT" if detected == "ont" else "PacBio"
+            label = "Delly" if caller == "delly" else "CNVpytor"
+            warn(
+                "short_read_cnv_caller",
+                f"{label} is a short-read CNV caller and is not validated for "
+                f"{name} reads; drop --caller {caller} for the long-read default.",
+                platform=name,
+            )
+        return caller, "--caller"
+    if ont or pacbio or long_read:
+        flag = "--ont" if ont else "--pacbio" if pacbio else "--long-read"
+        return "spectre", flag
+    if detected in ("ont", "pacbio", "clr"):
+        kind = (
+            "ONT"
+            if detected == "ont"
+            else "PacBio HiFi"
+            if detected == "pacbio"
+            else "PacBio CLR"
+        )
+        logging.info(f"Detected {kind} reads: calling CNVs with Spectre.")
+        return "spectre", f"detected {kind} reads"
+    return "delly", "short-read default"
+
+
+def _select_cnv_caller(params: CallCnvParams) -> CallCnvParams:
+    """``params`` with the caller chosen, recording caller and reason on the
+    result manifest."""
+    caller, reason = _cnv_caller(params)
+    current_result().add_metrics(caller=caller, caller_reason=reason)
+    return dataclasses.replace(params, caller=caller)
+
+
+def run_cnv_cnvpytor(params: CallCnvParams) -> None:
+    """``call cnv --caller cnvpytor`` into ``cnv.cnvpytor.vcf.gz``."""
+    bin_size = _validate_cnvpytor_bin_size(params.bin_size)
+    if params.vcf_input is not None:
+        verify_paths_exist({"--vcf-input": str(params.vcf_input)})
+    verify_dependencies(["cnvpytor", "bcftools", "bgzip", "tabix", "samtools"])
+    log_dependency_info(["cnvpytor", "bcftools", "bgzip", "tabix", "samtools"])
+    setup = setup_caller(
+        params, allow_reference_subset=True, resolve_regions=_calling_intervals
+    )
+    threads, outdir, ref = setup.threads, setup.outdir, setup.ref
+
+    from wgsextract_cli.commands.vcf._naming import vcf_output_name
+
+    out_vcf = str(Path(outdir, vcf_output_name(params.input, "cnv", caller="cnvpytor")))
+    logging.info(
+        LOG_MESSAGES["vcf_calling_cnv"].format(caller="cnvpytor", output=out_vcf)
+    )
+    sample_id = _sample_id_for_alignment(str(params.input), ref)
+
+    with tempfile.TemporaryDirectory(
+        dir=scratch_parent(outdir), prefix=".wgse_cnvpytor_"
+    ) as work:
+        pytor_file = str(Path(work, f"{sample_id}.pytor"))
+        raw_vcf = str(Path(work, "cnvpytor.vcf"))
+        base = ["-root", pytor_file, "-j", str(threads)]
+        chrom_args = (
+            ["-chrom", *setup.intervals.keys()] if setup.intervals is not None else []
+        )
+        with _region_input_bam(
+            str(params.input), setup.intervals, outdir, ref, "CNV"
+        ) as input_file:
+            rd_args = [*base, *chrom_args, "-rd", input_file]
+            if input_file.lower().endswith(".cram"):
+                rd_args.extend(["-T", ref])
+            steps: list[list[str]] = [
+                rd_args,
+                [*base, *chrom_args, "-gc", ref],
+                [*base, *chrom_args, "-his", str(bin_size)],
+                [*base, *chrom_args, "-partition", str(bin_size)],
+            ]
+            if params.vcf_input is not None:
+                steps.extend(
+                    [
+                        [*base, *chrom_args, "-vcf", str(params.vcf_input)],
+                        [*base, *chrom_args, "-baf", str(bin_size)],
+                        [*base, *chrom_args, "-call", "combined", str(bin_size)],
+                    ]
+                )
+            else:
+                steps.append([*base, *chrom_args, "-call", str(bin_size)])
+            try:
+                for step_args in steps:
+                    run_command(_cnvpytor_command(step_args))
+                view_script = Path(work, "export.txt")
+                lines = []
+                if params.vcf_input is not None:
+                    lines.append("set callers combined_mosaic")
+                lines.extend(
+                    [
+                        f"set print_filename {raw_vcf}",
+                        "print calls",
+                        "quit",
+                    ]
+                )
+                view_script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                with view_script.open("r", encoding="utf-8") as stdin_file:
+                    run_command(
+                        _cnvpytor_command([*base, "-view", str(bin_size)]),
+                        stdin=stdin_file,
+                    )
+            except subprocess.CalledProcessError as e:
+                raise WGSExtractError(
+                    f"CNVpytor CNV calling failed with exit code {e.returncode}"
+                ) from e
+        if not Path(raw_vcf).is_file():
+            raise WGSExtractError(
+                f"CNVpytor did not write the expected VCF output: {raw_vcf}"
+            )
+        publish_called_vcf(out_vcf, source=raw_vcf)
+    _record_calls(out_vcf, "copy_number_variants", ref, params.region)
+
+
+def _clean_vcf_to_plain(source: Path, dest: Path) -> Path:
+    """Decompress if gzipped and drop blank lines so bgzip + tabix succeed."""
+    opener = gzip.open if source.suffix.lower() == ".gz" else open
+    with (
+        opener(source, "rt", encoding="utf-8") as reader,
+        dest.open("w", encoding="utf-8") as writer,
+    ):
+        for line in reader:
+            if line.strip():
+                writer.write(line)
+    return dest
+
+
+def _spectre_vcf_path(spectre_out: Path, sample_id: str) -> Path:
+    preferred = spectre_out / f"{sample_id}_cnv.vcf.gz"
+    if preferred.is_file():
+        return preferred
+    for pattern in ("*.vcf.gz", "*.vcf"):
+        matches = sorted(spectre_out.glob(pattern))
+        if matches:
+            return matches[0]
+    raise WGSExtractError(
+        f"Spectre did not write a VCF in {spectre_out} for sample {sample_id}."
+    )
+
+
+def run_cnv_spectre(params: CallCnvParams) -> None:
+    """``call cnv --caller spectre`` into ``cnv.spectre.vcf.gz``."""
+    if params.vcf_input is not None:
+        verify_paths_exist({"--vcf-input": str(params.vcf_input)})
+    verify_dependencies(
+        ["spectre", "mosdepth", "bcftools", "bgzip", "tabix", "samtools"]
+    )
+    log_dependency_info(
+        ["spectre", "mosdepth", "bcftools", "bgzip", "tabix", "samtools"]
+    )
+    setup = setup_caller(
+        params, allow_reference_subset=True, resolve_regions=_calling_intervals
+    )
+    threads, outdir, ref = setup.threads, setup.outdir, setup.ref
+
+    from wgsextract_cli.commands.vcf._naming import vcf_output_name
+
+    out_vcf = str(Path(outdir, vcf_output_name(params.input, "cnv", caller="spectre")))
+    logging.info(
+        LOG_MESSAGES["vcf_calling_cnv"].format(caller="spectre", output=out_vcf)
+    )
+    sample_id = _sample_id_for_alignment(str(params.input), ref)
+
+    with tempfile.TemporaryDirectory(
+        dir=scratch_parent(outdir), prefix=".wgse_spectre_"
+    ) as work:
+        mosdepth_prefix = str(Path(work, "mosdepth"))
+        spectre_out = Path(work, "spectre_out")
+        spectre_out.mkdir(parents=True, exist_ok=True)
+        with _region_input_bam(
+            str(params.input), setup.intervals, outdir, ref, "CNV"
+        ) as input_file:
+            mosdepth_cmd = [
+                "mosdepth",
+                "-t",
+                str(threads),
+                "-x",
+                "-n",
+                "-b",
+                "1000",
+                "-Q",
+                "20",
+                "-f",
+                ref,
+                mosdepth_prefix,
+                input_file,
+            ]
+            coverage_bed = f"{mosdepth_prefix}.regions.bed.gz"
+            spectre_cmd = [
+                "spectre",
+                "CNVCaller",
+                "--coverage",
+                coverage_bed,
+                "--sample-id",
+                sample_id,
+                "--output-dir",
+                str(spectre_out),
+                "--reference",
+                ref,
+                "--threads",
+                str(threads),
+            ]
+            if params.ploidy is not None:
+                spectre_cmd.extend(["--ploidy", str(params.ploidy)])
+            if params.vcf_input is not None:
+                spectre_cmd.extend(["--snv", str(params.vcf_input)])
+            if setup.intervals is not None:
+                spectre_cmd.extend(["--only-chr", ",".join(setup.intervals.keys())])
+            try:
+                run_command(mosdepth_cmd)
+                run_command(spectre_cmd)
+            except subprocess.CalledProcessError as e:
+                raise WGSExtractError(
+                    f"Spectre CNV calling failed with exit code {e.returncode}"
+                ) from e
+        raw_vcf = _spectre_vcf_path(spectre_out, sample_id)
+        cleaned_vcf = _clean_vcf_to_plain(raw_vcf, Path(work, "spectre.vcf"))
+        publish_called_vcf(out_vcf, source=str(cleaned_vcf))
+    _record_calls(out_vcf, "copy_number_variants", ref, params.region)
+
+
 def run_cnv(params: CallCnvParams) -> None:
-    """``call cnv``: delly cnv into ``cnv.vcf.gz``."""
+    """``call cnv``: delly, CNVpytor or Spectre, as ``_select_cnv_caller`` picks."""
+    params = _select_cnv_caller(params)
+    if params.caller == "cnvpytor":
+        run_cnv_cnvpytor(params)
+        return
+    if params.caller == "spectre":
+        run_cnv_spectre(params)
+        return
+
     verify_dependencies(["delly", "bcftools", "bgzip", "tabix", "samtools"])
     setup = setup_caller(
         params, allow_reference_subset=True, resolve_regions=_calling_intervals
@@ -330,7 +641,7 @@ def run_cnv(params: CallCnvParams) -> None:
 
     out_bcf = str(Path(outdir, "cnv.bcf"))
     out_vcf = str(Path(outdir, vcf_output_name(params.input, "cnv")))
-    logging.info(LOG_MESSAGES["vcf_calling_cnv"].format(output=out_vcf))
+    logging.info(LOG_MESSAGES["vcf_calling_cnv"].format(caller="delly", output=out_vcf))
 
     if params.map:
         logging.warning(
@@ -474,7 +785,9 @@ def run_sv_sniffles(params: CallSvParams) -> None:
     _record_calls(out_vcf, "structural_variants", ref, region)
 
 
-def _detected_platform(params: CallSvParams, choice: str | None = None) -> str | None:
+def _detected_platform(
+    params: CallSvParams | CallCnvParams, choice: str | None = None
+) -> str | None:
     """Platform of the input alignment ("clr" for PacBio subreads), decoding
     CRAM with the resolved --ref; with ``choice`` (the option that picks a
     caller), mixed platforms refuse."""

@@ -181,14 +181,20 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             optional="GLIMPSE2_ligate GLIMPSE2_phase",
         ),  # fmt: skip
         "call sv": _n(HOURS, *_CALL, "bgzip", optional="delly pbsv sniffles"),
-        "call cnv": _n(HOURS, "bcftools", "bgzip", "delly", "samtools", "tabix"),
+        "call cnv": _n(
+            HOURS, *_CALL, "bgzip", optional="cnvpytor delly mosdepth spectre"
+        ),
         "call small": _n(
             HOURS,
             "samtools",
             "tabix",
             optional="bcftools bgzip docker freebayes gatk rgatk run_clair3.sh run_deepvariant wgse-clair3 wgse-deepvariant",
         ),
-        "call all": _n(HOURS, *_CALL, optional="bgzip delly pbsv sniffles"),
+        "call all": _n(
+            HOURS,
+            *_CALL,
+            optional="bgzip cnvpytor delly mosdepth pbsv sniffles spectre",
+        ),
         "call y": _n(
             MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="sambamba"
         ),

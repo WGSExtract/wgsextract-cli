@@ -447,6 +447,35 @@ pytabix = ">=0.1,<0.2"
 [feature.granite.pypi-dependencies]
 granite-suite = "==0.5.1"
 
+# CNVpytor calls single-sample CNVs from short-read WGS read depth and optional
+# B-allele frequency (`call cnv --caller cnvpytor`). Opt-in environment
+# (`pixi install -e cnvpytor`); Bioconda's noarch package needs pysam (Unix only).
+[feature.cnvpytor]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[feature.cnvpytor.dependencies]
+python = "3.12.*"
+cnvpytor = ">=1.3.2,<2"
+
+# Spectre calls large CNVs from long-read WGS (ONT/PacBio) using mosdepth
+# coverage and optional SNV VCFs (`call cnv --caller spectre`). Opt-in
+# environment (`pixi install -e spectre`); needs pysam and mosdepth (Unix only).
+[feature.spectre]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[feature.spectre.dependencies]
+python = "3.12.*"
+mosdepth = ">=0.3.14,<0.4"
+pysam = ">=0.22.0"
+# spectre-cnv 0.2.1 uses np.NaN, which was removed in NumPy 2.0.
+numpy = ">=1.26.4,<2.0.0"
+pandas = ">=2.0.1,<3"
+matplotlib = ">=3.7.1,<3.10"
+scipy = ">=1.10.1,<1.14"
+
+[feature.spectre.pypi-dependencies]
+spectre-cnv = "==0.2.1"
+
 # Optional report aggregation; never installed by command invocation.
 [feature.multiqc.pypi-dependencies]
 multiqc = ">=1.32,<2"
@@ -581,6 +610,8 @@ smn = { features = ["standard-platforms", "smn"], no-default-feature = true }
 paraphase = { features = ["standard-platforms", "paraphase"], no-default-feature = true }
 imputation = { features = ["standard-platforms", "imputation"], no-default-feature = true }
 granite = { features = ["standard-platforms", "granite"], no-default-feature = true }
+cnvpytor = { features = ["standard-platforms", "cnvpytor"], no-default-feature = true }
+spectre = { features = ["standard-platforms", "spectre"], no-default-feature = true }
 
 [pypi-dependencies]
 # pysam is platform-specific (no native Windows build); see feature.pysam.
