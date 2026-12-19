@@ -339,6 +339,203 @@
       "convention_status": "unverified",
       "read_requirement": "short_read",
       "minimum_reference_span_bp": 64
+    },
+    "DYS613": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS613",
+      "license": "MIT",
+      "core_start": 8874698,
+      "core_end": 8874748,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 79,
+      "interruption": {
+        "motif": "ATG",
+        "core_units": 17,
+        "interrupted_units": [
+          {
+            "unit_index": 9,
+            "sequence": "ATA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS616": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS616",
+      "license": "MIT",
+      "core_start": 9582530,
+      "core_end": 9582583,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 82,
+      "interruption": {
+        "motif": "TAT",
+        "core_units": 18,
+        "interrupted_units": [
+          {
+            "unit_index": 15,
+            "sequence": "CAT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS615": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS615",
+      "license": "MIT",
+      "core_start": 10018089,
+      "core_end": 10018118,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 58,
+      "interruption": {
+        "motif": "TTG",
+        "core_units": 10,
+        "interrupted_units": [
+          {
+            "unit_index": 2,
+            "sequence": "TTT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS631": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS631",
+      "license": "MIT",
+      "core_start": 11819431,
+      "core_end": 11819490,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 88,
+      "interruption": {
+        "motif": "AATA",
+        "core_units": 15,
+        "interrupted_units": [
+          {
+            "unit_index": 5,
+            "sequence": "CATA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS473": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS473",
+      "license": "MIT",
+      "core_start": 13318159,
+      "core_end": 13318224,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 94,
+      "interruption": {
+        "motif": "AAT",
+        "core_units": 22,
+        "interrupted_units": [
+          {
+            "unit_index": 9,
+            "sequence": "AGT"
+          },
+          {
+            "unit_index": 12,
+            "sequence": "AGT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS512": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS512",
+      "license": "MIT",
+      "core_start": 15195629,
+      "core_end": 15195684,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 84,
+      "interruption": {
+        "motif": "AGAT",
+        "core_units": 14,
+        "interrupted_units": [
+          {
+            "unit_index": 12,
+            "sequence": "AGAC"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS475": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS475",
+      "license": "MIT",
+      "core_start": 15800435,
+      "core_end": 15800470,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64,
+      "interruption": {
+        "motif": "TAA",
+        "core_units": 12,
+        "interrupted_units": [
+          {
+            "unit_index": 9,
+            "sequence": "CAA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS588": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS588",
+      "license": "MIT",
+      "core_start": 15195315,
+      "core_end": 15195389,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 107,
+      "interruption": {
+        "motif": "GCATT",
+        "core_units": 15,
+        "interrupted_units": [
+          {
+            "unit_index": 13,
+            "sequence": "GTATT"
+          },
+          {
+            "unit_index": 14,
+            "sequence": "GTATT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS585": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS585",
+      "license": "MIT",
+      "core_start": 19206307,
+      "core_end": 19206371,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 93,
+      "interruption": {
+        "motif": "TTATG",
+        "core_units": 13,
+        "interrupted_units": [
+          {
+            "unit_index": 3,
+            "sequence": "ATATA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
     }
   },
   "references": {

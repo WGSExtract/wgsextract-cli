@@ -16,8 +16,9 @@ from scripts.build_ystr_panel import SOURCES, Core, chrom_seq, fetch, widen, y_c
 from wgsextract_cli.ydna.ystr.locations import KMER, locate
 from wgsextract_cli.ydna.ystr.panel import DATA
 
-# Simple, unsplit named cores only. Compound and multicopy families wait for
-# separate qualification; these counts are not vendor-calibrated alleles.
+# Unsplit single-copy cores only, including the substitution-interrupted cores
+# below. Compound and multicopy families wait for separate qualification;
+# these counts are not vendor-calibrated alleles.
 SUBSET = (
     "DYS453",
     "DYS579",
@@ -53,7 +54,31 @@ SUBSET = (
     "DYS618",
     "DYS477",
     "DYS580",
+    # Third batch: integer-length cores with substitution-only interruptions.
+    "DYS613",
+    "DYS616",
+    "DYS615",
+    "DYS631",
+    "DYS473",
+    "DYS512",
+    "DYS475",
+    "DYS588",
+    "DYS585",
 )
+
+# Count every period-sized unit, including substituted units, as one HipSTR
+# core unit. No interruption is trimmed and no vendor offset is inferred.
+INTERRUPTED_MOTIFS = {
+    "DYS613": "ATG",
+    "DYS616": "TAT",
+    "DYS615": "TTG",
+    "DYS631": "AATA",
+    "DYS473": "AAT",
+    "DYS512": "AGAT",
+    "DYS475": "TAA",
+    "DYS588": "GCATT",
+    "DYS585": "TTATG",
+}
 
 
 def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
@@ -72,7 +97,7 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
                 int(period_text),
             )
     marker_rows, locus_rows = [], []
-    per_locus = {}
+    per_locus: dict[str, dict[str, object]] = {}
     ref38 = refs["hg38"]
     for name in SUBSET:
         core, period = cores[name]
@@ -81,6 +106,23 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
             raise ValueError(
                 f"{name}: widened tract exceeds initial subset's 95 bp limit"
             )
+        interruption = {}
+        if name in INTERRUPTED_MOTIFS:
+            motif = INTERRUPTED_MOTIFS[name]
+            sequence = ref38[core.start - 1 : core.end]
+            if len(motif) != period or len(sequence) != period * int(core.copies or 0):
+                raise ValueError(f"{name}: expected an integer-length interrupted core")
+            units = [sequence[i : i + period] for i in range(0, len(sequence), period)]
+            interruption = {
+                "motif": motif,
+                "core_units": len(units),
+                "interrupted_units": [
+                    {"unit_index": i, "sequence": unit}
+                    for i, unit in enumerate(units, 1)
+                    if unit != motif
+                ],
+                "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed.",
+            }
         marker_rows.append(
             {
                 "marker": name,
@@ -91,8 +133,16 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
                 "period": period,
                 "kind": "single",
                 "hg38_value": int(core.copies or 0),
-                "value_source": "unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)",
-                "note": "Uncalibrated HipSTR core count; requires a read spanning both flanks.",
+                "value_source": (
+                    "unverified: HipSTR interrupted core repeat count (not FTDNA, YFull or NIST calibrated)"
+                    if interruption
+                    else "unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)"
+                ),
+                "note": (
+                    "Uncalibrated HipSTR core count including substituted units; requires a read spanning both flanks."
+                    if interruption
+                    else "Uncalibrated HipSTR core count; requires a read spanning both flanks."
+                ),
                 "ftdna_minus_nist": 0,
             }
         )
@@ -106,6 +156,8 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
             "read_requirement": "short_read",
             "minimum_reference_span_bp": e - s + 2 * KMER,
         }
+        if interruption:
+            per_locus[name]["interruption"] = interruption
         for build, ref in refs.items():
             placement = locate(ref38, s, e, ref)
             if placement is None:
