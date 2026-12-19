@@ -17,6 +17,10 @@ ENTRIES: dict[str, CommandHelp] = {
         f"wgsextract vcf export {_VCF_IN} --preset acmg-sf --region chr17",
         "wgsextract vcf export --vcf-input clinvar_annotated.vcf.gz --format parquet",
     ),
+    "vcf site-evidence": _h(
+        "site_evidence.tsv and result manifest; counts are not genotypes.",
+        "wgsextract vcf site-evidence --sites sites.tsv --alignment sample.bam --alignment-reference ref.fa",
+    ),
     "vcf compare": _h(
         "compare.summary.json/.tsv (or .parquet) and optional per-allele/partition VCFs.",
         "wgsextract vcf compare --callset a=a.vcf.gz --callset b=b.vcf.gz --ref GRCh38.fa",

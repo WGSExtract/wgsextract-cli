@@ -16,6 +16,12 @@ from wgsextract_cli.core.alignment.metadata import (
     read_groups as parse_read_groups,
 )
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.alignment_evidence import (
+    AlignmentReads,
+)
+from wgsextract_cli.core.alignment_evidence import (
+    library_alignment_fasta as _library_alignment_fasta,
+)
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
@@ -226,41 +232,9 @@ class AlignmentPileup:
         return found
 
     def _read_subset(self, regions: Path, work: Path) -> str:
-        groups = []
-        if self.read_groups:
-            group_file = work / "alignment_read_groups.txt"
-            group_file.write_text(
-                "\n".join(self.read_groups) + "\n", encoding="utf-8", newline="\n"
-            )
-            groups = ["-D", f"RG:{group_file}"]
-        reads = str(work / "alignment_reads.bam")
-        run_command(
-            ["samtools", "view", "-b", "-M", "-L", str(regions), "-T", self.reference,
-             "-e", "mapq < 255 && max(qual) < 255", *groups,
-             "-o", reads, "-X", self.path, self.index]
-        )  # fmt: skip
-        return reads
-
-
-def _library_alignment_fasta(
-    library: ReferenceLibrary, alignment: str, lengths: dict[str, int]
-) -> str:
-    if not lengths:
-        raise WGSExtractError(
-            f"Cannot read @SQ contig names and lengths from {alignment}."
-        )
-    matches = library.matching_alignment_fastas(lengths)
-    if len(matches) == 1:
-        return matches[0]
-    problem = (
-        f"Multiple indexed FASTAs match: {', '.join(matches)}."
-        if matches
-        else f"No indexed FASTA matches its @SQ contigs in {library.root or 'the reference library'}."
-    )
-    raise WGSExtractError(
-        f"Cannot select an alignment FASTA for {alignment}. {problem} "
-        "Pass the original indexed FASTA with --alignment-reference."
-    )
+        return AlignmentReads(
+            self.path, self.index, self.reference, dict(self.lengths), self.read_groups
+        ).read_subset(regions, work)
 
 
 def _write_regions(regions: Path, loci: Set[Locus]) -> None:

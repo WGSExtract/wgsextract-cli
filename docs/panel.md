@@ -512,3 +512,13 @@ line and column for a syntax error.
 | `locus_out_of_range` | A position beyond the end of its chromosome. |
 | `allele_length` | An allele with more or fewer bases than the haplotype has sites. |
 | `haplotype_split` | A haplotype's sites on more than one chromosome. |
+
+### Read evidence for watched sites
+
+With a variants-only VCF and the original indexed BAM or CRAM, use
+`--alignment sample.bam --alignment-reference reference.fa` to add per-site
+read counts to the audit JSON. Explicit alignment evidence skips companion
+gVCF discovery and cannot be combined with `--gvcf`. It does not change VCF
+genotypes, resolve missing haplotype sites or replace exon callability.
+See [site evidence](site-evidence.md) for filters, states and the standalone
+`vcf site-evidence` command.

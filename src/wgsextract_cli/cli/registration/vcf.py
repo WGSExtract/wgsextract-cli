@@ -15,6 +15,7 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfTrioParams,
     VcfUnindexParams,
 )
+from wgsextract_cli.api.vcf_specs.site_evidence import VcfSiteEvidenceParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
@@ -72,6 +73,15 @@ def register(
         "Compare normalized small alleles across local callsets.",
         VcfCompareParams,
         cmd_compare,
+    )
+    add_vcf_command(
+        vcf_subs,
+        base_parser,
+        "Report SNP read support, not genotypes.",
+        VcfSiteEvidenceParams,
+        command_handler(
+            "wgsextract_cli.commands.vcf.site_evidence", "cmd_site_evidence"
+        ),
     )
     for help_text, cls, func in (
         (

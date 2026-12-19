@@ -23,6 +23,7 @@ from wgsextract_cli.core import panel_cnv, panel_spec, variant_table
 from wgsextract_cli.core import panel_weights as weights
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.config import output_directory
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.lookup import genotypes, input_build
 from wgsextract_cli.core.lookup.identifiers import local_contig
@@ -120,6 +121,8 @@ def _open(path: Path, option: str, sample: str | None = None) -> genotypes.VcfSo
 def _gvcf(
     params: HealthPanelAuditParams, source: genotypes.VcfSource, build: str, work: Path
 ) -> tuple[genotypes.VcfSource | None, genotypes.Evidence | None]:
+    if params.alignment is not None and not source.is_gvcf:
+        return None, None
     path = params.gvcf or (
         Path(source.path) if source.is_gvcf else evidence.companion(source.path)
     )
@@ -534,6 +537,7 @@ def _run(
             cnv=cnv,
             excluded_genes=details.get("calibration_excluded_genes", ()),
         )
+    point_evidence = _alignment_points(params, source, spec, work)
     if spec.get("sites") or spec.get("haplotypes"):
         if (
             gvcf is not None
@@ -558,12 +562,17 @@ def _run(
                     gvcf,
                     reference,
                     thresholds,
+                    point_evidence,
                 )
             watch_source = None
         else:
             watch_source = source
         if watch_source is not None:
-            _watches(spec, details, watch_source, gvcf, reference, thresholds)
+            _watches(
+                spec, details, watch_source, gvcf, reference, thresholds, point_evidence
+            )
+    from wgsextract_cli.core.site_evidence import POLICY
+
     document = {
         **details,
         "schema": _SCHEMA,
@@ -575,10 +584,54 @@ def _run(
         "exon_model": model,
         "calibration_universe": calibration,
         "reference_evidence": reference.origin if reference else None,
+        **({"read_evidence_policy": POLICY} if params.alignment else {}),
         **sex_details,
         **({"target_cnv": cnv.describe()} if cnv is not None else {}),
     }
     _write(params, source, build, outdir, document, rows)
+
+
+def _alignment_points(
+    params: HealthPanelAuditParams,
+    source: genotypes.VcfSource,
+    spec: Mapping[str, Any],
+    work: Path,
+) -> dict[str, dict[str, Any]]:
+    if params.alignment is None:
+        return {}
+    from wgsextract_cli.core.alignment_evidence import AlignmentReads
+    from wgsextract_cli.core.site_evidence import Site, collect
+
+    verify_dependencies(["samtools"])
+    alignment = AlignmentReads.checked(
+        params.alignment, params.alignment_reference, source.sample
+    )
+    from wgsextract_cli.core.variant_files import check_vcf_build
+
+    check_vcf_build(source.path, alignment.lengths, "the alignment")
+    texts = list(
+        dict.fromkeys(
+            [
+                *(s["locus"] for s in spec.get("sites", ())),
+                *(s for h in spec.get("haplotypes", ()) for s in h["sites"]),
+            ]
+        )
+    )
+    positions = [panel_spec.parse_position(text) for text in texts]
+    sites = [
+        Site(local_contig(p.chrom, alignment.lengths) or p.chrom, p.pos, p.ref, p.alt)
+        for p in positions
+    ]
+    rows = collect(alignment, sites, work) if sites else []
+    result = current_result()
+    for path, role in (
+        (alignment.path, "alignment"),
+        (alignment.index, "alignment_index"),
+        (alignment.reference, "alignment_reference"),
+        (alignment.reference + ".fai", "reference_index"),
+    ):
+        result.add_input(path, role)
+    return dict(zip(texts, rows, strict=True))
 
 
 def _watches(
@@ -588,8 +641,9 @@ def _watches(
     gvcf: genotypes.VcfSource | None,
     reference: genotypes.Evidence | None,
     thresholds: Thresholds,
+    point_evidence: Mapping[str, dict[str, Any]] | None = None,
 ) -> None:
-    watch = Watch(source, reference, gvcf, thresholds)
+    watch = Watch(source, reference, gvcf, thresholds, point_evidence)
     for site in details["sites"]:
         found = watch.at(site["locus"])
         site.update({k: v for k, v in found.items() if k != "locus"})
@@ -668,7 +722,15 @@ def run_panel_audit(params: HealthPanelAuditParams) -> None:
     source_path = params.vcf_input.expanduser().absolute()
     source = _open(source_path, "--vcf-input", params.sample)
     current_result().add_input(source.path, "vcf_input")
-    outdir = (params.outdir or Path(source.path).parent).expanduser().absolute()
+    outdir = (
+        Path(
+            params.outdir
+            or output_directory([params.alignment or source.path])
+            or Path(source.path).parent
+        )
+        .expanduser()
+        .absolute()
+    )
     outdir.mkdir(parents=True, exist_ok=True)
     with scratch_directory(outdir, ".wgse_panel_audit_") as work:
         # Ordinary indexed VCF site audits must not scan the whole file.
