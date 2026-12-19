@@ -154,3 +154,62 @@ def test_record_uncalled_positions_are_excluded_on_both_sides() -> None:
     report = rank_closest(sample("16519C"), [published])
     assert report.matches[0].distance == 1
     assert report.matches[0].compared_positions == len(COMPARED) - 1
+
+
+def _full_cost(a: str, b: str) -> int:
+    """Reference Gotoh cost over the whole matrix, independent of _align."""
+    from wgsextract_cli.core import mt_closest
+
+    return mt_closest._align_in_band(a, b, max(len(a), len(b)))[1]
+
+
+def _path_cost(a: str, b: str, columns) -> int:
+    from wgsextract_cli.core import mt_closest
+
+    cost, previous = 0, None
+    for i, j in columns:
+        kind = "a" if j is None else "b" if i is None else "m"
+        if kind == "m":
+            cost += 0 if a[i] == b[j] else mt_closest._MISMATCH_COST
+        elif kind == previous:
+            cost += mt_closest._GAP_EXTEND_COST
+        else:
+            cost += mt_closest._GAP_OPEN_COST
+        previous = kind
+    return cost
+
+
+def test_long_indel_widens_the_band_to_the_exact_alignment() -> None:
+    from wgsextract_cli.core import mt_closest
+
+    a = RCRS[999:1199]
+    b = RCRS[999:1039] + RCRS[1159:1199] + RCRS[1039:1159]
+    # A 120-base move is far outside the starting band of 32 diagonals.
+    assert not mt_closest._align_in_band(a, b, mt_closest._BAND_SLACK)[2] or (
+        mt_closest._align_in_band(a, b, mt_closest._BAND_SLACK)[1] > _full_cost(a, b)
+    )
+    columns = mt_closest._align(a, b)
+    assert _path_cost(a, b, columns) == _full_cost(a, b)
+
+
+def test_banded_alignment_matches_full_alignment_on_random_windows() -> None:
+    from wgsextract_cli.core import mt_closest
+
+    rng = random.Random(2167)
+    for _ in range(150):
+        start = rng.randrange(1, 16000)
+        a = RCRS[start : start + rng.randrange(20, 160)]
+        b = list(a)
+        for _ in range(rng.randrange(1, 8)):
+            at = rng.randrange(len(b) + 1)
+            edit = rng.choice("sdi")
+            size = rng.choice((1, 1, 2, 5, 40))
+            if edit == "s" and at < len(b):
+                b[at] = rng.choice("ACGT")
+            elif edit == "d":
+                del b[at : at + size]
+            elif edit == "i":
+                b[at:at] = rng.choices("ACGT", k=size)
+        b_text = "".join(b) or "A"
+        columns = mt_closest._align(a, b_text)
+        assert _path_cost(a, b_text, columns) == _full_cost(a, b_text)

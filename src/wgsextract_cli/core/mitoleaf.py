@@ -118,8 +118,14 @@ class MitoleafRecords:
 
 _SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _HEADER = ("NCBI Accesion Nr.", "Haplogroup", "Haplotype")
-# ``16519N``: the record has no base at that rCRS position.
-_UNCALLED_TOKEN = re.compile(r"([1-9][0-9]*)N", re.IGNORECASE)
+# ``16519N`` or an IUPAC code such as ``16189Y``: the record has no single
+# base at that rCRS position. ``309.2N`` or ``3105.1M``: unknown inserted
+# bases, so the anchor position is uncalled and the insertion is dropped.
+# A bare D is left out: ``5747d`` is deletion notation.
+_UNCALLED_TOKEN = re.compile(
+    r"[ACGT]?([1-9][0-9]*)(?:\.[1-9][0-9]*(?=[A-Z]*[NRYKMSWBDHV])[A-Z]+|[NRYKMSWBHV])",
+    re.IGNORECASE,
+)
 
 
 def _sheet_rows(path: Path) -> list[dict[str, str]]:
@@ -150,7 +156,8 @@ def parse_record(
 ) -> MtPublishedMitogenome:
     """One SAM2 haplotype; ValueError when normalization rejects it.
 
-    ``N`` tokens are uncalled positions for this record. The 3107 placeholder
+    ``N`` and IUPAC tokens make their position uncalled for this record;
+    unknown inserted bases make their anchor uncalled. The 3107 placeholder
     is excluded on both sides, so its tokens are not events.
     """
     uncalled = set()

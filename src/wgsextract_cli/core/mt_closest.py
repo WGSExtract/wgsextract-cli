@@ -40,8 +40,8 @@ _WINDOW_FLANK = 24
 _MISMATCH_COST = 100
 _GAP_OPEN_COST = 100
 _GAP_EXTEND_COST = 1
-# Extra diagonals beyond the length difference; wider than any rCRS repeat
-# unit shift seen between equivalent indel placements in a window.
+# Starting diagonals beyond the length difference; _align widens the band
+# whenever the best path reaches its edge, so the result is exact.
 _BAND_SLACK = 32
 
 
@@ -180,6 +180,24 @@ def _align(a: str, b: str) -> tuple[_Column, ...]:
     # substitutions are already optimal; skip the matrix for them.
     if n == m and sum(x != y for x, y in zip(a, b, strict=True)) <= 2:
         return tuple((i, i) for i in range(n))
+    # Widen the band until the banded optimum is provably the full optimum:
+    # its path stays off the band edge and costs no more than the cheapest
+    # path that could leave the band (two gap openings and the extensions
+    # needed to reach diagonal band + 1 and return), or the band covers all.
+    difference = abs(n - m)
+    band = difference + _BAND_SLACK
+    while True:
+        columns, cost, touched_edge = _align_in_band(a, b, band)
+        leaving_cost = 2 * _GAP_OPEN_COST + (2 * band - difference) * _GAP_EXTEND_COST
+        if band >= max(n, m) or (not touched_edge and cost <= leaving_cost):
+            return columns
+        band *= 2
+
+
+def _align_in_band(a: str, b: str, band: int) -> tuple[tuple[_Column, ...], int, bool]:
+    """Gotoh alignment restricted to ``|i - j| <= band``: columns, cost and
+    whether the traceback path touched the band edge."""
+    n, m = len(a), len(b)
     inf = 1 << 60
     # match[i][j]: ends with a[i-1]/b[j-1]; gap_a: a[i-1] against a gap;
     # gap_b: b[j-1] against a gap.
@@ -191,8 +209,6 @@ def _align(a: str, b: str) -> tuple[_Column, ...]:
         gap_a[i][0] = _GAP_OPEN_COST + (i - 1) * _GAP_EXTEND_COST
     for j in range(1, m + 1):
         gap_b[0][j] = _GAP_OPEN_COST + (j - 1) * _GAP_EXTEND_COST
-    # Both sides are rCRS plus short indels, so keep to a diagonal band.
-    band = abs(n - m) + _BAND_SLACK
     for i in range(1, n + 1):
         for j in range(max(1, i - band), min(m, i + band) + 1):
             cost = 0 if a[i - 1] == b[j - 1] else _MISMATCH_COST
@@ -209,13 +225,16 @@ def _align(a: str, b: str) -> tuple[_Column, ...]:
             )
     columns: list[_Column] = []
     i, j = n, m
+    best = min(match[n][m], gap_a[n][m], gap_b[n][m])
     state = min(
         ("match", match[n][m]),
         ("gap_a", gap_a[n][m]),
         ("gap_b", gap_b[n][m]),
         key=lambda item: item[1],
     )[0]
+    touched_edge = False
     while i > 0 or j > 0:
+        touched_edge = touched_edge or abs(i - j) >= band
         if state == "match":
             cost = 0 if a[i - 1] == b[j - 1] else _MISMATCH_COST
             here = match[i][j] - cost
@@ -251,7 +270,7 @@ def _align(a: str, b: str) -> tuple[_Column, ...]:
                 else "gap_a"
             )
     columns.reverse()
-    return tuple(columns)
+    return tuple(columns), best, touched_edge
 
 
 def _equivalent_footprints(

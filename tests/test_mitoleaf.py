@@ -419,21 +419,23 @@ def test_read_records_keeps_uncalled_positions_and_reports_skips(tmp_path) -> No
         table,
         [
             ("AB000001.1", "H1", "73G 3107del 16519N 16520N 5752del"),
-            ("AB000002.1", "H2", "73G 16189Y"),
+            ("AB000002.1", "H2", "73G 16189Y 152r"),
             ("AB000003.1", "H3", "303del 309del"),
-            ("AB000004.1", "H4", "309.2N"),
+            ("AB000004.1", "H4", "309.1C 309.2N 3105.1M 3571.1CY"),
         ],
     )
     result = mitoleaf.read_records(table)
-    (record,) = result.records
-    assert record.accession == "AB000001.1"
-    assert record.haplogroup == "H1"
-    assert record.variants == normalize_notation(["73G", "5747del"])
-    assert record.uncalled_positions == {16519, 16520}
+    first, iupac, unknown_insertion = result.records
+    assert first.accession == "AB000001.1"
+    assert first.haplogroup == "H1"
+    assert first.variants == normalize_notation(["73G", "5747del"])
+    assert first.uncalled_positions == {16519, 16520}
+    assert iupac.variants == normalize_notation(["73G"])
+    assert iupac.uncalled_positions == {16189, 152}
+    assert unknown_insertion.variants == normalize_notation(["309.1C"])
+    assert unknown_insertion.uncalled_positions == {309, 3105, 3571}
     assert [(s.accession, s.reason) for s in result.skipped_records] == [
-        ("AB000002.1", "Unsupported mtDNA notation: '16189Y'"),
         ("AB000003.1", "Overlapping mtDNA notation requires haplotype alignment"),
-        ("AB000004.1", "Unsupported mtDNA notation: '309.2N'"),
     ]
 
 
