@@ -166,3 +166,25 @@ def test_help_publishes_the_needs_in_text_and_json(capsys):
         assert command["tools"] == list(declared.tools)
         assert command["optional_tools"] == list(declared.optional)
         assert command["runtime"] == declared.runtime
+
+
+@pytest.mark.parametrize("engine", [None, "ensembl", "vep-rs"])
+@pytest.mark.parametrize("add_chr", [False, True])
+def test_1125_vep_add_chr_selects_bgzip(engine, add_chr, monkeypatch):
+    from argparse import Namespace
+
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.optional_tools import (
+        _chosen,
+        _vep_tools,
+        command_tools,
+    )
+
+    monkeypatch.delitem(settings, "vep_engine", raising=False)
+    args = Namespace(engine=engine, add_chr=add_chr)
+    needs = COMMAND_NEEDS["annotate vep"]
+    tools = command_tools("annotate vep", args, needs.tools, needs.optional)
+    assert ("bgzip" in tools) is add_chr
+    assert ("bgzip" in _chosen(args, needs.optional)) is add_chr
+    assert ("bgzip" in _vep_tools(args, download=False)) is add_chr
+    assert "bgzip" not in _vep_tools(args, download=True)

@@ -1217,3 +1217,33 @@ def test_api_reads_a_home_relative_bam(
 
     calls = _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[0], c[1]) for c in calls] == [("chr1", "301")]
+
+
+@pytest.mark.parametrize("engine", [None, "ensembl", "vep-rs"])
+def test_1125_add_chr_refuses_missing_bgzip_before_annotation(
+    tmp_path, fake_vep, monkeypatch, engine
+):
+    from wgsextract_cli.commands.annotate import vep
+    from wgsextract_cli.core import dependencies
+    from wgsextract_cli.core.vep_engines import ENGINES
+
+    vcf = _vcf(tmp_path / "s.vcf.gz")
+    if engine == "vep-rs":
+        fake_vep.install(tool="vep-rs")
+    monkeypatch.setattr(
+        vep, "resolve_engine", lambda *_: (ENGINES[engine or "ensembl"], None)
+    )
+    real_get = dependencies.get_tool_path
+    monkeypatch.setattr(
+        dependencies,
+        "get_tool_path",
+        lambda tool, **kw: None if tool == "bgzip" else real_get(tool, **kw),
+    )
+    with pytest.raises(api.CommandFailed, match="bgzip"):
+        api.annotate.vep(
+            AnnotateVepParams(
+                input=Path(vcf), engine=engine, add_chr=True, vep_assembly="GRCh38"
+            )
+        )
+    assert fake_vep() == []
+    assert not (tmp_path / "WGSEv6").exists()

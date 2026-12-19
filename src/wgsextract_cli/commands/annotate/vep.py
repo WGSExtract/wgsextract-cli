@@ -656,6 +656,8 @@ def run_vep(params: AnnotateVepParams) -> None:
     preflight_resources(lambda: estimate_vep_run(engine.name))
     tool = "vep-rs" if engine.name == "vep-rs" else "vep"
     tools = [tool, "tabix", "bcftools"]
+    if params.add_chr:
+        tools.append("bgzip")
     if calling:
         tools.append("samtools")
     verify_dependencies(tools)
