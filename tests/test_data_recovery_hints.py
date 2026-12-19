@@ -1,5 +1,7 @@
 """Missing VEP and gnomAD-SV data hints must parse as current data commands."""
 
+import hashlib
+import json
 import logging
 import re
 import shlex
@@ -10,8 +12,11 @@ import pytest
 from wgsextract_cli.api import AnnotateGnomadSvParams
 from wgsextract_cli.api.data import DataCheckParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
+from wgsextract_cli.commands._vep_resources import run_vep_verify
 from wgsextract_cli.commands._vep_rs_cache import verify_vep_rs_cache
 from wgsextract_cli.commands.annotate import sv_frequency
+from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
+from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core.errors import CodedError, WGSExtractError
 from wgsextract_cli.core.results import CommandResult, fail_from_exception
 
@@ -107,3 +112,108 @@ def test_sv_frequency_missing_lr_hint_parses_as_data_get(tmp_path, monkeypatch, 
     args = _parse_recovery_hint(message)
     assert args.dataset == "gnomad-sv"
     assert args.source == "lr"
+
+
+@pytest.mark.parametrize(
+    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
+)
+def test_sv_frequency_changed_installed_table_remains_failure(tmp_path, source, build):
+    cat = gnomad_sv.catalogue(source, build)
+    assert cat is not None
+    table = gnomad_sv.folder(str(tmp_path)) / cat.table
+    table.parent.mkdir(parents=True)
+    table.write_bytes(b"changed table")
+    table.with_name(f"{table.name}.tbi").touch()
+    gnomad_sv.receipt_path(table).write_text(
+        json.dumps(
+            {
+                "sources": [f.sha256 for f in cat.files],
+                "sha256": hashlib.sha256(b"original table").hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert gnomad_sv.installed(str(tmp_path), source, build)
+    assert gnomad_sv.installed_table(str(tmp_path), cat) is None
+    params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf")
+    with pytest.raises(WGSExtractError, match="changed since install") as error:
+        sv_frequency._tables(params, str(tmp_path), build)
+
+    result = CommandResult(command="annotate gnomad-sv")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None
+    assert _parse_recovery_hint(str(error.value)).dataset == "gnomad-sv"
+
+
+@pytest.mark.parametrize(
+    "resource_id",
+    [
+        "clinvar",
+        "revel",
+        "cadd",
+        "gerp",
+        "phylop",
+        "gnomad",
+        "spliceai",
+        "alphamissense",
+        "pharmgkb",
+    ],
+)
+def test_require_annotation_file_missing_is_prerequisite_with_data_get_hint(
+    resource_id,
+):
+    with pytest.raises(CodedError, match="REQUIRED DATA MISSING") as error:
+        require_annotation_file(None, f"vcf_{resource_id}_missing", resource_id)
+
+    result = CommandResult(command=f"annotate {resource_id}")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "public_data_missing"
+    assert _parse_recovery_hint(str(error.value)).dataset == resource_id
+
+
+@pytest.mark.parametrize("assembly", ["GRCh38", "GRCh37"])
+def test_ensembl_cache_missing_is_prerequisite_with_data_get_hint(tmp_path, assembly):
+    params = DataCheckParams(
+        dataset="vep",
+        engine="ensembl",
+        vep_cache=tmp_path / "cache",
+        vep_version="115",
+        assembly=assembly,
+    )
+    with pytest.raises(CodedError, match="Cache directory not found") as error:
+        run_vep_verify(params)
+
+    result = CommandResult(command="data check")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "vep_cache_missing"
+    args = _parse_recovery_hint(str(error.value))
+    assert args.dataset == "vep"
+    assert args.engine == "ensembl"
+    assert args.vep_version == "115"
+    assert args.assembly == assembly
+    assert args.species == params.species
+
+
+def test_ensembl_cache_incomplete_remains_failure(tmp_path):
+    params = DataCheckParams(
+        dataset="vep", engine="ensembl", vep_cache=tmp_path / "cache"
+    )
+    params.version_dir().mkdir(parents=True)
+    with pytest.raises(WGSExtractError, match="is incomplete") as error:
+        run_vep_verify(params)
+
+    result = CommandResult(command="data check")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None

@@ -51,6 +51,18 @@ def _tables(
             f"{build or 'unknown'}. Give --gnomad-sv-file for another build."
         )
     library = {cat.source: path for path, cat in gnomad_sv.tables_for(root, build)}
+    for source in gnomad_sv.SOURCES:
+        if (
+            build
+            and not given[source]
+            and source not in library
+            and gnomad_sv.installed(root, source, build)
+        ):
+            raise WGSExtractError(
+                f"The installed gnomAD {source} SV table for {build} changed since "
+                "install.\nTo fix this, run: wgsextract data get gnomad-sv "
+                f"--source {source} --build {build}"
+            )
     chosen = [given[s] or library.get(s) for s in gnomad_sv.SOURCES]
     tables = [
         svf.SitesTable(require_annotation_access(os.fspath(path)))

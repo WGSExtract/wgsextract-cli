@@ -23,10 +23,13 @@ format and any extra options under [Advanced mode](../gui/docs/modes.md).
 
 Exit code 3 means WGS Extract identified a missing prerequisite, such as
 an external program, a matching reference genome (`reference_missing`), or
-public data (`public_data_missing`). This includes missing gnomAD SV tables
-and a missing vep-rs cache (`vep_cache_missing`) when running `data check vep`.
-An unreadable or damaged cache still causes exit 1. Follow the installation
-instructions in the error or run
+public data (`public_data_missing`). This includes missing annotation data,
+missing gnomAD SV tables during `annotate gnomad-sv`, and a missing cache
+for either VEP engine (`vep_cache_missing`) during `data check vep`.
+Some missing data still cause exit 1, including a missing table during
+`data check gnomad-sv`. An unreadable or damaged VEP cache, or an installed
+gnomAD SV table whose contents changed since install, also causes exit 1.
+Follow the installation instructions in the error or run
 `wgsextract tools needs --check -- ...` to check the command’s requirements. In the app, open
 [Tools](../gui/docs/tools.md) for programs or
 [Reference Data](../gui/docs/reference-data.md) for references and public data.
