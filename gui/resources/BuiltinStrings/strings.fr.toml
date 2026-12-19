@@ -1456,6 +1456,15 @@
 "next.data.field.sample-platform-help" = "Enregistrer cette plateforme de séquençage comme information de l’échantillon."  # i18n-source-hash:642e28c8
 "next.data.field.save-answers" = "Enregistrer le fichier de réponses de versions"  # i18n-source-hash:5bc093e4
 "next.data.field.seed" = "Graine aléatoire"  # i18n-source-hash:e83bff08
+"next.data.field.segments-block-size" = "Largeur des blocs en bases"  # i18n-source-hash:9f06fe5d
+"next.data.field.segments-hard-match-snps" = "Concordances pour un bloc partagé fixe"  # i18n-source-hash:e223b8a5
+"next.data.field.segments-hard-mismatch-rate" = "Fraction de discordances d’un bloc non partagé fixe"  # i18n-source-hash:430cd105
+"next.data.field.segments-hard-mismatch-snps" = "Homozygotes opposés pour un bloc non partagé fixe"  # i18n-source-hash:1bbd7d4f
+"next.data.field.segments-max-gap" = "Écart maximal entre positions appelées en bases"  # i18n-source-hash:24dbf510
+"next.data.field.segments-min-mb" = "Longueur minimale des segments en Mb"  # i18n-source-hash:ab27d2ad
+"next.data.field.segments-min-snps" = "Minimum de SNPs appelés chez les deux personnes"  # i18n-source-hash:7b0be6af
+"next.data.field.segments-shared-mismatch-rate" = "Fraction attendue de discordances des blocs partagés"  # i18n-source-hash:0e12199e
+"next.data.field.segments-unshared-mismatch-rate" = "Fraction attendue de discordances des blocs non partagés"  # i18n-source-hash:1ccef77f
 "next.data.field.site-data" = "Source des fréquences de sites"  # i18n-source-hash:a14045f7
 "next.data.field.snapshot" = "VCF YBrowse"  # i18n-source-hash:68e2fab6
 "next.data.field.source" = "Source de données"  # i18n-source-hash:ffb77dd8
@@ -2871,6 +2880,7 @@
 "next.jobs.task.mygenomesSet" = "Mettre à jour l’entrée de la bibliothèque"  # i18n-source-hash:86d0544a
 "next.jobs.task.mygenomesShow" = "Afficher l’entrée de la bibliothèque"  # i18n-source-hash:be807c66
 "next.jobs.task.qcFakeData" = "Générer un génome de test"  # i18n-source-hash:5fe7a66e
+"next.jobs.task.qcSegments" = "Segments autosomiques partagés"  # i18n-source-hash:b03229e1
 "next.jobs.task.readsArchive" = "Archiver les lectures FASTQ"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "Restaurer l’archive FASTQ"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "Réorganiser %{person}"  # i18n-source-hash:fb431cb3
