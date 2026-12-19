@@ -73,9 +73,6 @@
   "src/wgsextract_cli/api/vcf_specs/shared.py": {
     "UP047": 1
   },
-  "src/wgsextract_cli/commands/_analyze_results.py": {
-    "UP047": 1
-  },
   "src/wgsextract_cli/commands/annotate/_chain_metadata.py": {
     "UP047": 1
   },
