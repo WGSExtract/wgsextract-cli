@@ -68,6 +68,7 @@ are generated from their sources.
 | [Exon callability](exon-callability.md) | See which coding exons a gVCF read, and what an unreported gene means |
 | [SV frequencies](sv-frequency.md) | Match structural variants to population frequencies |
 | [ACMG](acmg.md) | Use research-only classification with fastVEP |
+| [Site read evidence](site-evidence.md) | Check SNP read support without inferring genotypes |
 | [Research panels](panel.md) | Write and check a research panel file of genes, filters, sites and haplotypes |
 | [Personal report](personal-report.md) | Read findings with links to evidence, not diagnoses |
 | [Lookup](lookup.md) | Check a genotype, its evidence and report findings at an rsID, locus or gene |

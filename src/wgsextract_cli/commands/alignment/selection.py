@@ -12,7 +12,7 @@ from wgsextract_cli.core.utils import UsageError
 from .reads import _needs_read_extraction
 
 if TYPE_CHECKING:
-    from ..align import AlignJob
+    from wgsextract_cli.commands.reads.align import AlignJob
 
 PACBIO_PLATFORMS = {"pacbio", "hifi", "clr"}
 _LONG_READ_PLATFORMS = PACBIO_PLATFORMS | {"ont", "nanopore"}

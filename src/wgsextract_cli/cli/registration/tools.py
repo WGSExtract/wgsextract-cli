@@ -34,7 +34,7 @@ def register(
     # Literal module and function names: CI's test selection reads them.
     add("check", "cmd_tools-check", ToolsCheckParams).set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands._deps_status",
+            "wgsextract_cli.commands.tools._status",
             "run",
             ToolsCheckParams,
             debug="debug",
@@ -42,7 +42,7 @@ def register(
     )
     add("list", "cmd_tools-list", ToolsListParams).set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands._deps_status", "run_list", ToolsListParams
+            "wgsextract_cli.commands.tools._status", "run_list", ToolsListParams
         )
     )
     add("ready", "cmd_tools-ready", ToolsReadyParams).set_defaults(
@@ -57,12 +57,12 @@ def register(
     )
     add("install", "cmd_tools-install", ToolsInstallParams).set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands._deps_status", "run_install", ToolsInstallParams
+            "wgsextract_cli.commands.tools._status", "run_install", ToolsInstallParams
         )
     )
     add("remove", "cmd_tools-remove", ToolsRemoveParams).set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands._deps_status",
+            "wgsextract_cli.commands.tools._status",
             "run_uninstall",
             ToolsRemoveParams,
         )
@@ -84,7 +84,7 @@ def register(
     add_arguments(clair3_onnx, ToolsModelClair3OnnxParams)
     clair3_onnx.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.clair3_onnx",
+            "wgsextract_cli.commands.tools.model_clair3_onnx",
             "run_export",
             ToolsModelClair3OnnxParams,
         )

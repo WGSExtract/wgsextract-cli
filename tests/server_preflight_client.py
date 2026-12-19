@@ -389,12 +389,33 @@ class _WorkerHarnessClient:
                 origin=op_origin,
             )
 
-        if method == "POST" and route == "/downloads":
-            if parsed.query:
+        if method == "POST" and route in {"/data/downloads", "/ref/downloads"}:
+            if parsed.query or (
+                isinstance(body, dict)
+                and body.get("kind")
+                not in (
+                    "analysis",
+                    "reference",
+                    "example",
+                    "example-tag",
+                    "example-all",
+                    "resource",
+                )
+            ):
                 return 400, {
                     "error": {
                         "code": "usage",
                         "message": "Select a catalog reference, public resource or example.",
+                    }
+                }
+            if isinstance(body, dict) and (
+                (body.get("kind") == "reference") != (route == "/ref/downloads")
+            ):
+                group = "ref" if body.get("kind") == "reference" else "data"
+                return 400, {
+                    "error": {
+                        "code": f"use_{group}_downloads",
+                        "message": f"Use POST /v1/{group}/downloads for this download kind.",
                     }
                 }
             is_launch = isinstance(body, dict) and "plan" in body

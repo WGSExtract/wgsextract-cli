@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from wgsextract_cli.commands import _extract_hirisplex, _help_topics
+from wgsextract_cli.commands import _help_topics
+from wgsextract_cli.commands.report import hirisplex
 from wgsextract_cli.core import docs_links, lineage_links, network_policy
 from wgsextract_cli.core.issue_report import redaction
 from wgsextract_cli.core.settings_schema import Settings
@@ -102,11 +103,8 @@ def test_hirisplex_url_and_disclosure_come_from_central_policy() -> None:
     resolved = load_default_policy()
     ext = resolved.network_links.external_tools
 
-    assert _extract_hirisplex.CALCULATOR_URL == ext.hirisplex_calculator_url
-    assert (
-        _extract_hirisplex.DISCLOSURE
-        == resolved.resolved_texts[ext.hirisplex_disclosure_key]
-    )
+    assert hirisplex.CALCULATOR_URL == ext.hirisplex_calculator_url
+    assert hirisplex.DISCLOSURE == resolved.resolved_texts[ext.hirisplex_disclosure_key]
 
 
 def test_issue_report_redaction_honors_policy_settings() -> None:

@@ -12,7 +12,7 @@ const svgDir = fileURLToPath(new URL("../src/icons/wgse/", import.meta.url));
 const allowedRoot =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 
-test("wgse icon directory matches the finalized 15-icon set and grammar", () => {
+test("wgse icon directory matches the 16-icon set and grammar", () => {
   const files = readdirSync(svgDir)
     .filter((entry) => entry.endsWith(".svg"))
     .sort();
@@ -40,7 +40,42 @@ test("wgse icon directory matches the finalized 15-icon set and grammar", () => 
   }
 });
 
-test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () => {
+test("#2780: FASTQ read endpoints leave a visible gap between round caps", () => {
+  const reads = parseWgseSvg(readFileSync(`${svgDir}fastq.svg`, "utf8")).map((node) => {
+    const match = /^M([\d.]+) ([\d.]+)l(-?[\d.]+)[,\s]*(-?[\d.]+)$/.exec(node.attrs.d ?? "");
+    assert.ok(match, "Each FASTQ read must remain a straight segment");
+    const [, x, y, dx, dy] = match.map(Number);
+    assert.ok(x !== undefined && y !== undefined && dx !== undefined && dy !== undefined);
+    return [
+      [x, y],
+      [x + dx, y + dy],
+    ] as const;
+  });
+  for (const [index, read] of reads.entries()) {
+    for (const other of reads.slice(index + 1)) {
+      for (const [x, y] of read) {
+        for (const [otherX, otherY] of other) {
+          // Two 1-unit round caps plus a 1-unit clear gap at the 24-unit viewBox size.
+          assert.ok(Math.hypot(x - otherX, y - otherY) >= 3, "FASTQ read caps must stay visibly separate");
+        }
+      }
+    }
+  }
+});
+
+test("#2780: Classic file-type icons share Next geometry but retain their separate stroke weight", () => {
+  for (const [classic, next] of [
+    ["bam", "genome"],
+    ["fastq", "fastq"],
+    ["microarray", "microarray"],
+  ]) {
+    const raw = readFileSync(new URL(`../../resources/BuiltinIcons/wgse/${classic}.svg`, import.meta.url), "utf8");
+    assert.match(raw, /stroke-width="1\.75"/);
+    assert.deepEqual(parseWgseSvg(raw), parseWgseSvg(readFileSync(`${svgDir}${next}.svg`, "utf8")));
+  }
+});
+
+test("fileTagIcon maps genome, variant, microarray, dFASTA, hFASTA, and FASTQ tags", () => {
   assert.equal(fileTagIcon("BAM"), "genome");
   assert.equal(fileTagIcon("cram"), "genome");
   assert.equal(fileTagIcon("VCF"), "vcf");
@@ -49,9 +84,15 @@ test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () 
   assert.equal(fileTagIcon("RAW"), "microarray");
   assert.equal(fileTagIcon("KIT"), "microarray");
   assert.equal(fileTagIcon("dFASTA"), "dfasta");
-  assert.equal(fileTagIcon("hFASTA"), "dfasta");
-  assert.equal(fileTagIcon("HFASTA"), "dfasta");
-  assert.equal(fileTagIcon("HFNA"), "dfasta");
+  assert.equal(fileTagIcon("hFASTA"), "hfasta");
+  assert.equal(fileTagIcon("HFASTA"), "hfasta");
+  assert.equal(fileTagIcon("HFNA"), "hfasta");
+  assert.equal(fileTagIcon(" hfna "), "hfasta");
+  assert.equal(fileTagIcon("DFNA"), "dfasta");
+  assert.notDeepEqual(
+    parseWgseSvg(readFileSync(`${svgDir}hfasta.svg`, "utf8")),
+    parseWgseSvg(readFileSync(`${svgDir}dfasta.svg`, "utf8"))
+  );
   assert.equal(fileTagIcon("FASTQ"), "fastq");
   assert.equal(fileTagIcon("fastq"), "fastq");
   assert.equal(fileTagIcon("UNKNOWN"), undefined);

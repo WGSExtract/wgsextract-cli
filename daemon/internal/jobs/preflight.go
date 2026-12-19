@@ -273,7 +273,7 @@ type PublicDownloadResult struct {
 }
 
 // PublicDownloadEvaluator is an optional interface implemented alongside PreflightEvaluator
-// for guarded public download review and consented launch (POST /v1/downloads).
+// for guarded public download review and consented launch (POST /v1/{data,ref}/downloads).
 type PublicDownloadEvaluator interface {
 	PreparePublicDownload(ctx context.Context, body map[string]any, jobID string, pctx PreflightContext) (*PublicDownloadResult, error)
 }
@@ -2050,7 +2050,7 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 	return &out, nil
 }
 
-// PreparePublicDownload delegates POST /v1/downloads review and consented submission prep to Python.
+// PreparePublicDownload delegates POST /v1/{data,ref}/downloads review and consented submission prep to Python.
 func (e *PythonPreflightEvaluator) PreparePublicDownload(
 	ctx context.Context,
 	body map[string]any,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
+  import GenotypeSupport from "../../GenotypeSupport.svelte";
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
@@ -70,6 +71,7 @@
       "next.ui.routes.variants.not"
     )} <code>1/1</code>).
   </p>
+  <GenotypeSupport />
   <figure data-diagram="genotypes" class="v2-diagram">
     <svg
       viewBox="0 0 360 480"

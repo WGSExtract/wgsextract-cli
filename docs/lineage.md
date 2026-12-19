@@ -435,3 +435,73 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).
+
+### Extended Y-STR panel (42-locus subset)
+
+`--panel extended` adds 42 named HipSTR loci to the bundled Y-111 and
+Yfiler Plus markers. The first ten are DYS453, DYS579, DYS536, DYS554,
+DYS478, DYS629, DYS488, DYS569, DYS545 and DYS480. The next 23 are DYS530,
+DYS581, DYS621, DYS559, DYS583, DYS567, DYS595, DYS574, DYS491, DYS499,
+DYS508, DYS476, DYS620, DYS539, DYS577, DYS538, DYS642, DYS489, DYS584,
+DYS573, DYS618, DYS477 and DYS580. These additions use simple single-copy
+cores; the second batch has pure tandem reference cores spanning 24–44 bases.
+Nine more single-copy cores have substitution interruptions: DYS613, DYS616,
+DYS615, DYS631, DYS473, DYS512, DYS475, DYS588 and DYS585. Each substituted
+period-sized unit counts as one unit, matching the pinned HipSTR core count;
+no interruption is trimmed. The call adds the spanning tract's length difference
+from hg38 divided by the repeat period. These nine are labelled
+`unverified: HipSTR interrupted core repeat count` in `value_convention`.
+Their provenance records the motif, the 1-based position and sequence of each
+substituted unit, and the counting rule. This is length-based counting, not a
+check that a sample has the reference interruption pattern.
+`--panel all` includes these additions too. The default remains Y-111; it does
+not include or change these loci.
+
+```sh
+wgsextract lineage y-str --input sample.bam --panel extended
+```
+
+The extra values are **uncalibrated HipSTR core repeat counts**, not verified
+FamilyTreeDNA, YFull or NIST alleles. They are marked `unverified` in the TSV's
+`value_convention`; their `nist_value` cells are empty. They appear only in the
+TSV, not the FTDNA-order CSV. This is neither the Big Y-700 nor the YFull product
+panel. The FTDNA-order CSV retains the legacy Y-111 columns.
+
+All three supported builds have placements for this subset. Each call still
+needs reads spanning both 14-base flanks; expansions, poor mapping and low
+coverage can prevent calls. The reference spans and per-locus MIT licence and
+source are recorded in bundled provenance and in `run.json` for extended runs.
+No extra download or external caller is needed.
+
+This subset covers 42 of the 105 additional rights-cleared families
+identified in the research for [#2186 (extended Y-STRs)](https://github.com/WGSExtract/wgsextract-cli/issues/2186).
+The other 63, compound and multicopy qualification, population accuracy and
+vendor-numbering calibration remain future work. YSEQ indel-analyzer and
+YBrowse definitions remain excluded pending their licence review in
+[#2172 (source licences)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
+The legacy Y-111 source-rights gaps are unchanged.
+
+## mitoLEAF published mitogenome reference
+
+`wgsextract data get mitoleaf` explicitly downloads the 3.8 MB mitoLEAF
+Table S4 spreadsheet into the configured reference library. Like other
+`data get` operations, the command itself authorizes the public-data download;
+no sample data is sent. No lineage command downloads or uses this table yet.
+`data check mitoleaf` verifies the installed SHA-256 offline;
+`data list` shows its installation status and `data remove mitoleaf` removes it.
+Use `--ref /path/to/reference-library` to select another library.
+
+Credit: Nicole Huber, Noah Hurmer, Arne Dür and Walther Parson (2025),
+*mitoLEAF: mitochondrial DNA Lineage, Evolution, Annotation Framework*,
+[NAR Genomics and Bioinformatics 7(2):lqaf079](https://doi.org/10.1093/nargab/lqaf079).
+The unmodified table is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+We pin the corrected 2026-04-28 version,
+[DOI 10.5281/zenodo.19845072](https://doi.org/10.5281/zenodo.19845072)
+([concept DOI 10.5281/zenodo.15124030](https://doi.org/10.5281/zenodo.15124030)).
+It contains 61,295 published GenBank mitogenomes with accession, haplogroup
+and a filtered, difference-coded haplotype relative to rCRS.
+
+Closest-mitogenome ranking is not yet available. The table uses SAM2's
+phylogenetic indel placement and removes a published list of pathogenic
+variants. Comparisons must reconcile both conventions with sample calls
+and exclude positions without usable sample evidence before reporting a rank.

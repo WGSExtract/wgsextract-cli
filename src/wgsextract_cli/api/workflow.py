@@ -42,7 +42,7 @@ def run(
     check: bool = True,
 ) -> CommandResult:
     """Run the full-chain analysis (see ``WorkflowRunParams``)."""
-    from wgsextract_cli.commands.analyze import run_comprehensive
+    from wgsextract_cli.commands.workflow.run import run_comprehensive
 
     return execute(
         params, run_comprehensive, progress=progress, cancel=cancel, check=check
@@ -57,6 +57,6 @@ def batch(
     check: bool = True,
 ) -> CommandResult:
     """Write a batch file from a folder (see ``WorkflowBatchParams``)."""
-    from wgsextract_cli.commands.analyze import run_batch_gen
+    from wgsextract_cli.commands.workflow.run import run_batch_gen
 
     return execute(params, run_batch_gen, progress=progress, cancel=cancel, check=check)

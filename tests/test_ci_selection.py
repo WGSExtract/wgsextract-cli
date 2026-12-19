@@ -1795,7 +1795,7 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("src/wgsextract_cli/core/managed_binary_catalog.py", True),
         ("src/wgsextract_cli/core/alignment/memory.py", True),
         ("src/wgsextract_cli/api/_platform_support.py", True),
-        ("src/wgsextract_cli/commands/align.py", True),
+        ("src/wgsextract_cli/commands/reads/align.py", True),
         ("src/wgsextract_cli/commands/alignment/backends.py", True),
         ("src/wgsextract_cli/commands/call/imputation.py", True),
         ("src/wgsextract_cli/commands/vcf/callers.py", True),
@@ -3647,9 +3647,90 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
 @pytest.mark.parametrize(
     "path",
     [
+        "src/wgsextract_cli/commands/reads/align.py",
+        "src/wgsextract_cli/commands/tools/manage.py",
+        "src/wgsextract_cli/commands/tools/_status.py",
+        "src/wgsextract_cli/commands/_clair3_onnx_common.py",
+        "src/wgsextract_cli/commands/call/clair3_onnx.py",
+        "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
+    ],
+)
+def test_2836_task_named_platform_modules_retain_arm64_routing(path: str) -> None:
+    assert arm64_platform_relevant([path])
+    lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
+    assert lanes["arm64"] == ["tests/test_table_writer.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/reads/repair.py",
+        "src/wgsextract_cli/commands/vcf/repair_ftdna.py",
+        "src/wgsextract_cli/commands/vcf/_ftdna.py",
+        "src/wgsextract_cli/commands/_repair_common.py",
+    ],
+)
+def test_2836_split_repair_runners_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {"tests/test_repair_file_mode.py", "tests/test_repair_ftdna.py"} <= set(
+        selected
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/report/make.py",
+            "tests/test_personal_report.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/report/diff.py",
+            "tests/test_release_recheck_delta.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/report/hirisplex.py",
+            "tests/test_extract_hirisplex.py",
+        ),
+    ],
+)
+def test_2836_report_task_modules_retain_cli_and_api_test_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {behavior_test, "tests/test_report_task_modules.py"} <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/_clair3_onnx_common.py",
+        "src/wgsextract_cli/commands/call/clair3_onnx.py",
+        "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
+    ],
+)
+def test_2836_clair3_onnx_task_modules_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_clair3_onnx.py",
+        "tests/test_clair3_onnx_task_modules.py",
+    } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
         "scripts/gen_go_responses.py",
         "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
         "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/library/responses_generated.go",
         "daemon/internal/server/responses_generated.go",
     ],
 )

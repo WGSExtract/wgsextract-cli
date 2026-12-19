@@ -61,7 +61,7 @@ def make(
     ``outputs`` are the HTML (``report_html``), Markdown
     (``report_markdown``), JSON (``report_json``) and findings table
     (``findings_table``)."""
-    from wgsextract_cli.commands.report import run_report
+    from wgsextract_cli.commands.report.make import run_report
 
     return execute(params, run_report, progress=progress, cancel=cancel, check=check)
 
@@ -78,7 +78,7 @@ def diff(
     error codes ``delta_command_mismatch``, ``delta_sample_mismatch`` or
     ``delta_build_mismatch``, and a document that isn't a result manifest
     with ``unsupported_schema``. Reads only the two files."""
-    from wgsextract_cli.commands.report_delta import run_delta
+    from wgsextract_cli.commands.report.diff import run_delta
 
     return execute(params, run_delta, progress=progress, cancel=cancel, check=check)
 
@@ -95,6 +95,6 @@ def hirisplex_s(
     Result details report missing/low-coverage markers and explain what a
     manual upload would share with Erasmus MC. Nothing is sent by this call.
     """
-    from wgsextract_cli.commands._extract_hirisplex import run_hirisplex
+    from wgsextract_cli.commands.report.hirisplex import run_hirisplex
 
     return execute(params, run_hirisplex, progress=progress, cancel=cancel, check=check)

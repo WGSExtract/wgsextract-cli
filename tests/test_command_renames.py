@@ -38,6 +38,7 @@ from wgsextract_cli.core.command_migration import (
     MARKER_FILENAME,
     MARKER_SCHEMA,
     MIGRATION_VERSION,
+    RENAMED_COMMAND_ARGUMENTS,
     RENAMED_COMMANDS,
     RENAMED_OPS,
     ensure_migrated,
@@ -91,6 +92,7 @@ _ALLOWED_EXACT = frozenset(
         "src/wgsextract_cli/core/command_migration.py",
         "src/wgsextract_cli/core/_command_migration_rewrite.py",
         "tests/test_command_renames.py",
+        "docs/command-name-changes.md",
         "gui/docs/CHANGELOG.md",
         "docs/improvement-audit-2026-12.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
@@ -132,7 +134,7 @@ _SINGLE_WORD_COMMANDS = frozenset(
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
     "report": ("make", "diff", "hirisplex-s"),
     "lookup": ("variant", "gene"),
-    "microarray": ("make", "compare", "merge", "liftover", "identify"),
+    "microarray": ("make", "compare", "merge", "liftover", "identify", "to-vcf"),
 }
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
@@ -199,6 +201,43 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         assert old not in current, f"Retired command still registered: {old!r}"
         assert new in current, f"Target command missing from CLI: {new!r}"
         assert RENAMED_OPS[old.replace(" ", "/")] == new.replace(" ", "/")
+
+
+def test_complete_command_name_crosswalk_matches_shipped_commands(
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
+    original, later = text.split("## Later commands and saved-name mappings")
+    row_pattern = r"^\| `([^`]+)` \| `([^`]+)` \|"
+    original_rows = re.findall(row_pattern, original, re.MULTILINE)
+    assert len(original_rows) == 181
+    rows = original_rows + re.findall(row_pattern, later, re.MULTILINE)
+    table = dict(rows)
+    assert len(table) == len(rows), "Each historical command needs exactly one row"
+    assert RENAMED_COMMANDS.keys() <= table.keys()
+    root, _ = _cli_parser_pair
+    current = {entry.path for entry in cli_help.command_index(root)}
+    for old, invocation in rows:
+        expected = RENAMED_COMMANDS.get(old, old)
+        assert expected in current, old
+        assert any(
+            action == expected or action.startswith(expected + " ")
+            for action in invocation.split("; ")
+        ), (old, invocation, expected)
+    entries = {entry.path: entry for entry in cli_help.command_index(root)}
+    for old, arguments in RENAMED_COMMAND_ARGUMENTS.items():
+        tokens = shlex.split(table[old])
+        entry = entries[RENAMED_COMMANDS[old]]
+        for name, value in arguments.items():
+            flag = "--" + name.replace("_", "-")
+            index = tokens.index(flag)
+            action = next(a for a in entry.parser._actions if flag in a.option_strings)
+            if action.nargs == 0:
+                assert index + 1 == len(tokens) or tokens[index + 1].startswith("--")
+            else:
+                assert tokens[index + 1] == str(value)
+    assert table["extract region"] == "reads region"
+    assert table["vcf clair3-onnx"] == "call clair3-onnx"
 
 
 @pytest.mark.parametrize(

@@ -325,19 +325,19 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 
 	// 1. Remote session MUST be refused with 403 bad_host.
-	st, body := doParityRequest(t, http.MethodPost, remoteURL+"/v1/downloads",
+	st, body := doParityRequest(t, http.MethodPost, remoteURL+"/v1/data/downloads",
 		map[string]any{"kind": "reference", "id": "hs38"},
 		map[string]string{"Cookie": remoteCookie})
 	if st != http.StatusForbidden {
-		t.Fatalf("remote POST /v1/downloads: got %d %v, want 403", st, body)
+		t.Fatalf("remote POST /v1/data/downloads: got %d %v, want 403", st, body)
 	}
 
 	// 2. Desktop review returns 200 with plan AND single-use approval ticket.
-	st, plan := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, plan := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir}},
 		desktopHdr)
 	if st != http.StatusOK || plan["plan"] != planDigest {
-		t.Fatalf("review POST /v1/downloads: got %d %v", st, plan)
+		t.Fatalf("review POST /v1/data/downloads: got %d %v", st, plan)
 	}
 	ticket1, _ := plan["approval"].(string)
 	if ticket1 == "" {
@@ -345,7 +345,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	}
 
 	// 3. Wrong plan digest returns 409 download_plan_changed.
-	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{
 			"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 			"plan": strings.Repeat("0", 64), "network": "full", "allow_large_download": false, "approval": ticket1,
@@ -357,7 +357,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 
 	// 4. Offline network mode refuses launch with 403 download_network_blocked.
 	netMode = "off"
-	st, errBody = doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, errBody = doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{
 			"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 			"plan": planDigest, "network": "full", "allow_large_download": false,
@@ -369,7 +369,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 
 	// 5. Online-only input is NEVER bypassed by download consent (409 file_online_only).
 	netMode = "full"
-	st, planOnline := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, planOnline := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir}},
 		desktopHdr)
 	if st != http.StatusOK {
@@ -378,7 +378,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	ticketOnline, _ := planOnline["approval"].(string)
 	stub.downloadSub.OnlineOnlyFiles = []string{"cloud.vcf"}
 	stub.downloadSub.OnlineOnlyKeys = []string{filepath.Join(allowedDir, "cloud.vcf")}
-	st, errBody = doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, errBody = doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{
 			"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 			"plan": planDigest, "network": "full", "allow_large_download": false, "approval": ticketOnline,
@@ -391,7 +391,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	stub.downloadSub.OnlineOnlyKeys = nil
 
 	// 6. Valid desktop launch with fresh approval submits job with X-WGSE-Job-ID, X-WGSE-Origin, and approved_download_plan.
-	st, planValid := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, planValid := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir}},
 		desktopHdr)
 	if st != http.StatusOK {
@@ -399,7 +399,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	}
 	ticketValid, _ := planValid["approval"].(string)
 	jobID := "44444444-4444-4444-8444-444444444444"
-	st, launched := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, launched := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{
 			"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 			"plan": planDigest, "network": "full", "allow_large_download": false, "approval": ticketValid,
@@ -426,7 +426,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	spawner.mu.Unlock()
 
 	// 7. P0 #1: Replaying the unchanged plan digest with a NEW UUID (no fresh approval) MUST fail (409).
-	st, replayNoTicket := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, replayNoTicket := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{
 			"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 			"plan": planDigest, "network": "full", "allow_large_download": false,
@@ -440,7 +440,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	}
 
 	// 8. P0 #1: Replaying the ALREADY-CONSUMED approval ticket with a NEW UUID MUST fail (409).
-	st, replayUsed := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, replayUsed := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{
 			"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 			"plan": planDigest, "network": "full", "allow_large_download": false, "approval": ticketValid,
@@ -454,7 +454,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	}
 
 	// 9. P0 #1: Switching network mode to Off WHILE waiting for admissionGate MUST block launch (403).
-	st, planWait := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, planWait := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 		map[string]any{"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir}},
 		desktopHdr)
 	if st != http.StatusOK {
@@ -477,7 +477,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	}
 	resCh := make(chan launchOutcome, 1)
 	go func() {
-		cst, cbody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+		cst, cbody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
 			map[string]any{
 				"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 				"plan": planDigest, "network": "full", "allow_large_download": false, "approval": ticketWait,
@@ -569,7 +569,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 	t.Cleanup(ts.Close)
 
 	cliHdr := map[string]string{"Authorization": "Bearer " + cliToken}
-	st, review := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, review := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ref/downloads",
 		map[string]any{"kind": "reference", "id": "hs38"}, cliHdr)
 	if st != http.StatusOK || review["plan"] != planDigest {
 		t.Fatalf("CLI review: got %d %v", st, review)
@@ -579,7 +579,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 	}
 
 	jobID := "88888888-8888-4888-8888-888888888888"
-	st, launched := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+	st, launched := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ref/downloads",
 		map[string]any{
 			"kind": "reference", "id": "hs38",
 			"plan": planDigest, "network": "full", "allow_large_download": false,
@@ -593,7 +593,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 	ws.admissionGate <- struct{}{}
 	resCh := make(chan int, 1)
 	go func() {
-		cst, _ := doParityRequest(t, http.MethodPost, ts.URL+"/v1/downloads",
+		cst, _ := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ref/downloads",
 			map[string]any{
 				"kind": "reference", "id": "hs38",
 				"plan": planDigest, "network": "full", "allow_large_download": false,

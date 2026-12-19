@@ -28,6 +28,7 @@ GENERATED = (
     "src/wgsextract_cli/assets/schemas/wgsextract.report.1.schema.json",
     "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
     "daemon/internal/jobs/responses_generated.go",
+    "daemon/internal/library/responses_generated.go",
     "daemon/internal/server/responses_generated.go",
     "gui/app/shared/generated/result-records.ts",
     "gui/app/shared/generated/report-records.ts",

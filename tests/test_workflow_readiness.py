@@ -591,10 +591,7 @@ def test_1464_ubuntu_dispatch_reaches_the_full_backstop_through_reusable_calls()
         in suite
     )
     assert "TRUSTED_FULL_MAIN: ${{ steps.backstop.outputs.trusted }}" in suite
-    assert (
-        'if [ "$TRUSTED_FULL_MAIN" = true ]; then\n            args+=(--cov-context=test'
-        in suite
-    )
+    assert "--cov-context=test --cov-config=.github/coverage-impact.ini" in suite
     for name in ("macos_ci.yml", "windows_ci.yml", "linux_arm64.yml", "cli_smoke.yml"):
         assert "main-backstop-candidate:" not in _workflow_text(WORKFLOWS / name)
 

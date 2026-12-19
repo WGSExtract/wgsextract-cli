@@ -24,7 +24,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.commands import bam as bam_module
+from wgsextract_cli.commands.reads import files as bam_module
 from wgsextract_cli.core import results
 from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
 from wgsextract_cli.core.alignment.samtools_commands import _use_sambamba
@@ -1219,7 +1219,7 @@ def test_merge_attach_rg_declares_the_read_groups_it_tags(genome, tmp_path):
 def test_cli11_reads_sort_uses_threaded_decode_and_inline_write_index(
     genome, tmp_path, monkeypatch, fmt
 ):
-    from wgsextract_cli.commands import bam as bam_mod
+    from wgsextract_cli.commands.reads import files as bam_mod
 
     real_tool_path = samtools_commands.get_tool_path
     monkeypatch.setattr(
@@ -1278,7 +1278,7 @@ def test_cli11_reads_sort_uses_threaded_decode_and_inline_write_index(
 def test_cli11_to_bam_uses_write_index_even_when_sambamba_available(
     genome, tmp_path, monkeypatch, no_remote_refs
 ):
-    from wgsextract_cli.commands import bam as bam_mod
+    from wgsextract_cli.commands.reads import files as bam_mod
 
     real_tool_path = samtools_commands.get_tool_path
     monkeypatch.setattr(

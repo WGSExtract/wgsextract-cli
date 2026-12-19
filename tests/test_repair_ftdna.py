@@ -932,7 +932,7 @@ def test_1185_bare_carriage_return_in_a_streamed_record_is_not_split(
 ):
     # Replaying the spool split a record at a bare CR and crashed after the
     # header had been written to stdout.
-    from wgsextract_cli.commands import repair as repair_cmd
+    from wgsextract_cli.commands.vcf import repair_ftdna as repair_cmd
 
     config = tmp_path / "config.toml"
     config.write_text("", encoding="utf-8")

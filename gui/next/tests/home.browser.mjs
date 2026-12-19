@@ -4510,6 +4510,24 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
                 build: "GRCh37",
               },
               {
+                id: "7".repeat(64),
+                name: "ada.dfna.gz",
+                location: "/fixture/ada.dfna.gz",
+                kind: "DFASTA",
+                size_bytes: 50_000_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+              {
+                id: "8".repeat(64),
+                name: "ada_chrM.hfna.gz",
+                location: "/fixture/ada_chrM.hfna.gz",
+                kind: "HFASTA",
+                size_bytes: 8_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+              {
                 id: "d".repeat(64),
                 name: "ada_R1.fastq.gz",
                 location: "/fixture/ada_R1.fastq.gz",
@@ -4615,6 +4633,20 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
   await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
   await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
   await fileRow("ada_R1.fastq.gz").locator('svg[data-wgse-icon="fastq"][aria-hidden="true"]').waitFor();
+  // #2780: diploid and haploid consensus must render distinct members of the rail family.
+  await fileRow("ada.dfna.gz").locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
+  await fileRow("ada_chrM.hfna.gz").locator('svg[data-wgse-icon="hfasta"][aria-hidden="true"]').waitFor();
+  assert.equal(await fileRow("ada_chrM.hfna.gz").locator('svg[data-wgse-icon="dfasta"]').count(), 0);
+  await mkdir(output, { recursive: true });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await page.screenshot({ path: `${output}/file-type-icons-${theme}.png`, animations: "disabled" });
+  }
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "light";
+  });
 
   const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
   await unassigned

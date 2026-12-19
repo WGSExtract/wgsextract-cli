@@ -264,11 +264,15 @@ jobs:
           echo "stand-in-mode=$stand_in_mode" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             args+=(--cov=wgsextract_cli --cov-report=xml:out/coverage.xml)
-          fi
-          if [ "$TRUSTED_FULL_MAIN" = true ]; then
-            args+=(--cov-context=test --cov-config=.github/coverage-impact.ini -p scripts.ci_impact_observations)
-            # Nightly-only Python dev mode (faulthandler, allocator checks, ResourceWarnings); zero PR CI cost (#2657).
-            export PYTHONDEVMODE=1
+            if [ "$TRUSTED_FULL_MAIN" = true ]; then
+              # Only observation-map producers pay for per-test attribution.
+              args+=(--cov-context=test --cov-config=.github/coverage-impact.ini -p scripts.ci_impact_observations)
+              # Nightly-only Python dev mode (faulthandler, allocator checks, ResourceWarnings); zero PR CI cost (#2657).
+              export PYTHONDEVMODE=1
+            else
+              # Plain line coverage uses sysmon on Python 3.12+.
+              args+=(--cov-config=pyproject.toml)
+            fi
           fi
           # A module earns the same hash whichever duration bin it lands in.
           cache=(--cache-job "os=$OS tier=all shard=all stand-ins=$stand_in_mode")

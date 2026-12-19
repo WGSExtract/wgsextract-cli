@@ -6,9 +6,11 @@ import contextlib
 import io
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
+import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -395,6 +397,96 @@ def test_run_stream_bounds_and_subprocess_entrypoint() -> None:
     sub_resp = json.loads(proc.stdout)
     assert sub_resp["ok"] is True
     assert any(item["name"] == "read_manifest" for item in sub_resp["data"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM disposition is Unix-only")
+@pytest.mark.parametrize("background_thread", [False, True])
+def test_serve_helper_finishes_atexit_work_when_sigterm_follows_stdin_eof(
+    tmp_path: Path, background_thread: bool
+) -> None:
+    # The daemon closes stdin and signals SIGTERM at once; the atexit hook stands in
+    # for coverage's save, which that SIGTERM used to interrupt (#2846).
+    script = textwrap.dedent(
+        """
+        import atexit, signal, sys, threading, time
+        from pathlib import Path
+        from wgsextract_cli.server import plan_helper
+
+        release = Path(sys.argv[1])
+        if sys.argv[2] == "True":
+            started = threading.Event()
+            def background():
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+                started.set()
+                threading.Event().wait()
+            threading.Thread(target=background, daemon=True).start()
+            assert started.wait(10)
+
+        def finish():
+            print("atexit started", file=sys.stderr, flush=True)
+            deadline = time.monotonic() + 10
+            while not release.exists():
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.01)
+            print("atexit finished", file=sys.stderr, flush=True)
+
+        atexit.register(finish)
+        sys.argv = ["plan_helper", "--serve"]
+        sys.exit(plan_helper.main())
+        """
+    )
+    release = tmp_path / "release-atexit"
+    stderr_lines: list[str] = []
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(release), str(background_thread)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            assert proc.stderr is not None
+            assert json.loads(proc.stdout.readline())["ready"] is True
+            proc.stdin.close()
+            for line in proc.stderr:
+                stderr_lines.append(line)
+                if line == "atexit started\n":
+                    break
+            proc.send_signal(signal.SIGTERM)
+            release.touch()
+            stderr_lines.append(proc.stderr.read())
+            proc.wait(timeout=20)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    stderr = "".join(stderr_lines)
+    assert proc.returncode == 0, stderr
+    assert "atexit finished" in stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM disposition is Unix-only")
+def test_serve_helper_retains_sigterm_handling_before_stdin_eof() -> None:
+    with subprocess.Popen(
+        [sys.executable, "-m", "wgsextract_cli.server.plan_helper", "--serve"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            assert json.loads(proc.stdout.readline())["ready"] is True
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=20) == -signal.SIGTERM
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 def test_capabilities_and_working_copies_actions(tmp_path: Path) -> None:

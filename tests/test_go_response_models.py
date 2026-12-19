@@ -20,6 +20,7 @@ def schema_defs() -> dict:
     "relative",
     [
         "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/library/responses_generated.go",
         "daemon/internal/server/responses_generated.go",
     ],
 )
@@ -30,8 +31,12 @@ def test_go_response_models_are_fresh(relative: str) -> None:
     assert path.read_text(encoding="utf-8") == gen_go_responses.artifacts()[path]
 
 
+@pytest.mark.parametrize("package", ["jobs", "library", "server"])
 def test_go_response_generation_is_idempotent_and_check_does_not_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    package: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     from scripts import gen_go_responses
 
@@ -47,7 +52,7 @@ def test_go_response_generation_is_idempotent_and_check_does_not_write(
 
     monkeypatch.setattr("sys.argv", ["gen_go_responses.py", "--check"])
     gen_go_responses.main()
-    stale = tmp_path / "daemon/internal/jobs/responses_generated.go"
+    stale = tmp_path / f"daemon/internal/{package}/responses_generated.go"
     stale.write_text("stale\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         gen_go_responses.main()
@@ -67,6 +72,115 @@ def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
     assert 'Count   int    `json:"count,omitempty"`' in rendered
     assert 'OK      string `json:"ok"`' in rendered
     assert 'Version string `json:"version,omitempty"`' in rendered
+
+
+def test_browse_size_preserves_optional_int64_and_kind_union() -> None:
+    from scripts import gen_go_responses
+
+    rendered = gen_go_responses.render(
+        schema_defs(), gen_go_responses.LIBRARY, "library"
+    )
+    assert 'SizeBytes   *int64 `json:"size_bytes,omitempty"`' in rendered
+    assert 'Kind        string `json:"kind"`' in rendered
+
+
+def test_disk_reservation_preserves_required_nullable_int64() -> None:
+    from scripts import gen_go_responses
+
+    rendered = gen_go_responses.render(
+        schema_defs(), gen_go_responses.LIBRARY, "library"
+    )
+    assert 'ReservedBytes      *int64 `json:"reserved_bytes"`' in rendered
+    assert 'KnownReservedBytes int64  `json:"known_reserved_bytes"`' in rendered
+    assert 'FreeBytes          int64  `json:"free_bytes"`' in rendered
+    assert 'TotalBytes         int64  `json:"total_bytes"`' in rendered
+
+
+def test_mutation_response_requiredness_comes_from_schema() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    registration = rendered.split("type LibraryRegistration struct {", 1)[1].split(
+        "}", 1
+    )[0]
+    assert 'PersonID string `json:"person_id"`' in registration
+    assert 'FileID   string `json:"file_id"`' in registration
+    assert 'Version  string `json:"version,omitempty"`' in registration
+    assert 'Deleted []string `json:"deleted,omitempty"`' in rendered
+
+    defs["LibraryRegistration"]["required"].append("version")
+    changed = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    registration = changed.split("type LibraryRegistration struct {", 1)[1].split(
+        "}", 1
+    )[0]
+    assert 'Version  string `json:"version"`' in registration
+
+
+def test_avatar_preserves_timestamp_width_and_entity_tag_name() -> None:
+    from scripts import gen_go_responses
+
+    rendered = gen_go_responses.render(
+        schema_defs(), {"LibraryAvatar": "LibraryAvatar"}, "library"
+    )
+    assert 'Mtime     int64  `json:"mtime"`' in rendered
+    assert 'ETag      string `json:"etag"`' in rendered
+    assert 'Removable bool   `json:"removable"`' in rendered
+
+
+def test_removable_outputs_preserve_required_slices_and_int64_size() -> None:
+    from scripts import gen_go_responses
+
+    rendered = gen_go_responses.render(
+        schema_defs(), gen_go_responses.LIBRARY, "library"
+    )
+    assert 'SizeBytes int64    `json:"size_bytes"`' in rendered
+    assert 'Indexes   []string `json:"indexes"`' in rendered
+    assert 'Files              []LibraryRemovableFile `json:"files"`' in rendered
+    assert (
+        'DestructiveAllowed bool                   `json:"destructive_allowed"`'
+        in rendered
+    )
+
+
+def test_library_coverage_preserves_pointer_semantics_and_field_order() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    coverage = rendered.split("type CoverageSummary struct {", 1)[1].split("}", 1)[0]
+    assert (
+        'NGapsExcluded *bool                `json:"n_gaps_excluded,omitempty"`'
+        in coverage
+    )
+    assert 'Paired        *bool                `json:"paired,omitempty"`' in coverage
+    assert (
+        'MeanDepth     *float64             `json:"mean_depth,omitempty"`' in coverage
+    )
+    assert (
+        'SexEvidence   *LibrarySex          `json:"sex_evidence,omitempty"`' in coverage
+    )
+    assert 'Chromosomes   []CoverageChromosome `json:"chromosomes"`' in coverage
+    assert coverage.index('json:"region,') < coverage.index('json:"sampled"')
+    assert coverage.index('json:"sex_evidence,') < coverage.index('json:"chromosomes"')
+
+    jobs = gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+    coverage = jobs.split("type CoverageSummary struct {", 1)[1].split("}", 1)[0]
+    assert coverage.index('json:"chromosomes"') < coverage.index('json:"region,')
+
+
+def test_library_coverage_order_metadata_does_not_freeze_schema_fields() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    defs["CoverageSummary"]["properties"]["new_field"] = {"type": "string"}
+    del defs["CoverageSummary"]["properties"]["region"]
+    defs["CoverageSummary"]["required"].append("new_field")
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    coverage = rendered.split("type CoverageSummary struct {", 1)[1].split("}", 1)[0]
+    assert 'NewField      string               `json:"new_field"`' in coverage
+    assert 'json:"region' not in coverage
+    assert coverage.index('json:"chromosomes"') < coverage.index('json:"new_field"')
 
 
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:

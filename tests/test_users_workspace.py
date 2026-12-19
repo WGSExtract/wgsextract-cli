@@ -13,7 +13,7 @@ import pytest
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli.api import ExtractRegionParams
 from wgsextract_cli.api._params import with_config_defaults
-from wgsextract_cli.commands._analyze_workflows import AnalyzeJob, run_cli_subcommand
+from wgsextract_cli.commands.workflow._workflows import AnalyzeJob, run_cli_subcommand
 from wgsextract_cli.core import config
 from wgsextract_cli.core.config import (
     get_config_path,

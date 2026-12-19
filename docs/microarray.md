@@ -314,3 +314,80 @@ folder beside the input. The input is never overwritten.
   build never survives), and a `# Reference build: ...` line is added after them,
   so the output reads back on its new build. A file without header comments
   (FTDNA's CSV) gains none; pass `--source-build` when reading it later.
+
+## Export a microarray file to VCF
+
+`microarray to-vcf` exports SNP calls from a downloaded microarray file without
+imputation. It reads the same plain text, gzip and ZIP vendor exports as
+`microarray identify` and works offline:
+
+```sh
+wgsextract microarray to-vcf --input genome.txt
+wgsextract microarray to-vcf --input genome.txt --source-build 37 --ref GRCh37.fa
+wgsextract microarray to-vcf --input genome.txt --target 38 --ref GRCh38.fa
+```
+
+The default keeps the source build. An unambiguous exact chip-coordinate
+fingerprint takes precedence over a contradictory header, with a warning.
+Otherwise the build must be declared in the file or supplied with `--source-build`;
+assumed defaults and closest-revision guesses are not used. Conflicting explicit
+builds are rejected. A confidently matched same-build local template checks SNP
+coordinates only: I/D codes, no-calls and non-primary chromosomes do not test a
+build. At least 1,000 shared SNP markers are required for template verification
+or a whole-file refusal. Above 1% discordant coordinates, export is refused with
+counts and example marker IDs. Otherwise discordant markers are masked as
+`template_coordinate_conflict`, never moved. Independently, a chromosome with
+at least 50 shared SNP markers and more than 10% discordance is masked in full
+as `template_chrom_conflict`, including its untemplated sites. Masked sites are
+counted and reported with a warning and template positions in the audit.
+
+With less than 1,000 shared SNP markers, the build evidence remains declaration-only;
+individual discordances and suspect chromosomes are still masked. Without a
+matched template, a declared build is not independent coordinate verification;
+check the original export's build. REF agreement alone never chooses a build.
+
+REF comes from a matching indexed local FASTA (`--ref`) or the packaged build 37
+or build 38 reference-base table. An explicit FASTA must have a recognizable
+matching build and an existing `.fai`; missing or non-ACGT reference sites appear
+only in the audit. Reference tables cover array sites, not every genome position.
+No reference downloads are started. If samtools is missing, a packaged table is
+used instead of a selected FASTA, with a warning for explicit `--ref`. Builds
+without a packaged table require samtools to read the FASTA.
+Opt-in `--target` uses local chains,
+requiring a unique same-chromosome placement. Inversions complement calls once,
+after source strand correction; destination REF is looked up again. Unmapped,
+ambiguous and colliding placements remain in the audit, not the VCF.
+
+Calls use the existing vendor or explicit forward-strand convention and matched
+reverse-strand probe rules. A sample-only REF mismatch never triggers a strand
+flip: a forward `GG` call at REF `A` is `ALT=G,GT=1/1`. ALT contains only observed
+non-reference SNP bases; a hom-reference call may have `ALT=.`. There is no
+sequence-defined indel export in this version. No-calls, partial calls (`N`,
+`A-`), vendor I/D codes, unresolved strand and conflicting duplicate coordinates
+have missing GTs. Identical calls at a coordinate are deduplicated. Marker IDs repeated across
+different coordinates are omitted from VCF IDs but retained in the audit.
+
+Without an independently matched probe rule, A/T and C/G heterozygotes and
+homozygotes whose base complements REF are masked as `palindrome_unresolved`.
+Other forward-strand homozygotes are retained. The full probe allele pair is
+**unknown** unless a strand rule matches; it is not inferred from a homozygote
+or from REF plus the observed allele. Input haploid calls are preserved outside PAR; single-allele
+PAR calls are masked as `par_haploid`, never doubled into homozygotes. Inferred sex is advisory metadata, not used to invent
+ploidy or reference calls.
+
+Outputs go to `--outdir`, the configured output folder, or `WGSEv6/` beside the
+input:
+
+- `<stem>_microarray.vcf.gz` and `.csi`: sorted BGZF SNP VCF with GT and
+  `WGSE_STRAND`, `WGSE_PAL`, `WGSE_STATUS`, `WGSE_INVERTED` annotations.
+- `<stem>_microarray_sites.tsv`: marker IDs, source and destination positions,
+  discordant template coordinates (`template_pos`, or `.` when not applicable),
+  source orientation, chain inversion, known probe pair or `unknown`, and outcome
+  for every deduplicated input site, including sites not written to VCF.
+- The usual result card and manifest, with build evidence and outcome counts.
+
+The VCF header records `##wgseSource=microarray`, vendor/revision confidence,
+source and target builds, reference identity, chain names, input checksum, counts
+and inferred sex (or `unknown`). This is **microarray data, not WGS**. Sites not
+on the input array remain unknown: there are no reference-fill calls or gVCF
+blocks. Do not treat absent sites as `0/0` downstream.

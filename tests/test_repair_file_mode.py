@@ -102,3 +102,27 @@ def test_repair_expands_home_in_api_paths(tmp_path, monkeypatch):
 
     assert "DP1" in (tmp_path / "fixed/ftdna_repaired.vcf").read_text(encoding="utf-8")
     assert not (tmp_path / "~").exists()
+
+
+def test_2836_reads_repair_stream_uses_task_module(monkeypatch, tmp_path):
+    from wgsextract_cli.commands.reads import repair
+
+    sam = "@SQ\tSN:chrY\tLN:300\nA B C\t4\t*\t0\t0\t*\t*\t0\t0\tAC\tII\n"
+    calls = []
+    real_stream = repair.repair_bam_stream
+
+    def capture_stream(source, target):
+        calls.append(True)
+        return real_stream(source, target)
+
+    monkeypatch.setattr(repair, "repair_bam_stream", capture_stream)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(sam))
+    output = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", output)
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+
+    main(["--config", str(config), "reads", "repair"])
+
+    assert calls == [True]
+    assert output.getvalue() == sam.replace("A B C", "A:B:C")

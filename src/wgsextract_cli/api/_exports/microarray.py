@@ -16,3 +16,4 @@ from ..microarray import (
 from ..microarray import (
     MicroarrayMergeParams as MicroarrayMergeParams,
 )
+from ..microarray import MicroarrayToVcfParams as MicroarrayToVcfParams

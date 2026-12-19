@@ -527,7 +527,7 @@ assembles reports and fits GitHub links; existing `core.issue_report` and
 
 ### Alignment pipeline
 
-The `commands/align.py` command retains orchestration and existing job/helper
+The `commands/reads/align.py` command retains orchestration and existing job/helper
 imports. Its `alignment/` package separates shared jobs/reference primitives
 (`common.py`), native BWA/memory planning (`short_reads.py`), read/reference
 preflight (`preparation.py`), Parabricks dispatch (`gpu.py`) and Ultima,
@@ -536,7 +536,7 @@ selection and output helpers remain in the same package.
 
 ### Realignment pipeline
 
-The `commands/realign.py` command retains orchestration and existing job/helper
+The `commands/reads/realign.py` command retains orchestration and existing job/helper
 imports. Its `realignment/` package separates job/input qualification and FASTQ
 discovery (`preparation.py`), memory/disk/time planning (`resources.py`), journaled
 alignment/index publication (`mapping.py`), single-pass/chunked long-read execution

@@ -551,7 +551,7 @@ def _report(
 
 def run_repair(params: VcfRepairParams) -> None:
     if params.source == "ftdna":
-        from wgsextract_cli.commands.repair import repair_ftdna_vcf_file
+        from wgsextract_cli.commands.vcf.repair_ftdna import repair_ftdna_vcf_file
 
         repair_ftdna_vcf_file(params)
     else:
@@ -565,7 +565,7 @@ def cmd_repair(args: argparse.Namespace) -> None:
     if ftdna_pipe_mode(args):
         if args.normalize:
             raise UsageError("--normalize requires --source generic.")
-        from wgsextract_cli.commands.repair import repair_ftdna_vcf_pipe
+        from wgsextract_cli.commands.vcf.repair_ftdna import repair_ftdna_vcf_pipe
 
         repair_ftdna_vcf_pipe()
     else:

@@ -126,8 +126,8 @@ def test_1785_runner_and_parser_imports_do_not_load_dispatch_facades() -> None:
             "-c",
             f"""
 import sys
-import wgsextract_cli.commands.align
-import wgsextract_cli.commands.bam
+import wgsextract_cli.commands.reads.align
+import wgsextract_cli.commands.reads.files
 import wgsextract_cli.commands.vcf.basic
 from wgsextract_cli.cli.help import command_index
 from wgsextract_cli.cli.parser import build_parser
@@ -293,7 +293,7 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
     violations += _forbidden(
         [server / "reference_checksum_paths.py"],
         {
-            "wgsextract_cli.commands._analyze_workflows",
+            "wgsextract_cli.commands.workflow._workflows",
             "wgsextract_cli.commands._vep_resources",
             "wgsextract_cli.commands._vep_rs_cache",
             "wgsextract_cli.commands.health",

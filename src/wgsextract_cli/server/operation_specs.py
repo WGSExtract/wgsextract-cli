@@ -73,6 +73,7 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "vcf": (
         lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
         lambda: import_module("wgsextract_cli.api.vcf_specs.compare"),
+        lambda: import_module("wgsextract_cli.api.vcf_specs.site_evidence"),
     ),
     "workflow": (lambda: import_module("wgsextract_cli.api._specs.workflow"),),
 }
@@ -160,6 +161,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "microarray/compare",
     "microarray/merge",
     "microarray/liftover",
+    "microarray/to-vcf",
     "qc/coverage",
     "qc/fastp",
     "qc/fastqc",
@@ -197,6 +199,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "tools/list",
     "vcf/filter",
     "vcf/export",
+    "vcf/site-evidence",
     "vcf/compare",
     "vcf/repair",
     "vcf/trio",

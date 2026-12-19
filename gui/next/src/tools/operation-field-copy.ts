@@ -48,6 +48,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   alignment: {
     "health/pgx": ["next.data.recipe.matching-alignment", "next.data.recipe.use-an-indexed-bam-or-cram"],
+    ...forOps(
+      ["health/panel/audit", "vcf/site-evidence"],
+      ["next.data.field.evidence-alignment", "next.data.field.evidence-alignment-help"]
+    ),
     "reads/basecall": ["next.data.field.basecall-alignment", "next.data.field.basecall-alignment-help"],
   },
   bed: {
@@ -221,6 +225,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["next.data.recipe.sample-name", "next.data.recipe.written-to-the-read-group-of"]
     ),
     "reads/convert": readGroupSample,
+    "vcf/site-evidence": ["next.data.field.evidence-sample", "next.data.field.evidence-sample-help"],
     "consensus/to-gvcf": [
       "next.data.recipe.output-vcf-sample-name",
       "next.data.recipe.name-the-genotype-column-written-to",
@@ -240,6 +245,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   sites: {
     "ancestry/relate": ["next.data.recipe.marker-panel", "next.data.recipe.choose-a-marker-vcf-for-this"],
     "qc/contamination": ["next.data.field.contamination-sites", "next.data.field.contamination-sites-help"],
+    "vcf/site-evidence": ["next.data.field.evidence-sites", "next.data.field.evidence-sites-help"],
   },
   species: {
     ...forOps(["data/get", "data/check", "data/remove"], ["next.data.recipe.species"]),
@@ -249,6 +255,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "consensus/hfasta": ["next.data.field.haploid-target", "next.data.field.haploid-target-help"],
     "reads/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],
     "microarray/liftover": ["next.data.recipe.target-build", "next.data.recipe.choose-the-build-to-write-the"],
+    "microarray/to-vcf": ["next.data.recipe.target-build", "next.data.field.microarray-vcf-target-help"],
   },
   types: {
     "dev/fake-data": ["next.data.field.fake-data-types"],
@@ -303,6 +310,12 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
 
 // Operation-specific detail for field names that mean the same in every operation.
 export const operationRefinements: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  ...Object.fromEntries(
+    ["health/panel/audit", "vcf/site-evidence"].map((op) => [
+      op,
+      { alignment_reference: ["next.data.field.alignment-reference", "next.data.field.evidence-reference-help"] },
+    ])
+  ),
   "reads/extract": {
     gene: geneMap,
     t2t: ["next.yfull.t2tLabel", "next.yfull.t2tHelp"],

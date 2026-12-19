@@ -1,0 +1,552 @@
+{
+  "generator": "scripts/build_ystr_extended_panel.py",
+  "kmer": 14,
+  "sources": {
+    "hipstr_hg38": {
+      "url": "https://raw.githubusercontent.com/HipSTR-Tool/HipSTR-references/a396cd453c3ad6e5df6415f6a596fde56f20085c/human/all_annot_markers.hg38.fixed.bed",
+      "sha256": "d5b91757c7de756ada8a940cb5588e6f51aa79513ae6ce8cb4f1b9df63df9e61",
+      "license": "MIT (HipSTR-Tool/HipSTR-references)",
+      "cite": "Willems et al. 2016, Am J Hum Genet 98:919-933 (PMID 27126583)"
+    }
+  },
+  "loci": {
+    "DYS453": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS453",
+      "license": "MIT",
+      "core_start": 2954700,
+      "core_end": 2954743,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS579": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS579",
+      "license": "MIT",
+      "core_start": 2974166,
+      "core_end": 2974201,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS536": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS536",
+      "license": "MIT",
+      "core_start": 3046968,
+      "core_end": 3047031,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 112
+    },
+    "DYS554": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS554",
+      "license": "MIT",
+      "core_start": 3411661,
+      "core_end": 3411696,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS478": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS478",
+      "license": "MIT",
+      "core_start": 5446868,
+      "core_end": 5446906,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 67
+    },
+    "DYS629": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS629",
+      "license": "MIT",
+      "core_start": 5547246,
+      "core_end": 5547289,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS488": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS488",
+      "license": "MIT",
+      "core_start": 6724575,
+      "core_end": 6724613,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 67
+    },
+    "DYS569": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS569",
+      "license": "MIT",
+      "core_start": 7406776,
+      "core_end": 7406819,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS545": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS545",
+      "license": "MIT",
+      "core_start": 7846944,
+      "core_end": 7846983,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS480": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS480",
+      "license": "MIT",
+      "core_start": 8501336,
+      "core_end": 8501359,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS530": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS530",
+      "license": "MIT",
+      "core_start": 8525493,
+      "core_end": 8525528,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS581": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS581",
+      "license": "MIT",
+      "core_start": 12366981,
+      "core_end": 12367012,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS621": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS621",
+      "license": "MIT",
+      "core_start": 13541542,
+      "core_end": 13541565,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS559": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS559",
+      "license": "MIT",
+      "core_start": 13585212,
+      "core_end": 13585243,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS583": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS583",
+      "license": "MIT",
+      "core_start": 14124354,
+      "core_end": 14124385,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS567": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS567",
+      "license": "MIT",
+      "core_start": 14186620,
+      "core_end": 14186663,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS595": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS595",
+      "license": "MIT",
+      "core_start": 14305461,
+      "core_end": 14305500,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS574": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS574",
+      "license": "MIT",
+      "core_start": 14472031,
+      "core_end": 14472070,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS491": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS491",
+      "license": "MIT",
+      "core_start": 14945047,
+      "core_end": 14945082,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS499": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS499",
+      "license": "MIT",
+      "core_start": 15541825,
+      "core_end": 15541848,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS508": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS508",
+      "license": "MIT",
+      "core_start": 15681943,
+      "core_end": 15681986,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS476": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS476",
+      "license": "MIT",
+      "core_start": 15936844,
+      "core_end": 15936876,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 61
+    },
+    "DYS620": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS620",
+      "license": "MIT",
+      "core_start": 16107057,
+      "core_end": 16107080,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS539": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS539",
+      "license": "MIT",
+      "core_start": 16579096,
+      "core_end": 16579135,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS577": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS577",
+      "license": "MIT",
+      "core_start": 16812723,
+      "core_end": 16812758,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS538": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS538",
+      "license": "MIT",
+      "core_start": 16846160,
+      "core_end": 16846199,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS642": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS642",
+      "license": "MIT",
+      "core_start": 16860295,
+      "core_end": 16860326,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS489": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS489",
+      "license": "MIT",
+      "core_start": 19647924,
+      "core_end": 19647959,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS584": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS584",
+      "license": "MIT",
+      "core_start": 20443693,
+      "core_end": 20443724,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS573": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS573",
+      "license": "MIT",
+      "core_start": 20901813,
+      "core_end": 20901852,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS618": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS618",
+      "license": "MIT",
+      "core_start": 21198543,
+      "core_end": 21198578,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS477": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS477",
+      "license": "MIT",
+      "core_start": 22267100,
+      "core_end": 22267123,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS580": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS580",
+      "license": "MIT",
+      "core_start": 22315687,
+      "core_end": 22315722,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS613": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS613",
+      "license": "MIT",
+      "core_start": 8874698,
+      "core_end": 8874748,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 79,
+      "interruption": {
+        "motif": "ATG",
+        "core_units": 17,
+        "interrupted_units": [
+          {
+            "unit_index": 9,
+            "sequence": "ATA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS616": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS616",
+      "license": "MIT",
+      "core_start": 9582530,
+      "core_end": 9582583,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 82,
+      "interruption": {
+        "motif": "TAT",
+        "core_units": 18,
+        "interrupted_units": [
+          {
+            "unit_index": 15,
+            "sequence": "CAT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS615": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS615",
+      "license": "MIT",
+      "core_start": 10018089,
+      "core_end": 10018118,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 58,
+      "interruption": {
+        "motif": "TTG",
+        "core_units": 10,
+        "interrupted_units": [
+          {
+            "unit_index": 2,
+            "sequence": "TTT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS631": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS631",
+      "license": "MIT",
+      "core_start": 11819431,
+      "core_end": 11819490,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 88,
+      "interruption": {
+        "motif": "AATA",
+        "core_units": 15,
+        "interrupted_units": [
+          {
+            "unit_index": 5,
+            "sequence": "CATA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS473": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS473",
+      "license": "MIT",
+      "core_start": 13318159,
+      "core_end": 13318224,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 94,
+      "interruption": {
+        "motif": "AAT",
+        "core_units": 22,
+        "interrupted_units": [
+          {
+            "unit_index": 9,
+            "sequence": "AGT"
+          },
+          {
+            "unit_index": 12,
+            "sequence": "AGT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS512": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS512",
+      "license": "MIT",
+      "core_start": 15195629,
+      "core_end": 15195684,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 84,
+      "interruption": {
+        "motif": "AGAT",
+        "core_units": 14,
+        "interrupted_units": [
+          {
+            "unit_index": 12,
+            "sequence": "AGAC"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS475": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS475",
+      "license": "MIT",
+      "core_start": 15800435,
+      "core_end": 15800470,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64,
+      "interruption": {
+        "motif": "TAA",
+        "core_units": 12,
+        "interrupted_units": [
+          {
+            "unit_index": 9,
+            "sequence": "CAA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS588": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS588",
+      "license": "MIT",
+      "core_start": 15195315,
+      "core_end": 15195389,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 107,
+      "interruption": {
+        "motif": "GCATT",
+        "core_units": 15,
+        "interrupted_units": [
+          {
+            "unit_index": 13,
+            "sequence": "GTATT"
+          },
+          {
+            "unit_index": 14,
+            "sequence": "GTATT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS585": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS585",
+      "license": "MIT",
+      "core_start": 19206307,
+      "core_end": 19206371,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 93,
+      "interruption": {
+        "motif": "TTATG",
+        "core_units": 13,
+        "interrupted_units": [
+          {
+            "unit_index": 3,
+            "sequence": "ATATA"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    }
+  },
+  "references": {
+    "hg38": {
+      "chrY_sha256": "4dd2f55ccb22c2e3cb1f677774fd0296073dc7d6135831993a1a6cabdca23cdf"
+    },
+    "hg19": {
+      "chrY_sha256": "acb5a25c2f7bd887fd291d7aae21df0151c62ca15bfd64395ac506681f2256de"
+    },
+    "t2t": {
+      "chrY_sha256": "486c9a3cd6abaf123a024d55c13c39448f81de11177f829e7bac7a1f15b9bf36"
+    }
+  }
+}

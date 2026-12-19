@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 
 from scripts.ci_certifications import CONTEXTS, WRITERS
 from scripts.ci_github import TRUSTED, GitHub, gh_api_bytes
+from scripts.ci_impact_backstop import complete_coverage, coverage_verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 _REVIEW_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
@@ -354,6 +355,19 @@ def selector_escape_figures(
                 if not observed
                 else "attribution unavailable"
             )
+        elif state == "measured" and complete_coverage(
+            payload, observed, {miss["test"] for miss in misses}
+        ):
+            rate, status = (
+                f"{confirmed / observed:.2%}",
+                "measured: complete verified selector coverage receipts",
+            )
+            receipt_links.update(
+                (observation["repository"], receipt["pr_run"])
+                for receipt in payload["coverage"]["receipts"]
+                if isinstance(receipt, dict)
+                and coverage_verdict(receipt) != "unresolved"
+            )
         elif confirmed == observed:
             rate, status = (
                 f"{confirmed / observed:.2%}",
@@ -373,15 +387,15 @@ def selector_escape_figures(
             "| No scheduled Ubuntu runs found | unknown | unknown | unavailable | no nightly evidence |"
         )
     lines.extend(
-        f"\nConfirmed miss [PR selection receipt {pr_run}](https://github.com/{repository}/actions/runs/{pr_run})."
+        f"\nSelector coverage [PR selection receipt {pr_run}](https://github.com/{repository}/actions/runs/{pr_run})."
         for repository, pr_run in sorted(receipt_links)
     )
     lines.extend(
         [
             "",
             "A replay-complete report does not establish negative PR selector coverage. "
-            "0/N is a lower bound, not a measured zero; 0/0 has no rate. A true measured "
-            "zero needs negative-coverage receipts. Missing artifacts are unavailable, "
+            "Without complete verified coverage, 0/N is a lower bound, not a measured zero; "
+            "0/0 has no rate. A true measured zero needs negative-coverage receipts. Missing artifacts are unavailable, "
             "not zero. No rates are pooled across nights, and the per-nightly kill-switch "
             "calculation is unchanged.",
             "",

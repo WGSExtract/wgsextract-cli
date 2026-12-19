@@ -30,27 +30,27 @@ from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HEL
 from wgsextract_cli.core.command_messages.realign import CLI_HELP as REALIGN_HELP
 
 cmd_align = command_handler(
-    "wgsextract_cli.commands.align", "run_align", ReadsAlignParams
+    "wgsextract_cli.commands.reads.align", "run_align", ReadsAlignParams
 )
 cmd_realign = command_handler(
-    "wgsextract_cli.commands.realign", "run_realign", ReadsRealignParams
+    "wgsextract_cli.commands.reads.realign", "run_realign", ReadsRealignParams
 )
 cmd_basecall = command_handler(
-    "wgsextract_cli.commands.basecall", "run_basecall", ReadsBasecallParams
+    "wgsextract_cli.commands.reads.basecall", "run_basecall", ReadsBasecallParams
 )
-cmd_convert = command_handler("wgsextract_cli.commands.bam", "cmd_convert")
-cmd_sort = command_handler("wgsextract_cli.commands.bam", "cmd_sort")
-cmd_unsort = command_handler("wgsextract_cli.commands.bam", "cmd_unsort")
-cmd_index = command_handler("wgsextract_cli.commands.bam", "cmd_index")
-cmd_unindex = command_handler("wgsextract_cli.commands.bam", "cmd_unindex")
-cmd_merge = command_handler("wgsextract_cli.commands.bam", "cmd_merge")
-cmd_split = command_handler("wgsextract_cli.commands.fastq_sets", "cmd_split")
+cmd_convert = command_handler("wgsextract_cli.commands.reads.files", "cmd_convert")
+cmd_sort = command_handler("wgsextract_cli.commands.reads.files", "cmd_sort")
+cmd_unsort = command_handler("wgsextract_cli.commands.reads.files", "cmd_unsort")
+cmd_index = command_handler("wgsextract_cli.commands.reads.files", "cmd_index")
+cmd_unindex = command_handler("wgsextract_cli.commands.reads.files", "cmd_unindex")
+cmd_merge = command_handler("wgsextract_cli.commands.reads.files", "cmd_merge")
+cmd_split = command_handler("wgsextract_cli.commands.reads.fastq_sets", "cmd_split")
 cmd_extract = command_handler("wgsextract_cli.commands.extract", "cmd_reads_extract")
 cmd_region = command_handler("wgsextract_cli.commands.extract", "cmd_region")
 cmd_subset = command_handler("wgsextract_cli.commands.extract", "cmd_bam_subset")
-cmd_repair = command_handler("wgsextract_cli.commands.repair", "repair_bam")
-cmd_archive = command_handler("wgsextract_cli.commands.fastq", "cmd_archive")
-cmd_restore = command_handler("wgsextract_cli.commands.fastq", "cmd_restore")
+cmd_repair = command_handler("wgsextract_cli.commands.reads.repair", "repair_bam")
+cmd_archive = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_archive")
+cmd_restore = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_restore")
 
 
 def _post_parse_align(

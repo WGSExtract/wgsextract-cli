@@ -604,8 +604,11 @@ def test_1293_methylation_regions_server_cannot_download_or_follow_an_external_i
         ("ref.dict", "alignment_reference_dictionary"),
     ],
 )
+@pytest.mark.parametrize(
+    "operation", ["health/pgx", "vcf/site-evidence", "health/panel/audit"]
+)
 def test_1477_server_rejects_external_pharmcat_alignment_sidecars(
-    tmp_path: Path, name: str, role: str
+    tmp_path: Path, name: str, role: str, operation: str
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -615,11 +618,20 @@ def test_1477_server_rejects_external_pharmcat_alignment_sidecars(
         (allowed / name).symlink_to(outside)
     except OSError:
         pytest.skip("can't create symlinks here")
-    op = find("health/pgx")
+    op = find(operation)
     params = params_from_json(
         op,
         {
-            "vcf_input": str(allowed / "sample.vcf"),
+            **(
+                {"sites": str(allowed / "sites.tsv")}
+                if operation == "vcf/site-evidence"
+                else {"vcf_input": str(allowed / "sample.vcf")}
+            ),
+            **(
+                {"panel": str(allowed / "panel.toml"), "research_panel": True}
+                if operation == "health/panel/audit"
+                else {}
+            ),
             "alignment": str(allowed / "reads.bam"),
             "alignment_reference": str(allowed / "ref.fa.gz"),
         },

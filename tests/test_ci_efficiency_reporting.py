@@ -180,5 +180,5 @@ def test_selector_escape_figures_keeps_receipt_links_outside_nightly_table() -> 
     rows = [observation(1, 1), observation(1, 2)]
     body = "\n".join(efficiency.selector_escape_figures(rows, START, END))
     last_row = body.index("| 1 | 2 | at least 50.00% |")
-    assert body.index("Confirmed miss [PR selection receipt") > last_row
-    assert body.count("Confirmed miss [PR selection receipt 100]") == 1
+    assert body.index("Selector coverage [PR selection receipt") > last_row
+    assert body.count("Selector coverage [PR selection receipt 100]") == 1

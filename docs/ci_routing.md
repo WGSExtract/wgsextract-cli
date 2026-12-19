@@ -1480,9 +1480,28 @@ minutes, until cold lockfile-change runs establish a safe tighter budget.
 
 Per-test timing XML and the slowest 60 durations remain available on **every**
 run, separately named by OS. Non-gating line coverage is collected on
-nightly and manual runs, not PRs; each report covers the all-tier suite.
-It uses coverage's `sysmon` core (Python 3.12+ `sys.monitoring`): the default C
-tracer added 35–55% to a sampled subset's time locally, sysmon about 5%.
+nightly and manual runs, not PRs or merge groups; each report covers the
+all-tier suite. Coverage mode follows the report's consumer:
+
+- Ordinary full runs (macOS, Windows, Linux ARM64, Ubuntu balanced dispatches
+  and dispatches off main) explicitly use `pyproject.toml`: plain line coverage
+  with no per-test contexts and the `sysmon` core on Python 3.12+. Older Python
+  versions fall back to the C tracer without contexts. The XML is published
+  with test timings; no gate or selector consumes this line-coverage report.
+  Real-data smoke coverage uses the same plain defaults.
+- The trusted Ubuntu daily run and default full manual dispatch on exact
+  `refs/heads/main` publish the Linux observation map. Only these runs use
+  `.github/coverage-impact.ini`, `--cov-context=test` and the observations
+  plugin. They retain the C tracer (`ctrace`), because `sysmon` cannot record
+  per-test contexts, including inherited subprocess attribution. Their XML
+  line report is still published alongside the selector data.
+
+The routing regressions execute the coverage argument builder and check its
+selected config, alongside the trusted-main export/upload guards. Changing
+which runs publish observation maps must change both contracts together;
+plain coverage must never be published as per-test selector evidence.
+The default C tracer added 35–55% to a sampled subset's time locally, sysmon
+about 5%; attribution is reserved for the runs whose selector data needs it.
 
 `CLI package and benchmark smoke` runs the existing package-smoke and real-data
 smoke benchmark commands sequentially in one job on each of the three x64 OSes.
@@ -1651,6 +1670,51 @@ exponential backoff, polling a last time at `--timeout` seconds; `--json`
 prints the counts. The check reserves nothing: each supervisor waits until
 its previous admission is visible before checking the next one. Concurrent
 supervisors can overshoot `--max-ready` by at most one run each.
+
+#### Admission wait evidence
+
+Every `--wait` invocation writes local JSONL evidence to
+`out/ci-admission.jsonl` (#2848): a synced request event before API calls,
+then an admitted, timeout, error or interrupted event with a UTC timestamp
+and monotonic elapsed seconds. The record includes a unique request token,
+repository, ready/dispatch mode, PR number and the PR head SHA read at request
+start (when available). A killed process leaves a pending request rather than
+disappearing from the count. One-shot checks without `--wait` do not record
+requests. This changes neither admission rules nor GitHub state.
+
+Use `--admission-log PATH` for a per-run destination. For a persistent path
+shared across worktrees, configure the local `config.toml` (or `--config PATH`):
+
+```toml
+[ci_admission]
+log = "out/ci-admission.jsonl"
+```
+
+Relative configured paths resolve beside the config file; `~` is expanded.
+Keep the log untracked and retain it when retiring a worktree, or choose a
+shared destination outside disposable worktrees. Do not rely on an Actions
+artifact alone: requests that never became runs would be missing.
+
+The command prints `Admission request: TOKEN` to stderr, preserving JSON
+stdout. After ready/dispatch produces a run, attach its ID explicitly:
+
+```sh
+python scripts/ci_admission.py --link-request TOKEN --run-id RUN_ID
+python scripts/ci_admission.py --since 2026-12-01T00:00:00Z --until 2026-12-15T00:00:00Z
+```
+
+Both commands accept the same `--config` and `--admission-log` options. Linking
+adds a local event, not an Actions change; operators must verify the run belongs
+to the recorded repository/PR/head. Dispatch records have no PR head. A link
+cannot turn a timeout into an admission or replace an existing different run.
+The report groups requests by their request time in the half-open window,
+counts admitted, timeout, error, interrupted and pending requests, and reports
+nearest-rank pre-admission p50/p90 in seconds **among admitted requests only**
+(null if none). `never_admitted` includes all other outcomes as observed when
+the report runs; pending requests may still admit later. Do not treat their
+wait as zero or mix these percentiles with runner-assignment waits. Local
+records cover only operators using this command and retained logs; they cannot
+reconstruct historical waits or automatic retries that bypass the precheck.
 
 #### macOS runner budget
 
@@ -1902,7 +1966,9 @@ Main pushes do not run the OS pytest suite. If the cron run is delayed or missin
 Both triggers run the full regular suite without skipping from either result
 cache. A passing run refreshes main's test cache and exports the Linux
 observation map as a seven-day workflow artifact, separate from the
-evictable Actions cache. Dispatches on other refs cannot publish that map.
+evictable Actions cache. These map-producing runs retain per-test contexts
+and the C tracer; other full runs use the plain coverage mode described
+above. Balanced dispatches and dispatches on other refs cannot publish that map.
 The Ubuntu jobs and activation canary use a read-only Actions token to find
 the latest compatible artifact from a successful scheduled or full manual
 Ubuntu run on main. The artifact digest, run and attempt, source ancestry,
@@ -1922,6 +1988,20 @@ the legacy selection must have included the test. A receipt can come from an
 earlier attempt of the same run when only failed jobs reran. Logs explain
 unverified outcomes and the stable case marker deduplicates a confirmed miss
 across nights.
+
+The replay report uses schema 1 with a versioned `coverage` object. Its
+`failures` manifest lists every observed failing file and case; `receipts`
+records each case's failure signature, passing baseline, nightly head,
+reproduced first-bad commit and Git tree, matching PR head/run, embedded
+successful PR selection receipt, effective selector mode and `included`
+boolean. `included` means membership in the effective PR selection, not
+proof of local execution (cached passes may satisfy selected tests).
+Cases without reproducible replay or matching selection evidence remain
+unresolved. The derived `files` map distinguishes `confirmed-escape`,
+`verified-non-escape` and `unresolved`: one confirmed omission establishes
+a file escape; otherwise every observed failing case needs verified
+inclusion to establish a non-escape. First-bad replay alone never clears a
+file. Interrupted reports remain partial.
 
 The nightly summary divides the number of distinct files with a confirmed
 miss by the number of failing files observed that night. It reports a lower
@@ -1947,10 +2027,16 @@ previous completed UTC week, linking the nightly, replay artifact (when present)
 and confirmed misses' PR selection receipts. Counts are distinct failing files
 within a nightly, not deduplicated incidents across a rolling window. Missing,
 expired or legacy artifacts without a denominator are **unavailable**, not zero.
-Replay completion alone does not prove negative PR coverage: 0/N is a partial
-lower bound, not a measured zero. N/N with confirmed receipts is measured; 0/0
-has no rate. A true measured zero requires negative-coverage receipts. These
-figures do not change the nightly kill-switch calculation.
+Replay completion alone does not prove negative PR coverage: without complete
+verified receipts, 0/N is a partial lower bound, not a measured zero. A measured
+zero requires a nonzero failing-file denominator and verified inclusion for
+every observed failing case. Mixed confirmed escapes and verified non-escapes
+can also establish a measured rate when every failing file is resolved; N/N
+with confirmed receipts remains measured. Missing or incompatible coverage
+receipts retain lower-bound or unavailable states; 0/0 has no rate. The report
+links both escape and non-escape PR selection receipts. These figures do not
+change the nightly kill-switch calculation (confirmed files / observed failing
+files, compared unrounded with the same threshold).
 
 Reproduce the previous completed week's full report with
 `python -m scripts.ci_efficiency_report --repository WGSExtract/wgsextract-cli --as-of 2026-12-19`.

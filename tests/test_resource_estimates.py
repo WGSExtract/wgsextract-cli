@@ -22,8 +22,9 @@ from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.cli.registration.call import cmd_small
-from wgsextract_cli.commands import align, bam, realign
 from wgsextract_cli.commands.alignment import common, preparation
+from wgsextract_cli.commands.reads import align, realign
+from wgsextract_cli.commands.reads import files as bam
 from wgsextract_cli.commands.realignment import long_reads as realign_long_reads
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation

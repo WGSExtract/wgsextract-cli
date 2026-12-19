@@ -42,6 +42,7 @@ DATASETS: tuple[str, ...] = (
     "haplogrep",
     "imputation",
     "microarray-targets",
+    "mitoleaf",
     "pharmgkb",
     "phylop",
     "regulatory",
@@ -219,7 +220,7 @@ class _DatasetOperation(_InLibrary, Params):
             args.ref = None
         if dataset != "acmg-data" and "sa_dir" not in explicit_dests:
             args.sa_dir = None
-        if dataset == "cytobands" and "ref" not in explicit_dests:
+        if dataset in ("cytobands", "mitoleaf") and "ref" not in explicit_dests:
             args.ref = None
 
     def ignored_config_fields(self) -> frozenset[str]:
@@ -230,7 +231,7 @@ class _DatasetOperation(_InLibrary, Params):
             ignored.add("ref")
         if self.dataset != "acmg-data":
             ignored.add("sa_dir")
-        if self.dataset == "cytobands":
+        if self.dataset in ("cytobands", "mitoleaf"):
             ignored.add("ref")
         return frozenset(ignored)
 
@@ -301,6 +302,12 @@ class _DatasetOperation(_InLibrary, Params):
             from wgsextract_cli.core.ref_library.resolver import library_roots
 
             return Path(resolve_reference_library(library_roots(self.ref).root))
+        if self.dataset == "mitoleaf":
+            from wgsextract_cli.core.ref_library.assets import resolve_status_library
+
+            # Like _InLibrary and data's annotation installers, an explicit
+            # standalone FASTA names its parent, not the configured library.
+            return Path(resolve_status_library(self.ref))
         if self.dataset == "haplogrep":
             from wgsextract_cli.core import haplogrep_trees
 
@@ -577,6 +584,8 @@ class DataGetParams(_DatasetOperation):
             yield self.library() / "yleaf"
         elif ds == "haplogrep":
             yield self.library() / "haplogrep3"
+        elif ds == "mitoleaf":
+            yield self.library() / "mitoleaf"
         elif ds == "acmg-data":
             yield from self._acmg_destinations(self.ensembl_release)[0]
 
@@ -747,6 +756,8 @@ class DataRemoveParams(_DatasetOperation):
             yield self.library() / "yleaf"
         elif ds == "haplogrep":
             yield self.library() / "haplogrep3"
+        elif ds == "mitoleaf":
+            yield self.library() / "mitoleaf"
         elif ds == "acmg-data":
             yield from self._acmg_destinations()[0]
 

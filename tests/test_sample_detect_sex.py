@@ -722,7 +722,7 @@ def test_sample_detect_sex_skips_online_only_file(
 ) -> None:
     raw = _write_microarray_raw(tmp_path / "cloud_only.txt", male=True)
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.is_cloud_offline_path",
+        "wgsextract_cli.commands.library.facts.is_cloud_offline_path",
         lambda path, **_kw: Path(path) == raw.absolute(),
     )
 
@@ -754,7 +754,7 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
     index_file.write_bytes(b"cloud-placeholder-index")
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.is_cloud_offline_path",
+        "wgsextract_cli.commands.library.facts.is_cloud_offline_path",
         lambda path, **_kw: Path(path).absolute() == index_file.absolute(),
     )
 
@@ -764,7 +764,7 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
         )
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.screen_file_sex", _forbid_screen
+        "wgsextract_cli.commands.library.facts.screen_file_sex", _forbid_screen
     )
 
     res = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=data_file))
@@ -791,12 +791,12 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
         )
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.screen_file_sex", _forbid_screen
+        "wgsextract_cli.commands.library.facts.screen_file_sex", _forbid_screen
     )
 
     # 1. Explicit --ref whose .fai sidecar is online-only -> fail closed!
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.is_cloud_offline_path",
+        "wgsextract_cli.commands.library.facts.is_cloud_offline_path",
         lambda path, **_kw: Path(path).absolute() == fai.absolute(),
     )
     res1 = api.library.facts_detect_sex(
@@ -810,11 +810,11 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
 
     # 2. No explicit --ref, CRAM @SQ UR:-first header points to local FASTA whose .fai is online-only -> fail closed!
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.resolve_y_lineage_reference",
+        "wgsextract_cli.commands.library.facts.resolve_y_lineage_reference",
         lambda *_a, **_kw: type("_R", (), {"fasta": None})(),
     )
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.read_cram_header",
+        "wgsextract_cli.commands.library.facts.read_cram_header",
         lambda _p: f"@SQ\tUR:file://{ref.as_posix()}\tSN:chr1\tLN:1000\n",
     )
     res2 = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=cram))
@@ -826,7 +826,7 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
 
     # 3. No explicit --ref and read_cram_header returns None -> fail closed!
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.read_cram_header",
+        "wgsextract_cli.commands.library.facts.read_cram_header",
         lambda _p: None,
     )
     res3 = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=cram))

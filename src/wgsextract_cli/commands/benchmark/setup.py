@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from wgsextract_cli.commands.align import reads_stem
+from wgsextract_cli.commands.reads.align import reads_stem
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkDataset,
     BenchmarkJob,

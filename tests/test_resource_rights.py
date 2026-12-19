@@ -109,6 +109,7 @@ def test_864_missing_resource_rights_records() -> None:
         genomes = {row["Pyth Code"] for row in csv.DictReader(file)}
     for catalog, entries in {
         "reference": genomes,
+        "mitoleaf": {"19845072"},
         "clair3": set(
             json.loads((ASSETS / "clair3/models.json").read_text(encoding="utf-8"))[
                 "models"

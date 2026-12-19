@@ -4,6 +4,15 @@
   "updated_on": "2026-12-11",
   "records": [
     {
+      "catalog": "mitoleaf",
+      "entries": ["19845072"],
+      "source_url": "https://doi.org/10.5281/zenodo.19845072",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Huber, Hurmer, Dür and Parson (2025), mitoLEAF: mitochondrial DNA Lineage, Evolution, Annotation Framework, NAR Genomics and Bioinformatics 7(2):lqaf079. Table S4 corrected 2026-04-28; concept DOI 10.5281/zenodo.15124030.",
+      "restrictions": "Attribution, licence link and indication of changes required. Downloaded from Zenodo on request, retained unchanged; not bundled."
+    },
+    {
       "catalog": "clair3",
       "entries": ["ont", "ont_guppy5", "r941_prom_hac_g360+g422", "r941_prom_sup_g5014"],
       "source_url": "https://www.bio8.cs.hku.hk/clair3/clair3_models_pytorch/",
@@ -468,6 +477,15 @@
       "license_url": "https://github.com/dashnowlab/STRchive/blob/v2.28.0/LICENSE",
       "attribution": "STRchive contributors; Hiatt et al. (2025), Genome Medicine 17:29. WGSE adapts the disease catalog.",
       "restrictions": "Retain MIT copyright and permission notice."
+    },
+    {
+      "catalog": "release",
+      "entries": ["wheel/y-str-extended-panel"],
+      "source_url": "https://github.com/HipSTR-Tool/HipSTR-references/tree/a396cd453c3ad6e5df6415f6a596fde56f20085c",
+      "license": "MIT",
+      "license_url": "https://github.com/HipSTR-Tool/HipSTR-references/blob/a396cd453c3ad6e5df6415f6a596fde56f20085c/LICENSE",
+      "attribution": "Copyright (c) 2017 HipSTR-Tool; Willems et al. 2016, Am J Hum Genet 98:919-933. WGSE derives repeat windows and flanks from annotated HipSTR cores and public reference sequences.",
+      "restrictions": "Retain the MIT copyright and permission notice bundled in ydna/ystr/extended/LICENSE.txt. Per-locus provenance identifies the source and licence."
     },
     {
       "catalog": "release",

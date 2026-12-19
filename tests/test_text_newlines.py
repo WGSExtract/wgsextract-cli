@@ -207,6 +207,11 @@ def test_1469_regeneration_writes_lf() -> None:
     )
 
 
+def test_2186_extended_ystr_builder_chooses_line_endings() -> None:
+    source = ROOT / "scripts" / "build_ystr_extended_panel.py"
+    assert not _offending_lines(source)
+
+
 def test_checker_finds_each_form() -> None:
     snippet = (
         "open(p, 'w')\n"

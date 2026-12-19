@@ -44,7 +44,7 @@ Stability: the names exported here and the group modules (``api.inspect``,
 ``api.microarray``, ``api.ref``, ``api.data``, ``api.report``,
 ``api.lookup``, ``api.library``, ``api.support``,
 ``api.workflow``, ``api.sign``, ``api.tools``,
-``api.dev``, ``api.fastq``) follow
+``api.dev``) follow
 semantic versioning from the 1.0 release; adding fields with defaults is not
 a breaking change.
 Modules whose names start with ``_`` are private and may change at any time.
@@ -150,6 +150,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "MethylationRegionsParams": ("._specs.methylation", "MethylationRegionsParams"),
     "MicroarrayCompareParams": ("._specs.microarray", "MicroarrayCompareParams"),
     "MicroarrayIdentifyParams": ("._specs.microarray", "MicroarrayIdentifyParams"),
+    "MicroarrayToVcfParams": ("._specs.microarray", "MicroarrayToVcfParams"),
     "MicroarrayLiftoverParams": ("._specs.microarray", "MicroarrayLiftoverParams"),
     "MicroarrayMakeParams": ("._specs.microarray", "MicroarrayMakeParams"),
     "MicroarrayMergeParams": ("._specs.microarray", "MicroarrayMergeParams"),
@@ -197,6 +198,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "ToolsReadyParams": ("._specs.tools", "ToolsReadyParams"),
     "ToolsRemoveParams": ("._specs.tools", "ToolsRemoveParams"),
     "UsageError": ("wgsextract_cli.core.utils", "UsageError"),
+    "VcfSiteEvidenceParams": (".vcf_specs.site_evidence", "VcfSiteEvidenceParams"),
     "VcfCompareParams": (".vcf_specs.compare", "VcfCompareParams"),
     "VcfCompressParams": (".vcf_specs.files", "VcfCompressParams"),
     "VcfConvertParams": (".vcf_specs.files", "VcfConvertParams"),

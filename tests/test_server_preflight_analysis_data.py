@@ -281,7 +281,7 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
 
         status, plan = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {"kind": "analysis", "id": "health/pgs", "options": params},
         )
         assert status == 200 and plan["kind"] == "public-download"
@@ -297,7 +297,7 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         assert (
             client.request(
                 "POST",
-                "/downloads",
+                "/data/downloads",
                 {
                     "kind": "analysis",
                     "id": "health/pgs",
@@ -316,7 +316,7 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         origin = {"surface": "tools", "people": ["Fixture"]}
         status, launched = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {
                 "kind": "analysis",
                 "id": "health/pgs",
@@ -341,13 +341,13 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
     with _serve(tmp_path, [tmp_path], network="off") as client:
         status, plan = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {"kind": "analysis", "id": "health/pgs", "options": params},
         )
         assert status == 200
         status, refused = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {
                 "kind": "analysis",
                 "id": "health/pgs",
@@ -415,7 +415,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
 
             status, plan = client.request(
                 "POST",
-                "/downloads",
+                "/data/downloads",
                 {"kind": "analysis", "id": expected_id, "options": req_params},
             )
             assert status == 200 and plan["kind"] == "public-download", (op, plan)
@@ -429,7 +429,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
         assert status == 200 and rerun_plan["kind"] == "public-download"
         assert rerun_plan["download_bytes"] and rerun_plan["licences"]
 
-        # Annotation tools report scoped resource download targets and review via POST /downloads.
+        # Annotation tools report scoped resource download targets and review via POST /data/downloads.
         for op, extra, expected_resource, expected_options in (
             ("annotate/clinvar", {}, "clinvar", None),
             ("annotate/revel", {}, "revel", None),
@@ -457,7 +457,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             }
             if expected_options:
                 review_body["options"] = expected_options
-            status, plan = client.request("POST", "/downloads", review_body)
+            status, plan = client.request("POST", "/data/downloads", review_body)
             assert status == 200 and plan["kind"] == "public-download", (op, plan)
             assert plan["origins"] and plan["files"] and plan["folders"]
             assert plan["licences"]
@@ -482,7 +482,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
         assert (
             client.request(
                 "POST",
-                "/downloads",
+                "/data/downloads",
                 {
                     "kind": "analysis",
                     "id": "annotate/clinvar",
@@ -552,7 +552,7 @@ def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
         assert "HGDP+1KG ancestry reference" not in missing["message"]
         status, plan = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {"kind": "analysis", "id": "health/pgs", "options": uncalibrated},
         )
         assert status == 200
@@ -576,7 +576,7 @@ def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
         assert "HGDP+1KG ancestry reference" in missing["message"]
         status, plan = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {"kind": "analysis", "id": "health/pgs", "options": calibrated},
         )
         assert status == 200
@@ -647,7 +647,7 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
         ):
             status, plan = client.request(
                 "POST",
-                "/downloads",
+                "/data/downloads",
                 {
                     "kind": "analysis",
                     "id": "lineage/mt",
@@ -665,7 +665,7 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
         monkeypatch.setitem(haplogrep_trees.MANIFEST, "trees", copy)
         status, plan = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {
                 "kind": "analysis",
                 "id": "lineage/mt",

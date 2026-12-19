@@ -1,4 +1,4 @@
-"""Generate native job/health response structs from the checked-in response schema.
+"""Generate native response structs from the checked-in response schema.
 
 Only Go representation choices live here (names, integer widths, optional zero
 values and private ordering metadata). Properties and requiredness come from the
@@ -42,17 +42,76 @@ JOBS = {
     )
 } | {"Job": "JobView", "LibrarySex": "SexEvidence"}
 
+LIBRARY = {
+    name: name
+    for name in (
+        "BrowseEntry",
+        "LibraryBrowse",
+        "LibraryDisk",
+        "LibraryDisks",
+        "LibraryRevision",
+        "LibraryPersonCreated",
+        "LibraryPersonRemoved",
+        "LibraryRegistration",
+        "LibraryFileMoved",
+        "LibraryAvatar",
+        "LibraryRemovableFile",
+        "LibraryRemovableOutputs",
+        "LibrarySex",
+        "CoverageChromosome",
+        "CoverageSummary",
+    )
+}
+
 # JSON integers do not encode Go widths or distinguish named string types.
-INT64_FIELDS = {"bytes", "bytes_done", "bytes_total", "max_bytes", "seq"}
+INT64_FIELDS = {
+    "bytes",
+    "bytes_done",
+    "bytes_total",
+    "max_bytes",
+    "seq",
+    "size_bytes",
+    "free_bytes",
+    "total_bytes",
+    "reserved_bytes",
+    "known_reserved_bytes",
+    "mtime",
+}
 # These optional values must retain explicit zero/false, unlike omitempty scalars.
 POINTER_FIELDS = {
+    ("BrowseEntry", "size_bytes"),
     ("Job", "exit_code"),
     ("JobOrigin", "position"),
     ("JobOrigin", "total"),
     ("CoverageSummary", "n_gaps_excluded"),
     ("CoverageSummary", "paired"),
 }
-INITIALISMS = {"id": "ID", "ok": "OK", "pct": "Pct", "eta": "Eta"}
+INITIALISMS = {
+    "id": "ID",
+    "ok": "OK",
+    "pct": "Pct",
+    "eta": "Eta",
+    "etag": "ETag",
+}
+# Preserve the existing library JSON byte order, not the jobs package's order.
+# Properties still come from the schema; newly added properties follow these.
+FIELD_ORDER = {
+    ("library", "CoverageSummary"): (
+        "job_id",
+        "scope",
+        "region",
+        "sampled",
+        "depth_method",
+        "breadth_method",
+        "n_gaps_excluded",
+        "mean_depth",
+        "mapped_pct",
+        "read_length",
+        "paired",
+        "sex_evidence",
+        "chromosomes",
+    ),
+}
 ORDERING_FIELDS = """
 	// Private ordering metadata; never serialized to public HTTP JSON.
 	createdSeq  uint64
@@ -152,10 +211,19 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
             raise ValueError(f"Expected response object: {name}")
         required = set(definition.get("required", []))
         fields = []
-        for key, prop in definition["properties"].items():
+        properties = definition["properties"]
+        preferred = FIELD_ORDER.get((package, name), ())
+        ordered_keys = sorted(
+            properties,
+            key=lambda key: (
+                preferred.index(key) if key in preferred else len(preferred)
+            ),
+        )
+        for key in ordered_keys:
+            prop = properties[key]
             typ = go_type(prop, names)
-            if typ == "int" and key in INT64_FIELDS:
-                typ = "int64"
+            if key in INT64_FIELDS and typ in {"int", "*int"}:
+                typ = typ.replace("int", "int64")
             if key == "kind" and name in {"Job", "JobDetail", "OperationSummary"}:
                 if typ != "string":
                     raise ValueError(f"Expected string kind: {name}")
@@ -196,6 +264,9 @@ def artifacts(root: Path | None = None) -> dict[Path, str]:
     return {
         root / "daemon/internal/jobs/responses_generated.go": render(
             defs, JOBS, "jobs"
+        ),
+        root / "daemon/internal/library/responses_generated.go": render(
+            defs, LIBRARY, "library"
         ),
         root / "daemon/internal/server/responses_generated.go": render(
             defs, {"Health": "Health"}, "server"

@@ -253,6 +253,8 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   haplogrep: "next.jobs.task.refHaplogrep",
   imputation: "next.jobs.task.refImputation",
   "microarray-targets": "next.data.choice.resource-microarray-targets",
+  mitoleaf: "next.jobs.task.refMitoleaf",
+  extended: "next.data.choice.ystr-extended",
   somalier: "next.jobs.task.refSomalier",
   ybrowse: "next.data.choice.resource-ybrowse",
   yleaf: "next.jobs.task.refYleaf",

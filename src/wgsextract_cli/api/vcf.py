@@ -68,6 +68,7 @@ from .vcf_specs.shared import _resource_param as _resource_param
 from .vcf_specs.shared import _vcf_input_param as _vcf_input_param
 from .vcf_specs.shared import _VcfFileParams as _VcfFileParams
 from .vcf_specs.shared import reference_evidence_param as reference_evidence_param
+from .vcf_specs.site_evidence import VcfSiteEvidenceParams as VcfSiteEvidenceParams
 
 
 def filter(
@@ -95,6 +96,21 @@ def export(
     from wgsextract_cli.commands.vcf.export import run_table
 
     return execute(params, run_table, progress=progress, cancel=cancel, check=check)
+
+
+def site_evidence(
+    params: VcfSiteEvidenceParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write per-site evidence (role ``site_evidence``), without genotypes."""
+    from wgsextract_cli.commands.vcf.site_evidence import run_site_evidence
+
+    return execute(
+        params, run_site_evidence, progress=progress, cancel=cancel, check=check
+    )
 
 
 def compare(
@@ -153,6 +169,7 @@ __all__ = [
     "VcfMergeParams",
     "VcfExportParams",
     "VcfCompareParams",
+    "VcfSiteEvidenceParams",
     "VcfTrioParams",
     "filter",
     "index",
@@ -164,6 +181,7 @@ __all__ = [
     "repair",
     "export",
     "compare",
+    "site_evidence",
     "trio",
 ]
 

@@ -419,6 +419,7 @@ function Request-Once([hashtable]$Options) {
             $response = $webRequest.GetResponse()
             $status = [int]$response.StatusCode
             if ($status -in @(301, 302, 303, 307, 308)) {
+                if ($Options.Json) { throw 'Release metadata redirects are not allowed.' }
                 $location = $response.Headers['Location']
                 if (-not $location) { throw 'Source redirect has no destination.' }
                 $next = [uri]::new($current, $location)
@@ -434,6 +435,9 @@ function Request-Once([hashtable]$Options) {
                 $file = [IO.File]::Create($Options.OutFile)
                 try { $response.GetResponseStream().CopyTo($file) } finally { $file.Dispose() }
                 return
+            } elseif ($Options.Json) {
+                $reader = [IO.StreamReader]::new($response.GetResponseStream())
+                try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
             } else {
                 $buffer = [char[]]::new(129)
                 $reader = [IO.StreamReader]::new($response.GetResponseStream())
@@ -458,11 +462,36 @@ function Get-Archive([string]$Destination) {
         if ($ref -eq 'latest') {
             $final = (Request @{ Uri = "$repo/releases/latest"; Method = 'HEAD' }).AbsoluteUri
             $tagPrefix = "$repo/releases/tag/"
-            if (-not $final.StartsWith($tagPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-                throw 'Could not determine latest release tag.'
+            $ref = ''
+            if ($final.StartsWith($tagPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $ref = $final.Substring($tagPrefix.Length)
             }
-            $ref = $final.Substring($tagPrefix.Length)
-            if ($ref -cnotmatch $releasePattern) { throw 'Could not determine latest release tag.' }
+            if ($ref -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') {
+                $ref = ''
+                if ($repo -match '\Ahttps://github\.com/([^/]+/[^/]+)\z') {
+                    $releasesUrl = "https://api.github.com/repos/$($Matches[1])/releases?per_page=100"
+                    try {
+                        $releases = (Request @{ Uri = $releasesUrl; Json = $true }) | ConvertFrom-Json
+                        $release = $releases | Where-Object {
+                            $published = [datetime]::MinValue
+                            $_.tag_name -is [string] -and $_.tag_name -cmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z' -and
+                            $_.draft -is [bool] -and $_.draft -eq $false -and
+                            $_.prerelease -is [bool] -and $_.prerelease -eq $false -and
+                            ($_.published_at -is [datetime] -or $_.published_at -is [datetimeoffset] -or
+                                ($_.published_at -is [string] -and [datetime]::TryParseExact(
+                                    $_.published_at, 'yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture,
+                                    [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$published)))
+                        } | Sort-Object -Property published_at -Descending | Select-Object -First 1
+                        if ($release) { $ref = $release.tag_name }
+                    } catch {
+                        # Keep the same actionable error for failed or invalid API responses.
+                        $ref = ''
+                    }
+                }
+                if (-not $ref) {
+                    throw 'Could not determine latest release tag. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>.'
+                }
+            }
         }
         if ($repo -ieq 'https://github.com/WGSExtract/wgsextract-cli' -and $LegacyDigests.ContainsKey($ref)) {
             $url = "https://codeload.github.com/WGSExtract/wgsextract-cli/zip/refs/tags/$ref"

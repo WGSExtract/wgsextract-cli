@@ -133,6 +133,6 @@ def clair3_onnx(
     check: bool = True,
 ) -> CommandResult:
     """Score prepared tensors; output role ``clair3_probabilities``."""
-    from wgsextract_cli.commands.clair3_onnx import run_inference
+    from wgsextract_cli.commands.call.clair3_onnx import run_inference
 
     return execute(params, run_inference, progress=progress, cancel=cancel, check=check)

@@ -3,6 +3,7 @@
 // Every other reused name belongs in perOperationCopy (src/tools/operation-field-copy.ts).
 export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   allow_large_download: "Confirm bulk transfers in low network mode",
+  alignment_reference: "Indexed reference FASTA used to read the alignment",
   annotation_vcf: "Custom annotation VCF",
   assembly: "VEP cache assembly",
   baq: "Apply heuristic BAQ to bcftools calls",
@@ -78,6 +79,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   seed: "Random seed",
   site_data: "Where gnomAD and SpliceAI sites come from",
   source: "Reference data source",
+  source_build: "Genome build of the input microarray file",
   spliceai_file: "SpliceAI VCF",
   table_format: "Table file format",
   tag: "Example genome tags",
