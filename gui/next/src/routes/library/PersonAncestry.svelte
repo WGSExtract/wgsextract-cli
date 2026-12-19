@@ -360,7 +360,9 @@
       <AncestryBar {rows} />
       <ul class="shares" aria-label={message("next.ui.routes.personAncestry.largest-reported-components")}>
         {#each rows.filter(({ share }) => share > 0).slice(0, 4) as row (row.key)}
-          <li style:--swatch={ancestryColour(row.key)}>{row.label} <strong>{percent.format(row.share)}</strong></li>
+          <li style:--swatch={ancestryColour(row.key)}>
+            <span title={row.label}>{row.label}</span> <strong>{percent.format(row.share)}</strong>
+          </li>
         {/each}
       </ul>
       <details class="summary-details">
@@ -658,6 +660,28 @@
     margin-block: 4px;
     border-radius: var(--r-xs);
     background: var(--c-surface-3);
+  }
+  /* Match the skeleton's single legend row regardless of desktop font metrics. */
+  @media (min-width: 801px) and (pointer: fine) {
+    .shares {
+      min-inline-size: 0;
+      flex-wrap: nowrap;
+    }
+    .shares li {
+      display: flex;
+      align-items: baseline;
+      min-inline-size: 0;
+    }
+    .shares li > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-inline-end: 0.25em;
+    }
+    .shares li::before,
+    .shares li > strong {
+      flex-shrink: 0;
+    }
   }
   @media (max-width: 800px), (pointer: coarse) {
     .skeleton-pill {

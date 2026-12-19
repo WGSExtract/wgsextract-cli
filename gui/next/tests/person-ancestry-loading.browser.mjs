@@ -349,60 +349,96 @@ describe("Person page loading stability", () => {
     suiteAbort.abort();
   });
 
-  test("desktop: Lineage and Ancestral Roots hold their loaded height while saved results load", async (t) => {
-    await withControlledPage(t, { viewport: { width: 1440, height: 900 } }, async (page, { releaseSavedResults }) => {
-      await page.goto(`${sharedUrl}/next/people/${slugFor(alexId)}`, { waitUntil: "domcontentloaded" });
-      await page.getByRole("heading", { level: 1, name: "Alex Mercer" }).waitFor(); // locator-guard: dynamic — fixture person name
-      const region = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
-      await region.getByText("Looking for saved results…").first().waitFor();
+  for (const wideFont of [false, true]) {
+    test(`desktop${wideFont ? " with wider font" : ""}: Lineage and Ancestral Roots hold their loaded height while saved results load`, async (t) => {
+      await withControlledPage(t, { viewport: { width: 1440, height: 900 } }, async (page, { releaseSavedResults }) => {
+        await page.goto(`${sharedUrl}/next/people/${slugFor(alexId)}`, { waitUntil: "domcontentloaded" });
+        await page.getByRole("heading", { level: 1, name: "Alex Mercer" }).waitFor(); // locator-guard: dynamic — fixture person name
+        if (wideFont) {
+          // A wider offline fallback reproduces the hosted runner's extra legend row.
+          await page.addStyleTag({ content: ".ancestry-body { font-family: monospace; }" });
+        }
+        const region = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+        await region.getByText("Looking for saved results…").first().waitFor();
 
-      const during = await measurePersonCards(page);
-      assert.ok(
-        during.lineage && during.ancestry && during.coverage,
-        "Expected Lineage, Ancestral Roots, and Coverage"
-      );
-      assert.equal(during.lineageBusy, "true", "Expected Lineage card to set aria-busy while loading");
-      assert.equal(during.ancestryBusy, "true", "Expected Ancestral Roots card to set aria-busy while loading");
+        const during = await measurePersonCards(page);
+        assert.ok(
+          during.lineage && during.ancestry && during.coverage,
+          "Expected Lineage, Ancestral Roots, and Coverage"
+        );
+        assert.equal(during.lineageBusy, "true", "Expected Lineage card to set aria-busy while loading");
+        assert.equal(during.ancestryBusy, "true", "Expected Ancestral Roots card to set aria-busy while loading");
 
-      // Verify zero gradients on skeleton placeholders.
-      const skeletonGradients = await page.evaluate(
-        () =>
-          [...document.querySelectorAll("[class*='skeleton']")].filter((el) =>
-            globalThis.getComputedStyle(el).backgroundImage.includes("gradient")
-          ).length
-      );
-      assert.equal(skeletonGradients, 0, "Skeleton elements must use solid flat fills with zero gradients");
+        // Verify zero gradients on skeleton placeholders.
+        const skeletonGradients = await page.evaluate(
+          () =>
+            [...document.querySelectorAll("[class*='skeleton']")].filter((el) =>
+              globalThis.getComputedStyle(el).backgroundImage.includes("gradient")
+            ).length
+        );
+        assert.equal(skeletonGradients, 0, "Skeleton elements must use solid flat fills with zero gradients");
 
-      await assertMainFits(page);
+        await assertMainFits(page);
 
-      releaseSavedResults();
-      await region.getByText("R-M269", { exact: true }).waitFor(); // locator-guard: dynamic — fixture haplogroup
-      await region.getByText("H1a1", { exact: true }).waitFor(); // locator-guard: dynamic — fixture haplogroup
-      await region.getByRole("list", { name: "Largest reported components", exact: true }).waitFor();
+        releaseSavedResults();
+        await region.getByText("R-M269", { exact: true }).waitFor(); // locator-guard: dynamic — fixture haplogroup
+        await region.getByText("H1a1", { exact: true }).waitFor(); // locator-guard: dynamic — fixture haplogroup
+        await region.getByRole("list", { name: "Largest reported components", exact: true }).waitFor();
 
-      const afterLoad = await measurePersonCards(page);
-      assert.equal(afterLoad.lineageBusy, null, "Expected Lineage aria-busy cleared after load");
-      assert.equal(afterLoad.ancestryBusy, null, "Expected Ancestral Roots aria-busy cleared after load");
+        const afterLoad = await measurePersonCards(page);
+        assert.equal(afterLoad.lineageBusy, null, "Expected Lineage aria-busy cleared after load");
+        assert.equal(afterLoad.ancestryBusy, null, "Expected Ancestral Roots aria-busy cleared after load");
 
-      const lineageShift = Math.abs(afterLoad.lineage.height - during.lineage.height);
-      const ancestryShift = Math.abs(afterLoad.ancestry.height - during.ancestry.height);
-      const coverageYShift = Math.abs(afterLoad.coverage.y - during.coverage.y);
+        const lineageShift = Math.abs(afterLoad.lineage.height - during.lineage.height);
+        const ancestryShift = Math.abs(afterLoad.ancestry.height - during.ancestry.height);
+        const coverageYShift = Math.abs(afterLoad.coverage.y - during.coverage.y);
 
-      assert.ok(
-        lineageShift <= 4,
-        `Lineage height shifted by ${lineageShift}px (loading=${during.lineage.height}px -> loaded=${afterLoad.lineage.height}px)`
-      );
-      assert.ok(
-        ancestryShift <= 4,
-        `Ancestral Roots height shifted by ${ancestryShift}px (loading=${during.ancestry.height}px -> loaded=${afterLoad.ancestry.height}px)`
-      );
-      assert.ok(
-        coverageYShift <= 6,
-        `Coverage section y shifted by ${coverageYShift}px (loading=${during.coverage.y}px -> loaded=${afterLoad.coverage.y}px)`
-      );
-      await assertMainFits(page);
+        assert.ok(
+          lineageShift <= 4,
+          `Lineage height shifted by ${lineageShift}px (loading=${during.lineage.height}px -> loaded=${afterLoad.lineage.height}px)`
+        );
+        assert.ok(
+          ancestryShift <= 4,
+          `Ancestral Roots height shifted by ${ancestryShift}px (loading=${during.ancestry.height}px -> loaded=${afterLoad.ancestry.height}px)`
+        );
+        assert.ok(
+          coverageYShift <= 6,
+          `Coverage section y shifted by ${coverageYShift}px (loading=${during.coverage.y}px -> loaded=${afterLoad.coverage.y}px)`
+        );
+        if (wideFont) {
+          const legend = region.getByRole("list", { name: "Largest reported components", exact: true });
+          const items = await legend.locator("li").evaluateAll((elements) =>
+            elements.map((element) => {
+              const label = element.querySelector("span");
+              const value = element.querySelector("strong");
+              const box = element.getBoundingClientRect();
+              const valueBox = value.getBoundingClientRect();
+              return {
+                y: box.y,
+                labelTruncated: label.scrollWidth > label.clientWidth,
+                labelAvailable: label.title === label.textContent,
+                valueFits: valueBox.x >= box.x && valueBox.right <= box.right,
+              };
+            })
+          );
+          assert.equal(new Set(items.map(({ y }) => y)).size, 1, "Expected one desktop legend row");
+          assert.ok(
+            items.some(({ labelTruncated }) => labelTruncated),
+            "Wider font must exercise label truncation"
+          );
+          assert.ok(
+            items.every(({ labelAvailable }) => labelAvailable),
+            "Full labels must remain available"
+          );
+          assert.ok(
+            items.every(({ valueFits }) => valueFits),
+            "Percentages must remain visible"
+          );
+        }
+        await assertMainFits(page);
+      });
     });
-  });
+  }
 
   test("desktop empty results: Lineage and Ancestral Roots preserve height when saved results resolve empty", async (t) => {
     await withControlledPage(
