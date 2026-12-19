@@ -138,3 +138,24 @@ func TestLibraryCoverageResponseJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestLibrarySelectionResponseJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value LibrarySelection
+		want  string
+	}{
+		{name: "zero", want: `{"root":"","path":"","file_version":""}`},
+		{name: "full", value: LibrarySelection{Root: "root", Path: "sample.bam", FileVersion: "v1"}, want: `{"root":"root","path":"sample.bam","file_version":"v1"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("JSON = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

@@ -54,6 +54,7 @@ LIBRARY = {
         "LibraryPersonRemoved",
         "LibraryRegistration",
         "LibraryFileMoved",
+        "LibrarySelection",
         "LibraryAvatar",
         "LibraryRemovableFile",
         "LibraryRemovableOutputs",

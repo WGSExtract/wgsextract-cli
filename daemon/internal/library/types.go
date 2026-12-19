@@ -193,13 +193,6 @@ type CoverageFileTarget struct {
 	Stamp   FileStamp
 }
 
-// LibrarySelection matches LibrarySelection in src/wgsextract_cli/server/transport.py.
-type LibrarySelection struct {
-	Root        string `json:"root"`
-	Path        string `json:"path"`
-	FileVersion string `json:"file_version"`
-}
-
 // LibraryFile matches LibraryFile in src/wgsextract_cli/server/transport.py.
 // Native-only metadata (OnlineOnly, RefSignature, CompanionIDs) stays internal (json:"-")
 // so wire JSON matches transport.py exactly.

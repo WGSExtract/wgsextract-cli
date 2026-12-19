@@ -212,3 +212,15 @@ def test_unrepresentable_schema_drift_fails_generation(
 
     with pytest.raises(ValueError, match=message):
         gen_go_responses.go_type(shape, gen_go_responses.JOBS)
+
+
+def test_library_selection_requiredness_comes_from_schema() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    defs["LibrarySelection"]["required"].remove("file_version")
+    rendered = gen_go_responses.render(
+        defs, {"LibrarySelection": "LibrarySelection"}, "library"
+    )
+    assert 'FileVersion string `json:"file_version,omitempty"`' in rendered
+    assert 'Root        string `json:"root"`' in rendered

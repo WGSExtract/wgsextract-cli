@@ -87,3 +87,6 @@ of every response family:
   preserve that distinction.
 - Internal worker protocol, receipts, caches, preflight requests and operation
   specifications are not HTTP response DTOs and are not generated here.
+
+`LibrarySelection` is generated too; all three selection strings remain required,
+including empty values.
