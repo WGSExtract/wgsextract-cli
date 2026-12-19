@@ -5795,6 +5795,16 @@
 "next.ui.jobs.statesPage.review-jobs" = "Überprüfung von Arbeitsplätzen"  # i18n-source-hash:71890d1f
 "next.ui.jobs.statesPage.search-when-no-library-items-match" = "Suche, wenn keine Bibliothekselemente übereinstimmen"  # i18n-source-hash:2203a943
 "next.ui.jobs.statesPage.try-a-different-name-or-part" = "Versuchen Sie einen anderen Namen oder einen Teil des Dateinamens."  # i18n-source-hash:af85773d
+"next.ui.learn.coverage.breadth" = "Veranschaulichte genomweite Breite (mindestens ein Read): %{breadth}%."  # i18n-source-hash:6b9adc11
+"next.ui.learn.coverage.caveat" = "Nur zur Veranschaulichung. Die 24 dekorativen Balken berechnen weder die prozentuale Breite noch sagen sie Probenergebnisse voraus. Tatsächliche Tiefe und Breite hängen vom Experiment, der Probenqualität und der Analyse ab."  # i18n-source-hash:e6a05ce2
+"next.ui.learn.coverage.exome-description" = "Exomsequenzierung: tiefe Abdeckung ausgewählter proteincodierender Zielregionen mit durchschnittlich etwa 30 Reads über diesen Zielen, nicht über dem gesamten Genom."  # i18n-source-hash:06d203bd
+"next.ui.learn.coverage.exome-label" = "30× Exom"  # i18n-source-hash:68189766
+"next.ui.learn.coverage.instructions" = "Vergleichen Sie drei erfundene Sequenzierungsmuster. Die Balkenhöhe steht für die relative Tiefe; die horizontale Ausdehnung steht für das Genom."  # i18n-source-hash:525bc6fe
+"next.ui.learn.coverage.lowpass-description" = "Low-Pass-Ganzgenomsequenzierung: breite, aber flache Abdeckung mit durchschnittlich etwa zwei Reads über das Genom. Einige Positionen haben keine Reads."  # i18n-source-hash:4bd27d7a
+"next.ui.learn.coverage.lowpass-label" = "2× Low-Pass-WGS"  # i18n-source-hash:c3fd6cc8
+"next.ui.learn.coverage.title" = "Tiefe und Breite der Abdeckung"  # i18n-source-hash:fa5c73cb
+"next.ui.learn.coverage.wgs-description" = "Ganzgenomsequenzierung: breite Abdeckung mit durchschnittlich etwa 30 Reads über das Genom."  # i18n-source-hash:73dc0d8a
+"next.ui.learn.coverage.wgs-label" = "30× WGS"  # i18n-ignore
 "next.ui.learn.genotype.alternate-call" = "Homozygot alternativ (G/G): mehr als 80% der Reads unterstützen G."  # i18n-source-hash:9e03141d
 "next.ui.learn.genotype.alternate-reads" = "Reads mit alternativer Base G"  # i18n-source-hash:442ead11
 "next.ui.learn.genotype.caveat" = "Nur zur Veranschaulichung, kein echter Variant Caller. Diese vereinfachten Schwellenwerte messen keine Konfidenz. Echte Aufrufe berücksichtigen auch Basenqualität, Mappingqualität und weitere Hinweise."  # i18n-source-hash:12767d6d
