@@ -744,3 +744,50 @@ def test_2649_module_collection_skip_does_not_reject_passing_files(
         record_passes(bad_manifest, candidates, current, junit=bad_junit)
         assert not bad_manifest.exists()
         assert not (tmp_path / f"{label}.updated").exists()
+
+
+def test_2841_stand_in_modes_cannot_reuse_each_others_pass_hashes(
+    _files_repo_template: Path,
+) -> None:
+    import yaml
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/os_tests.yml").read_text(encoding="utf-8")
+    )
+    step = next(
+        step
+        for step in workflow["jobs"]["test"]["steps"]
+        if step.get("id") == "regular-pytest"
+    )
+    # Execute the workflow's argument and cache-identity setup, not a copied policy.
+    setup = step["run"].split("main_cache=(", 1)[0]
+    modes = []
+    for event in ("pull_request", "schedule"):
+        result = subprocess.run(
+            ["bash", "-c", setup + '\nprintf "%s\\n" "${cache[1]}" "${args[*]}"'],
+            env={
+                **os.environ,
+                "OS": "ubuntu",
+                "EVENT": event,
+                "TRUSTED_FULL_MAIN": "false",
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        job, arguments = result.stdout.splitlines()
+        assert ("--real-stand-ins" in arguments) == (event == "schedule")
+        modes.append(fingerprint(job, repository=_files_repo_template))
+    normal, real = modes
+    assert normal.hashes.keys() == real.hashes.keys()
+    assert normal.hashes
+    for source, other in ((normal, real), (real, normal)):
+        manifest = Manifest()
+        manifest.record(set(source.hashes.values()), source.names, NOW)
+        assert all(
+            manifest.passed_with(value, source.names)
+            for value in source.hashes.values()
+        )
+        assert not any(
+            manifest.passed_with(value, other.names) for value in other.hashes.values()
+        )

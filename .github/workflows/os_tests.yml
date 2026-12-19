@@ -254,10 +254,12 @@ jobs:
         # Keep logical CPU parallelism explicit, matching test-ci (#1305).
         run: |
           args=(-n logical)
+          stand_in_mode=in-process
           # Ubuntu's nightly backstop exercises subprocess caller stand-ins;
           # parity tests still compare them with forced in-process execution.
           if [ "$OS" = ubuntu ] && [ "$EVENT" = schedule ]; then
             args+=(--real-stand-ins)
+            stand_in_mode=subprocess
           fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             args+=(--cov=wgsextract_cli --cov-report=xml:out/coverage.xml)
@@ -268,7 +270,7 @@ jobs:
             export PYTHONDEVMODE=1
           fi
           # A module earns the same hash whichever duration bin it lands in.
-          cache=(--cache-job "os=$OS tier=all shard=all")
+          cache=(--cache-job "os=$OS tier=all shard=all stand-ins=$stand_in_mode")
           main_cache=(--cache-read main=out/test-cache/main/passed.json)
           for index in 2 3; do
             if [ -f "out/test-cache/main-shard-$index/passed.json" ]; then
