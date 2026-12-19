@@ -19,6 +19,7 @@ from scripts.ci_certify_inputs import (  # noqa: E402
     digest,
     locked_packages,
     validate_environments,
+    validate_host_prerequisites,
 )
 from scripts.ci_reference_store import ReferenceStore  # noqa: E402
 from wgsextract_cli.core.errors import WGSExtractError  # noqa: E402
@@ -152,6 +153,9 @@ def prepare_reference(*, download: bool) -> None:
     print(f"Using verified shared reference: {store.library}", flush=True)
 
 
+GENERIC_ENVIRONMENTS = frozenset({"default", "dev"})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -190,6 +194,10 @@ def main() -> None:
             print(f"{'Linked' if linked else 'Already linked'}: {fasta}", flush=True)
         return
     environments = list(dict.fromkeys(args.environments or ["default", "dev"]))
+    # Generic certification needs only default and dev; native layers add tool
+    # environments and are checked again before their tests start.
+    if set(environments) - GENERIC_ENVIRONMENTS:
+        validate_host_prerequisites()
     for name in environments:
         prepare_wheels(locked_packages(name))
     validate_environments(environments)
