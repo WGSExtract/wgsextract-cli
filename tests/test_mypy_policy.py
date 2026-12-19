@@ -1,8 +1,12 @@
+import json
 import re
+import shutil
+import subprocess
+import tomllib
+from collections import Counter
 from pathlib import Path
 
 import pytest
-import tomllib
 
 CI_POLICY = True
 
@@ -120,3 +124,80 @@ def test_1508_core_mypy_ratchet_rejects_weaker_config(
     else:
         with pytest.raises(AssertionError, match=re.escape(error)):
             assert_core_mypy_policy(tmp_path)
+
+
+def test_2841_shared_fake_strict_scope_cannot_shrink() -> None:
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    scope = set(project["tool"]["mypy"]["files"])
+    checked = {
+        "_subprocess_shim",
+        "clair3",
+        "deepvariant",
+        "docker",
+        "fast_collate",
+        "gatk",
+        "gpu",
+        "gvcf",
+        "parabricks",
+        "in_process_dv_tools",
+    }
+    assert {f"tests/fakes/{name}.py" for name in checked} <= scope
+    # No per-module override may make these newly covered fakes less strict.
+    for override in project["tool"]["mypy"].get("overrides", []):
+        modules = override["module"]
+        for pattern in [modules] if isinstance(modules, str) else modules:
+            assert not pattern.startswith("tests")
+
+
+def test_2841_ruff_project_inference_modernization_ratchet() -> None:
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    ruff_config = project["tool"]["ruff"]
+    assert "target-version" not in ruff_config
+    assert "per-file-target-version" not in ruff_config
+    baseline = json.loads(
+        (root / "scripts/ruff_modernization_baseline.json").read_text(encoding="utf-8")
+    )
+    codes = {code for counts in baseline.values() for code in counts}
+    exemptions = {
+        path: sorted(set(ignored) & codes)
+        for path, ignored in ruff_config["lint"]["per-file-ignores"].items()
+        if set(ignored) & codes
+    }
+    assert exemptions == {path: sorted(counts) for path, counts in baseline.items()}
+    ruff = shutil.which("ruff")
+    assert ruff, "Run CI policy tests in the locked Pixi environment"
+    result = subprocess.run(
+        [
+            ruff,
+            "check",
+            ".",
+            "--select",
+            ",".join(sorted(codes)),
+            "--config",
+            "lint.per-file-ignores = {}",
+            "--output-format",
+            "json",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert result.returncode in (0, 1), result.stderr
+    actual = Counter(
+        (Path(item["filename"]).relative_to(root).as_posix(), item["code"])
+        for item in json.loads(result.stdout)
+    )
+    expected = Counter(
+        {
+            (path, code): count
+            for path, counts in baseline.items()
+            for code, count in counts.items()
+        }
+    )
+    assert actual == expected, (
+        "Do not grow modernization debt; remove stale exemptions and counts when fixing files"
+    )

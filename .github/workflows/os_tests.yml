@@ -251,10 +251,14 @@ jobs:
           QUEUE_DEDUPE: ${{ inputs.queue-dedupe }}
           MERGE_GROUP_RUN: ${{ steps.merge-group.outcome == 'success' && steps.merge-group.outputs.run || '' }}
           SYMBOL_DISABLED: ${{ vars.CI_DISABLE_SYMBOL_SELECTION }}
-        # -n logical overrides test-ci's -n auto: with psutil installed, auto
-        # counts physical cores, two of the four vCPUs on hosted x64 runners (#1305).
+        # Keep logical CPU parallelism explicit, matching test-ci (#1305).
         run: |
           args=(-n logical)
+          # Ubuntu's nightly backstop exercises subprocess caller stand-ins;
+          # parity tests still compare them with forced in-process execution.
+          if [ "$OS" = ubuntu ] && [ "$EVENT" = schedule ]; then
+            args+=(--real-stand-ins)
+          fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             args+=(--cov=wgsextract_cli --cov-report=xml:out/coverage.xml)
           fi

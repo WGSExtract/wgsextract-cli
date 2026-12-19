@@ -3,11 +3,11 @@
 import logging
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-import tomllib
 
 from tests._vcf_cli_helpers import cached_eager_parser, cached_lazy_parser
 from tests.fakes.in_process_cli import run_cli_in_process

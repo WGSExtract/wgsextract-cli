@@ -1024,3 +1024,18 @@ def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes(
         encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_2841_ubuntu_nightly_runs_real_caller_stand_ins() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))
+    step = next(
+        step
+        for step in workflow["jobs"]["test"]["steps"]
+        if step.get("id") == "regular-pytest"
+    )
+    run = step["run"]
+    assert (
+        'if [ "$OS" = ubuntu ] && [ "$EVENT" = schedule ]; then\n  args+=(--real-stand-ins)'
+        in run
+    )
+    assert '"${args[@]}"' in run

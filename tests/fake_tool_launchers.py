@@ -1,5 +1,7 @@
 """Cross-platform launchers for stand-in tool executables."""
 
+import codecs
+import ctypes
 import os
 import shutil
 import sys
@@ -65,8 +67,11 @@ def python_tool(bindir: Path, name: str, source: str) -> Path:
         return path
     (bindir / f"{name}.py").write_text(source, encoding="utf-8")
     launcher = bindir / f"{name}.cmd"
-    from codecs import code_page_encode
-    from ctypes import windll
+    # These attributes exist only on Windows; HOST_IS_WINDOWS deliberately
+    # remains fixed while tests simulate another platform.
+    code_page_encode = getattr(codecs, "code_page_encode", None)
+    windll = getattr(ctypes, "windll", None)
+    assert code_page_encode is not None and windll is not None
 
     # cmd.exe reads batch files in its console code page (OEM without a console).
     code_page = windll.kernel32.GetConsoleCP() or 1  # CP_OEMCP

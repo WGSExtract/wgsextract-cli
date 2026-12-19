@@ -5,13 +5,13 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
 import pytest
-import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
