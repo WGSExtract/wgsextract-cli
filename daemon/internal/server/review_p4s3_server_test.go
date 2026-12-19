@@ -549,8 +549,21 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	admissionEntered := make(chan struct{})
+	releaseAdmission := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseAdmission) }) }
+	defer release()
 	var mode atomic.Int32 // 0 = running job, 1 = unavailable (500), 2 = idle
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/ops/info/ping" && r.Method == http.MethodPost {
+			close(admissionEntered)
+			<-releaseAdmission
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"id":"proxy-1","status":"queued"}`))
+			return
+		}
 		if r.URL.Path != "/v1/jobs" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -624,9 +637,42 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 		t.Fatalf("lifecycle.Stop was called while upstream was unavailable!")
 	}
 
-	// 3. Both idle -> restart applies cleanly.
+	// 3. Idle listing must not permit restart while a delivered proxy admission is pending.
 	mode.Store(2)
 	ws = srv.snapshotWorkspace()
+	admissionRec := httptest.NewRecorder()
+	admissionDone := make(chan struct{})
+	go func() {
+		defer close(admissionDone)
+		req := desktopJSONRequest(context.Background(), http.MethodPost, "/v1/ops/info/ping", []byte(`{}`), nil)
+		srv.Handler().ServeHTTP(admissionRec, req)
+	}()
+	defer func() {
+		release()
+		<-admissionDone
+	}()
+	<-admissionEntered
+	select {
+	case ws.admissionGate <- struct{}{}:
+		<-ws.admissionGate
+		t.Error("restart admission gate is free while delivered proxy submission is pending")
+	default:
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := srv.applyAllowedRoots(ctx, ws.generation, cfgPath); got != "deferred" {
+		t.Errorf("expected deferred during pending proxy admission, got %q", got)
+	}
+	if stopCalls.Load() != 0 || startCalls.Load() != 0 {
+		t.Error("restart lifecycle ran before delivered proxy admission drained")
+	}
+	release()
+	<-admissionDone
+	if admissionRec.Code != http.StatusAccepted {
+		t.Fatalf("proxy admission: got %d %s", admissionRec.Code, admissionRec.Body.String())
+	}
+
+	// Admission has drained and the job is terminal: the same idle restart now applies.
 	if got := srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath); got != "applied" {
 		t.Fatalf("expected applied when both owners are idle, got %q", got)
 	}

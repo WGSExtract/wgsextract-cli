@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,7 +198,22 @@ func TestManagedJobServerSpawnProbeHandoffAndCleanShutdown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			pm := runner.NewProcessManager(runner.ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
+			terminationEntered := make(chan struct{})
+			releaseTermination := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseTermination) }) }
+			var terminations atomic.Int32
+			pm := runner.NewProcessManager(runner.ProcessManagerOptions{
+				TerminationGrace: 200 * time.Millisecond,
+				TerminateTree: func(ctx context.Context, pid int, grace time.Duration) error {
+					if tc.handoff == TokenHandoffReadyJSON && terminations.Add(1) == 1 {
+						close(terminationEntered)
+						<-releaseTermination
+					}
+					return runner.TerminateProcessTree(ctx, pid, grace)
+				},
+			})
+			var launches atomic.Int32
 			mgr := NewManager(Options{
 				Spec: Spec{
 					Command:        helperJobServerCommand(t),
@@ -206,12 +223,17 @@ func TestManagedJobServerSpawnProbeHandoffAndCleanShutdown(t *testing.T) {
 				ProcessManager: pm,
 				ProbeReadiness: true,
 				TokenHandoff:   tc.handoff,
+				ReadAllowRemovals: func(context.Context) (bool, error) {
+					launches.Add(1)
+					return false, nil
+				},
 				ExtraEnv: map[string]string{
 					"GO_WANT_HELPER_JOBSERVER": "1",
 					"HELPER_MODE":              tc.mode,
 				},
 			})
 			defer mgr.Close(context.Background())
+			defer release()
 
 			addr, err := mgr.EnsureStarted(context.Background())
 			if err != nil {
@@ -227,9 +249,35 @@ func TestManagedJobServerSpawnProbeHandoffAndCleanShutdown(t *testing.T) {
 				t.Fatalf("unexpected startup log: %v", logEntries)
 			}
 
-			// Stop cleanly and verify token is scrubbed from RedactedStderr.
-			if err := mgr.Stop(context.Background(), nil); err != nil {
-				t.Fatalf("Stop failed: %v", err)
+			// Hold the real process tree alive after Stop has withdrawn its address.
+			stopDone := make(chan struct{})
+			var stopErr error
+			go func() {
+				defer close(stopDone)
+				stopErr = mgr.Stop(context.Background(), nil)
+			}()
+			defer func() {
+				release()
+				<-stopDone
+			}()
+			if tc.handoff == TokenHandoffReadyJSON {
+				<-terminationEntered
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				if replacement, err := mgr.EnsureStarted(ctx); replacement != nil || !errors.Is(err, context.Canceled) {
+					t.Fatalf("replacement while old process is stopping: addr=%v err=%v", replacement, err)
+				}
+				if got := launches.Load(); got != 1 {
+					t.Errorf("replacement entered launch before old process exited: launches=%d, want 1", got)
+				}
+				if got := pm.ActiveCount(); got != 1 {
+					t.Errorf("held old process must remain tracked, got %d processes", got)
+				}
+			}
+			release()
+			<-stopDone
+			if stopErr != nil {
+				t.Fatalf("Stop failed: %v", stopErr)
 			}
 			if mgr.ActiveAddress() != nil {
 				t.Fatal("expected ActiveAddress() == nil after Stop")
