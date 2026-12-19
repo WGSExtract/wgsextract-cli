@@ -694,8 +694,8 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{defName: "DetailedJobs", payload: DetailedJobs{Jobs: []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
 		{defName: "Operations", payload: map[string]any{"ops": []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}}},
 		{defName: "JobHistoryRemoved", payload: JobHistoryRemoved{Removed: []string{"j1"}}},
-		{defName: "LibraryAvatarUpdate", payload: map[string]any{"avatar": libAvatar}},
-		{defName: "LibraryAvatarRemoval", payload: map[string]any{"removed": true, "avatar": nil}},
+		{defName: "LibraryAvatarUpdate", payload: library.LibraryAvatarUpdate{Avatar: &libAvatar}},
+		{defName: "LibraryAvatarRemoval", payload: library.LibraryAvatarRemoval{Removed: true, Avatar: nil}},
 		{defName: "WorkingCopyRemoved", payload: map[string]any{"removed": true}},
 	}
 	for _, ec := range envelopeCases {

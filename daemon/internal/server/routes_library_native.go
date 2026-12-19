@@ -1471,7 +1471,7 @@ func (s *Server) handleNativePersonPhotoUpload(
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"avatar": avatar})
+	writeJSON(w, http.StatusOK, library.LibraryAvatarUpdate{Avatar: avatar})
 }
 
 func (s *Server) handleNativePersonPhotoDelete(
@@ -1504,8 +1504,5 @@ func (s *Server) handleNativePersonPhotoDelete(
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"removed": removed,
-		"avatar":  nextAvatar,
-	})
+	writeJSON(w, http.StatusOK, library.LibraryAvatarRemoval{Avatar: nextAvatar, Removed: removed})
 }

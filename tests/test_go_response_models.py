@@ -327,3 +327,27 @@ def test_job_history_removed_list_requiredness_comes_from_schema() -> None:
     defs["JobHistoryRemoved"]["required"].remove("removed")
     changed = gen_go_responses.render(defs, names, "server")
     assert 'Removed []string `json:"removed,omitempty"`' in changed
+
+
+def test_avatar_mutations_preserve_required_pointer_and_map_order() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    names = {
+        name: name
+        for name in ("LibraryAvatar", "LibraryAvatarUpdate", "LibraryAvatarRemoval")
+    }
+    rendered = gen_go_responses.render(defs, names, "library")
+    assert 'Avatar *LibraryAvatar `json:"avatar"`' in rendered
+    removal = rendered.split("type LibraryAvatarRemoval struct {", 1)[1].split("}", 1)[
+        0
+    ]
+    assert 'Avatar  *LibraryAvatar `json:"avatar"`' in removal
+    assert 'Removed bool           `json:"removed"`' in removal
+    assert removal.index('json:"avatar"') < removal.index('json:"removed"')
+    defs["LibraryAvatarRemoval"]["properties"]["aaa"] = {"type": "string"}
+    defs["LibraryAvatarRemoval"]["required"].remove("removed")
+    changed = gen_go_responses.render(defs, names, "library")
+    removal = changed.split("type LibraryAvatarRemoval struct {", 1)[1].split("}", 1)[0]
+    assert 'Removed bool           `json:"removed,omitempty"`' in removal
+    assert removal.index('json:"aaa,') < removal.index('json:"avatar"')
