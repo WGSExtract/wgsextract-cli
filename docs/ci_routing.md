@@ -1411,7 +1411,10 @@ regular suite,
 then executes the selected tests without a pass cache. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 
-Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
+Ubuntu scheduled regular pytest also passes `--real-stand-ins`, exercising caller
+stand-in scripts as subprocesses. Caller parity tests compare those scripts with
+forced in-process execution in the same suite. Other lanes retain the faster
+in-process default. Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
 Ordinary local pytest collects everything. `--ci-tier` narrows collection;
 `--ci-shard INDEX/COUNT` is the local stable-hash fallback.
 

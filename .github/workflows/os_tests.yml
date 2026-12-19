@@ -254,6 +254,11 @@ jobs:
         # Keep logical CPU parallelism explicit, matching test-ci (#1305).
         run: |
           args=(-n logical)
+          # Ubuntu's nightly backstop exercises subprocess caller stand-ins;
+          # parity tests still compare them with forced in-process execution.
+          if [ "$OS" = ubuntu ] && [ "$EVENT" = schedule ]; then
+            args+=(--real-stand-ins)
+          fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             args+=(--cov=wgsextract_cli --cov-report=xml:out/coverage.xml)
           fi
