@@ -251,6 +251,7 @@ def test_issue_1155_restored_strs_and_ambiguous_dys425_export(
         # Keep this sparse fixture above the no-Y fraction as `all` grows.
         ("DYS437", 14),
         ("DYS438", 10),
+        ("DYS389I", 13),
     ):
         reads += _spanning_reads(marker, units, 4, build)
     bam = sam_to_bam(

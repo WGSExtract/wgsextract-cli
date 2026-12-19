@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.build_ystr_extended_panel import SUBSET, build_panel
+from scripts.build_ystr_extended_panel import INTERRUPTED_MOTIFS, SUBSET, build_panel
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_resource_licences import load_register
@@ -66,7 +66,7 @@ def test_ystr_extended_keeps_existing_chry_fixture_calls(build):
     extended = call_markers(reads, "chrY", build, select("extended"), **options)
     assert extended[: len(legacy)] == legacy
     assert all(c.status == "no_reads" for c in extended[len(legacy) :])
-    assert len(extended) == 147
+    assert len(extended) == 156
 
 
 @pytest.mark.parametrize(
@@ -102,6 +102,10 @@ def test_ystr_extended_cli_calls_new_loci_and_keeps_csv_columns(
         row = table[marker.name]
         assert (row["status"], row["value"]) == ("called", str(marker.hg38_value + 1))
         assert row["value_convention"].startswith("unverified: HipSTR")
+        if marker.name in INTERRUPTED_MOTIFS:
+            assert "interrupted core" in row["value_convention"]
+        else:
+            assert "interrupted" not in row["value_convention"]
         assert row["nist_value"] == ""
     with (output / "extended.ftdna.csv").open(encoding="utf-8") as handle:
         header = next(csv.reader(handle))
@@ -171,7 +175,7 @@ def test_ystr_extended_second_batch_loads_with_single_placements(build):
     }
     loaded = {m.name: m for m in select("extended") if m.is_extended}
     assert second_batch <= loaded.keys()
-    assert len(loaded) == 33
+    assert len(loaded) == 42
     placements = tracts(build, True)
     for name in second_batch:
         marker = loaded[name]
@@ -182,6 +186,53 @@ def test_ystr_extended_second_batch_loads_with_single_placements(build):
         assert len(tract.left) == len(tract.right) == 14
         assert 24 <= tract.hg38_length <= 44
         assert not tract.trim_boundary
+
+
+@pytest.mark.parametrize("delta", [-1, 0, 1])
+@pytest.mark.parametrize(
+    "name,motif,units,interruptions,prefix",
+    [
+        ("DYS613", "ATG", 17, {9: "ATA"}, ""),
+        ("DYS616", "TAT", 18, {15: "CAT"}, ""),
+        ("DYS615", "TTG", 10, {2: "TTT"}, ""),
+        ("DYS631", "AATA", 15, {5: "CATA"}, ""),
+        ("DYS473", "AAT", 22, {9: "AGT", 12: "AGT"}, ""),
+        ("DYS512", "AGAT", 14, {12: "AGAC"}, ""),
+        ("DYS475", "TAA", 12, {9: "CAA"}, ""),
+        ("DYS588", "GCATT", 15, {13: "GTATT", 14: "GTATT"}, "CATT"),
+        ("DYS585", "TTATG", 13, {3: "ATATA"}, ""),
+    ],
+)
+def test_ystr_extended_interrupted_core_counts_include_substituted_units(
+    name, motif, units, interruptions, prefix, delta
+):
+    # Retain each hg38 substitution while varying a terminal canonical unit.
+    core = "".join(interruptions.get(i, motif) for i in range(1, units + delta + 1))
+    marker = next(m for m in select("extended") if m.name == name)
+    (tract,) = tracts("hg38", True)[name]
+    sequence = tract.left + prefix + core + tract.right
+    calls = call_markers(
+        [("chrY", tract.start - 14, sequence, 60) for _ in range(4)],
+        "chrY",
+        "hg38",
+        (marker,),
+        min_reads=2,
+        min_fraction=0.6,
+        min_mapq=20,
+    )
+    (call,) = calls
+    assert call.status == "called"
+    assert call.value == str(units + delta)
+    assert marker.hg38_value == units
+    assert not marker.value_verified
+    assert "interrupted core" in marker.value_source
+    definition = provenance(True)["extended"]["loci"][name]["interruption"]
+    assert definition["motif"] == motif
+    assert definition["core_units"] == units
+    assert definition["interrupted_units"] == [
+        {"unit_index": i, "sequence": sequence} for i, sequence in interruptions.items()
+    ]
+    assert tract.hg38_length == len(prefix) + units * len(motif)
 
 
 def test_ystr_extended_builder_rejects_unpinned_table(tmp_path):
