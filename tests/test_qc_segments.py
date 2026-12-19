@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli.api import qc
 from wgsextract_cli.api._runtime import CommandFailed
@@ -101,7 +102,8 @@ def compare(
 def test_segments_expands_home_relative_sites(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entrypoint: str
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    # expanduser reads USERPROFILE on Windows and HOME elsewhere.
+    isolate_home(monkeypatch, tmp_path)
     a = write_vcf(tmp_path / "a.vcf", ["0/0"] * 40)
     b = write_vcf(tmp_path / "b.vcf", ["0/0"] * 40)
     write_vcf(tmp_path / "panel.vcf", None, af=True)
