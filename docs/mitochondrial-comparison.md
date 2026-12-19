@@ -1,8 +1,9 @@
 # mtDNA comparison foundation
 
-Closest-published-mitogenome ranking is not implemented. The owner-approved
-first step for #2167 is shared indel normalization, not a SNP-only comparison.
-These internal helpers do not change `lineage mt` or its HaploGrep result.
+The ranking core for closest published mitogenomes is in place, but no
+`--closest` option uses it yet. The owner-approved first step for #2167 was
+shared indel normalization, not a SNP-only comparison. These internal helpers
+do not change `lineage mt` or its HaploGrep result.
 
 ## Indel representation
 
@@ -73,3 +74,33 @@ insertions at 5537 and 7471 and the 9205–9206 deletion. Removing positions
 only after left-normalization could restore an excluded event under another
 coordinate. No clinical classification or new lineage filtering is enabled
 by this helper.
+
+## Closest-mitogenome ranking rules
+
+`core.mt_closest.rank_closest(sample, published, top=10)` follows the ranking
+rules set for #2167 on 2026-12-19. These defaults can change later.
+
+- **Whole haplotypes.** Each side's normalized events are applied to the
+  bundled rCRS and the rebuilt sequences are aligned globally with an
+  affine-gap aligner. Away from events both sequences are identical rCRS, so
+  only merged windows around events, with 24 identical flanking bases, are
+  aligned. Equivalent decompositions, such as `310C` versus deleting 310 and
+  inserting a C after 315, or `5747del` versus `5752del`, give no difference.
+  Positions map back to rCRS through each rebuilt base's origin; an inserted
+  base reports its anchor position.
+- **Distance.** One per substitution and one per indel run, whatever its length.
+- **Excluded positions.** The Marshall 2020 mask, 3107 and every position the
+  sample did not call are left out on both sides. An indel run is dropped only
+  when an equivalent placement of it lies entirely inside excluded positions.
+  This keeps the Marshall `9205–9206` deletion excluded although rCRS
+  left-aligns it to 9204–9205.
+- **Mixed calls.** Heteroplasmic or mixed sample sites are left out of the
+  distance and listed separately with their allele fraction.
+- **Minimum evidence.** At least 95% of the rCRS positions outside the mask
+  must be callable. Otherwise ranking is refused with the measured percentage.
+- **Output.** The top N records by distance, each with its compared-position
+  count and listed differences. Every record tied at the Nth distance is kept,
+  and ties are ordered by accession.
+
+This is an independent implementation, not YSEQ's mt Clade Finder. Similarity
+does not establish kinship.
