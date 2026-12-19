@@ -37,7 +37,6 @@ from scripts.ci_certify_inputs import (
     check_wheel,
     locked_packages,
     validate_bootstrap,
-    validate_host_prerequisites,
 )
 from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
@@ -1305,7 +1304,7 @@ def test_2820_windows_preflight_names_each_missing_shell_and_fix(
 
     monkeypatch.setattr(subprocess, "run", probes)
     with pytest.raises(ValueError) as caught:
-        validate_host_prerequisites()
+        ci_certify_inputs.validate_host_prerequisites()
     message = str(caught.value)
     if missing in {"bash", "both"}:
         assert "native MSYS2/Cygwin bash" in message
@@ -1329,7 +1328,7 @@ def test_2820_windows_preflight_rejects_non_7_pwsh(
 
     monkeypatch.setattr(subprocess, "run", probes)
     with pytest.raises(ValueError, match="PowerShell 7.x"):
-        validate_host_prerequisites()
+        ci_certify_inputs.validate_host_prerequisites()
 
 
 @pytest.mark.parametrize(
@@ -1383,7 +1382,7 @@ def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
             kwargs["stdout"].write(powershell_version(args, **kwargs).encode())
 
     monkeypatch.setattr(subprocess, "run", probes)
-    validate_host_prerequisites()
+    ci_certify_inputs.validate_host_prerequisites()
 
 
 @pytest.mark.parametrize("failure", ["missing-modules", "missing-pixi", "timeout"])
@@ -1455,7 +1454,7 @@ def test_2820_windows_shell_and_go_gaps_are_reported_together(
 
     monkeypatch.setattr(subprocess, "run", missing_go)
     with pytest.raises(ValueError) as caught:
-        validate_host_prerequisites()
+        ci_certify_inputs.validate_host_prerequisites()
     message = str(caught.value)
     assert "native MSYS2/Cygwin bash" in message
     assert "PowerShell 7.x (pwsh)" in message
@@ -1484,7 +1483,7 @@ def test_2820_windows_preflight_rejects_resolvable_wsl_or_broken_bash(
 
     monkeypatch.setattr(subprocess, "run", probes)
     with pytest.raises(ValueError) as caught:
-        validate_host_prerequisites()
+        ci_certify_inputs.validate_host_prerequisites()
     assert "native MSYS2/Cygwin bash" in str(caught.value)
     assert "WSL launcher" in str(caught.value)
     assert "PATH" in str(caught.value)
@@ -1495,7 +1494,7 @@ def test_2820_simulated_release_controls_windows_prerequisite_shells(
 ) -> None:
     ReleaseCheckout(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, "platform", "win32")
-    validate_host_prerequisites()
+    ci_certify_inputs.validate_host_prerequisites()
 
 
 def test_2820_real_go_load_requires_cached_source_without_editing_checkout(
@@ -1579,7 +1578,7 @@ def test_2820_real_go_load_requires_cached_source_without_editing_checkout(
         return real_run(args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", locked_go_boundary)
-    validate_host_prerequisites()
+    ci_certify_inputs.validate_host_prerequisites()
     assert {path.name: path.read_bytes() for path in daemon.iterdir()} == before
     metadata_cache = tmp_path / "metadata-only"
     metadata = metadata_cache / "cache/download/example.org/prereq/@v"
@@ -1588,7 +1587,7 @@ def test_2820_real_go_load_requires_cached_source_without_editing_checkout(
         shutil.copyfile(proxy / f"v1.0.0.{suffix}", metadata / f"v1.0.0.{suffix}")
     monkeypatch.setenv("GOMODCACHE", str(metadata_cache))
     with pytest.raises(ValueError, match="Offline daemon Go module cache"):
-        validate_host_prerequisites()
+        ci_certify_inputs.validate_host_prerequisites()
     assert {path.name: path.read_bytes() for path in daemon.iterdir()} == before
 
 
