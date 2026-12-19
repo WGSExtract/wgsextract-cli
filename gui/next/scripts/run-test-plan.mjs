@@ -43,9 +43,9 @@ Options:
 
 const UNSUPPORTED_REAL_SERVER_JSON_MESSAGE =
   "--real --server-json is not supported because the dev preview proxy omits /api/next/* routes, " +
-  "operation schemas, estimates, and job submissions. Launch the real wgsextractd desktop server instead: " +
-  "run --real without --server-json to self-spawn wgsextractd, or pass --desktop-url <loopback-url> " +
-  "(or --url <loopback-url>) pointing to a running wgsextractd desktop server.";
+  "operation schemas, estimates, and job submissions. Connect to an authorized running desktop server " +
+  "(wgsextractd) with --real --desktop-url <loopback-url> --allow-network. " +
+  "Configure network consent through desktop Settings first; --allow-network does not replace desktop consent.";
 
 function createAbortError(message = "Test plan run aborted") {
   const error = new Error(message);

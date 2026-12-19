@@ -731,6 +731,7 @@ export function attachRealApiObserver(page, { baseUrl }) {
   // One entry per job-starting response this step, so same-op siblings (for example the two
   // `ref/check` jobs in `verify-hg19`) are each tracked; `jobId` stays null for ID-less responses.
   const stepSubmissions = [];
+  // Retain request-start sequence across steps: responses and bodies can resolve out of order.
   const runSubmissions = [];
   const stepJobIdToOp = new Map();
   // Latest status of every job ID seen this step, bound or not, so list or detail bodies that
@@ -774,15 +775,15 @@ export function attachRealApiObserver(page, { baseUrl }) {
     stepJobIdToOp.set(jobId, submission.op);
   };
 
-  const addSubmission = (op) => {
-    const submission = { op, jobId: null };
+  const addSubmission = (op, sequence) => {
+    const submission = { op, sequence, jobId: null };
     stepSubmissions.push(submission);
     runSubmissions.push(submission);
     return submission;
   };
 
-  const trackJobResponse = (op, response, generation) => {
-    const submission = addSubmission(op);
+  const trackJobResponse = (op, response, generation, sequence) => {
+    const submission = addSubmission(op, sequence);
     const explicitId = response.request().headers?.()["x-wgse-job-id"];
     if (typeof explicitId === "string" && explicitId) bindSubmission(submission, explicitId);
     refreshOpStatus(op);
@@ -804,14 +805,14 @@ export function attachRealApiObserver(page, { baseUrl }) {
 
   // Reference downloads answer 200 without a job for fresh or blocked consent, `installed`, and
   // `uncertain`; only a returned `job.id` is a submission.
-  const trackReferenceDownloadResponse = (op, response, generation) => {
+  const trackReferenceDownloadResponse = (op, response, generation, sequence) => {
     void response
       .json()
       .then((body) => {
         if (generation !== stepGeneration) return;
         const jobId = body?.job?.id;
         if (typeof jobId !== "string" || !jobId) return;
-        bindSubmission(addSubmission(op), jobId);
+        bindSubmission(addSubmission(op, sequence), jobId);
         refreshOpStatus(op);
       })
       .catch(() => undefined);
@@ -871,22 +872,23 @@ export function attachRealApiObserver(page, { baseUrl }) {
         record = requestLog.add({ ...fields, sequence: start?.sequence ?? requestLog.nextSequence(), settled: false });
       }
     }
+    const sequence = start?.sequence ?? record?.sequence ?? requestLog.nextSequence();
     if (record && record.kind !== "reference") record.settled = true;
     if (parsed.pathname.startsWith("/v1/ops/")) {
       const op = decodeURIComponent(parsed.pathname.slice("/v1/ops/".length));
       if (method === "POST") {
-        trackJobResponse(op, response, generation);
+        trackJobResponse(op, response, generation, sequence);
       } else {
         recordOp(op, "ok");
       }
     } else if (parsed.pathname === "/api/next/references/download" && record) {
       settleReferenceRecord(record, response, generation);
       if (record.payload.approval) {
-        trackReferenceDownloadResponse(referenceDownloadOp(record.payload), response, generation);
+        trackReferenceDownloadResponse(referenceDownloadOp(record.payload), response, generation, sequence);
       }
     } else if (parsed.pathname === "/api/next/references/check" && record) {
       settleReferenceRecord(record, response, generation);
-      trackJobResponse("ref/check", response, generation);
+      trackJobResponse("ref/check", response, generation, sequence);
     } else if (
       method === "GET" &&
       (JOB_DETAIL_PATH.test(parsed.pathname) || parsed.pathname === "/v1/jobs" || parsed.pathname === "/api/next/jobs")
@@ -916,7 +918,13 @@ export function attachRealApiObserver(page, { baseUrl }) {
   return {
     getExternalRequestsBlocked: () => 0,
     getObservedOps: () => new Map(observedOps),
-    getLastSubmittedJobId: (op) => runSubmissions.filter((submission) => submission.op === op).at(-1)?.jobId ?? null,
+    getLastSubmittedJobId(op) {
+      let latest = null;
+      for (const submission of runSubmissions) {
+        if (submission.op === op && (!latest || submission.sequence > latest.sequence)) latest = submission;
+      }
+      return latest?.jobId ?? null;
+    },
     getRequestBoundary: requestLog.boundary,
     getRequestsSince: requestLog.since,
     async pollOpStatus(op) {

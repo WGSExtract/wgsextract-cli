@@ -656,11 +656,16 @@ test("aborted runs report status 'aborted', stop --all immediately, and close ow
 test("--real --server-json is rejected with actionable guidance and --desktop-url is accepted", async () => {
   assert.throws(
     () => parseRunnerArgs(["--all", "--real", "--server-json", "/tmp/server.json"]),
-    (error: unknown) =>
-      error instanceof PlanValidationError &&
-      error.code === "ERR_UNSUPPORTED_REAL_SERVER_JSON" &&
-      error.message.includes("wgsextractd") &&
-      error.message.includes("--desktop-url")
+    (error: unknown) => {
+      assert.ok(error instanceof PlanValidationError);
+      assert.equal(error.code, "ERR_UNSUPPORTED_REAL_SERVER_JSON");
+      assert.match(error.message, /wgsextractd/);
+      assert.match(error.message, /--desktop-url/);
+      assert.match(error.message, /--allow-network/);
+      assert.match(error.message, /authorized running desktop server/);
+      assert.doesNotMatch(error.message, /self.spawn|without --server-json/i);
+      return true;
+    }
   );
 
   await assert.rejects(
@@ -2397,3 +2402,51 @@ test("real observer retains the last submitted job ID across Jobs navigation", a
   assert.equal(observer.getLastSubmittedJobId?.("qc/multiqc"), "last");
   assert.equal(observer.getLastSubmittedJobId?.("inspect"), null);
 });
+
+for (const { pathname, op, payload, receipt } of [
+  {
+    pathname: "/v1/ops/qc/multiqc",
+    op: "qc/multiqc",
+    payload: { reports: "/reports" },
+    receipt: (id: string) => ({ id, status: "succeeded" }),
+  },
+  {
+    pathname: "/api/next/references/check",
+    op: "ref/check",
+    payload: { file: "hg19.fa.gz", action: "verify" },
+    receipt: (id: string) => ({ job: { id } }),
+  },
+  {
+    pathname: "/api/next/references/download",
+    op: "ref/get",
+    payload: { kind: "reference", id: "hg19", approval: "fixture" },
+    receipt: (id: string) => ({ job: { id } }),
+  },
+]) {
+  test(`real observer selects the last request-start receipt despite reversed responses: ${pathname}`, async () => {
+    const harness = createStepHarness();
+    const { observer } = harness;
+    const a = harness.startPost(pathname, payload);
+    const b = harness.startPost(pathname, payload);
+    b.respond(receipt("job-b"));
+    await nextTurn();
+    a.respond(receipt("job-a"));
+    await nextTurn();
+    observer.clearStepOps();
+    assert.equal(observer.getLastSubmittedJobId?.(op), "job-b");
+  });
+
+  test(`real observer preserves ID-less receipt semantics despite reversed responses: ${pathname}`, async () => {
+    const harness = createStepHarness();
+    const { observer } = harness;
+    const a = harness.startPost(pathname, payload);
+    const b = harness.startPost(pathname, payload);
+    b.respond({});
+    await nextTurn();
+    a.respond(receipt("job-a"));
+    await nextTurn();
+    observer.clearStepOps();
+    // Download responses without a job are consent/status responses, not submissions.
+    assert.equal(observer.getLastSubmittedJobId?.(op), pathname.endsWith("/download") ? "job-a" : null);
+  });
+}
