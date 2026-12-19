@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._specs.call_variants import CallAllParams, call_types
 from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
-from wgsextract_cli.api.vcf_specs.calling import CallAllParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (

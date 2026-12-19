@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeVar
 
-from wgsextract_cli.api.vcf_specs.calling import (
+from wgsextract_cli.api._specs.call_variants import (
     VcfClair3Params,
     VcfDeepvariantParams,
     VcfGatkParams,

@@ -13,7 +13,7 @@ from pathlib import Path
 from wgsextract_cli.api._platform_support import (
     require_gpu_host as require_gpu_host,
 )
-from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_staging import cram_version
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES

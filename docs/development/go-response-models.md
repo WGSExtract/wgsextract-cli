@@ -110,3 +110,41 @@ of every response family:
   preserve that distinction.
 - Internal worker protocol, receipts, caches, preflight requests and operation
   specifications are not HTTP response DTOs and are not generated here.
+
+Server `Jobs` and `DetailedJobs` own the native `/v1/jobs` list envelopes, using
+existing generated `jobs.JobSummary` and `jobs.JobDetail` values. Required lists
+retain null versus empty arrays, and the ETag writer remains unchanged. Source
+candidate lists and Next's local completion/remote projections remain separate
+wire shapes, not replacements for these schema envelopes.
+
+Server `JobHistoryRemoved` owns both native job-history removal replies (batch
+POST and single-job DELETE). Its required removed-ID list preserves null, empty
+arrays and ID order. History storage and removal semantics are unchanged.
+
+Library `LibraryAvatarUpdate` and `LibraryAvatarRemoval` own the native photo
+upload/delete reply envelopes. Both retain avatar pointers; a successful upload
+returns an avatar, while deletion may return null or a fallback photo. The update
+pointer also preserves the former map's null serialization. Deletion fields are
+alphabetically ordered, matching the old map, while nested avatars keep their
+existing struct order. Photo storage and discovery are unchanged.
+
+### Open-shape preflight responses need a contract decision
+
+Operation descriptions and capabilities cannot be migrated solely by replacing
+the current map writers. `PythonPreflightEvaluator.DescribeOperation` and
+`Capabilities` in `daemon/internal/jobs/preflight.go` decode into
+`map[string]any` and reject only invalid JSON or a null object. They accept `{}`,
+extra properties such as `{"extra":"worker"}`, and wrong field types such as
+`{"op":false}` or `{"logical_cpus":"unknown"}`. Generated schema structs would
+add missing required keys, remove extras or change those values. The owner must
+decide whether to tighten the validator to the schema or keep these responses
+open. No validator or wire behavior is changed here.
+
+The same object-only decoding applies to `Estimate`, `ListWorkingCopies`,
+`RemoveWorkingCopy`, `LibraryImport` and variant lookup (`RunLookupQuery`). Quick
+scan decoding uses a struct with map-valued plan/progress; deep scan messages also
+retain arbitrary map properties. These families need a shape decision before
+migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun
+GET returns the unvalidated description map; internal rerun-plan parsing is not a
+validator for that public reply. Source-filtered and Next job lists use distinct
+projections (including Next's `complete` key), outside `Jobs`/`DetailedJobs`.

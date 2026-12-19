@@ -10,7 +10,7 @@ from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.calling import VcfFreebayesParams, VcfGatkParams
+from wgsextract_cli.api._specs.call_variants import VcfFreebayesParams, VcfGatkParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.cram_staging import (
     cram_version,

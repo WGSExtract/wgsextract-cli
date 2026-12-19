@@ -17,6 +17,13 @@ from urllib.response import addinfourl
 import pytest
 
 from scripts import ont_hg002_data
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateCaddParams,
+    AnnotateChainParams,
+    AnnotatePharmgkbParams,
+    AnnotateRevelParams,
+    AnnotateSpliceaiParams,
+)
 from wgsextract_cli.api._specs.data import DataCheckParams, DataGetParams
 from wgsextract_cli.api._specs.health import (
     HealthAcmgParams,
@@ -25,13 +32,6 @@ from wgsextract_cli.api._specs.health import (
 )
 from wgsextract_cli.api._specs.lineage import LineageMtParams
 from wgsextract_cli.api._specs.reads import ReadsBasecallParams
-from wgsextract_cli.api.vcf_specs.annotations import (
-    AnnotateCaddParams,
-    AnnotateChainParams,
-    AnnotatePharmgkbParams,
-    AnnotateRevelParams,
-    AnnotateSpliceaiParams,
-)
 from wgsextract_cli.commands import lineage
 from wgsextract_cli.commands.annotate import (
     chain,

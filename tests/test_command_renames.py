@@ -1449,7 +1449,56 @@ def _scan_cli_caller_text(
     return hits
 
 
-def _find_retired_command_references(root: Path) -> list[str]:
+def _anchored_finditer(
+    rx: re.Pattern[str], text: str, anchors: tuple[str, ...]
+) -> list[re.Match[str]]:
+    """Return ``rx.finditer(text)`` for a pattern whose matches start at an anchor.
+
+    Lookbehinds still see text before the anchor, so trying ``rx.match`` only at
+    anchor offsets keeps the same non-overlapping matches without making the
+    regex engine try every offset.
+    """
+    starts: set[int] = set()
+    for anchor in anchors:
+        pos = text.find(anchor)
+        while pos != -1:
+            starts.add(pos)
+            pos = text.find(anchor, pos + 1)
+    matches: list[re.Match[str]] = []
+    resume = 0
+    for pos in sorted(starts):
+        if pos < resume:
+            continue
+        m = rx.match(text, pos)
+        if m is not None:
+            matches.append(m)
+            resume = m.end()
+    return matches
+
+
+def _bare_group_may_match(text: str, bare: str) -> bool:
+    """Cheap necessary condition for the bare-group regex in the scanner.
+
+    Three branches need ``bare`` followed by a quote; the other needs
+    ``bare``, whitespace, ``--`` and one of four option names.
+    """
+    return (
+        f'{bare}"' in text
+        or f"{bare}'" in text
+        or re.search(rf"{re.escape(bare)}\s+--(?:detailed|input|json|no-cache)", text)
+        is not None
+    )
+
+
+def _find_retired_command_references(
+    root: Path, *, exhaustive_regex_scan: bool = False
+) -> list[str]:
+    """List tracked files under ``root`` that still name retired commands.
+
+    ``exhaustive_regex_scan`` runs every per-file regex over the whole text, as
+    the scanner did before #2297; the default skips offsets and files where a
+    match is impossible and must report the same findings.
+    """
     (
         word_tables,
         english_entries,
@@ -1567,7 +1616,15 @@ def _find_retired_command_references(root: Path) -> list[str]:
                     decoded = _ensure_text()
                     if decoded is None:
                         break
-                    for m in rx.finditer(decoded):
+                    # Every argv-pair match starts at the quoted first word.
+                    pair_matches = (
+                        rx.finditer(decoded)
+                        if exhaustive_regex_scan
+                        else _anchored_finditer(
+                            rx, decoded, (dq_a_b.decode(), sq_a_b.decode())
+                        )
+                    )
+                    for m in pair_matches:
                         before = decoded[max(0, m.start() - 40) : m.start()]
                         if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(
                             before
@@ -1603,6 +1660,10 @@ def _find_retired_command_references(root: Path) -> list[str]:
             if decoded is not None:
                 for bare, kept in _BARE_GROUP_COMMANDS.items():
                     if bare not in decoded:
+                        continue
+                    if not exhaustive_regex_scan and not _bare_group_may_match(
+                        decoded, bare
+                    ):
                         continue
                     # Catch bare group invocations in Python/JS callers and help text:
                     # `["info", "--input", ...]`, `["wgsextract-cli", "info", "--..."]`,
@@ -1694,6 +1755,75 @@ def test_no_retired_command_paths_remain_in_repository() -> None:
         + "\n  ".join(findings[:60])
         + (f"\n  ... and {len(findings) - 60} more files" if len(findings) > 60 else "")
     )
+
+
+_SCANNER_EQUIVALENCE_FIXTURES: dict[str, bytes] = {
+    "argv_pairs.py": (
+        b'run(["bam", "sort", "--input", x])\n'
+        b"run(['bam', 'sort'])\n"
+        b"mixed = ['bam', \"sort\"]\n"
+        b'wrapped = (\n    "bam",\n    "sort",\n)\n'
+        b'Mode = Literal["bam", "sort"]\n'
+        b'near = ["bam", "sorted"], ["xbam", "sort"], ["bam" "sort"]\n'
+        b'chained = "bam""bam", "sort"\n'
+        b'health = ["health", "panel", "bed"]\n'
+    ),
+    "single_quoted.py": b"run(['bam', 'sort'])\n",
+    "literal_only.py": b'Mode = Literal["bam", "sort"]\nother = "bam"\n',
+    "enum.schema.json": b'{"enum": ["bam", "sort"], "x": ["bam", "index"]}\n',
+    "bare_groups.py": (
+        b'subprocess.run(["report", "--input", path])\n'
+        b'subprocess.run(["wgsextract-cli", "lookup", {"gene": 1}])\n'
+        b'payload = {"op": "microarray"}\n'
+        b"spec = find('report')\n"
+        b'kept = ["report", "--input", "make"]\n'
+        b'helped = ["report", "--help"]\n'
+    ),
+    "bare_single_quoted.py": b"spec = find('lookup')\n",
+    "bare_help.md": b"Run `report --json` or\n`lookup\n  --input x`.\n",
+    "bare_near_miss.md": (
+        b"reporting --json, reports --input, report --help, the report\n"
+        b'"report" alone, lookups --detailed, microarray-data --json\n'
+    ),
+    "docs_and_comments.md": (
+        b"# wgsextract bam sort --input a.bam\n"
+        b"Use `wgsextract realign` or `/ops/align`.\n"
+        b"xbam sort, bam sorting, bam/sorted, `panel audit`, 'sample set'\n"
+        b"api.align(x) and api.aligner(x)\n"
+    ),
+    "crlf.txt": b'run(["bam", "sort"])\r\nwgsextract report --json\r\n',
+    "not_utf8.txt": b'\xff\xfe["bam", "sort"] report --json\n',
+    "clean.md": b"wgsextract reads sort --input a.bam\n",
+}
+
+
+def test_retired_name_scan_matches_exhaustive_regex_scan_on_adversarial_fixtures(
+    tmp_path: Path,
+) -> None:
+    """The #2297 anchored and gated regex paths report what full scans report.
+
+    The real-tree comparison is too slow for the suite; out/2297/ records it.
+    """
+    for rel, payload in _SCANNER_EQUIVALENCE_FIXTURES.items():
+        (tmp_path / rel).write_bytes(payload)
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", ".", cwd=tmp_path)
+
+    exhaustive = _find_retired_command_references(tmp_path, exhaustive_regex_scan=True)
+    assert _find_retired_command_references(tmp_path) == exhaustive
+    by_file = {entry.split(": ", 1)[0]: entry.split(": ", 1)[1] for entry in exhaustive}
+    assert "argv:bam sort" in by_file["argv_pairs.py"]
+    assert "bare:report" in by_file["bare_groups.py"]
+    assert "bare:report" in by_file["bare_help.md"]
+    assert "bare:lookup" in by_file["bare_single_quoted.py"]
+    assert "argv:bam sort" in by_file["crlf.txt"]
+    assert "argv:bam sort" in by_file["single_quoted.py"]
+    assert not {
+        "literal_only.py",
+        "bare_near_miss.md",
+        "not_utf8.txt",
+        "clean.md",
+    } & set(by_file)
 
 
 def test_git_grep_prefilter_includes_bare_group_commands() -> None:

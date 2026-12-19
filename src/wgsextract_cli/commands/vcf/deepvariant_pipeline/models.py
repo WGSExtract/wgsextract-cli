@@ -6,7 +6,7 @@ import platform
 import re
 import sys
 
-from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_fields
 from wgsextract_cli.core.alignment.sequencing import (

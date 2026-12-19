@@ -690,12 +690,12 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{defName: "Health", payload: Health{OK: true, Version: "1.0.0"}},
 		{defName: "ErrorDetail", payload: map[string]any{"code": "not_found", "message": "Not found."}},
 		{defName: "Error", payload: map[string]any{"error": map[string]any{"code": "online_only", "message": "Offline"}, "online_only": jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{}, Digest: hex64}}},
-		{defName: "Jobs", payload: map[string]any{"jobs": []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
-		{defName: "DetailedJobs", payload: map[string]any{"jobs": []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
+		{defName: "Jobs", payload: Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
+		{defName: "DetailedJobs", payload: DetailedJobs{Jobs: []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
 		{defName: "Operations", payload: map[string]any{"ops": []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}}},
-		{defName: "JobHistoryRemoved", payload: map[string]any{"removed": []string{"j1"}}},
-		{defName: "LibraryAvatarUpdate", payload: map[string]any{"avatar": libAvatar}},
-		{defName: "LibraryAvatarRemoval", payload: map[string]any{"removed": true, "avatar": nil}},
+		{defName: "JobHistoryRemoved", payload: JobHistoryRemoved{Removed: []string{"j1"}}},
+		{defName: "LibraryAvatarUpdate", payload: library.LibraryAvatarUpdate{Avatar: &libAvatar}},
+		{defName: "LibraryAvatarRemoval", payload: library.LibraryAvatarRemoval{Removed: true, Avatar: nil}},
 		{defName: "WorkingCopyRemoved", payload: map[string]any{"removed": true}},
 	}
 	for _, ec := range envelopeCases {

@@ -4,7 +4,7 @@ import pytest
 
 from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli.api._params import from_namespace
-from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.commands.vcf.deepvariant_pipeline import models
 from wgsextract_cli.core.utils import WGSExtractError

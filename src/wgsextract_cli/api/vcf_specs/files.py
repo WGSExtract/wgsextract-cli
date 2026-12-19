@@ -8,13 +8,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from wgsextract_cli.api._params import Params, param
+from wgsextract_cli.api._params import param
 from wgsextract_cli.api._shared import (
     memory_param,
-    optional_input_param,
-    outdir_param,
     ref_param,
     threads_param,
+)
+
+# Retain former defining-module lookups under the developer setup pickle contract.
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateCustomParams as AnnotateCustomParams,
+)
+from wgsextract_cli.api._specs.call_variants import CallImputeParams as CallImputeParams
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusApplyParams as ConsensusApplyParams,
+)
+from wgsextract_cli.api.vcf_specs.shared import (
+    _region_param,
+    _resource_param,
+    _vcf_input_param,
+    _VcfFileParams,
 )
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 from wgsextract_cli.core.messages import CLI_HELP as SHARED_CLI_HELP
@@ -22,15 +35,6 @@ from wgsextract_cli.core.panel_presets import PRESETS
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.table_writer import FORMATS, table_format_type
 from wgsextract_cli.core.utils import UsageError
-
-from .shared import (
-    _region_param,
-    _resource_param,
-    _vcf_input_param,
-    _VcfFileParams,
-)
-
-HAPLOTYPES = ("iupac", "alt", "1", "2")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -307,27 +311,6 @@ class VcfMergeParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class AnnotateCustomParams(_VcfFileParams):
-    """Copy columns from an annotation VCF or tab file into ``annotated.vcf.gz``."""
-
-    COMMAND = "annotate custom"
-
-    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    ref: Path | None = ref_param()
-    ann_vcf: Path | None = param(
-        None,
-        help="Annotation VCF file (auto-resolved from --ref if possible)",
-        path="file",
-    )
-    cols: str | None = param(
-        None,
-        help="Columns to annotate (e.g. ID,INFO/HG)",
-        doc="bcftools annotate -c columns; default: inferred from the "
-        "annotation file's header.",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
 class _VcfSliceParams(_VcfFileParams):
     ref: Path | None = ref_param()
     gene: str | None = param(
@@ -449,59 +432,6 @@ class VcfExportParams(_VcfSliceParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ConsensusApplyParams(_VcfFileParams):
-    """The reference with the VCF's variants applied, as
-    ``<stem>_consensus.fa.gz`` (and optionally a liftover chain)."""
-
-    COMMAND = "consensus apply"
-
-    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    ref: Path | None = ref_param()
-    threads: int | None = threads_param()
-    region: str | None = _region_param(
-        "Only build this region (e.g. chr21 or 21:30000000-31000000); "
-        "default: the whole reference."
-    )
-    sample: str | None = param(
-        None,
-        help="Sample to use from a multi-sample VCF.",
-        sample_role="input_selector",
-    )
-    haplotype: str = param(
-        "iupac",
-        help="How genotypes are applied: iupac (default) writes heterozygous "
-        "SNVs as IUPAC codes (e.g. R for A/G) and applies homozygous ALTs; alt "
-        "applies every ALT; 1 or 2 applies that haplotype of a phased VCF (for "
-        "unphased genotypes, the first or second allele, so 1 keeps the "
-        "reference at heterozygous sites).",
-        choices=HAPLOTYPES,
-    )
-    uncalled: str = param(
-        "auto",
-        help="What to write where the VCF has no passing call: n (an N), ref "
-        "(the reference base), or auto (default): n for a gVCF, whose reference "
-        "blocks say which positions were called, ref for a variant-only VCF.",
-        choices=("auto", "n", "ref"),
-    )
-    include_filtered: bool = param(
-        False,
-        help="Also apply variants whose FILTER is not PASS.",
-        action="store_true",
-    )
-    mask: Path | None = param(
-        None,
-        help="BED file of regions to replace with N (e.g. low coverage).",
-        path="file",
-    )
-    chain: bool = param(
-        False,
-        help="Also write a chain file mapping reference coordinates to the "
-        "consensus (indels shift positions).",
-        action="store_true",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
 class VcfRepairParams(_VcfFileParams):
     """Repair a VCF that downstream tools reject (plain gzip, unsorted, missing
     or stale index, undeclared contigs or IDs, other contig names than the
@@ -587,118 +517,3 @@ class VcfTrioParams(_VcfFileParams):
         choices=("male", "female"),
     )
     region: str | None = _region_param()
-
-
-@dataclass(frozen=True, kw_only=True)
-class CallImputeParams(Params):
-    """Impute a GRCh38 sample from the 1000 Genomes 30x panel into
-    ``imputed.vcf.gz``: low-coverage reads (``input``, GLIMPSE2), genotype-only
-    VCF (``vcf_input``, Beagle 5), or microarray raw-data file (``raw_input``,
-    lifted to GRCh38, Beagle 5).
-
-    Every imputed record carries INFO/IMP, the header a
-    ``##wgsextract_imputation`` line, and records whose most likely genotype
-    has GP below ``min_gp`` (GLIMPSE2: 0.9, Beagle: 0.95) are FILTERed
-    ``ImpLowConf``. Site INFO/DR2 is not a single-sample confidence measure:
-    ``min_info`` is an explicit opt-in site filter, meaningful only for
-    multi-sample cohorts. Install panel chromosomes with ``data get imputation``.
-
-    GLIMPSE2 runs ``threads`` chunks at once, one thread each, largest
-    first, as many as fit the memory available (or ``memory`` per chunk);
-    the output doesn't depend on how many.
-    """
-
-    COMMAND = "call impute"
-    UI_INPUT_ALTERNATIVES = (
-        ("input",),
-        ("vcf_input", "sample"),
-        ("raw_input", "build"),
-    )
-
-    input: Path | None = optional_input_param(
-        "Low-coverage BAM or CRAM to impute with GLIMPSE2 (about 0.5-8x)."
-    )
-    vcf_input: Path | None = param(
-        None,
-        help="Genotype-only VCF (e.g. chip calls) to impute with Beagle instead.",
-        path="file",
-    )
-    raw_input: Path | None = param(
-        None,
-        help="Microarray raw-data file (23andMe, AncestryDNA, FTDNA) to lift to GRCh38 and impute.",
-        path="file",
-    )
-    build: str | None = param(
-        None,
-        help="Build of --raw-input (default: auto-detected).",
-        choices=("hg18", "hg19", "hg38", "t2t"),
-    )
-    sample: str | None = param(
-        None, help="VCF sample name.", sample_role="input_selector"
-    )
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param()
-    threads: int | None = threads_param()
-    memory: str | None = memory_param()
-    chromosomes: str | None = param(
-        None,
-        help="Chromosomes, e.g. chr20 or chr1-22 (default: every installed one).",
-    )
-    min_gp: float | None = param(
-        None,
-        help="Minimum max GP (default: GLIMPSE2 0.9; Beagle 0.95).",
-        minimum=0.0,
-    )
-    min_info: float | None = param(
-        None,
-        help="Opt-in INFO/DR2 site filter; meaningful only for multi-sample cohorts.",
-        minimum=0.0,
-    )
-
-    @property
-    def gp_threshold(self) -> float:
-        """Effective per-genotype threshold, including explicit zero."""
-        if self.min_gp is not None:
-            return self.min_gp
-        return 0.9 if self.input is not None else 0.95
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        provided = sum(
-            item is not None for item in (self.input, self.vcf_input, self.raw_input)
-        )
-        if provided != 1:
-            raise UsageError(
-                "Give exactly one of --input (low-coverage reads), --vcf-input "
-                "(genotype-only VCF), or --raw-input (microarray raw-data file) to impute."
-            )
-        if self.sample is not None and self.vcf_input is None:
-            raise UsageError("--sample requires --vcf-input.")
-        if self.build is not None and self.raw_input is None:
-            raise UsageError("--build requires --raw-input.")
-
-    def write_folders(self) -> Iterator[Path]:
-        if self.outdir is None:
-            source = self.input or self.vcf_input or self.raw_input
-            assert source is not None
-            yield Path(source).expanduser().absolute().parent
-
-    def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        from wgsextract_cli.api._params import with_config_defaults
-        from wgsextract_cli.api._ref_library import _library_named
-        from wgsextract_cli.core import imputation_panel
-        from wgsextract_cli.core.ref_library.assets import (
-            resolve_reference_library,
-        )
-
-        ref = with_config_defaults(self).ref
-        if ref is not None:
-            yield "ref", ref.expanduser()
-        library = (
-            _library_named(ref)
-            if ref is not None
-            else Path(resolve_reference_library())
-        )
-        yield "ref", library
-        for path in imputation_panel.guarded_paths(str(library), self.chromosomes):
-            yield "ref", path
