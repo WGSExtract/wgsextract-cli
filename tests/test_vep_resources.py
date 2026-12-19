@@ -103,8 +103,16 @@ def test_1125_preprocess_vcf_chr_prefix_bgzf_matches_plain(tmp_path, compressed_
 
     assert is_bgzf(str(compressed))
     decoded = gzip.decompress(compressed.read_bytes())
-    assert decoded == plain.read_bytes()
-    assert b"\r" not in decoded
+    expected = (
+        b"##contig=<ID=chr1,length=1000>\n"
+        b"##contig=<ID=chrM,length=16569>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        b"chr1\t10\trs1\tA\tG\t.\tPASS\t.\n"
+        b"chrM\t20\trsMT\tC\tT\t.\tPASS\t.\n"
+        b"chrM\t30\trsChrMT\tG\tA\t.\tPASS\t.\n"
+    )
+    assert decoded == expected
+    assert plain.read_bytes() == expected
 
 
 @needs_tools("bgzip")
@@ -140,6 +148,37 @@ def test_1125_prefix_failure_reaps_bgzip(tmp_path, monkeypatch, failure):
         preprocess_vcf_chr_prefix(str(source), str(output))
     assert len(children) == 1
     assert children[0].poll() is not None
+    assert children[0].stdin.closed
+
+
+def test_1125_prefix_bgzip_early_exit_reports_stderr(tmp_path, monkeypatch):
+    from wgsextract_cli.commands import _vep_resources as resources
+
+    source, output = tmp_path / "in.vcf", tmp_path / "with_chr.vcf.gz"
+    source.write_text("1\t10\t.\tA\tG\t.\tPASS\t" + "X" * (1024 * 1024) + "\n")
+    children = []
+    real_popen = resources.popen
+
+    def spawn(cmd, **kwargs):
+        child = real_popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('bgzip refused input'); sys.exit(2)",
+            ],
+            **kwargs,
+        )
+        children.append(child)
+        # Ensure the consumer has exited without reading any of the producer's input.
+        child.wait(timeout=10)
+        return child
+
+    monkeypatch.setattr(resources, "popen", spawn)
+    with pytest.raises(WGSExtractError, match="bgzip refused input") as raised:
+        preprocess_vcf_chr_prefix(str(source), str(output))
+    assert isinstance(raised.value.__cause__, BrokenPipeError)
+    assert len(children) == 1
+    assert children[0].poll() == 2
     assert children[0].stdin.closed
 
 

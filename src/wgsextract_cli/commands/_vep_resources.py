@@ -434,10 +434,16 @@ def preprocess_vcf_chr_prefix(
                     raise WGSExtractError(
                         f"bgzip failed writing {output_path}: {detail}"
                     )
-        except BaseException:
+        except BaseException as exc:
             if proc is not None:
                 terminate_trees([proc])
                 proc.wait()
+                if isinstance(exc, BrokenPipeError) and proc.poll() != 0:
+                    error.seek(0)
+                    detail = error.read(4096).decode(errors="replace")
+                    raise WGSExtractError(
+                        f"bgzip failed writing {output_path}: {detail}"
+                    ) from exc
             raise
         finally:
             if proc is not None and proc.stdin is not None:

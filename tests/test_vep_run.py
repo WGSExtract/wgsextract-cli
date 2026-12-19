@@ -15,6 +15,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool
@@ -286,7 +287,7 @@ def test_vcf_run_writes_indexed_output_and_moves_report(tmp_path, fake_vep):
     assert _vcf_calls_fast(out) == [("1", "10", "A", "G", "0/1")]
     assert Path(f"{out}.tbi").exists()
     assert (tmp_path / "WGSEv6" / "s_vep.vcf_summary.html").exists()
-    assert not list((tmp_path / "WGSEv6").glob(".wgse_vep_*"))
+    assert not list((tmp_path / "WGSEv6").glob(".wgse_*"))
     [cmd] = fake_vep()
     assert _value(cmd, "-i") == vcf
     assert Path(_value(cmd, "-o")).parent.name.startswith(".wgse_stage_")
@@ -477,7 +478,9 @@ def test_1125_vep_output_is_staged_on_destination_without_move(
         expected.append(name + ".tbi")
         assert _vcf_calls_fast(out / name) == [("1", "10", "A", "G", "0/1")]
     assert sorted(p.name for p in out.iterdir()) == sorted(expected)
-    assert sorted(moves) == sorted(expected[1:3])
+    assert sorted(moves) == sorted(
+        ["report_summary.html", "report_warnings.txt", *expected[1:3]]
+    )
     assert list(scratch.iterdir()) == []
 
 
@@ -503,6 +506,8 @@ def test_1125_forced_vep_failure_keeps_old_output_and_index_and_reruns(
     final = out / "s_vep.vcf.gz"
     index = Path(str(final) + ".tbi")
     original = (final.read_bytes(), index.read_bytes())
+    summary = out / "s_vep.vcf_summary.html"
+    summary.write_bytes(b"old summary")
     token = api.CancelToken()
     real_run, real_replace = vep.run_command, os.replace
     real_popen = _vep_resources.popen
@@ -546,6 +551,7 @@ def test_1125_forced_vep_failure_keeps_old_output_and_index_and_reruns(
         result = api.annotate.vep(params, cancel=token, check=False)
     assert result.status == ("cancelled" if failure == "cancel" else "failed")
     assert (final.read_bytes(), index.read_bytes()) == original
+    assert summary.read_bytes() == b"old summary"
     assert not list(out.glob(".wgse_*"))
     assert list(scratch.iterdir()) == []
     if failure == "bgzip":
@@ -600,9 +606,20 @@ api.annotate.vep(AnnotateVepParams(input=Path(sys.argv[1]), outdir=Path(sys.argv
                     pytest.fail("VEP did not reach the private output stage")
                 time.sleep(0.01)
         finally:
+            # Tools start in their own session, outside the launcher process group.
+            descendants = (
+                psutil.Process(proc.pid).children(recursive=True)
+                if proc.poll() is None
+                else []
+            )
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
+            for child in descendants:
+                with suppress(psutil.NoSuchProcess):
+                    child.kill()
             proc.wait(timeout=10)
+            _, alive = psutil.wait_procs(descendants, timeout=10)
+            assert all(child.status() == psutil.STATUS_ZOMBIE for child in alive)
     orphaned = list(out.glob(".wgse_stage_*"))
     try:
         assert len(orphaned) == 1
@@ -679,7 +696,7 @@ def test_vep_failure_fails_the_run_and_leaves_no_output(tmp_path, fake_vep):
 
     assert len(fake_vep()) == 1
     assert not list((tmp_path / "WGSEv6").glob("s_vep*"))
-    assert not list((tmp_path / "WGSEv6").glob(".wgse_vep_*"))
+    assert not list((tmp_path / "WGSEv6").glob(".wgse_*"))
 
 
 def test_failed_tab_run_is_retried_next_time(tmp_path, fake_vep):

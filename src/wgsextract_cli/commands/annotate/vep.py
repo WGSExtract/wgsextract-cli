@@ -543,47 +543,54 @@ def _run_vep_on_input(
                 if params.vcf_type == "auto"
                 else params.vcf_type
             )
-            # Write on the destination volume; publish only after indexing and
-            # moving reports out of the private stage.
-            vep_output = stack.enter_context(
-                atomic_output(final_output, private_staging=True)
-            )
-            vep_cmd = _build_vep_command(
-                params,
-                vep_input_vcf,
-                vep_output,
-                vcf_type,
-                lib,
-                threads,
-                assembly=assembly,
-                cache_dir=cache_dir,
-                calling_fasta=calling_fasta,
-            )
-            if params.format == "vcf":
-                # bgzipped as it's written: a genome's uncompressed VEP VCF is
-                # ~25 GB.
-                vep_cmd += ["--compress_output", "bgzip"]
-            env = None
-            if engine.name == "ensembl":
-                # VEP can use both --config and $HOME/.vep/vep.ini in the
-                # same run. Isolate the default without overriding a dir
-                # or plugin location explicitly selected by the user.
-                Path(work, ".vep").mkdir()
-                env = {k: v for k, v in os.environ.items() if not k.startswith("VEP_")}
-                env["HOME"] = work
-                if not _ensembl_uses_explicit_dir(raw_args):
-                    # Preserve the original plugin path when scratch contains
-                    # spaces; Ensembl splits unquoted plugin globs on spaces.
-                    env["VEP_DIR_PLUGINS"] = str(Path.home() / ".vep" / "Plugins")
-            logging.info(LOG_MESSAGES["vep_running"].format(command=" ".join(vep_cmd)))
-            run_command(vep_cmd, env=env)
+            # Reports stay in scratch until the result and index publish successfully.
+            with atomic_output(final_output, private_staging=True) as vep_output:
+                vep_cmd = _build_vep_command(
+                    params,
+                    vep_input_vcf,
+                    vep_output,
+                    vcf_type,
+                    lib,
+                    threads,
+                    assembly=assembly,
+                    cache_dir=cache_dir,
+                    calling_fasta=calling_fasta,
+                )
+                if params.format == "vcf":
+                    # bgzipped as it's written: a genome's uncompressed VEP VCF is
+                    # ~25 GB.
+                    vep_cmd += ["--compress_output", "bgzip"]
+                env = None
+                if engine.name == "ensembl":
+                    # VEP can use both --config and $HOME/.vep/vep.ini in the
+                    # same run. Isolate the default without overriding a dir
+                    # or plugin location explicitly selected by the user.
+                    Path(work, ".vep").mkdir()
+                    env = {
+                        k: v for k, v in os.environ.items() if not k.startswith("VEP_")
+                    }
+                    env["HOME"] = work
+                    if not _ensembl_uses_explicit_dir(raw_args):
+                        # Preserve the original plugin path when scratch contains
+                        # spaces; Ensembl splits unquoted plugin globs on spaces.
+                        env["VEP_DIR_PLUGINS"] = str(Path.home() / ".vep" / "Plugins")
+                logging.info(
+                    LOG_MESSAGES["vep_running"].format(command=" ".join(vep_cmd))
+                )
+                run_command(vep_cmd, env=env)
 
-            if params.format == "vcf":
-                run_command(["tabix", "-f", "-p", "vcf", vep_output])
-            # VEP's report files go beside the output.
+                if params.format == "vcf":
+                    run_command(["tabix", "-f", "-p", "vcf", vep_output])
+                # VEP's report files go beside the output; retain them past stage cleanup.
+                for suffix in ("_summary.html", "_warnings.txt"):
+                    if Path(vep_output + suffix).exists():
+                        move_file(
+                            vep_output + suffix, str(Path(work, "report" + suffix))
+                        )
             for suffix in ("_summary.html", "_warnings.txt"):
-                if Path(vep_output + suffix).exists():
-                    move_file(vep_output + suffix, output_file + suffix)
+                report = Path(work, "report" + suffix)
+                if report.exists():
+                    move_file(str(report), output_file + suffix)
     except _VepCacheMissingError:
         raise
     except (OSError, subprocess.SubprocessError, WGSExtractError, ValueError) as e:
