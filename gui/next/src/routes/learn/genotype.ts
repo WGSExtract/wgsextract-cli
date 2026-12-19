@@ -1,0 +1,16 @@
+export type IllustrativeGenotype = "./." | "0/0" | "0/1" | "1/1";
+
+// Teaching thresholds only: real callers also weigh qualities and other evidence.
+export function deriveGenotypeSupport(referenceReads: number, alternateReads: number) {
+  const total = referenceReads + alternateReads;
+  const alternateFraction = total === 0 ? 0 : alternateReads / total;
+  const genotype: IllustrativeGenotype =
+    total < 2 ? "./." : alternateFraction < 0.2 ? "0/0" : alternateFraction > 0.8 ? "1/1" : "0/1";
+  const explanationKey = {
+    "./.": "next.ui.learn.genotype.no-call",
+    "0/0": "next.ui.learn.genotype.reference-call",
+    "0/1": "next.ui.learn.genotype.mixed-call",
+    "1/1": "next.ui.learn.genotype.alternate-call",
+  }[genotype];
+  return { total, alternateFraction, genotype, explanationKey };
+}

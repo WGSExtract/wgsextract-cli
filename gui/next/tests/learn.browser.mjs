@@ -354,3 +354,43 @@ test(
     assert.ok(inView, "The pileup opens just below the top of the reading pane");
   }
 );
+
+test("Learn genotype support responds to keyboard sliders offline and fits mobile", async (t) => {
+  const [url, browser] = await runConcurrent([startPreview(t), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const externalRequests = [];
+  await page.route(/^https?:\/\//, async (route) => {
+    if (new URL(route.request().url()).origin !== new URL(url).origin) {
+      externalRequests.push(route.request().url());
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.goto(`${url}/next/learn/variants`);
+  const diagram = page.locator('[data-diagram="genotype-support"]');
+  const reference = diagram.getByRole("slider", { name: "Reference A reads" });
+  const alternate = diagram.getByRole("slider", { name: "Alternate G reads" });
+  const state = diagram.getByRole("status");
+  await state.getByText("0/1", { exact: true }).waitFor();
+  await reference.focus();
+  await page.keyboard.press("Home");
+  await alternate.focus();
+  await page.keyboard.press("Home");
+  await state.getByText("./.", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await state.getByText("No call: fewer than two reads.", { exact: true }).waitFor();
+  await page.keyboard.press("End");
+  await state.getByText("1/1", { exact: true }).waitFor();
+  await reference.focus();
+  await page.keyboard.press("End");
+  await state.getByText("0/1", { exact: true }).waitFor();
+  await alternate.focus();
+  await page.keyboard.press("Home");
+  await state.getByText("0/0", { exact: true }).waitFor();
+  assert.match(await state.innerText(), /A: 12 reads; G: 0 reads; total: 12/);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await assertMainFits(page);
+    await diagram.screenshot({ path: `../../out/2780/genotype-${colorScheme}.png` });
+  }
+  assert.deepEqual(externalRequests, []);
+});

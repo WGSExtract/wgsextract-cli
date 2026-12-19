@@ -5795,6 +5795,17 @@
 "next.ui.jobs.statesPage.review-jobs" = "Überprüfung von Arbeitsplätzen"  # i18n-source-hash:71890d1f
 "next.ui.jobs.statesPage.search-when-no-library-items-match" = "Suche, wenn keine Bibliothekselemente übereinstimmen"  # i18n-source-hash:2203a943
 "next.ui.jobs.statesPage.try-a-different-name-or-part" = "Versuchen Sie einen anderen Namen oder einen Teil des Dateinamens."  # i18n-source-hash:af85773d
+"next.ui.learn.genotype.alternate-call" = "Homozygot alternativ (G/G): mehr als 80% der Reads unterstützen G."  # i18n-source-hash:9e03141d
+"next.ui.learn.genotype.alternate-reads" = "Reads mit alternativer Base G"  # i18n-source-hash:442ead11
+"next.ui.learn.genotype.caveat" = "Nur zur Veranschaulichung, kein echter Variant Caller. Diese vereinfachten Schwellenwerte messen keine Konfidenz. Echte Aufrufe berücksichtigen auch Basenqualität, Mappingqualität und weitere Hinweise."  # i18n-source-hash:12767d6d
+"next.ui.learn.genotype.instructions" = "Ändern Sie die Anzahl der Reads an einer Position. Jeder Balken steht für einen Read; der Buchstabe zeigt seine Base an dieser Position."  # i18n-source-hash:7b3a9e49
+"next.ui.learn.genotype.mixed-call" = "Heterozygot (A/G): 20% bis 80% der Reads unterstützen G, einschließlich der Grenzwerte."  # i18n-source-hash:8711d3c8
+"next.ui.learn.genotype.no-call" = "Kein Aufruf: weniger als zwei Reads."  # i18n-source-hash:624f3d4f
+"next.ui.learn.genotype.reference-call" = "Homozygot Referenz (A/A): weniger als 20% der Reads unterstützen G."  # i18n-source-hash:c50f06a2
+"next.ui.learn.genotype.reference-reads" = "Reads mit Referenzbase A"  # i18n-source-hash:8c777cd4
+"next.ui.learn.genotype.result" = "Veranschaulichter Genotyp:"  # i18n-source-hash:e09eddaa
+"next.ui.learn.genotype.support" = "A: %{reference} Reads; G: %{alternate} Reads; insgesamt: %{total}."  # i18n-source-hash:329033f4
+"next.ui.learn.genotype.title" = "Leseunterstützung und Genotyp"  # i18n-source-hash:677dd242
 "next.ui.references.references.bwa" = "bwa"  # i18n-ignore
 "next.ui.references.references.bwa-mem2" = "bwa-mem2"  # i18n-ignore
 "next.ui.references.vepCache.embl-ebi" = "EMBL-EBI"  # i18n-ignore
