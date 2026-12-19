@@ -1977,7 +1977,7 @@ func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testi
 //  3. A native job submission queued behind ws.admissionGate during restart wakes up to
 //     409 workspace_changed and never admits against the old generation.
 func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmission(t *testing.T) {
-	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error) (*Server, *jobs.Manager, string, *httptest.Server) {
+	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error, resultHandler http.HandlerFunc) (*Server, *jobs.Manager, string, *httptest.Server) {
 		t.Helper()
 		tmp := t.TempDir()
 		cfgPath := filepath.Join(tmp, "config.toml")
@@ -1986,6 +1986,10 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		}
 		fakeUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/v1/jobs/job-1" && resultHandler != nil {
+				resultHandler(w, r)
+				return
+			}
 			_, _ = w.Write([]byte(`{"jobs":[]}`))
 		}))
 		t.Cleanup(fakeUp.Close)
@@ -2013,11 +2017,15 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			},
 		}
 
+		nativeMgr := mgr
+		if resultHandler != nil {
+			nativeMgr = nil // Exercise the upstream terminal read while that listener is still live.
+		}
 		srv, err := New(Config{
 			APIToken:           testDesktopToken,
 			UpstreamURL:        upURL,
 			UpstreamToken:      "up-token-gen1-abcdefghijklmnopqrstuvwxyz",
-			NativeJobManager:   mgr,
+			NativeJobManager:   nativeMgr,
 			PreflightEvaluator: pf,
 			JobServerLifecycle: &JobServerLifecycle{
 				Stop: onStop,
@@ -2034,15 +2042,37 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 	}
 
 	t.Run("drains-result-reader-before-restart", func(t *testing.T) {
+		// #2294 / #2232: exercise the route's reader lease, not just the drain helper.
+		resultStarted := make(chan struct{})
+		releaseResult := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
+		defer releaseReader()
 		var stopCalled atomic.Bool
 		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
 			stopCalled.Store(true)
 			return nil
+		}, func(w http.ResponseWriter, r *http.Request) {
+			close(resultStarted)
+			select {
+			case <-releaseResult:
+				_, _ = w.Write([]byte(`{"id":"job-1","op":"report/make","status":"succeeded","result":{"outputs":[]}}`))
+			case <-r.Context().Done():
+			}
 		})
 
 		ws := srv.snapshotWorkspace()
-		releaseReader := srv.acquireResultReader(ws.generation)
-		defer releaseReader()
+		resultRec := httptest.NewRecorder()
+		resultDone := make(chan struct{})
+		go func() {
+			defer close(resultDone)
+			srv.Handler().ServeHTTP(resultRec, desktopJSONRequest(context.Background(), http.MethodGet, "/api/next/jobs/job-1/report", nil, nil))
+		}()
+		select {
+		case <-resultStarted:
+		case <-resultDone:
+			t.Fatalf("result route returned before reaching upstream: %d %s", resultRec.Code, resultRec.Body.String())
+		}
 
 		waitingOnReader := make(chan uint64, 1)
 		srv.onResultReaderWait = func(gen uint64) {
@@ -2055,14 +2085,23 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		}()
 
 		// Synchronize directly on waitForResultReaders observing active reader count > 0.
-		if waitGen := <-waitingOnReader; waitGen != ws.generation {
-			t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+		select {
+		case waitGen := <-waitingOnReader:
+			if waitGen != ws.generation {
+				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+			}
+		case outcome := <-outcomeCh:
+			t.Fatalf("restart returned %q before the pending terminal-result read completed", outcome)
 		}
 		if stopCalled.Load() {
 			t.Fatal("applyAllowedRoots stopped upstream while result reader was still active")
 		}
 
 		releaseReader()
+		<-resultDone
+		if resultRec.Code != http.StatusNotFound || !strings.Contains(resultRec.Body.String(), `"code":"not_found"`) {
+			t.Fatalf("terminal result must be read before restart, got %d %s", resultRec.Code, resultRec.Body.String())
+		}
 		if got := <-outcomeCh; got != "applied" {
 			t.Fatalf("expected applyAllowedRoots=applied after reader released, got %q", got)
 		}
@@ -2079,7 +2118,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
 			stopCalled.Store(true)
 			return nil
-		})
+		}, nil)
 
 		ws := srv.snapshotWorkspace()
 		releaseReader := srv.acquireResultReader(ws.generation)
@@ -2118,7 +2157,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			close(inStop)
 			<-releaseStop
 			return nil
-		})
+		}, nil)
 
 		ws := srv.snapshotWorkspace()
 		restartDone := make(chan string, 1)
