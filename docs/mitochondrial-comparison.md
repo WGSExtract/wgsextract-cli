@@ -1,9 +1,17 @@
 # mtDNA comparison foundation
 
-The ranking core for closest published mitogenomes is in place, but no
-`--closest` option uses it yet. The owner-approved first step for #2167 was
-shared indel normalization, not a SNP-only comparison. These internal helpers
-do not change `lineage mt` or its HaploGrep result.
+`lineage mt --closest [N]` ranks the published mitogenomes in mitoLEAF
+Table S4 against the sample (N defaults to 10). It needs `--contamination` on
+a BAM or CRAM called on the rCRS, because the sample comes from mutserve's
+calls and per-position read table, and the table installed with
+`wgsextract data get mitoleaf` (or download permission). It writes
+`closest_mitogenomes.tsv` (accession, haplogroup, distance, compared
+positions, and differences as `position:sample/published`),
+`closest_mitogenomes_skipped.tsv` (accession and reason) and
+`details.closest_mitogenomes` in the result. When fewer than 95% of unmasked
+positions are callable it warns with the measured percentage and writes no
+ranking. The HaploGrep result is unchanged. The owner-approved first step for
+#2167 was shared indel normalization, not a SNP-only comparison.
 
 ## Indel representation
 

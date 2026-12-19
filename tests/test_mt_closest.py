@@ -239,3 +239,39 @@ def test_sample_from_mutserve_evidence_uses_depth_and_levels() -> None:
     assert built.variants == normalize_notation(["73G"])
     assert built.mixed_sites == (MtMixedSite(16129, "G", "A", 0.40),)
     assert built.callable_positions == frozenset(range(1, 2000)) - {200, 1000}
+
+
+def test_lineage_closest_writes_ranking_and_skipped_records(
+    tmp_path, monkeypatch
+) -> None:
+    from wgsextract_cli.commands._lineage import closest
+    from wgsextract_cli.core import mitoleaf
+    from wgsextract_cli.core import mt_heteroplasmy as mt
+
+    monkeypatch.setattr(mt, "load_evidence", lambda calls, raw: object())
+    monkeypatch.setattr(closest, "sample_from_evidence", lambda evidence: sample("73G"))
+    monkeypatch.setattr(mitoleaf, "ensure_table", lambda library: tmp_path / "t")
+    monkeypatch.setattr(
+        mitoleaf,
+        "read_records",
+        lambda path: mitoleaf.MitoleafRecords(
+            (record("B2", "73G"), record("A1")),
+            (mitoleaf.SkippedRecord("C3", "Overlapping"),),
+        ),
+    )
+    details, outputs = closest.rank([], mt.RCRS, tmp_path, 1, None)
+    assert [role for _, role in outputs] == [
+        closest.SKIPPED_ROLE,
+        closest.MATCHES_ROLE,
+    ]
+    assert (
+        (tmp_path / closest.MATCHES)
+        .read_text()
+        .splitlines()[1]
+        .startswith("B2\tH1\t0\t")
+    )
+    assert (tmp_path / closest.SKIPPED).read_text() == (
+        "accession\treason\nC3\tOverlapping\n"
+    )
+    assert details["records_skipped"] == 1
+    assert [m["accession"] for m in details["matches"]] == ["B2"]
