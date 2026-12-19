@@ -373,6 +373,22 @@ def test_multiallelic_counts_include_all_requested_alts() -> None:
 
 
 @needs_htslib
+@pytest.mark.parametrize("contig", ["chrX", "chrY", "chrM"])
+def test_non_autosomal_read_evidence_is_not_assessed(
+    tmp_path: Path, contig: str
+) -> None:
+    sample = snp_sample(tmp_path, contig=contig)
+    alignment = AlignmentReads.checked(Path(sample.bam), Path(sample.ref))
+    (row,) = collect(alignment, [Site(contig, 800)], tmp_path)
+    assert (row["state"], row["reason"], row["depth"], row["callable"]) == (
+        "not_assessed",
+        "unsupported_ploidy",
+        None,
+        False,
+    )
+
+
+@needs_htslib
 def test_raw_saturation_and_out_of_range_sites(tmp_path: Path) -> None:
     fasta = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 100})
     bam = sam_to_bam(
