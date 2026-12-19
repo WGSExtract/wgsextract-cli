@@ -16,7 +16,8 @@ import pytest
 from tests.cli_helpers import run_cli
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_tools, reference_for_vcf
+from tests.htslib_helpers import needs_tools
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_annotation_helpers import (
     REVEL_HEADER,

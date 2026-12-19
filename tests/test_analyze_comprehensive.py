@@ -14,13 +14,9 @@ from typing import Any
 import pytest
 
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import (
-    needs_htslib,
-    reference_for_vcf,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.lineage_test_helpers import snp_bam_sample
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.smoke_utils import (
     REPO_ROOT,
     ensure_fake_data,

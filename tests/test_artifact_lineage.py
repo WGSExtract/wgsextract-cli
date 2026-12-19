@@ -17,13 +17,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.htslib_helpers import (
-    needs_htslib,
-    reference_for_vcf,
-    sam_to_bam,
-    snp_sample,
-    write_fasta,
-)
+from tests.htslib_helpers import needs_htslib, sam_to_bam, snp_sample, write_fasta
 from tests.lineage_test_helpers import (
     _rebase_strings,
     prepared_called_snps,
@@ -31,6 +25,7 @@ from tests.lineage_test_helpers import (
     run_cli_in_process,
     snp_bam_sample,
 )
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.session_probe_cache import install_session_probe_cache
 from tests.smoke_utils import state_directory_setting
 from tests.tool_version_cache import (

@@ -20,9 +20,10 @@ import pytest
 from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_tools, reference_for_vcf
+from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
 from tests.prepared_data import cacheable_tool
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_annotation_helpers import (
     AM_HEADER as AM_HEADER,
