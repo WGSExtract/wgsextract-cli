@@ -52,7 +52,12 @@ def check_tool(tool_name: str) -> bool:
         tools = [tool_name]
         if not _BATCH_UNUSABLE:
             tools += [t for t in _SMOKE_TOOLS if t not in {*_TOOL_CACHE, tool_name}]
-        found = _probe_availability(tools)
+        try:
+            found = _probe_availability(tools)
+        except (subprocess.SubprocessError, OSError):
+            if len(tools) == 1:
+                raise
+            found = None
         if found is None and len(tools) > 1:
             # A failed shared report says nothing about the other tools, so
             # each one is checked on its own from now on.

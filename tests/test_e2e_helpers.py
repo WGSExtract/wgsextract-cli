@@ -84,6 +84,29 @@ def test_check_tool_unusable_shared_probe_hides_no_sibling_tool(
     assert not probes[0][1]
 
 
+@pytest.mark.parametrize(
+    "error", [subprocess.TimeoutExpired("shared", 300), OSError("spawn failed")]
+)
+def test_check_tool_shared_probe_exception_falls_back(monkeypatch, error):
+    monkeypatch.setattr(smoke_utils, "_TOOL_CACHE", {})
+    monkeypatch.setattr(smoke_utils, "_BATCH_UNUSABLE", False)
+    probes = []
+
+    def run(argv, **kwargs):
+        tools = argv[3:]
+        probes.append(tools)
+        if len(tools) > 1:
+            raise error
+        return subprocess.CompletedProcess(argv, 0, "[true]", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert smoke_utils.check_tool("bcftools")
+    assert smoke_utils.check_tool("samtools")
+    assert len(probes[0]) == 11
+    assert probes[1:] == [["bcftools"], ["samtools"]]
+    assert smoke_utils._TOOL_CACHE == {"bcftools": True, "samtools": True}
+
+
 @needs_htslib
 def test_fake_data_generation_keeps_its_run_record_out_of_the_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
