@@ -223,11 +223,15 @@ def collect(
         return rows
     regions = work / "sites.bed"
     regions.write_text(
-        "".join(f"{c}\t{p - 1}\t{p}\n" for c, p in sorted(wanted)), encoding="utf-8"
+        "".join(f"{c}\t{p - 1}\t{p}\n" for c, p in sorted(wanted)),
+        encoding="utf-8",
+        newline="\n",
     )
     positions = work / "sites.regions"
     positions.write_text(
-        "".join(f"{c}:{p}-{p}\n" for c, p in sorted(wanted)), encoding="utf-8"
+        "".join(f"{c}:{p}-{p}\n" for c, p in sorted(wanted)),
+        encoding="utf-8",
+        newline="\n",
     )
     fasta = run_command(
         ["samtools", "faidx", "-r", str(positions), alignment.reference],
@@ -266,7 +270,9 @@ def collect(
     if not wanted:
         return rows
     regions.write_text(
-        "".join(f"{c}\t{p - 1}\t{p}\n" for c, p in sorted(wanted)), encoding="utf-8"
+        "".join(f"{c}\t{p - 1}\t{p}\n" for c, p in sorted(wanted)),
+        encoding="utf-8",
+        newline="\n",
     )
     text = run_command(
         [
