@@ -16,6 +16,7 @@ sides. An indel run is dropped only when its whole footprint is excluded.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -62,12 +63,17 @@ _BAND_SLACK = 32
 class MtClosestInsufficientEvidenceError(ValueError):
     """The sample has too few callable unmasked positions to rank."""
 
-    def __init__(self, callable_fraction: float) -> None:
-        self.callable_fraction = callable_fraction
+    def __init__(self, callable_positions: int, unmasked_positions: int) -> None:
+        self.callable_positions = callable_positions
+        self.unmasked_positions = unmasked_positions
+        self.callable_fraction = callable_positions / unmasked_positions
+        # Round down so a shortfall never displays as the 95% threshold.
+        percent = math.floor(self.callable_fraction * 10_000) / 100
         super().__init__(
-            f"Only {callable_fraction:.2%} of unmasked mtDNA positions are "
-            f"callable; --closest needs at least "
-            f"{MT_CLOSEST_MIN_CALLABLE_FRACTION:.0%}."
+            f"Only {callable_positions:,} of {unmasked_positions:,} unmasked "
+            f"mtDNA positions ({percent:.2f}%) are callable; --closest needs "
+            f"at least {MT_CLOSEST_MIN_CALLABLE_FRACTION:.0%}, so no published "
+            "mitogenomes were compared."
         )
 
 
@@ -483,11 +489,25 @@ def compare_haplotypes(
         flank *= 2
 
 
-def callable_fraction(sample_callable: Iterable[int]) -> float:
-    """Callable share of rCRS positions outside the comparison mask."""
+def callable_counts(sample_callable: Iterable[int]) -> tuple[int, int]:
+    """Callable and total rCRS positions outside the comparison mask."""
     length = len(pinned_sequences()[0])
     unmasked = frozenset(range(1, length + 1)) - MT_COMPARISON_EXCLUDED_POSITIONS
-    return len(unmasked.intersection(sample_callable)) / len(unmasked)
+    return len(unmasked.intersection(sample_callable)), len(unmasked)
+
+
+def callable_fraction(sample_callable: Iterable[int]) -> float:
+    """Callable share of rCRS positions outside the comparison mask."""
+    callable_positions, unmasked = callable_counts(sample_callable)
+    return callable_positions / unmasked
+
+
+def require_enough_evidence(sample: MtSampleHaplotype) -> float:
+    """The callable fraction, or MtClosestInsufficientEvidenceError below 95%."""
+    callable_positions, unmasked = callable_counts(sample.callable_positions)
+    if callable_positions / unmasked < MT_CLOSEST_MIN_CALLABLE_FRACTION:
+        raise MtClosestInsufficientEvidenceError(callable_positions, unmasked)
+    return callable_positions / unmasked
 
 
 def rank_closest(
@@ -499,9 +519,7 @@ def rank_closest(
     if top < 1:
         raise ValueError("--closest needs a positive number of records")
     _ALIGNMENTS.clear()
-    fraction = callable_fraction(sample.callable_positions)
-    if fraction < MT_CLOSEST_MIN_CALLABLE_FRACTION:
-        raise MtClosestInsufficientEvidenceError(fraction)
+    fraction = require_enough_evidence(sample)
     length = len(pinned_sequences()[0])
     mixed = frozenset(
         p

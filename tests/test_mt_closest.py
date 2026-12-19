@@ -93,7 +93,9 @@ def test_mask_exclusion_on_both_sides() -> None:
 def test_callable_threshold_refuses_with_measured_percentage() -> None:
     unmasked = sorted(ALL_POSITIONS - MT_COMPARISON_EXCLUDED_POSITIONS)
     callable_positions = unmasked[: int(len(unmasked) * 0.9)]
-    with pytest.raises(MtClosestInsufficientEvidenceError, match=r"90\.00%"):
+    with pytest.raises(
+        MtClosestInsufficientEvidenceError, match=r"14,828 of 16,476 .*\(89\.99%\)"
+    ):
         rank_closest(sample(callable_positions=callable_positions), [record("A1")])
     enough = unmasked[: int(len(unmasked) * 0.96)]
     assert rank_closest(sample(callable_positions=enough), [record("A1")]).matches
@@ -427,3 +429,36 @@ def test_sample_events_that_collide_after_normalization_fail_loudly(
     )
     with pytest.raises(MtSampleEventConflictError, match=str(first[0])):
         sample_from_evidence(evidence)
+
+
+def test_insufficient_evidence_shows_shortfall_below_threshold() -> None:
+    error = MtClosestInsufficientEvidenceError(15_652, 16_476)
+    assert "15,652 of 16,476 unmasked mtDNA positions (94.99%)" in str(error)
+
+
+def test_lineage_closest_refuses_before_the_table_and_logs(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    import logging
+
+    from wgsextract_cli.commands._lineage import closest
+    from wgsextract_cli.core import mitoleaf
+    from wgsextract_cli.core import mt_heteroplasmy as mt
+
+    def no_table(library):
+        raise AssertionError("the table must not be resolved or downloaded")
+
+    monkeypatch.setattr(mt, "load_evidence", lambda calls, raw: object())
+    monkeypatch.setattr(
+        closest,
+        "sample_from_evidence",
+        lambda evidence: sample(callable_positions=range(1, 1001)),
+    )
+    monkeypatch.setattr(mitoleaf, "ensure_table", no_table)
+    with caplog.at_level(logging.WARNING):
+        details, outputs = closest.rank([], mt.RCRS, tmp_path, 10, None)
+    assert outputs == []
+    assert details["records_compared"] == 0
+    assert "matches" not in details
+    assert "no published mitogenomes were compared" in caplog.text
+    assert list(tmp_path.iterdir()) == []

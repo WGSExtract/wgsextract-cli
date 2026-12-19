@@ -17,9 +17,10 @@ from wgsextract_cli.core.mt_closest import (
     MtDifference,
     MtSampleEventConflictError,
     rank_closest,
+    require_enough_evidence,
     sample_from_evidence,
 )
-from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.result_context import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
 MATCHES = "closest_mitogenomes.tsv"
@@ -55,6 +56,17 @@ def rank(
         sample = sample_from_evidence(evidence)
     except MtSampleEventConflictError as error:
         raise WGSExtractError(f"--closest: {error}") from error
+    # Refuse before resolving, downloading or reading the table.
+    try:
+        require_enough_evidence(sample)
+    except MtClosestInsufficientEvidenceError as error:
+        warn("mt_closest_insufficient_evidence", str(error))
+        return {
+            "refused": str(error),
+            "callable_positions": error.callable_positions,
+            "unmasked_positions": error.unmasked_positions,
+            "records_compared": 0,
+        }, []
     table = mitoleaf.ensure_table(library)
     published = mitoleaf.read_records(table)
     details: dict[str, object] = {
@@ -74,11 +86,7 @@ def rank(
         writer.writerow(["accession", "reason"])
         writer.writerows((s.accession, s.reason) for s in published.skipped_records)
     written.append((skipped_path, SKIPPED_ROLE))
-    try:
-        report = rank_closest(sample, published.records, top)
-    except MtClosestInsufficientEvidenceError as error:
-        current_result().warn("mt_closest_insufficient_evidence", str(error))
-        return details | {"refused": str(error)}, written
+    report = rank_closest(sample, published.records, top)
     matches_path = outdir / MATCHES
     with matches_path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
