@@ -331,16 +331,29 @@ The default keeps the source build. An unambiguous exact chip-coordinate
 fingerprint takes precedence over a contradictory header, with a warning.
 Otherwise the build must be declared in the file or supplied with `--source-build`;
 assumed defaults and closest-revision guesses are not used. Conflicting explicit
-builds are rejected. Same-build local chip templates, when available, are checked
-for conflicting marker coordinates. Without such a template, a declared build
-is not independent coordinate verification; check the original export's build.
-REF agreement alone is never used to guess a build.
+builds are rejected. A confidently matched same-build local template checks SNP
+coordinates only: I/D codes, no-calls and non-primary chromosomes do not test a
+build. At least 1,000 shared SNP markers are required for template verification
+or a whole-file refusal. Above 1% discordant coordinates, export is refused with
+counts and example marker IDs. Otherwise discordant markers are masked as
+`template_coordinate_conflict`, never moved. Independently, a chromosome with
+at least 50 shared SNP markers and more than 10% discordance is masked in full
+as `template_chrom_conflict`, including its untemplated sites. Masked sites are
+counted and reported with a warning and template positions in the audit.
+
+With less than 1,000 shared SNP markers, the build evidence remains declaration-only;
+individual discordances and suspect chromosomes are still masked. Without a
+matched template, a declared build is not independent coordinate verification;
+check the original export's build. REF agreement alone never chooses a build.
 
 REF comes from a matching indexed local FASTA (`--ref`) or the packaged build 37
 or build 38 reference-base table. An explicit FASTA must have a recognizable
 matching build and an existing `.fai`; missing or non-ACGT reference sites appear
 only in the audit. Reference tables cover array sites, not every genome position.
-No reference downloads are started. Opt-in `--target` uses local chains,
+No reference downloads are started. If samtools is missing, a packaged table is
+used instead of a selected FASTA, with a warning for explicit `--ref`. Builds
+without a packaged table require samtools to read the FASTA.
+Opt-in `--target` uses local chains,
 requiring a unique same-chromosome placement. Inversions complement calls once,
 after source strand correction; destination REF is looked up again. Unmapped,
 ambiguous and colliding placements remain in the audit, not the VCF.
@@ -368,6 +381,7 @@ input:
 - `<stem>_microarray.vcf.gz` and `.csi`: sorted BGZF SNP VCF with GT and
   `WGSE_STRAND`, `WGSE_PAL`, `WGSE_STATUS`, `WGSE_INVERTED` annotations.
 - `<stem>_microarray_sites.tsv`: marker IDs, source and destination positions,
+  discordant template coordinates (`template_pos`, or `.` when not applicable),
   source orientation, chain inversion, known probe pair or `unknown`, and outcome
   for every deduplicated input site, including sites not written to VCF.
 - The usual result card and manifest, with build evidence and outcome counts.

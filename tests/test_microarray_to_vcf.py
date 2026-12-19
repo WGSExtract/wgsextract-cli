@@ -14,6 +14,7 @@ from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.core.microarray.raw_parse import parse_raw_file
 from wgsextract_cli.core.microarray.raw_vcf_export import (
+    check_template_coordinates,
     checked_source_build,
     export_raw_vcf,
 )
@@ -264,7 +265,9 @@ def test_exact_fingerprint_wins_header_and_rejects_explicit_conflict(
         checked_source_build(parsed, "38", ())
 
 
-def test_matching_template_rejects_mixed_coordinates(tmp_path: Path) -> None:
+def test_small_template_overlap_does_not_claim_build_verification(
+    tmp_path: Path,
+) -> None:
     from wgsextract_cli.core.microarray.revisions import Candidate, load_catalogue
 
     raw = _raw(tmp_path, "# Reference build: GRCh37\nrs1\t1\t1\tAG\nrs2\t1\t3\tAA\n")
@@ -279,8 +282,10 @@ def test_matching_template_rejects_mixed_coordinates(tmp_path: Path) -> None:
     body = tmp_path / "raw_file_templates/body/23andMe_V3.txt"
     body.parent.mkdir(parents=True)
     body.write_text("rs1\t1\t1\nrs2\t1\t2\n", encoding="utf-8")
-    with pytest.raises(UsageError, match="wrong or mixed build"):
-        checked_source_build(parsed, None, (str(tmp_path),))
+    check = check_template_coordinates(parsed, "hg19", (str(tmp_path),))
+    assert (check.shared, check.concordant) == (2, 1)
+    assert check.discordant == {("rs2", "1", 3): "1:2"}
+    assert check.evidence("file header") == "file header"
 
 
 def test_single_allele_par_call_is_masked_not_doubled(tmp_path: Path) -> None:
@@ -370,9 +375,12 @@ def test_uncertain_template_does_not_disprove_declared_build(
     body = tmp_path / "raw_file_templates/body/23andMe_V3.txt"
     body.parent.mkdir(parents=True)
     body.write_text("rs1\t1\t1\n", encoding="utf-8")
-    assert checked_source_build(
-        replace(parsed, detection=detection), None, (str(tmp_path),)
-    ) == ("hg19", "file header")
+    parsed = replace(parsed, detection=detection)
+    assert checked_source_build(parsed, None, (str(tmp_path),)) == (
+        "hg19",
+        "file header",
+    )
+    assert check_template_coordinates(parsed, "hg19", (str(tmp_path),)).shared == 0
 
 
 def test_prefixed_fasta_contigs_duplicate_ids_and_haploid_calls(tmp_path: Path) -> None:
@@ -428,7 +436,10 @@ def test_prefixed_fasta_contigs_duplicate_ids_and_haploid_calls(tmp_path: Path) 
 
 
 def test_packaged_reference_without_samtools_even_with_local_fasta(
-    tmp_path: Path, reference: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    reference: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from wgsextract_cli.core.microarray import raw_vcf_export
 
@@ -441,6 +452,7 @@ def test_packaged_reference_without_samtools_even_with_local_fasta(
     details = export_raw_vcf(raw, out, audit, ref=str(reference))
     assert details["counts"] == {"ok": 1}
     assert str(details["reference"]).endswith("grch37.bin.gz")
+    assert "replacing the explicit --ref FASTA" in caplog.text
     records = run_command(
         ["bcftools", "query", "-f", "%REF\t[%GT]\n", str(out)], capture_output=True
     ).stdout.splitlines()
@@ -518,3 +530,196 @@ def test_to_vcf_flags_match_liftover_names(tmp_path: Path) -> None:
     )
     assert args.source_build == "37"
     assert args.target == "38"
+
+
+def _template_sample(
+    tmp_path: Path,
+    rows: list[tuple[str, str, int, str]],
+    template: list[tuple[str, str, int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, Path, tuple[str, ...]]:
+    from wgsextract_cli.core.microarray import raw_vcf_export
+    from wgsextract_cli.core.microarray.revisions import Candidate, load_catalogue
+
+    raw = _raw(
+        tmp_path,
+        "# Reference build: GRCh37\n# strand: forward\n"
+        + "".join(
+            f"{marker}\t{chrom}\t{pos}\t{gt}\n" for marker, chrom, pos, gt in rows
+        ),
+    )
+    parsed = parse_raw_file(raw)
+    revision = replace(load_catalogue()[0], build="GRCh37", template="23andMe_V3")
+    parsed = replace(
+        parsed,
+        detection=replace(
+            parsed.detection,
+            candidates=(Candidate(revision, 0.9, False, "markers"),),
+            ambiguous=False,
+        ),
+    )
+    monkeypatch.setattr(
+        raw_vcf_export, "parse_raw_file", lambda *_args, **_kwargs: parsed
+    )
+    body = tmp_path / "raw_file_templates/body/23andMe_V3.txt"
+    body.parent.mkdir(parents=True)
+    body.write_text(
+        "".join(f"{marker}\t{chrom}\t{pos}\n" for marker, chrom, pos in template),
+        encoding="utf-8",
+    )
+    fasta = tmp_path / "GRCh37.fa"
+    fasta.write_text(
+        ">1\n" + "A" * 5000 + "\n>2\n" + "A" * 5000 + "\n", encoding="utf-8"
+    )
+    run_command(["samtools", "faidx", str(fasta)])
+    return raw, fasta, (str(tmp_path),)
+
+
+@pytest.mark.parametrize("shared", [999, 1000])
+def test_isolated_template_discordance_is_masked_audited_and_warned(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    shared: int,
+) -> None:
+    template = [(f"rs{pos}", "1", pos) for pos in range(1, shared + 1)]
+    rows = [
+        (marker, chrom, 1001 if pos == 1 else pos, "AG")
+        for marker, chrom, pos in template
+    ]
+    raw, fasta, roots = _template_sample(tmp_path, rows, template, monkeypatch)
+    out, audit = tmp_path / "masked.vcf.gz", tmp_path / "audit.tsv"
+    details = export_raw_vcf(raw, out, audit, ref=str(fasta), template_roots=roots)
+    assert details["counts"] == {"ok": shared - 1, "template_coordinate_conflict": 1}
+    assert details["build_evidence"] == (
+        "file header"
+        if shared < 1000
+        else "file header; template coordinates concordant for 999 of 1000 shared markers (1 masked)"
+    )
+    assert "Masked 1 sites" in caplog.text
+    with audit.open(encoding="utf-8") as handle:
+        conflict = next(
+            row
+            for row in csv.DictReader(handle, delimiter="\t")
+            if row["marker"] == "rs1"
+        )
+    assert (
+        conflict["source_pos"],
+        conflict["target_pos"],
+        conflict["template_pos"],
+        conflict["status"],
+    ) == ("1001", "1001", "1:1", "template_coordinate_conflict")
+    query = run_command(
+        ["bcftools", "query", "-r", "1:1001", "-f", "[%GT]\t%WGSE_STATUS\n", str(out)],
+        capture_output=True,
+    ).stdout.strip()
+    assert query == "./.\ttemplate_coordinate_conflict"
+    header = run_command(
+        ["bcftools", "view", "-h", str(out)], capture_output=True
+    ).stdout
+    assert "'template_coordinate_conflict': 1" in header
+
+
+def test_two_percent_template_discordance_refuses_with_counts_and_examples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    template = [(f"rs{pos}", "1", pos) for pos in range(1, 1001)]
+    rows = [
+        (marker, chrom, pos + 1000 if pos <= 20 else pos, "AG")
+        for marker, chrom, pos in template
+    ]
+    raw, fasta, roots = _template_sample(tmp_path, rows, template, monkeypatch)
+    with pytest.raises(
+        UsageError,
+        match=r"20 of 1000 template markers \(2.00%\).*wrong or mixed build.*examples: rs1",
+    ):
+        export_raw_vcf(
+            raw,
+            tmp_path / "wrong.vcf.gz",
+            tmp_path / "audit.tsv",
+            ref=str(fasta),
+            template_roots=roots,
+        )
+
+
+@pytest.mark.parametrize("other_chrom_shared", [0, 1000])
+def test_local_chromosome_conflict_masks_untemplated_sites_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other_chrom_shared: int
+) -> None:
+    template = [
+        (f"rs1_{pos}", "1", pos) for pos in range(1, other_chrom_shared + 1)
+    ] + [(f"rs2_{pos}", "2", pos) for pos in range(1, 51)]
+    rows = [
+        (marker, chrom, pos + 100 if chrom == "2" and pos <= 10 else pos, "AG")
+        for marker, chrom, pos in template
+    ] + [("not_templated", "2", 200, "AG")]
+    raw, fasta, roots = _template_sample(tmp_path, rows, template, monkeypatch)
+    out, audit = tmp_path / "chrom.vcf.gz", tmp_path / "audit.tsv"
+    details = export_raw_vcf(raw, out, audit, ref=str(fasta), template_roots=roots)
+    counts = details["counts"]
+    assert counts == (
+        {"ok": 1000, "template_chrom_conflict": 51}
+        if other_chrom_shared
+        else {"template_chrom_conflict": 51}
+    )
+    genotypes = run_command(
+        ["bcftools", "query", "-r", "2", "-f", "[%GT]\n", str(out)], capture_output=True
+    ).stdout.splitlines()
+    assert genotypes == ["./."] * 51
+    if not other_chrom_shared:
+        assert details["build_evidence"] == "file header"
+
+
+def test_indels_no_calls_and_nonprimary_rows_do_not_test_template_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    template = [(f"rs{pos}", "1", pos) for pos in range(1, 1001)] + [
+        ("indel", "1", 4000),
+        ("missing", "1", 4001),
+        ("partial", "1", 4002),
+        ("altcontig", "1", 4003),
+    ]
+    rows = [(marker, chrom, pos, "AG") for marker, chrom, pos in template[:1000]] + [
+        ("indel", "1", 2000, "II"),
+        ("missing", "1", 2001, "--"),
+        ("partial", "1", 2002, "A-"),
+        ("altcontig", "GL1", 2003, "AG"),
+    ]
+    raw, fasta, roots = _template_sample(tmp_path, rows, template, monkeypatch)
+    details = export_raw_vcf(
+        raw,
+        tmp_path / "excluded.vcf.gz",
+        tmp_path / "audit.tsv",
+        ref=str(fasta),
+        template_roots=roots,
+    )
+    assert (
+        details["build_evidence"]
+        == "file header; template coordinates concordant for 1000 of 1000 shared markers (0 masked)"
+    )
+    assert details["counts"] == {
+        "ok": 1000,
+        "indel_code": 1,
+        "no_call": 2,
+        "unknown_ref": 1,
+    }
+
+
+def test_missing_samtools_without_packaged_build_names_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.microarray import raw_vcf_export
+
+    monkeypatch.setattr(raw_vcf_export, "get_tool_path", lambda _tool: None)
+    raw = _raw(tmp_path, "# strand: forward\nrs1\t1\t1\tAG\n")
+    fasta = tmp_path / "NCBI36.fa"
+    fasta.write_text(">1\nAAAA\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(fasta)])
+    with pytest.raises(UsageError, match="samtools is required.*no packaged"):
+        export_raw_vcf(
+            raw,
+            tmp_path / "out.vcf.gz",
+            tmp_path / "audit.tsv",
+            source_build="36",
+            ref=str(fasta),
+        )

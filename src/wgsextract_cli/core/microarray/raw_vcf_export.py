@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli import __version__
@@ -65,6 +65,7 @@ class ExportSite:
     pair: str = "unknown"
     status: str = "ok"
     inverted: bool = False
+    template_pos: str = "."
 
 
 def checked_source_build(
@@ -95,45 +96,125 @@ def checked_source_build(
         if explicit
         else "file header"
     )
-    # A local, same-build template can disprove a declaration even for a partial
-    # export. ID-only matches are not coordinate evidence on their own.
-    if (
+    return selected, evidence
+
+
+@dataclass
+class TemplateCoordinateCheck:
+    """SNP-only template evidence, never a choice of source build."""
+
+    shared: int = 0
+    concordant: int = 0
+    discordant: dict[tuple[str, str, int], str] = field(default_factory=dict)
+    conflict_chromosomes: set[str] = field(default_factory=set)
+
+    def evidence(self, declared_evidence: str) -> str:
+        if self.shared < 1000:
+            return declared_evidence
+        return (
+            f"{declared_evidence}; template coordinates concordant for "
+            f"{self.concordant} of {self.shared} shared markers "
+            f"({len(self.discordant)} masked)"
+        )
+
+
+def check_template_coordinates(
+    raw: ParsedRawFile, source: str, roots: Sequence[str]
+) -> TemplateCoordinateCheck:
+    """Count distinct primary SNP rows; indel/no-call coordinates do not test a build."""
+    check = TemplateCoordinateCheck()
+    best = raw.detection.best
+    if not (
         best
         and not raw.detection.ambiguous
         and (best.match in {"exact", "markers"} or best.score >= 0.5)
         and best.revision.template
-        and build_key(best.revision.build) == selected
+        and build_key(best.revision.build) == source
+        and roots
     ):
-        name = best.revision.template
-        info = get_template_format(name)
-        if info and roots:
-            try:
-                _head, bodies = _resolve_templates_for_format(list(roots), name, info)
-            except WGSExtractError:
-                # Missing templates are normal for an offline installation.
-                pass
-            else:
-                wanted = {row[0] for row in raw.rows}
-                coordinates: dict[str, set[tuple[str, int]]] = defaultdict(set)
-                for body in bodies:
-                    for marker, chrom, template_pos in template_rows(
-                        name, body, stream=True
-                    ):
-                        if marker in wanted:
-                            coordinates[marker].add(
-                                (normalize_chrom(chrom), int(template_pos))
-                            )
-                for marker, _raw_chrom, chrom, pos, _gt in raw.rows:
-                    if (
-                        marker in coordinates
-                        and (chrom, pos) not in coordinates[marker]
-                    ):
-                        raise UsageError(
-                            f"Marker {marker} conflicts with {BUILD_NAMES[selected]} template coordinates; the file may use a wrong or mixed build."
-                        )
-                if coordinates:
-                    evidence += "; local template coordinates checked"
-    return selected, evidence
+        return check
+    name = best.revision.template
+    info = get_template_format(name)
+    if info is None:
+        return check
+    try:
+        _head, bodies = _resolve_templates_for_format(list(roots), name, info)
+    except WGSExtractError:
+        return check  # Local templates may not be installed.
+    wanted = {row[0] for row in raw.rows}
+    coordinates: dict[str, set[tuple[str, int]]] = defaultdict(set)
+    for body in bodies:
+        for marker, chrom, template_position in template_rows(name, body, stream=True):
+            if marker in wanted:
+                coordinates[marker].add(
+                    (normalize_chrom(chrom), int(template_position))
+                )
+    shared = {
+        (marker, chrom, pos)
+        for marker, _raw_chrom, chrom, pos, gt in raw.rows
+        if chrom in PRIMARY_CHROMS
+        and pos > 0
+        and marker in coordinates
+        and not normalize_genotype(gt)[1]
+        and set(normalize_genotype(gt)[0]) <= SNV_BASES
+    }
+    by_chrom: Counter[str] = Counter()
+    discordant_by_chrom: Counter[str] = Counter()
+    for marker, chrom, pos in sorted(shared):
+        by_chrom[chrom] += 1
+        if (chrom, pos) not in coordinates[marker]:
+            check.discordant[(marker, chrom, pos)] = ",".join(
+                f"{template_chrom}:{template_pos}"
+                for template_chrom, template_pos in sorted(coordinates[marker])
+            )
+            discordant_by_chrom[chrom] += 1
+    check.shared = len(shared)
+    check.concordant = check.shared - len(check.discordant)
+    # The overlap floor also applies to refusal: one of two markers cannot
+    # establish a wrong build. Chromosome masking has its own local floor.
+    if check.shared >= 1000 and len(check.discordant) * 100 > check.shared:
+        examples = ", ".join(key[0] for key in list(check.discordant)[:5])
+        raise UsageError(
+            f"{len(check.discordant)} of {check.shared} template markers "
+            f"({100 * len(check.discordant) / check.shared:.2f}%) disagree with "
+            f"{BUILD_NAMES[source]} coordinates; the file may use a wrong or mixed build "
+            f"(examples: {examples})."
+        )
+    check.conflict_chromosomes = {
+        chrom
+        for chrom, count in by_chrom.items()
+        if count >= 50 and discordant_by_chrom[chrom] * 10 > count
+    }
+    return check
+
+
+def apply_template_conflicts(
+    sites: list[ExportSite], check: TemplateCoordinateCheck
+) -> None:
+    """Mask without moving coordinates, including untemplated sites on a suspect chromosome."""
+    counts: Counter[str] = Counter()
+    for site in sites:
+        positions = {
+            check.discordant[key]
+            for marker in site.marker.split(";")
+            if (key := (marker, site.chrom, site.source_pos)) in check.discordant
+        }
+        if positions:
+            site.template_pos = ",".join(sorted(positions))
+        if site.chrom in check.conflict_chromosomes:
+            site.status = "template_chrom_conflict"
+        elif positions:
+            site.status = "template_coordinate_conflict"
+        else:
+            continue
+        counts[site.status] += 1
+    if counts:
+        warn(
+            "microarray_template_conflicts",
+            f"Masked {sum(counts.values())} sites after template-coordinate checks "
+            f"({len(check.discordant)} discordant of {check.shared} shared SNP markers; "
+            f"{len(check.conflict_chromosomes)} conflicting chromosomes).",
+        )
 
 
 def _sites(raw: ParsedRawFile, source: str) -> list[ExportSite]:
@@ -251,7 +332,10 @@ def export_raw_vcf(
     target = build_key(target) or source
     if target not in BUILD_NAMES:
         raise UsageError("Unsupported --target.")
+    template_check = check_template_coordinates(raw, source, template_roots)
+    evidence = template_check.evidence(evidence)
     sites = _sites(raw, source)
+    apply_template_conflicts(sites, template_check)
     chains = _lift(sites, source, target, ref)
     fasta = find_local_fasta_for_build(target, ref)
     if (
@@ -267,6 +351,15 @@ def export_raw_vcf(
         if site.pos > 0 and site.chrom in PRIMARY_CHROMS:
             positions[site.chrom].append(site.pos)
     if fasta is not None and not get_tool_path("samtools"):
+        if load_ref_bases(target) is None:
+            raise UsageError(
+                "samtools is required to read the selected FASTA; no packaged reference-base table is available for this build."
+            )
+        if ref is not None:
+            warn(
+                "microarray_reference_fallback",
+                "samtools is missing; replacing the explicit --ref FASTA with the packaged reference-base table.",
+            )
         fasta = None
     table = load_ref_bases(target) if fasta is None else None
     bases = fetch_fasta_bases(fasta, positions) if fasta else {}
@@ -289,6 +382,7 @@ def export_raw_vcf(
                 "chrom",
                 "source_pos",
                 "target_pos",
+                "template_pos",
                 "strand",
                 "chain_inverted",
                 "probe_pair",
@@ -309,7 +403,7 @@ def export_raw_vcf(
                 if table
                 else None
             )
-            if site.pos and not base:
+            if site.pos and not base and not site.status.startswith("template_"):
                 site.status = "unknown_ref"
             if (
                 base
@@ -326,6 +420,7 @@ def export_raw_vcf(
                     site.chrom,
                     site.source_pos,
                     site.pos or ".",
+                    site.template_pos,
                     site.strand,
                     int(site.inverted),
                     site.pair,
