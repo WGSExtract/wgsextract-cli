@@ -17,7 +17,7 @@ import hashlib
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
@@ -152,7 +152,7 @@ def default_hfasta_metadata(
         meta["name"] = sample_label
     if reference_code:
         meta["reference"] = reference_code
-    meta["assembly_date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    meta["assembly_date"] = datetime.now(UTC).strftime("%Y-%m-%d")
     meta["assembly_type"] = "haploid"
     meta["target"] = target_display_name(target)
     meta["format"] = HAPLOID_FASTA_FORMAT_VERSION

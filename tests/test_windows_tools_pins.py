@@ -1,10 +1,10 @@
 """Keep GKL pins in GATK, including a GKL-only tool release."""
 
 import importlib.util
+import tomllib
 from pathlib import Path
 
 import pytest
-import tomllib
 
 
 @pytest.mark.parametrize("complete", [True, False])

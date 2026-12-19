@@ -90,6 +90,7 @@ DOCS_TARGET_INPUTS = {
         "src/wgsextract_cli/cli/help_index.py",
         "src/wgsextract_cli/commands/_help_catalog/**",
         "scripts/gen_server_openapi.py",
+        "scripts/gen_go_responses.py",
         "justfile",
     ),
     "tests/test_text_newlines.py": (
@@ -188,6 +189,7 @@ SCHEMA_SCRIPT_READERS = (
     "scripts/gen_output_schemas.py",
     "scripts/gen_report_schema.py",
     "scripts/gen_server_contracts.py",
+    "scripts/gen_go_responses.py",
     "scripts/output_contracts.py",
     "scripts/regen.py",
 )

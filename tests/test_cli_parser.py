@@ -7,12 +7,12 @@ import os
 import signal
 import subprocess
 import sys
+import tomllib
 from argparse import Namespace
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from wgsextract_cli.cli import parser

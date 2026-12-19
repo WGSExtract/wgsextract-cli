@@ -17,9 +17,10 @@ from typing import Any, cast
 
 from tests.fakes.deepvariant import FakeDeepVariant
 
-_pysam: Any
 try:
-    import pysam as _pysam
+    import pysam
+
+    _pysam: Any = pysam
 except ImportError:
     _pysam = None
 

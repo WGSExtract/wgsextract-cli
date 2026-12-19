@@ -64,6 +64,7 @@ import json
 import random
 import subprocess
 import sys
+import tomllib
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
@@ -71,7 +72,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-import tomllib
 
 BUCKET = "gcp-public-data--gnomad"
 ROOT = "release/3.1/secondary_analyses/hgdp_1kg/"
