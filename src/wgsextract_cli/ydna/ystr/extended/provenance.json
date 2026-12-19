@@ -109,6 +109,236 @@
       "convention_status": "unverified",
       "read_requirement": "short_read",
       "minimum_reference_span_bp": 52
+    },
+    "DYS530": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS530",
+      "license": "MIT",
+      "core_start": 8525493,
+      "core_end": 8525528,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS581": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS581",
+      "license": "MIT",
+      "core_start": 12366981,
+      "core_end": 12367012,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS621": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS621",
+      "license": "MIT",
+      "core_start": 13541542,
+      "core_end": 13541565,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS559": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS559",
+      "license": "MIT",
+      "core_start": 13585212,
+      "core_end": 13585243,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS583": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS583",
+      "license": "MIT",
+      "core_start": 14124354,
+      "core_end": 14124385,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS567": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS567",
+      "license": "MIT",
+      "core_start": 14186620,
+      "core_end": 14186663,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS595": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS595",
+      "license": "MIT",
+      "core_start": 14305461,
+      "core_end": 14305500,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS574": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS574",
+      "license": "MIT",
+      "core_start": 14472031,
+      "core_end": 14472070,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS491": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS491",
+      "license": "MIT",
+      "core_start": 14945047,
+      "core_end": 14945082,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS499": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS499",
+      "license": "MIT",
+      "core_start": 15541825,
+      "core_end": 15541848,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS508": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS508",
+      "license": "MIT",
+      "core_start": 15681943,
+      "core_end": 15681986,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS476": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS476",
+      "license": "MIT",
+      "core_start": 15936844,
+      "core_end": 15936876,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 61
+    },
+    "DYS620": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS620",
+      "license": "MIT",
+      "core_start": 16107057,
+      "core_end": 16107080,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS539": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS539",
+      "license": "MIT",
+      "core_start": 16579096,
+      "core_end": 16579135,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS577": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS577",
+      "license": "MIT",
+      "core_start": 16812723,
+      "core_end": 16812758,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS538": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS538",
+      "license": "MIT",
+      "core_start": 16846160,
+      "core_end": 16846199,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS642": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS642",
+      "license": "MIT",
+      "core_start": 16860295,
+      "core_end": 16860326,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS489": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS489",
+      "license": "MIT",
+      "core_start": 19647924,
+      "core_end": 19647959,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS584": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS584",
+      "license": "MIT",
+      "core_start": 20443693,
+      "core_end": 20443724,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 60
+    },
+    "DYS573": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS573",
+      "license": "MIT",
+      "core_start": 20901813,
+      "core_end": 20901852,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS618": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS618",
+      "license": "MIT",
+      "core_start": 21198543,
+      "core_end": 21198578,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS477": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS477",
+      "license": "MIT",
+      "core_start": 22267100,
+      "core_end": 22267123,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    },
+    "DYS580": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS580",
+      "license": "MIT",
+      "core_start": 22315687,
+      "core_end": 22315722,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
     }
   },
   "references": {

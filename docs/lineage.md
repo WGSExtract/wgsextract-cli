@@ -436,12 +436,17 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).
 
-### Extended Y-STR panel (initial subset)
+### Extended Y-STR panel (33-locus subset)
 
-`--panel extended` adds ten named HipSTR loci to the bundled Y-111 and
-Yfiler Plus markers: DYS453, DYS579, DYS536, DYS554, DYS478, DYS629,
-DYS488, DYS569, DYS545 and DYS480. `--panel all` includes these additions too.
-The default remains Y-111; it does not include or change these loci.
+`--panel extended` adds 33 named HipSTR loci to the bundled Y-111 and
+Yfiler Plus markers. The first ten are DYS453, DYS579, DYS536, DYS554,
+DYS478, DYS629, DYS488, DYS569, DYS545 and DYS480. The next 23 are DYS530,
+DYS581, DYS621, DYS559, DYS583, DYS567, DYS595, DYS574, DYS491, DYS499,
+DYS508, DYS476, DYS620, DYS539, DYS577, DYS538, DYS642, DYS489, DYS584,
+DYS573, DYS618, DYS477 and DYS580. These additions use simple single-copy
+cores; the second batch has pure tandem reference cores spanning 24–44 bases.
+`--panel all` includes these additions too. The default remains Y-111; it does
+not include or change these loci.
 
 ```sh
 wgsextract lineage y-str --input sample.bam --panel extended
@@ -459,9 +464,9 @@ coverage can prevent calls. The reference spans and per-locus MIT licence and
 source are recorded in bundled provenance and in `run.json` for extended runs.
 No extra download or external caller is needed.
 
-This first version covers ten of the 105 additional rights-cleared families
+This subset covers 33 of the 105 additional rights-cleared families
 identified in the research for [#2186 (extended Y-STRs)](https://github.com/WGSExtract/wgsextract-cli/issues/2186).
-The other 95, compound and multicopy qualification, population accuracy and
+The other 72, compound and multicopy qualification, population accuracy and
 vendor-numbering calibration remain future work. YSEQ indel-analyzer and
 YBrowse definitions remain excluded pending their licence review in
 [#2172 (source licences)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
