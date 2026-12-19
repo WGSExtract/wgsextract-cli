@@ -28,7 +28,7 @@ from wgsextract_cli.api._platform_support import (
     require_phasing_platform,
 )
 from wgsextract_cli.api._specs.call_variants import CallPhaseParams
-from wgsextract_cli.commands.vcf.basic import setup_caller
+from wgsextract_cli.commands.call.setup import setup_caller
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,

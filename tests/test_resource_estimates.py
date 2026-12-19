@@ -23,7 +23,8 @@ from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.cli.registration.call import cmd_small
 from wgsextract_cli.commands.alignment import common, preparation
-from wgsextract_cli.commands.call import gatk
+from wgsextract_cli.commands.call import bcftools, gatk
+from wgsextract_cli.commands.call.setup import CallerSetup
 from wgsextract_cli.commands.reads import align, realign
 from wgsextract_cli.commands.reads import files as bam
 from wgsextract_cli.commands.realignment import long_reads as realign_long_reads
@@ -31,7 +32,7 @@ from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
-from wgsextract_cli.commands.vcf import basic, contig_calling
+from wgsextract_cli.commands.vcf import contig_calling
 from wgsextract_cli.core import _resource_pipeline as pipeline
 from wgsextract_cli.core import resource_estimates as resources
 from wgsextract_cli.core.alignment import memory as alignment_memory
@@ -899,8 +900,8 @@ class Reported(Exception):
         pytest.param(bam, bam.cmd_sort, "sort", marks=needs_tools("samtools")),
         pytest.param(bam, bam.cmd_convert, "to-cram", marks=needs_tools("samtools")),
         pytest.param(bam, bam.cmd_convert, "to-bam", marks=needs_tools("samtools")),
-        pytest.param(basic, cmd_small, "snp", marks=needs_tools("samtools")),
-        pytest.param(basic, cmd_small, "indel", marks=needs_tools("samtools")),
+        pytest.param(bcftools, cmd_small, "snp", marks=needs_tools("samtools")),
+        pytest.param(bcftools, cmd_small, "indel", marks=needs_tools("samtools")),
         (gatk, cmd_small, "gatk"),
     ],
 )
@@ -912,12 +913,12 @@ def test_commands_report_before_work(
         monkeypatch.setattr(module, "require_native_tool", lambda _tool: None)
     monkeypatch.setattr(module, "log_dependency_info", lambda *_: None, raising=False)
     ref = None
-    if module in (bam, basic, gatk):
+    if module in (bam, bcftools, gatk):
         source, ref = _tiny_bam(tmp_path)
     if module is not bam:
         from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 
-        setup = basic.CallerSetup(
+        setup = CallerSetup(
             "1",
             str(tmp_path),
             str(ref),

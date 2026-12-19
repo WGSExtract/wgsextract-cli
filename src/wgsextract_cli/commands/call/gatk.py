@@ -12,7 +12,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._specs.call_variants import VcfGatkParams
 from wgsextract_cli.commands.call.gatk_scatter import call_scattered, scatter_intervals
-from wgsextract_cli.commands.vcf.basic import (
+from wgsextract_cli.commands.call.setup import (
     CallerSetup,
     record_variants,
     setup_caller,

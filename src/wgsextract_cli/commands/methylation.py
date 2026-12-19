@@ -24,7 +24,7 @@ from wgsextract_cli.api._platform_support import (
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.methylation import MethylationPileupParams
 from wgsextract_cli.commands._extract_helpers import cleanup_files
-from wgsextract_cli.commands.vcf.basic import plain_reference
+from wgsextract_cli.commands.call.setup import plain_reference
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,

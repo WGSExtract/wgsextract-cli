@@ -136,3 +136,44 @@ def test_2836_former_microarray_unit_pickle_resolves_and_round_trips() -> None:
     assert Unit.__module__ == "wgsextract_cli.commands.microarray.reuse"
     instance = legacy("all", Path("sample.inputs.json"), {"sample": "legacy"})
     assert pickle.loads(pickle.dumps(instance)) == instance
+
+
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [
+        ("call.setup", "CallerSetup"),
+        ("call.setup", "CallerParams"),
+        ("call.setup", "caller_setup"),
+        ("call.setup", "setup_caller"),
+        ("call.setup", "plain_reference"),
+        ("call.setup", "record_variants"),
+        ("call.setup", "_reference_missing"),
+        ("call.bcftools", "run_small_variants"),
+        ("call.bcftools", "_calling_scope"),
+        ("annotate.custom", "run_annotate"),
+        ("annotate.custom", "cmd_annotate"),
+        ("annotate.custom", "_annotation_columns"),
+        ("vcf.inputs", "require_vcf_input"),
+        ("vcf.inputs", "vcf_input_handler"),
+    ],
+)
+def test_2836_former_mixed_vcf_definition_pickles_resolve(
+    module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.annotate import custom
+    from wgsextract_cli.commands.call import bcftools, setup
+    from wgsextract_cli.commands.vcf import inputs
+
+    modules = {
+        "annotate.custom": custom,
+        "call.bcftools": bcftools,
+        "call.setup": setup,
+        "vcf.inputs": inputs,
+    }
+    moved = getattr(modules[module], name)
+    legacy = pickle.loads(f"cwgsextract_cli.commands.vcf.basic\n{name}\n.".encode())
+    assert legacy is moved
+    assert moved.__module__ == f"wgsextract_cli.commands.{module}"
+    # CLI closures had no defining-module global matching their generated name.
+    if name != "cmd_annotate":
+        assert pickle.loads(pickle.dumps(moved)) is moved

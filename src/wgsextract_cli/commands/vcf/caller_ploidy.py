@@ -14,8 +14,8 @@ from wgsextract_cli.api._specs.call_variants import (
     VcfDeepvariantParams,
     VcfGatkParams,
 )
+from wgsextract_cli.commands.call.setup import CallerSetup
 from wgsextract_cli.commands.inspect.metrics import sample_sex
-from wgsextract_cli.commands.vcf.basic import CallerSetup
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths, sequence_dictionary
@@ -303,7 +303,7 @@ def call_partitioned(
     path it is given. ``gpu_ploidy``: ``run`` calls a haploid partition on
     the GPU too. Each partition's gVCF is cut at its edges, gathered and
     published as ``<name>.g.vcf.gz`` with its provenance."""
-    from wgsextract_cli.commands.vcf.basic import record_variants
+    from wgsextract_cli.commands.call.setup import record_variants
     from wgsextract_cli.core.atomic_output import output_publication_scope
     from wgsextract_cli.core.output_checks import warn_if_no_variants
     from wgsextract_cli.core.variant_files import (
