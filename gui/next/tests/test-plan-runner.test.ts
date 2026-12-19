@@ -1629,7 +1629,8 @@ type StepHarness = {
 type StepHarnessHooks = {
   onGoto?: (harness: StepHarness) => void;
   onClick?: (path: string, harness: StepHarness) => void;
-  onWait?: (path: string, harness: StepHarness) => void;
+  onWait?: (path: string, harness: StepHarness) => void | Promise<void>;
+  onCount?: (path: string) => number;
 };
 
 const STEP_INPUT_VALUES: Record<string, string> = {
@@ -1692,7 +1693,7 @@ function createStepHarness(hooks: StepHarnessHooks = {}): StepHarness {
     locator: (query) => locator(`${path} ${query}`),
     getByRole: (role, options = {}) => locator(`${path} role=${role} name=${String(options.name ?? "")}`),
     async waitFor() {
-      hooks.onWait?.(path, harness);
+      await hooks.onWait?.(path, harness);
       await nextTurn();
     },
     async click() {
@@ -1703,7 +1704,7 @@ function createStepHarness(hooks: StepHarnessHooks = {}): StepHarness {
     check: () => Promise.resolve(void writes.push({ path, value: true })),
     uncheck: () => Promise.resolve(void writes.push({ path, value: false })),
     selectOption: (value) => Promise.resolve(void writes.push({ path, value })),
-    count: () => Promise.resolve(1),
+    count: () => Promise.resolve(hooks.onCount?.(path) ?? 1),
     isVisible: () => Promise.resolve(true),
     getAttribute: () => Promise.resolve(null),
     evaluate: (fn) => Promise.resolve(fn({ tagName: "INPUT", scrollWidth: 100, clientWidth: 100 })),
@@ -2547,9 +2548,18 @@ test("download request verification accepts matching nested options and rejects 
   await assert.rejects(harnessFor(false).run(step), /field "options" differs/);
 });
 
-test("submit-task alone applies generic declared params before the Run click", async () => {
+test("submit-task alone waits for a delayed generic form before applying params and clicking Run", async () => {
+  let formMounted = false;
   const harness = createStepHarness({
+    onCount: () => (formMounted ? 1 : 0),
+    onWait: async (target) => {
+      if (target.includes('button[data-kind="primary"]')) {
+        await nextTurn();
+        formMounted = true;
+      }
+    },
     onClick: (_clicked, h) => {
+      assert.equal(formMounted, true, "Run must wait for the lazy form to mount");
       const value = h.writes.find((write) => write.path.includes("tool-field-input"))?.value;
       assert.equal(value, "/synthetic/RIGHT", "the declared input must be filled before submission");
       assert.equal(h.writes.find((write) => write.path.includes("tool-field-threads"))?.value, "3");
@@ -2558,7 +2568,7 @@ test("submit-task alone applies generic declared params before the Run click", a
   });
   const step = syntheticSubmitStep();
   step.params.threads = 3;
-  await harness.run(step);
+  assert.deepEqual(await harness.run(step), [{ op: "qc/coverage", status: "succeeded" }]);
   assert.ok(harness.logs.includes("Verified submitted payload for qc/coverage matches all 2 declared params"));
 });
 

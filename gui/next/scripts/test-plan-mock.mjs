@@ -1379,12 +1379,6 @@ async function runAction(page, action, context) {
     }
     case "submit-task": {
       const isGuidedMicroarray = step.op === "microarray/make" && step.route.startsWith("/next/task/microarray");
-      // Re-filling controls after Check inputs can invalidate its successful preflight.
-      if (Object.keys(step.params ?? {}).length > 0 && (isGuidedMicroarray || !context.toolParamsApplied)) {
-        const applyParams = isGuidedMicroarray ? applyMicroarrayGuidedParams : applyStepToolParams;
-        await applyParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log });
-        context.toolParamsApplied = true;
-      }
       let button;
       if (action.buttonName) {
         button = page.getByRole("button", { name: action.buttonName }).first();
@@ -1393,6 +1387,12 @@ async function runAction(page, action, context) {
         button = actionsRegion.locator('button[data-kind="primary"]').first();
       }
       await button.waitFor({ state: "visible", timeout: timeoutMs });
+      // Re-filling controls after Check inputs can invalidate its successful preflight.
+      if (Object.keys(step.params ?? {}).length > 0 && (isGuidedMicroarray || !context.toolParamsApplied)) {
+        const applyParams = isGuidedMicroarray ? applyMicroarrayGuidedParams : applyStepToolParams;
+        await applyParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log });
+        context.toolParamsApplied = true;
+      }
       await button.and(page.locator(":enabled")).waitFor({ timeout: timeoutMs });
       const boundary = observer.getRequestBoundary();
       await button.click({ timeout: timeoutMs });

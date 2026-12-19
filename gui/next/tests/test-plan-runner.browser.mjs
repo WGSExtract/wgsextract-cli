@@ -226,3 +226,22 @@ test("Jobs verification rejects an empty list after successful API operations", 
   const multiqc = report.steps.find((step) => step.id === "offline-multiqc-explicit-replace");
   assert.ok(multiqc.observedOps.some(({ op, status }) => op === "qc/multiqc" && status === "succeeded"));
 });
+
+test(
+  "submit-only generic browser fixture fills declared params and reaches terminal success",
+  { timeout: 60_000 },
+  async (t) => {
+    const outDir = await createTempOutDir(t, "browser-submit-only-");
+    const original = JSON.parse(await readFile(path.join(SHIPPED_PLANS_DIR, "post-v063-mini-opt-in.json"), "utf8"));
+    const step = original.steps[0];
+    step.actions = [{ type: "submit-task" }];
+    const planPath = path.join(outDir, "submit-only.json");
+    await writeFile(planPath, JSON.stringify({ ...original, id: "submit-only-generic", steps: [step] }));
+    const { report } = await runTestPlan({ planPath, allowedRoot: outDir, outDir, signal: t.signal });
+    assert.equal(report.status, "passed", JSON.stringify(report.error ?? report.steps[0]?.error));
+    assert.deepEqual(report.steps[0].observedOps, [{ op: "qc/coverage", status: "succeeded" }]);
+    const log = await readFile(path.join(outDir, report.steps[0].logFile), "utf8");
+    for (const key of Object.keys(step.params)) assert.ok(log.includes(`Param #tool-field-${key} = `));
+    assert.ok(log.includes("Verified submitted payload for qc/coverage matches all 3 declared params"));
+  }
+);
