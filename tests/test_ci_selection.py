@@ -3872,18 +3872,36 @@ def test_2836_dev_benchmark_modules_retain_cli_and_api_test_dependencies(
 @pytest.mark.parametrize(
     ("path", "behavior_test"),
     [
-        ("api/_specs/reads/extract.py", "tests/test_extract_commands.py"),
-        ("api/_specs/_extract_common.py", "tests/test_extract_commands.py"),
-        ("api/_specs/call.py", "tests/test_extract_commands.py"),
-        ("api/_specs/call_clair3_onnx.py", "tests/test_clair3_onnx.py"),
-        ("api/_specs/consensus.py", "tests/test_extract_commands.py"),
-        ("api/_specs/tools_model_clair3_onnx.py", "tests/test_clair3_onnx.py"),
-        ("api/_specs/_clair3_onnx_common.py", "tests/test_clair3_onnx.py"),
+        (
+            "src/wgsextract_cli/api/_specs/reads/extract.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/_extract_common.py",
+            "tests/test_extract_commands.py",
+        ),
+        ("src/wgsextract_cli/api/_specs/call.py", "tests/test_extract_commands.py"),
+        (
+            "src/wgsextract_cli/api/_specs/call_clair3_onnx.py",
+            "tests/test_clair3_onnx.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/consensus.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/tools_model_clair3_onnx.py",
+            "tests/test_clair3_onnx.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/_clair3_onnx_common.py",
+            "tests/test_clair3_onnx.py",
+        ),
     ],
 )
 def test_2836_task_parameter_modules_retain_behavior_dependencies(
     path: str, behavior_test: str
 ) -> None:
-    selected = select_tests([f"src/wgsextract_cli/{path}"])
+    selected = select_tests([path])
     assert isinstance(selected, list)
     assert behavior_test in selected
