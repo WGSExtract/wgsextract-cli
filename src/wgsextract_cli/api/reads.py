@@ -257,7 +257,7 @@ def repair(
     check: bool = True,
 ) -> CommandResult:
     """Repair spaces in FTDNA BAM/CRAM read names (output role ``alignment``)."""
-    from wgsextract_cli.commands.repair import repair_bam_file
+    from wgsextract_cli.commands.reads.repair import repair_bam_file
 
     return execute(
         params, repair_bam_file, progress=progress, cancel=cancel, check=check

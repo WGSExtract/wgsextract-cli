@@ -48,6 +48,12 @@ modules.
   dataset-specific requirements. Library destination options formerly named
   `--target-root`, `--dataset-library` or `--genome-library` now use `--library`.
 
+Internal runner ownership is tracked in the
+[task-module inventory](internal-command-modules.md#split-mixed-domain-implementations).
+Read-name repair now lives under `commands/reads/repair.py`; FTDNA VCF repair
+lives under `commands/vcf/repair_ftdna.py`, alongside generic VCF repair.
+These internal splits do not change the invocations below or the public API.
+
 ## Original 181 commands
 
 | Old command | Current invocation | Notes |
