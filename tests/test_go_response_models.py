@@ -75,6 +75,8 @@ def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
 
 
 def test_browse_size_preserves_optional_int64_and_kind_union() -> None:
+    from scripts import gen_go_responses
+
     rendered = gen_go_responses.render(
         schema_defs(), gen_go_responses.LIBRARY, "library"
     )
@@ -83,6 +85,8 @@ def test_browse_size_preserves_optional_int64_and_kind_union() -> None:
 
 
 def test_disk_reservation_preserves_required_nullable_int64() -> None:
+    from scripts import gen_go_responses
+
     rendered = gen_go_responses.render(
         schema_defs(), gen_go_responses.LIBRARY, "library"
     )
@@ -93,6 +97,8 @@ def test_disk_reservation_preserves_required_nullable_int64() -> None:
 
 
 def test_mutation_response_requiredness_comes_from_schema() -> None:
+    from scripts import gen_go_responses
+
     defs = schema_defs()
     rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
     registration = rendered.split("type LibraryRegistration struct {", 1)[1].split(
@@ -112,6 +118,8 @@ def test_mutation_response_requiredness_comes_from_schema() -> None:
 
 
 def test_avatar_preserves_timestamp_width_and_entity_tag_name() -> None:
+    from scripts import gen_go_responses
+
     rendered = gen_go_responses.render(
         schema_defs(), {"LibraryAvatar": "LibraryAvatar"}, "library"
     )
@@ -121,6 +129,8 @@ def test_avatar_preserves_timestamp_width_and_entity_tag_name() -> None:
 
 
 def test_removable_outputs_preserve_required_slices_and_int64_size() -> None:
+    from scripts import gen_go_responses
+
     rendered = gen_go_responses.render(
         schema_defs(), gen_go_responses.LIBRARY, "library"
     )
@@ -134,6 +144,8 @@ def test_removable_outputs_preserve_required_slices_and_int64_size() -> None:
 
 
 def test_library_coverage_preserves_pointer_semantics_and_field_order() -> None:
+    from scripts import gen_go_responses
+
     defs = schema_defs()
     rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
     coverage = rendered.split("type CoverageSummary struct {", 1)[1].split("}", 1)[0]
@@ -158,6 +170,8 @@ def test_library_coverage_preserves_pointer_semantics_and_field_order() -> None:
 
 
 def test_library_coverage_order_metadata_does_not_freeze_schema_fields() -> None:
+    from scripts import gen_go_responses
+
     defs = schema_defs()
     defs["CoverageSummary"]["properties"]["new_field"] = {"type": "string"}
     del defs["CoverageSummary"]["properties"]["region"]
