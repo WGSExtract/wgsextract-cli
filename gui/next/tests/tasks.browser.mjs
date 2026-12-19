@@ -5,11 +5,17 @@ import { startPreview } from "./preview.mjs";
 
 const path = { type: "string", format: "path" };
 const job = (op, properties = {}) => ({
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op,
   kind: "job",
   params: { required: ["input"], properties: { input: path, ...properties } },
 });
 const variantJob = (op, properties = {}) => ({
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op,
   kind: "job",
   params: { properties: { vcf_input: path, ...properties } },
@@ -35,6 +41,9 @@ const ops = [
   job("reads/basecall"),
   job("reads/realign"),
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "reads/align",
     kind: "job",
     params: { required: ["r1"], properties: { r1: path, r2: path, sample: { type: "string" } } },
@@ -42,12 +51,18 @@ const ops = [
   job("health/paralogs"),
   job("health/target-cnv"),
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "reads/merge",
     kind: "job",
     params: { required: ["inputs"], properties: { inputs: { type: "array", items: path } } },
   },
   job("vcf/merge", { vcf_input: path }),
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "ancestry/relate",
     kind: "job",
     params: {
@@ -56,6 +71,9 @@ const ops = [
     },
   },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "vcf/trio",
     kind: "job",
     params: {
@@ -64,16 +82,25 @@ const ops = [
     },
   },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "consensus/compare",
     kind: "job",
     params: { required: ["input", "input2"], properties: { input: path, input2: path } },
   },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "consensus/phase",
     kind: "job",
     params: { required: ["input"], properties: { input: path, mother: path, father: path } },
   },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "lookup/variant",
     kind: "job",
     params: {
@@ -91,6 +118,9 @@ const ops = [
     },
   },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "vcf/compare",
     kind: "job",
     params: {
@@ -113,6 +143,9 @@ const ops = [
     },
   },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "methylation/regions",
     kind: "job",
     params: {
@@ -136,6 +169,9 @@ const ops = [
   },
   variantJob("annotate/gtex", { input: path, pairs: { type: "string" }, ref: path, outdir: path }),
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "reads/archive",
     kind: "job",
     params: { required: ["r1", "output"], properties: { r1: path, r2: path, output: path } },

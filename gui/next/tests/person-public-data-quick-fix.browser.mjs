@@ -64,6 +64,8 @@ async function setupRoutes(page, { people, getJobs, getSaved, onEstimate, onStar
       const desc = onDescribe
         ? await onDescribe(op)
         : {
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             summary: op,

@@ -121,7 +121,7 @@ type countingLookupPreflight struct {
 func (c *countingLookupPreflight) ListOperations(context.Context, jobs.PreflightContext) ([]jobs.OperationSpec, error) {
 	return nil, nil
 }
-func (c *countingLookupPreflight) DescribeOperation(context.Context, string, jobs.PreflightContext) (map[string]any, error) {
+func (c *countingLookupPreflight) DescribeOperation(context.Context, string, jobs.PreflightContext) (*jobs.OperationDescription, error) {
 	return nil, nil
 }
 func (c *countingLookupPreflight) Estimate(context.Context, jobs.EstimateRequest) (map[string]any, error) {

@@ -89,17 +89,14 @@ func (f *stubPreflightEvaluator) ListOperations(_ context.Context, pctx jobs.Pre
 	return f.ops, nil
 }
 
-func (f *stubPreflightEvaluator) DescribeOperation(_ context.Context, opName string, pctx jobs.PreflightContext) (map[string]any, error) {
+func (f *stubPreflightEvaluator) DescribeOperation(_ context.Context, opName string, pctx jobs.PreflightContext) (*jobs.OperationDescription, error) {
 	f.recordAllowed(pctx.Allowed)
 	for _, op := range f.ops {
 		if op.Op == opName {
-			return map[string]any{
-				"op":            op.Op,
-				"kind":          op.Kind,
-				"summary":       op.Summary,
-				"certification": op.Certification,
-				"command":       op.Command,
-				"params":        map[string]any{"type": "object"},
+			return &jobs.OperationDescription{
+				Op: op.Op, Kind: op.Kind, Summary: op.Summary,
+				Certification: op.Certification, Command: op.Command,
+				Params: map[string]any{"type": "object"},
 			}, nil
 		}
 	}

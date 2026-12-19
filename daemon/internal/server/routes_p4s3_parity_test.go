@@ -30,8 +30,8 @@ func (s *stubServerQueryPreflight) ListOperations(_ context.Context, _ jobs.Pref
 	return []jobs.OperationSpec{}, nil
 }
 
-func (s *stubServerQueryPreflight) DescribeOperation(_ context.Context, opName string, _ jobs.PreflightContext) (map[string]any, error) {
-	return map[string]any{"op": opName}, nil
+func (s *stubServerQueryPreflight) DescribeOperation(_ context.Context, opName string, _ jobs.PreflightContext) (*jobs.OperationDescription, error) {
+	return &jobs.OperationDescription{Op: opName, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
 func (s *stubServerQueryPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {

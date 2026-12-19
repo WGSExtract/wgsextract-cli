@@ -433,6 +433,9 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/v1/ops/reads/basecall", (route) =>
         route.fulfill({
           json: {
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op: "reads/basecall",
             kind: "job",
             params: { required: ["input"], properties: { input: { type: "string", format: "path" } } },

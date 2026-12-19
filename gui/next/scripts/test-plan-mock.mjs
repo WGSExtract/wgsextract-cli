@@ -679,6 +679,8 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
         }
         return route.fulfill({
           json: {
+            certification: "Tested",
+            command: "fixture",
             op: opName,
             kind: "job",
             summary: `Fixture operation ${opName}`,

@@ -439,7 +439,16 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
     const request = route.request();
     if (request.method() === "GET") {
       const path = { type: "string", format: "path" };
-      return route.fulfill({ json: { op, params: { properties: { r1: path, r2: path } } } });
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op,
+          params: { properties: { r1: path, r2: path } },
+        },
+      });
     }
     const id = request.headers()["x-wgse-job-id"];
     submitted = request.postDataJSON();
@@ -652,7 +661,17 @@ async function conversionFollowUps(t, options = {}) {
   });
   await page.route(`${url}/v1/ops/${verify}`, (route) => {
     const request = route.request();
-    if (request.method() === "GET") return route.fulfill({ json: { op: verify, params: {} } });
+    if (request.method() === "GET")
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: verify,
+          params: {},
+        },
+      });
     assert.deepEqual(request.postDataJSON(), { conversion_job_id: conversionId });
     verificationId = request.headers()["x-wgse-job-id"];
     return route.fulfill({ status: 202, json: { id: verificationId } });
@@ -660,7 +679,17 @@ async function conversionFollowUps(t, options = {}) {
   await page.route(`${url}/v1/ops/${remove}`, (route) => {
     const request = route.request();
     if (request.method() === "GET") {
-      return route.fulfill({ json: { op: remove, params: {}, destructive_allowed: options.allowed !== false } });
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: remove,
+          params: {},
+          destructive_allowed: options.allowed !== false,
+        },
+      });
     }
     moveAttempts += 1;
     assert.deepEqual(request.postDataJSON(), { verification_job_id: verificationId, confirmed: true });
@@ -1028,7 +1057,14 @@ test(
     );
     await page.route("**/v1/ops/reads/convert", (route) =>
       route.fulfill({
-        json: { op: "reads/convert", params: { properties: { input: { type: "string", format: "path" } } } },
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "reads/convert",
+          params: { properties: { input: { type: "string", format: "path" } } },
+        },
       })
     );
     await page.route("**/v1/estimate", (route) => {

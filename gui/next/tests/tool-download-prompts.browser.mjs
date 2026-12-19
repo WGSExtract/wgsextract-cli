@@ -155,6 +155,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "annotate/clinvar",
       kind: "job",
       params: {
@@ -280,6 +283,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "health/pgs",
       kind: "job",
       params: {
@@ -396,11 +402,17 @@ test(
     const browser = await launchBrowser(t);
     const ops = {
       "lineage/y": {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "lineage/y",
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, tree: { type: "string" } } },
       },
       "microarray/make": {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "microarray/make",
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, formats: { type: "string" } } },
@@ -517,6 +529,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "health/pgs",
       kind: "job",
       params: {
@@ -633,6 +648,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     await routePgsMissing(page, {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "health/pgs",
       kind: "job",
       params: {
@@ -732,6 +750,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "annotate/clinvar",
       kind: "job",
       params: {

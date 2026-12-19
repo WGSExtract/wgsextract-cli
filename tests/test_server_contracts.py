@@ -2031,3 +2031,11 @@ def test_2835_download_resource_contracts(path: str, kinds: list[str]) -> None:
     assert contract["responses"]["202"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/Job"
     }
+
+
+@pytest.mark.parametrize("allow_destructive", [False, True])
+def test_operation_description_producers_match_closed_schema(
+    allow_destructive: bool,
+) -> None:
+    for operation in operations().values():
+        validate(operation.describe_http(allow_destructive), "OperationDescription")

@@ -22,7 +22,7 @@ names match unless shown):
 - `OnlineOnlyDisclosure`, `WorkingCopyUsage`, `JobProgress`, `RepairHint`
 - `JobError`, `FailureAdvice`, `JobInvocation`, `JobOrigin`, `JobQueue`, `JobInputs`
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
-- `Job` → `JobView`, `OperationSummary`
+- `Job` → `JobView`, `OperationSummary`, `OperationDescription`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
@@ -93,7 +93,7 @@ of every response family:
   absent from its Go declaration. `LibraryReadiness` also has schema-only
   properties and different Go representations for repairs and possible sources.
   Migrating these requires preserving those existing wire differences explicitly.
-- Other definitions (capabilities, estimates, operations descriptions, rerun,
+- Other definitions (capabilities, estimates, rerun,
   working-copy lists and variant pages) remain in their existing writers.
 - Request definitions included in the shared schema are not response models:
   `LibraryPersonCreate`, `LibraryPersonUpdate`, `LibraryConfirmation`,
@@ -128,17 +128,17 @@ pointer also preserves the former map's null serialization. Deletion fields are
 alphabetically ordered, matching the old map, while nested avatars keep their
 existing struct order. Photo storage and discovery are unchanged.
 
-### Open-shape preflight responses need a contract decision
+### Remaining open-shape preflight responses
 
-Operation descriptions and capabilities cannot be migrated solely by replacing
-the current map writers. `PythonPreflightEvaluator.DescribeOperation` and
-`Capabilities` in `daemon/internal/jobs/preflight.go` decode into
-`map[string]any` and reject only invalid JSON or a null object. They accept `{}`,
+Capabilities cannot be migrated solely by replacing the current map writer.
+`PythonPreflightEvaluator.Capabilities` in `daemon/internal/jobs/preflight.go`
+decodes into `map[string]any` and rejects only invalid JSON or a null object.
+It accepts `{}`,
 extra properties such as `{"extra":"worker"}`, and wrong field types such as
-`{"op":false}` or `{"logical_cpus":"unknown"}`. Generated schema structs would
-add missing required keys, remove extras or change those values. The owner must
-decide whether to tighten the validator to the schema or keep these responses
-open. No validator or wire behavior is changed here.
+`{"logical_cpus":"unknown"}`. Generated schema structs would
+add missing required keys, remove extras or change those values. Owner-approved
+Q49 permits tightening capabilities after a producer/consumer audit; that family
+is delivered separately. This operation-description slice leaves it unchanged.
 
 The same object-only decoding applies to `Estimate`, `ListWorkingCopies`,
 `RemoveWorkingCopy`, `LibraryImport` and variant lookup (`RunLookupQuery`). Quick
@@ -148,3 +148,23 @@ migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun
 GET returns the unvalidated description map; internal rerun-plan parsing is not a
 validator for that public reply. Source-filtered and Next job lists use distinct
 projections (including Next's `complete` key), outside `Jobs`/`DetailedJobs`.
+
+### Operation descriptions
+
+`jobs.OperationDescription` is generated and used directly by the native
+`/v1/ops/{op}` handler. Owner-approved Q49 tightens the preflight decoder to the
+closed schema: all six required fields must be present, strings and optional
+booleans cannot be null, and kind and certification must match their enums.
+Unknown envelope fields are rejected. `params` remains an open JSON object,
+including arbitrary nested parameter-schema values. Optional booleans use
+pointers so explicit false is preserved; absent flags stay absent. Alphabetical
+fields preserve the old map writer's bytes.
+
+The producer audit covers Python `Operation.describe`/`describe_http` and the
+plan-helper forwarding path; Go only forwards the validated description. All
+eight producer fields are in the schema. Current and shipped desktop readers
+(v0.15.0, v0.16.0, v0.17.0 and v0.17.2) consume `op`, `params` and the optional
+`destructive_allowed` flag; no reader requires an extra envelope field. Closing
+the envelope removes formerly accepted empty/incomplete objects, null or wrongly
+typed fields, unknown enum values and extra properties, not any shipped producer
+output. Browser description fixtures now include the required fields.

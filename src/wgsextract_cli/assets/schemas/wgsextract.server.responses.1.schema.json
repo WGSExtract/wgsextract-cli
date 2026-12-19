@@ -1816,7 +1816,8 @@
         "certification",
         "command",
         "params"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Operations": {
       "type": "object",

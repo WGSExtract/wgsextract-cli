@@ -174,7 +174,7 @@ type PreparedSubmission struct {
 // bioinformatics preflight (Order A: kept in Python; injectable with fakes in Go tests).
 type PreflightEvaluator interface {
 	ListOperations(ctx context.Context, pctx PreflightContext) ([]OperationSpec, error)
-	DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (map[string]any, error)
+	DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (*OperationDescription, error)
 	Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error)
 	PrepareSubmission(ctx context.Context, req PrepareRequest) (*PreparedSubmission, error)
 }
@@ -1553,7 +1553,7 @@ func (l *limitedPreflightEvaluator) ListOperations(ctx context.Context, pctx Pre
 	return l.inner.ListOperations(ctx, pctx)
 }
 
-func (l *limitedPreflightEvaluator) DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (map[string]any, error) {
+func (l *limitedPreflightEvaluator) DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (*OperationDescription, error) {
 	release, err := l.acquire()
 	if err != nil {
 		return nil, err
@@ -1707,7 +1707,7 @@ func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx Pref
 }
 
 // DescribeOperation delegates GET /v1/ops/{op} schema description to Python.
-func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (*OperationDescription, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:  preflightActionDescribeOp,
 		Op:      opName,
@@ -1716,8 +1716,8 @@ func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+	out, err := parseOperationDescription(raw)
+	if err != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid operation description response from preflight."}
 	}
 	return out, nil

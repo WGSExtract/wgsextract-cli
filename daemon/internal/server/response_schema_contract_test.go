@@ -542,6 +542,12 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    jobs.OperationSummary{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect file", Certification: "Certified", Destructive: false},
 			minimal: jobs.OperationSummary{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect file", Certification: "Certified"},
 		},
+		{
+			name:    "jobs.OperationDescription",
+			defName: "OperationDescription",
+			full:    jobs.OperationDescription{Op: "inspect", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified", Command: "inspect", Params: map[string]any{"type": "object"}, Destructive: func() *bool { v := false; return &v }(), DestructiveAllowed: func() *bool { v := true; return &v }()},
+			minimal: jobs.OperationDescription{Kind: jobs.KindJob, Certification: "Experimental", Params: map[string]any{}},
+		},
 		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl, minimal: jobsRefDl},
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
 		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},

@@ -351,3 +351,32 @@ def test_avatar_mutations_preserve_required_pointer_and_map_order() -> None:
     removal = changed.split("type LibraryAvatarRemoval struct {", 1)[1].split("}", 1)[0]
     assert 'Removed bool           `json:"removed,omitempty"`' in removal
     assert removal.index('json:"aaa,') < removal.index('json:"avatar"')
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"extra": "worker"},
+        {"op": None},
+        {"kind": "analysis"},
+        {"certification": "verified"},
+        {"params": None},
+        {"destructive": None},
+        {"destructive_allowed": "false"},
+    ],
+)
+def test_operation_description_schema_rejects_invalid_shapes(change: dict) -> None:
+    from jsonschema import ValidationError
+
+    from tests.server_contract_validation import validate
+
+    description = {
+        "op": "inspect",
+        "kind": "query",
+        "summary": "",
+        "certification": "Tested",
+        "command": "inspect",
+        "params": {},
+    }
+    with pytest.raises(ValidationError):
+        validate(description | change, "OperationDescription")

@@ -28,7 +28,8 @@ def errors(*codes: int) -> dict[str, Any]:
 
 
 def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, object]:
-    exact_requests = {
+    exact_models = {
+        "OperationDescription",
         "LibraryPersonCreate",
         "LibraryPersonUpdate",
         "LibraryConfirmation",
@@ -44,7 +45,7 @@ def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, 
         "LibraryImportDecision",
     }
     models = {
-        model: Shape(name, additional=name not in exact_requests)
+        model: Shape(name, additional=name not in exact_models)
         for module in (transport, transport_library_scan)
         for name, model in vars(module).items()
         if is_typeddict(model) and not name.endswith("Required")
