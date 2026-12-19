@@ -73,6 +73,7 @@ SERVER = {
         "Operations",
         "Jobs",
         "DetailedJobs",
+        "JobHistoryRemoved",
         "LibrarySuggestionEvidence",
         "LibrarySuggestion",
     )

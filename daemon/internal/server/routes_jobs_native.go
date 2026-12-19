@@ -386,7 +386,7 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 			writeJobsError(w, err, true)
 			return true
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"removed": removed})
+		writeJSON(w, http.StatusOK, JobHistoryRemoved{Removed: removed})
 		return true
 	}
 
@@ -404,7 +404,7 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 			writeJobsError(w, err, true)
 			return true
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"removed": removed})
+		writeJSON(w, http.StatusOK, JobHistoryRemoved{Removed: removed})
 		return true
 	}
 

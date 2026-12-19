@@ -116,3 +116,7 @@ existing generated `jobs.JobSummary` and `jobs.JobDetail` values. Required lists
 retain null versus empty arrays, and the ETag writer remains unchanged. Source
 candidate lists and Next's local completion/remote projections remain separate
 wire shapes, not replacements for these schema envelopes.
+
+Server `JobHistoryRemoved` owns both native job-history removal replies (batch
+POST and single-job DELETE). Its required removed-ID list preserves null, empty
+arrays and ID order. History storage and removal semantics are unchanged.

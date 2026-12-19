@@ -315,3 +315,15 @@ def test_job_list_envelopes_use_generated_job_references(
     defs[name]["required"].remove("jobs")
     changed = gen_go_responses.render(defs, {name: name}, "server")
     assert f'Jobs []jobs.{reference} `json:"jobs,omitempty"`' in changed
+
+
+def test_job_history_removed_list_requiredness_comes_from_schema() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    names = {"JobHistoryRemoved": "JobHistoryRemoved"}
+    rendered = gen_go_responses.render(defs, names, "server")
+    assert 'Removed []string `json:"removed"`' in rendered
+    defs["JobHistoryRemoved"]["required"].remove("removed")
+    changed = gen_go_responses.render(defs, names, "server")
+    assert 'Removed []string `json:"removed,omitempty"`' in changed

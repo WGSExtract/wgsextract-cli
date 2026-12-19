@@ -124,3 +124,27 @@ func TestDetailedJobsResponseJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestJobHistoryRemovedResponseJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		removed []string
+		want    string
+	}{
+		{name: "nil", want: `{"removed":null}`},
+		{name: "empty", removed: []string{}, want: `{"removed":[]}`},
+		{name: "full", removed: []string{"j1", "j2"}, want: `{"removed":["j1","j2"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, value := range []any{map[string]any{"removed": tc.removed}, JobHistoryRemoved{Removed: tc.removed}} {
+				got, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != tc.want {
+					t.Fatalf("JSON = %s, want %s", got, tc.want)
+				}
+			}
+		})
+	}
+}
