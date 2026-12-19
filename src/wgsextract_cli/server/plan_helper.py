@@ -1057,7 +1057,7 @@ def run_serve_loop(
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--serve":
         code = run_serve_loop()
-        _block_sigterm_after_stdin_eof()
+        _ignore_sigterm_after_stdin_eof()
         return code
     if len(sys.argv) > 1 and sys.argv[1] == "--stream-scan":
         return run_scan_stream()
@@ -1069,15 +1069,16 @@ def main() -> int:
     return run_stream()
 
 
-def _block_sigterm_after_stdin_eof() -> None:
+def _ignore_sigterm_after_stdin_eof() -> None:
     """Let a ``--serve`` helper finish its normal exit after stdin EOF.
 
     The daemon closes stdin and signals SIGTERM at once; a SIGTERM landing during
     interpreter teardown interrupted atexit work such as coverage saves (#2846).
     The daemon's SIGKILL after its grace period still bounds a hung helper.
     """
-    if sys.platform != "win32" and hasattr(signal, "pthread_sigmask"):
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    if sys.platform != "win32":
+        # A thread-local mask leaves native/background threads exposed to SIGTERM.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
 def _exit_process(code: int) -> None:
