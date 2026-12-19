@@ -15,6 +15,7 @@ from wgsextract_cli.core import mt_heteroplasmy as mt
 from wgsextract_cli.core.mt_closest import (
     MtClosestInsufficientEvidenceError,
     MtDifference,
+    MtSampleEventConflictError,
     rank_closest,
     sample_from_evidence,
 )
@@ -50,7 +51,10 @@ def rank(
             "--closest needs mutserve's calls and read table on the rCRS; "
             "this run has none (CHM13v2.0 chrM evidence isn't supported yet)."
         )
-    sample = sample_from_evidence(evidence)
+    try:
+        sample = sample_from_evidence(evidence)
+    except MtSampleEventConflictError as error:
+        raise WGSExtractError(f"--closest: {error}") from error
     table = mitoleaf.ensure_table(library)
     published = mitoleaf.read_records(table)
     details: dict[str, object] = {

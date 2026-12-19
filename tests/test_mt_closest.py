@@ -398,3 +398,32 @@ def test_right_anchored_deletion_keeps_the_surviving_base_origin() -> None:
     bases, origins = mt_closest._segment(RCRS, [MtVariant(1, RCRS[:2], RCRS[1])], 1, 4)
     assert bases == RCRS[1:4]
     assert origins == [(2, 0), (3, 0), (4, 0)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # Two one-base deletions in the 5747-5752 A run both become 5746 GA>G.
+        ((5747, "AA", "A"), (5751, "AA", "A")),
+        # Different deletions in the 303-309 C run overlap once left-aligned.
+        ((303, "CC", "C"), (307, "CCC", "C")),
+    ],
+)
+def test_sample_events_that_collide_after_normalization_fail_loudly(
+    first, second
+) -> None:
+    from wgsextract_cli.core.mt_closest import (
+        MtSampleEventConflictError,
+        sample_from_evidence,
+    )
+    from wgsextract_cli.core.mt_heteroplasmy import Call, Evidence
+
+    evidence = Evidence(
+        calls={
+            position: [Call(ref, alt, "1", 0.99, 200, True, 0)]
+            for position, ref, alt in (first, second)
+        },
+        reads={},
+    )
+    with pytest.raises(MtSampleEventConflictError, match=str(first[0])):
+        sample_from_evidence(evidence)

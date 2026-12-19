@@ -71,6 +71,10 @@ class MtClosestInsufficientEvidenceError(ValueError):
         )
 
 
+class MtSampleEventConflictError(ValueError):
+    """Separate sample calls normalize to the same or overlapping events."""
+
+
 @dataclass(frozen=True)
 class MtMixedSite:
     """A heteroplasmic or mixed sample call, listed but not ranked."""
@@ -550,7 +554,7 @@ def sample_from_evidence(evidence: Evidence) -> MtSampleHaplotype:
         for position, reads in evidence.reads.items()
         if reads.depth >= MIN_DEPTH
     }
-    variants: list[MtVariant] = []
+    variants: list[tuple[MtVariant, int]] = []
     mixed: list[MtMixedSite] = []
     for position, calls in sorted(evidence.calls.items()):
         for call in calls:
@@ -559,13 +563,27 @@ def sample_from_evidence(evidence: Evidence) -> MtSampleHaplotype:
                 callable_positions.difference_update(footprint)
             elif call.level >= HOMOPLASMIC_LEVEL:
                 try:
-                    variants.append(normalize_variant(position, call.ref, call.alt))
+                    variants.append(
+                        (normalize_variant(position, call.ref, call.alt), position)
+                    )
                 except MtPlaceholderVariantError:
                     continue
                 except ValueError:
                     callable_positions.difference_update(footprint)
             elif call.level >= SUPPORTED_LEVEL:
                 mixed.append(MtMixedSite(position, call.ref, call.alt, call.level))
+    variants.sort()
+    for (previous, previous_call), (current, current_call) in pairwise(variants):
+        if current.position <= _event_span(previous)[1]:
+            raise MtSampleEventConflictError(
+                f"mutserve calls at {previous_call} and {current_call} normalize to "
+                f"the same or overlapping rCRS events ({previous.position} "
+                f"{previous.ref}>{previous.alt}, {current.position} "
+                f"{current.ref}>{current.alt}); the sample's haplotype can't be "
+                "rebuilt without losing one of them."
+            )
     return MtSampleHaplotype(
-        tuple(sorted(set(variants))), frozenset(callable_positions), tuple(mixed)
+        tuple(variant for variant, _ in variants),
+        frozenset(callable_positions),
+        tuple(mixed),
     )
