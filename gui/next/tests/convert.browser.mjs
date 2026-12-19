@@ -32,8 +32,10 @@ async function advancePoll(page, getCount, expectedIntervalMs, urlPattern) {
       await page.clock.fastForward(step);
       advanced += step;
     }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    // Fake time drives the timer, not real request/response delivery.
+    // Let the armed response wait finish before checking the route counter.
     if (response) await response;
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
   } catch (error) {
     void response?.catch(() => undefined);
     throw error;

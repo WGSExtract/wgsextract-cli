@@ -38,8 +38,10 @@ async function advancePoll(
       await page.clock.fastForward(step);
       advanced += step;
     }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    // Fake time drives the timer, not the real network hop to the fixture server.
+    // Let the armed response wait finish before checking its server-side counter.
     await response;
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
   } catch (error) {
     void response.catch(() => undefined);
     throw error;
