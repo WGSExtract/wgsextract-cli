@@ -5,11 +5,18 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 
 def main() -> int:
+    files = sys.argv[1:] or [
+        str(path) for path in sorted(Path("daemon").rglob("*.go")) if path.is_file()
+    ]
+    # Explicit paths include hidden files that gofmt's directory walk skips.
+    if not files:
+        return 0
     result = subprocess.run(
-        ["gofmt", "-l", *(sys.argv[1:] or ["daemon"])],
+        ["gofmt", "-l", *files],
         stdout=subprocess.PIPE,
         text=True,
         check=False,

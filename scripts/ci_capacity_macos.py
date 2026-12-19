@@ -38,6 +38,7 @@ READY_MAC = {
             "gui/**",
             "policy/**",
             "scripts/ancestry_reference/regions.py",
+            "scripts/ci_gofmt.py",
             "scripts/gen_server_openapi.py",
             "scripts/installlab/gui/wgsextract-plan.json",
             "scripts/merge_builtin_strings.py",

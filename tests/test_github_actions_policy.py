@@ -115,16 +115,25 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
     ],
 )
 @pytest.mark.parametrize("changed_files", [False, True], ids=["ci", "hook"])
+@pytest.mark.parametrize(
+    "filename", ["example.go", ".example.go"], ids=["visible", "hidden"]
+)
 def test_2875_gofmt_check_rejects_unformatted_sources(
-    tmp_path: Path, source: str, expected: int, listed: bool, changed_files: bool
+    tmp_path: Path,
+    source: str,
+    expected: int,
+    listed: bool,
+    changed_files: bool,
+    filename: str,
 ) -> None:
     root = WORKFLOWS.parents[1]
     script = tmp_path / "scripts" / "ci_gofmt.py"
     script.parent.mkdir()
     shutil.copyfile(root / "scripts" / "ci_gofmt.py", script)
-    go_file = tmp_path / "daemon" / "internal" / "example.go"
+    go_file = tmp_path / "daemon" / "internal" / filename
     go_file.parent.mkdir(parents=True)
-    go_file.write_text(source, encoding="utf-8")
+    go_file.write_bytes(source.encode("utf-8"))
+    before = go_file.read_bytes()
     args = [str(go_file.relative_to(tmp_path))] if changed_files else []
     result = subprocess.run(
         [sys.executable, "scripts/ci_gofmt.py", *args],
@@ -134,8 +143,8 @@ def test_2875_gofmt_check_rejects_unformatted_sources(
         check=False,
     )
     assert result.returncode == expected, result.stderr
-    assert ("example.go" in result.stdout) is listed
-    assert go_file.read_text(encoding="utf-8") == source
+    assert (filename in result.stdout) is listed
+    assert go_file.read_bytes() == before
 
 
 def test_2875_gofmt_hook_and_go_job_use_the_shared_check() -> None:
