@@ -190,7 +190,7 @@ class YStrParams(Params):
     panel: str = param(
         "Y-111",
         help="Marker panel: FamilyTreeDNA Y-12 to Y-111, PowerPlex Y23, "
-        "Yfiler Plus, or all (default: Y-111).",
+        "Yfiler Plus, extended (uncalibrated HipSTR additions), or all (default: Y-111).",
         choices=PANELS,
     )
     build: str | None = _build_param()

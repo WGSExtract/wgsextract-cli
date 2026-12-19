@@ -1,0 +1,11 @@
+marker	group	ftdna_order	ftdna_panel	kits	period	kind	hg38_value	value_source	note	ftdna_minus_nist
+DYS453	DYS453				4	single	11	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS579	DYS579				4	single	9	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS536	DYS536				4	single	16	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS554	DYS554				4	single	9	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS478	DYS478				3	single	13	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS629	DYS629				4	single	11	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS488	DYS488				3	single	13	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS569	DYS569				4	single	11	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS545	DYS545				4	single	10	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0
+DYS480	DYS480				3	single	8	unverified: HipSTR core repeat count (not FTDNA, YFull or NIST calibrated)	Uncalibrated HipSTR core count; requires a read spanning both flanks.	0

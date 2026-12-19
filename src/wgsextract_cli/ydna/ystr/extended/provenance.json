@@ -1,0 +1,125 @@
+{
+  "generator": "scripts/build_ystr_extended_panel.py",
+  "kmer": 14,
+  "sources": {
+    "hipstr_hg38": {
+      "url": "https://raw.githubusercontent.com/HipSTR-Tool/HipSTR-references/a396cd453c3ad6e5df6415f6a596fde56f20085c/human/all_annot_markers.hg38.fixed.bed",
+      "sha256": "d5b91757c7de756ada8a940cb5588e6f51aa79513ae6ce8cb4f1b9df63df9e61",
+      "license": "MIT (HipSTR-Tool/HipSTR-references)",
+      "cite": "Willems et al. 2016, Am J Hum Genet 98:919-933 (PMID 27126583)"
+    }
+  },
+  "loci": {
+    "DYS453": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS453",
+      "license": "MIT",
+      "core_start": 2954700,
+      "core_end": 2954743,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS579": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS579",
+      "license": "MIT",
+      "core_start": 2974166,
+      "core_end": 2974201,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS536": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS536",
+      "license": "MIT",
+      "core_start": 3046968,
+      "core_end": 3047031,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 112
+    },
+    "DYS554": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS554",
+      "license": "MIT",
+      "core_start": 3411661,
+      "core_end": 3411696,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 64
+    },
+    "DYS478": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS478",
+      "license": "MIT",
+      "core_start": 5446868,
+      "core_end": 5446906,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 67
+    },
+    "DYS629": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS629",
+      "license": "MIT",
+      "core_start": 5547246,
+      "core_end": 5547289,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS488": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS488",
+      "license": "MIT",
+      "core_start": 6724575,
+      "core_end": 6724613,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 67
+    },
+    "DYS569": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS569",
+      "license": "MIT",
+      "core_start": 7406776,
+      "core_end": 7406819,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 72
+    },
+    "DYS545": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS545",
+      "license": "MIT",
+      "core_start": 7846944,
+      "core_end": 7846983,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 68
+    },
+    "DYS480": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS480",
+      "license": "MIT",
+      "core_start": 8501336,
+      "core_end": 8501359,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 52
+    }
+  },
+  "references": {
+    "hg38": {
+      "chrY_sha256": "4dd2f55ccb22c2e3cb1f677774fd0296073dc7d6135831993a1a6cabdca23cdf"
+    },
+    "hg19": {
+      "chrY_sha256": "acb5a25c2f7bd887fd291d7aae21df0151c62ca15bfd64395ac506681f2256de"
+    },
+    "t2t": {
+      "chrY_sha256": "486c9a3cd6abaf123a024d55c13c39448f81de11177f829e7bac7a1f15b9bf36"
+    }
+  }
+}
