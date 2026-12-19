@@ -42,6 +42,7 @@ DATASETS: tuple[str, ...] = (
     "haplogrep",
     "imputation",
     "microarray-targets",
+    "mitoleaf",
     "pharmgkb",
     "phylop",
     "regulatory",
@@ -301,7 +302,7 @@ class _DatasetOperation(_InLibrary, Params):
             from wgsextract_cli.core.ref_library.resolver import library_roots
 
             return Path(resolve_reference_library(library_roots(self.ref).root))
-        if self.dataset == "haplogrep":
+        if self.dataset in ("haplogrep", "mitoleaf"):
             from wgsextract_cli.core import haplogrep_trees
 
             return Path(haplogrep_trees.reference_library_for(self.ref))
@@ -577,6 +578,8 @@ class DataGetParams(_DatasetOperation):
             yield self.library() / "yleaf"
         elif ds == "haplogrep":
             yield self.library() / "haplogrep3"
+        elif ds == "mitoleaf":
+            yield self.library() / "mitoleaf"
         elif ds == "acmg-data":
             yield from self._acmg_destinations(self.ensembl_release)[0]
 
@@ -747,6 +750,8 @@ class DataRemoveParams(_DatasetOperation):
             yield self.library() / "yleaf"
         elif ds == "haplogrep":
             yield self.library() / "haplogrep3"
+        elif ds == "mitoleaf":
+            yield self.library() / "mitoleaf"
         elif ds == "acmg-data":
             yield from self._acmg_destinations()[0]
 

@@ -64,6 +64,7 @@ _DATASET_DESCRIPTIONS: dict[str, str] = {
     "gnomad-sv": "gnomAD structural-variant frequency tables (SR / LR)",
     "gtex": "GTEx v10 GRCh38 eQTL track (SuSiE / tissue pairs)",
     "haplogrep": "Haplogrep 3 mtDNA phylogeny trees",
+    "mitoleaf": "mitoLEAF published mitogenomes (CC BY 4.0)",
     "imputation": "1000 Genomes 30x GRCh38 GLIMPSE2 imputation panel",
     "microarray-targets": "Genome-wide microarray target sites (from bootstrap)",
     "pharmgkb": "PharmGKB drug-response annotations (hg38)",
@@ -268,6 +269,12 @@ def run_data_get(params: DataGetParams) -> None:
         ref_gtex.run_gtex(params, download=True)
     elif ds == "haplogrep":
         library_commands.run_haplogrep_reference(params)
+    elif ds == "mitoleaf":
+        from wgsextract_cli.core.mitoleaf import CREDIT, ensure_table
+
+        path = ensure_table(params.library())
+        current_result().add_output(str(path), "reference_resource")
+        human_output(CREDIT)
     elif ds == "imputation":
         library_commands.run_imputation(params)
     elif ds == "microarray-targets":

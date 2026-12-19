@@ -230,6 +230,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         "ancestry": _ancestry_status(reflib),
         "yleaf": _yleaf_status(reflib),
         "haplogrep": _haplogrep_status(reflib),
+        "mitoleaf": _mitoleaf_status(reflib),
         "gnomadSv": {
             f"{source}_{build}": gnomad_sv.installed(reflib, source, build)
             for source, build in gnomad_sv.CATALOGUES
@@ -338,6 +339,17 @@ def _yleaf_status(reflib: str) -> dict[str, Any]:
         "installed": complete,
         "installedTrees": installed_trees,
         "file": str(base / "yleaf"),
+    }
+
+
+def _mitoleaf_status(reflib: str) -> dict[str, Any]:
+    from wgsextract_cli.core import mitoleaf
+
+    path = mitoleaf.table_path(Path(reflib))
+    return {
+        "installed": _cached_files(path.parent, {path.name: {"size": mitoleaf.SIZE}}),
+        "file": str(path),
+        "version": mitoleaf.VERSION,
     }
 
 

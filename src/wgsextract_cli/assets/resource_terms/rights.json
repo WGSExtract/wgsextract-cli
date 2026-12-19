@@ -4,6 +4,15 @@
   "updated_on": "2026-12-11",
   "records": [
     {
+      "catalog": "mitoleaf",
+      "entries": ["19845072"],
+      "source_url": "https://doi.org/10.5281/zenodo.19845072",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Huber, Hurmer, Dür and Parson (2025), mitoLEAF: mitochondrial DNA Lineage, Evolution, Annotation Framework, NAR Genomics and Bioinformatics 7(2):lqaf079. Table S4 corrected 2026-04-28; concept DOI 10.5281/zenodo.15124030.",
+      "restrictions": "Attribution, licence link and indication of changes required. Downloaded from Zenodo on request, retained unchanged; not bundled."
+    },
+    {
       "catalog": "clair3",
       "entries": ["ont", "ont_guppy5", "r941_prom_hac_g360+g422", "r941_prom_sup_g5014"],
       "source_url": "https://www.bio8.cs.hku.hk/clair3/clair3_models_pytorch/",

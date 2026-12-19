@@ -679,6 +679,8 @@ def remove_library_dataset(params: DataRemoveParams) -> None:
 
         hg_lib = Path(haplogrep_trees.reference_library_for(params.ref))
         _delete("Haplogrep mtDNA trees", [hg_lib / "haplogrep3"])
+    elif ds == "mitoleaf":
+        _delete("mitoLEAF Table S4", [params.library() / "mitoleaf"])
     elif ds == "gnomad-sv":
         source = params.effective_source()
         builds = [params.build] if params.build else ["hg38", "hg19"]
