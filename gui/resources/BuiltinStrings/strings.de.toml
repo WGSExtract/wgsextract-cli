@@ -1253,6 +1253,8 @@
 "next.data.field.haplogroup-min-score" = "Mindestwert der Haplogruppen-Vorhersage"  # i18n-source-hash:12ab95be
 "next.data.field.haplogroup-min-score-help" = "Eine Haplogruppen-Vorhersage nur melden, wenn ihr Qualitätskontrollwert mindestens so hoch ist."  # i18n-source-hash:3d74f459
 "next.data.field.haploid-contigs" = "Haploide Contigs"  # i18n-source-hash:825d5bb3
+"next.data.field.haploid-target" = "Haploides Ziel"  # i18n-source-hash:ad602523
+"next.data.field.haploid-target-help" = "Wählen Sie mtDNA (chrM) oder chrY."  # i18n-source-hash:84d74b73
 "next.data.field.header" = "Vollständigen Header einschließen"  # i18n-source-hash:100cd017
 "next.data.field.identity" = "Identität des Unterzeichners"  # i18n-source-hash:30ac0675
 "next.data.field.imprinted-regions" = "BED geprägter Regionen"  # i18n-source-hash:4c44e86a
@@ -1379,6 +1381,10 @@
 "next.data.field.quirks" = "Strangkonvention des Anbieters"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Vorwärtsstrang schreibt korrigierte Aufrufe. Anbieter-Strang behält Aufrufe auf dem Rückwärtsstrang, wo der Chiphersteller sie so gemeldet hat."  # i18n-source-hash:ba2fd436
 "next.data.field.rare-af" = "Grenzwert für seltene Varianten"  # i18n-source-hash:c35ba1df
+"next.data.field.raw-input" = "Microarray-Rohdatendatei"  # i18n-source-hash:cd9b59af
+"next.data.field.raw-input-build" = "Build der Rohdaten"  # i18n-source-hash:336dba66
+"next.data.field.raw-input-build-help" = "Leer lassen, um den Build der Rohdatendatei zu erkennen."  # i18n-source-hash:1dcafe15
+"next.data.field.raw-input-help" = "Wählen Sie eine Rohdatendatei von 23andMe, AncestryDNA oder FTDNA. Sie wird vor der Imputation nach GRCh38 umgerechnet."  # i18n-source-hash:a0e92464
 "next.data.field.read-ids" = "Read-ID-Datei"  # i18n-source-hash:22757765
 "next.data.field.read-ids-help" = "Nur die in dieser Datei genannten Reads basecallen, eine Read-ID pro Zeile."  # i18n-source-hash:4b163d84
 "next.data.field.reads-convert-input-help" = "BAM- oder CRAM-Datei. Wählen Sie bei der Konvertierung in ein unaligniertes BAM entweder diese Datei oder Read-1-FASTQ, nicht beides."  # i18n-source-hash:c2437b0c
@@ -1388,6 +1394,7 @@
 "next.data.field.reference-alignment" = "Alignment zur Wahl der Referenz"  # i18n-source-hash:d6e67813
 "next.data.field.reference-alignment-help" = "Ein aligniertes BAM oder CRAM derselben Probe. Ist keine Referenz gewählt, wählt sein Header eine aus der Bibliothek."  # i18n-source-hash:fb7efbdf
 "next.data.field.reference-code" = "Referenzcode"  # i18n-source-hash:b2acd6af
+"next.data.field.reference-code-help" = "Überschreibt den Referenzcode im Ausgabe-Header. Leer lassen, um den Code der gewählten Referenz zu verwenden."  # i18n-source-hash:d69e965a
 "next.data.field.reference-evidence" = "Referenz-Nachweise"  # i18n-source-hash:5926284e
 "next.data.field.reference-library" = "Referenzbibliothek"  # i18n-source-hash:188f9921
 "next.data.field.region-set" = "Regionssatz"  # i18n-source-hash:f050f5d0
