@@ -199,7 +199,7 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
         },
     }
     (output / "provenance.json").write_text(
-        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
 
 
