@@ -2025,6 +2025,7 @@
 "next.data.recipe.scatter-ultima-flow-mode-calling" = "Scatter Ultima flow-mode calling"
 "next.data.recipe.score-cutoff-for-an-extra-variant" = "Score cutoff for an extra variant file"
 "next.data.recipe.second-dna-test-file" = "Second microarray file"
+"next.data.recipe.second-single-sample-vcf" = "Second single-sample VCF"
 "next.data.recipe.separate-paired-reads" = "Separate paired reads"
 "next.data.recipe.separate-sequencing-lanes" = "Separate sequencing lanes"
 "next.data.recipe.separate-sequencing-runs" = "Separate sequencing runs"

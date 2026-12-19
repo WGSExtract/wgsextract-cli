@@ -319,6 +319,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
 
 // Operation-specific detail for field names that mean the same in every operation.
 export const operationRefinements: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  "qc/segments": {
+    input2: ["next.data.recipe.second-single-sample-vcf"],
+  },
   ...Object.fromEntries(
     ["health/panel/audit", "vcf/site-evidence"].map((op) => [
       op,

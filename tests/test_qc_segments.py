@@ -480,7 +480,8 @@ def test_failed_preparation_preserves_previous_run(
     sentinel = earlier / "summary.json"
     sentinel.write_text("previous result\n")
 
-    def fail_prepare(*_args: object) -> None:
+    def fail_prepare(*_args: object, command: str) -> None:
+        assert command == "qc segments"
         raise WGSExtractError("preparation failed")
 
     monkeypatch.setattr(_relate_vcf, "prepare", fail_prepare)
@@ -521,3 +522,23 @@ def test_max_gap_boundary(
         segment_params(tmp_path, min_snps=1, min_mb=0.01, hard_match_snps=1),
     )
     assert [(s.start, s.end) for s in segments] == expected
+
+
+@needs_htslib
+def test_segments_gvcf_refusal_names_command_and_supported_input(tmp_path: Path):
+    a = write_vcf(tmp_path / "a.g.vcf", ["0/0"] * 40)
+    a.write_text(a.read_text().replace("\tA\tG\t", "\tA\t<NON_REF>\t"))
+    params = qc.QcSegmentsParams(
+        input=a,
+        input2=write_vcf(tmp_path / "b.vcf", ["0/0"] * 40),
+        sites=write_vcf(tmp_path / "panel.vcf", None, af=True),
+        outdir=tmp_path / "results",
+    )
+    with pytest.raises(CommandFailed) as error:
+        qc.segments(params)
+    message = str(error.value)
+    assert "qc segments" in message
+    assert "gVCF" in message
+    assert "all-sites VCF" in message
+    assert "ancestry relate" not in message
+    assert "BAM" not in message and "CRAM" not in message

@@ -2025,6 +2025,7 @@
 "next.data.recipe.scatter-ultima-flow-mode-calling" = "Éparpillement des appels en mode flux Ultima"  # i18n-source-hash:58b08668
 "next.data.recipe.score-cutoff-for-an-extra-variant" = "Cutoff score pour un fichier de variante supplémentaire"  # i18n-source-hash:f6767748
 "next.data.recipe.second-dna-test-file" = "Second fichier microarray"  # i18n-source-hash:4da6c03b
+"next.data.recipe.second-single-sample-vcf" = "Deuxième VCF à échantillon unique"  # i18n-source-hash:83fcc45c
 "next.data.recipe.separate-paired-reads" = "Lectures séparées par paires"  # i18n-source-hash:e00de458
 "next.data.recipe.separate-sequencing-lanes" = "Voies de séquençage séparées"  # i18n-source-hash:4e89974b
 "next.data.recipe.separate-sequencing-runs" = "Séquences séparées"  # i18n-source-hash:37e546f9

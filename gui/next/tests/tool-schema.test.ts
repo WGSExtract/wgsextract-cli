@@ -1242,3 +1242,8 @@ test("#2181: reads/convert clears r1/r2 when switching between uBAM input and FA
     ["input"]
   );
 });
+
+test("#2161: both segment comparison samples select VCF sources only", () => {
+  assert.deepEqual(sourceFormats("qc/segments", "input"), ["VCF"]);
+  assert.deepEqual(sourceFormats("qc/segments", "input2"), ["VCF"]);
+});

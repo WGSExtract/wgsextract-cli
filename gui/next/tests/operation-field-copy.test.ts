@@ -194,3 +194,16 @@ test("#2165: lineage/y engine help describes scoring, not a VEP cache", (t) => {
   assert.match(fieldHelp("engine", "lineage/y") ?? "", /missing calls count as zero/);
   assert.match(fieldHelp("engine", "annotate/vep") ?? "", /cache/i);
 });
+
+test("#2161: segment comparison labels its second input as a single-sample VCF in every locale", (t) => {
+  const expected = {
+    en: "Second single-sample VCF",
+    de: "Zweite Einzelproben-VCF",
+    fr: "Deuxième VCF à échantillon unique",
+    "pt-BR": "Segundo VCF de amostra única",
+  };
+  withLocales(t, (locale) => {
+    assert.equal(fieldLabel("input2", "qc/segments"), expected[locale]);
+    assert.notEqual(fieldLabel("input2", "qc/segments"), fieldLabel("input2", "microarray/compare"));
+  });
+});

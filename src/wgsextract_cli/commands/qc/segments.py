@@ -291,7 +291,7 @@ def run_segments(params: QcSegmentsParams) -> None:
                 line for line in h.splitlines() if line.startswith("#CHROM")
             ).split("\t")[9]
             vcf, input_coverage = _relate_vcf.prepare(
-                str(p), h, canonical, folder, [name]
+                str(p), h, canonical, folder, [name], command="qc segments"
             )
             if any(c.variants_only and not c.filled for c in input_coverage):
                 raise UsageError(
