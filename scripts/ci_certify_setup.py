@@ -153,6 +153,9 @@ def prepare_reference(*, download: bool) -> None:
     print(f"Using verified shared reference: {store.library}", flush=True)
 
 
+GENERIC_ENVIRONMENTS = frozenset({"default", "dev"})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -190,8 +193,11 @@ def main() -> None:
             linked = store.link_existing_hs38(fasta)
             print(f"{'Linked' if linked else 'Already linked'}: {fasta}", flush=True)
         return
-    validate_host_prerequisites()
     environments = list(dict.fromkeys(args.environments or ["default", "dev"]))
+    # Generic certification needs only default and dev; native layers add tool
+    # environments and are checked again before their tests start.
+    if set(environments) - GENERIC_ENVIRONMENTS:
+        validate_host_prerequisites()
     for name in environments:
         prepare_wheels(locked_packages(name))
     validate_environments(environments)

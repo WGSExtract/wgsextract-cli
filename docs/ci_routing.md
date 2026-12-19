@@ -501,7 +501,8 @@ pixi install --locked -e default -e dev
 just certify-setup
 ```
 
-Before downloading wheels, setup checks host prerequisites. On Windows, the
+When it prepares environments beyond `default` and `dev`, setup checks host
+prerequisites before downloading wheels; generic-only setup skips them. On Windows, the
 certification session (including non-interactive SSH) must resolve Git Bash
 (or another native MSYS2/Cygwin bash), not the WSL launcher, and PowerShell
 7.x's `pwsh` on PATH. Install/configure these explicitly. The bounded Bash

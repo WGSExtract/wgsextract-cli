@@ -228,6 +228,27 @@ def test_ocr_helper_symlink_is_not_collected_and_target_keeps_permissions(hk):
     assert target.stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX symlinks")
+@pytest.mark.parametrize("linked", ["macos-policy", "macos-policy/tools"])
+def test_ocr_helper_directory_symlink_is_not_followed(hk, linked):
+    outside = hk.LAB.parent / "outside-lab"
+    target_tools = outside / "tools" if linked == "macos-policy" else outside
+    target_tools.mkdir(parents=True)
+    helper = target_tools / ("macos-policy-ocr-" + "e" * 64)
+    helper.write_bytes(b"ocr")
+    stamp = time.time() - 90 * DAY
+    os.utime(helper, (stamp, stamp))
+    helper.chmod(0o600)
+    link = hk.LAB / linked
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside if linked == "macos-policy" else target_tools)
+
+    hk.collect_garbage(images_days=7, verbose=False)
+
+    assert helper.exists()
+    assert helper.stat().st_mode & 0o777 == 0o600
+
+
 def test_base_outlives_the_gui_base_built_on_it(hk):
     base = make(hk.WIN / "base.qcow2", 90)
     gui_base = make(hk.WIN / "gui-base.qcow2", 90)

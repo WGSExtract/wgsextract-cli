@@ -1391,7 +1391,11 @@ def test_2820_setup_refuses_offline_go_gap_before_downloading_wheels(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(sys, "argv", ["ci_certify_setup.py"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ci_certify_setup.py", "-e", "default", "-e", "dev", "-e", "delly"],
+    )
 
     def fail_go(args: list[str], **kwargs: Any) -> None:
         if failure == "missing-pixi":
@@ -1417,6 +1421,27 @@ def test_2820_setup_refuses_offline_go_gap_before_downloading_wheels(
     assert "cd daemon; pixi run --no-install -e dev go mod download" in message
     if failure == "missing-modules":
         assert "go-toml" in message
+
+
+def test_2820_generic_setup_does_not_require_native_prerequisites(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys, "argv", ["ci_certify_setup.py", "-e", "default", "-e", "dev"]
+    )
+    prepared: list[str] = []
+
+    def unexpected_probe(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Generic setup probed native host prerequisites")
+
+    monkeypatch.setattr(
+        ci_certify_setup, "validate_host_prerequisites", unexpected_probe
+    )
+    monkeypatch.setattr(ci_certify_setup, "locked_packages", lambda name: name)
+    monkeypatch.setattr(ci_certify_setup, "prepare_wheels", prepared.append)
+    monkeypatch.setattr(ci_certify_setup, "validate_environments", lambda names: None)
+    ci_certify_setup.main()
+    assert prepared == ["default", "dev"]
 
 
 def test_2820_windows_shell_and_go_gaps_are_reported_together(

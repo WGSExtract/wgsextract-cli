@@ -250,7 +250,10 @@ def _lab_file_items(runs: float, images: float, downloads: float) -> list[Item]:
             items.append(_file_item("leftovers", qmp, LEFTOVER_AGE))
     if (LAB / "cache").exists():
         items.append(_file_item("images", LAB / "cache", images))
-    for helper in (LAB / "macos-policy" / "tools").glob("macos-policy-ocr-*"):
+    policy_dir = LAB / "macos-policy"
+    tools_dir = policy_dir / "tools"
+    helper_dirs_are_real = not (policy_dir.is_symlink() or tools_dir.is_symlink())
+    for helper in tools_dir.glob("macos-policy-ocr-*") if helper_dirs_are_real else ():
         if (
             re.fullmatch(r"macos-policy-ocr-[0-9a-f]{64}", helper.name)
             and helper.is_file()
