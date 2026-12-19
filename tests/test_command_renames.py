@@ -134,7 +134,7 @@ _SINGLE_WORD_COMMANDS = frozenset(
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
     "report": ("make", "diff", "hirisplex-s"),
     "lookup": ("variant", "gene"),
-    "microarray": ("make", "compare", "merge", "liftover", "identify"),
+    "microarray": ("make", "compare", "merge", "liftover", "identify", "to-vcf"),
 }
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
