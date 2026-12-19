@@ -27,7 +27,10 @@ const (
 	warmPreflightMaxRequests      = 200
 	warmPreflightHandshakeTimeout = 15 * time.Second
 	warmPreflightShutdownWait     = 3 * time.Second
-	warmPreflightMinReapDelay     = 10 * time.Millisecond
+	// warmPreflightExitGrace bounds how long Close() lets workers exit on stdin
+	// EOF (flushing output and, under coverage, saving data) before signalling.
+	warmPreflightExitGrace    = 1 * time.Second
+	warmPreflightMinReapDelay = 10 * time.Millisecond
 )
 
 var (
@@ -429,6 +432,27 @@ func (p *preflightWorkerPool) closeAll() {
 	p.idle = nil
 	p.active = nil
 	p.mu.Unlock()
+
+	// Close every worker's stdin first so `plan_helper --serve` returns on EOF
+	// and exits through its normal path; signal only those still running after
+	// the shared grace period.
+	for _, w := range workers {
+		_ = w.stdin.Close()
+	}
+	grace := time.NewTimer(warmPreflightExitGrace)
+	defer grace.Stop()
+	graceExpired := false
+	for _, w := range workers {
+		if graceExpired {
+			break
+		}
+		select {
+		case <-w.exited:
+		case <-w.done:
+		case <-grace.C:
+			graceExpired = true
+		}
+	}
 
 	for _, cancel := range cancels {
 		cancel()
