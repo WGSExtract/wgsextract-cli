@@ -101,11 +101,11 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         ),
     )
     _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/commands/benchmark/_subprocess.py",
+        ROOT / "src/wgsextract_cli/commands/dev/benchmark/_subprocess.py",
         (
             PKG_PREFIX + "main",
             PKG_PREFIX + "cli",
-            PKG_PREFIX + "commands.benchmark.execution",
+            PKG_PREFIX + "commands.dev.benchmark.execution",
         ),
     )
 
@@ -116,8 +116,8 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         "commands.workflow._workflows",
         "commands.annotate._chain_metadata",
         "commands.annotate.chain",
-        "commands.benchmark._subprocess",
-        "commands.benchmark.execution",
+        "commands.dev.benchmark._subprocess",
+        "commands.dev.benchmark.execution",
         "commands.tools._status",
         "commands._readiness",
         "commands.ref.needs",
@@ -136,11 +136,11 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
     assert PKG_PREFIX + "main" not in graph.reaches(
         PKG_PREFIX + "commands.annotate._chain_metadata"
     )
-    assert PKG_PREFIX + "commands.benchmark.execution" not in graph.reaches(
-        PKG_PREFIX + "commands.benchmark._subprocess"
+    assert PKG_PREFIX + "commands.dev.benchmark.execution" not in graph.reaches(
+        PKG_PREFIX + "commands.dev.benchmark._subprocess"
     )
     assert PKG_PREFIX + "main" not in graph.reaches(
-        PKG_PREFIX + "commands.benchmark._subprocess"
+        PKG_PREFIX + "commands.dev.benchmark._subprocess"
     )
     assert PKG_PREFIX + "commands._readiness" not in graph.reaches(
         PKG_PREFIX + "commands.tools._status"

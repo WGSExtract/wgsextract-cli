@@ -1,5 +1,8 @@
 from pathlib import Path
 
+from wgsextract_cli.commands.dev.benchmark.execution import (
+    _run_cli_step_with_io,
+)
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkJob,
     BenchmarkResult,
@@ -9,10 +12,6 @@ from wgsextract_cli.core.benchmark_models import (
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import chromosome_aliases
-
-from .execution import (
-    _run_cli_step_with_io,
-)
 
 
 def _run_cli_pipe_step(

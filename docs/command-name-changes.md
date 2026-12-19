@@ -57,6 +57,8 @@ Report creation, comparison and HIrisPlex-S export now live under
 Clair3 ONNX inference lives under `commands/call/clair3_onnx.py`; local model
 export lives under `commands/tools/model_clair3_onnx.py`, with shared worker
 support in `commands/_clair3_onnx_common.py`.
+Developer benchmark runners and supporting mechanics live under
+`commands/dev/benchmark/`, matching the shipped `dev benchmark` task.
 These internal splits do not change the invocations below or the public API.
 
 ## Original 181 commands

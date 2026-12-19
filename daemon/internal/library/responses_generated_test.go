@@ -138,3 +138,86 @@ func TestLibraryCoverageResponseJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestLibrarySelectionResponseJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value LibrarySelection
+		want  string
+	}{
+		{name: "zero", want: `{"root":"","path":"","file_version":""}`},
+		{name: "full", value: LibrarySelection{Root: "root", Path: "sample.bam", FileVersion: "v1"}, want: `{"root":"root","path":"sample.bam","file_version":"v1"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("JSON = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLibraryPersonResponseJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value LibraryPerson
+		want  string
+	}{
+		{name: "zero", want: `{"id":"","name":"","files":null}`},
+		{name: "empty_files", value: LibraryPerson{Files: []LibraryFile{}}, want: `{"id":"","name":"","files":[]}`},
+		{
+			name: "full",
+			value: LibraryPerson{
+				ID: "p1", Name: "Person", Files: []LibraryFile{{ID: "f1", Name: "sample.bam", Kind: "BAM", SizeBytes: 4294967296, Status: "ready"}},
+				Note: "note", Relationship: "self", FirstTested: "2026", Folder: "folder", Location: "location",
+				Avatar:      &LibraryAvatar{Path: "photo.jpg", Mtime: 4294967296, MediaType: "image/jpeg", ETag: "etag", Removable: true},
+				SexEvidence: &LibrarySex{Value: "XY", Method: "coverage", Confidence: "high"}, CatalogUnreadable: true,
+			},
+			want: `{"id":"p1","name":"Person","files":[{"id":"f1","name":"sample.bam","kind":"BAM","size_bytes":4294967296,"status":"ready"}],"note":"note","relationship":"self","first_tested":"2026","folder":"folder","location":"location","avatar":{"path":"photo.jpg","mtime":4294967296,"media_type":"image/jpeg","etag":"etag","removable":true},"sex_evidence":{"value":"XY","method":"coverage","confidence":"high","declared":false},"catalog_unreadable":true}`,
+		},
+		{
+			name:  "non_nil_zero_objects",
+			value: LibraryPerson{Avatar: &LibraryAvatar{}, SexEvidence: &LibrarySex{}},
+			want:  `{"id":"","name":"","files":null,"avatar":{"path":"","mtime":0,"media_type":"","etag":"","removable":false},"sex_evidence":{"value":"","method":"","confidence":"","declared":false}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("JSON = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLibraryResponseJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value Library
+		want  string
+	}{
+		{name: "zero", want: `{"people":null,"unassigned":null,"unlisted":null,"truncated":false,"version":""}`},
+		{name: "empty_slices", value: Library{People: []LibraryPerson{}, Unassigned: []LibraryFile{}, Unlisted: []LibraryFile{}}, want: `{"people":[],"unassigned":[],"unlisted":[],"truncated":false,"version":""}`},
+		{
+			name:  "full",
+			value: Library{People: []LibraryPerson{{ID: "p1", Name: "Person", Files: []LibraryFile{}}}, Unassigned: []LibraryFile{{ID: "f1"}}, Unlisted: []LibraryFile{{ID: "f2"}}, Truncated: true, Version: "v1"},
+			want:  `{"people":[{"id":"p1","name":"Person","files":[]}],"unassigned":[{"id":"f1","name":"","kind":"","size_bytes":0,"status":""}],"unlisted":[{"id":"f2","name":"","kind":"","size_bytes":0,"status":""}],"truncated":true,"version":"v1"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("JSON = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

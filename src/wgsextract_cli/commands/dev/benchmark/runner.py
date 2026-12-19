@@ -10,6 +10,32 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
+from wgsextract_cli.commands.dev.benchmark.core import (
+    _run_core_benchmark_steps,
+)
+from wgsextract_cli.commands.dev.benchmark.environment import (
+    _benchmark_external_tools,
+    _format_progress_result,
+    _normalize_region_for_fake_data,
+    _normalize_region_for_ref,
+    _prepare_real_benchmark_dataset,
+    _print_external_tools,
+    _print_failure_log_excerpt,
+    _print_progress_header,
+    _print_thread_policy,
+)
+from wgsextract_cli.commands.dev.benchmark.execution import _BenchmarkStepDraining
+from wgsextract_cli.commands.dev.benchmark.heavy import (
+    _run_heavy_processing_steps,
+)
+from wgsextract_cli.commands.dev.benchmark.machine import (
+    _machine_stats,
+    _print_machine_stats,
+    _record_base_file_size,
+)
+from wgsextract_cli.commands.dev.benchmark.reports import (
+    _write_report,
+)
 from wgsextract_cli.core.benchmark_models import (
     EXCLUDED_OPERATIONS,
     PROFILE_DEFAULTS,
@@ -23,33 +49,6 @@ from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.runtime import default_thread_tuning_profile
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
-
-from .core import (
-    _run_core_benchmark_steps,
-)
-from .environment import (
-    _benchmark_external_tools,
-    _format_progress_result,
-    _normalize_region_for_fake_data,
-    _normalize_region_for_ref,
-    _prepare_real_benchmark_dataset,
-    _print_external_tools,
-    _print_failure_log_excerpt,
-    _print_progress_header,
-    _print_thread_policy,
-)
-from .execution import _BenchmarkStepDraining
-from .heavy import (
-    _run_heavy_processing_steps,
-)
-from .machine import (
-    _machine_stats,
-    _print_machine_stats,
-    _record_base_file_size,
-)
-from .reports import (
-    _write_report,
-)
 
 if TYPE_CHECKING:
     from wgsextract_cli.api._specs.dev import DevBenchmarkParams

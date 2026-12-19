@@ -34,7 +34,7 @@ def register(
     )
     add_arguments(benchmark, DevBenchmarkParams)
     benchmark_handler = command_handler(
-        "wgsextract_cli.commands.benchmark.runner",
+        "wgsextract_cli.commands.dev.benchmark.runner",
         "run_benchmark",
         DevBenchmarkParams,
         debug="debug",

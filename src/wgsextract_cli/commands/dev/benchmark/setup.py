@@ -1,6 +1,14 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from wgsextract_cli.commands.dev.benchmark.datasets import (
+    _existing_dataset_outputs,
+)
+from wgsextract_cli.commands.dev.benchmark.execution import (
+    _run_cli_step,
+    _run_internal_step,
+)
+from wgsextract_cli.commands.dev.benchmark.fixtures import _create_target_snp_tab
 from wgsextract_cli.commands.reads.align import reads_stem
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkDataset,
@@ -8,15 +16,6 @@ from wgsextract_cli.core.benchmark_models import (
     BenchmarkResult,
 )
 from wgsextract_cli.core.genome_library import pair_stem
-
-from .datasets import (
-    _existing_dataset_outputs,
-)
-from .execution import (
-    _run_cli_step,
-    _run_internal_step,
-)
-from .fixtures import _create_target_snp_tab
 
 
 def _run_core_benchmark_setup_steps(

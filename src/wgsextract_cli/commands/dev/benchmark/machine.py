@@ -5,10 +5,7 @@ from typing import Any
 
 import psutil
 
-from wgsextract_cli.core.benchmark_models import _say
-from wgsextract_cli.core.drive_speed import linux_block_rotational
-
-from .environment import (
+from wgsextract_cli.commands.dev.benchmark.environment import (
     _command_output,
     _cpu_frequency,
     _cpu_model,
@@ -19,6 +16,8 @@ from .environment import (
     _ram_speed,
     _windows_cim_values,
 )
+from wgsextract_cli.core.benchmark_models import _say
+from wgsextract_cli.core.drive_speed import linux_block_rotational
 
 MACHINE_STAT_FIELDS = (
     ("OS", "os"),

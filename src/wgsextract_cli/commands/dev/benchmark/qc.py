@@ -1,18 +1,17 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from wgsextract_cli.core.benchmark_models import BenchmarkJob, BenchmarkResult
-from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.region_selection import region_output_suffix
-
-from ..info.render import region_file_tag
-from ..qc.commands import fastp_stem
-from .execution import (
+from wgsextract_cli.commands.dev.benchmark.execution import (
     _missing_optional_tool_result,
     _run_cli_step,
     _skipped_result,
     _tool_active_for_benchmark,
 )
+from wgsextract_cli.commands.info.render import region_file_tag
+from wgsextract_cli.commands.qc.commands import fastp_stem
+from wgsextract_cli.core.benchmark_models import BenchmarkJob, BenchmarkResult
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.region_selection import region_output_suffix
 
 
 def _benchmark_tool_available(tool: str) -> bool:

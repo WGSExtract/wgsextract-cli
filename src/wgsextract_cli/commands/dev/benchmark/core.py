@@ -1,6 +1,11 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from wgsextract_cli.commands.dev.benchmark.execution import (
+    _run_cli_step,
+    _skipped_result,
+)
+from wgsextract_cli.commands.dev.benchmark.setup import _run_core_benchmark_setup_steps
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkDataset,
     BenchmarkJob,
@@ -8,12 +13,6 @@ from wgsextract_cli.core.benchmark_models import (
 )
 from wgsextract_cli.core.builds import ploidy_preset
 from wgsextract_cli.core.utils import WGSExtractError
-
-from .execution import (
-    _run_cli_step,
-    _skipped_result,
-)
-from .setup import _run_core_benchmark_setup_steps
 
 
 def _run_core_benchmark_analysis_steps(

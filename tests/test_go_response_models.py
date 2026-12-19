@@ -212,3 +212,47 @@ def test_unrepresentable_schema_drift_fails_generation(
 
     with pytest.raises(ValueError, match=message):
         gen_go_responses.go_type(shape, gen_go_responses.JOBS)
+
+
+def test_library_selection_requiredness_comes_from_schema() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    defs["LibrarySelection"]["required"].remove("file_version")
+    rendered = gen_go_responses.render(
+        defs, {"LibrarySelection": "LibrarySelection"}, "library"
+    )
+    assert 'FileVersion string `json:"file_version,omitempty"`' in rendered
+    assert 'Root        string `json:"root"`' in rendered
+
+
+def test_library_inventory_envelopes_preserve_references_and_field_order() -> None:
+    from scripts import gen_go_responses
+
+    rendered = gen_go_responses.render(
+        schema_defs(), gen_go_responses.LIBRARY, "library"
+    )
+    person = rendered.split("type LibraryPerson struct {", 1)[1].split("}", 1)[0]
+    assert 'Files             []LibraryFile  `json:"files"`' in person
+    assert 'Avatar            *LibraryAvatar `json:"avatar,omitempty"`' in person
+    assert person.index('json:"avatar,') < person.index('json:"sex_evidence,')
+    assert "type LibraryFile struct" not in rendered
+    inventory = rendered.split("type Library struct {", 1)[1].split("}", 1)[0]
+    assert 'People     []LibraryPerson `json:"people"`' in inventory
+    assert 'Unassigned []LibraryFile   `json:"unassigned"`' in inventory
+    assert 'Unlisted   []LibraryFile   `json:"unlisted"`' in inventory
+
+
+def test_library_person_order_metadata_still_follows_schema_changes() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    defs["LibraryPerson"]["properties"]["new_field"] = {"type": "string"}
+    del defs["LibraryPerson"]["properties"]["location"]
+    defs["LibraryPerson"]["required"].append("note")
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    person = rendered.split("type LibraryPerson struct {", 1)[1].split("}", 1)[0]
+    assert 'Note              string         `json:"note"`' in person
+    assert 'NewField          string         `json:"new_field,omitempty"`' in person
+    assert 'json:"location' not in person
+    assert person.index('json:"catalog_unreadable,') < person.index('json:"new_field,')

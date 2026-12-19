@@ -1071,7 +1071,7 @@ def test_desktop_output_defaults_guard_is_selected_for_a_gui_source_edit() -> No
 
 
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
-    paths = ["src/wgsextract_cli/commands/benchmark/chip.py"]
+    paths = ["src/wgsextract_cli/commands/dev/benchmark/chip.py"]
     selected = select_tests(paths)
     assert "tests/test_microarray_chip_benchmark.py" in selected
     assert "tests/test_ci_ledger.py" not in selected
@@ -1302,7 +1302,7 @@ def test_2292_schema_readers_include_loader_callers_and_generators(
 @pytest.mark.parametrize(
     ("parts", "expect_ci_selection_absent"),
     [
-        (("src", "wgsextract_cli", "commands", "benchmark", "chip.py"), True),
+        (("src", "wgsextract_cli", "commands", "dev", "benchmark", "chip.py"), True),
         (("src", "wgsextract_cli", "main.py"), False),
         (("scripts", "output_contracts.py"), True),
         (("scripts", "regen.py"), True),
@@ -3650,6 +3650,7 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
         "src/wgsextract_cli/commands/reads/align.py",
         "src/wgsextract_cli/commands/tools/manage.py",
         "src/wgsextract_cli/commands/tools/_status.py",
+        "src/wgsextract_cli/commands/dev/benchmark/machine.py",
         "src/wgsextract_cli/commands/_clair3_onnx_common.py",
         "src/wgsextract_cli/commands/call/clair3_onnx.py",
         "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
@@ -3843,3 +3844,23 @@ def test_2841_local_run_retains_local_task_exclusions(
     assert ci_run_tests.test_targets(
         '["tests/test_smoke_real_full.py"]', task_name="test"
     ) == ["tests/test_smoke_real_full.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/dev/benchmark/runner.py",
+        "src/wgsextract_cli/commands/dev/benchmark/_subprocess.py",
+        "src/wgsextract_cli/commands/dev/benchmark/datasets.py",
+    ],
+)
+def test_2836_dev_benchmark_modules_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_benchmark.py",
+        "tests/test_benchmark_modules.py",
+        "tests/test_dev_benchmark_task_modules.py",
+    } <= set(selected)

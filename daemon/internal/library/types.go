@@ -193,13 +193,6 @@ type CoverageFileTarget struct {
 	Stamp   FileStamp
 }
 
-// LibrarySelection matches LibrarySelection in src/wgsextract_cli/server/transport.py.
-type LibrarySelection struct {
-	Root        string `json:"root"`
-	Path        string `json:"path"`
-	FileVersion string `json:"file_version"`
-}
-
 // LibraryFile matches LibraryFile in src/wgsextract_cli/server/transport.py.
 // Native-only metadata (OnlineOnly, RefSignature, CompanionIDs) stays internal (json:"-")
 // so wire JSON matches transport.py exactly.
@@ -267,21 +260,6 @@ func (f LibraryFile) Clone() LibraryFile {
 	return cp
 }
 
-// LibraryPerson matches LibraryPerson in src/wgsextract_cli/server/transport.py.
-type LibraryPerson struct {
-	ID                string         `json:"id"`
-	Name              string         `json:"name"`
-	Files             []LibraryFile  `json:"files"`
-	Note              string         `json:"note,omitempty"`
-	Relationship      string         `json:"relationship,omitempty"`
-	FirstTested       string         `json:"first_tested,omitempty"`
-	Folder            string         `json:"folder,omitempty"`
-	Location          string         `json:"location,omitempty"`
-	Avatar            *LibraryAvatar `json:"avatar,omitempty"`
-	SexEvidence       *LibrarySex    `json:"sex_evidence,omitempty"`
-	CatalogUnreadable bool           `json:"catalog_unreadable,omitempty"`
-}
-
 // Clone returns a deep copy of LibraryPerson.
 func (p LibraryPerson) Clone() LibraryPerson {
 	cp := p
@@ -292,15 +270,6 @@ func (p LibraryPerson) Clone() LibraryPerson {
 	cp.Avatar = p.Avatar.Clone()
 	cp.SexEvidence = p.SexEvidence.Clone()
 	return cp
-}
-
-// Library matches Library in src/wgsextract_cli/server/transport.py.
-type Library struct {
-	People     []LibraryPerson `json:"people"`
-	Unassigned []LibraryFile   `json:"unassigned"`
-	Unlisted   []LibraryFile   `json:"unlisted"`
-	Truncated  bool            `json:"truncated"`
-	Version    string          `json:"version"`
 }
 
 // Clone returns a deep copy of Library.

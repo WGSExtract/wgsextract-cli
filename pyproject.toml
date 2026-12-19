@@ -105,7 +105,6 @@ ignore = [
 "src/wgsextract_cli/api/vcf_specs/calling.py" = ["UP040"]
 "src/wgsextract_cli/api/vcf_specs/shared.py" = ["UP047"]
 "src/wgsextract_cli/commands/annotate/_chain_metadata.py" = ["UP047"]
-"src/wgsextract_cli/commands/benchmark/_subprocess.py" = ["UP047"]
 "src/wgsextract_cli/commands/health/acmg.py" = ["UP017"]
 "src/wgsextract_cli/commands/vcf/basic.py" = ["UP047"]
 "src/wgsextract_cli/commands/vcf/caller_ploidy.py" = ["UP047"]

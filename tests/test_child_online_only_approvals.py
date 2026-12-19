@@ -14,7 +14,7 @@ from tests.online_only_helpers import _offline
 from wgsextract_cli.api import use_config
 from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
 from wgsextract_cli.commands.annotate.chain import run_chain_annotate
-from wgsextract_cli.commands.benchmark.execution import _run_cli_step
+from wgsextract_cli.commands.dev.benchmark.execution import _run_cli_step
 from wgsextract_cli.commands.workflow._types import AnalyzeJob
 from wgsextract_cli.commands.workflow._workflows import run_cli_subcommand
 from wgsextract_cli.core import execution_context
