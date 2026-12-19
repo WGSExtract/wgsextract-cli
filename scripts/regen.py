@@ -12,6 +12,7 @@ GENERATOR_COMMANDS = (
     ("scripts/gen_output_schemas.py",),
     ("scripts/gen_report_schema.py",),
     ("scripts/gen_server_contracts.py",),
+    ("scripts/gen_go_responses.py",),
     ("scripts/gen_server_openapi.py", "--gui"),
 )
 GENERATED = (
@@ -26,6 +27,8 @@ GENERATED = (
     "src/wgsextract_cli/assets/schemas/wgsextract.panel.1.schema.json",
     "src/wgsextract_cli/assets/schemas/wgsextract.report.1.schema.json",
     "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
+    "daemon/internal/jobs/responses_generated.go",
+    "daemon/internal/server/responses_generated.go",
     "gui/app/shared/generated/result-records.ts",
     "gui/app/shared/generated/report-records.ts",
 )

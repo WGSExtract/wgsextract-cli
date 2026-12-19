@@ -27,6 +27,8 @@ GENERATED = (
     "src/wgsextract_cli/assets/schemas/wgsextract.panel.1.schema.json",
     "src/wgsextract_cli/assets/schemas/wgsextract.report.1.schema.json",
     "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
+    "daemon/internal/jobs/responses_generated.go",
+    "daemon/internal/server/responses_generated.go",
     "gui/app/shared/generated/result-records.ts",
     "gui/app/shared/generated/report-records.ts",
 )
@@ -64,6 +66,7 @@ def _regen_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "scripts/gen_output_schemas.py",
         "scripts/gen_report_schema.py",
         "scripts/gen_server_contracts.py",
+        "scripts/gen_go_responses.py",
         "scripts/gen_server_openapi.py",
         "scripts/json_lines.py",
         "scripts/server_transport_typescript.py",
@@ -174,6 +177,7 @@ def test_regen_resolve_rebuilds_and_stages_all_generated_outputs(
             "gen_output_schemas.py",
             "gen_report_schema.py",
             "gen_server_contracts.py",
+            "gen_go_responses.py",
         ):
             checkers.append(
                 subprocess.Popen(

@@ -1,0 +1,68 @@
+# Native response model generation
+
+`scripts/gen_go_responses.py` reads
+`src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json`.
+The schema is produced from Python's transport records by
+`scripts/gen_server_contracts.py`. Run `pixi run python scripts/regen.py` to
+regenerate in dependency order, or add `--check` to either individual generator
+to check its outputs without writing. Generation uses only Python's standard
+library, not a Go schema tool or runtime validator.
+
+`tests/test_go_response_models.py` checks freshness, repeat generation, stale
+output detection and schema drift. The existing Go response contract fixtures
+in `daemon/internal/server/response_schema_contract_test.go` still validate full
+and minimal JSON values against the schema. Generated files include a digest of
+their selected definitions so constraint-only changes also require regeneration.
+
+## Generated inventory
+
+`daemon/internal/jobs/responses_generated.go` owns these schema definitions (Go
+names match unless shown):
+
+- `OnlineOnlyDisclosure`, `WorkingCopyUsage`, `JobProgress`, `RepairHint`
+- `JobError`, `FailureAdvice`, `JobInvocation`, `JobOrigin`, `JobQueue`, `JobInputs`
+- `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
+- `Job` → `JobView`, `OperationSummary`
+- `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
+
+`daemon/internal/server/responses_generated.go` owns `Health`, used directly by
+`/v1/health`. Existing job handlers use the generated job types without adapters.
+Methods remain in their original source files. `Kind` and `Status` stay
+hand-written because they have domain constants and lifecycle methods. The
+private ordering fields in `JobSummary` and `JobDetail` are generator-owned Go
+metadata, not public schema properties.
+
+Go representation choices in the generator preserve the previous field names,
+integer widths, pointer semantics and `omitempty` tags. Optional numeric values
+and selected optional booleans retain explicit zero/false through pointers;
+optional string and flag fields keep their existing zero-value omission. Schema
+string literals use Go strings (or existing named types), not runtime enum
+validation. `RepairHint.params` retains `map[string]any` for string/boolean values
+because Go has no union scalar.
+
+## Exclusions and remaining work
+
+This is the first model family for #2839 (Go response generation), not completion
+of every response family:
+
+- Library, browse, disk and mutation response structs remain hand-written in
+  `daemon/internal/library`; library scan/import models and remaining response
+  envelopes also await migration. This includes the library package's separate
+  coverage and sex structs. The existing fixture/schema checks still cover them.
+- Other definitions (capabilities, estimates, operations descriptions, rerun,
+  working-copy lists and variant pages) remain in their existing writers.
+- Request definitions included in the shared schema are not response models:
+  `LibraryPersonCreate`, `LibraryPersonUpdate`, `LibraryConfirmation`,
+  `LibraryPersonRemove`, `LibraryVisibility`, `LibraryBatchVisibility`,
+  `LibraryPrimaryUpdate`, `LibraryFileOriginUpdate`, `LibraryOriginUpdate`,
+  `LibraryFileMove`, `LibraryScanRequest`, `LibraryImportRequest` and
+  `LibraryImportDecision`.
+- `jobs.JobRecord` is the durable on-disk job format, not a response schema
+  definition. It deliberately remains hand-written, including its nullable
+  timestamps, ordering metadata and non-serialized sidecar fields. Its nested
+  response values now use generated types. The response schema has `Job`,
+  `JobDetail` and `JobSummary`, not `JobRecord`; no persistence fields are added
+  to those HTTP definitions. Any separate job-record schema correction must
+  preserve that distinction.
+- Internal worker protocol, receipts, caches, preflight requests and operation
+  specifications are not HTTP response DTOs and are not generated here.
