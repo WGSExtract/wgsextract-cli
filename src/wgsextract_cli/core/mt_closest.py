@@ -26,7 +26,17 @@ from wgsextract_cli.core.mt_comparison_filters import (
     MT_COMPARISON_EXCLUDED_POSITIONS,
     comparison_positions,
 )
-from wgsextract_cli.core.mt_variant_normalization import MtVariant
+from wgsextract_cli.core.mt_heteroplasmy import (
+    HOMOPLASMIC_LEVEL,
+    MIN_DEPTH,
+    SUPPORTED_LEVEL,
+    Evidence,
+)
+from wgsextract_cli.core.mt_variant_normalization import (
+    MtPlaceholderVariantError,
+    MtVariant,
+    normalize_variant,
+)
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 
 MT_CLOSEST_DEFAULT_TOP = 10
@@ -426,4 +436,39 @@ def rank_closest(
         fraction,
         tuple(matches),
         tuple(sorted(sample.mixed_sites, key=lambda site: site.position)),
+    )
+
+
+def sample_from_evidence(evidence: Evidence) -> MtSampleHaplotype:
+    """The sample's ranking input from mutserve's calls and read table on rCRS.
+
+    A position is callable with at least ``mt_heteroplasmy.MIN_DEPTH`` reads.
+    A call at ``HOMOPLASMIC_LEVEL`` or above is an event; from
+    ``SUPPORTED_LEVEL`` up to it, a mixed site; below it, not a difference.
+    Calls failing mutserve's filter, without a level, or rejected by
+    normalization make their positions uncalled rather than reference.
+    """
+    callable_positions = {
+        position
+        for position, reads in evidence.reads.items()
+        if reads.depth >= MIN_DEPTH
+    }
+    variants: list[MtVariant] = []
+    mixed: list[MtMixedSite] = []
+    for position, calls in sorted(evidence.calls.items()):
+        for call in calls:
+            footprint = range(position, position + len(call.ref))
+            if not call.passed or call.level is None:
+                callable_positions.difference_update(footprint)
+            elif call.level >= HOMOPLASMIC_LEVEL:
+                try:
+                    variants.append(normalize_variant(position, call.ref, call.alt))
+                except MtPlaceholderVariantError:
+                    continue
+                except ValueError:
+                    callable_positions.difference_update(footprint)
+            elif call.level >= SUPPORTED_LEVEL:
+                mixed.append(MtMixedSite(position, call.ref, call.alt, call.level))
+    return MtSampleHaplotype(
+        tuple(sorted(set(variants))), frozenset(callable_positions), tuple(mixed)
     )

@@ -213,3 +213,29 @@ def test_banded_alignment_matches_full_alignment_on_random_windows() -> None:
         b_text = "".join(b) or "A"
         columns = mt_closest._align(a, b_text)
         assert _path_cost(a, b_text, columns) == _full_cost(a, b_text)
+
+
+def test_sample_from_mutserve_evidence_uses_depth_and_levels() -> None:
+    from wgsextract_cli.core.mt_closest import sample_from_evidence
+    from wgsextract_cli.core.mt_heteroplasmy import Call, Evidence, Reads
+
+    def reads(depth: int) -> Reads:
+        return Reads("A", depth // 2, depth - depth // 2, {}, {})
+
+    def call(ref: str, alt: str, level: float | None, passed: bool = True) -> Call:
+        return Call(ref, alt, "1", level, 200, passed, 0)
+
+    evidence = Evidence(
+        calls={
+            73: [call("A", "G", 0.99)],
+            16129: [call("G", "A", 0.40)],
+            150: [call("C", "T", 0.05)],
+            200: [call("A", "G", None)],
+            1000: [call("T", "C", 0.97, passed=False)],
+        },
+        reads={p: reads(150) for p in range(1, 2001)} | {2000: reads(99)},
+    )
+    built = sample_from_evidence(evidence)
+    assert built.variants == normalize_notation(["73G"])
+    assert built.mixed_sites == (MtMixedSite(16129, "G", "A", 0.40),)
+    assert built.callable_positions == frozenset(range(1, 2000)) - {200, 1000}

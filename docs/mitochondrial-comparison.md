@@ -84,7 +84,8 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   bundled rCRS and the rebuilt sequences are aligned globally with an
   affine-gap aligner. Away from events both sequences are identical rCRS, so
   only merged windows around events, with 24 identical flanking bases, are
-  aligned. Equivalent decompositions, such as `310C` versus deleting 310 and
+  aligned. The aligner starts in a diagonal band and widens it until the
+  banded result is provably the full-matrix optimum. Equivalent decompositions, such as `310C` versus deleting 310 and
   inserting a C after 315, or `5747del` versus `5752del`, give no difference.
   Positions map back to rCRS through each rebuilt base's origin; an inserted
   base reports its anchor position.
@@ -94,8 +95,21 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   when an equivalent placement of it lies entirely inside excluded positions.
   This keeps the Marshall `9205–9206` deletion excluded although rCRS
   left-aligns it to 9204–9205.
-- **Mixed calls.** Heteroplasmic or mixed sample sites are left out of the
-  distance and listed separately with their allele fraction.
+- **Mixed calls.** The sample comes from mutserve's calls and per-position
+  read table. A position is callable with at least 100 reads
+  (`mt_heteroplasmy.MIN_DEPTH`). A call at an ALT level of 0.95 or more
+  (`HOMOPLASMIC_LEVEL`) is a difference; from 0.10 (`SUPPORTED_LEVEL`) up to
+  0.95 it is a mixed site. Mixed sites are left out of the distance and listed
+  separately with their allele fraction. These are the thresholds the
+  heteroplasmy report already uses. Calls that fail mutserve's filter or have
+  no level make their position uncalled.
+- **Published records.** `core.mitoleaf.read_records` reads Table S4. `N`
+  and IUPAC codes such as `16189Y` make that position uncalled for the
+  record, and unknown inserted bases such as `309.2N` make the anchor
+  uncalled; either is then excluded on both sides for that record, so the
+  compared-position count can differ between records. Records with
+  overlapping notation are skipped and listed with the reason. Of the 61,295
+  records, 58,253 are usable and 3,042 are skipped.
 - **Minimum evidence.** At least 95% of the rCRS positions outside the mask
   must be callable. Otherwise ranking is refused with the measured percentage.
 - **Output.** The top N records by distance, each with its compared-position
