@@ -16,6 +16,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -62,6 +63,7 @@ _REAL_PYTHON = Path(sys.executable).resolve()
 _IN_PROCESS_HAPLOGREP: dict[Path, tuple[str, int]] = {}
 _FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = {}
 _SESSION_CACHE_DIR: Path | None = None
+_BCFTOOLS_VIEW_VERSIONS: dict[tuple[Path, int, int], str | None] = {}
 
 _PYSAM_LOCK = threading.Lock()
 _PYSAM_SENTINEL = object()
@@ -301,19 +303,72 @@ def _format_scalar_or_tuple(value: Any) -> str | None:
     return str(value)
 
 
+def _bcftools_view_version(bcftools: Path | None) -> str | None:
+    """The ``##bcftools_viewVersion`` value this exact binary writes."""
+    if bcftools is None:
+        return None
+    try:
+        stat = bcftools.stat()
+    except OSError:
+        return None
+    key = (bcftools, stat.st_size, stat.st_mtime_ns)
+    if key not in _BCFTOOLS_VIEW_VERSIONS:
+        lines = subprocess.run(
+            [str(bcftools), "--version"], capture_output=True, text=True
+        ).stdout.splitlines()
+        version = None
+        if (
+            len(lines) >= 2
+            and lines[0].startswith("bcftools ")
+            and lines[1].startswith("Using htslib ")
+        ):
+            version = (
+                f"{lines[0].removeprefix('bcftools ')}"
+                f"+htslib-{lines[1].removeprefix('Using htslib ')}"
+            )
+        _BCFTOOLS_VIEW_VERSIONS[key] = version
+    return _BCFTOOLS_VIEW_VERSIONS[key]
+
+
 def _format_filter(rec: Any) -> str:
     keys = list(rec.filter.keys())
     return ";".join(keys) if keys else "."
 
 
 def _run_readonly_bcftools(
-    pysam_mod: Any, args: list[str], effective_cwd: Path
+    pysam_mod: Any, args: list[str], effective_cwd: Path, bcftools: Path | None
 ) -> tuple[int, str, str] | None:
     samtools_error = getattr(pysam_mod, "SamtoolsError", OSError)
     exc_types = (OSError, ValueError, KeyError, samtools_error)
 
+    # bcftools view -h <file>: the header plus bcftools' own provenance lines.
+    if len(args) == 3 and args[0] == "view" and args[1] == "-h":
+        target = _resolve_input_path(args[2].partition("##idx##")[0], effective_cwd)
+        version = _bcftools_view_version(bcftools)
+        if target is None or version is None or not _valid_variant_magic(target):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    meta, chrom_line = str(vf.header).rsplit("\n#CHROM", 1)
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+        # htslib drops a generic header line identical to one already there.
+        version_line = f"##bcftools_viewVersion={version}"
+        if version_line not in meta.split("\n"):
+            meta += f"\n{version_line}"
+        command = " ".join(args)
+        return (
+            0,
+            f"{meta}\n##bcftools_viewCommand={command}; Date={time.ctime()}\n"
+            f"#CHROM{chrom_line}",
+            "",
+        )
+
     # bcftools view -h --no-version <file> OR bcftools view --no-version -h <file>
-    # Plain `bcftools view -h <file>` without `--no-version` is always delegated.
     if (
         len(args) == 4
         and args[0] == "view"
@@ -834,7 +889,7 @@ def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
                         same_cwd=cwd_info[1],
                     ):
                         result = _run_readonly_bcftools(
-                            pysam_mod, cmd_list[1:], cwd_info[0]
+                            pysam_mod, cmd_list[1:], cwd_info[0], bcftools_expected
                         )
                     elif cmd_list is not None and _matches_tool(
                         command[0],
