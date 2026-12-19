@@ -882,6 +882,45 @@ def test_2848_wait_records_request_and_terminal_timestamp(
     assert terminal["elapsed_seconds"] >= 0
 
 
+def test_2848_wait_retries_head_lookup_and_retains_success(
+    capsys: Any,
+) -> None:
+    class FlakyHead(FakeActions):
+        head_attempts = 0
+
+        def __call__(self, path: str, *args: str) -> Any:
+            if path == f"repos/{REPO}/pulls/4":
+                self.head_attempts += 1
+                if self.head_attempts == 1:
+                    raise ValueError("temporary PR head lookup failure")
+            return super().__call__(path, *args)
+
+    fake = FlakyHead(
+        snapshot((run(1, "merge_group"), "queued", jobs("queued"))),
+        snapshot(),
+    )
+    code, _, err = invoke(
+        fake,
+        "--wait",
+        "--pr",
+        "4",
+        "--macos-slots",
+        "0",
+        "--interval",
+        "0.01",
+        "--timeout",
+        "10",
+        capsys=capsys,
+    )
+    assert code == ci_capacity.OK
+    assert fake.head_attempts == 2
+    assert fake.polls == 2
+    assert "temporary PR head lookup failure" in err
+    terminal = json.loads(ci_admission.DEFAULT_LOG.read_text().splitlines()[-1])
+    assert terminal["head_sha"] == PR_HEAD
+    assert terminal["outcome"] == "admitted"
+
+
 def test_2848_request_is_persisted_before_first_api_call(
     tmp_path: Path, capsys: Any
 ) -> None:

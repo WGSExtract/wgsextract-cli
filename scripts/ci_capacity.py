@@ -458,12 +458,12 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
 
         if request is not None:
             request.repository = repository
-            if args.pr is not None:
+
+        def check() -> Capacity:
+            if request is not None and args.pr is not None and request.head_sha is None:
                 request.head_sha = api(f"repos/{repository}/pulls/{args.pr}")["head"][
                     "sha"
                 ]
-
-        def check() -> Capacity:
             return measure(
                 repository,
                 args.max_ready,
