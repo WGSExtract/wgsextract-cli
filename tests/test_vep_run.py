@@ -465,7 +465,7 @@ def test_add_chr_feeds_vep_a_prefixed_copy(tmp_path, fake_vep):
     _vep("-i", vcf, "--vep-cache", str(tmp_path), "--add-chr")
 
     [cmd] = fake_vep()
-    assert Path(_value(cmd, "-i")).name == "with_chr.vcf"
+    assert Path(_value(cmd, "-i")).name == "with_chr.vcf.gz"
     assert _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
         ("chr1", "10", "A", "G", "0/1"),
         ("chr2", "20", "C", "T", "1/1"),
@@ -560,7 +560,8 @@ def test_vep_under_a_path_with_spaces_runs(tmp_path, fake_vep):
     assert len(fake_vep()) == 1
 
 
-def test_bcf_input_reaches_vep_as_vcf(tmp_path, fake_vep):
+@pytest.mark.parametrize("add_chr", [False, True])
+def test_bcf_input_reaches_vep_as_vcf(tmp_path, fake_vep, add_chr):
     from wgsextract_cli.core.utils import run_command
 
     vcf = _vcf(tmp_path / "s.vcf.gz")
@@ -568,22 +569,42 @@ def test_bcf_input_reaches_vep_as_vcf(tmp_path, fake_vep):
     run_command(["bcftools", "view", "-Ob", "-o", str(bcf), vcf])
     run_command(["bcftools", "index", str(bcf)])
 
-    _vep("-i", str(bcf), "--vep-cache", str(tmp_path))
+    _vep(
+        "-i",
+        str(bcf),
+        "--vep-cache",
+        str(tmp_path),
+        *(["--add-chr"] if add_chr else []),
+    )
 
     [cmd] = fake_vep()
-    assert not _value(cmd, "-i").endswith(".bcf")
+    assert Path(_value(cmd, "-i")).name == (
+        "with_chr.vcf.gz" if add_chr else "input.vcf.gz"
+    )
+    assert _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
+        ("chr1" if add_chr else "1", "10", "A", "G", "0/1")
+    ]
 
 
-def test_region_limits_a_vcf_input(tmp_path, fake_vep):
+@pytest.mark.parametrize("add_chr", [False, True])
+def test_region_limits_a_vcf_input(tmp_path, fake_vep, add_chr):
     vcf = _vcf(
         tmp_path / "s.vcf.gz",
         "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n2\t20\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
     )
 
-    _vep("-i", vcf, "--vep-cache", str(tmp_path), "-r", "2")
+    _vep(
+        "-i",
+        vcf,
+        "--vep-cache",
+        str(tmp_path),
+        "-r",
+        "2",
+        *(["--add-chr"] if add_chr else []),
+    )
 
     assert [c[0] for c in _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")] == [
-        "2"
+        "chr2" if add_chr else "2"
     ]
 
 
@@ -717,18 +738,22 @@ def _shared_deletion_bams(
     }
 
 
+@pytest.mark.parametrize("add_chr", [False, True])
 def test_bam_input_calls_variants_in_region_then_annotates(
-    tmp_path, fake_vep, _shared_bam_with_snps
+    tmp_path, fake_vep, _shared_bam_with_snps, add_chr
 ):
     fasta, bam = _shared_bam_with_snps
 
     _vep(
         "-i", bam, "--ref", fasta, "-r", "chr1:250-350",
         "--ploidy", "1", "--vep-cache", str(tmp_path), "-o", str(tmp_path / "WGSEv6"),
+        *(["--add-chr"] if add_chr else []),
     )  # fmt: skip
 
     [cmd] = fake_vep()
-    assert Path(_value(cmd, "-i")).name == "variants.vcf.gz"
+    assert Path(_value(cmd, "-i")).name == (
+        "with_chr.vcf.gz" if add_chr else "variants.vcf.gz"
+    )
     assert _value(cmd, "--fasta") == fasta
     calls = _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[0], c[1], c[4]) for c in calls] == [("chr1", "301", "1")]

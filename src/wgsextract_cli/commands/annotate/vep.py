@@ -534,8 +534,8 @@ def _run_vep_on_input(
                     params, current_input, calling_fasta, ploidy, threads, vep_input_vcf
                 )
             if params.add_chr:
-                chr_vcf = str(Path(work, "with_chr.vcf"))
-                preprocess_vcf_chr_prefix(vep_input_vcf, chr_vcf)
+                chr_vcf = str(Path(work, "with_chr.vcf.gz"))
+                preprocess_vcf_chr_prefix(vep_input_vcf, chr_vcf, threads)
                 vep_input_vcf = chr_vcf
 
             vcf_type = (
