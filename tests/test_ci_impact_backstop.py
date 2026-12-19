@@ -86,6 +86,19 @@ def test_coverage_verdict_rejects_mismatched_selection(field: str) -> None:
     assert backstop.coverage_verdict(evidence) == "unresolved"
 
 
+@pytest.mark.parametrize("signature", [None, "", "  ", 42, ["AssertionError"]])
+@pytest.mark.parametrize("included", [True, False])
+def test_coverage_verdict_requires_failure_signature(
+    signature: Any, included: bool
+) -> None:
+    evidence = receipt(included=included)
+    if signature is None:
+        del evidence["signature"]
+    else:
+        evidence["signature"] = signature
+    assert backstop.coverage_verdict(evidence) == "unresolved"
+
+
 def test_legacy_fallback_is_non_escape_only_when_file_included() -> None:
     evidence = receipt()
     evidence["selector_mode"] = evidence["selection_receipt"]["gate_mode"] = "legacy"

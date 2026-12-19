@@ -327,6 +327,8 @@ def coverage_verdict(receipt: dict[str, Any]) -> str:
         and isinstance(receipt.get("case"), str)
         and (receipt["case"] == test or receipt["case"].startswith(test + "::"))
         and receipt.get("reproduced") is True
+        and isinstance(receipt.get("signature"), str)
+        and receipt["signature"].strip()
         and all(
             isinstance(receipt.get(key), str) and SHA.fullmatch(receipt[key])
             for key in (
