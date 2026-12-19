@@ -234,11 +234,11 @@ def _validate_inputs(paths: list[Path]) -> tuple[list[str], dict[str, int]]:
 
 
 def run_segments(params: QcSegmentsParams) -> None:
-    paths = [params.input, params.input2, params.sites]
+    paths = [Path(expand_path(p)) for p in (params.input, params.input2, params.sites)]
     verify_paths_exist({str(i): str(p) for i, p in enumerate(paths)})
     verify_dependencies(["bcftools", "bgzip", "tabix", "samtools"])
     headers, lengths = _validate_inputs(paths)
-    sites = _relate_vcf.read_sites(str(params.sites))
+    sites = _relate_vcf.read_sites(str(paths[-1]))
     seen = set()
     for s in sites:
         key = (s.contig, s.pos)
@@ -281,7 +281,7 @@ def run_segments(params: QcSegmentsParams) -> None:
         dir=scratch_parent(base), prefix=".segments_"
     ) as temp:
         work = Path(temp)
-        canonical = _relate_vcf.canonical_sites(str(params.sites), work)
+        canonical = _relate_vcf.canonical_sites(str(paths[-1]), work)
         prepared = []
         ref_disagreements: set[tuple[str, int]] = set()
         for i, (p, h) in enumerate(zip(paths[:2], headers[:2], strict=True)):

@@ -21,6 +21,7 @@ from wgsextract_cli.commands.qc.segments import (
     compare_sites,
 )
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.main import main
 from wgsextract_cli.server import operation_specs, operations
 
 HEADER = (
@@ -93,6 +94,44 @@ def compare(
     with gzip.open(folder / "blocks.tsv.gz", "rt") as source:
         blocks = list(csv.DictReader(source, delimiter="\t"))
     return summary, segments, blocks
+
+
+@needs_htslib
+@pytest.mark.parametrize("entrypoint", ["api", "cli"])
+def test_segments_expands_home_relative_sites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entrypoint: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    a = write_vcf(tmp_path / "a.vcf", ["0/0"] * 40)
+    b = write_vcf(tmp_path / "b.vcf", ["0/0"] * 40)
+    write_vcf(tmp_path / "panel.vcf", None, af=True)
+    outdir = tmp_path / "results"
+    if entrypoint == "api":
+        result = qc.segments(
+            qc.QcSegmentsParams(
+                input=a, input2=b, sites=Path("~/panel.vcf"), outdir=outdir
+            )
+        )
+        assert result.status == "ok"
+    else:
+        main(
+            [
+                "qc",
+                "segments",
+                "-i",
+                str(a),
+                "--input2",
+                str(b),
+                "--sites",
+                "~/panel.vcf",
+                "--outdir",
+                str(outdir),
+            ]
+        )
+    folder = next(outdir.glob("segments_*"))
+    summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    assert summary["full_matches"] == 40
+    assert summary["unknown_sites"] == 0
 
 
 @needs_htslib
