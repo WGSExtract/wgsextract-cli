@@ -11,11 +11,13 @@ WhatsHap and LongPhase run for real.
 import errno
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
@@ -1422,8 +1424,8 @@ def _fake_haplotagger(
     calls = []
 
     def command(cmd, **kwargs):
+        calls.append(cmd)
         if cmd[0] in ("whatshap", "longphase"):
-            calls.append(cmd)
             if cmd[0] == "whatshap":
                 output, reads, ref = (
                     cmd[cmd.index("-o") + 1],
@@ -1461,6 +1463,9 @@ def _fake_haplotagger(
                 output,
                 reads,
             ]
+            if fallback:
+                # Let @PG CL record the LongPhase links so restoration must run.
+                view.remove("--no-PG")
             if region:
                 view.append(region)
             real_command(view)
@@ -1477,16 +1482,37 @@ def _fake_haplotagger(
             raise WGSExtractError("injected index failure")
         if fallback and cmd[:3] == ["samtools", "reheader", "-i"]:
             return subprocess.CompletedProcess(cmd, 1)
+        if fallback and cmd[:2] == ["samtools", "reheader"]:
+            staged = Path(cmd[-1]).resolve()
+            rewrite = Path(kwargs["stdout"].name).resolve()
+            assert staged.parent.parent == destination
+            assert staged.parent.name.startswith(".wgse_alignment_")
+            assert rewrite.parent.parent == staged.parent
+            assert rewrite.parent.name.startswith(".wgse_reheader_")
+            assert Path(cmd[-2]).resolve().is_relative_to(scratch)
         return real_command(cmd, **kwargs)
 
     def no_alignment_move(source, target):
         raise AssertionError(f"main haplotag output was moved: {source} -> {target}")
 
+    real_copyfile, real_copy2 = shutil.copyfile, shutil.copy2
+
+    def no_alignment_copy(copy):
+        def guarded(source, target, **kwargs):
+            # Small VCF index publication copies are unrelated to the alignment.
+            if Path(source).suffix in (".bam", ".cram"):
+                raise OSError(
+                    errno.EXDEV, f"unexpected alignment copy: {source} -> {target}"
+                )
+            return copy(source, target, **kwargs)
+
+        return guarded
+
     monkeypatch.setattr(phasing, "run_command", command)
     monkeypatch.setattr(space_free_paths, "run_command", command)
-    monkeypatch.setattr(
-        "wgsextract_cli.core.temp_directory.move_file", no_alignment_move
-    )
+    monkeypatch.setattr(phasing, "move_file", no_alignment_move, raising=False)
+    monkeypatch.setattr(shutil, "copyfile", no_alignment_copy(real_copyfile))
+    monkeypatch.setattr(shutil, "copy2", no_alignment_copy(real_copy2))
     return calls
 
 
@@ -1519,12 +1545,8 @@ def test_haplotag_writes_destination_stage_and_preserves_ordered_records(
     destination = tmp_path / "destination with spaces"
     destination.mkdir()
     output = destination / f"haplotagged.{fmt}"
-    calls = _fake_haplotagger(
-        monkeypatch,
-        destination,
-        scratch,
-        fallback=fmt == "cram" and phaser == "longphase",
-    )
+    fallback = fmt == "cram" and phaser == "longphase"
+    calls = _fake_haplotagger(monkeypatch, destination, scratch, fallback=fallback)
 
     phasing.haplotag(
         phaser, str(vcf), str(reads), str(ref), "sample", 1, str(output), region
@@ -1549,7 +1571,23 @@ def test_haplotag_writes_destination_stage_and_preserves_ordered_records(
             < int(line.split("\t")[3]) + 20
         )
         assert _run("samtools", "view", "-T", str(ref), str(output), query) == linear
-    assert len(calls) == 1
+    assert len([cmd for cmd in calls if cmd[0] == phaser]) == 1
+    if fallback:
+        rewrites = [
+            cmd
+            for cmd in calls
+            if cmd[:2] == ["samtools", "reheader"] and cmd[2] != "-i"
+        ]
+        assert len(rewrites) == 1
+        staged = Path(rewrites[0][-1])
+        assert staged.parent.parent == destination
+        assert staged.parent.name.startswith(".wgse_alignment_")
+        index_call = next(
+            cmd
+            for cmd in calls
+            if cmd[:2] == ["samtools", "index"] and cmd[-1] == str(staged)
+        )
+        assert calls.index(rewrites[0]) < calls.index(index_call)
     assert Path(str(output) + (".crai" if fmt == "cram" else ".bai")).is_file()
     assert not list(destination.glob(".wgse_alignment_*"))
     assert not list(scratch.iterdir())
@@ -1611,6 +1649,95 @@ def test_haplotag_failure_preserves_old_generation_and_reruns(
         phaser, str(vcf), str(reads), str(ref), "sample", 1, str(output), None
     )
     assert _run("samtools", "view", str(output)) == _run("samtools", "view", str(reads))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="SIGKILL is a POSIX signal")
+@needs_htslib
+def test_haplotag_sigkill_leaves_destination_stage_and_reruns(
+    haplotag_input, tmp_path, monkeypatch
+):
+    sam, ref, vcf, scratch, result = haplotag_input
+    reads = sam.with_suffix(".bam")
+    _run("samtools", "view", "-b", "-o", str(reads), str(sam))
+    _run("samtools", "index", str(reads))
+    destination = tmp_path / "destination with spaces"
+    destination.mkdir()
+    output = destination / "haplotagged.bam"
+    index = Path(str(output) + ".bai")
+    output.write_bytes(reads.read_bytes())
+    index.write_bytes(Path(str(reads) + ".bai").read_bytes())
+    original = output.read_bytes(), index.read_bytes()
+    marker = tmp_path / "stage-ready.txt"
+    code = """
+import subprocess
+import sys
+import time
+from pathlib import Path
+from wgsextract_cli.commands.call import phasing
+from wgsextract_cli.core.config import settings
+settings['temp_directory'] = sys.argv[5]
+real_command = phasing.run_command
+def command(cmd, **kwargs):
+    if cmd[0] == 'whatshap':
+        target = Path(cmd[cmd.index('-o') + 1])
+        target.write_bytes(b'partial haplotag output')
+        Path(sys.argv[6]).write_text(str(target), encoding='utf-8')
+        time.sleep(60)
+        return subprocess.CompletedProcess(cmd, 0)
+    return real_command(cmd, **kwargs)
+phasing.run_command = command
+phasing.haplotag('whatshap', sys.argv[1], sys.argv[2], sys.argv[3],
+                'sample', 1, sys.argv[4], None)
+"""
+    with (tmp_path / "killed-run.log").open("wb") as log:
+        proc = subprocess.Popen(
+            [
+                sys.executable, "-c", code, str(vcf), str(reads), str(ref),
+                str(output), str(scratch), str(marker),
+            ],
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )  # fmt: skip
+        try:
+            deadline = time.monotonic() + 15
+            # All real preparation tools have exited before the fake writes this marker.
+            while not marker.is_file():
+                if proc.poll() is not None or time.monotonic() > deadline:
+                    pytest.fail("haplotag did not reach its private output stage")
+                time.sleep(0.01)
+        finally:
+            if proc.poll() is None:
+                process_registry.safe_killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=10)
+    orphaned = list(destination.glob(".wgse_alignment_*"))
+    try:
+        assert proc.returncode == -signal.SIGKILL
+        assert len(orphaned) == 1
+        staged = Path(marker.read_text(encoding="utf-8"))
+        assert staged.parent == orphaned[0]
+        assert staged.read_bytes() == b"partial haplotag output"
+        assert not list(scratch.glob("**/.wgse_alignment_*"))
+        assert (output.read_bytes(), index.read_bytes()) == original
+        _fake_haplotagger(monkeypatch, destination, scratch)
+        phasing.haplotag(
+            "whatshap", str(vcf), str(reads), str(ref), "sample", 1, str(output), None
+        )
+        assert _run("samtools", "view", str(output)) == _run(
+            "samtools", "view", str(reads)
+        )
+        assert _run("samtools", "view", str(output), "chr1:900-900").startswith(
+            "read3\t"
+        )
+        assert staged.read_bytes() == b"partial haplotag output"
+        assert list(destination.glob(".wgse_alignment_*")) == orphaned
+        assert [record.role for record in result.outputs] == ["haplotagged_alignments"]
+    finally:
+        for stage in orphaned:
+            shutil.rmtree(stage)
+        for work in scratch.iterdir():
+            if work.is_dir():
+                shutil.rmtree(work)
 
 
 @needs_htslib
