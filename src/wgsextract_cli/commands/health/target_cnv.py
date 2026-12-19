@@ -13,13 +13,13 @@ from typing import NamedTuple
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.health import HealthTargetCnvParams
-from wgsextract_cli.commands.info.metrics import (
+from wgsextract_cli.commands.inspect.metrics import (
     contig_key,
     is_long_read_library,
     run_body_sample,
     sample_sex_evidence,
 )
-from wgsextract_cli.commands.info.targets import BedTarget, read_bed, target_depths
+from wgsextract_cli.commands.qc.targets import BedTarget, read_bed, target_depths
 from wgsextract_cli.core.alignment.metadata import read_group_records
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.panel import load_annotations

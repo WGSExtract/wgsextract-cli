@@ -3950,3 +3950,33 @@ def test_2836_extraction_task_modules_select_real_consumers(
     selected = select_tests([path], repository=ROOT)
     assert selected != "all"
     assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/inspect/__init__.py",
+            "tests/test_raw_dfasta_info.py",
+        ),
+        ("src/wgsextract_cli/commands/inspect/runner.py", "tests/test_info.py"),
+        (
+            "src/wgsextract_cli/commands/inspect/metrics.py",
+            "tests/test_info_metrics.py",
+        ),
+        ("src/wgsextract_cli/commands/inspect/fastq.py", "tests/test_fastq_info.py"),
+        (
+            "src/wgsextract_cli/commands/inspect/dfasta.py",
+            "tests/test_raw_dfasta_lineage_ancestry.py",
+        ),
+        ("src/wgsextract_cli/commands/qc/coverage.py", "tests/test_info.py"),
+        ("src/wgsextract_cli/commands/qc/bins.py", "tests/test_info_bins.py"),
+        ("src/wgsextract_cli/commands/qc/targets.py", "tests/test_info_targets.py"),
+    ],
+)
+def test_2836_inspect_and_coverage_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected

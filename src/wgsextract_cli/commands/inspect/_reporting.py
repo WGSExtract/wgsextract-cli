@@ -4,6 +4,17 @@ import csv
 import io
 from typing import Any
 
+from wgsextract_cli.commands.inspect.metrics import (
+    DEPTH_COUNTED,
+    LONG_READ_MIN_LEN,
+    MIN_LONG_READ_MAPPED_PCT,
+    MIN_LONG_READ_N50,
+    SEX_INFERENCE_VERSION,
+    SexCall,
+    is_missing_cram_reference,
+    record_sex,
+)
+from wgsextract_cli.commands.inspect.render import MAPPING_UNAVAILABLE, render_info
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.alignment.metadata import read_groups
 from wgsextract_cli.core.alignment.sequencing import (
@@ -16,18 +27,6 @@ from wgsextract_cli.core.command_messages.info import SYSTEM_MESSAGES
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.sample_types import is_platform
-
-from .metrics import (
-    DEPTH_COUNTED,
-    LONG_READ_MIN_LEN,
-    MIN_LONG_READ_MAPPED_PCT,
-    MIN_LONG_READ_N50,
-    SEX_INFERENCE_VERSION,
-    SexCall,
-    is_missing_cram_reference,
-    record_sex,
-)
-from .render import MAPPING_UNAVAILABLE, render_info
 
 
 def _print_detailed(

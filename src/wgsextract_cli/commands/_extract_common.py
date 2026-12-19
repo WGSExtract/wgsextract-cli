@@ -252,7 +252,7 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
     """A female sample's chrY reads are mismapped (PAR, X-transposed regions):
     the extraction succeeds but holds no Y DNA, so say so. Say too when the
     depth check couldn't run (#1249), rather than passing over it silently."""
-    from wgsextract_cli.commands.info.metrics import (
+    from wgsextract_cli.commands.inspect.metrics import (
         SEX_MEASUREMENT_UNAVAILABLE,
         SEX_SAMPLING_INCOMPLETE,
         sample_sex_evidence,

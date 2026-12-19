@@ -1,4 +1,3 @@
-import argparse
 import contextlib
 import csv
 import io
@@ -9,9 +8,52 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.inspect import InspectParams
 from wgsextract_cli.api._specs.qc import QcCoverageParams
+from wgsextract_cli.commands.inspect._reporting import _print_detailed, _print_fast
+from wgsextract_cli.commands.inspect._reporting import (
+    reference_model_name as reference_model_name,
+)
+from wgsextract_cli.commands.inspect._tables import CHROMOSOME_TABLE as CHROMOSOME_TABLE
+from wgsextract_cli.commands.inspect._tables import QC_TABLE as QC_TABLE
+from wgsextract_cli.commands.inspect._tables import _export_tables
+from wgsextract_cli.commands.inspect.cache import (
+    info_cache_path,
+    input_signature,
+    legacy_cache_folders,
+)
+from wgsextract_cli.commands.inspect.detailed import (
+    CHROMOSOME_CSV_COLUMNS,
+    _detailed_metrics,
+)
+from wgsextract_cli.commands.inspect.metrics import (
+    LONG_READ_MIN_LEN,
+    SEX_INFERENCE_VERSION,
+    SEX_MEASUREMENT_UNAVAILABLE,
+    IdxStat,
+    determine_sequencer,
+    get_file_stats,
+    is_long_read_library,
+    long_read_lengths,
+    long_read_mapped_pct,
+    parse_idxstats,
+    run_body_sample,
+)
+from wgsextract_cli.commands.inspect.ncounts import (
+    n_lengths_digest,
+    reference_n_lengths,
+)
+from wgsextract_cli.commands.inspect.regional import report_region
+from wgsextract_cli.commands.inspect.render import (
+    MAPPING_UNAVAILABLE,
+    exact_mapped_read_pct,
+    region_file_tag,
+    sampled_mapped_bases,
+    sampled_primary_share,
+)
+from wgsextract_cli.commands.inspect.sequencing import is_wes, screen_sequencing
+from wgsextract_cli.commands.inspect.unaligned import UNALIGNED_REFERENCE
+from wgsextract_cli.commands.qc import coverage as reports
 from wgsextract_cli.core.alignment.health import alignment_health
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -43,39 +85,6 @@ from wgsextract_cli.core.variant_files import (
     is_unaligned,
     verify_paths_exist,
 )
-
-from . import coverage as reports
-from ._reporting import _print_detailed, _print_fast
-from ._reporting import reference_model_name as reference_model_name
-from ._tables import CHROMOSOME_TABLE as CHROMOSOME_TABLE
-from ._tables import QC_TABLE as QC_TABLE
-from ._tables import _export_tables
-from .cache import info_cache_path, input_signature, legacy_cache_folders
-from .detailed import CHROMOSOME_CSV_COLUMNS, _detailed_metrics
-from .metrics import (
-    LONG_READ_MIN_LEN,
-    SEX_INFERENCE_VERSION,
-    SEX_MEASUREMENT_UNAVAILABLE,
-    IdxStat,
-    determine_sequencer,
-    get_file_stats,
-    is_long_read_library,
-    long_read_lengths,
-    long_read_mapped_pct,
-    parse_idxstats,
-    run_body_sample,
-)
-from .ncounts import n_lengths_digest, reference_n_lengths
-from .regional import report_region
-from .render import (
-    MAPPING_UNAVAILABLE,
-    exact_mapped_read_pct,
-    region_file_tag,
-    sampled_mapped_bases,
-    sampled_primary_share,
-)
-from .sequencing import is_wes, screen_sequencing
-from .unaligned import UNALIGNED_REFERENCE
 
 
 def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, Any]:
@@ -137,7 +146,10 @@ def _missing_cram_ref_error(
     mode_label: str, ref_model: tuple[str, str], md5_sig: str | None
 ) -> UsageError:
     """Build a UsageError naming the missing CRAM reference when identifiable."""
-    from ._reporting import _catalog_code, reference_model_name
+    from wgsextract_cli.commands.inspect._reporting import (
+        _catalog_code,
+        reference_model_name,
+    )
 
     model = reference_model_name(ref_model[0])
     if model and model != "Unknown":
@@ -470,7 +482,7 @@ def _require_alignment(params: InfoLikeParams) -> None:
 
 
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
-    """``inspect`` (BAM/CRAM) and ``info`` coverage subcommands; ``as_csv``
+    """``inspect`` (BAM/CRAM) and ``qc coverage``; ``as_csv``
     prints the detailed table as CSV (CLI only)."""
     from wgsextract_cli.core.variant_files import resolve_reference
     from wgsextract_cli.core.warnings import print_warning
@@ -578,7 +590,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     )
 
     if bins:
-        from .bins import run_depth_bins
+        from wgsextract_cli.commands.qc.bins import run_depth_bins
 
         if input_file.lower().endswith(".cram") and (
             not resolved_ref or not Path(resolved_ref).is_file()
@@ -599,7 +611,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         return
 
     if isinstance(params, QcCoverageParams) and by_targets:
-        from .targets import run_target_coverage
+        from wgsextract_cli.commands.qc.targets import run_target_coverage
 
         flag = "--wes" if params.wes else "--by"
         if input_file.lower().endswith(".cram") and (
@@ -837,7 +849,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if table_format:
         _export_tables(data, table_stem, table_format, metadata)
     if with_bins:
-        from .bins import run_depth_bins
+        from wgsextract_cli.commands.qc.bins import run_depth_bins
 
         bins_tsv = run_depth_bins(
             input_file,
@@ -857,8 +869,3 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if cache and not region and _save_cache(json_cache, data):
         logging.info(LOG_MESSAGES["info_metrics_cached"].format(path=json_cache))
     logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
-
-
-def run_coverage(args: argparse.Namespace) -> None:
-    """CLI handler of `qc coverage`."""
-    cli_handler(QcCoverageParams, run_info, as_csv="csv")(args)

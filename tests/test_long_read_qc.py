@@ -630,8 +630,8 @@ def test_sampled_primary_share_counts_records_spanning_several_windows(tmp_path)
     over the next window's first base was dropped, so long primaries were
     undercounted. Here each read is a 15 kb primary record and a 1 kb
     supplementary one, and a 300 kb contig is sampled by adjacent windows."""
-    from wgsextract_cli.commands.info.metrics import parse_idxstats
-    from wgsextract_cli.commands.info.render import sampled_primary_share
+    from wgsextract_cli.commands.inspect.metrics import parse_idxstats
+    from wgsextract_cli.commands.inspect.render import sampled_primary_share
 
     if _pysam is not None:
         cigar_primary = [(0, 15_000)]
@@ -670,8 +670,8 @@ def test_sampled_primary_share_does_not_overweight_chrm(tmp_path):
     reads are each a primary and a supplementary record, chrM's 190 reads
     one primary each: 470 of 750 records (63%) are primary, though chrM
     holds most of the sampled starts."""
-    from wgsextract_cli.commands.info.metrics import parse_idxstats
-    from wgsextract_cli.commands.info.render import sampled_primary_share
+    from wgsextract_cli.commands.inspect.metrics import parse_idxstats
+    from wgsextract_cli.commands.inspect.render import sampled_primary_share
 
     if _pysam is not None:
         cigar_primary = [(0, 15_000)]

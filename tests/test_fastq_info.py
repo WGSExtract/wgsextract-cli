@@ -12,8 +12,8 @@ from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api import InspectParams
-from wgsextract_cli.commands.info.fastq import compression, interleaved
 from wgsextract_cli.commands.inspect import cmd_inspect
+from wgsextract_cli.commands.inspect.fastq import compression, interleaved
 from wgsextract_cli.core.input_kinds import input_kind
 
 SEQ, QUAL = "ACGTACGTACGTACGTACGT", "IIIIIIIIIIIIIIIIIIII"
@@ -313,7 +313,7 @@ def test_inspect_fastq_online_only_sibling_r2_is_disclosed_and_rechecked(
     # must fail with OnlineOnlyError before opening R2.
     with execution_context.bound(server_job=True, approved_online_only=frozenset()):
         with pytest.raises(OnlineOnlyError):
-            from wgsextract_cli.commands.info.fastq import run_fastq_info
+            from wgsextract_cli.commands.inspect.fastq import run_fastq_info
 
             run_fastq_info(InspectParams(input=r1))
 
@@ -369,7 +369,7 @@ def test_inspect_fastq_refuses_sibling_r2_denied_by_read_scope_before_sampling(
 ):
     """P1 (#2181 Round 3): when R1 is allowed by read_scope but sibling R2 is denied,
     run_fastq_info refuses before sample_fastqs ever starts."""
-    from wgsextract_cli.commands.info import fastq as fastq_info
+    from wgsextract_cli.commands.inspect import fastq as fastq_info
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.utils import WGSExtractError
 

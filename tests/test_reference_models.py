@@ -243,7 +243,7 @@ def test_1167_rcrs_start_anchor_does_not_confirm_a_compensating_indel_reference(
 
 
 def test_info_reads_the_model_name_with_or_without_a_naming():
-    from wgsextract_cli.commands.info.runner import reference_model_name
+    from wgsextract_cli.commands.inspect.runner import reference_model_name
 
     human = _identify(_header(HG38, chr_prefix=True, pad_to=30))
     cat = _identify(_header({"chrA1": 239_367_248, "chrA2": 169_388_855}, pad_to=71))

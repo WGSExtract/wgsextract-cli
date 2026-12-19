@@ -19,7 +19,7 @@ from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands.info import metrics, render, runner
+from wgsextract_cli.commands.inspect import metrics, render, runner
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
@@ -384,7 +384,7 @@ def test_2789_qc_coverage_cram_rejects_wrong_build_fallback_and_names_missing_re
     cleanly with a missing-reference UsageError naming hs37, never passing
     hs38.fa.gz to samtools coverage."""
     from wgsextract_cli.api._specs.qc import QcCoverageParams
-    from wgsextract_cli.commands.info import runner as info_runner
+    from wgsextract_cli.commands.inspect import runner as info_runner
     from wgsextract_cli.core.errors import UsageError
 
     ref_root = tmp_path / "reflib"
@@ -410,7 +410,7 @@ def test_2789_qc_coverage_cram_rejects_wrong_build_fallback_and_names_missing_re
 
     monkeypatch.setitem(core_config.settings, "reference_library", str(ref_root))
     monkeypatch.setattr(
-        "wgsextract_cli.commands.info.render.run_command",
+        "wgsextract_cli.commands.inspect.render.run_command",
         lambda cmd, **_kw: (_ for _ in ()).throw(
             AssertionError(f"samtools must not run with mismatched ref: {cmd}")
         ),
@@ -877,7 +877,7 @@ def test_sampled_coverage_needs_a_primary_chromosome(tmp_path):
 
 def test_all_n_contig_leaves_breadth_total_alone():
     """Review: an all-N contig put its whole length back in the denominator."""
-    from wgsextract_cli.commands.info.breadth import breadth_map
+    from wgsextract_cli.commands.inspect.breadth import breadth_map
 
     result = breadth_map(
         {"chr1": (10, 10), "chr2": (0, 10)}, with_total=True, excluded={"2": 10}

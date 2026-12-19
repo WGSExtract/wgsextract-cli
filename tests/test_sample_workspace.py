@@ -24,7 +24,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.commands.info import metrics
+from wgsextract_cli.commands.inspect import metrics
 from wgsextract_cli.core import genotype_qc, sample_workspace, sex_inference
 from wgsextract_cli.core.alignment.sequencing import input_platform
 from wgsextract_cli.core.file_lock import build_lock
@@ -590,7 +590,7 @@ def test_an_override_the_reads_contradict_is_warned_about(seqs, folder):
             """
 import json
 import sys
-from wgsextract_cli.commands.info.metrics import sample_sex
+from wgsextract_cli.commands.inspect.metrics import sample_sex
 from wgsextract_cli.core.alignment.sequencing import input_platform
 from wgsextract_cli.core.results import CommandResult, collecting
 

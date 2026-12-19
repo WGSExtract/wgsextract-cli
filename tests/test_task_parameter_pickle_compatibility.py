@@ -114,3 +114,13 @@ def test_2836_former_parameter_module_pickles_resolve_and_round_trip(
     assert params.__module__ != module
     instance = legacy(**kwargs)
     assert pickle.loads(pickle.dumps(instance)) == instance
+
+
+def test_2836_former_coverage_target_pickle_resolves_and_round_trips() -> None:
+    from wgsextract_cli.commands.qc.targets import BedTarget
+
+    legacy = pickle.loads(b"cwgsextract_cli.commands.info.targets\nBedTarget\n.")
+    assert legacy is BedTarget
+    assert BedTarget.__module__ == "wgsextract_cli.commands.qc.targets"
+    instance = legacy("panel", "chr1", 0, 10, {5: 10})
+    assert pickle.loads(pickle.dumps(instance)) == instance

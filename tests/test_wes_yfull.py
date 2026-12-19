@@ -24,7 +24,7 @@ from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands.info.sequencing import screen_sequencing
+from wgsextract_cli.commands.inspect.sequencing import screen_sequencing
 from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 from wgsextract_cli.core import process_registry, wes_regions, yfull_realign
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -505,7 +505,7 @@ def test_a_deep_genome_is_wgs_without_measuring(tmp_path, monkeypatch):
         raise AssertionError("a deep genome isn't screened")
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.info.sequencing.screen_wes", unexpected
+        "wgsextract_cli.commands.inspect.sequencing.screen_wes", unexpected
     )
     data = {"metrics": {"ard_mapped": 31.0}}
     assert screen_sequencing(data, "x.bam", "", None, str(tmp_path))
@@ -625,8 +625,8 @@ OLD = {"chr1": "1", "chrY": "Y", "chrM": "MT"}
 
 
 def test_an_exome_is_reported_as_wes_not_low_coverage():
-    from wgsextract_cli.commands.info._reporting import _record_info
-    from wgsextract_cli.commands.info.render import render_info
+    from wgsextract_cli.commands.inspect._reporting import _record_info
+    from wgsextract_cli.commands.inspect.render import render_info
     from wgsextract_cli.core.results import CommandResult, collecting
 
     data = {

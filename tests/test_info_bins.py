@@ -16,7 +16,7 @@ from tests._vcf_cli_helpers import (
 )
 from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.commands.info.bins import count_depth_bins
+from wgsextract_cli.commands.qc.bins import count_depth_bins
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -270,7 +270,7 @@ def test_bins_real_samtools_default_filters_and_region(
 def test_cram_bins_require_a_usable_explicit_reference(
     tmp_path, monkeypatch, directory_ref
 ):
-    from wgsextract_cli.commands.info import bins
+    from wgsextract_cli.commands.qc import bins
 
     reference = _write_fasta_and_fai(tmp_path / "reference.fa", {"chrY": "AAAA"})
     cram = _write_alignment(
@@ -360,7 +360,7 @@ def test_bins_parquet_holds_the_printed_table(tmp_path: Path, capsys):
 def test_with_bins_shows_the_bins_table_and_reuses_both_reports(
     tmp_path, capsys, monkeypatch
 ):
-    from wgsextract_cli.commands.info import bins
+    from wgsextract_cli.commands.qc import bins
 
     lines = ["@SQ\tSN:chrY\tLN:10", "@SQ\tSN:chrM\tLN:3"]
     for position, depth in enumerate([0, 1, 3, 4, 7, 8, 9, 0, 0, 0], 1):
@@ -464,7 +464,7 @@ def test_with_bins_is_refused_with_bins_or_by(tmp_path, extra):
 
 def test_cat_autosomes_are_rows_of_the_bins_table():
     """Review: the human-only check pooled a cat's A1-F2 into Other."""
-    from wgsextract_cli.commands.info.bins import render_bins
+    from wgsextract_cli.commands.qc.bins import render_bins
 
     # Seq Name, Model Len, Model N Len, depth 0, 1-3, 4-7, 8+ bases
     rows = [("chrA1", 10, 0, 5, 5, 0, 0), ("chrUn1", 10, 0, 10, 0, 0, 0)]
@@ -494,7 +494,7 @@ def test_with_bins_csv_prints_the_bins_rows_as_csv(
 
 def test_reads_over_an_n_base_keep_shares_within_100_percent():
     """HG01356: reads spanning chrM's one N read as 100.01 % at 8 or more."""
-    from wgsextract_cli.commands.info.bins import render_bins
+    from wgsextract_cli.commands.qc.bins import render_bins
 
     # Seq Name, Model Len, Model N Len, depth 0, 1-3, 4-7, 8+ bases
     lines = render_bins([("chrM", 16569, 1, 0, 0, 0, 16569)]).splitlines()
