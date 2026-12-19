@@ -43,17 +43,21 @@ because Go has no union scalar.
 `daemon/internal/library/responses_generated.go` owns `BrowseEntry`,
 `LibraryBrowse`, `LibraryDisk` and `LibraryDisks`, used directly by the browse and
 disk handlers. `GenomeSelection` and `DiskReservation` remain hand-written internal
-records, not HTTP responses.
+records, not HTTP responses. The same generated file owns the mutation responses
+`LibraryRevision`, `LibraryPersonCreated`, `LibraryPersonRemoved`,
+`LibraryRegistration` and `LibraryFileMoved`. Mutation request structs remain
+hand-written.
 
 ## Exclusions and remaining work
 
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library and mutation response structs remain hand-written in
+- Core library inventory, avatar, readiness, coverage, sex, suggestion and
+  removable-output response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
-  envelopes also await migration. This includes the library package's separate
-  coverage and sex structs. The existing fixture/schema checks still cover them.
+  envelopes also await migration. The existing fixture/schema checks still cover
+  them.
 - Other definitions (capabilities, estimates, operations descriptions, rerun,
   working-copy lists and variant pages) remain in their existing writers.
 - Request definitions included in the shared schema are not response models:

@@ -32,33 +32,6 @@ var (
 	multiSpaceRe       = regexp.MustCompile(`\s+`)
 )
 
-// Wire response types matching src/wgsextract_cli/server/transport.py.
-
-type LibraryRevision struct {
-	Version string `json:"version"`
-}
-
-type LibraryPersonCreated struct {
-	PersonID string `json:"person_id"`
-	Version  string `json:"version"`
-}
-
-type LibraryPersonRemoved struct {
-	Version string   `json:"version"`
-	Deleted []string `json:"deleted,omitempty"`
-}
-
-type LibraryRegistration struct {
-	PersonID string `json:"person_id"`
-	FileID   string `json:"file_id"`
-	Version  string `json:"version,omitempty"`
-}
-
-type LibraryFileMoved struct {
-	Version  string `json:"version"`
-	PersonID string `json:"person_id"`
-}
-
 // Request structs for native Go library mutations.
 
 type CreatePersonRequest struct {

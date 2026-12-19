@@ -92,6 +92,25 @@ def test_disk_reservation_preserves_required_nullable_int64() -> None:
     assert 'TotalBytes         int64  `json:"total_bytes"`' in rendered
 
 
+def test_mutation_response_requiredness_comes_from_schema() -> None:
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    registration = rendered.split("type LibraryRegistration struct {", 1)[1].split(
+        "}", 1
+    )[0]
+    assert 'PersonID string `json:"person_id"`' in registration
+    assert 'FileID   string `json:"file_id"`' in registration
+    assert 'Version  string `json:"version,omitempty"`' in registration
+    assert 'Deleted []string `json:"deleted,omitempty"`' in rendered
+
+    defs["LibraryRegistration"]["required"].append("version")
+    changed = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    registration = changed.split("type LibraryRegistration struct {", 1)[1].split(
+        "}", 1
+    )[0]
+    assert 'Version  string `json:"version"`' in registration
+
+
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
     from scripts import gen_go_responses
 

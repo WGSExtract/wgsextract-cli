@@ -44,7 +44,17 @@ JOBS = {
 
 LIBRARY = {
     name: name
-    for name in ("BrowseEntry", "LibraryBrowse", "LibraryDisk", "LibraryDisks")
+    for name in (
+        "BrowseEntry",
+        "LibraryBrowse",
+        "LibraryDisk",
+        "LibraryDisks",
+        "LibraryRevision",
+        "LibraryPersonCreated",
+        "LibraryPersonRemoved",
+        "LibraryRegistration",
+        "LibraryFileMoved",
+    )
 }
 
 # JSON integers do not encode Go widths or distinguish named string types.
