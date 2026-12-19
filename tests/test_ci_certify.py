@@ -44,6 +44,7 @@ from scripts.ci_select_tests import select_tests
 from scripts.pr_checks_ready import checks_ready
 from tests.ci_certify_helpers import ReleaseCheckout
 from tests.ci_routing_helpers import run_router
+from tests.timeout_guard import DEFAULT_TEST_TIMEOUT_SECONDS
 
 CI_POLICY = True
 
@@ -1635,12 +1636,17 @@ def test_2820_host_probe_captures_output_and_closes_stdin(exit_code: int) -> Non
         "print('stdout'); print('stderr', file=sys.stderr); "
         f"sys.exit({exit_code})",
     ]
+    # This checks I/O, not interpreter startup speed on a loaded hosted runner.
     if exit_code:
         with pytest.raises(subprocess.CalledProcessError) as caught:
-            ci_certify_inputs.run_host_probe(command, timeout=5)
+            ci_certify_inputs.run_host_probe(
+                command, timeout=DEFAULT_TEST_TIMEOUT_SECONDS
+            )
         output = caught.value.stderr
         assert caught.value.returncode == exit_code
     else:
-        output = ci_certify_inputs.run_host_probe(command, timeout=5)
+        output = ci_certify_inputs.run_host_probe(
+            command, timeout=DEFAULT_TEST_TIMEOUT_SECONDS
+        )
     assert "stdout" in output
     assert "stderr" in output
