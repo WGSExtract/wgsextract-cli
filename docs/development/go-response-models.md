@@ -46,14 +46,15 @@ disk handlers. `GenomeSelection` and `DiskReservation` remain hand-written inter
 records, not HTTP responses. The same generated file owns the mutation responses
 `LibraryRevision`, `LibraryPersonCreated`, `LibraryPersonRemoved`,
 `LibraryRegistration` and `LibraryFileMoved`. Mutation request structs remain
-hand-written.
+hand-written. `LibraryAvatar` is generated too; its timestamp remains `int64`,
+its entity-tag field remains `ETag`, and its `Clone` method stays in `photo.go`.
 
 ## Exclusions and remaining work
 
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Core library inventory, avatar, readiness, coverage, sex, suggestion and
+- Core library inventory, readiness, coverage, sex, suggestion and
   removable-output response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
   envelopes also await migration. The existing fixture/schema checks still cover

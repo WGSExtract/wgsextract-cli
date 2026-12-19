@@ -54,6 +54,7 @@ LIBRARY = {
         "LibraryPersonRemoved",
         "LibraryRegistration",
         "LibraryFileMoved",
+        "LibraryAvatar",
     )
 }
 
@@ -69,6 +70,7 @@ INT64_FIELDS = {
     "total_bytes",
     "reserved_bytes",
     "known_reserved_bytes",
+    "mtime",
 }
 # These optional values must retain explicit zero/false, unlike omitempty scalars.
 POINTER_FIELDS = {
@@ -79,7 +81,13 @@ POINTER_FIELDS = {
     ("CoverageSummary", "n_gaps_excluded"),
     ("CoverageSummary", "paired"),
 }
-INITIALISMS = {"id": "ID", "ok": "OK", "pct": "Pct", "eta": "Eta"}
+INITIALISMS = {
+    "id": "ID",
+    "ok": "OK",
+    "pct": "Pct",
+    "eta": "Eta",
+    "etag": "ETag",
+}
 ORDERING_FIELDS = """
 	// Private ordering metadata; never serialized to public HTTP JSON.
 	createdSeq  uint64

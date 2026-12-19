@@ -111,6 +111,15 @@ def test_mutation_response_requiredness_comes_from_schema() -> None:
     assert 'Version  string `json:"version"`' in registration
 
 
+def test_avatar_preserves_timestamp_width_and_entity_tag_name() -> None:
+    rendered = gen_go_responses.render(
+        schema_defs(), {"LibraryAvatar": "LibraryAvatar"}, "library"
+    )
+    assert 'Mtime     int64  `json:"mtime"`' in rendered
+    assert 'ETag      string `json:"etag"`' in rendered
+    assert 'Removable bool   `json:"removable"`' in rendered
+
+
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
     from scripts import gen_go_responses
 
