@@ -2152,15 +2152,37 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 	})
 
 	t.Run("defers-when-result-reader-blocks-until-cancel", func(t *testing.T) {
+		// #2294 / #2232.9: hold a real job-result adapter read, not just the helper lease.
+		resultStarted := make(chan struct{})
+		releaseResult := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
+		defer releaseReader()
 		var stopCalled atomic.Bool
 		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
 			stopCalled.Store(true)
 			return nil
-		}, nil)
+		}, func(w http.ResponseWriter, r *http.Request) {
+			close(resultStarted)
+			select {
+			case <-releaseResult:
+				_, _ = w.Write([]byte(`{"id":"job-1","op":"report/make","status":"succeeded","result":{"outputs":[]}}`))
+			case <-r.Context().Done():
+			}
+		})
 
 		ws := srv.snapshotWorkspace()
-		releaseReader := srv.acquireResultReader(ws.generation)
-		defer releaseReader()
+		resultRec := httptest.NewRecorder()
+		resultDone := make(chan struct{})
+		go func() {
+			defer close(resultDone)
+			srv.Handler().ServeHTTP(resultRec, desktopJSONRequest(context.Background(), http.MethodGet, "/api/next/jobs/job-1/provenance", nil, nil))
+		}()
+		select {
+		case <-resultStarted:
+		case <-resultDone:
+			t.Fatalf("job result route returned before reaching upstream: %d %s", resultRec.Code, resultRec.Body.String())
+		}
 
 		waitingOnReader := make(chan uint64, 1)
 		srv.onResultReaderWait = func(gen uint64) {
@@ -2173,8 +2195,13 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			outcomeCh <- srv.applyAllowedRoots(ctx, ws.generation, cfgPath)
 		}()
 
-		if waitGen := <-waitingOnReader; waitGen != ws.generation {
-			t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+		select {
+		case waitGen := <-waitingOnReader:
+			if waitGen != ws.generation {
+				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+			}
+		case outcome := <-outcomeCh:
+			t.Fatalf("restart returned %q before the pending job-result read completed", outcome)
 		}
 		cancel()
 		if got := <-outcomeCh; got != "deferred" {
@@ -2185,6 +2212,11 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		}
 		if !srv.folderPermissionsPayload(nil, false).RootsRestartRequired {
 			t.Fatal("expected rootsRestartRequired=true after deferred restart")
+		}
+		releaseReader()
+		<-resultDone
+		if resultRec.Code != http.StatusOK || !strings.Contains(resultRec.Body.String(), `"provenance"`) {
+			t.Fatalf("job result must complete against the old listener, got %d %s", resultRec.Code, resultRec.Body.String())
 		}
 	})
 
