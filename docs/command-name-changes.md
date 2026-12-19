@@ -59,7 +59,13 @@ export lives under `commands/tools/model_clair3_onnx.py`, with shared worker
 support in `commands/_clair3_onnx_common.py`.
 Developer benchmark runners and supporting mechanics live under
 `commands/dev/benchmark/`, matching the shipped `dev benchmark` task.
-These internal splits do not change the invocations below or the public API.
+Private extraction parameters now follow `api/_specs/reads/extract.py`,
+`api/_specs/call.py` and `api/_specs/consensus.py`; Clair3 ONNX parameters
+follow `api/_specs/call_clair3_onnx.py` and
+`api/_specs/tools_model_clair3_onnx.py`, preserving evaluated annotations.
+Shared fields remain
+in private common modules. These internal splits do not change the
+invocations below or the public API.
 
 ## Original 181 commands
 

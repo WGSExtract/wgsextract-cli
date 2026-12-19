@@ -37,12 +37,11 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     ),
     "bam": (lambda: import_module("wgsextract_cli.api._specs._server_bam"),),
     "call": (
-        lambda: import_module("wgsextract_cli.api._specs.extract"),
+        lambda: import_module("wgsextract_cli.api._specs.call"),
         lambda: import_module("wgsextract_cli.api.vcf_specs.calling"),
         lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
     ),
     "consensus": (
-        lambda: import_module("wgsextract_cli.api._specs.extract"),
         lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
         lambda: import_module("wgsextract_cli.api._specs.consensus"),
     ),
@@ -64,7 +63,7 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
         lambda: import_module("wgsextract_cli.api._specs.reads.align"),
         lambda: import_module("wgsextract_cli.api._specs.reads.files"),
         lambda: import_module("wgsextract_cli.api._specs.reads.region"),
-        lambda: import_module("wgsextract_cli.api._specs.extract"),
+        lambda: import_module("wgsextract_cli.api._specs.reads.extract"),
     ),
     "ref": (lambda: import_module("wgsextract_cli.api._ref_genomes"),),
     "report": (lambda: import_module("wgsextract_cli.api._specs.report"),),

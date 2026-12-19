@@ -7,14 +7,19 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.api._params import Params, param
+from wgsextract_cli.api._shared import (
+    input_param,
+    outdir_param,
+    ref_param,
+    threads_param,
+)
+from wgsextract_cli.api._specs._extract_common import _ExtractParams
 from wgsextract_cli.core import messages, online_only, read_scope
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
 from wgsextract_cli.core.utils import UsageError
-
-from .._params import Params, param
-from .._shared import input_param, outdir_param, ref_param, threads_param
 
 SHARED_CLI_HELP = messages.CLI_HELP
 
@@ -434,3 +439,11 @@ class ConsensusPhaseParams(Params):
                 yield name, absolute_path(path)
         if self.outdir is None:
             yield "outdir", self.output_folder()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConsensusMtParams(_ExtractParams):
+    """The mitochondrial consensus sequence as ``<input>_MT.fasta``: chrM
+    reads called haploid with bcftools and applied to the reference's chrM."""
+
+    COMMAND = "consensus mt"

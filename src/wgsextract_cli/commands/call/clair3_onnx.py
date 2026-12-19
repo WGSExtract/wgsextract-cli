@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from wgsextract_cli.api._clair3_onnx import CallClair3OnnxParams
+from wgsextract_cli.api._specs.call_clair3_onnx import CallClair3OnnxParams
 from wgsextract_cli.commands._clair3_onnx_common import (
     _ONNX_PINS,
     _environment,

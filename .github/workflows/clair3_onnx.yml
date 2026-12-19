@@ -10,7 +10,9 @@ on:
       - pixi.toml
       - pixi.lock
       - src/wgsextract_cli/**/clair3_onnx.py
-      - src/wgsextract_cli/api/_clair3_onnx.py
+      - src/wgsextract_cli/api/_specs/call_clair3_onnx.py
+      - src/wgsextract_cli/api/_specs/tools_model_clair3_onnx.py
+      - src/wgsextract_cli/api/_specs/_clair3_onnx_common.py
       - src/wgsextract_cli/core/clair3_onnx_worker.py
       - src/wgsextract_cli/core/pixi_tools.py
       - tests/fixtures/clair3_onnx_smoke.py

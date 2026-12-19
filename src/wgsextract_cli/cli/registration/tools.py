@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._clair3_onnx import ToolsModelClair3OnnxParams
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.tools import (
@@ -13,6 +12,7 @@ from wgsextract_cli.api._specs.tools import (
     ToolsReadyParams,
     ToolsRemoveParams,
 )
+from wgsextract_cli.api._specs.tools_model_clair3_onnx import ToolsModelClair3OnnxParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.tools import CLI_HELP
 

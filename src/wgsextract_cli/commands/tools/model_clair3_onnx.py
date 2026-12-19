@@ -3,7 +3,7 @@
 import hashlib
 from pathlib import Path
 
-from wgsextract_cli.api._clair3_onnx import ToolsModelClair3OnnxParams
+from wgsextract_cli.api._specs.tools_model_clair3_onnx import ToolsModelClair3OnnxParams
 from wgsextract_cli.commands._clair3_onnx_common import (
     _INSTALL,
     _ONNX_PINS,
