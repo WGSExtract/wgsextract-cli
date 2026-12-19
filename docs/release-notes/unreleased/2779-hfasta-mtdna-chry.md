@@ -7,6 +7,15 @@
   inputs, preserving insertions and deletions without diploid IUPAC ambiguity
   overhead and warning when `chrY` is requested on a female sample
   ([#2779, hFASTA format for mtDNA and chrY](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).
+- The experimental server response contract adds `hFASTA` to
+  `wgsextract.server.responses/1:BrowseEntry.kind`,
+  `wgsextract.server.responses/1:Library.people[].files[].kind`,
+  `wgsextract.server.responses/1:Library.unassigned[].kind`,
+  `wgsextract.server.responses/1:Library.unlisted[].kind`,
+  `wgsextract.server.responses/1:LibraryBrowse.entries[].kind`,
+  `wgsextract.server.responses/1:LibraryFile.kind`, and
+  `wgsextract.server.responses/1:LibraryPerson.files[].kind`
+  ([#2779](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).
 - Extended `wgsextract inspect` and the library scanner to recognize `.hfna` /
   `.hfna.gz` / `.hfna.bgz` files as `hFASTA` and read haploid consensus
   metadata. Detailed inspection (`wgsextract inspect --detailed`) additionally
