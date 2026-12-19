@@ -155,6 +155,7 @@ def test_2836_former_microarray_unit_pickle_resolves_and_round_trips() -> None:
         ("annotate.custom", "_annotation_columns"),
         ("vcf.inputs", "require_vcf_input"),
         ("vcf.inputs", "vcf_input_handler"),
+        ("vcf.inputs", "P"),
     ],
 )
 def test_2836_former_mixed_vcf_definition_pickles_resolve(

@@ -16,6 +16,7 @@ from wgsextract_cli.commands.call.setup import caller_setup as caller_setup
 from wgsextract_cli.commands.call.setup import plain_reference as plain_reference
 from wgsextract_cli.commands.call.setup import record_variants as record_variants
 from wgsextract_cli.commands.call.setup import setup_caller as setup_caller
+from wgsextract_cli.commands.vcf.inputs import P as P
 from wgsextract_cli.commands.vcf.inputs import _select_vcf_input as _select_vcf_input
 from wgsextract_cli.commands.vcf.inputs import ftdna_pipe_mode as ftdna_pipe_mode
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input as require_vcf_input
