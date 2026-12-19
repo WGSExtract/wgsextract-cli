@@ -301,7 +301,7 @@ resolve_latest_release_tag() {
         https://github.com/*/*)
             releases_url="https://api.github.com/repos/${REPO_URL#https://github.com/}/releases?per_page=100"
             if releases_json="$(curl --proto '=https' --proto-redir '=https' -fsSL \
-                --retry 2 --retry-delay 1 --retry-max-time 120 \
+                --max-redirs 0 --retry 2 --retry-delay 1 --retry-max-time 120 \
                 --connect-timeout 15 --max-time 60 \
                 -H 'Accept: application/vnd.github+json' -- "$releases_url")"; then
                 latest_tag="$(printf '%s\n' "$releases_json" | select_latest_cli_release)"
@@ -341,8 +341,14 @@ select_latest_cli_release() {
                     } else token = token c
                     continue
                 }
+                if (completed && c !~ /[[:space:]]/) { invalid = 1; continue }
                 if (c == "\"") { string = 1; token = ""; continue }
-                if (c ~ /[[:space:]]/) continue
+                if (c ~ /[[:space:]]/) {
+                    if (token != "") primitive_ended = 1
+                    continue
+                }
+                if (primitive_ended && c != "," && c != "}" && c != "]") invalid = 1
+                primitive_ended = 0
                 if (c == ":") { if (depth == 2) key = last; continue }
                 if (c == "{" || c == "[") {
                     depth++
@@ -355,9 +361,13 @@ select_latest_cli_release() {
                         draft == "false" && prerelease == "false" &&
                         published ~ /^[0-9]+-[0-9]+-[0-9]+T[0-9:]+Z$/ &&
                         published > newest) { newest = published; selected = tag }
+                    if (c == "]" && depth == 1) completed = 1
                     if (c != ",") depth--
+                    if (depth < 0) invalid = 1
                 } else token = token c
             }
+            if (token != "" && !string) primitive_ended = 1
+            if (string) invalid = 1
         }
         END { if (!invalid && !depth && !string) print selected }
     '

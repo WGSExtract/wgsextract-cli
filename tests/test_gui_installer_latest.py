@@ -64,13 +64,19 @@ def test_2850_gui_posix_latest_ignores_data_release(
 
 @pytest.mark.skipif(not POWERSHELL, reason="PowerShell required")
 @pytest.mark.parametrize("list_result", ["releases", "failure"])
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"], ids=["lf", "crlf"])
 def test_2850_gui_windows_latest_ignores_data_release(
-    tmp_path: Path, list_result: str
+    tmp_path: Path, list_result: str, line_ending: str
 ) -> None:
     payload = tmp_path / "releases.json"
     payload.write_text(json.dumps(releases_list()), encoding="utf-8")
     script = tmp_path / "latest.ps1"
-    setup = SCRIPTS / "windows/setup-wgsextract-pixi.ps1"
+    setup = tmp_path / "setup.ps1"
+    setup.write_text(
+        (SCRIPTS / "windows/setup-wgsextract-pixi.ps1").read_text(),
+        encoding="utf-8",
+        newline=line_ending,
+    )
     failure = (
         "throw 'API unavailable'"
         if list_result == "failure"
@@ -78,7 +84,7 @@ def test_2850_gui_windows_latest_ignores_data_release(
     )
     script.write_text(
         "$ErrorActionPreference = 'Stop'\n"
-        + f"$source = Get-Content -Raw '{setup}'\n"
+        + f'$source = (Get-Content -Raw \'{setup}\').Replace("`r`n", "`n")\n'
         + "$ast = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)\n"
         + "$ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] } | ForEach-Object { Invoke-Expression $_.Extent.Text }\n"
         + "function Request([hashtable]$Options) {\n"

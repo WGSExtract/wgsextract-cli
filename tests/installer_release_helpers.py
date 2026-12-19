@@ -18,6 +18,11 @@ def releases_list() -> list[dict[str, object]]:
         release("v7.0.0-rc.1", "2026-12-14T00:00:00Z"),
         release("v6.0.0", "2026-12-13T00:00:00Z", published_at=None),
         release("v5.0.0", "2026-12-13T00:00:00Z", draft="False"),
+        release("v4.0.0", "2026-12-17T00:00:00Z", tag_name=["v4.0.0", "other"]),
+        release("v3.0.0", "2026-12-17T00:00:00Z", published_at="not-a-date"),
+        release(
+            "v2.0.0", "2026-12-17T00:00:00Z", published_at=["2026-12-17T00:00:00Z"]
+        ),
         release("v0.17.1", "2026-12-10T00:00:00Z"),
         release(
             "v0.18.0",

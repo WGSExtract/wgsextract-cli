@@ -158,6 +158,7 @@ function Request-Once([hashtable]$Options) {
             $response = $webRequest.GetResponse()
             $status = [int]$response.StatusCode
             if ($status -in @(301, 302, 303, 307, 308)) {
+                if ($Options.Json) { throw 'Release metadata redirects are not allowed.' }
                 $location = $response.Headers['Location']
                 if (-not $location) { throw 'Source redirect has no destination.' }
                 $next = [uri]::new($current, $location)
@@ -199,14 +200,19 @@ function Resolve-LatestReleaseTag([string]$repo) {
     }
     if ($ref -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') {
         $ref = ''
-        if ($repo -match '\Ahttps://github.com/([^/]+/[^/]+)\z') {
+        if ($repo -match '\Ahttps://github\.com/([^/]+/[^/]+)\z') {
             $releasesUrl = "https://api.github.com/repos/$($Matches[1])/releases?per_page=100"
             try {
                 $releases = (Request @{ Uri = $releasesUrl; Json = $true }) | ConvertFrom-Json
                 $release = $releases | Where-Object {
-                    $_.tag_name -cmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z' -and
+                    $published = [datetime]::MinValue
+                    $_.tag_name -is [string] -and $_.tag_name -cmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z' -and
                     $_.draft -is [bool] -and $_.draft -eq $false -and
-                    $_.prerelease -is [bool] -and $_.prerelease -eq $false -and $_.published_at
+                    $_.prerelease -is [bool] -and $_.prerelease -eq $false -and
+                    ($_.published_at -is [datetime] -or $_.published_at -is [datetimeoffset] -or
+                        ($_.published_at -is [string] -and [datetime]::TryParseExact(
+                            $_.published_at, 'yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture,
+                            [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$published)))
                 } | Sort-Object -Property published_at -Descending | Select-Object -First 1
                 if ($release) { $ref = $release.tag_name }
             } catch {
