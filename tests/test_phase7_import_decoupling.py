@@ -216,3 +216,22 @@ def test_2606_p7_in_process_harness_requires_explicit_worker_command(
             )
     finally:
         harness.close()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/api/_specs/ref.py",
+        "src/wgsextract_cli/api/_specs/_ref_library.py",
+    ],
+)
+def test_2836_reference_specs_select_reference_commands_and_pickle_guard(
+    path: str,
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_ref_commands.py",
+        "tests/test_offline_download_sizes.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    } <= set(selected)

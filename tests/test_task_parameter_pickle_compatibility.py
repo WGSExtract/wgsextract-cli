@@ -1,6 +1,7 @@
 """#2836: parameter moves retain every former defining-module pickle lookup."""
 
 import pickle
+from collections.abc import Callable
 
 import pytest
 
@@ -159,7 +160,7 @@ def test_2836_former_microarray_unit_pickle_resolves_and_round_trips() -> None:
     ],
 )
 def test_2836_former_reference_support_pickle_names_resolve(
-    old_module: str, current: object
+    old_module: str, current: Callable[..., object] | type[_InLibrary]
 ) -> None:
     from typing import get_type_hints
 
