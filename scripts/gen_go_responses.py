@@ -1,4 +1,4 @@
-"""Generate native job/health response structs from the checked-in response schema.
+"""Generate native response structs from the checked-in response schema.
 
 Only Go representation choices live here (names, integer widths, optional zero
 values and private ordering metadata). Properties and requiredness come from the
@@ -42,10 +42,13 @@ JOBS = {
     )
 } | {"Job": "JobView", "LibrarySex": "SexEvidence"}
 
+LIBRARY = {name: name for name in ("BrowseEntry", "LibraryBrowse")}
+
 # JSON integers do not encode Go widths or distinguish named string types.
-INT64_FIELDS = {"bytes", "bytes_done", "bytes_total", "max_bytes", "seq"}
+INT64_FIELDS = {"bytes", "bytes_done", "bytes_total", "max_bytes", "seq", "size_bytes"}
 # These optional values must retain explicit zero/false, unlike omitempty scalars.
 POINTER_FIELDS = {
+    ("BrowseEntry", "size_bytes"),
     ("Job", "exit_code"),
     ("JobOrigin", "position"),
     ("JobOrigin", "total"),
@@ -196,6 +199,9 @@ def artifacts(root: Path | None = None) -> dict[Path, str]:
     return {
         root / "daemon/internal/jobs/responses_generated.go": render(
             defs, JOBS, "jobs"
+        ),
+        root / "daemon/internal/library/responses_generated.go": render(
+            defs, LIBRARY, "library"
         ),
         root / "daemon/internal/server/responses_generated.go": render(
             defs, {"Health": "Health"}, "server"

@@ -40,12 +40,16 @@ string literals use Go strings (or existing named types), not runtime enum
 validation. `RepairHint.params` retains `map[string]any` for string/boolean values
 because Go has no union scalar.
 
+`daemon/internal/library/responses_generated.go` owns `BrowseEntry` and
+`LibraryBrowse`, used directly by the browse handlers. `GenomeSelection` remains
+a hand-written internal selection record, not an HTTP response.
+
 ## Exclusions and remaining work
 
-This is the first model family for #2839 (Go response generation), not completion
+This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library, browse, disk and mutation response structs remain hand-written in
+- Library, disk and mutation response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
   envelopes also await migration. This includes the library package's separate
   coverage and sex structs. The existing fixture/schema checks still cover them.

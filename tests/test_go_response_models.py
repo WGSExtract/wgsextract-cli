@@ -20,6 +20,7 @@ def schema_defs() -> dict:
     "relative",
     [
         "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/library/responses_generated.go",
         "daemon/internal/server/responses_generated.go",
     ],
 )
@@ -30,8 +31,12 @@ def test_go_response_models_are_fresh(relative: str) -> None:
     assert path.read_text(encoding="utf-8") == gen_go_responses.artifacts()[path]
 
 
+@pytest.mark.parametrize("package", ["jobs", "library", "server"])
 def test_go_response_generation_is_idempotent_and_check_does_not_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    package: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     from scripts import gen_go_responses
 
@@ -47,7 +52,7 @@ def test_go_response_generation_is_idempotent_and_check_does_not_write(
 
     monkeypatch.setattr("sys.argv", ["gen_go_responses.py", "--check"])
     gen_go_responses.main()
-    stale = tmp_path / "daemon/internal/jobs/responses_generated.go"
+    stale = tmp_path / f"daemon/internal/{package}/responses_generated.go"
     stale.write_text("stale\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         gen_go_responses.main()
@@ -67,6 +72,14 @@ def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
     assert 'Count   int    `json:"count,omitempty"`' in rendered
     assert 'OK      string `json:"ok"`' in rendered
     assert 'Version string `json:"version,omitempty"`' in rendered
+
+
+def test_browse_size_preserves_optional_int64_and_kind_union() -> None:
+    rendered = gen_go_responses.render(
+        schema_defs(), gen_go_responses.LIBRARY, "library"
+    )
+    assert 'SizeBytes   *int64 `json:"size_bytes,omitempty"`' in rendered
+    assert 'Kind        string `json:"kind"`' in rendered
 
 
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:

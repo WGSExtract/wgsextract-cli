@@ -32,23 +32,6 @@ var (
 	windowsReservedRe   = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)`)
 )
 
-// BrowseEntry matches BrowseEntry in src/wgsextract_cli/server/transport.py.
-type BrowseEntry struct {
-	Root        string `json:"root"`
-	Path        string `json:"path"`
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	SizeBytes   *int64 `json:"size_bytes,omitempty"`
-	FileVersion string `json:"file_version,omitempty"`
-	OnlineOnly  bool   `json:"online_only,omitempty"`
-}
-
-// LibraryBrowse matches LibraryBrowse in src/wgsextract_cli/server/transport.py.
-type LibraryBrowse struct {
-	Entries   []BrowseEntry `json:"entries"`
-	Truncated bool          `json:"truncated"`
-}
-
 // GenomeSelection matches GenomeSelection in src/wgsextract_cli/server/library_browse.py.
 type GenomeSelection struct {
 	Root        string

@@ -3730,6 +3730,7 @@ def test_2836_clair3_onnx_task_modules_retain_cli_and_api_test_dependencies(
         "scripts/gen_go_responses.py",
         "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
         "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/library/responses_generated.go",
         "daemon/internal/server/responses_generated.go",
     ],
 )
