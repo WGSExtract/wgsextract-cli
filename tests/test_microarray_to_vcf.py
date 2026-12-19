@@ -435,11 +435,13 @@ def test_prefixed_fasta_contigs_duplicate_ids_and_haploid_calls(tmp_path: Path) 
     assert "rsRepeat" in audit.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("reference_kind", ["file", "directory"])
 def test_packaged_reference_without_samtools_even_with_local_fasta(
     tmp_path: Path,
     reference: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    reference_kind: str,
 ) -> None:
     from wgsextract_cli.core.microarray import raw_vcf_export
 
@@ -449,10 +451,14 @@ def test_packaged_reference_without_samtools_even_with_local_fasta(
         "# Reference build: GRCh37\n# strand: forward\nrs3094315\t1\t752566\tAA\n",
     )
     out, audit = tmp_path / "packaged.vcf.gz", tmp_path / "audit.tsv"
-    details = export_raw_vcf(raw, out, audit, ref=str(reference))
+    ref = reference if reference_kind == "file" else reference.parent
+    details = export_raw_vcf(raw, out, audit, ref=str(ref))
     assert details["counts"] == {"ok": 1}
     assert str(details["reference"]).endswith("grch37.bin.gz")
-    assert "replacing the explicit --ref FASTA" in caplog.text
+    assert (
+        f"replacing reference FASTA {reference.name} with the packaged reference-base table."
+        in caplog.text
+    )
     records = run_command(
         ["bcftools", "query", "-f", "%REF\t[%GT]\n", str(out)], capture_output=True
     ).stdout.splitlines()
@@ -701,8 +707,94 @@ def test_indels_no_calls_and_nonprimary_rows_do_not_test_template_build(
         "ok": 1000,
         "indel_code": 1,
         "no_call": 2,
-        "unknown_ref": 1,
+        "invalid_coordinate": 1,
     }
+    with (tmp_path / "audit.tsv").open(encoding="utf-8") as handle:
+        altcontig = next(
+            row
+            for row in csv.DictReader(handle, delimiter="\t")
+            if row["marker"] == "altcontig"
+        )
+    assert altcontig["status"] == "invalid_coordinate"  # #2853: not unknown_ref.
+
+
+@pytest.mark.parametrize("conflict", ["coordinate", "chrom"])
+@pytest.mark.parametrize("placement", ["unmapped", "collision"])
+def test_template_mask_reason_survives_liftover(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    conflict: str,
+    placement: str,
+) -> None:
+    """Keep the template reason in counts, headers and audits (#2853)."""
+    from tests.microarray_chain_helpers import chain_text, write_chain
+    from wgsextract_cli.core.microarray import raw_vcf_export
+
+    template = [("good", "1", 2), ("survivor", "1", 3)] + (
+        [("bad", "1", 1)]
+        if conflict == "coordinate"
+        else [(f"bad{pos}", "2", pos) for pos in range(1, 51)]
+    )
+    rows = [
+        (
+            marker,
+            chrom,
+            pos + 100 if marker.startswith("bad") and pos <= 10 else pos,
+            "AG",
+        )
+        for marker, chrom, pos in template
+    ]
+    raw, _, roots = _template_sample(tmp_path, rows, template, monkeypatch)
+    blocks = [("chr1", 1, "chr1", "+", 1001, 2)]
+    if conflict == "chrom":
+        blocks.append(("chr2", 10, "chr2", "+", 1010, 40))
+    if placement == "collision":
+        blocks.append(
+            ("chr1", 100, "chr1", "+", 1001, 1)
+            if conflict == "coordinate"
+            else ("chr2", 100, "chr2", "+", 1010, 10)
+        )
+    write_chain(tmp_path, "GRCh37_to_GRCh38.chain.gz", chain_text(*blocks))
+    monkeypatch.setattr(
+        raw_vcf_export, "resolve_reference_library", lambda *_args: str(tmp_path)
+    )
+    fasta = tmp_path / "GRCh38.fa"
+    fasta.write_text(
+        ">1\n" + "A" * 5000 + "\n>2\n" + "A" * 5000 + "\n", encoding="utf-8"
+    )
+    run_command(["samtools", "faidx", str(fasta)])
+    out, audit = tmp_path / "lifted.vcf.gz", tmp_path / "audit.tsv"
+    details = export_raw_vcf(
+        raw, out, audit, target="38", ref=str(fasta), template_roots=roots
+    )
+    reason = f"template_{conflict}_conflict"
+    masked = 1 if conflict == "coordinate" else 50
+    # A collision also masks the otherwise valid site in the coordinate case.
+    other = (
+        {"ok": 1, "liftover_collision": 1}
+        if conflict == "coordinate" and placement == "collision"
+        else {"ok": 2}
+    )
+    assert details["counts"] == {reason: masked, **other}
+    with audit.open(encoding="utf-8") as handle:
+        bad_rows = [
+            row
+            for row in csv.DictReader(handle, delimiter="\t")
+            if row["marker"].startswith("bad")
+        ]
+    assert len(bad_rows) == masked
+    assert {row["status"] for row in bad_rows} == {reason}
+    assert bad_rows[0]["target_pos"] == "."
+    assert bad_rows[0]["template_pos"] == ("1:1" if conflict == "coordinate" else "2:1")
+    header = run_command(
+        ["bcftools", "view", "-h", str(out)], capture_output=True
+    ).stdout
+    assert f"'{reason}': {masked}" in header
+    records = run_command(
+        ["bcftools", "query", "-f", "[%GT]\t%WGSE_STATUS\n", str(out)],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert all(record in {"0/1\tok", f"./.\t{reason}"} for record in records)
 
 
 def test_missing_samtools_without_packaged_build_names_dependency(
