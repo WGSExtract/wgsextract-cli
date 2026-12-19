@@ -297,3 +297,77 @@ def test_single_allele_par_call_is_masked_not_doubled(tmp_path: Path) -> None:
         capture_output=True,
     ).stdout.splitlines()
     assert records == ["100001\t.\tpar_haploid", "100002\t.\tpar_haploid"]
+
+
+@pytest.mark.parametrize("strand", ["forward", "reverse"])
+def test_quirk_requires_forward_file_and_matching_pair(
+    tmp_path: Path, reference: Path, monkeypatch: pytest.MonkeyPatch, strand: str
+) -> None:
+    from wgsextract_cli.core.microarray import raw_vcf_export
+
+    raw = _raw(
+        tmp_path,
+        f"# Reference build: GRCh37\n# strand: {strand}\nrsMatch\t1\t1\tAG\nrsPal\t1\t2\tAT\nrsBad\t1\t3\tAC\n",
+    )
+    parsed = parse_raw_file(raw)
+    rule = (frozenset("AG"), frozenset("CT"))
+    parsed = replace(
+        parsed,
+        detection=replace(parsed.detection, ambiguous=False),
+        strand_quirks={
+            (marker, "1", pos): rule
+            for pos, marker in enumerate(("rsMatch", "rsPal", "rsBad"), 1)
+        },
+    )
+    monkeypatch.setattr(
+        raw_vcf_export, "parse_raw_file", lambda *_args, **_kwargs: parsed
+    )
+    out, audit = tmp_path / "quirk.vcf.gz", tmp_path / "audit.tsv"
+    export_raw_vcf(raw, out, audit, ref=str(reference))
+    records = run_command(
+        [
+            "bcftools",
+            "query",
+            "-f",
+            "%POS\t[%GT]\t%WGSE_STRAND\t%WGSE_PAL\t%WGSE_STATUS\n",
+            str(out),
+        ],
+        capture_output=True,
+    ).stdout.splitlines()
+    if strand == "forward":
+        assert records == [
+            "1\t1/2\tflipped\tno\tok",
+            "2\t./.\tforward\tunknown\tstrand_unresolved",
+            "3\t./.\tforward\tunknown\tstrand_unresolved",
+        ]
+    else:
+        assert records == [
+            f"{pos}\t./.\tunresolved\tunknown\tstrand_unresolved" for pos in (1, 2, 3)
+        ]
+    with audit.open(encoding="utf-8") as handle:
+        pairs = [row["probe_pair"] for row in csv.DictReader(handle, delimiter="\t")]
+    assert pairs == (
+        ["CT", "unknown", "unknown"] if strand == "forward" else ["unknown"] * 3
+    )
+
+
+@pytest.mark.parametrize(("score", "ambiguous"), [(0.01, False), (0.9, True)])
+def test_uncertain_template_does_not_disprove_declared_build(
+    tmp_path: Path, score: float, ambiguous: bool
+) -> None:
+    from wgsextract_cli.core.microarray.revisions import Candidate, load_catalogue
+
+    raw = _raw(tmp_path, "# Reference build: GRCh37\nrs1\t1\t3\tAG\n")
+    parsed = parse_raw_file(raw)
+    revision = replace(load_catalogue()[0], build="GRCh37", template="23andMe_V3")
+    detection = replace(
+        parsed.detection,
+        candidates=(Candidate(revision, score, False, "closest"),),
+        ambiguous=ambiguous,
+    )
+    body = tmp_path / "raw_file_templates/body/23andMe_V3.txt"
+    body.parent.mkdir(parents=True)
+    body.write_text("rs1\t1\t1\n", encoding="utf-8")
+    assert checked_source_build(
+        replace(parsed, detection=detection), None, (str(tmp_path),)
+    ) == ("hg19", "file header")

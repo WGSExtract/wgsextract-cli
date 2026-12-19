@@ -94,7 +94,13 @@ def checked_source_build(
     )
     # A local, same-build template can disprove a declaration even for a partial
     # export. ID-only matches are not coordinate evidence on their own.
-    if best and best.revision.template and build_key(best.revision.build) == selected:
+    if (
+        best
+        and not raw.detection.ambiguous
+        and (best.match in {"exact", "markers"} or best.score >= 0.5)
+        and best.revision.template
+        and build_key(best.revision.build) == selected
+    ):
         name = best.revision.template
         info = get_template_format(name)
         if info and roots:
@@ -130,7 +136,9 @@ def checked_source_build(
 def _sites(raw: ParsedRawFile, source: str) -> list[ExportSite]:
     forward = is_forward_strand_raw(raw)
     quirks = (
-        raw.strand_quirks if source == "hg19" and not raw.detection.ambiguous else {}
+        raw.strand_quirks
+        if forward and source == "hg19" and not raw.detection.ambiguous
+        else {}
     )
     grouped: dict[tuple[str, int], list[ExportSite]] = defaultdict(list)
     for marker, _raw_chrom, chrom, pos, allele in raw.rows:
@@ -141,13 +149,14 @@ def _sites(raw: ParsedRawFile, source: str) -> list[ExportSite]:
             "flipped" if corrected != gt else "forward" if forward else "unresolved"
         )
         site = ExportSite(marker, chrom, pos, pos, corrected, strand)
-        if rule and set(gt) <= (rule[0] | rule[1]):
+        rule_matches = rule is not None and (set(gt) <= rule[0] or set(gt) <= rule[1])
+        if rule_matches and rule:
             site.pair = "".join(sorted(rule[1]))
         if missing:
             site.status = "no_call"
         elif not set(gt) <= SNV_BASES:
             site.status = "indel_code"
-        elif strand == "unresolved":
+        elif strand == "unresolved" or (rule is not None and not rule_matches):
             site.status = "strand_unresolved"
         elif set(corrected) in ({"A", "T"}, {"C", "G"}) and site.pair == "unknown":
             site.status = "palindrome_unresolved"
