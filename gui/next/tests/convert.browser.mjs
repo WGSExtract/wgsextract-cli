@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5c/", import.meta.url));
 
@@ -24,18 +25,19 @@ async function advancePoll(page, getCount, expectedIntervalMs, urlPattern) {
   const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
   const response = urlPattern ? page.waitForResponse(urlPattern, { timeout: 5_000 }) : null;
   try {
-    let advanced = 0;
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(500, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    // Fake time drives the timer, not real request/response delivery.
-    // Let the armed response wait finish before checking the route counter.
-    if (response) await response;
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    await withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+      while (getCount() === before && advanced < maxBudgetMs) {
+        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+        if (getCount() > before) break;
+        const step = Math.min(500, maxBudgetMs - advanced);
+        await page.clock.fastForward(step);
+        advanced += step;
+      }
+      // Fake time drives the timer, not real request/response delivery.
+      // Let the armed response wait finish before checking the route counter.
+      if (response) await response;
+      assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    });
   } catch (error) {
     void response?.catch(() => undefined);
     throw error;
