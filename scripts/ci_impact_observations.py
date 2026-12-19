@@ -25,7 +25,9 @@ from scripts.ci_impact_scopes import module_scopes
 
 SCHEMA = 2
 SOURCE = "src/wgsextract_cli/"
-PHASES = {"setup", "run", "teardown"}
+# Context phase written by --impact-file-contexts; one context per test file.
+FILE_CONTEXT_PHASE = "file"
+PHASES = {"setup", "run", "teardown", FILE_CONTEXT_PHASE}
 PYTEST_CURRENT_TEST_PHASES = {"setup", "call", "teardown"}
 _SUBPROCESS_COV_ENV: dict[str, str | None] | None = None
 
@@ -61,15 +63,48 @@ def _configured_data_file(config_path: Path, root: Path) -> Path:
     return candidate if candidate.is_absolute() else root / candidate
 
 
+def pytest_addoption(parser: Any) -> None:
+    parser.addoption(
+        "--impact-file-contexts",
+        action="store_true",
+        help="Record one coverage context per test file for impact observations.",
+    )
+
+
+def pytest_configure(config: Any) -> None:
+    if not config.getoption("impact_file_contexts"):
+        return
+    # Imported here so receipt and export readers of this module need no pytest.
+    import pytest
+
+    from scripts.ci_impact_file_contexts import FileContextPlugin
+
+    if config.getoption("--cov-context", None) == "test":
+        raise pytest.UsageError(
+            "--impact-file-contexts replaces --cov-context=test; pass only one"
+        )
+    cov_plugin = config.pluginmanager.getplugin("_cov")
+    if cov_plugin is None or config.getoption("no_cov", False):
+        raise pytest.UsageError("--impact-file-contexts requires pytest-cov --cov")
+    config.pluginmanager.register(FileContextPlugin(cov_plugin), "impact_file_contexts")
+
+
+def _records_contexts(config: Any) -> bool:
+    return config.getoption("--cov-context", None) == "test" or bool(
+        config.getoption("impact_file_contexts", False)
+    )
+
+
 def pytest_sessionstart(session: Any) -> None:
     """Propagate coverage config and absolute data file to child processes.
 
     Loaded via ``-p scripts.ci_impact_observations`` only during nightly
-    ``--cov-context=test`` runs so PR and local runs incur zero overhead.
+    ``--cov-context=test`` or ``--impact-file-contexts`` runs so PR and local
+    runs incur zero overhead.
     """
     global _SUBPROCESS_COV_ENV
     config = session.config
-    if config.getoption("--cov-context", None) != "test":
+    if not _records_contexts(config):
         return
     # Skip the xdist master so freshly spawned workers are not double-traced by
     # coverage's .pth startup hook before pytest-cov configures DistWorker.
