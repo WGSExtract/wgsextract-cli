@@ -376,6 +376,22 @@ func TestHelperWarmPreflightRecoveryWorker(t *testing.T) {
 		}
 		_, _ = io.Copy(io.Discard, br)
 		os.Exit(0)
+	case "slow_exit_after_eof":
+		// Stands in for plan_helper saving coverage data after stdin EOF (#2297).
+		fmt.Println(`{"ready":true,"protocol":1}`)
+		br := bufio.NewReader(os.Stdin)
+		for {
+			line, err := br.ReadBytes('\n')
+			if len(line) > 0 {
+				fmt.Println(`{"ok":true,"data":{"recovered":true}}`)
+			}
+			if err != nil {
+				break
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+		_ = os.WriteFile(os.Getenv("HELPER_RECOVERY_EXIT_MARKER"), []byte("saved\n"), 0o600)
+		os.Exit(0)
 	}
 
 	// Default / healthy path.
@@ -408,6 +424,22 @@ func TestWarmPreflightPoolRecoversFromUnexpectedExitAndHandshakeRace(t *testing.
 		)
 		return append(env, extra...)
 	}
+
+	t.Run("close-lets-idle-worker-finish-exit-after-eof", func(t *testing.T) {
+		dir := t.TempDir()
+		marker := filepath.Join(dir, "exit-marker.txt")
+		env := makeEnv("slow_exit_after_eof", filepath.Join(dir, "spawns.txt"), "HELPER_RECOVERY_EXIT_MARKER="+marker)
+		eval := &PythonPreflightEvaluator{Timeout: 10 * time.Second}
+		defer eval.Close()
+
+		if _, ierr := eval.invokeWarm(context.Background(), exe, baseArgs, "", env, "prepare", payload, 4096); ierr != nil {
+			t.Fatalf("invokeWarm: %v", ierr)
+		}
+		eval.Close()
+		if _, serr := os.Stat(marker); serr != nil {
+			t.Fatalf("idle worker was signalled before finishing its exit after stdin EOF: %v", serr)
+		}
+	})
 
 	t.Run("fresh-worker-eof-after-banner-retries-once", func(t *testing.T) {
 		counter := filepath.Join(t.TempDir(), "spawns.txt")
