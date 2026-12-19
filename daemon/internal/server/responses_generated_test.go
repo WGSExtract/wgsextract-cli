@@ -37,6 +37,7 @@ func TestLibrarySuggestionResponseJSON(t *testing.T) {
 		want string
 	}{
 		{name: "minimal", want: `{"compared":0,"incomplete":false,"matches":[],"reason":null,"status":"no_match"}`},
+		{name: "missing reason with extra field", want: `{"compared":0,"extra":{"source":"worker"},"incomplete":false,"matches":[],"status":"no_match"}`},
 		{name: "full", want: `{"compared":2,"incomplete":true,"matches":[{"chromosomes":3,"confidence":"strong_similarity","opposing_genotypes":4,"person_id":"person","relatedness":0.5,"shared_sites":5}],"reason":"time_limit","status":"match"}`},
 		{name: "number representation", want: `{"compared":-0,"incomplete":false,"matches":[{"chromosomes":-0,"confidence":"strong_similarity","opposing_genotypes":100000000000000000000,"person_id":"person","relatedness":-0,"shared_sites":9007199254740992}],"reason":null,"status":"ambiguous"}`},
 	} {

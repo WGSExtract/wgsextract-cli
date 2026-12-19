@@ -1555,7 +1555,12 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 // suggestionResponse accepts only validated or locally interrupted reports.
 // Numbers retain the validator's float64 representation rather than narrowing
 // integer-valued fields, which could change large values or negative-zero bytes.
-func suggestionResponse(report map[string]any) LibrarySuggestion {
+func suggestionResponse(report map[string]any) any {
+	// The validator also accepts five-key reports without reason, with an
+	// arbitrary extra key instead. Keep their original map bytes unchanged.
+	if _, hasReason := report["reason"]; !hasReason {
+		return report
+	}
 	comparedValue := report["compared"]
 	if value, ok := comparedValue.(int); ok {
 		comparedValue = float64(value) // Locally interrupted reports use integer zero.
