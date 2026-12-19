@@ -33,6 +33,7 @@ from ._specs.qc import FastqcParams as FastqcParams
 from ._specs.qc import MultiqcParams as MultiqcParams
 from ._specs.qc import QcContaminationParams as QcContaminationParams
 from ._specs.qc import QcCoverageParams as QcCoverageParams
+from ._specs.qc import QcSegmentsParams as QcSegmentsParams
 from ._specs.qc import QcVcfParams as QcVcfParams
 from ._specs.qc import _reports_input as _reports_input
 
@@ -122,7 +123,22 @@ def contamination(
     )
 
 
+def segments(
+    params: QcSegmentsParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Find shared segments (roles segments, segment_blocks, segments_summary)."""
+    from wgsextract_cli.commands.qc.segments import run_segments
+
+    return execute(params, run_segments, progress=progress, cancel=cancel, check=check)
+
+
 __all__ = [
+    "QcSegmentsParams",
+    "segments",
     "FastpParams",
     "FastqcParams",
     "MultiqcParams",

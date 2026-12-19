@@ -1456,6 +1456,15 @@
 "next.data.field.sample-platform-help" = "Diese Sequenzierplattform als Fakt der Probe speichern."  # i18n-source-hash:642e28c8
 "next.data.field.save-answers" = "Versionsantwort-Datei speichern"  # i18n-source-hash:5bc093e4
 "next.data.field.seed" = "Zufalls-Startwert"  # i18n-source-hash:e83bff08
+"next.data.field.segments-block-size" = "Blockbreite in Basen"  # i18n-source-hash:9f06fe5d
+"next.data.field.segments-hard-match-snps" = "Übereinstimmungen für einen festen gemeinsamen Block"  # i18n-source-hash:e223b8a5
+"next.data.field.segments-hard-mismatch-rate" = "Fehlpaarungsanteil eines festen nicht gemeinsamen Blocks"  # i18n-source-hash:430cd105
+"next.data.field.segments-hard-mismatch-snps" = "Gegensätzliche Homozygote für einen festen nicht gemeinsamen Block"  # i18n-source-hash:1bbd7d4f
+"next.data.field.segments-max-gap" = "Maximaler Abstand zwischen aufgerufenen Positionen in Basen"  # i18n-source-hash:24dbf510
+"next.data.field.segments-min-mb" = "Mindestlänge eines Segments in Mb"  # i18n-source-hash:ab27d2ad
+"next.data.field.segments-min-snps" = "Mindestzahl gemeinsam aufgerufener SNPs"  # i18n-source-hash:7b0be6af
+"next.data.field.segments-shared-mismatch-rate" = "Erwarteter Fehlpaarungsanteil gemeinsamer Blöcke"  # i18n-source-hash:0e12199e
+"next.data.field.segments-unshared-mismatch-rate" = "Erwarteter Fehlpaarungsanteil nicht gemeinsamer Blöcke"  # i18n-source-hash:1ccef77f
 "next.data.field.site-data" = "Quelle der Positionsfrequenzen"  # i18n-source-hash:a14045f7
 "next.data.field.snapshot" = "YBrowse-VCF"  # i18n-source-hash:68e2fab6
 "next.data.field.source" = "Datenquelle"  # i18n-source-hash:ffb77dd8
@@ -2871,6 +2880,7 @@
 "next.jobs.task.mygenomesSet" = "Bibliothekseintrag aktualisieren"  # i18n-source-hash:86d0544a
 "next.jobs.task.mygenomesShow" = "Bibliothekseintrag anzeigen"  # i18n-source-hash:be807c66
 "next.jobs.task.qcFakeData" = "Testgenom erzeugen"  # i18n-source-hash:5fe7a66e
+"next.jobs.task.qcSegments" = "Gemeinsame autosomale Segmente"  # i18n-source-hash:b03229e1
 "next.jobs.task.readsArchive" = "FASTQ-Reads archivieren"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "FASTQ-Archiv wiederherstellen"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "%{person} ausrichten"  # i18n-source-hash:fb431cb3

@@ -245,6 +245,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   sites: {
     "ancestry/relate": ["next.data.recipe.marker-panel", "next.data.recipe.choose-a-marker-vcf-for-this"],
     "qc/contamination": ["next.data.field.contamination-sites", "next.data.field.contamination-sites-help"],
+    "qc/segments": ["next.data.recipe.marker-panel"],
     "vcf/site-evidence": ["next.data.field.evidence-sites", "next.data.field.evidence-sites-help"],
   },
   species: {
