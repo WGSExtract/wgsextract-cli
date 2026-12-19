@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from wgsextract_cli.api._specs.call import CallMtParams as CallMtParams
+from wgsextract_cli.api._specs.call import CallYParams as CallYParams
+from wgsextract_cli.api._specs.call_clair3_onnx import (
+    CallClair3OnnxParams as CallClair3OnnxParams,
+)
 from wgsextract_cli.core.results import CommandResult
 
-from ._clair3_onnx import CallClair3OnnxParams as CallClair3OnnxParams
 from ._runtime import CancelToken, ProgressCallback, execute
-from ._specs.extract import CallMtParams as CallMtParams
-from ._specs.extract import CallYParams as CallYParams
 from .vcf_specs.calling import CallAllParams as CallAllParams
 from .vcf_specs.calling import CallCnvParams as CallCnvParams
 from .vcf_specs.calling import CallPhaseParams as CallPhaseParams

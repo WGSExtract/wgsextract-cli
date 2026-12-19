@@ -52,12 +52,12 @@ if TYPE_CHECKING:
         RefStatusParams,
     )
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
+    from wgsextract_cli.api._specs.call import CallYParams
     from wgsextract_cli.api._specs.data import (
         DataCheckParams,
         DataGetParams,
         DataStatusParams,
     )
-    from wgsextract_cli.api._specs.extract import CallYParams
     from wgsextract_cli.api._specs.health import (
         HealthAcmgParams,
         HealthPgsParams,

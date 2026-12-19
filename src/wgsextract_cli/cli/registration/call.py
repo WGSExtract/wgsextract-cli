@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._clair3_onnx import CallClair3OnnxParams
 from wgsextract_cli.api._cli_args import add_typed_subcommand
-from wgsextract_cli.api._specs.extract import CallMtParams, CallYParams
+from wgsextract_cli.api._specs.call import CallMtParams, CallYParams
+from wgsextract_cli.api._specs.call_clair3_onnx import CallClair3OnnxParams
 from wgsextract_cli.api.vcf_specs.calling import (
     CallAllParams,
     CallCnvParams,

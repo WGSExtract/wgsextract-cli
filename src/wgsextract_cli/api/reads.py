@@ -12,6 +12,9 @@ from wgsextract_cli.api._specs.reads._alignment import (
     MIMALLOC_SETTINGS as MIMALLOC_SETTINGS,
 )
 from wgsextract_cli.api._specs.reads._alignment import UBAM_PLATFORMS as UBAM_PLATFORMS
+from wgsextract_cli.api._specs.reads.extract import (
+    ReadsExtractParams as ReadsExtractParams,
+)
 from wgsextract_cli.core.alignment.profiles import OUTPUT_PROFILES as OUTPUT_PROFILES
 from wgsextract_cli.core.command_messages.align import CLI_HELP as CLI_HELP
 from wgsextract_cli.core.results import CommandResult
@@ -32,7 +35,6 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import restart_param as restart_param
 from ._shared import threads_param as threads_param
-from ._specs.extract import ReadsExtractParams as ReadsExtractParams
 from ._specs.reads import _FORMAT_DOC as _FORMAT_DOC
 from ._specs.reads import ALIGNERS as ALIGNERS
 from ._specs.reads import DORADO_MODELS as DORADO_MODELS

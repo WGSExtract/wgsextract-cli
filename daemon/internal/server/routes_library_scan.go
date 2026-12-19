@@ -1549,7 +1549,47 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, report)
+	writeJSON(w, http.StatusOK, suggestionResponse(report))
+}
+
+// suggestionResponse accepts only validated or locally interrupted reports.
+// Numbers retain the validator's float64 representation rather than narrowing
+// integer-valued fields, which could change large values or negative-zero bytes.
+func suggestionResponse(report map[string]any) any {
+	// The validator also accepts five-key reports without reason, with an
+	// arbitrary extra key instead. Keep their original map bytes unchanged.
+	if _, hasReason := report["reason"]; !hasReason {
+		return report
+	}
+	comparedValue := report["compared"]
+	if value, ok := comparedValue.(int); ok {
+		comparedValue = float64(value) // Locally interrupted reports use integer zero.
+	}
+	compared := comparedValue.(float64)
+	var reason *string
+	if value, ok := report["reason"].(string); ok {
+		reason = &value
+	}
+	matches := report["matches"].([]any)
+	evidence := make([]LibrarySuggestionEvidence, len(matches))
+	for i, item := range matches {
+		match := item.(map[string]any)
+		evidence[i] = LibrarySuggestionEvidence{
+			PersonID:          match["person_id"].(string),
+			Confidence:        match["confidence"].(string),
+			SharedSites:       match["shared_sites"].(float64),
+			Chromosomes:       match["chromosomes"].(float64),
+			Relatedness:       match["relatedness"].(float64),
+			OpposingGenotypes: match["opposing_genotypes"].(float64),
+		}
+	}
+	return LibrarySuggestion{
+		Status:     report["status"].(string),
+		Reason:     reason,
+		Compared:   compared,
+		Matches:    evidence,
+		Incomplete: report["incomplete"].(bool),
+	}
 }
 
 func buildSuggestPreviewPayload(preview *library.SuggestPreview) map[string]any {

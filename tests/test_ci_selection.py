@@ -3651,6 +3651,9 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
         "src/wgsextract_cli/commands/tools/manage.py",
         "src/wgsextract_cli/commands/tools/_status.py",
         "src/wgsextract_cli/commands/dev/benchmark/machine.py",
+        "src/wgsextract_cli/api/_specs/call_clair3_onnx.py",
+        "src/wgsextract_cli/api/_specs/tools_model_clair3_onnx.py",
+        "src/wgsextract_cli/api/_specs/_clair3_onnx_common.py",
         "src/wgsextract_cli/commands/_clair3_onnx_common.py",
         "src/wgsextract_cli/commands/call/clair3_onnx.py",
         "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
@@ -3864,3 +3867,41 @@ def test_2836_dev_benchmark_modules_retain_cli_and_api_test_dependencies(
         "tests/test_benchmark_modules.py",
         "tests/test_dev_benchmark_task_modules.py",
     } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/api/_specs/reads/extract.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/_extract_common.py",
+            "tests/test_extract_commands.py",
+        ),
+        ("src/wgsextract_cli/api/_specs/call.py", "tests/test_extract_commands.py"),
+        (
+            "src/wgsextract_cli/api/_specs/call_clair3_onnx.py",
+            "tests/test_clair3_onnx.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/consensus.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/tools_model_clair3_onnx.py",
+            "tests/test_clair3_onnx.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/_clair3_onnx_common.py",
+            "tests/test_clair3_onnx.py",
+        ),
+    ],
+)
+def test_2836_task_parameter_modules_retain_behavior_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert behavior_test in selected

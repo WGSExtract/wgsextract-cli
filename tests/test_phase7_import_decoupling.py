@@ -112,6 +112,14 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
     graph = import_graph(ROOT)
     # #2836 moved these modules; a stale name would make reaches() vacuously empty.
     for module in (
+        "api._specs.reads.extract",
+        "api._specs.call",
+        "api._specs.call_clair3_onnx",
+        "api._specs.tools_model_clair3_onnx",
+        "api._specs.consensus",
+        "api._specs.tools",
+        "api._specs._extract_common",
+        "api._specs._clair3_onnx_common",
         "commands.workflow._results",
         "commands.workflow._workflows",
         "commands.annotate._chain_metadata",

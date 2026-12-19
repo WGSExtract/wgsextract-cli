@@ -6,10 +6,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.api._params import param
+from wgsextract_cli.api._specs._extract_common import (
+    _ExtractParams,
+    _y_scope_param,
+    _ybrowse_paths,
+)
 from wgsextract_cli.core.utils import UsageError
-
-from ..._params import param
-from ..extract import _ExtractParams, _y_scope_param, _ybrowse_paths
 
 REGION_TARGETS = ("mt", "y", "ymt", "autox")
 

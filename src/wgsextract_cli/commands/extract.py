@@ -7,14 +7,11 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.extract import (
-    CallMtParams,
-    CallYParams,
-    ConsensusMtParams,
-    ReadsExtractParams,
-    _ExtractParams,
-)
+from wgsextract_cli.api._specs._extract_common import _ExtractParams
+from wgsextract_cli.api._specs.call import CallMtParams, CallYParams
+from wgsextract_cli.api._specs.consensus import ConsensusMtParams
 from wgsextract_cli.api._specs.reads import ExtractRegionParams, ReadsSubsetParams
+from wgsextract_cli.api._specs.reads.extract import ReadsExtractParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
