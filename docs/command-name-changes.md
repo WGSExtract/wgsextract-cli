@@ -54,6 +54,9 @@ Read-name repair now lives under `commands/reads/repair.py`; FTDNA VCF repair
 lives under `commands/vcf/repair_ftdna.py`, alongside generic VCF repair.
 Report creation, comparison and HIrisPlex-S export now live under
 `commands/report/make.py`, `diff.py` and `hirisplex.py`, respectively.
+Clair3 ONNX inference lives under `commands/call/clair3_onnx.py`; local model
+export lives under `commands/tools/model_clair3_onnx.py`, with shared worker
+support in `commands/_clair3_onnx_common.py`.
 These internal splits do not change the invocations below or the public API.
 
 ## Original 181 commands

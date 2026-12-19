@@ -124,7 +124,7 @@ def test_1120_inference_refuses_to_replace_input(
 def test_1120_modified_onnx_graph_cannot_replace_existing_predictions(
     tmp_path: Path, paths: tuple[Path, Path]
 ) -> None:
-    from wgsextract_cli.commands.clair3_onnx import installed_onnx_python_argv
+    from wgsextract_cli.commands._clair3_onnx_common import installed_onnx_python_argv
 
     if installed_onnx_python_argv() is None:
         pytest.skip("requires the optional onnx environment")
@@ -138,7 +138,7 @@ def test_1120_modified_onnx_graph_cannot_replace_existing_predictions(
 @pytest.mark.usefixtures("_onnx_probe_cache")
 @pytest.mark.skipif(sys.platform != "linux", reason="Clair3 export uses Linux")
 def test_1120_onnx_matches_clair3_cpu_on_both_tensor_shapes(tmp_path: Path) -> None:
-    from wgsextract_cli.commands.clair3_onnx import installed_onnx_python_argv
+    from wgsextract_cli.commands._clair3_onnx_common import installed_onnx_python_argv
 
     argv = installed_onnx_python_argv()
     if not argv:

@@ -29,7 +29,7 @@ cmd_sv = command_handler("wgsextract_cli.commands.call.structural", "cmd_sv")
 cmd_phase = command_handler("wgsextract_cli.commands.call.phasing", "cmd_phase")
 cmd_impute = command_handler("wgsextract_cli.commands.call.imputation", "cmd_impute")
 cmd_clair3_onnx = command_handler(
-    "wgsextract_cli.commands.clair3_onnx", "run_inference", CallClair3OnnxParams
+    "wgsextract_cli.commands.call.clair3_onnx", "run_inference", CallClair3OnnxParams
 )
 
 

@@ -3650,6 +3650,9 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
         "src/wgsextract_cli/commands/reads/align.py",
         "src/wgsextract_cli/commands/tools/manage.py",
         "src/wgsextract_cli/commands/tools/_status.py",
+        "src/wgsextract_cli/commands/_clair3_onnx_common.py",
+        "src/wgsextract_cli/commands/call/clair3_onnx.py",
+        "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
     ],
 )
 def test_2836_task_named_platform_modules_retain_arm64_routing(path: str) -> None:
@@ -3700,3 +3703,22 @@ def test_2836_report_task_modules_retain_cli_and_api_test_dependencies(
     selected = select_tests([path])
     assert isinstance(selected, list)
     assert {behavior_test, "tests/test_report_task_modules.py"} <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/_clair3_onnx_common.py",
+        "src/wgsextract_cli/commands/call/clair3_onnx.py",
+        "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
+    ],
+)
+def test_2836_clair3_onnx_task_modules_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_clair3_onnx.py",
+        "tests/test_clair3_onnx_task_modules.py",
+    } <= set(selected)

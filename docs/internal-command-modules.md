@@ -31,12 +31,15 @@ facades retain their names and parameter exports.
 | VCF repair | `commands/vcf/repair_ftdna.py` owns FTDNA stdin and VCF/BCF file runners; `commands/vcf/_ftdna.py` holds FILTER rewriting beside generic `commands/vcf/repair.py`. |
 | Shared repair mechanics | `commands/_repair_common.py` retains staging/publication, result recording, pipe-mode JSON checks and subprocess error tails without either task runner. |
 | Report workflows | `commands/report/hirisplex.py` owns the local HIrisPlex-S export; `commands/report/make.py` and `commands/report/diff.py` own report creation and semantic comparison. |
+| Clair3 ONNX | `commands/call/clair3_onnx.py` owns tensor inference; `commands/tools/model_clair3_onnx.py` owns model export. `commands/_clair3_onnx_common.py` retains shared validation and isolated worker execution. |
 
 Both stdin pipelines and the public `api.reads.repair` / `api.vcf.repair`
 facades are unchanged. Static selector dependencies follow the updated imports
 and lazy registration targets; repair and report have no separate platform override maps.
 The report CLI and `api.report` facades retain their existing invocations,
-parameter types and behavior.
+parameter types and behavior. The ONNX CLI and `api.call` / `api.tools` facades
+also retain their invocations and parameter types; ARM64 platform selection
+tracks both task runners and their shared support module.
 
 ## Remaining internal work
 
@@ -49,7 +52,6 @@ split or move with import, API, selection and regeneration checks:
 | `commands/info/`, `commands/inspect.py` | Separate coverage QC from inspection, then consolidate the inspect implementation under its task name. |
 | `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
-| `commands/clair3_onnx.py` | Separate the call workflow from tools model export. |
 | `commands/benchmark/` | Move under the dev task. |
 | `api/_specs/extract.py` | Split reads extraction, mitochondrial consensus and mitochondrial/Y calling declarations. |
 | `api/vcf_specs/` | Split calling, annotation, consensus and VCF declarations along the existing public facade boundaries. |
