@@ -543,9 +543,11 @@ def _run_vep_on_input(
                 if params.vcf_type == "auto"
                 else params.vcf_type
             )
-            # Written in work and moved into place once complete, so a failed
-            # run leaves nothing that a rerun would skip as done.
-            vep_output = str(Path(work, "vep" + Path(final_output).suffix))
+            # Write on the destination volume; publish only after indexing and
+            # moving reports out of the private stage.
+            vep_output = stack.enter_context(
+                atomic_output(final_output, private_staging=True)
+            )
             vep_cmd = _build_vep_command(
                 params,
                 vep_input_vcf,
@@ -578,10 +580,6 @@ def _run_vep_on_input(
 
             if params.format == "vcf":
                 run_command(["tabix", "-f", "-p", "vcf", vep_output])
-            with atomic_output(final_output) as staged:
-                move_file(vep_output, staged)
-                if params.format == "vcf":
-                    move_file(vep_output + ".tbi", staged + ".tbi")
             # VEP's report files go beside the output.
             for suffix in ("_summary.html", "_warnings.txt"):
                 if Path(vep_output + suffix).exists():
