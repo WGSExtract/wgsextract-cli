@@ -145,3 +145,12 @@ def test_small_synthetic_reference_set() -> None:
         MtDifference(8001, "insertion", RCRS[8000:8002], "-"),
     )
     assert rank_closest(query, published[2:3]).matches[0].distance == 3
+
+
+def test_record_uncalled_positions_are_excluded_on_both_sides() -> None:
+    published = MtPublishedMitogenome(
+        "A1", "H1", normalize_notation(["73G"]), frozenset({16519})
+    )
+    report = rank_closest(sample("16519C"), [published])
+    assert report.matches[0].distance == 1
+    assert report.matches[0].compared_positions == len(COMPARED) - 1

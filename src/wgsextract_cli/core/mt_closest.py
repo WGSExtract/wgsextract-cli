@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import cache
 from itertools import pairwise
 from typing import Literal
 
@@ -39,6 +40,9 @@ _WINDOW_FLANK = 24
 _MISMATCH_COST = 100
 _GAP_OPEN_COST = 100
 _GAP_EXTEND_COST = 1
+# Extra diagonals beyond the length difference; wider than any rCRS repeat
+# unit shift seen between equivalent indel placements in a window.
+_BAND_SLACK = 32
 
 
 class MtClosestInsufficientEvidenceError(ValueError):
@@ -79,6 +83,8 @@ class MtPublishedMitogenome:
     accession: str
     haplogroup: str
     variants: tuple[MtVariant, ...]
+    # Positions the record leaves out (``N``); excluded on both sides.
+    uncalled_positions: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -163,13 +169,17 @@ def _segment(
 _Column = tuple[int | None, int | None]
 
 
-def _align(a: str, b: str) -> list[_Column]:
-    """Global affine-gap (Gotoh) alignment; columns index into a and b."""
+@cache
+def _align(a: str, b: str) -> tuple[_Column, ...]:
+    """Global affine-gap (Gotoh) alignment; columns index into a and b.
+
+    Cached: published records share most event windows with each other.
+    """
     n, m = len(a), len(b)
     # Any gapped alignment of equal lengths opens two gaps, so one or two
     # substitutions are already optimal; skip the matrix for them.
     if n == m and sum(x != y for x, y in zip(a, b, strict=True)) <= 2:
-        return [(i, i) for i in range(n)]
+        return tuple((i, i) for i in range(n))
     inf = 1 << 60
     # match[i][j]: ends with a[i-1]/b[j-1]; gap_a: a[i-1] against a gap;
     # gap_b: b[j-1] against a gap.
@@ -181,8 +191,10 @@ def _align(a: str, b: str) -> list[_Column]:
         gap_a[i][0] = _GAP_OPEN_COST + (i - 1) * _GAP_EXTEND_COST
     for j in range(1, m + 1):
         gap_b[0][j] = _GAP_OPEN_COST + (j - 1) * _GAP_EXTEND_COST
+    # Both sides are rCRS plus short indels, so keep to a diagonal band.
+    band = abs(n - m) + _BAND_SLACK
     for i in range(1, n + 1):
-        for j in range(1, m + 1):
+        for j in range(max(1, i - band), min(m, i + band) + 1):
             cost = 0 if a[i - 1] == b[j - 1] else _MISMATCH_COST
             match[i][j] = cost + min(
                 match[i - 1][j - 1], gap_a[i - 1][j - 1], gap_b[i - 1][j - 1]
@@ -239,7 +251,7 @@ def _align(a: str, b: str) -> list[_Column]:
                 else "gap_a"
             )
     columns.reverse()
-    return columns
+    return tuple(columns)
 
 
 def _equivalent_footprints(
@@ -377,12 +389,13 @@ def rank_closest(
                 record.accession,
                 record.haplogroup,
                 len(differences),
-                len(compared),
+                len(record_compared),
                 differences,
             )
             for record in published
+            for record_compared in [compared - record.uncalled_positions]
             for differences in [
-                compare_haplotypes(sample.variants, record.variants, compared)
+                compare_haplotypes(sample.variants, record.variants, record_compared)
             ]
         ),
         key=lambda match: (match.distance, match.accession),
