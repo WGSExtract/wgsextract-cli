@@ -2,18 +2,26 @@
 
 import hashlib
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.http_server import RangeServer
 from wgsextract_cli import api
 from wgsextract_cli.api.data import (
     DataCheckParams,
     DataGetParams,
+    DataListParams,
     DataRemoveParams,
+    DataStatusParams,
 )
 from wgsextract_cli.commands.ref.status import _mitoleaf_status
 from wgsextract_cli.core import mitoleaf
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.utils import WGSExtractError
@@ -41,6 +49,8 @@ def test_mitoleaf_get_check_remove_and_offline_reuse(
     downloads = []
 
     def download(url, dest, **kwargs):
+        assert kwargs["expected_sha256"] == mitoleaf.SHA256
+        assert kwargs["resolve_release_digest"] is False
         downloads.append(url)
         Path(dest).write_bytes(synthetic_table)
         return True
@@ -115,3 +125,192 @@ def test_mitoleaf_rights_identify_pinned_version_and_credit():
     assert mitoleaf.VERSION in record["source_url"]
     assert "15124030" in mitoleaf.CREDIT
     assert "Huber" in record["attribution"]
+
+
+def test_mitoleaf_removal_waits_for_installation(
+    tmp_path, monkeypatch, synthetic_table
+):
+    downloading = threading.Event()
+    finish_download = threading.Event()
+    removing = threading.Event()
+    acquired_remove_lock = threading.Event()
+    real_lock = mitoleaf.build_lock
+
+    @contextmanager
+    def observed_lock(path):
+        is_removing = threading.current_thread().name == "mitoleaf-remove"
+        if is_removing:
+            removing.set()
+        with real_lock(path):
+            if is_removing:
+                acquired_remove_lock.set()
+            yield
+
+    def download(url, dest, **kwargs):
+        partial = Path(dest + ".partial")
+        partial.write_bytes(synthetic_table)
+        downloading.set()
+        assert finish_download.wait(5)
+        partial.rename(dest)
+        return True
+
+    def install():
+        with bound(allow_downloads=True):
+            return mitoleaf.ensure_table(tmp_path)
+
+    monkeypatch.setattr(mitoleaf, "build_lock", observed_lock)
+    monkeypatch.setattr(mitoleaf, "download_file", download)
+    removed = []
+    remover = threading.Thread(
+        name="mitoleaf-remove",
+        target=lambda: removed.append(mitoleaf.remove_table(tmp_path)),
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        installing = pool.submit(install)
+        try:
+            assert downloading.wait(5)
+            remover.start()
+            assert removing.wait(5)
+            assert not acquired_remove_lock.is_set()
+            assert Path(str(mitoleaf.table_path(tmp_path)) + ".partial").exists()
+        finally:
+            finish_download.set()
+            if remover.ident is not None:
+                remover.join(timeout=5)
+        installing.result(timeout=5)
+    assert not remover.is_alive()
+    assert removed == [True]
+    assert not (tmp_path / "mitoleaf").exists()
+    assert (tmp_path / ".mitoleaf.lock.guard").exists()
+
+
+def test_mitoleaf_interrupted_cleanup_leaves_resource_unpublished(
+    tmp_path, monkeypatch, synthetic_table
+):
+    path = mitoleaf.table_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(synthetic_table)
+    detached = []
+
+    def interrupted_cleanup(paths):
+        (root,) = paths
+        detached.append(root)
+        assert not path.exists()
+        (root / mitoleaf.VERSION / mitoleaf.FILENAME).unlink()
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mitoleaf.library_removal, "remove", interrupted_cleanup)
+        with pytest.raises(KeyboardInterrupt):
+            mitoleaf.remove_table(tmp_path)
+    assert not _mitoleaf_status(str(tmp_path))["installed"]
+    assert detached[0].is_dir()
+    assert not mitoleaf.remove_table(tmp_path)
+
+    # A subsequent installer must not publish the half-cleaned directory.
+    def download(url, dest, **kwargs):
+        Path(dest).write_bytes(synthetic_table)
+        return True
+
+    monkeypatch.setattr(mitoleaf, "download_file", download)
+    with bound(allow_downloads=True):
+        assert mitoleaf.ensure_table(tmp_path).read_bytes() == synthetic_table
+    assert detached[0].is_dir()
+
+
+@pytest.mark.parametrize("dangling", [False, True])
+def test_mitoleaf_removal_unlinks_directory_symlink_only(tmp_path, dangling):
+    library = tmp_path / "library"
+    library.mkdir()
+    outside = tmp_path / "outside"
+    if not dangling:
+        outside.mkdir()
+        (outside / "keep").write_text("unrelated data")
+    link = library / "mitoleaf"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+    assert mitoleaf.remove_table(library)
+    assert not link.is_symlink()
+    if not dangling:
+        assert (outside / "keep").read_text() == "unrelated data"
+
+
+def test_mitoleaf_missing_removal_is_noop(tmp_path):
+    absent_library = tmp_path / "absent"
+    assert not mitoleaf.remove_table(absent_library)
+    assert not absent_library.exists()
+    assert not mitoleaf.remove_table(tmp_path)
+
+
+def test_mitoleaf_standalone_fasta_overrides_configured_library(
+    tmp_path, monkeypatch, synthetic_table
+):
+    configured = tmp_path / "configured"
+    configured.mkdir()
+    standalone = tmp_path / "standalone"
+    standalone.mkdir()
+    fasta = standalone / "reference.fa"
+    fasta.write_text(">chr1\nA\n")
+    monkeypatch.setitem(settings, "reference_library", str(configured))
+
+    def download(url, dest, **kwargs):
+        Path(dest).write_bytes(synthetic_table)
+        return True
+
+    monkeypatch.setattr(mitoleaf, "download_file", download)
+    api.data.get(DataGetParams(dataset="mitoleaf", ref=fasta))
+    path = standalone / "mitoleaf" / mitoleaf.VERSION / mitoleaf.FILENAME
+    assert path.read_bytes() == synthetic_table
+    assert not (configured / "mitoleaf").exists()
+    assert mitoleaf.table_path(fasta) == path
+    assert api.data.check(DataCheckParams(dataset="mitoleaf", ref=fasta)).exit_code == 0
+    listing = api.data.list(DataListParams(ref=fasta))
+    row = next(r for r in listing.details["datasets"] if r["id"] == "mitoleaf")
+    assert row["installed"] is True
+    status = api.data.status(DataStatusParams(ref=fasta))
+    assert status.details["mitoleaf"]["file"] == str(path)
+    assert status.details["mitoleaf"]["installed"] is True
+    api.data.remove(DataRemoveParams(dataset="mitoleaf", ref=fasta))
+    assert not path.exists()
+    assert not (configured / "mitoleaf").exists()
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_mitoleaf_human_data_status(tmp_path, synthetic_table, installed):
+    path = mitoleaf.table_path(tmp_path)
+    if installed:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(synthetic_table)
+    code, stdout, stderr = run_cli_in_process(
+        ["data", "status", "--ref", str(tmp_path)]
+    )
+    assert code == 0, stderr
+    expected = f"installed ({path})" if installed else "missing"
+    assert f"mitoLEAF Table S4: {expected}" in stdout
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_mitoleaf_same_size_bad_transfer_is_never_published(
+    tmp_path, monkeypatch, synthetic_table, existing
+):
+    path = mitoleaf.table_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    previous = b"previous installation"
+    if existing:
+        path.write_bytes(previous)
+    server = RangeServer(b"!" * len(synthetic_table))
+    monkeypatch.setattr(mitoleaf, "URL", server.url)
+    try:
+        with bound(allow_downloads=True):
+            with pytest.raises(WGSExtractError, match="Cannot download"):
+                mitoleaf.ensure_table(tmp_path)
+        assert server.gets() == [None]
+    finally:
+        server.close()
+    if existing:
+        assert path.read_bytes() == previous
+    else:
+        assert not path.exists()
+    assert not Path(str(path) + ".partial").exists()

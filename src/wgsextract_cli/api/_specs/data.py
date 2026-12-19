@@ -302,7 +302,13 @@ class _DatasetOperation(_InLibrary, Params):
             from wgsextract_cli.core.ref_library.resolver import library_roots
 
             return Path(resolve_reference_library(library_roots(self.ref).root))
-        if self.dataset in ("haplogrep", "mitoleaf"):
+        if self.dataset == "mitoleaf":
+            from wgsextract_cli.core.ref_library.assets import resolve_status_library
+
+            # Like _InLibrary and data's annotation installers, an explicit
+            # standalone FASTA names its parent, not the configured library.
+            return Path(resolve_status_library(self.ref))
+        if self.dataset == "haplogrep":
             from wgsextract_cli.core import haplogrep_trees
 
             return Path(haplogrep_trees.reference_library_for(self.ref))

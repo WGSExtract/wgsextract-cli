@@ -680,7 +680,12 @@ def remove_library_dataset(params: DataRemoveParams) -> None:
         hg_lib = Path(haplogrep_trees.reference_library_for(params.ref))
         _delete("Haplogrep mtDNA trees", [hg_lib / "haplogrep3"])
     elif ds == "mitoleaf":
-        _delete("mitoLEAF Table S4", [params.library() / "mitoleaf"])
+        from wgsextract_cli.core import mitoleaf
+
+        if mitoleaf.remove_table(params.library()):
+            human_output("Deleted mitoLEAF Table S4.")
+        else:
+            human_output("No mitoLEAF Table S4 installed; nothing to delete.")
     elif ds == "gnomad-sv":
         source = params.effective_source()
         builds = [params.build] if params.build else ["hg38", "hg19"]

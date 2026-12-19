@@ -471,6 +471,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
     human_output(
         f"Haplogrep mito trees: {', '.join(status['haplogrep']['installedTrees']) or 'not installed'}"
     )
+    human_output(f"mitoLEAF Table S4: {_path_status(status['mitoleaf'])}")
     sv_tables = [
         f"{k.rsplit('_', 1)[0]} ({display_build(k.rsplit('_', 1)[1]) or k.rsplit('_', 1)[1]})"
         if "_" in k
