@@ -1,6 +1,6 @@
 ## New
 
-- `lineage y-str --panel extended` adds an offline, opt-in subset of ten
+- `lineage y-str --panel extended` adds an offline, opt-in subset of 33
   HipSTR Y-STR loci with per-locus provenance and MIT terms. Counts are
   explicitly uncalibrated, not Big Y-700 or YFull panel results. The default
   Y-111 output and FTDNA-order CSV columns are unchanged

@@ -209,8 +209,8 @@ results as an estimate for comparison, not as a replacement for a lab test.
 
 ## Opt-in extended subset
 
-`--panel extended` (also included in `--panel all`) adds ten simple HipSTR
-cores to the legacy panel. See the [user guide](../../../../docs/lineage.md#extended-y-str-panel-initial-subset)
+`--panel extended` (also included in `--panel all`) adds 33 simple HipSTR
+cores to the legacy panel. See the [user guide](../../../../docs/lineage.md#extended-y-str-panel-33-locus-subset)
 for the marker list and limits. These are uncalibrated core counts, not vendor
 alleles; the extra markers have no FTDNA CSV columns or NIST values.
 The default Y-111 tables and conventions are unchanged.
@@ -232,4 +232,4 @@ SHA-256 differs from the pin, ambiguous cross-build placements, and reference
 tracts over 95 bases. `minimum_reference_span_bp` includes both 14-base flanks;
 expanded alleles can need longer reads. This is a geometric read requirement,
 not a measured accuracy or mapping-uniqueness claim. Full-data qualification,
-the other 95 rights-cleared families and paired vendor calibration remain undone.
+the other 72 rights-cleared families and paired vendor calibration remain undone.

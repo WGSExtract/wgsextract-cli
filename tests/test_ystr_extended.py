@@ -17,7 +17,14 @@ from wgsextract_cli.ydna.ystr.analysis import (
     write_ftdna_csv,
     write_tsv,
 )
-from wgsextract_cli.ydna.ystr.panel import DATA, markers, provenance, select, tracts
+from wgsextract_cli.ydna.ystr.panel import (
+    BUILDS,
+    DATA,
+    markers,
+    provenance,
+    select,
+    tracts,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -59,7 +66,7 @@ def test_ystr_extended_keeps_existing_chry_fixture_calls(build):
     extended = call_markers(reads, "chrY", build, select("extended"), **options)
     assert extended[: len(legacy)] == legacy
     assert all(c.status == "no_reads" for c in extended[len(legacy) :])
-    assert len(extended) == 124
+    assert len(extended) == 147
 
 
 @pytest.mark.parametrize(
@@ -133,6 +140,48 @@ def test_ystr_extended_has_per_locus_rights_and_source_pins():
         "commercial",
     }
     assert "extended" not in provenance()
+
+
+@pytest.mark.parametrize("build", BUILDS)
+def test_ystr_extended_second_batch_loads_with_single_placements(build):
+    second_batch = {
+        "DYS530",
+        "DYS581",
+        "DYS621",
+        "DYS559",
+        "DYS583",
+        "DYS567",
+        "DYS595",
+        "DYS574",
+        "DYS491",
+        "DYS499",
+        "DYS508",
+        "DYS476",
+        "DYS620",
+        "DYS539",
+        "DYS577",
+        "DYS538",
+        "DYS642",
+        "DYS489",
+        "DYS584",
+        "DYS573",
+        "DYS618",
+        "DYS477",
+        "DYS580",
+    }
+    loaded = {m.name: m for m in select("extended") if m.is_extended}
+    assert second_batch <= loaded.keys()
+    assert len(loaded) == 33
+    placements = tracts(build, True)
+    for name in second_batch:
+        marker = loaded[name]
+        assert marker.kind == "single"
+        assert not marker.value_verified
+        (tract,) = placements[marker.group]
+        assert tract.start <= tract.end
+        assert len(tract.left) == len(tract.right) == 14
+        assert 24 <= tract.hg38_length <= 44
+        assert not tract.trim_boundary
 
 
 def test_ystr_extended_builder_rejects_unpinned_table(tmp_path):
