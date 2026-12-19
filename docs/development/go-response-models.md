@@ -60,16 +60,28 @@ library coverage JSON byte order, while fields and requiredness still come from
 the schema. Optional numeric values and coverage booleans remain pointers;
 required chromosomes retain null versus empty-array serialization.
 
+`LibrarySelection` is generated too; all three selection strings remain required,
+including empty values. The `LibraryPerson` and `Library` inventory envelopes are
+also generated. Their clone and redaction methods stay in `types.go`. Required
+slices preserve null versus empty arrays, and the person envelope retains its
+existing avatar-before-sex-evidence byte order through package-specific metadata.
+`LibraryFile` remains an explicitly mapped, hand-written reference rather than a
+generated definition; it contains internal metadata and differs from the schema.
+
 ## Exclusions and remaining work
 
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Core library inventory, readiness and suggestion
+- Library file inventory, readiness and suggestion
   response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
   envelopes also await migration. The existing fixture/schema checks still cover
-  them.
+  them. `LibraryFile` has schema-only properties (`y_sex_evidence`,
+  `sex_pending`, `sex_refreshing`, `person_sources_complete`, `active_job`)
+  absent from its Go declaration. `LibraryReadiness` also has schema-only
+  properties and different Go representations for repairs and possible sources.
+  Migrating these requires preserving those existing wire differences explicitly.
 - Other definitions (capabilities, estimates, operations descriptions, rerun,
   working-copy lists and variant pages) remain in their existing writers.
 - Request definitions included in the shared schema are not response models:
@@ -87,6 +99,3 @@ of every response family:
   preserve that distinction.
 - Internal worker protocol, receipts, caches, preflight requests and operation
   specifications are not HTTP response DTOs and are not generated here.
-
-`LibrarySelection` is generated too; all three selection strings remain required,
-including empty values.
