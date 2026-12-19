@@ -17,6 +17,7 @@ from wgsextract_cli.core.mt_comparison_filters import MT_COMPARISON_EXCLUDED_POS
 from wgsextract_cli.core.mt_variant_normalization import (
     MtVariant,
     normalize_notation,
+    normalize_variant,
 )
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 
@@ -320,34 +321,68 @@ def test_separate_windows_keep_substitutions_counted_once_each() -> None:
     ]
 
 
-def test_windowed_comparison_matches_unsplit_alignment(monkeypatch) -> None:
+# Low-complexity tracts where equivalent indel placements slide furthest.
+_TRACTS = ((303, 315), (16184, 16193), (514, 524), (5747, 5752), (9205, 9206))
+WINDOW_PROPERTY_SEED = 21672
+WINDOW_PROPERTY_CASES = 500
+
+
+def _random_events(rng: random.Random, low: int, high: int) -> tuple[MtVariant, ...]:
+    events: dict[MtVariant, None] = {}
+    for _ in range(rng.randrange(1, 7)):
+        nearby = [t for t in _TRACTS if low <= t[0] and t[1] <= high]
+        if nearby and rng.random() < 0.7:
+            tract = rng.choice(nearby)
+            p = rng.randrange(max(low, tract[0] - 2), min(high, tract[1] + 2) + 1)
+        else:
+            p = rng.randrange(low, high + 1)
+        edit = rng.choice("sdi")
+        if edit == "s":
+            alt = rng.choice([b for b in "ACGT" if b != RCRS[p - 1]])
+            variant = MtVariant(p, RCRS[p - 1], alt)
+        elif edit == "d":
+            end = p + rng.choice((0, 0, 1, 2, 3))
+            variant = MtVariant(p - 1, RCRS[p - 2 : end], RCRS[p - 2])
+        else:
+            unit = rng.choice(("C", "A", "CA", "T", RCRS[p - 1]))
+            variant = MtVariant(p, RCRS[p - 1], RCRS[p - 1] + unit * rng.choice((1, 2)))
+        events[normalize_variant(*variant)] = None
+    return tuple(events)
+
+
+def test_windowed_comparison_matches_one_window_over_all_events() -> None:
+    """Windowed distance equals one alignment over all events plus 200 bp.
+
+    500 random haplotype pairs, most with events in the low-complexity
+    tracts, are compared both ways; the seed and count are fixed above.
+    """
     from wgsextract_cli.core import mt_closest
 
-    rng = random.Random(21672)
-    for _ in range(40):
-        events: list[list[MtVariant]] = [[], []]
-        for side in events:
-            used: set[int] = set()
-            for _ in range(rng.randrange(1, 6)):
-                p = rng.randrange(2002, 2390)
-                if used & set(range(p - 1, p + 6)):
-                    continue
-                used.update(range(p - 1, p + 6))
-                edit = rng.choice("sdi")
-                if edit == "s":
-                    alt = rng.choice([b for b in "ACGT" if b != RCRS[p - 1]])
-                    side.append(MtVariant(p, RCRS[p - 1], alt))
-                elif edit == "d":
-                    side.append(deletion(p, p + rng.choice((0, 1, 3))))
-                else:
-                    side.append(
-                        MtVariant(p, RCRS[p - 1], RCRS[p - 1] + rng.choice("ACGT") * 2)
-                    )
-        windowed = compare_haplotypes(events[0], events[1], COMPARED)
-        monkeypatch.setattr(mt_closest, "_WINDOW_FLANK", 600)
-        unsplit = compare_haplotypes(events[0], events[1], COMPARED)
-        monkeypatch.undo()
-        assert len(windowed) == len(unsplit), (events, windowed, unsplit)
+    rng = random.Random(WINDOW_PROPERTY_SEED)
+    compared_cases = 0
+    while compared_cases < WINDOW_PROPERTY_CASES:
+        center = rng.choice([(t[0] + t[1]) // 2 for t in _TRACTS] + [2200, 12000])
+        low, high = max(3, center - 120), min(len(RCRS) - 5, center + 120)
+        sides = (_random_events(rng, low, high), _random_events(rng, low, high))
+        try:
+            sides = tuple(mt_closest._check_events(side) for side in sides)
+        except ValueError:
+            continue
+        compared_cases += 1
+        compared = COMPARED - frozenset(rng.sample(range(low, high + 1), 3))
+        windowed = compare_haplotypes(*sides, compared)
+        spans = [mt_closest._event_span(v) for side in sides for v in side]
+        start = max(1, min(s for s, _ in spans) - 200)
+        end = min(len(RCRS), max(e for _, e in spans) + 200)
+        segments = [mt_closest._segment(RCRS, side, start, end) for side in sides]
+        columns = mt_closest._align(
+            segments[0][0],
+            segments[1][0],
+            mt_closest._wildcards(segments[0][1], compared),
+            mt_closest._wildcards(segments[1][1], compared),
+        )
+        whole = mt_closest._differences(*segments, compared, columns)
+        assert len(windowed) == len(whole), (sides, windowed, whole)
 
 
 def test_multi_base_insertion_dropped_at_its_excluded_anchor() -> None:
