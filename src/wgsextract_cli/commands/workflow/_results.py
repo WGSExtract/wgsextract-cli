@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Sequence
 from contextvars import ContextVar
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import cast
 
 from wgsextract_cli.commands.workflow._sample import filter_structural_discoveries
 from wgsextract_cli.core import variant_confidence
@@ -38,14 +38,11 @@ CLINVAR_PATHOGENIC_EXPR = (
 SPLICEAI_HIGH_EXPR = 'INFO/SpliceAI ~ "[|]0[.][89]" || INFO/SpliceAI ~ "[|]1[.]0"'
 
 
-_T = TypeVar("_T")
-
-
-def _workflows_attr(name: str, default: _T) -> _T:
+def _workflows_attr[T](name: str, default: T) -> T:
     """Honor monkeypatches applied to ``commands.workflow._workflows`` when loaded."""
     workflows = sys.modules.get(f"{__package__}._workflows")
     if workflows is not None and hasattr(workflows, name):
-        return cast(_T, getattr(workflows, name))
+        return cast(T, getattr(workflows, name))
     return default
 
 
