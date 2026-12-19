@@ -6,11 +6,17 @@ which the CI receipt path imports that module without.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from scripts.ci_impact_observations import FILE_CONTEXT_PHASE
+
+# Typed alias: the lint environment type-checks without pytest installed.
+_setup_hook: Callable[[Callable[..., None]], Callable[..., None]] = pytest.hookimpl(
+    tryfirst=True
+)
 
 
 class FileContextPlugin:
@@ -24,7 +30,7 @@ class FileContextPlugin:
         self.cov_plugin = cov_plugin
         self.test_file: str | None = None
 
-    @pytest.hookimpl(tryfirst=True)
+    @_setup_hook
     def pytest_runtest_setup(self, item: Any) -> None:
         test_file = item.nodeid.partition("::")[0]
         controller = self.cov_plugin.cov_controller
