@@ -200,14 +200,22 @@ func TestRegisterVisibilityOriginPrimaryMoveAndFactOverrides(t *testing.T) {
 		t.Fatalf("Register VCF: %v", err)
 	}
 
-	// Toggle VCF origin -> generated.
+	// Toggle VCF origin -> generated. A second origin save holding the same
+	// original version (a concurrent Lab mark) must lose without overwriting it.
 	origRes, err := svc.SetFileOrigin(ctx, regVCF.FileID, regVCF.Version, OriginGenerated)
 	if err != nil {
 		t.Fatalf("SetFileOrigin: %v", err)
 	}
+	_, err = svc.SetFileOrigin(ctx, regVCF.FileID, regVCF.Version, OriginLab)
+	if ae, ok := AsAPIError(err); !ok || ae.Status != 409 || ae.Code != "library_changed" {
+		t.Fatalf("expected 409 library_changed on stale origin save, got %v", err)
+	}
 	snapOrig, err := svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if snapOrig.Version != origRes.Version {
+		t.Fatalf("stale origin save changed library version: got %s want %s", snapOrig.Version, origRes.Version)
 	}
 	bob := findPerson(snapOrig, regRes.PersonID)
 	if bob == nil || len(bob.Files) != 2 {

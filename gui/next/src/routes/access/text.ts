@@ -37,9 +37,6 @@ export const accessText = {
     get loading() {
       return message("next.access.viewer.loading");
     },
-    get local() {
-      return message("next.access.viewer.local");
-    },
     get reference() {
       return message("next.access.viewer.reference");
     },

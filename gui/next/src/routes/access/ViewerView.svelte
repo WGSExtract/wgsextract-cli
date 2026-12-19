@@ -341,7 +341,7 @@
           <dd class="filename"><bdi>{session.files.reference.name}</bdi></dd>
         </div>{/if}
     </dl>
-    {#if session}<p>{entry.source === "remote" ? t.remote.notice(entry.destination) : t.local}</p>{/if}
+    {#if session && entry.source === "remote"}<p>{t.remote.notice(entry.destination)}</p>{/if}
   </div>
   {#if busy}
     <p class="sheet viewer-loading" role="status">{t.loading}</p>

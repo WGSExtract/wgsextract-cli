@@ -666,7 +666,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       const beforeY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
       holdRefresh = Promise.withResolvers();
       await page.getByRole("button", { name: "Refresh" }).click();
-      await page.locator(".refresh-status").getByText("Checking the local reference library…").waitFor();
+      await page.locator(".refresh-status").getByText("Checking reference library…").waitFor();
       const duringY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
       assert.equal(
         duringY,

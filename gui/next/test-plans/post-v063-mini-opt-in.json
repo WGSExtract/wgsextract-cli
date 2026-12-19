@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "post-v063-mini-opt-in",
+  "title": "CLI v0.6.4+ offline opt-in features (hg19 mini)",
+  "description": "Fully offline end-to-end New UI migration of the Classic post-v0.6.3 opt-in plan covering exact coverage bins, unmapped extraction with FASTQs, FastQC, offline MultiQC, and explicit MultiQC replace.",
+  "classicSource": "gui/examples/WGSExtract/test-plans/post-v063-mini-opt-in.json",
+  "requiresNetwork": false,
+  "inputs": {
+    "values": {
+      "bam_path": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini.bam",
+      "ref_fasta": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/hg19-mini.fa.gz",
+      "ref_path": "{{workspace}}/reference",
+      "out_dir": "{{workspace}}/output/post-v063",
+      "fastq_r1": "{{workspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini_R1.fastq.gz",
+      "multiqc_directory": "{{workspace}}/output"
+    }
+  },
+  "overrides": {
+    "allowed": ["bam_path", "ref_fasta", "ref_path", "out_dir", "fastq_r1", "multiqc_directory"],
+    "required": []
+  },
+  "steps": [
+    {
+      "id": "exact-coverage-bins",
+      "title": "Calculate detailed coverage with exact bins (qc/coverage)",
+      "kind": "task",
+      "route": "/next/task/check?tool=coverage&op=qc%2Fcoverage",
+      "op": "qc/coverage",
+      "params": {
+        "input": "{{input.bam_path}}",
+        "ref": "{{input.ref_fasta}}",
+        "bins": true
+      },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Check a genome file" },
+        { "type": "api-op", "op": "qc/coverage", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "unmapped-with-fastqs",
+      "title": "Extract unmapped reads with FASTQ output (reads/extract)",
+      "kind": "task",
+      "route": "/next/task/extract?tool=unmapped",
+      "op": "reads/extract",
+      "dependsOn": ["exact-coverage-bins"],
+      "params": {
+        "input": "{{input.bam_path}}",
+        "fastq": true
+      },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Extract part of a genome" },
+        { "type": "api-op", "op": "reads/extract", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "fastqc-for-aggregation",
+      "title": "Run FastQC for MultiQC aggregation (qc/fastqc)",
+      "kind": "task",
+      "route": "/next/task/check?tool=read-quality&op=qc%2Ffastqc",
+      "op": "qc/fastqc",
+      "dependsOn": ["unmapped-with-fastqs"],
+      "params": {
+        "input": "{{input.fastq_r1}}"
+      },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Check a genome file" },
+        { "type": "api-op", "op": "qc/fastqc", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "offline-multiqc",
+      "title": "Run offline MultiQC report aggregation (qc/multiqc)",
+      "kind": "task",
+      "route": "/next/task/check?tool=multiqc",
+      "op": "qc/multiqc",
+      "dependsOn": ["fastqc-for-aggregation"],
+      "params": {
+        "input": "{{input.multiqc_directory}}",
+        "outdir": "{{input.out_dir}}"
+      },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Check a genome file" },
+        { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "offline-multiqc-explicit-replace",
+      "title": "Re-run offline MultiQC with explicit replace (qc/multiqc --force)",
+      "kind": "task",
+      "route": "/next/task/check?tool=multiqc",
+      "op": "qc/multiqc",
+      "dependsOn": ["offline-multiqc"],
+      "params": {
+        "input": "{{input.multiqc_directory}}",
+        "outdir": "{{input.out_dir}}",
+        "force": true
+      },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [
+        { "type": "heading", "name": "Check a genome file" },
+        { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" }
+      ],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "jobs-verify",
+      "title": "Verify offline jobs are listed on Jobs page",
+      "kind": "navigate",
+      "route": "/next/jobs",
+      "dependsOn": ["offline-multiqc-explicit-replace"],
+      "assertions": [
+        { "type": "heading", "name": "Jobs" },
+        { "type": "no-horizontal-overflow" },
+        { "type": "job-result", "op": "qc/multiqc" }
+      ],
+      "timeoutMs": 45000
+    }
+  ]
+}

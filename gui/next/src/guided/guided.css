@@ -184,8 +184,9 @@
 .guided-source-change {
   margin-block-start: var(--sp-2);
 }
-.guided-source-change .guided-choices {
+.guided .guided-source-change .guided-choices {
   margin-block: 8px;
+  border-block: 1px solid var(--c-border);
 }
 .guided-source-change .guided-choice {
   min-height: 0;

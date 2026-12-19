@@ -113,7 +113,7 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.goto(`${url}/next/viewer`, { waitUntil: "domcontentloaded" });
       assert.equal(await page.locator('a[href="/next/phone"]').count(), 0);
       await page.getByRole("heading", { name: "Genome viewer", exact: true }).waitFor();
-      await page.getByText(/available in the installed app/).waitFor();
+      await page.getByText(/available in the desktop app/).waitFor();
       assert.equal(await page.getByRole("link", { name: "Choose files manually" }).count(), 0);
       assert.equal(await page.getByText("View files on a remote server").count(), 0);
       assert.equal(await page.getByRole("heading", { name: "Library tracks" }).count(), 0);
@@ -698,7 +698,7 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
         .getByText("Reading selected byte ranges from https://genomes.example/v1. Closing this view revokes access.")
         .waitFor();
       await page.getByText("Remote reference", { exact: true }).waitFor();
-      assert.equal(await page.getByText("Reads and calls stay on this computer.").count(), 0);
+      assert.equal(await page.getByText("Reads and calls stay on this computer.").count(), 0); // locator-guard: dynamic — removed copy must not return
       await page
         .frameLocator('iframe[src="/viewer/context"]')
         .locator("#ready")
