@@ -134,9 +134,9 @@ func TestInterleavingStateSaveVsBundleSelectNoWaitGroupRace(t *testing.T) {
 
 // TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites deterministically
 // cancels handleBundleLoad while an admitted state.json write (W0) is still in flight,
-// then admits a new state write (W1) and completes W0, W1, and a retry bundle load.
-// Regression for #2294 (P0): replacing WaitGroup with an integer counter + idle channel
-// under bundleMu eliminates any WaitGroup reuse panic or abandoned Wait() goroutine.
+// then admits a new state write (W1) and retries the load while both writes are still pending.
+// Regression for #2294: cancellation must leave admission usable, and successful replacement
+// must wait for both old-bundle writes to publish before committing the new generation.
 func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *testing.T) {
 	tmp := t.TempDir()
 	bundle1 := filepath.Join(tmp, "bundle1")
@@ -236,6 +236,41 @@ func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *test
 		}
 	}
 
+	// Retry successfully while BOTH old-bundle writes are still admitted. The commit
+	// must not overtake their disk publication, even after the earlier cancelled drain.
+	retryReached := make(chan struct{})
+	srv.onBeforeStateWriteWait = func() {
+		srv.bundleMu.RLock()
+		root, generation := srv.bundleRoot, srv.bundleGeneration
+		srv.bundleMu.RUnlock()
+		if root != bundle1 || generation != 0 {
+			t.Errorf("bundle committed before admitted state writes published: root=%q generation=%d", root, generation)
+		}
+		close(retryReached)
+	}
+	srv.onAfterStateWriteWait = func() {
+		st := srv.readBundleState(bundle1)
+		if st["colorTheme"] != "dark" || st["selectedPageID"] != "after-cancel" {
+			t.Errorf("successful bundle load drained before both writes published: %#v", st)
+		}
+	}
+	srv.RememberPickedBundle(bundle2)
+	retryRec := httptest.NewRecorder()
+	retryDone := make(chan struct{})
+	go func() {
+		defer close(retryDone)
+		srv.Handler().ServeHTTP(retryRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil))
+	}()
+	defer func() {
+		unblockW0()
+		<-retryDone
+	}()
+	select {
+	case <-retryReached:
+	case <-retryDone:
+		t.Fatalf("retry exited before draining admitted state writes: %d %s", retryRec.Code, retryRec.Body.String())
+	}
+
 	unblockW0()
 	if err := <-w0Done; err != nil {
 		t.Fatalf("W0 failed: %v", err)
@@ -249,12 +284,15 @@ func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *test
 		t.Fatalf("expected both W0 and W1 persisted cleanly, got %#v", st)
 	}
 
-	// A subsequent bundle load must succeed cleanly with zero leaked state.
-	srv.RememberPickedBundle(bundle2)
-	retryRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(retryRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil))
+	<-retryDone
 	if retryRec.Code != http.StatusOK {
 		t.Fatalf("expected retry bundle load 200, got %d: %s", retryRec.Code, retryRec.Body.String())
+	}
+	srv.bundleMu.RLock()
+	root, generation := srv.bundleRoot, srv.bundleGeneration
+	srv.bundleMu.RUnlock()
+	if root != bundle2 || generation != 1 {
+		t.Fatalf("expected replacement bundle after publication, got root=%q generation=%d", root, generation)
 	}
 }
 
