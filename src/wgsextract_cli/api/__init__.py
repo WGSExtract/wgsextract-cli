@@ -150,6 +150,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "MethylationRegionsParams": ("._specs.methylation", "MethylationRegionsParams"),
     "MicroarrayCompareParams": ("._specs.microarray", "MicroarrayCompareParams"),
     "MicroarrayIdentifyParams": ("._specs.microarray", "MicroarrayIdentifyParams"),
+    "MicroarrayToVcfParams": ("._specs.microarray", "MicroarrayToVcfParams"),
     "MicroarrayLiftoverParams": ("._specs.microarray", "MicroarrayLiftoverParams"),
     "MicroarrayMakeParams": ("._specs.microarray", "MicroarrayMakeParams"),
     "MicroarrayMergeParams": ("._specs.microarray", "MicroarrayMergeParams"),

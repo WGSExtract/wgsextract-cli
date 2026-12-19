@@ -3,6 +3,14 @@
 from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
+    "microarray to-vcf": _h(
+        "Sorted <stem>_microarray.vcf.gz + .csi and _microarray_sites.tsv. "
+        "Masks no-calls, I/D, unresolved strand, A/T or C/G heterozygotes and "
+        "homozygotes complementing REF without a matched probe rule. "
+        "Uses local reference bases; no absent sites are filled.",
+        "wgsextract microarray to-vcf --input genome.txt",
+        "wgsextract microarray to-vcf --input genome.txt --build 37 --ref GRCh37.fa",
+    ),
     "microarray make": _h(
         "<stem>_<format>.zip per format, <stem>_CombinedKit.txt, and with "
         "--format <stem>_genotypes.tsv/.parquet; each output gets an .inputs.json "

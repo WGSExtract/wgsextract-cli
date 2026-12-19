@@ -114,6 +114,13 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         ),
         "microarray compare": _n(SECONDS, scale=" for two raw-data files"),
         "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
+        "microarray to-vcf": _n(
+            SECONDS,
+            "bgzip",
+            "bcftools",
+            optional="samtools",
+            scale=" for one raw-data file",
+        ),
         "microarray liftover": _n(SECONDS, scale=" for one raw-data file"),
         # lineage
         "lineage y": _n(MINUTES, "bcftools", "samtools"),

@@ -9,6 +9,7 @@ from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayMakeParams,
     MicroarrayMergeParams,
+    MicroarrayToVcfParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.core.command_messages.microarray import CLI_HELP
@@ -65,3 +66,13 @@ def register(
     )
     add_arguments(liftover_parser, MicroarrayLiftoverParams)
     liftover_parser.set_defaults(func=liftover_handler)
+
+    to_vcf_parser = microarray_subs.add_parser(
+        "to-vcf",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_microarray-to-vcf"],
+    )
+    add_arguments(to_vcf_parser, MicroarrayToVcfParams)
+    to_vcf_parser.set_defaults(
+        func=command_handler("wgsextract_cli.commands.microarray_to_vcf", "run")
+    )

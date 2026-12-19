@@ -151,6 +151,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_microarray_merge.py",
             "Multi-file RAW merge (2-10 files), conflict policies, XY PAR reconciliation, and vendor template projection checked on fixtures and full-chip exports.",
         ),
+        "microarray to-vcf": tested(
+            "2026-12-19",
+            "test_microarray_to_vcf.py",
+            "Fixture SNP exports checked with bcftools REF validation, indexed queries, conservative masking and vendor archives.",
+        ),
         "microarray liftover": tested(
             "2026-12-01",
             "test_microarray_liftover.py",

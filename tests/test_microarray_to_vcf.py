@@ -1,0 +1,281 @@
+"""Reference-backed microarray SNP export (#1892)."""
+
+from __future__ import annotations
+
+import csv
+import gzip
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from tests.htslib_helpers import needs_htslib
+from wgsextract_cli import api
+from wgsextract_cli.core.microarray.raw_parse import parse_raw_file
+from wgsextract_cli.core.microarray.raw_vcf_export import (
+    checked_source_build,
+    export_raw_vcf,
+)
+from wgsextract_cli.core.utils import UsageError, run_command
+
+pytestmark = needs_htslib
+
+
+@pytest.fixture
+def reference(tmp_path: Path) -> Path:
+    fasta = tmp_path / "GRCh37.fa"
+    fasta.write_text(">1\n" + "A" * 100 + "\n>X\n" + "A" * 100 + "\n")
+    run_command(["samtools", "faidx", str(fasta)])
+    return fasta
+
+
+def _raw(tmp_path: Path, text: str, archive: str = "plain") -> Path:
+    path = tmp_path / (
+        "sample.txt" + {"plain": "", "gzip": ".gz", "zip": ".zip"}[archive]
+    )
+    if archive == "zip":
+        with zipfile.ZipFile(path, "w") as handle:
+            handle.writestr("sample.txt", text)
+    elif archive == "gzip":
+        path.write_bytes(gzip.compress(text.encode()))
+    else:
+        path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize("archive", ["plain", "gzip", "zip"])
+@pytest.mark.parametrize(
+    "vendor", ["23andMe", "AncestryDNA", "MyHeritage", "FTDNA", "Living DNA"]
+)
+def test_vendor_archives_normalized_snps_and_conservative_masks(
+    tmp_path: Path, reference: Path, archive: str, vendor: str
+) -> None:
+    rows = [
+        ("rsHet", 1, "AG"),
+        ("rsHomRef", 2, "AA"),
+        ("rsHomAlt", 3, "GG"),
+        ("rsPal", 4, "AT"),
+        ("rsPalHom", 5, "TT"),
+        ("rsMissing", 6, "N-"),
+        ("rsIndel", 7, "ID"),
+        ("rsConflict", 8, "AA"),
+        ("rsConflict2", 8, "GG"),
+        ("rsSame", 9, "AG"),
+        ("rsSame2", 9, "GA"),
+    ]
+    body = "".join(
+        f"{marker}\t1\t{pos}\t{gt[0]}\t{gt[1]}\n"
+        if vendor == "AncestryDNA"
+        else f"{marker}\t1\t{pos}\t{gt}\n"
+        for marker, pos, gt in rows
+    )
+    source = _raw(
+        tmp_path,
+        f"# {vendor}\n# Reference build: GRCh37\n# strand: forward\n" + body,
+        archive,
+    )
+    out = tmp_path / "out.vcf.gz"
+    audit = tmp_path / "sites.tsv"
+    details = export_raw_vcf(source, out, audit, ref=str(reference))
+    records = run_command(
+        [
+            "bcftools",
+            "query",
+            "-f",
+            "%POS\t%REF\t%ALT\t[%GT]\t%WGSE_STATUS\n",
+            str(out),
+        ],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert records == [
+        "1\tA\tG\t0/1\tok",
+        "2\tA\t.\t0/0\tok",
+        "3\tA\tG\t1/1\tok",
+        "4\tA\t.\t./.\tpalindrome_unresolved",
+        "5\tA\t.\t./.\tpalindrome_unresolved",
+        "6\tA\t.\t./.\tno_call",
+        "7\tA\t.\t./.\tindel_code",
+        "8\tA\t.\t./.\tduplicate_conflict",
+        "9\tA\tG\t0/1\tok",
+    ]
+    assert details["vcf_sites"] == 9
+    assert Path(f"{out}.csi").is_file()
+    run_command(
+        [
+            "bcftools",
+            "norm",
+            "-c",
+            "e",
+            "-f",
+            str(reference),
+            "-o",
+            str(tmp_path / "validated.vcf"),
+            str(out),
+        ]
+    )
+    queried = run_command(
+        ["bcftools", "view", "-H", "-r", "1:1-3", str(out)], capture_output=True
+    ).stdout.splitlines()
+    assert len(queried) == 3
+    header = run_command(
+        ["bcftools", "view", "-h", str(out)], capture_output=True
+    ).stdout
+    assert "##wgseSource=microarray" in header
+    assert "##wgseAbsentSites=unknown_not_reference" in header
+    with audit.open() as handle:
+        assert len(list(csv.DictReader(handle, delimiter="\t"))) == 9
+
+
+def test_build_must_be_declared_and_not_conflict(
+    tmp_path: Path, reference: Path
+) -> None:
+    raw = _raw(tmp_path, "rs1\t1\t1\tAG\n")
+    with pytest.raises(UsageError, match="Cannot verify"):
+        export_raw_vcf(
+            raw, tmp_path / "a.vcf.gz", tmp_path / "audit.tsv", ref=str(reference)
+        )
+    parsed = parse_raw_file(raw)
+    declared = replace(parsed, export=replace(parsed.export, declared_build="GRCh38"))
+    with pytest.raises(UsageError, match="conflicts"):
+        checked_source_build(declared, "37", ())
+
+
+def test_unknown_reference_and_unresolved_strand_audited(
+    tmp_path: Path, reference: Path
+) -> None:
+    raw = _raw(
+        tmp_path,
+        "# Reference build: GRCh37\n# strand: reverse\nrs1\t1\t1\tGG\nrs2\t1\t101\tAA\nrs3\tX\t2\tA\n",
+    )
+    out = tmp_path / "a.vcf.gz"
+    audit = tmp_path / "audit.tsv"
+    details = export_raw_vcf(raw, out, audit, ref=str(reference))
+    assert details["counts"] == {"strand_unresolved": 2, "unknown_ref": 1}
+    assert "unknown_ref" in audit.read_text()
+    records = run_command(
+        ["bcftools", "query", "-f", "%CHROM\t%POS\t[%GT]\n", str(out)],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert records == ["1\t1\t./.", "X\t2\t."]
+
+
+def test_api_publishes_output_set_beside_input(tmp_path: Path, reference: Path) -> None:
+    raw = _raw(
+        tmp_path, "# Reference build: GRCh37\n# strand: forward\nrs1\t1\t1\tAG\n"
+    )
+    result = api.microarray.to_vcf(api.MicroarrayToVcfParams(input=raw, ref=reference))
+    assert result.status == "ok"
+    assert (tmp_path / "WGSEv6/sample_microarray.vcf.gz.csi").is_file()
+    assert (tmp_path / "WGSEv6/sample_microarray_sites.tsv").is_file()
+
+
+def test_source_rule_then_chain_inversion_and_destination_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_microarray_liftover import _chain, _write_chain
+    from wgsextract_cli.core.microarray import raw_vcf_export
+
+    raw = _raw(
+        tmp_path,
+        "# Reference build: GRCh37\n# strand: forward\nrs1\t1\t1501\tAA\nrs2\t1\t3501\tAG\nrs3\t1\t7051\tAA\nrs4\t1\t8051\tGG\nrs5\t1\t9051\tAG\nrs6\t1\t10051\tAA\n",
+    )
+    parsed = parse_raw_file(raw)
+    parsed = replace(
+        parsed,
+        detection=replace(parsed.detection, ambiguous=False),
+        strand_quirks={("rs2", "1", 3501): (frozenset("AG"), frozenset("CT"))},
+    )
+    monkeypatch.setattr(
+        raw_vcf_export, "parse_raw_file", lambda *_args, **_kwargs: parsed
+    )
+    monkeypatch.setattr(
+        raw_vcf_export, "resolve_reference_library", lambda *_args: str(tmp_path)
+    )
+    _write_chain(
+        tmp_path,
+        "GRCh37_to_GRCh38.chain.gz",
+        _chain(
+            ("chr1", 1000, "chr1", "+", 11000, 1000),
+            ("chr1", 3000, "chr1", "-", 100000, 1000),
+            ("chr1", 7000, "chr1", "+", 20000, 100),
+            ("chr1", 8000, "chr1", "+", 20000, 100),
+            ("chr1", 9000, "chr1", "+", 30000, 100),
+            ("chr1", 9000, "chr1", "+", 40000, 100),
+            ("chr1", 10000, "chr1", "+", 30000, 100),
+        ),
+    )
+    fasta = tmp_path / "GRCh38.fa"
+    fasta.write_text(">1\n" + "G" * 1_000_000 + "\n")
+    run_command(["samtools", "faidx", str(fasta)])
+    output, audit = tmp_path / "out.vcf.gz", tmp_path / "audit.tsv"
+    details = export_raw_vcf(raw, output, audit, target_build="38", ref=str(fasta))
+    records = run_command(
+        [
+            "bcftools",
+            "query",
+            "-f",
+            "%POS\t%REF\t%ALT\t[%GT]\t%WGSE_STRAND\t%WGSE_INVERTED\n",
+            str(output),
+        ],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert records == ["11501\tG\tA\t1/1\tforward\t0", "899500\tG\tA\t0/1\tflipped\t1"]
+    assert details["counts"] == {
+        "liftover_collision": 3,
+        "liftover_ambiguous": 1,
+        "ok": 2,
+    }
+    run_command(
+        [
+            "bcftools",
+            "norm",
+            "-c",
+            "e",
+            "-f",
+            str(fasta),
+            "-o",
+            str(tmp_path / "validated.vcf"),
+            str(output),
+        ]
+    )
+
+
+def test_exact_fingerprint_wins_header_and_rejects_explicit_conflict(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.microarray.revisions import Candidate, load_catalogue
+
+    raw = _raw(tmp_path, "# Reference build: GRCh38\nrs1\t1\t1\tAG\n")
+    parsed = parse_raw_file(raw)
+    revision = replace(load_catalogue()[0], build="GRCh37", template=None)
+    detection = replace(
+        parsed.detection,
+        candidates=(Candidate(revision, 1.0, True, "exact"),),
+        ambiguous=False,
+    )
+    parsed = replace(parsed, detection=detection)
+    selected, evidence = checked_source_build(parsed, None, ())
+    assert selected == "hg19"
+    assert evidence == "exact coordinate fingerprint"
+    with pytest.raises(UsageError, match="conflicts"):
+        checked_source_build(parsed, "38", ())
+
+
+def test_matching_template_rejects_mixed_coordinates(tmp_path: Path) -> None:
+    from wgsextract_cli.core.microarray.revisions import Candidate, load_catalogue
+
+    raw = _raw(tmp_path, "# Reference build: GRCh37\nrs1\t1\t1\tAG\nrs2\t1\t3\tAA\n")
+    parsed = parse_raw_file(raw)
+    revision = replace(load_catalogue()[0], build="GRCh37", template="23andMe_V3")
+    detection = replace(
+        parsed.detection,
+        candidates=(Candidate(revision, 0.9, False, "markers"),),
+        ambiguous=False,
+    )
+    parsed = replace(parsed, detection=detection)
+    body = tmp_path / "raw_file_templates/body/23andMe_V3.txt"
+    body.parent.mkdir(parents=True)
+    body.write_text("rs1\t1\t1\nrs2\t1\t2\n", encoding="utf-8")
+    with pytest.raises(UsageError, match="wrong or mixed build"):
+        checked_source_build(parsed, None, (str(tmp_path),))

@@ -510,3 +510,46 @@ class MicroarrayIdentifyParams(Params):
                 if key not in seen:
                     seen.add(key)
                     yield "outdir", folder
+
+
+@dataclass(frozen=True, kw_only=True)
+class MicroarrayToVcfParams(Params):
+    """Export reference-checked SNP calls offline, not imputed WGS calls.
+
+    No-calls, I/D codes, unresolved strand and possible palindromes are masked.
+    This includes A/T or C/G heterozygotes and homozygotes complementing REF
+    without an independently matched probe rule. No absent sites are filled.
+    """
+
+    COMMAND = "microarray to-vcf"
+
+    input: Path = input_param("Microarray RAW file (plain text, .gz or .zip).")
+    build: str | None = param(
+        None,
+        help="Source build when not declared; never assumed. Conflicting evidence is rejected.",
+        cli_type=_build_type("--build"),
+    )
+    target_build: str | None = param(
+        None,
+        help="Opt-in destination build using local chains (default: keep source build).",
+        cli_type=_build_type("--target-build"),
+    )
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+
+    def output_folder(self) -> Path:
+        from wgsextract_cli.core.config import output_directory
+
+        return (
+            Path(self.outdir)
+            if self.outdir is not None
+            else Path(
+                output_directory([str(self.input)])
+                or self.input.expanduser().absolute().parent / "WGSEv6"
+            )
+        )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.outdir is None:
+            yield "outdir", self.output_folder()

@@ -30,6 +30,7 @@ from ._specs.microarray import MicroarrayIdentifyParams as MicroarrayIdentifyPar
 from ._specs.microarray import MicroarrayLiftoverParams as MicroarrayLiftoverParams
 from ._specs.microarray import MicroarrayMakeParams as MicroarrayMakeParams
 from ._specs.microarray import MicroarrayMergeParams as MicroarrayMergeParams
+from ._specs.microarray import MicroarrayToVcfParams as MicroarrayToVcfParams
 from ._specs.microarray import _check_formats as _check_formats
 from ._specs.microarray import _formats_type as _formats_type
 
@@ -39,6 +40,8 @@ __all__ = [
     "MicroarrayLiftoverParams",
     "MicroarrayMakeParams",
     "MicroarrayMergeParams",
+    "MicroarrayToVcfParams",
+    "to_vcf",
     "compare",
     "identify",
     "liftover",
@@ -120,4 +123,19 @@ def liftover(
 
     return execute(
         params, run_microarray_liftover, progress=progress, cancel=cancel, check=check
+    )
+
+
+def to_vcf(
+    params: MicroarrayToVcfParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Export reference-checked SNP VCF, CSI and a site-audit TSV offline."""
+    from wgsextract_cli.commands.microarray_to_vcf import run_microarray_to_vcf
+
+    return execute(
+        params, run_microarray_to_vcf, progress=progress, cancel=cancel, check=check
     )
