@@ -6,6 +6,7 @@ export const WGSE_ICON_NAMES = [
   "fastq",
   "genome",
   "haplogroup",
+  "hfasta",
   "microarray",
   "mtdna",
   "person-genome",
@@ -61,9 +62,10 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
       return "microarray";
     case "DFASTA":
     case "DFNA":
+      return "dfasta";
     case "HFASTA":
     case "HFNA":
-      return "dfasta";
+      return "hfasta";
     case "FASTQ":
       return "fastq";
     default:
