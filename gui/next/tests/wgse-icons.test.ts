@@ -12,7 +12,7 @@ const svgDir = fileURLToPath(new URL("../src/icons/wgse/", import.meta.url));
 const allowedRoot =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 
-test("wgse icon directory matches the finalized 15-icon set and grammar", () => {
+test("wgse icon directory matches the 16-icon set and grammar", () => {
   const files = readdirSync(svgDir)
     .filter((entry) => entry.endsWith(".svg"))
     .sort();
@@ -40,7 +40,19 @@ test("wgse icon directory matches the finalized 15-icon set and grammar", () => 
   }
 });
 
-test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () => {
+test("#2780: Classic file-type icons share Next geometry but retain their separate stroke weight", () => {
+  for (const [classic, next] of [
+    ["bam", "genome"],
+    ["fastq", "fastq"],
+    ["microarray", "microarray"],
+  ]) {
+    const raw = readFileSync(new URL(`../../resources/BuiltinIcons/wgse/${classic}.svg`, import.meta.url), "utf8");
+    assert.match(raw, /stroke-width="1\.75"/);
+    assert.deepEqual(parseWgseSvg(raw), parseWgseSvg(readFileSync(`${svgDir}${next}.svg`, "utf8")));
+  }
+});
+
+test("fileTagIcon maps genome, variant, microarray, dFASTA, hFASTA, and FASTQ tags", () => {
   assert.equal(fileTagIcon("BAM"), "genome");
   assert.equal(fileTagIcon("cram"), "genome");
   assert.equal(fileTagIcon("VCF"), "vcf");
@@ -49,9 +61,15 @@ test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () 
   assert.equal(fileTagIcon("RAW"), "microarray");
   assert.equal(fileTagIcon("KIT"), "microarray");
   assert.equal(fileTagIcon("dFASTA"), "dfasta");
-  assert.equal(fileTagIcon("hFASTA"), "dfasta");
-  assert.equal(fileTagIcon("HFASTA"), "dfasta");
-  assert.equal(fileTagIcon("HFNA"), "dfasta");
+  assert.equal(fileTagIcon("hFASTA"), "hfasta");
+  assert.equal(fileTagIcon("HFASTA"), "hfasta");
+  assert.equal(fileTagIcon("HFNA"), "hfasta");
+  assert.equal(fileTagIcon(" hfna "), "hfasta");
+  assert.equal(fileTagIcon("DFNA"), "dfasta");
+  assert.notDeepEqual(
+    parseWgseSvg(readFileSync(`${svgDir}hfasta.svg`, "utf8")),
+    parseWgseSvg(readFileSync(`${svgDir}dfasta.svg`, "utf8"))
+  );
   assert.equal(fileTagIcon("FASTQ"), "fastq");
   assert.equal(fileTagIcon("fastq"), "fastq");
   assert.equal(fileTagIcon("UNKNOWN"), undefined);
