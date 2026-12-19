@@ -3881,6 +3881,11 @@ def test_2836_dev_benchmark_modules_retain_cli_and_api_test_dependencies(
             "tests/test_extract_commands.py",
         ),
         ("src/wgsextract_cli/api/_specs/call.py", "tests/test_extract_commands.py"),
+        ("src/wgsextract_cli/api/_specs/call_variants.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/api/_specs/call_variants.py", "tests/test_imputation.py"),
+        ("src/wgsextract_cli/api/_specs/annotate.py", "tests/test_vcf_annotations.py"),
+        ("src/wgsextract_cli/api/_specs/annotate.py", "tests/test_vcf_chain.py"),
+        ("src/wgsextract_cli/api/_specs/consensus.py", "tests/test_vcf_consensus.py"),
         (
             "src/wgsextract_cli/api/_specs/call_clair3_onnx.py",
             "tests/test_clair3_onnx.py",

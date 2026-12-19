@@ -14,7 +14,7 @@ from wgsextract_cli.api._platform_support import (
     CLAIR3_WINDOWS_UNSUPPORTED,
     require_clair3_platform,
 )
-from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
+from wgsextract_cli.api._specs.call_variants import VcfClair3Params
 from wgsextract_cli.core.alignment.cram_staging import (
     needs_cram30,
     stage_cram30,

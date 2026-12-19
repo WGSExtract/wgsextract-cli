@@ -1,0 +1,116 @@
+"""#2836: parameter moves retain every former defining-module pickle lookup."""
+
+import pickle
+
+import pytest
+
+from wgsextract_cli import api
+from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._specs import call_variants
+from wgsextract_cli.api._specs._extract_common import _ExtractParams
+
+
+@pytest.mark.parametrize(
+    ("old_module", "params", "kwargs"),
+    [
+        ("_specs.extract", _ExtractParams, {"input": "legacy.bam"}),
+        (
+            "_specs.extract",
+            api.ReadsExtractParams,
+            {"input": "legacy.bam", "region": "mt"},
+        ),
+        ("_specs.extract", api.ConsensusMtParams, {"input": "legacy.bam"}),
+        ("_specs.extract", api.CallMtParams, {"input": "legacy.bam"}),
+        ("_specs.extract", api.CallYParams, {"input": "legacy.bam"}),
+        (
+            "_clair3_onnx",
+            api.CallClair3OnnxParams,
+            {
+                "stage": "pileup",
+                "model": "model.onnx",
+                "tensors": "tensors.npy",
+                "output": "probabilities.npy",
+            },
+        ),
+        (
+            "_clair3_onnx",
+            api.ToolsModelClair3OnnxParams,
+            {"stage": "pileup", "checkpoint": "pileup.pt", "output": "model.onnx"},
+        ),
+        (
+            "vcf_specs.calling",
+            call_variants._SmallVariantParams,
+            {"input": "legacy.bam"},
+        ),
+        ("vcf_specs.calling", call_variants._CallerParams, {"input": "legacy.bam"}),
+        ("vcf_specs.calling", api.VcfSnpParams, {"input": "legacy.bam"}),
+        ("vcf_specs.calling", call_variants.VcfIndelParams, {"input": "legacy.bam"}),
+        ("vcf_specs.calling", api.CallCnvParams, {"input": "legacy.bam"}),
+        ("vcf_specs.calling", api.CallSvParams, {"input": "legacy.bam"}),
+        ("vcf_specs.calling", api.CallAllParams, {"input": "legacy.bam"}),
+        (
+            "vcf_specs.calling",
+            call_variants.VcfFreebayesParams,
+            {"input": "legacy.bam"},
+        ),
+        ("vcf_specs.calling", call_variants.VcfGatkParams, {"input": "legacy.bam"}),
+        (
+            "vcf_specs.calling",
+            call_variants.VcfDeepvariantParams,
+            {"input": "legacy.bam"},
+        ),
+        ("vcf_specs.calling", call_variants.VcfClair3Params, {"input": "legacy.bam"}),
+        ("vcf_specs.calling", api.CallSmallParams, {"input": "legacy.bam"}),
+        ("vcf_specs.calling", api.CallPhaseParams, {"input": "legacy.bam"}),
+        (
+            "vcf_specs.annotations",
+            api.AnnotateClinvarParams,
+            {"input": "legacy.vcf.gz"},
+        ),
+        ("vcf_specs.annotations", api.AnnotateRevelParams, {"input": "legacy.vcf.gz"}),
+        ("vcf_specs.annotations", api.AnnotatePhylopParams, {"input": "legacy.vcf.gz"}),
+        ("vcf_specs.annotations", api.AnnotateCaddParams, {"input": "legacy.vcf.gz"}),
+        ("vcf_specs.annotations", api.AnnotateGerpParams, {"input": "legacy.vcf.gz"}),
+        ("vcf_specs.annotations", api.AnnotateGnomadParams, {"input": "legacy.vcf.gz"}),
+        (
+            "vcf_specs.annotations",
+            api.AnnotateGnomadSvParams,
+            {"input": "legacy.vcf.gz"},
+        ),
+        (
+            "vcf_specs.annotations",
+            api.AnnotateSpliceaiParams,
+            {"input": "legacy.vcf.gz"},
+        ),
+        (
+            "vcf_specs.annotations",
+            api.AnnotateAlphamissenseParams,
+            {"input": "legacy.vcf.gz"},
+        ),
+        ("vcf_specs.annotations", api.AnnotateGtexParams, {"input": "legacy.vcf.gz"}),
+        (
+            "vcf_specs.annotations",
+            api.AnnotateRegulatoryParams,
+            {"input": "legacy.vcf.gz"},
+        ),
+        (
+            "vcf_specs.annotations",
+            api.AnnotatePharmgkbParams,
+            {"input": "legacy.vcf.gz"},
+        ),
+        ("vcf_specs.annotations", api.AnnotateChainParams, {"input": "legacy.vcf.gz"}),
+        ("vcf_specs.annotations", api.AnnotateVepParams, {"input": "legacy.vcf.gz"}),
+        ("vcf_specs.files", api.AnnotateCustomParams, {"input": "legacy.vcf.gz"}),
+        ("vcf_specs.files", api.ConsensusApplyParams, {"input": "legacy.bam"}),
+        ("vcf_specs.files", api.CallImputeParams, {"input": "legacy.bam"}),
+    ],
+)
+def test_2836_former_parameter_module_pickles_resolve_and_round_trip(
+    old_module: str, params: type[Params], kwargs: dict[str, str]
+) -> None:
+    module = f"wgsextract_cli.api.{old_module}"
+    legacy = pickle.loads(f"c{module}\n{params.__name__}\n.".encode("ascii"))
+    assert legacy is params
+    assert params.__module__ != module
+    instance = legacy(**kwargs)
+    assert pickle.loads(pickle.dumps(instance)) == instance

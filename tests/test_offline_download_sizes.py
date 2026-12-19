@@ -19,10 +19,10 @@ from wgsextract_cli.api._specs._examples_catalog import (
     EXAMPLES,
     PINNED_EXAMPLE_FILE_SIZES,
 )
+from wgsextract_cli.api._specs.annotate import AnnotatePharmgkbParams
 from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.library import LibraryExamplesParams
-from wgsextract_cli.api.vcf_specs.annotations import AnnotatePharmgkbParams
 from wgsextract_cli.core import (
     aadr_resources,
     ancestry_reference,

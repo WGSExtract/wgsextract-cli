@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.vcf_specs.calling import (
+from wgsextract_cli.api._specs.call_variants import (
     CallCnvParams,
     CallSmallParams,
     CallSvParams,

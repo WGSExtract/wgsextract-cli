@@ -11,6 +11,62 @@ from dataclasses import dataclass as dataclass
 from pathlib import Path as Path
 from typing import Any as Any
 
+from wgsextract_cli.api._network import DownloadParams as DownloadParams
+from wgsextract_cli.api._params import Params as Params
+from wgsextract_cli.api._params import param as param
+from wgsextract_cli.api._runtime import CancelToken as CancelToken
+from wgsextract_cli.api._runtime import ProgressCallback as ProgressCallback
+from wgsextract_cli.api._runtime import execute as execute
+from wgsextract_cli.api._shared import check_confidence as check_confidence
+from wgsextract_cli.api._shared import confidence_depth_param as confidence_depth_param
+from wgsextract_cli.api._shared import confidence_gq_param as confidence_gq_param
+from wgsextract_cli.api._shared import depth_param as depth_param
+from wgsextract_cli.api._shared import dry_run_param as dry_run_param
+from wgsextract_cli.api._shared import force_steps_param as force_steps_param
+from wgsextract_cli.api._shared import input_param as input_param
+from wgsextract_cli.api._shared import memory_param as memory_param
+from wgsextract_cli.api._shared import (
+    no_gpu_memory_check_param as no_gpu_memory_check_param,
+)
+from wgsextract_cli.api._shared import no_preflight_param as no_preflight_param
+from wgsextract_cli.api._shared import optional_input_param as optional_input_param
+from wgsextract_cli.api._shared import outdir_param as outdir_param
+from wgsextract_cli.api._shared import ref_param as ref_param
+from wgsextract_cli.api._shared import restart_param as restart_param
+from wgsextract_cli.api._shared import threads_param as threads_param
+
+# Older releases pickle this class by its original module name.
+from wgsextract_cli.api._specs.call_variants import VcfSnpParams as VcfSnpParams
+from wgsextract_cli.api._specs.call_variants import (
+    _SmallVariantParams as _SmallVariantParams,
+)
+from wgsextract_cli.api._specs.consensus import HAPLOTYPES as HAPLOTYPES
+from wgsextract_cli.api.vcf_specs.compare import VcfCompareParams as VcfCompareParams
+from wgsextract_cli.api.vcf_specs.files import VcfCompressParams as VcfCompressParams
+from wgsextract_cli.api.vcf_specs.files import VcfConvertParams as VcfConvertParams
+from wgsextract_cli.api.vcf_specs.files import VcfExportParams as VcfExportParams
+from wgsextract_cli.api.vcf_specs.files import VcfFilterParams as VcfFilterParams
+from wgsextract_cli.api.vcf_specs.files import VcfIndexParams as VcfIndexParams
+from wgsextract_cli.api.vcf_specs.files import VcfMergeParams as VcfMergeParams
+from wgsextract_cli.api.vcf_specs.files import VcfRepairParams as VcfRepairParams
+from wgsextract_cli.api.vcf_specs.files import VcfSortParams as VcfSortParams
+from wgsextract_cli.api.vcf_specs.files import VcfTrioParams as VcfTrioParams
+from wgsextract_cli.api.vcf_specs.files import VcfUnindexParams as VcfUnindexParams
+from wgsextract_cli.api.vcf_specs.shared import _OVERRIDE_HELP as _OVERRIDE_HELP
+from wgsextract_cli.api.vcf_specs.shared import _AnnotatorParams as _AnnotatorParams
+from wgsextract_cli.api.vcf_specs.shared import _comma_items as _comma_items
+from wgsextract_cli.api.vcf_specs.shared import _deepvariant_items as _deepvariant_items
+from wgsextract_cli.api.vcf_specs.shared import _min_score_param as _min_score_param
+from wgsextract_cli.api.vcf_specs.shared import _region_param as _region_param
+from wgsextract_cli.api.vcf_specs.shared import _resource_param as _resource_param
+from wgsextract_cli.api.vcf_specs.shared import _vcf_input_param as _vcf_input_param
+from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams as _VcfFileParams
+from wgsextract_cli.api.vcf_specs.shared import (
+    reference_evidence_param as reference_evidence_param,
+)
+from wgsextract_cli.api.vcf_specs.site_evidence import (
+    VcfSiteEvidenceParams as VcfSiteEvidenceParams,
+)
 from wgsextract_cli.core.messages import CLI_HELP as CLI_HELP
 from wgsextract_cli.core.mimalloc import SETTINGS as MIMALLOC_SETTINGS  # noqa: F401
 from wgsextract_cli.core.results import CommandResult as CommandResult
@@ -20,55 +76,6 @@ from wgsextract_cli.core.settings_schema import (
 from wgsextract_cli.core.table_writer import FORMATS as FORMATS
 from wgsextract_cli.core.table_writer import table_format_type as table_format_type
 from wgsextract_cli.core.utils import UsageError as UsageError
-
-from ._network import DownloadParams as DownloadParams
-from ._params import Params as Params
-from ._params import param as param
-from ._runtime import CancelToken as CancelToken
-from ._runtime import ProgressCallback as ProgressCallback
-from ._runtime import execute as execute
-from ._shared import check_confidence as check_confidence
-from ._shared import confidence_depth_param as confidence_depth_param
-from ._shared import confidence_gq_param as confidence_gq_param
-from ._shared import depth_param as depth_param
-from ._shared import dry_run_param as dry_run_param
-from ._shared import force_steps_param as force_steps_param
-from ._shared import input_param as input_param
-from ._shared import memory_param as memory_param
-from ._shared import no_gpu_memory_check_param as no_gpu_memory_check_param
-from ._shared import no_preflight_param as no_preflight_param
-from ._shared import optional_input_param as optional_input_param
-from ._shared import outdir_param as outdir_param
-from ._shared import ref_param as ref_param
-from ._shared import restart_param as restart_param
-from ._shared import threads_param as threads_param
-
-# Older releases pickle this class by its original module name.
-from .vcf_specs.calling import VcfSnpParams as VcfSnpParams
-from .vcf_specs.calling import _SmallVariantParams as _SmallVariantParams
-from .vcf_specs.compare import VcfCompareParams as VcfCompareParams
-from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
-from .vcf_specs.files import VcfCompressParams as VcfCompressParams
-from .vcf_specs.files import VcfConvertParams as VcfConvertParams
-from .vcf_specs.files import VcfExportParams as VcfExportParams
-from .vcf_specs.files import VcfFilterParams as VcfFilterParams
-from .vcf_specs.files import VcfIndexParams as VcfIndexParams
-from .vcf_specs.files import VcfMergeParams as VcfMergeParams
-from .vcf_specs.files import VcfRepairParams as VcfRepairParams
-from .vcf_specs.files import VcfSortParams as VcfSortParams
-from .vcf_specs.files import VcfTrioParams as VcfTrioParams
-from .vcf_specs.files import VcfUnindexParams as VcfUnindexParams
-from .vcf_specs.shared import _OVERRIDE_HELP as _OVERRIDE_HELP
-from .vcf_specs.shared import _AnnotatorParams as _AnnotatorParams
-from .vcf_specs.shared import _comma_items as _comma_items
-from .vcf_specs.shared import _deepvariant_items as _deepvariant_items
-from .vcf_specs.shared import _min_score_param as _min_score_param
-from .vcf_specs.shared import _region_param as _region_param
-from .vcf_specs.shared import _resource_param as _resource_param
-from .vcf_specs.shared import _vcf_input_param as _vcf_input_param
-from .vcf_specs.shared import _VcfFileParams as _VcfFileParams
-from .vcf_specs.shared import reference_evidence_param as reference_evidence_param
-from .vcf_specs.site_evidence import VcfSiteEvidenceParams as VcfSiteEvidenceParams
 
 
 def filter(
@@ -187,15 +194,19 @@ __all__ = [
 
 
 # The stages of a CPU DeepVariant run, and of its step journal.
-from .vcf_specs.calling import CALL_TYPES as CALL_TYPES
-from .vcf_specs.calling import CNV_CALLERS as CNV_CALLERS
-from .vcf_specs.calling import DEEPVARIANT_MODELS as DEEPVARIANT_MODELS
-from .vcf_specs.calling import DEEPVARIANT_STEPS as DEEPVARIANT_STEPS
-from .vcf_specs.calling import PHASERS as PHASERS
-from .vcf_specs.calling import SV_CALLERS as SV_CALLERS
-from .vcf_specs.calling import _call_types_arg as _call_types_arg
-from .vcf_specs.calling import _CallerParams as _CallerParams
-from .vcf_specs.calling import call_types as call_types
+from wgsextract_cli.api._specs.call_variants import CALL_TYPES as CALL_TYPES
+from wgsextract_cli.api._specs.call_variants import CNV_CALLERS as CNV_CALLERS
+from wgsextract_cli.api._specs.call_variants import (
+    DEEPVARIANT_MODELS as DEEPVARIANT_MODELS,
+)
+from wgsextract_cli.api._specs.call_variants import (
+    DEEPVARIANT_STEPS as DEEPVARIANT_STEPS,
+)
+from wgsextract_cli.api._specs.call_variants import PHASERS as PHASERS
+from wgsextract_cli.api._specs.call_variants import SV_CALLERS as SV_CALLERS
+from wgsextract_cli.api._specs.call_variants import _call_types_arg as _call_types_arg
+from wgsextract_cli.api._specs.call_variants import _CallerParams as _CallerParams
+from wgsextract_cli.api._specs.call_variants import call_types as call_types
 
 
 def index(

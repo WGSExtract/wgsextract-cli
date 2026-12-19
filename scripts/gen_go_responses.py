@@ -58,6 +58,8 @@ LIBRARY = {
         "LibraryPerson",
         "Library",
         "LibraryAvatar",
+        "LibraryAvatarUpdate",
+        "LibraryAvatarRemoval",
         "LibraryRemovableFile",
         "LibraryRemovableOutputs",
         "LibrarySex",
@@ -71,6 +73,9 @@ SERVER = {
     for name in (
         "Health",
         "Operations",
+        "Jobs",
+        "DetailedJobs",
+        "JobHistoryRemoved",
         "LibrarySuggestionEvidence",
         "LibrarySuggestion",
     )
@@ -78,6 +83,7 @@ SERVER = {
 
 # Map-backed response writers used encoding/json's alphabetical key order.
 ALPHABETICAL_MODELS = {
+    ("library", "LibraryAvatarRemoval"),
     ("server", "LibrarySuggestionEvidence"),
     ("server", "LibrarySuggestion"),
 }
@@ -94,7 +100,11 @@ FLOAT64_INTEGER_FIELDS = {
 # because of schema differences; OperationSummary is generated in the jobs package.
 EXTERNAL_REFERENCES = {
     "library": {"LibraryFile": "LibraryFile"},
-    "server": {"OperationSummary": "jobs.OperationSummary"},
+    "server": {
+        "OperationSummary": "jobs.OperationSummary",
+        "JobSummary": "jobs.JobSummary",
+        "JobDetail": "jobs.JobDetail",
+    },
 }
 
 # JSON integers do not encode Go widths or distinguish named string types.
@@ -111,9 +121,10 @@ INT64_FIELDS = {
     "known_reserved_bytes",
     "mtime",
 }
-# These optional values must retain explicit zero/false, unlike omitempty scalars.
+# Pointer representation preserves explicit null or optional zero/false values.
 POINTER_FIELDS = {
     ("BrowseEntry", "size_bytes"),
+    ("LibraryAvatarUpdate", "avatar"),
     ("Job", "exit_code"),
     ("JobOrigin", "position"),
     ("JobOrigin", "total"),
@@ -253,7 +264,11 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
         f"package {package}",
         "",
     ]
-    if package == "server" and "Operations" in names:
+    if package == "server" and names.keys() & {
+        "Operations",
+        "Jobs",
+        "DetailedJobs",
+    }:
         lines.extend(
             ['import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"', ""]
         )
@@ -296,6 +311,8 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                     or (name, key) in POINTER_FIELDS
                 ):
                     typ = "*" + typ
+            if (name, key) in POINTER_FIELDS and not typ.startswith("*"):
+                typ = "*" + typ
             tag = key + (",omitempty" if key not in required else "")
             fields.append((field_name(key), typ, f'`json:"{tag}"`'))
         name_width = max(len(field[0]) for field in fields)

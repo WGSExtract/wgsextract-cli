@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api.vcf_specs.annotations import (
+from wgsextract_cli.api._specs.annotate import (
     MANDATORY_CHAIN_TRACKS as MANDATORY_CHAIN_TRACKS,
 )
-from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
+from wgsextract_cli.api._specs.annotate import AnnotateChainParams
 from wgsextract_cli.api.vcf_specs.files import VcfExportParams
 from wgsextract_cli.commands.annotate._chain_metadata import (
     _STEP_DATA_ATTRS,

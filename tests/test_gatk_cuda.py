@@ -449,7 +449,7 @@ def test_1131_launcher_cannot_silently_drop_space_in_native_path(
 def test_1131_native_cuda_cannot_silently_select_parabricks_or_scattering(
     gpu: bool, scatter: bool
 ) -> None:
-    from wgsextract_cli.api.vcf_specs.calling import VcfGatkParams
+    from wgsextract_cli.api._specs.call_variants import VcfGatkParams
 
     with pytest.raises(UsageError, match="cannot be combined"):
         VcfGatkParams(
@@ -461,7 +461,7 @@ def test_1131_native_cuda_cannot_silently_select_parabricks_or_scattering(
 
 
 def test_1131_native_cuda_and_neon_cannot_be_selected_together() -> None:
-    from wgsextract_cli.api.vcf_specs.calling import VcfGatkParams
+    from wgsextract_cli.api._specs.call_variants import VcfGatkParams
 
     with pytest.raises(UsageError, match="cannot be combined with --pair-hmm-neon"):
         VcfGatkParams(

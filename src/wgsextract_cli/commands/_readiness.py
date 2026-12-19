@@ -182,7 +182,7 @@ def _family_items(
         (item.path for item in data if item.kind == "reference" and item.path), None
     )
     if caller == "clair3":
-        from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
+        from wgsextract_cli.api._specs.call_variants import VcfClair3Params
         from wgsextract_cli.commands.vcf.clair3_readiness import clair3_items
 
         reads = next(
@@ -194,7 +194,7 @@ def _family_items(
             None,
         )
         return clair3_items(from_namespace(VcfClair3Params, args), reads)
-    from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
+    from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
     from wgsextract_cli.commands.vcf.deepvariant_readiness import deepvariant_items
 
     return deepvariant_items(from_namespace(VcfDeepvariantParams, args), reference)

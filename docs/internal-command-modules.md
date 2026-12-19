@@ -59,6 +59,19 @@ separate ONNX modules preserve evaluated annotations. Public parameter exports
 and field definitions are unchanged. Root lazy exports, CLI registration, server spec-only loaders and
 the ONNX workflow path filters use the task-owned declarations.
 
+Calling declarations formerly in `api/vcf_specs/calling.py` now live in
+`api/_specs/call_variants.py`, including `CallImputeParams` from the file specs.
+Annotation declarations formerly in `api/vcf_specs/annotations.py` now live
+in `api/_specs/annotate.py`, including `AnnotateCustomParams` from the file
+specs. `ConsensusApplyParams` and its haplotype choices live in the existing
+`api/_specs/consensus.py`. Shared VCF field factories remain in
+`api/vcf_specs/shared.py`; VCF file handling, comparison and site-evidence
+specs remain under their format name. All moved declarations retain their
+postponed annotation representations and runtime constructor type bindings.
+Public facades, root lazy exports, CLI registration and server spec-only
+loaders use the task-owned declarations. No workflow path filter or explicit
+platform-selector entry referred to these retired spec paths.
+
 ## Remaining internal work
 
 These are not claimed complete by the single-domain move. They need a separate
@@ -70,7 +83,7 @@ split or move with import, API, selection and regeneration checks:
 | `commands/info/`, `commands/inspect.py` | Separate coverage QC from inspection, then consolidate the inspect implementation under its task name. |
 | `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
-| `api/vcf_specs/` | Split calling, annotation, consensus and VCF declarations along the existing public facade boundaries. |
+| `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |
 | `api/_server_bam.py`, `api/_specs/_server_bam.py`, `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private server/reference declarations against the task boundaries. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format

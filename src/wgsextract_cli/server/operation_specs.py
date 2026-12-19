@@ -31,20 +31,13 @@ def _spec_only_run(*_args: Any, **_kwargs: Any) -> CommandResult:
 
 _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "ancestry": (lambda: import_module("wgsextract_cli.api._specs.ancestry"),),
-    "annotate": (
-        lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
-        lambda: import_module("wgsextract_cli.api.vcf_specs.annotations"),
-    ),
+    "annotate": (lambda: import_module("wgsextract_cli.api._specs.annotate"),),
     "bam": (lambda: import_module("wgsextract_cli.api._specs._server_bam"),),
     "call": (
         lambda: import_module("wgsextract_cli.api._specs.call"),
-        lambda: import_module("wgsextract_cli.api.vcf_specs.calling"),
-        lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
+        lambda: import_module("wgsextract_cli.api._specs.call_variants"),
     ),
-    "consensus": (
-        lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
-        lambda: import_module("wgsextract_cli.api._specs.consensus"),
-    ),
+    "consensus": (lambda: import_module("wgsextract_cli.api._specs.consensus"),),
     "data": (lambda: import_module("wgsextract_cli.api._specs.data"),),
     "dev": (lambda: import_module("wgsextract_cli.api._specs.dev"),),
     "health": (
