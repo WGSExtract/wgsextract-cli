@@ -613,7 +613,7 @@ api.annotate.vep(AnnotateVepParams(input=Path(sys.argv[1]), outdir=Path(sys.argv
                 else []
             )
             if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
+                process_registry.safe_killpg(proc.pid, signal.SIGKILL)
             for child in descendants:
                 with suppress(psutil.NoSuchProcess):
                     child.kill()

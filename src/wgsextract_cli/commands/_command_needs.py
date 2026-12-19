@@ -239,7 +239,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "annotate clinvar": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "annotate custom": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "annotate vep": _n(
-            MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"
+            MINUTES, "bcftools", "tabix", "vep-rs", optional="bgzip samtools vep"
         ),
         # vcf
         "vcf index": _n(SECONDS, "bcftools"),
