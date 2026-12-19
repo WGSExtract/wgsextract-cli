@@ -169,10 +169,18 @@ def _segment(
         for p in range(position, first):
             bases.append(reference[p - 1])
             origins.append((p, 0))
+        # A right-anchored deletion (``1 GA A``) keeps its last REF base.
+        offset = (
+            len(variant.ref) - len(variant.alt)
+            if len(variant.alt) < len(variant.ref)
+            and variant.ref.endswith(variant.alt)
+            and variant.ref[0] != variant.alt[0]
+            else 0
+        )
         for i, base in enumerate(variant.alt):
             bases.append(base)
             if i < len(variant.ref):
-                origins.append((first + i, 0))
+                origins.append((first + offset + i, 0))
             else:
                 origins.append((last, i - len(variant.ref) + 1))
         position = last + 1
@@ -328,21 +336,24 @@ def _align_in_band(
 
 def _equivalent_footprints(
     bases: str, origins: Sequence[_Origin], indices: Sequence[int]
-) -> list[frozenset[int]]:
+) -> list[tuple[int, frozenset[int]]]:
     """rCRS footprints of every placement giving the same indel sequence.
 
     A deletion of 9205-9206 left-aligns to 9204-9205 in rCRS, so the mask
     test has to see all equivalent placements, not only the aligned one.
     """
     first, last = indices[0], indices[-1]
+    shift = 0
     while first > 0 and bases[first - 1] == bases[last]:
-        first, last = first - 1, last - 1
+        first, last, shift = first - 1, last - 1, shift - 1
     placements = []
     while True:
-        placements.append(frozenset(origins[i][0] for i in range(first, last + 1)))
+        placements.append(
+            (shift, frozenset(origins[i][0] for i in range(first, last + 1)))
+        )
         if last + 1 >= len(bases) or bases[first] != bases[last + 1]:
             return placements
-        first, last = first + 1, last + 1
+        first, last, shift = first + 1, last + 1, shift + 1
 
 
 def _wildcards(origins: Sequence[_Origin], compared: frozenset[int]) -> str:
@@ -366,9 +377,19 @@ def _differences(
         if run[0][0] is not None:
             indices = [i for i, _ in run if i is not None]
             bases, origins = sample_bases, sample_origins
+            other_origins, anchor = published_origins, last_matched[1]
         else:
             indices = [j for _, j in run if j is not None]
             bases, origins = published_bases, published_origins
+            other_origins, anchor = sample_origins, last_matched[0]
+        placements = _equivalent_footprints(bases, origins, indices)
+        # When some equivalent placement is only bases inserted relative to
+        # rCRS, the run is an insertion: its footprint is the anchor on the
+        # other side, which moves with the placement.
+        inserted = any(
+            all(origins[i][1] > 0 for i in range(first, first + len(indices)))
+            for first in [indices[0] + shift for shift, _ in placements]
+        )
         gap = bases[indices[0] : indices[-1] + 1]
         footprint = [origins[i][0] for i in indices]
         difference = (
@@ -378,14 +399,21 @@ def _differences(
         )
         # Drop the run only when some equivalent placement is entirely masked.
         if all(
-            compared.intersection(placement)
-            for placement in _equivalent_footprints(bases, origins, indices)
+            compared.intersection(
+                {other_origins[anchor + shift][0]}
+                if inserted and 0 <= anchor + shift < len(other_origins)
+                else placement
+            )
+            for shift, placement in placements
         ):
             found.append(difference)
         run.clear()
 
+    last_matched = [-1, -1]
     for column in columns:
         i, j = column
+        if i is not None and j is not None:
+            last_matched = [i, j]
         if i is None or j is None:
             if run and (run[0][0] is None) != (i is None):
                 close_run()
