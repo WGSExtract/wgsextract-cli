@@ -47,10 +47,6 @@ from .analysis_downloads import input_header_build
 from .reference_resources import resource_download_files
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._ref_genomes import (
-        RefGetParams,
-        RefStatusParams,
-    )
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
     from wgsextract_cli.api._specs.annotate import (
         AnnotateChainParams,
@@ -77,6 +73,10 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._specs.lineage import YPrivateParams
     from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.reads import ExtractRegionParams
+    from wgsextract_cli.api._specs.ref import (
+        RefGetParams,
+        RefStatusParams,
+    )
     from wgsextract_cli.api._specs.workflow import WorkflowRunParams
     from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 

@@ -58,7 +58,7 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
         lambda: import_module("wgsextract_cli.api._specs.reads.region"),
         lambda: import_module("wgsextract_cli.api._specs.reads.extract"),
     ),
-    "ref": (lambda: import_module("wgsextract_cli.api._ref_genomes"),),
+    "ref": (lambda: import_module("wgsextract_cli.api._specs.ref"),),
     "report": (lambda: import_module("wgsextract_cli.api._specs.report"),),
     "sign": (lambda: import_module("wgsextract_cli.api._specs.sign"),),
     "tools": (lambda: import_module("wgsextract_cli.api._specs.tools"),),

@@ -10,10 +10,6 @@ import pytest
 from tests.network_helpers import blocked_network as blocked_network
 from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._ref_genomes import (
-    RefGetParams,
-    RefListParams,
-)
 from wgsextract_cli.api._specs._examples_catalog import (
     COLLECTION_DIR,
     EXAMPLES,
@@ -23,6 +19,10 @@ from wgsextract_cli.api._specs.annotate import AnnotatePharmgkbParams
 from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.library import LibraryExamplesParams
+from wgsextract_cli.api._specs.ref import (
+    RefGetParams,
+    RefListParams,
+)
 from wgsextract_cli.core import (
     aadr_resources,
     ancestry_reference,

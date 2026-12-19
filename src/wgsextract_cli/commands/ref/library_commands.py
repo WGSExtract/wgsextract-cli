@@ -3,15 +3,15 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._ref_genomes import (
-    RefGetParams,
-    RefRemoveParams,
-)
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api._specs.data import (
     DataCheckParams,
     DataGetParams,
     DataRemoveParams,
+)
+from wgsextract_cli.api._specs.ref import (
+    RefGetParams,
+    RefRemoveParams,
 )
 from wgsextract_cli.commands._messages.ref import LOG_MESSAGES
 from wgsextract_cli.core import (

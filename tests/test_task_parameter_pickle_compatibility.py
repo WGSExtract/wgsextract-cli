@@ -8,6 +8,11 @@ from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs import call_variants
 from wgsextract_cli.api._specs._extract_common import _ExtractParams
+from wgsextract_cli.api._specs._ref_library import _ConfiguredLibrary, _InLibrary
+from wgsextract_cli.api._specs.ref import (
+    mygenomes_library_for,
+    resolve_mygenomes_library,
+)
 
 
 @pytest.mark.parametrize(
@@ -103,6 +108,12 @@ from wgsextract_cli.api._specs._extract_common import _ExtractParams
         ("vcf_specs.files", api.AnnotateCustomParams, {"input": "legacy.vcf.gz"}),
         ("vcf_specs.files", api.ConsensusApplyParams, {"input": "legacy.bam"}),
         ("vcf_specs.files", api.CallImputeParams, {"input": "legacy.bam"}),
+        ("_ref_genomes", api.RefCheckParams, {}),
+        ("_ref_genomes", api.RefGetParams, {"genome": "hs38"}),
+        ("_ref_genomes", api.RefIndexParams, {}),
+        ("_ref_genomes", api.RefListParams, {}),
+        ("_ref_genomes", api.RefRemoveParams, {"genome": "hs38"}),
+        ("_ref_genomes", api.RefStatusParams, {}),
     ],
 )
 def test_2836_former_parameter_module_pickles_resolve_and_round_trip(
@@ -136,3 +147,47 @@ def test_2836_former_microarray_unit_pickle_resolves_and_round_trips() -> None:
     assert Unit.__module__ == "wgsextract_cli.commands.microarray.reuse"
     instance = legacy("all", Path("sample.inputs.json"), {"sample": "legacy"})
     assert pickle.loads(pickle.dumps(instance)) == instance
+
+
+@pytest.mark.parametrize(
+    ("old_module", "current"),
+    [
+        ("_ref_genomes", mygenomes_library_for),
+        ("_ref_genomes", resolve_mygenomes_library),
+        ("_ref_library", _InLibrary),
+        ("_ref_library", _ConfiguredLibrary),
+    ],
+)
+def test_2836_former_reference_support_pickle_names_resolve(
+    old_module: str, current: object
+) -> None:
+    from typing import get_type_hints
+
+    module = f"wgsextract_cli.api.{old_module}"
+    name = current.__name__
+    legacy = pickle.loads(f"c{module}\n{name}\n.".encode("ascii"))
+    assert legacy is current
+    assert current.__module__.startswith("wgsextract_cli.api._specs.")
+    assert pickle.loads(pickle.dumps(current)) is current
+    assert get_type_hints(current)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        api.RefCheckParams,
+        api.RefGetParams,
+        api.RefIndexParams,
+        api.RefListParams,
+        api.RefRemoveParams,
+        api.RefStatusParams,
+    ],
+)
+def test_2836_reference_parameter_runtime_annotations_resolve(
+    params: type[Params],
+) -> None:
+    from pathlib import Path
+    from typing import get_type_hints
+
+    assert params.__module__ == "wgsextract_cli.api._specs.ref"
+    assert get_type_hints(params)["ref"] == Path | None

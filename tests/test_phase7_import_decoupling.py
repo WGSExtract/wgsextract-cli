@@ -122,6 +122,8 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         "api._specs.tools_model_clair3_onnx",
         "api._specs.consensus",
         "api._specs.tools",
+        "api._specs.ref",
+        "api._specs._ref_library",
         "api._specs._extract_common",
         "api._specs._clair3_onnx_common",
         "commands.microarray.make",
