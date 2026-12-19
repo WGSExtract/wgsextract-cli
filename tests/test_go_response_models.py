@@ -120,6 +120,19 @@ def test_avatar_preserves_timestamp_width_and_entity_tag_name() -> None:
     assert 'Removable bool   `json:"removable"`' in rendered
 
 
+def test_removable_outputs_preserve_required_slices_and_int64_size() -> None:
+    rendered = gen_go_responses.render(
+        schema_defs(), gen_go_responses.LIBRARY, "library"
+    )
+    assert 'SizeBytes int64    `json:"size_bytes"`' in rendered
+    assert 'Indexes   []string `json:"indexes"`' in rendered
+    assert 'Files              []LibraryRemovableFile `json:"files"`' in rendered
+    assert (
+        'DestructiveAllowed bool                   `json:"destructive_allowed"`'
+        in rendered
+    )
+
+
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
     from scripts import gen_go_responses
 

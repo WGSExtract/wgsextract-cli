@@ -48,14 +48,18 @@ records, not HTTP responses. The same generated file owns the mutation responses
 `LibraryRegistration` and `LibraryFileMoved`. Mutation request structs remain
 hand-written. `LibraryAvatar` is generated too; its timestamp remains `int64`,
 its entity-tag field remains `ETag`, and its `Clone` method stays in `photo.go`.
+`LibraryRemovableFile` and `LibraryRemovableOutputs` are generated and used by
+the removable-output listing handler. Their required slice fields retain null
+versus empty-array serialization. `DeleteOutputsRequest` remains a request;
+`DeleteOutputsResult` is not present in the checked-in response schema.
 
 ## Exclusions and remaining work
 
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Core library inventory, readiness, coverage, sex, suggestion and
-  removable-output response structs remain hand-written in
+- Core library inventory, readiness, coverage, sex and suggestion
+  response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
   envelopes also await migration. The existing fixture/schema checks still cover
   them.
