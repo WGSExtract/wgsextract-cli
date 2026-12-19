@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Derived from genid/Yleaf v4.1.6, yleaf/predict_haplogroup.py
+# Derived from genid/Yleaf v4.1.9, yleaf/predict_haplogroup.py
 # (commit recorded in provenance.json).
 # Copyright Bram van Wersch, Erasmus MC Department of Genetic Identification.
 # Modified 2026-11-01 by WGS Extract contributors: typed API, per-call state
@@ -113,7 +113,7 @@ class Scores(NamedTuple):
 
 @dataclass(frozen=True)
 class QcRules:
-    """A tree's QC1 backbone check, as Yleaf v4.1.6 applies it per tree.
+    """A tree's QC1 backbone check, as Yleaf v4.1.9 applies it per tree.
 
     ``backbone`` holds Intermediates.txt, the backbone groups; ``tables`` holds
     each group's expected states (``<group>_int.txt``). Without them QC1 is

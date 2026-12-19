@@ -500,16 +500,16 @@ def test_issue1168_polarity_module_is_shared_offline_between_trees(
     )
 
 
-def test_issue1168_isogg_ancient_keeps_evidence_from_its_shared_panel(
+def test_isogg_ancient_filters_deamination_after_polarity_correction(
     served: RangeServer, kit: str, tmp_path: Path
 ) -> None:
     assert _call(kit, tmp_path / "regular", "--tree", "isogg", "--download") == "R1b1"
     assert _call(kit, tmp_path / "ancient", "--tree", "isogg", "--ancient") == "R1b1"
     regular = (tmp_path / "regular/yleaf/kit/kit.out").read_text(encoding="utf-8")
+    ancient = (tmp_path / "ancient/yleaf/kit/kit.out").read_text(encoding="utf-8")
     assert "\t135\tM-transition\tR1b1\tC>T\t" in regular
-    assert (tmp_path / "ancient/yleaf/kit/kit.out").read_text(
-        encoding="utf-8"
-    ) == regular
+    assert "\t135\tM-transition\tR1b1\tC>T\t" not in ancient
+    assert "\t130\tM-leaf\tR1b1\tA>G\t" in ancient
 
 
 def test_yfull_with_own_markers_fetches_only_the_tree_module(served, kit, tmp_path):

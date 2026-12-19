@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Derived from genid/Yleaf v4.1.6, yleaf/Yleaf.py and predict_haplogroup.py.
+# Derived from genid/Yleaf v4.1.9, yleaf/Yleaf.py and predict_haplogroup.py.
 # Copyright Diego Montiel Gonzalez and Bram van Wersch, Erasmus MC.
 # Modified 2026-11-01 by WGS Extract contributors: native API, argv subprocesses only
 # for existing HTS tools; versioned result provenance. See provenance.json.

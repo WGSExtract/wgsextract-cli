@@ -5,6 +5,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.17.2] - 2026-12-18
+
+0.17.2 is the first published 0.17 release. It includes all changes documented
+in [0.17.0](../../docs/release-notes/v0.17.0.md) and
+[0.17.1](../../docs/release-notes/v0.17.1.md), neither of which was published,
+plus the uninstall fixes below. Compared with 0.16.1, the app adds File Detail
+and Report Issue pages, more Y-DNA and mtDNA trees, and faster file conversion
+and analysis, and replaces its background service.
+
+When upgrading from 0.16.1, update the reference bootstrap on the Reference
+page before making microarray files. Saved jobs and results migrate
+automatically; scripts using the CLI or APIs need the renames listed in the
+0.17.0 notes. Standalone Python installations now require Python 3.13 or newer.
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.17.2` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.17.2)).
+
+### Fixed
+- Uninstalling the app could leave tools behind because the uninstaller could not find the files created during setup. Setup and uninstall now use the same app data folder.
+- Tool checks in the app could leave package index files in a shared cache folder that uninstall did not remove. They now use the app's own storage.
+
+**Full changelog:** <https://github.com/WGSExtract/wgsextract-cli/compare/v0.16.1...v0.17.2>
+
 ## [0.17.1] - 2026-12-17
 
 ### Changed
