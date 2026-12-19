@@ -291,6 +291,10 @@ class HealthPanelAuditParams(HealthPanelCheckParams):
         yield from super().implied_paths()
         from wgsextract_cli.core.panel_reference import panel_staging_paths
 
+        from ..._alignment_paths import alignment_implied_paths
+
+        yield from alignment_implied_paths(self.alignment, self.alignment_reference)
+
         for path in self._reference_paths():
             yield "ref", path.parent
             yield "ref", path

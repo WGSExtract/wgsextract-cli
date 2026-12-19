@@ -39,6 +39,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "consensus/phase": {"mother": _FILE},
     "microarray/merge": {"inputs": [_FILE, _DATA + r"\in2.vcf.gz"]},
     "microarray/liftover": {"input": _DATA + r"\genome.txt", "target": "38"},
+    "vcf/site-evidence": {"alignment": _DATA + r"\sample.bam"},
     "vcf/compare": {"callset": [f"a={_FILE}", f"b={_FILE}"]},
     "call/impute": {"input": _FILE, "ref": _DATA},
     "annotate/regulatory": {"ref": _DATA},
@@ -86,6 +87,10 @@ _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
     },
     ("call/impute", "vcf_input"): {"input": None, "vcf_input": _FILE},
     ("call/impute", "raw_input"): {"input": None, "raw_input": _FILE},
+    ("vcf/site-evidence", "gvcf"): {"alignment": None, "gvcf": _FILE},
+    ("health/panel/audit", "alignment_reference"): {
+        "alignment": _DATA + r"\sample.bam"
+    },
     ("health/panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
     ("health/panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
     ("data/get", "bed"): {"dataset": "regulatory", "ref": _DATA},

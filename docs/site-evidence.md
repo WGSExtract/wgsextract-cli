@@ -56,7 +56,10 @@ reference bias or establish clinical confidence.
 Alternatively, `--gvcf sample.g.vcf.gz` uses existing caller reference evidence
 instead of reads. The gVCF must be indexed and single-sample (or selected with
 `--sample`). Read counts and fractions remain null; `reason` records the gVCF
-evidence state. This mode does not reconstruct missing read counts.
+evidence state. This mode does not reconstruct missing read counts or validate
+a supplied REF. VCF sites with declared contig lengths are checked against the
+evidence source; BED/TSV sites have no build metadata, so verify their build
+before running.
 
 ## Research panels
 
@@ -67,7 +70,9 @@ wgsextract health panel audit --panel panel.toml --vcf-input variants.vcf.gz \
 
 Explicit `--alignment` and `--gvcf` are mutually exclusive. An alignment disables
 companion gVCF discovery. Only watched `[[sites]]` and `[[haplotypes]]` receive
-`read_evidence` in the panel JSON. Existing VCF genotype fields, including
+`read_evidence` in the panel JSON. Panel chromosome names are matched to the
+alignment with or without the `chr` prefix. An input gVCF keeps its own
+reference evidence for exon callability and calibration. Existing VCF genotype fields, including
 filtered, no-call and overlapping records, are unchanged. Where the callset
 has no record, ALT observations are labelled `uncalled_variant_reads`.
 Reference-supported reads do not become `0/0`, resolve a diplotype or invent

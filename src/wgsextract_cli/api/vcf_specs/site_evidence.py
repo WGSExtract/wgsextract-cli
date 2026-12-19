@@ -1,7 +1,9 @@
 """Parameters for offline point read evidence."""
 
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from wgsextract_cli.api._params import Params, param
 from wgsextract_cli.api._shared import outdir_param
@@ -26,10 +28,20 @@ class VcfSiteEvidenceParams(Params):
     )
     sample: str | None = param(
         None,
-        help="Sample name; must match alignment SM tags.",
+        help="Select a gVCF sample, or check alignment SM tags.",
         sample_role="input_selector",
     )
     outdir: Path | None = outdir_param()
+
+    @classmethod
+    def output_directory_inputs(cls, values: Mapping[str, Any]) -> list[Any]:
+        return [values.get("alignment") or values.get("gvcf")]
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.api._alignment_paths import alignment_implied_paths
+
+        yield from super().implied_paths()
+        yield from alignment_implied_paths(self.alignment, self.alignment_reference)
 
     def __post_init__(self) -> None:
         super().__post_init__()

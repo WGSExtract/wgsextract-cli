@@ -160,7 +160,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "health pgs": _n(MINUTES, "bcftools", optional="plink2"),
         "health panel bed": _n(INSTANT),
         "health panel check": _n(INSTANT),
-        "health panel audit": _n(SECONDS, "bcftools"),
+        "health panel audit": _n(SECONDS, "bcftools", optional="samtools"),
         # call
         "call phase": _n(
             HOURS, "bcftools", "samtools", "tabix", optional="longphase whatshap"
@@ -243,7 +243,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
         "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "vcf export": _n(MINUTES, "bcftools", optional="bgzip tabix"),
-        "vcf site-evidence": _n(MINUTES, "samtools", optional="bcftools"),
+        "vcf site-evidence": _n(MINUTES, optional="samtools bcftools"),
         "vcf compare": _n(MINUTES, "bcftools", optional="samtools tabix"),
         "vcf repair": _n(MINUTES, *_VCF),
         "vcf trio": _n(MINUTES, *_CALL, optional="bgzip"),

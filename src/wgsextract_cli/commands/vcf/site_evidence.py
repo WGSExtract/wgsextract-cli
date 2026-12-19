@@ -1,12 +1,12 @@
 """Write offline site evidence and its standard result manifest."""
 
+from dataclasses import asdict
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.site_evidence import VcfSiteEvidenceParams
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.alignment_evidence import AlignmentReads
-from wgsextract_cli.core.config import output_directory
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.lookup import genotypes
 from wgsextract_cli.core.results import current_result, human_output
@@ -15,22 +15,27 @@ from wgsextract_cli.core.table_writer import Column, write_table
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_confidence import thresholds_from
+from wgsextract_cli.core.variant_files import check_vcf_build
 
 
 def run_site_evidence(params: VcfSiteEvidenceParams) -> None:
     verify_dependencies(["samtools"] if params.alignment else ["bcftools"])
+    sites_vcf = params.sites.name.lower().removesuffix(".gz").endswith(".vcf")
+    if sites_vcf:
+        verify_dependencies(["bcftools"])
     sites = read_sites(params.sites)
     result = current_result()
     result.add_input(params.sites, "sites")
-    primary = params.alignment or params.gvcf
-    assert primary is not None
-    outdir = Path(params.outdir or output_directory([primary]) or primary.parent)
+    assert params.outdir is not None
+    outdir = params.outdir
     outdir.mkdir(parents=True, exist_ok=True)
     with scratch_directory(outdir, ".site_evidence_") as work:
         if params.alignment:
             alignment = AlignmentReads.checked(
                 params.alignment, params.alignment_reference, params.sample
             )
+            if sites_vcf:
+                check_vcf_build(params.sites, alignment.lengths, "the alignment")
             rows = collect(alignment, sites, Path(work))
             for path, role in (
                 (alignment.path, "alignment"),
@@ -50,9 +55,14 @@ def run_site_evidence(params: VcfSiteEvidenceParams) -> None:
                 raise UsageError(
                     "--gvcf requires an indexed gVCF with reference evidence."
                 )
+            if sites_vcf:
+                check_vcf_build(params.sites, source.lengths, "the gVCF")
+            readable = evidence.readable(source.path, source.sample, Path(work))
+            if readable is None:
+                raise UsageError(f"The gVCF no longer holds sample {source.sample}.")
+            thresholds = thresholds_from(params)
             reader = evidence.ReferenceEvidence(
-                source.path,
-                header_text=source.header,
+                readable,
                 check_variant_quality=True,
                 required_reference_ploidy=2,
             )
@@ -60,7 +70,7 @@ def run_site_evidence(params: VcfSiteEvidenceParams) -> None:
                 evidence.site_states(
                     reader,
                     ((s.chrom, s.pos, s.pos) for s in sites),
-                    thresholds_from(params),
+                    thresholds,
                 )
             )
             rows = []
@@ -77,7 +87,12 @@ def run_site_evidence(params: VcfSiteEvidenceParams) -> None:
             result.add_metrics(sample=source.sample)
             result.set_details(
                 {
-                    "site_evidence_policy": "gVCF caller reference evidence; unavailable read counts are null"
+                    "site_evidence_policy": {
+                        "source": "gvcf",
+                        "thresholds": asdict(thresholds),
+                        "ref_validated": False,
+                        "read_counts_available": False,
+                    }
                 }
             )
         output = outdir / "site_evidence.tsv"
@@ -88,8 +103,10 @@ def run_site_evidence(params: VcfSiteEvidenceParams) -> None:
         columns = tuple(
             Column(
                 name,
-                "INTEGER"
-                if name in ("pos", "depth", "ref_count", "alt_count", "callable")
+                "BOOLEAN"
+                if name == "callable"
+                else "INTEGER"
+                if name in ("pos", "depth", "ref_count", "alt_count")
                 or name.endswith(("_forward", "_reverse"))
                 else "REAL"
                 if name.endswith("_fraction")

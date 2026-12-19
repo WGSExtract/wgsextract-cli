@@ -35,9 +35,17 @@ class Site:
 
     @property
     def supported(self) -> bool:
-        return (self.ref is None or self.ref in "ACGT" and len(self.ref) == 1) and (
-            self.alt is None
-            or all(len(a) == 1 and a in "ACGT" for a in self.alt.split(","))
+        return (
+            (self.ref is None or self.ref in "ACGT" and len(self.ref) == 1)
+            and (
+                self.ref is None
+                or self.alt is None
+                or self.ref not in self.alt.split(",")
+            )
+            and (
+                self.alt is None
+                or all(len(a) == 1 and a in "ACGT" for a in self.alt.split(","))
+            )
         )
 
 
@@ -143,6 +151,8 @@ def pileup_counts(bases: str, ref: str) -> tuple[dict[str, int], bool]:
 def classify(
     site: Site, ref: str, bases: str, *, saturated: bool = False
 ) -> dict[str, Any]:
+    if not Site(site.chrom, site.pos, ref, site.alt).supported:
+        return empty_row(site, "unsupported_allele")
     row = empty_row(site, "zero_depth")
     counts, blocked = pileup_counts(bases, ref)
     depth = sum(counts.values())
@@ -199,12 +209,13 @@ def collect(
     for i, site in enumerate(sites):
         if not site.supported:
             continue
+        if site.chrom not in alignment.lengths:
+            rows[i]["reason"] = "contig_missing"
+            continue
         chrom = site.chrom.removeprefix("chr")
         if not chrom.isdecimal() or not 1 <= int(chrom) <= 22:
             continue
-        if site.chrom not in alignment.lengths:
-            rows[i]["reason"] = "contig_missing"
-        elif site.pos > alignment.lengths[site.chrom]:
+        if site.pos > alignment.lengths[site.chrom]:
             rows[i]["reason"] = "position_out_of_range"
         else:
             wanted.setdefault((site.chrom, site.pos), []).append(i)

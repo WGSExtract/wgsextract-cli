@@ -121,7 +121,7 @@ def _open(path: Path, option: str, sample: str | None = None) -> genotypes.VcfSo
 def _gvcf(
     params: HealthPanelAuditParams, source: genotypes.VcfSource, build: str, work: Path
 ) -> tuple[genotypes.VcfSource | None, genotypes.Evidence | None]:
-    if params.alignment is not None:
+    if params.alignment is not None and not source.is_gvcf:
         return None, None
     path = params.gvcf or (
         Path(source.path) if source.is_gvcf else evidence.companion(source.path)
@@ -618,7 +618,10 @@ def _alignment_points(
         )
     )
     positions = [panel_spec.parse_position(text) for text in texts]
-    sites = [Site(p.chrom, p.pos, p.ref, p.alt) for p in positions]
+    sites = [
+        Site(local_contig(p.chrom, alignment.lengths) or p.chrom, p.pos, p.ref, p.alt)
+        for p in positions
+    ]
     rows = collect(alignment, sites, work) if sites else []
     result = current_result()
     for path, role in (
