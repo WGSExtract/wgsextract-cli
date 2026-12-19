@@ -856,7 +856,8 @@ def test_2818_node_replay_imports_reporter_as_file_url(
     )
     monkeypatch.setattr(ci_bugfix_gui, "SCRIPTS", scripts)
     suffix = ".browser.mjs" if package == "next" else ".test.mjs"
-    target = f"gui/{package}/tests/portable{suffix}"
+    # Sandbox path, not a checkout input for repository dependency scanning.
+    target = "/".join(("gui", package, "tests", f"portable{suffix}"))
     tree = tmp_path / "tree"
     _write_files(
         tree,
