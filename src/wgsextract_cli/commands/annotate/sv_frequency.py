@@ -18,6 +18,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.ref_library.annotation_resolver import (
     require_annotation_access,
 )
@@ -63,9 +64,10 @@ def _tables(
                 "give a table for the VCF's build."
             )
     if not tables:
-        raise WGSExtractError(
+        raise CodedError(
+            PUBLIC_DATA_MISSING,
             f"REQUIRED DATA MISSING: no gnomAD SV table for {build} in the "
-            "reference library.\nTo fix this, run: wgsextract data get gnomad-sv"
+            "reference library.\nTo fix this, run: wgsextract data get gnomad-sv",
         )
     if build == "hg38" and not (given["lr"] or "lr" in library):
         logging.info(

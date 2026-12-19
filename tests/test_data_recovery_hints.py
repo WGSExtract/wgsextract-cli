@@ -12,7 +12,8 @@ from wgsextract_cli.api.data import DataCheckParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands._vep_rs_cache import verify_vep_rs_cache
 from wgsextract_cli.commands.annotate import sv_frequency
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.errors import CodedError, WGSExtractError
+from wgsextract_cli.core.results import CommandResult, fail_from_exception
 
 
 def _parse_recovery_hint(message):
@@ -25,7 +26,7 @@ def _parse_recovery_hint(message):
 
 
 @pytest.mark.parametrize("assembly", ["GRCh38", "GRCh37"])
-def test_vep_rs_cache_missing_hint_parses_as_data_get(tmp_path, assembly):
+def test_vep_rs_cache_missing_is_prerequisite_with_data_get_hint(tmp_path, assembly):
     params = DataCheckParams(
         dataset="vep",
         engine="vep-rs",
@@ -33,9 +34,15 @@ def test_vep_rs_cache_missing_hint_parses_as_data_get(tmp_path, assembly):
         vep_version="115",
         assembly=assembly,
     )
-    with pytest.raises(WGSExtractError, match="No vep-rs cache") as error:
+    with pytest.raises(CodedError, match="No vep-rs cache") as error:
         verify_vep_rs_cache(params)
 
+    result = CommandResult(command="data check")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "vep_cache_missing"
     args = _parse_recovery_hint(str(error.value))
     assert args.dataset == "vep"
     assert args.engine == "vep-rs"
@@ -43,12 +50,39 @@ def test_vep_rs_cache_missing_hint_parses_as_data_get(tmp_path, assembly):
     assert args.assembly == assembly
 
 
+def test_vep_rs_cache_unreadable_info_remains_failure(tmp_path):
+    params = DataCheckParams(
+        dataset="vep",
+        engine="vep-rs",
+        vep_cache=tmp_path / "cache",
+        vep_version="115",
+        assembly="GRCh38",
+    )
+    params.version_dir().mkdir(parents=True)
+    (params.version_dir() / "info.json").write_text("not JSON", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="info.json is unreadable") as error:
+        verify_vep_rs_cache(params)
+
+    result = CommandResult(command="data check")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None
+
+
 @pytest.mark.parametrize("build", ["hg38", "hg19"])
-def test_sv_frequency_missing_table_hint_parses_as_data_get(tmp_path, build):
+def test_sv_frequency_missing_table_is_prerequisite_with_data_get_hint(tmp_path, build):
     params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf")
-    with pytest.raises(WGSExtractError, match="REQUIRED DATA MISSING") as error:
+    with pytest.raises(CodedError, match="REQUIRED DATA MISSING") as error:
         sv_frequency._tables(params, str(tmp_path), build)
 
+    result = CommandResult(command="annotate gnomad-sv")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "public_data_missing"
     args = _parse_recovery_hint(str(error.value))
     assert args.dataset == "gnomad-sv"
 
