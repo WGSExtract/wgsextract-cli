@@ -25,7 +25,7 @@ ANNOTATION_TRACK_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "cadd": ("cadd_tsv_path", "cadd", (".tsv.gz",)),
     "cadd_indel": ("cadd_indel_tsv_path", "cadd_indel", (".tsv.gz",)),
     "gerp": ("gerp_bigwig_path", "gerp", (".bw", ".bigWig")),
-    # The v4.1 allele-frequency table (`ref gnomad --release 4.1`) wins over
+    # The v4.1 allele-frequency table (`data get gnomad --release 4.1`) wins over
     # the v2.1.1 exome VCF when both are installed.
     "gnomad": ("gnomad_vcf_path", "gnomad", (".tsv.gz", ".vcf.bgz", ".vcf.gz")),
     "spliceai": ("spliceai_vcf_path", "spliceai", (".vcf.gz", ".vcf.bgz")),

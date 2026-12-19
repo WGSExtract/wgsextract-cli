@@ -659,12 +659,45 @@ def _ancestry_admixture_tools(args: argparse.Namespace) -> list[str]:
     return []
 
 
+def _data_get_tools(args: argparse.Namespace) -> list[str]:
+    ds = getattr(args, "dataset", None)
+    if ds == "vep":
+        return _vep_tools(args, download=True)
+    if ds == "acmg-data":
+        return (
+            []
+            if getattr(args, "dry_run", False)
+            else ["bcftools", "bgzip", "fastvep", "tabix"]
+        )
+    if ds == "gnomad-sv":
+        return ["bcftools", "bgzip", "tabix"]
+    if ds == "imputation":
+        return [
+            "bcftools",
+            "GLIMPSE2_chunk",
+            "GLIMPSE2_phase",
+            "GLIMPSE2_split_reference",
+            "tabix",
+        ]
+    if ds == "ybrowse":
+        return (
+            ["bgzip", "tabix", "bcftools", "samtools"]
+            if getattr(args, "grch37", False)
+            else ["bgzip", "tabix"]
+        )
+    if ds == "regulatory":
+        return ["bgzip", "tabix"]
+    if ds == "gnomad" and getattr(args, "release", None) in (None, "2.1.1"):
+        return ["tabix"]
+    return []
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "ancestry admixture": _ancestry_admixture_tools,
     "reads extract": _y_mt_extract_tools,
     "annotate vep": lambda args: _vep_tools(args, download=False),
-    "vep download": lambda args: _vep_tools(args, download=True),
+    "data get": _data_get_tools,
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "call small": _small_call_tools,
@@ -723,14 +756,16 @@ def command_tools(
     option selects (``--caller sniffles``, ``--plink2-check``), and those the
     command picks by its own rules (``call phase``'s default phaser, ``vep
     run``'s engine)."""
-    if getattr(args, "delete", False) is True:
-        return []  # `ref imputation --delete` removes files; it runs no tools.
+    if getattr(args, "delete", False) is True or command == "data remove":
+        return []  # Removal commands remove files; they run no external tools.
     if command == "inspect":
         return _inspect_tools(args)
     wanted = [*tools, *_chosen(args, optional)]
     if command == "call small" and getattr(args, "caller", None) == "gatk":
         wanted = [tool for tool in wanted if tool != "gatk"]
-    if command in ("annotate vep", "vep download"):
+    if command == "annotate vep" or (
+        command == "data get" and getattr(args, "dataset", None) == "vep"
+    ):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
         return _ftdna_repair_tools(args)

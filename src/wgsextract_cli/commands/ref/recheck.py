@@ -1,18 +1,18 @@
-"""``ref recheck``: compare recorded resource releases with the newest ones."""
+"""``data recheck``: compare recorded resource releases with the newest ones."""
 
 import shlex
 
-from wgsextract_cli.api._ref_recheck import RefRecheckParams
+from wgsextract_cli.api._specs.data import DataRecheckParams
 from wgsextract_cli.core import release_recheck
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.config import config_args
 from wgsextract_cli.core.results import current_result, human_output
 
 
-def run_recheck(params: RefRecheckParams) -> None:
+def run_recheck(params: DataRecheckParams) -> None:
     manifests = [p.expanduser().absolute() for p in params.manifests]
     command = shlex.join(
-        ["wgsextract", *config_args(), "ref", "recheck", *map(str, manifests)]
+        ["wgsextract", *config_args(), "data", "recheck", *map(str, manifests)]
     )
     answers = params.answers.expanduser().absolute() if params.answers else None
     document, fetched = release_recheck.recheck(

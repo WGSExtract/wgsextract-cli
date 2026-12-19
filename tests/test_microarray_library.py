@@ -1,4 +1,4 @@
-"""microarray on a library set up the normal way (`ref bootstrap` + a genome).
+"""microarray on a library set up the normal way (`data get bootstrap` + a genome).
 
 The test genome ships its own target file, so the rest of the suite never ran
 microarray against a library: there it once resolved the bootstrap's chrY-only
@@ -43,7 +43,7 @@ def _fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _library(root: Path) -> tuple[Path, str]:
     """A reference library: genomes/hg19.fa (a 5 kb chr1, each marker an A) and
-    the 23andMe v3 chip template, as `ref bootstrap` lays them out."""
+    the 23andMe v3 chip template, as `data get bootstrap` lays them out."""
     rng = random.Random(7)
     seq = [rng.choice("ACGT") for _ in range(5000)]
     for _, pos, _ in MARKERS:
@@ -225,7 +225,7 @@ def test_2609_a_library_without_bootstrap_v1_is_refused(
 
     assert run.returncode == 2, run.stderr
     message = json.loads(run.stdout)["error"]["message"]
-    assert "reference bootstrap v1" in message and "ref bootstrap" in message
+    assert "reference bootstrap v1" in message and "data get bootstrap" in message
     assert not list(tmp_path.glob("out/*.txt"))
 
 
@@ -249,7 +249,7 @@ def test_2609_a_legacy_ucsc_chain_is_not_read(
 
     assert run.returncode == 2, run.stderr
     message = json.loads(run.stdout)["error"]["message"]
-    assert "GRCh38_to_GRCh37.chain.gz" in message and "ref bootstrap" in message
+    assert "GRCh38_to_GRCh37.chain.gz" in message and "data get bootstrap" in message
 
 
 def test_ref_outside_the_library_still_finds_the_library_liftover_chain(

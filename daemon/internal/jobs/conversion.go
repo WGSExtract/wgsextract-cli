@@ -24,7 +24,7 @@ func isExclusiveRemovalOp(op string) bool {
 	return op == RemoveSourceOp || op == ReferenceRemovalOp
 }
 
-// conversionGuard ports src/wgsextract_cli/server/conversion_jobs.py:ConversionJobs.
+// conversionGuard serializes conversion verification and source removal per file.
 // All methods except sign() require the owning Manager's mutex to be held.
 type conversionGuard struct {
 	key          [32]byte

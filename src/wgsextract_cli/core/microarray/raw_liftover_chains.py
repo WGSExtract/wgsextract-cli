@@ -1,7 +1,7 @@
 """Which reference builds a consumer microarray RAW file can be lifted to.
 
 Builds are NCBI36 (hg18), GRCh37 (hg19), GRCh38 (hg38) and T2T CHM13 v2.0.
-Each step is one pinned liftOver chain ``ref bootstrap`` installs: Ensembl's
+Each step is one pinned liftOver chain ``data get bootstrap`` installs: Ensembl's
 between NCBI36, GRCh37 and GRCh38, and the T2T consortium's CHM13 v2.0 chains
 (core/liftover_chains.py). A pair without a direct chain goes through GRCh37
 (or GRCh38) when both steps exist. A chain is never inverted: the reverse

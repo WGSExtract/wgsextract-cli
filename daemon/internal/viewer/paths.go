@@ -53,8 +53,7 @@ func IsMissingViewerPath(err error) bool {
 // PathAuthorizer resolves and authorizes a local viewer file path.
 type PathAuthorizer func(file string) (string, error)
 
-// IsLocalViewerPath validates an absolute local path without NUL bytes, ".." segments, or UNC prefixes,
-// matching isLocalViewerPath in gui/app/web/src/server/viewer-scope.ts.
+// IsLocalViewerPath validates an absolute local path without NUL bytes, ".." segments, or UNC prefixes.
 func IsLocalViewerPath(file string) bool {
 	if file == "" || strings.ContainsRune(file, 0) {
 		return false
@@ -92,7 +91,6 @@ func pathHasDotDot(file string) bool {
 }
 
 // LocalViewerPath validates any explicit user-chosen local file: absolute, no traversal, canonical regular file.
-// Matches localViewerPath in gui/app/web/src/server/viewer-files.ts.
 func LocalViewerPath(file string) (string, error) {
 	if !filepath.IsAbs(file) || strings.ContainsRune(file, 0) || pathHasDotDot(file) {
 		return "", &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
@@ -130,7 +128,6 @@ func LocalViewerPath(file string) (string, error) {
 
 // GuardedViewerPath verifies that BOTH the requested spelling AND canonical symlink target
 // reside inside the SAME configured library root directory, and that the target is a regular file.
-// Matches guardedViewerPath in gui/app/web/src/server/viewer-files.ts.
 func GuardedViewerPath(file string, roots []string) (string, error) {
 	if !filepath.IsAbs(file) || strings.ContainsRune(file, 0) || pathHasDotDot(file) {
 		return "", &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
@@ -703,7 +700,6 @@ type pinnedScopeRoot struct {
 }
 
 // Scope pins canonical discovery root identities without following replacement symlinks.
-// Matches viewerScope in gui/app/web/src/server/viewer-scope.ts.
 type Scope struct {
 	pinned map[int][]pinnedScopeRoot
 }
@@ -829,8 +825,7 @@ func (sc *Scope) Authorize(file string, allowIndexSymlink bool) (string, error) 
 	return "", &auth.HTTPError{Status: http.StatusForbidden, Message: "trackDenied"}
 }
 
-// SameViewerOutput reports whether expected refers to the same canonical regular file as actual,
-// matching sameViewerOutput in gui/app/web/src/server/viewer-scope.ts.
+// SameViewerOutput reports whether expected refers to the same canonical regular file as actual.
 func SameViewerOutput(expected, actual string) (bool, error) {
 	if !IsLocalViewerPath(expected) {
 		return false, nil
@@ -859,8 +854,7 @@ func SameViewerOutput(expected, actual string) (bool, error) {
 	return savedIsFile && savedID.ino != 0 && sameDirIdentity(savedID, openedID), nil
 }
 
-// RecordedTime parses an ISO-8601 receipt mtime string into nanoseconds with microsecond precision,
-// matching recordedTime in gui/app/web/src/server/saved-file-mtime.ts.
+// RecordedTime parses an ISO-8601 receipt mtime string into nanoseconds with microsecond precision.
 func RecordedTime(mtime string) (int64, bool) {
 	if strings.TrimSpace(mtime) == "" {
 		return 0, false
@@ -884,8 +878,7 @@ func RecordedTime(mtime string) (int64, bool) {
 	return ms*1_000_000 + residualMicros*1_000, true
 }
 
-// MatchesRecordedMtime checks whether actual mtimeNs is within +/-1000ns of recorded,
-// matching matchesRecordedMtime in gui/app/web/src/server/saved-file-mtime.ts.
+// MatchesRecordedMtime checks whether actual mtimeNs is within +/-1000ns of recorded.
 func MatchesRecordedMtime(mtimeNs int64, recorded int64, hasRecorded bool) bool {
 	if !hasRecorded {
 		return true

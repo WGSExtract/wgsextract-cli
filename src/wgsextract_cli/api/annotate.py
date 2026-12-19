@@ -27,8 +27,7 @@ from __future__ import annotations
 from wgsextract_cli.core.results import CommandResult
 
 from ._runtime import CancelToken, ProgressCallback, execute
-from ._specs.vep import AnnotateVepParams as AnnotateVepParams
-from ._specs.vep import engine_param as engine_param
+from ._vep_shared import engine_param as engine_param
 from .vcf_specs.annotations import (
     AnnotateAlphamissenseParams as AnnotateAlphamissenseParams,
 )
@@ -44,6 +43,7 @@ from .vcf_specs.annotations import AnnotatePhylopParams as AnnotatePhylopParams
 from .vcf_specs.annotations import AnnotateRegulatoryParams as AnnotateRegulatoryParams
 from .vcf_specs.annotations import AnnotateRevelParams as AnnotateRevelParams
 from .vcf_specs.annotations import AnnotateSpliceaiParams as AnnotateSpliceaiParams
+from .vcf_specs.annotations import AnnotateVepParams as AnnotateVepParams
 from .vcf_specs.files import AnnotateCustomParams as AnnotateCustomParams
 
 # Keep the public helper in the generated API reference.

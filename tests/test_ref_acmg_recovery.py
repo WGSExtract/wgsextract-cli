@@ -72,7 +72,7 @@ def test_a_failed_source_is_reported_and_a_rerun_builds_only_it(
     )
 
     with pytest.raises(api.CommandFailed, match="phylop_chr1"):
-        api.ref.acmg_data(_params(library))
+        api.data.get(_params(library))
     built = _manifest(library)["databases"]
     assert "phylop_chr1" not in built and "gnomad_chr1" in built
 
@@ -81,13 +81,13 @@ def test_a_failed_source_is_reported_and_a_rerun_builds_only_it(
         f"{_md5(phylop)}  chr1.phyloP100way.wigFix.gz\n".encode()
     )
     publishers.requests.clear()
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
     assert "phylop_chr1" in _manifest(library)["databases"]
     # Only phyloP's checksum list and file were fetched again.
     assert _gets(publishers) == 2
 
     publishers.requests.clear()
-    result = api.ref.acmg_data(_params(library))
+    result = api.data.get(_params(library))
     assert _gets(publishers) == 0
     assert "nothing to do" in result.text
 
@@ -119,7 +119,7 @@ def test_1844_cancelled_revel_read_does_not_report_a_failed_build(
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", ResourceWarning)
-            result = api.ref.acmg_data(
+            result = api.data.get(
                 _params(library, threads=1), cancel=cancel, check=False
             )
             gc.collect()

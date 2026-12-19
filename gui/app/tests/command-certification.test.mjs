@@ -38,6 +38,10 @@ for (const mode of ["basic", "advanced"]) {
                     }
                     assert.ok(description,`${page.id}/${section.id}/${action.id} has no CLI certification`);
                     const { path, level } = description;
+                    const argv = action.command?.arguments;
+                    if (argv?.[0] === "data") {
+                        assert.equal(path, `data ${argv[1]}`, `${action.id} should use the verb's certification`);
+                    }
                     assert.ok(certificationStrings[`${level}.tooltip`], `No help text for ${level}`);
                     if (mode === "basic" && level !== "Experimental") {
                         assert.equal(badge, undefined, `${path} should omit its ${level} badge in Basic`);

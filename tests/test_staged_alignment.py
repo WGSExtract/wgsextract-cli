@@ -1521,3 +1521,50 @@ def test_issue872_event_cancellation_reaps_staged_sort_child(tmp_path):
     finally:
         done.set()
         thread.join(timeout=2)
+
+
+@needs_tools("bwa", "samtools", "samblaster")
+@pytest.mark.usefixtures("_in_process_staged_worker")
+def test_cli15_staged_checkpoint_uses_level1_and_threaded_decode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _: usage._replace(free=4 * 1024**3)
+    )
+    reads = prepare_short_reads(tmp_path)
+    mapper = [
+        "bwa", "mem", "-t", "1", "-R", read_group("reads"),
+        Path(reads.ref), Path(reads.r1), Path(reads.r2),
+    ]  # fmt: skip
+    seen: dict[str, list[list[str]]] = {}
+    real_pipeline = staged_alignment_mod.run_pipeline
+
+    def spy_pipeline(stages: Sequence[Any], **kwargs: Any) -> None:
+        desc = str(kwargs.get("description", ""))
+        seen[desc] = [[str(a) for a in stage] for stage in stages]
+        return real_pipeline(stages, **kwargs)
+
+    monkeypatch.setattr(staged_alignment_mod, "run_pipeline", spy_pipeline)
+    output = str(tmp_path / "out.cram")
+    run_staged_alignment(
+        [mapper],
+        output,
+        output,
+        threads="3",
+        compression_threads="3",
+        memory="16M",
+        fmt="CRAM",
+        ref=reads.ref,
+        index_suffixes=bwa_index_suffixes("bwa"),
+        expected_reads=280,
+        output_profile="default",
+    )
+
+    write_stage = seen["Staged Metal alignment"][-1]
+    assert "--output-fmt-option" in write_stage
+    assert write_stage[write_stage.index("--output-fmt-option") + 1] == "level=1"
+
+    decode_stage = seen["Staged duplicate marking/sorting"][0]
+    assert "-@" in decode_stage
+    assert decode_stage[decode_stage.index("-@") + 1] == "2"

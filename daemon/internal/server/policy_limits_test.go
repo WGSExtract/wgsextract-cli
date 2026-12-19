@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
@@ -106,6 +107,13 @@ func TestServerConstantsMatchCentralPolicy(t *testing.T) {
 	}
 	if maxBrowseQueryParamLength != limits.Library.MaxBrowsePathLength {
 		t.Fatalf("maxBrowseQueryParamLength = %d, want %d", maxBrowseQueryParamLength, limits.Library.MaxBrowsePathLength)
+	}
+	if library.MaxDepth != limits.Library.MaxDepth ||
+		library.MaxEntries != limits.Library.MaxEntries ||
+		library.MaxFiles != limits.Library.MaxFiles {
+		t.Fatalf("library scan bounds = (%d, %d, %d), want (%d, %d, %d)",
+			library.MaxDepth, library.MaxEntries, library.MaxFiles,
+			limits.Library.MaxDepth, limits.Library.MaxEntries, limits.Library.MaxFiles)
 	}
 
 	if rerunApprovalLifetime != time.Duration(limits.Jobs.RerunApprovalLifetimeSeconds)*time.Second ||

@@ -3,7 +3,7 @@
 Install the opt-in GRCh38 track, then annotate a VCF or BCF:
 
 ```sh
-wgsextract ref gtex --download
+wgsextract data get gtex
 wgsextract annotate gtex --input sample.vcf.gz --outdir annotations
 ```
 
@@ -54,7 +54,7 @@ the person whose VCF was annotated, causality or ACMG evidence.
 Select one GTEx tissue ID with `--pairs TISSUE` instead of using SuSiE:
 
 ```sh
-wgsextract ref gtex --pairs Whole_Blood --download
+wgsextract data get gtex --pairs Whole_Blood
 wgsextract annotate gtex --input sample.vcf.gz --pairs Whole_Blood --outdir annotations
 wgsextract annotate chain --input sample.vcf.gz --annotations gtex --pairs Whole_Blood
 ```
@@ -81,7 +81,7 @@ GTEx provides the significant-pair files in a single archive, not as
 separate tissue downloads. The installer uses only the requested tissue's
 Parquet and gzipped eGenes files and keeps only that tissue's SQLite track
 and receipt. Allow at least 4 GB of free disk space for installation. Run
-`wgsextract ref gtex --pairs Whole_Blood` to verify the installed tissue
+`wgsextract data get gtex --pairs Whole_Blood` to verify the installed tissue
 without downloading. These v10 data are not the current GTEx release.
 
 ## Installation, privacy and terms
@@ -91,7 +91,7 @@ without downloading. These v10 data are not the current GTEx release.
 from Google Cloud Storage (174 MB, 50 tissue tables). The archive is pinned
 to SHA-256 `294891d94fa04556963fb67434ca33bf5f92a236d4f05ea208c3d9b4b13f211f`.
 There is no transfer of sample data and no controlled-access GTEx data
-are used. Without `--download`, `ref gtex` verifies the installed database
+are used. Without `--download`, `data get gtex` verifies the installed database
 against its JSON checksum receipt. Annotation verifies that checksum too.
 `ref status` reports whether the SuSiE track is present, and `tools needs`
 shows how to install the selected GTEx track. Annotation never fetches

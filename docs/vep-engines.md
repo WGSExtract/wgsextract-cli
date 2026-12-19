@@ -4,7 +4,7 @@
 
 `annotate vep --assembly GRCh37` and deprecated `--vep-assembly GRCh37`
 select the same build. Conflict warnings use canonical `--assembly` for
-either spelling. `vep download --assembly` selects the cache build;
+either spelling. `data get vep --assembly` selects the cache build;
 `--mirror uk` (default) or `--mirror ebi` chooses its download mirror.
 
 ## Choosing an engine
@@ -16,7 +16,7 @@ either spelling. `vep download --assembly` selects the cache build;
 | What it is | [vep-rs](https://github.com/natera-open-source/vep-rs) 0.5, a Rust reimplementation of Ensembl VEP 116 | [Ensembl VEP](https://www.ensembl.org/info/docs/tools/vep/) 116, Perl |
 | Platforms | Linux, macOS, **native Windows** | Linux, macOS |
 | Pixi environment | `vep-rs` | `vep` |
-| Cache | its own, built from Ensembl's files by `vep download` | Ensembl's indexed cache, `vep download --engine ensembl` |
+| Cache | its own, built from Ensembl's files by `data get vep` | Ensembl's indexed cache, `data get vep --engine ensembl` |
 
 Choose the engine per run with `--engine`, or for every run with `vep_engine` in
 `config.toml`:
@@ -26,8 +26,8 @@ vep_engine = "ensembl"
 ```
 
 ```bash
-wgsextract vep download --assembly GRCh38   # vep-rs's cache
-wgsextract vep verify --assembly GRCh38
+wgsextract data get vep --assembly GRCh38   # vep-rs's cache
+wgsextract data check vep --assembly GRCh38
 wgsextract annotate vep --input sample.vcf.gz
 wgsextract annotate vep --engine ensembl --input sample.vcf.gz
 ```
@@ -52,11 +52,11 @@ annotates those records without recalling variants.
 vep-rs became the default after Ensembl VEP. If you choose no engine, have
 no vep-rs cache, and Ensembl VEP and its cache are installed, `annotate vep`
 keeps using Ensembl VEP. It warns `vep_engine_fallback` with the switch:
-`wgsextract vep download` builds vep-rs's cache, and `--engine ensembl` or
+`wgsextract data get vep` builds vep-rs's cache, and `--engine ensembl` or
 `vep_engine = "ensembl"` keeps Ensembl VEP and silences the warning. A run
 without the selected engine's local cache fails with `vep_cache_missing`, as
 does an Ensembl cache missing its metadata or chromosome directories.
-Download the matching release and assembly with `wgsextract vep download`
+Download the matching release and assembly with `wgsextract data get vep`
 (`--engine ensembl` for Ensembl VEP), then rerun annotation. Neither engine
 falls back to the online Ensembl database.
 
@@ -64,7 +64,7 @@ falls back to the online Ensembl database.
 
 Measured on HG002 (5.3 million bcftools calls), GRCh38, Ensembl release 116,
 with `--everything`, on a Linux x64 desktop. "Default cache" is the vep-rs cache
-`vep download` builds, with known variants; "no-variants cache" is the same
+`data get vep` builds, with known variants; "no-variants cache" is the same
 built with `--no-variations`.
 
 | | vep-rs, default cache | vep-rs, no-variants cache | Ensembl VEP |
@@ -81,19 +81,19 @@ built with `--no-variations`.
 vep-rs keeps each chromosome's transcripts in memory once it has read them, so
 memory grows to the 7.5 GB above over a whole genome, whatever `--fork`;
 one chromosome's VCF needs about 1 GB. A 16 GB computer runs a whole genome;
-8 GB is not enough. `vep download` refuses a cache folder without room for the
-build, and `vep download` and `annotate vep` report a memory preflight.
+8 GB is not enough. `data get vep` refuses a cache folder without room for the
+build, and `data get vep` and `annotate vep` report a memory preflight.
 
 ## The vep-rs cache
 
-`vep download` (engine vep-rs) downloads Ensembl's GFF3 gene set, protein and
+`data get vep` (engine vep-rs) downloads Ensembl's GFF3 gene set, protein and
 genome FASTA and table dumps for the release and, unless `--no-variations`,
 its variation VCFs, several files at a time. It checks each against Ensembl's
 `CHECKSUMS` and builds the cache with vep-rs's `vep-cache-builder` in
 `<vep cache>/vep-rs/homo_sapiens/<release>_<assembly>`, beside any Ensembl VEP
 cache. An interrupted download resumes; the old cache is replaced only once
-the new one is complete. `vep verify` checks every file against the
-checksums the builder wrote, and `vep delete` removes the cache and any
+the new one is complete. `data check vep` checks every file against the
+checksums the builder wrote, and `data remove vep` removes the cache and any
 unfinished download.
 
 ## T2T-CHM13v2.0
@@ -102,11 +102,11 @@ vep-rs also annotates T2T-CHM13v2.0 (`chm13v2.0`) VCFs; Ensembl VEP has no
 CHM13 cache here, so `--engine ensembl` refuses the assembly.
 
 ```bash
-wgsextract vep download --assembly T2T-CHM13v2.0
+wgsextract data get vep --assembly T2T-CHM13v2.0
 wgsextract annotate vep --input sample.chm13.vcf.gz   # the assembly is read from the VCF
 ```
 
-`vep download` builds the cache from Ensembl's T2T-CHM13v2.0 gene set
+`data get vep` builds the cache from Ensembl's T2T-CHM13v2.0 gene set
 (GCA_009914755.4, rapid release `2022_07`, GENCODE 38 projected onto CHM13 for
 the HPRC; Ensembl data, free to use without restriction): its GFF3, GTF,
 protein and genome FASTA, about 1 GB of downloads, each checked against the
@@ -118,7 +118,7 @@ VCF's contig lengths; `--assembly T2T-CHM13v2.0` names it outright.
 What a CHM13 cache lacks, beyond the GRCh38 gaps below:
 
 - **Known variants** (`Existing_variation`, frequencies, ClinVar columns):
-  Ensembl publishes none in a form the builder reads. `vep download` warns
+  Ensembl publishes none in a form the builder reads. `data get vep` warns
   `vep_variations_unavailable` and `annotate vep` warns `vep_cache_gaps`.
 - **MANE, CCDS, protein domains, `GENE_PHENO`**: these come from Ensembl's
   table dumps, which the rapid release doesn't have. The canonical transcript
@@ -174,7 +174,7 @@ Agreement per (variant, transcript) pair, where Ensembl VEP has a value:
 
 - **PICK.** On the whole genome, 0.04% of pairs (23,910 of 61.45 million)
   pick differently. These come from records where Ensembl VEP picks a
-  regulatory-feature row, which a cache built by `vep download` doesn't hold;
+  regulatory-feature row, which a cache built by `data get vep` doesn't hold;
   vep-rs picks the intergenic or transcript row there. The chr1 comparison ran
   Ensembl VEP without regulatory features, so it agreed on every pick. In `vcf export` this
   changes the consequence of those records, from `regulatory_region_variant` or

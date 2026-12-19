@@ -13,10 +13,15 @@ from wgsextract_cli.core.constants import (
     BOOTSTRAP_VERSION,
 )
 from wgsextract_cli.core.resource_mirrors import resources as mirror_catalog
+from wgsextract_cli.core.utils import UsageError
 
 
 def _status(**fields):
     return api.ref.status(RefStatusParams(**fields)).details
+
+
+def _check(dataset: str, **fields):
+    return api.data.check(api.DataCheckParams(dataset=dataset, **fields)).details
 
 
 def test_ref_status_reports_gui_library_values(tmp_path):
@@ -75,7 +80,7 @@ def test_inventory_keeps_offline_resource_builds_separate(tmp_path):
     assert status["managedResources"]["hg19"]["gene-map"] == "missing"
     assert status["managedResources"]["hg19"]["dbsnp"] == "unindexed"
     assert status["testGenome"]["status"] == "missing"
-    check = _status(ref=library, verify_resource="gene-map", resource_build="hg38")
+    check = _check("gene-map", ref=library, build="hg38")
     assert check["status"] == "verified"
 
 
@@ -471,18 +476,10 @@ def test_2194_inventory_reports_resource_sizes_and_verifies_resources(
     status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     assert status["resourceSizes"]["clinvar"] > 0
 
-    assert (
-        _status(ref=library, verify_resource="clinvar", resource_build="hg38")["status"]
-        == "verified"
-    )
-    assert (
-        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")[
-            "status"
-        ]
-        == "verified"
-    )
+    assert _check("clinvar", ref=library, build="hg38")["status"] == "verified"
+    assert _check("bootstrap", ref=library)["status"] == "verified"
     with pytest.raises(api.CommandFailed, match="missing"):
-        _status(ref=library, verify_resource="ancestry", resource_build="hg38")
+        _check("ancestry", ref=library)
 
 
 @needs_htslib
@@ -530,12 +527,7 @@ def test_2194_verify_tabix_checks_index_manifest_and_truncation(
             ),
             encoding="utf-8",
         )
-    assert (
-        _status(ref=library, verify_resource="pharmgkb", resource_build="hg38")[
-            "status"
-        ]
-        == "verified"
-    )
+    assert _check("pharmgkb", ref=library, build="hg38")["status"] == "verified"
     # Replace .tbi with a different valid tabix index.
     other = tmp_path / "other.vcf"
     other.write_text(
@@ -547,7 +539,7 @@ def test_2194_verify_tabix_checks_index_manifest_and_truncation(
     other_gz = Path(bgzip_index(other))
     pgkb_tbi.write_bytes(Path(f"{other_gz}.tbi").read_bytes())
     with pytest.raises(api.CommandFailed, match="SHA-256"):
-        _status(ref=library, verify_resource="pharmgkb", resource_build="hg38")
+        _check("pharmgkb", ref=library, build="hg38")
 
     # 2) Without a manifest, a truncated BGZF data file with an intact .tbi must fail.
     clinvar = downloads / "clinvar_hg38.vcf"
@@ -558,14 +550,11 @@ def test_2194_verify_tabix_checks_index_manifest_and_truncation(
         encoding="utf-8",
     )
     clinvar_gz = Path(bgzip_index(clinvar))
-    assert (
-        _status(ref=library, verify_resource="clinvar", resource_build="hg38")["status"]
-        == "verified"
-    )
+    assert _check("clinvar", ref=library, build="hg38")["status"] == "verified"
     # Strip the trailing 28-byte BGZF EOF block; tabix -l still lists chr1 from .tbi.
     clinvar_gz.write_bytes(clinvar_gz.read_bytes()[:-28])
     with pytest.raises(api.CommandFailed, match="truncated"):
-        _status(ref=library, verify_resource="clinvar", resource_build="hg38")
+        _check("clinvar", ref=library, build="hg38")
 
 
 def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
@@ -587,7 +576,7 @@ def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
     inv = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     assert inv["bootstrap"]["installed"] is True
     with pytest.raises(api.CommandFailed, match="missing required file"):
-        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+        _check("bootstrap", ref=library)
 
     # Complete bootstrap with pinned chains and recorded run manifest verifies cleanly.
     created = _populate_verified_bootstrap(library, monkeypatch)
@@ -610,18 +599,13 @@ def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
         ),
         encoding="utf-8",
     )
-    assert (
-        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")[
-            "status"
-        ]
-        == "verified"
-    )
+    assert _check("bootstrap", ref=library)["status"] == "verified"
 
     # Corrupted template caught by recorded bootstrap manifest integrity check.
     original_template = template.read_bytes()
     template.write_bytes(b"CORRUPTED-TEMPLATE-DATA\n")
     with pytest.raises(api.CommandFailed, match="size|digest"):
-        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+        _check("bootstrap", ref=library)
     template.write_bytes(original_template)
 
     # Corrupted pinned chain caught offline by SHA-256 check.
@@ -629,7 +613,7 @@ def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
     original_chain = chain.read_bytes()
     chain.write_bytes(b"tampered-chain\n")
     with pytest.raises(api.CommandFailed, match="SHA-256"):
-        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+        _check("bootstrap", ref=library)
     chain.write_bytes(original_chain)
 
     # Bootstrap v1 requires every Ensembl chain too (#2609).
@@ -637,13 +621,13 @@ def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
     original_ensembl = ensembl.read_bytes()
     ensembl.unlink()
     with pytest.raises(api.CommandFailed, match="NCBI36_to_GRCh37"):
-        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+        _check("bootstrap", ref=library)
     ensembl.write_bytes(original_ensembl)
 
     # Missing ploidy file fails Verify even when marker is present.
     created["ploidy_hg38.txt"].unlink()
     with pytest.raises(api.CommandFailed, match="ploidy_hg38.txt"):
-        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+        _check("bootstrap", ref=library)
 
 
 @needs_htslib
@@ -683,60 +667,29 @@ def test_2194_verify_gnomad_selects_requested_release(tmp_path: Path) -> None:
     bgzip_index(hg19_vcf_src)
 
     assert (
-        _status(
-            ref=library,
-            verify_resource="gnomad",
-            resource_build="hg38",
-            resource_release="4.1",
-        )["release"]
-        == "4.1"
+        _check("gnomad", ref=library, build="hg38", release="4.1")["release"] == "4.1"
     )
     assert (
-        _status(
-            ref=library,
-            verify_resource="gnomad",
-            resource_build="hg38",
-            resource_release="2.1.1",
-        )["release"]
+        _check("gnomad", ref=library, build="hg38", release="2.1.1")["release"]
         == "2.1.1"
     )
     assert (
-        _status(
-            ref=library,
-            verify_resource="gnomad",
-            resource_build="hg19",
-            resource_release="2.1.1",
-        )["status"]
+        _check("gnomad", ref=library, build="hg19", release="2.1.1")["status"]
         == "verified"
     )
 
     # Corrupt v2.1.1 GRCh38 while keeping v4.1 valid: verifying 2.1.1 must fail, 4.1 still passes.
     v211_hg38.write_bytes(v211_hg38.read_bytes()[:-28])
     assert (
-        _status(
-            ref=library,
-            verify_resource="gnomad",
-            resource_build="hg38",
-            resource_release="4.1",
-        )["status"]
+        _check("gnomad", ref=library, build="hg38", release="4.1")["status"]
         == "verified"
     )
     with pytest.raises(api.CommandFailed, match="truncated"):
-        _status(
-            ref=library,
-            verify_resource="gnomad",
-            resource_build="hg38",
-            resource_release="2.1.1",
-        )
+        _check("gnomad", ref=library, build="hg38", release="2.1.1")
 
     # v4.1 is GRCh38-only.
-    with pytest.raises(api.CommandFailed, match="GRCh38"):
-        _status(
-            ref=library,
-            verify_resource="gnomad",
-            resource_build="hg19",
-            resource_release="4.1",
-        )
+    with pytest.raises(UsageError, match="GRCh38"):
+        _check("gnomad", ref=library, build="hg19", release="4.1")
 
 
 def test_2247_inventory_reports_gnomad_state_per_release(tmp_path: Path) -> None:

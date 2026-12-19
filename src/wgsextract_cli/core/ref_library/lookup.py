@@ -98,7 +98,14 @@ def local_ref_path(value: str | None, sep: str | None = None) -> str:
 def restricted_hts_env(
     command: Sequence[str], env: Mapping[str, str] | None
 ) -> Mapping[str, str] | None:
-    """Keep HTSlib offline unless network policy allows its explicit URL."""
+    """Keep HTSlib offline unless network policy allows its explicit URL,
+    and ensure direct calls into an unactivated Pixi ``sys.prefix`` see its
+    bin and JVM environment."""
+    from wgsextract_cli.core._pixi_env import pixi_subprocess_env
+
+    inherited = os.environ if env is None else env
+    adjusted = pixi_subprocess_env(command, inherited)
+    effective = env if adjusted is None else adjusted
 
     def executable_name(arg: str) -> str:
         name, suffix = ntpath.splitext(ntpath.basename(arg).casefold())
@@ -109,14 +116,13 @@ def restricted_hts_env(
         executable == "pixi"
         and any(executable_name(arg) in _HTS_TOOLS for arg in command[1:])
     ):
-        return env
+        return effective
     # A URL passed by the caller is explicit; a URL hidden in a local CRAM
     # header or a reference search path must not enable network access.
     explicit_remote = any(
         arg.lower().startswith(("http://", "https://")) for arg in command[1:]
     )
-    inherited = os.environ if env is None else env
-    child = dict(inherited)
+    child = dict(inherited if adjusted is None else adjusted)
     if os.name == "nt":
         child = {key.upper(): value for key, value in child.items()}
     child[REF_PATH] = local_ref_path(child.get(REF_PATH))

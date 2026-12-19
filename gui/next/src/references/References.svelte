@@ -119,7 +119,7 @@
       .filter(
         (job) =>
           job.status === "succeeded" &&
-          /^(?:ref\/(?!status$|list$)|vep\/|library\/examples$)/.test(job.op) &&
+          /^(?:(?:ref|data)\/(?!status$|list$)|library\/examples$)/.test(job.op) &&
           (job.op !== "library/examples" ||
             job.lane === "download" ||
             job.destructive === true ||

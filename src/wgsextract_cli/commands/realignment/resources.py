@@ -148,7 +148,12 @@ def _long_read_disk(
     if plan:
         chunk = long_read_disk(input_path, max(plan.sizes), output_format, sort_buffer)
         phases = chunked_disk_phases(
-            disk.output, disk.spill, chunk.spill, plan, sequences or []
+            disk.output,
+            disk.chunk_groups,
+            disk.spill,
+            chunk.spill,
+            plan,
+            sequences or [],
         )
         output_peak = max(phase[0] for phase in phases)
         spill = max(phase[1] for phase in phases)
@@ -171,10 +176,10 @@ def _long_read_disk_requirements(
 ) -> list[tuple[str, int]]:
     """Long reads stream into the aligner without a collate: the peak is the
     sorter's spills beside its output, and an extracted FASTQ when kept. A
-    chunked alignment (``plan``) spills one chunk at a time, but keeps the
-    aligner's index of ``reference`` and, while it assembles the output, one
-    group beside it; ``done_bytes`` of that are already in its work
-    directory."""
+    chunked alignment (``plan``) spills one chunk at a time, but keeps level-1
+    BAM groups of every chunk and the aligner's index of ``reference`` beside
+    the output, then sorts one group at a time into the output's format;
+    ``done_bytes`` of that are already in its work directory."""
     disk = _long_read_disk(
         input_path,
         output_format=output_format,

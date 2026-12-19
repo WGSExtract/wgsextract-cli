@@ -240,7 +240,7 @@ def test_online_only_gtex_readiness_does_not_open_database(
         status, result = client.request(
             "POST",
             "/estimate",
-            {"op": "ref/gtex", "params": {"ref": str(tmp_path), "download": True}},
+            {"op": "data/get", "params": {"dataset": "gtex", "ref": str(tmp_path)}},
         )
         assert status == 200 and "download_bytes" in result["unknown"]
     assert attempts == []

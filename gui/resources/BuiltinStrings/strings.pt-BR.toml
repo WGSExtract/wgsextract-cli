@@ -1154,11 +1154,9 @@
 "next.data.field.batch-size" = "Tamanho do lote na chamada de variantes"  # i18n-source-hash:2d1112d5
 "next.data.field.batch-size-help" = "Reduza-o, por exemplo para 256, para diminuir o pico de memória sem alterar o modelo nem a precisão. Não se aplica ao Parabricks."  # i18n-source-hash:e23fd65a
 "next.data.field.bed" = "Regiões BED"  # i18n-source-hash:b0929310
-"next.data.field.bed-build" = "Build do arquivo BED"  # i18n-source-hash:de9f465a
 "next.data.field.before" = "Manifesto de resultado anterior"  # i18n-source-hash:b0c9f090
 "next.data.field.before-help" = "Escolha o manifesto de resultado da execução anterior, como o manifesto de um relatório pessoal salvo."  # i18n-source-hash:bf88ba87
 "next.data.field.bins" = "Relatório por faixas de profundidade"  # i18n-source-hash:494ee40b
-"next.data.field.cadd-build-help" = "Deixe em branco para GRCh38. Cada build tem cerca de 85 GB."  # i18n-source-hash:66e839b8
 "next.data.field.calibration-sex" = "Sexo da amostra para a calibração do chrX"  # i18n-source-hash:cb906393
 "next.data.field.calibration-sex-help" = "Substitui o sexo da amostra usado para calibrar o chrX."  # i18n-source-hash:ff885634
 "next.data.field.callable-depth-help" = "A profundidade de leitura que uma base de éxon precisa para contar como chamável."  # i18n-source-hash:beef9d73
@@ -1197,6 +1195,7 @@
 "next.data.field.coverage-wes-help" = "Medir a cobertura por alvo das regiões de exoma (WES) da biblioteca de referência para o build da entrada."  # i18n-source-hash:73c72c2a
 "next.data.field.cursor" = "Cursor de página"  # i18n-source-hash:9981a9df
 "next.data.field.cursor-help" = "Cole o cursor de página de uma consulta anterior para obter a próxima página."  # i18n-source-hash:ea7323fa
+"next.data.field.dataset" = "Conjunto de dados"  # i18n-source-hash:10526894
 "next.data.field.deepvariant-ont-help" = "Usa o modelo Nanopore, que só oferece suporte a leituras R10.4.1 e requer um computador x86-64."  # i18n-source-hash:fafd7755
 "next.data.field.delete" = "Excluir arquivos"  # i18n-source-hash:223d8539
 "next.data.field.delete-outputs" = "Excluir também saídas geradas"  # i18n-source-hash:20d31ade
@@ -2801,6 +2800,11 @@
 "next.jobs.task.bamRemoveSource" = "Remover original verificado"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Verificar conversão"  # i18n-source-hash:fa1474f8
 "next.jobs.task.checkTestGenome" = "Verificar genoma de teste"  # i18n-source-hash:27f77c23
+"next.jobs.task.dataCheck" = "Verificar conjunto de dados de referência"  # i18n-source-hash:93a450a2
+"next.jobs.task.dataGet" = "Baixar conjunto de dados de referência"  # i18n-source-hash:cd2c69a8
+"next.jobs.task.dataList" = "Listar conjuntos de dados de referência"  # i18n-source-hash:af2b27ca
+"next.jobs.task.dataRemove" = "Remover conjunto de dados de referência"  # i18n-source-hash:a1f9aab9
+"next.jobs.task.dataStatus" = "Status dos conjuntos de dados de referência"  # i18n-source-hash:2cfa5823
 "next.jobs.task.deleteTestGenome" = "Excluir genoma de teste"  # i18n-source-hash:5b49bb26
 "next.jobs.task.depsCheck" = "Verificar programas instalados"  # i18n-source-hash:87eb27df
 "next.jobs.task.depsList" = "Listar programas instalados"  # i18n-source-hash:2bae0046

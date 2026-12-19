@@ -25,7 +25,6 @@ from wgsextract_cli.core.raw.reader import (
     is_dfasta_path,
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.server.library import scan_library
 from wgsextract_cli.server.path_guard import PathGuard
 
 
@@ -165,14 +164,6 @@ def test_server_library_scan_and_readiness_for_dfasta(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    guard = PathGuard([root])
-    scan = scan_library(guard)
-    assert len(scan.people) == 1
-    files = scan.people[0]["files"]
-    assert len(files) == 1
-    entry = files[0]
-    assert entry["kind"] == "dFASTA"
-    assert entry["name"] == "alice.dfna"
 
     with _serve(tmp_path, [root]) as client:
         inv = _inventory(client)

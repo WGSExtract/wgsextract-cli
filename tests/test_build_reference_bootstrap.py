@@ -186,7 +186,7 @@ def test_bootstrap_build_drops_ybrowse_files_and_is_reproducible(tmp_path):
         chain = tar.extractfile("reference/hg19-chm13v2.chain").read()  # type: ignore[union-attr]
     assert chain == b"chain"
     assert "snps_hg38.vcf.gz (synthetic)" not in readme
-    assert "wgsextract ref ybrowse --install" in readme
+    assert "wgsextract data get ybrowse" in readme
     assert "wgsextract call y --ybrowse" in readme
     assert "Not included since reference bootstrap v9.9.9" in readme
     assert readme.startswith("Liftover chains:\r\n") and "\r\nExome BED:\r\n" in readme

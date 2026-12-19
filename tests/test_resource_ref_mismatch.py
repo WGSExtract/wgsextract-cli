@@ -201,9 +201,11 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
     work = tmp_path / "work"
     work.mkdir()
     with ThreadPoolExecutor(max_workers=1) as pool:
+        # A pre-normalized query skips the query's own stdin-fed bcftools norm
+        # stream, so the only stdin-fed children are the resource's consumers.
         result = pool.submit(
             normalized_inputs, sample, resource, str(ref), str(work), False,
-            columns=columns,
+            columns=columns, pre_normalized=True,
         )  # fmt: skip
         result.add_done_callback(lambda _: shutdown_finished.set())
         try:

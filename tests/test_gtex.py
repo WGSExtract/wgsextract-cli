@@ -139,7 +139,7 @@ def _installed_gtex_template(tmp_path_factory, _gtex_bundle_server):
     with pytest.MonkeyPatch.context() as mp:
         mp.setitem(entry, "upstream_url", server.url_for(name))
         mp.setitem(entry, "sha256", digest)
-        result = api.ref.gtex(api.RefGtexParams(ref=template, download=True))
+        result = api.data.get(api.DataGetParams(dataset="gtex", ref=template))
     (track,) = (file.path for file in result.outputs if file.role == "gtex_track")
     assert Path(track) == gtex_data.path(str(template))
     _reset_server(server, name, payload)
@@ -262,23 +262,30 @@ def test_1669_pair_install_and_ref_needs_are_tissue_specific(
     ]  # fmt: skip
     (need,) = check_command(args)
     assert need.id == "gtex-pairs"
-    assert (need.install_arguments or [])[-3:] == ["--pairs", tissue, "--download"]
-    with pytest.raises(api.CommandFailed, match=r"--pairs Whole_Blood --download"):
+    assert (need.install_arguments or [])[:3] == ["data", "get", "gtex"]
+    assert (need.install_arguments or [])[-2:] == ["--pairs", tissue]
+    with pytest.raises(api.CommandFailed, match=r"data get gtex.*--pairs Whole_Blood"):
         api.annotate.gtex(
             api.AnnotateGtexParams(input=sample, ref=library, pairs=tissue)
         )
     assert not server.requests
 
-    installed = api.ref.gtex(
-        api.RefGtexParams(ref=library, pairs=tissue, download=True)
+    installed = api.data.get(
+        api.DataGetParams(dataset="gtex", ref=library, pairs=tissue)
     )
     assert installed.details["gtex_source"]["tissue"] == tissue
     requests = list(server.requests)
     assert requests
     assert not check_command(args)
-    api.ref.gtex(api.RefGtexParams(ref=library, pairs=tissue, network="off"))
-    with pytest.raises(api.CommandFailed, match=r"--pairs Liver --download"):
-        api.ref.gtex(api.RefGtexParams(ref=library, pairs="Liver", network="off"))
+    api.data.check(
+        api.DataCheckParams(dataset="gtex", ref=library, pairs=tissue, network="off")
+    )
+    with pytest.raises(api.CommandFailed, match=r"data get gtex.*--pairs Liver"):
+        api.data.check(
+            api.DataCheckParams(
+                dataset="gtex", ref=library, pairs="Liver", network="off"
+            )
+        )
     assert server.requests == requests
 
 
@@ -288,7 +295,7 @@ def test_1669_pairs_are_exact_alt_and_use_the_egene_threshold(
 ):
     library = tmp_path / "library"
     tissue = "Whole_Blood"
-    api.ref.gtex(api.RefGtexParams(ref=library, pairs=tissue, download=True))
+    api.data.get(api.DataGetParams(dataset="gtex", ref=library, pairs=tissue))
     before = sample.read_bytes()
     common = {
         "input": sample, "ref": library, "outdir": tmp_path, "network": "off",
@@ -352,10 +359,10 @@ def test_1662_ref_gtex_needs_explicit_download(
 ):
     server, name = gtex_bundle
     library = tmp_path / "library"
-    params = api.RefGtexParams(ref=library)
-    with pytest.raises(api.CommandFailed, match=r"ref gtex.*--download"):
-        api.ref.gtex(params)
-    with pytest.raises(api.CommandFailed, match=r"ref gtex.*--download"):
+    params = api.DataCheckParams(dataset="gtex", ref=library)
+    with pytest.raises(api.CommandFailed, match=r"data get gtex"):
+        api.data.check(params)
+    with pytest.raises(api.CommandFailed, match=r"data get gtex"):
         api.annotate.gtex(api.AnnotateGtexParams(input=sample, ref=library))
     for operation in (["gtex"], ["chain", "--annotations", "gtex"]):
         rc, stdout, err = run_cli_in_process(
@@ -366,13 +373,17 @@ def test_1662_ref_gtex_needs_explicit_download(
         )  # fmt: skip
         assert rc == 0, err
         (need,) = json.loads(stdout)["details"]["missing"]
-        assert need["id"] == "gtex" and "--download" in need["installArguments"]
+        assert need["id"] == "gtex" and need["installArguments"][:3] == [
+            "data",
+            "get",
+            "gtex",
+        ]
     assert not server.requests
-    install = api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    install = api.data.get(api.DataGetParams(dataset="gtex", ref=library))
     assert name in server.get_paths
     assert install.details["gtex_source"]["source_url"] == server.url_for(name)
     server.requests.clear()
-    api.ref.gtex(api.RefGtexParams(ref=library, network="off"))
+    api.data.check(api.DataCheckParams(dataset="gtex", ref=library, network="off"))
     status = api.ref.status(api.RefStatusParams(ref=library, network="off"))
     assert status.details["gtex"]["installed"]
     fasta = tmp_path / "external" / "GRCh38.fa"
@@ -398,15 +409,15 @@ def test_2128_gtex_estimate_only_sizes_a_missing_track(tmp_path, gtex_bundle):
         encoding="utf-8",
     )
     request = {
-        "op": "ref/gtex",
-        "params": {"ref": str(tmp_path), "download": True},
+        "op": "data/get",
+        "params": {"dataset": "gtex", "ref": str(tmp_path)},
     }
     with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, missing = client.request("POST", "/estimate", request)
         assert status == 200 and missing["download_bytes"] == size
         assert not source.requests
 
-        api.ref.gtex(api.RefGtexParams(ref=tmp_path, download=True))
+        api.data.get(api.DataGetParams(dataset="gtex", ref=tmp_path))
         source.requests.clear()
         status, installed = client.request("POST", "/estimate", request)
         assert status == 200 and installed["download_bytes"] == 0
@@ -425,7 +436,7 @@ def test_2002_gtex_install_reuses_a_partial_from_the_same_source(tmp_path, gtex_
     server.etags = True
     kept = server.files[name][:2048]
     server.leave_partial(server.url_for(name), table, kept)
-    result = api.ref.gtex(api.RefGtexParams(ref=tmp_path, download=True))
+    result = api.data.get(api.DataGetParams(dataset="gtex", ref=tmp_path))
     assert result.status == "ok" and table.is_file()
     assert f"bytes={len(kept)}-" in server.gets()
 
@@ -448,7 +459,7 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
             bed.write_text(
                 "chr1\t9\t10\tEH38D1\tEH38E1\tPLS\n", encoding="utf-8", newline="\n"
             )
-            api.ref.regulatory(api.RefRegulatoryParams(ref=library, bed=bed))
+            api.data.get(api.DataGetParams(dataset="regulatory", ref=library, bed=bed))
             annotations, region = "gtex,regulatory", "1:10-10"
         result = api.annotate.chain(
             api.AnnotateChainParams(**common, annotations=annotations, region=region)
@@ -572,7 +583,7 @@ def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
     tmp_path, sample, installed_gtex_library
 ):
     library = installed_gtex_library
-    install = api.RefGtexParams(ref=library, download=True)
+    install = api.DataGetParams(dataset="gtex", ref=library)
     out = tmp_path / "chain"
     common = {
         "input": sample, "ref": library, "outdir": out, "annotations": "gtex",
@@ -593,7 +604,7 @@ def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
     assert sidecar.read_bytes() == previous_sidecar
     assert final.read_bytes() == previous_vcf
 
-    api.ref.gtex(install)
+    api.data.get(install)
     retry = api.annotate.chain(api.AnnotateChainParams(**common, region="1:10-10"))
     assert retry.metrics["gtex_associations"] == 4
     assert sidecar.read_bytes() != previous_sidecar
@@ -750,7 +761,7 @@ def test_1662_gtex_bad_checksum_does_not_install(tmp_path, gtex_bundle):
     library = tmp_path / "library"
     server.files[name] += b"corrupt"
     with pytest.raises(api.CommandFailed, match="SHA-256"):
-        api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+        api.data.get(api.DataGetParams(dataset="gtex", ref=library))
     status = api.ref.status(api.RefStatusParams(ref=library))
     assert not status.details["gtex"]["installed"]
     assert not Path(status.details["gtex"]["file"]).exists()
@@ -763,7 +774,7 @@ def test_1662_ref_gtex_rejects_and_repairs_corruption(
     tmp_path, sample, installed_gtex_library, corruption
 ):
     library = installed_gtex_library
-    install = api.RefGtexParams(ref=library, download=True)
+    install = api.DataGetParams(dataset="gtex", ref=library)
     status = api.ref.status(api.RefStatusParams(ref=library))
     track = Path(status.details["gtex"]["file"])
     if corruption == "missing-checksum":
@@ -775,14 +786,14 @@ def test_1662_ref_gtex_rejects_and_repairs_corruption(
             else:
                 db.execute("UPDATE association SET pip=0.25 WHERE pos=20")
     with pytest.raises(api.CommandFailed, match=r"missing or damaged"):
-        api.ref.gtex(api.RefGtexParams(ref=library, network="off"))
+        api.data.check(api.DataCheckParams(dataset="gtex", ref=library, network="off"))
     annotate = api.AnnotateGtexParams(
         input=sample, ref=library, outdir=tmp_path, network="off"
     )
     with pytest.raises(api.CommandFailed, match=r"missing or damaged"):
         api.annotate.gtex(annotate)
     assert not (tmp_path / "gtex_eqtl.tsv").exists()
-    api.ref.gtex(install)
+    api.data.get(install)
     result = api.annotate.gtex(annotate)
     assert result.metrics["gtex_associations"] == 6
     with (tmp_path / "gtex_eqtl.tsv").open(encoding="utf-8", newline="") as stream:
@@ -806,7 +817,11 @@ def test_1682_ref_needs_agrees_with_gtex_when_an_association_is_deleted(
         db.execute("DELETE FROM association WHERE pos=20")
 
     (need,) = check_command(args)
-    assert need.id == "gtex" and "--download" in (need.install_arguments or [])
+    assert need.id == "gtex" and (need.install_arguments or [])[:3] == [
+        "data",
+        "get",
+        "gtex",
+    ]
     with pytest.raises(api.CommandFailed, match=r"missing or damaged"):
         api.annotate.gtex(
             api.AnnotateGtexParams(input=sample, ref=library, network="off")

@@ -181,7 +181,7 @@ test("#2180: buildDataRows builds unified reference data rows with viewer tags a
         hg19: { dbsnp: "unindexed", "gene-map": "missing", cytobands: "missing" },
       },
       bootstrap: { installedVersion: "1.0", availableVersion: "2.0", updateAvailable: true },
-      ancestry: { installed: false, file: "/fixtures/ref/ancestry.npz" },
+      ancestry: { installed: false, file: "/fixtures/library/ancestry.npz" },
       vepCache: { versions: ["116_GRCh38"], states: { "116_GRCh38": "installed" }, path: "/fixtures/vep" },
     },
     listing: { genomes: [] },
@@ -192,7 +192,8 @@ test("#2180: buildDataRows builds unified reference data rows with viewer tags a
   const jobs: Job[] = [
     {
       id: "dl-gm",
-      op: "ref/gene-map",
+      op: "data/get",
+      recipe_selector: "gene-map",
       lane: "download",
       status: "running",
       created: "2026-01-01",
@@ -229,8 +230,22 @@ test("#2180: buildDataRows leaves build-specific transfers in fallback and deriv
     downloadsAvailable: true,
   });
   const jobs: Job[] = [
-    { id: "dl-dbsnp", op: "ref/dbsnp", lane: "download", status: "running", created: "2026-01-01" },
-    { id: "dl-cyto", op: "ref/cytobands", lane: "download", status: "running", created: "2026-01-01" },
+    {
+      id: "dl-dbsnp",
+      op: "data/get",
+      recipe_selector: "dbsnp",
+      lane: "download",
+      status: "running",
+      created: "2026-01-01",
+    },
+    {
+      id: "dl-cyto",
+      op: "data/get",
+      recipe_selector: "cytobands",
+      lane: "download",
+      status: "running",
+      created: "2026-01-01",
+    },
   ];
 
   const unindexedRows = buildDataRows(
@@ -304,7 +319,7 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
         updateAvailable: true,
         downloadBytes: 193_219_540,
       },
-      ancestry: { installed: true, file: "/fixtures/ref/ancestry/wgsextract-ancestry-hgdp1kg-v1.npz" },
+      ancestry: { installed: true, file: "/fixtures/library/ancestry/wgsextract-ancestry-hgdp1kg-v1.npz" },
       vepCache: { versions: [] },
     },
     listing: { genomes: [] },
@@ -312,7 +327,16 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
     resourceRemovalAllowed: true,
     downloadsAvailable: true,
   };
-  const jobs: Job[] = [{ id: "dl-revel", op: "ref/revel", lane: "download", status: "running", created: "2026-01-01" }];
+  const jobs: Job[] = [
+    {
+      id: "dl-revel",
+      op: "data/get",
+      recipe_selector: "revel",
+      lane: "download",
+      status: "running",
+      created: "2026-01-01",
+    },
+  ];
   const rows = buildDataRows(inventory, jobs);
 
   const bootstrap = rows.find((row) => row.id === "bootstrap");

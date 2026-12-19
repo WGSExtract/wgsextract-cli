@@ -21,7 +21,7 @@ class AncestryRelateParams(Params):
     """Sex, relatedness and continental ancestry with somalier.
 
     Requires optional somalier (Linux/macOS) and sites from
-    ``ref somalier --install`` or ``--sites``. See docs/relate.md for
+    ``data get somalier`` or ``--sites``. See docs/relate.md for
     sketch reuse, output tables and sample-swap checks."""
 
     COMMAND = "ancestry relate"
@@ -43,7 +43,7 @@ class AncestryRelateParams(Params):
     threads: int | None = threads_param()
     sites: Path | None = param(
         None,
-        help="Sites VCF to genotype (default: from 'ref somalier --install').",
+        help="Sites VCF to genotype (default: from 'data get somalier').",
         path="file",
     )
     ped: Path | None = param(

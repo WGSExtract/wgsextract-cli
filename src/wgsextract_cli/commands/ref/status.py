@@ -10,7 +10,7 @@ from typing import Any
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.api._ref_genomes import RefStatusParams, resolve_mygenomes_library
-from wgsextract_cli.api._ref_resources import RefGtexParams
+from wgsextract_cli.api._specs.data import DataCheckParams, DataStatusParams
 from wgsextract_cli.core import (
     acmg_data,
     ancestry_reference,
@@ -67,7 +67,6 @@ from .managed_resources import (
     managed_inventory,
     resource_disk_sizes,
     test_genome_inventory,
-    verify_resource,
 )
 
 # Annotation data the ref commands download into <library>/ref, as
@@ -88,16 +87,6 @@ ANNOTATION_DATA = [
 
 def run_status(params: RefStatusParams, values: bool = False) -> None:
     """``values``: print the CLI's compact JSON for GUI data sources."""
-    if params.verify_resource:
-        resource = verify_resource(
-            resolve_status_library(params.ref),
-            params.verify_resource,
-            params.resource_build,
-            release=params.resource_release,
-        )
-        current_result().set_details(resource)
-        human_output(f"Verified {params.verify_resource}.")
-        return
     status = build_ref_status(params)
     current_result().set_details(status)
     if params.inventory_only:
@@ -106,6 +95,21 @@ def run_status(params: RefStatusParams, values: bool = False) -> None:
         human_output(json.dumps({"values": ref_status_values(status)}, sort_keys=True))
         return
     print_ref_status(status)
+
+
+def build_data_status(params: DataStatusParams) -> dict[str, Any]:
+    """Build status for managed annotation and analysis datasets."""
+    ref_params = RefStatusParams(
+        ref=params.ref,
+        input=params.input,
+        annotation_vcf=params.annotation_vcf,
+        inventory_only=params.inventory_only,
+    )
+    status = build_ref_status(ref_params)
+    if params.vep_cache is not None:
+        reflib = status["referenceLibrary"]["path"]
+        status["vepCache"] = _vep_cache_status(fspath(params.vep_cache), reflib)
+    return status
 
 
 def cmd_ref_status(args: argparse.Namespace) -> None:
@@ -193,7 +197,9 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         "files": [str(aadr_ho_file), str(aadr_2m_file)],
     }
     screen = regulatory_data.path(reflib)
-    gtex_params = with_config_defaults(RefGtexParams(ref=params.ref), only={"ref"})
+    gtex_params = with_config_defaults(
+        DataCheckParams(dataset="gtex", ref=params.ref), only={"ref"}
+    )
     gtex = gtex_data.path(
         str(gtex_params.library())
         if gtex_params.ref is None or read_scope.may_follow(gtex_params.ref)
@@ -309,7 +315,7 @@ def _cached_files(root: Path, files: dict[str, Any]) -> bool:
 
 def _yleaf_status(reflib: str) -> dict[str, Any]:
     """``installed`` once every built-in tree is ready for every build, as
-    ``ref yleaf --install`` leaves it; ``installedTrees`` lists the trees
+    ``data get yleaf`` leaves it; ``installedTrees`` lists the trees
     ready for at least one build."""
     from wgsextract_cli.ydna.yleaf_native import trees
 
@@ -336,7 +342,7 @@ def _yleaf_status(reflib: str) -> dict[str, Any]:
 
 
 def _haplogrep_status(reflib: str) -> dict[str, Any]:
-    """``installed`` once every pinned tree is, as ``ref haplogrep --install``
+    """``installed`` once every pinned tree is, as ``data get haplogrep``
     leaves it; ``installedTrees`` lists those present."""
     from wgsextract_cli.core import haplogrep_trees
 
@@ -490,7 +496,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
             if acmg["installed"]
             else f"unusable: {acmg['problem']}"
             if acmg.get("problem")
-            else "not installed ('wgsextract ref acmg-data --download')"
+            else "not installed ('wgsextract data get acmg-data')"
         )
     )
     if "repeatMasker" in acmg:
@@ -622,7 +628,7 @@ def _chromosome_span(chromosomes: list[str]) -> str:
 
 
 def _ybrowse_status(reflib: str, build: str = "hg38") -> dict[str, Any]:
-    """The snapshot ``current.json`` points at, unverified (``ref ybrowse``
+    """The snapshot ``current.json`` points at, unverified (``data get ybrowse``
     and the commands that read it check its hashes)."""
     from wgsextract_cli.core.ybrowse import current_version
 

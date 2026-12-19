@@ -70,7 +70,7 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 
-SCHEMA = "wgsextract.chunked-alignment/3"
+SCHEMA = "wgsextract.chunked-alignment/4"
 DEFAULT_CHUNK_SIZE = "4G"
 # The output's contigs are split into about this many groups (and one of
 # the unmapped reads): the largest, sorted beside the output, bounds the
@@ -244,6 +244,7 @@ def output_groups(contigs: Sequence[tuple[str, int]]) -> list[Chunk]:
 
 def chunked_disk(
     output_bytes: int,
+    group_bytes: int,
     spill_bytes: int,
     chunk_spill_bytes: int,
     plan: ChunkPlan,
@@ -251,13 +252,14 @@ def chunked_disk(
 ) -> tuple[int, int]:
     """Peak bytes on the output and scratch volumes, respectively."""
     aligning, assembling = chunked_disk_phases(
-        output_bytes, spill_bytes, chunk_spill_bytes, plan, reference
+        output_bytes, group_bytes, spill_bytes, chunk_spill_bytes, plan, reference
     )
     return max(aligning[0], assembling[0]), max(aligning[1], assembling[1])
 
 
 def chunked_disk_phases(
     output_bytes: int,
+    group_bytes: int,
     spill_bytes: int,
     chunk_spill_bytes: int,
     plan: ChunkPlan,
@@ -265,8 +267,12 @@ def chunked_disk_phases(
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     """Output and scratch bytes while mapping chunks and while assembling.
 
-    Mapping keeps the groups and minimap2 index; assembly keeps the output
-    and largest group. The scratch is one chunk's or one group's sort.
+    ``output_bytes`` is the final alignment and ``group_bytes`` the same
+    records as the work directory's level-1 BAM groups. Mapping keeps the
+    groups and minimap2 index. Assembly sorts one group at a time into the
+    final format beside the rest: it peaks merging the first group, with
+    every group still on disk, or appending the last, with the whole output.
+    The scratch is one chunk's or one group's sort.
 
     A group's share of the output is its contigs' share of the input when
     the input names the reference's contigs. Otherwise (``1`` realigned to
@@ -291,9 +297,13 @@ def chunked_disk_phases(
             ),
         )
     bases = sum(length for _, length in reference)
+    assembling = max(
+        group_bytes + output_bytes * share,
+        output_bytes + max(output_bytes, group_bytes) * share,
+    )
     return (
-        (math.ceil(output_bytes + 2.4 * bases), chunk_spill_bytes),
-        (math.ceil(output_bytes * (1 + share)), math.ceil(spill_bytes * share)),
+        (math.ceil(group_bytes + 2.4 * bases), chunk_spill_bytes),
+        (math.ceil(assembling), math.ceil(spill_bytes * share)),
     )
 
 
@@ -590,11 +600,7 @@ class ChunkedAlignment:
         return ".cram" if self.format == "CRAM" else ".bam"
 
     def _group_file(self, group: int, chunk: int) -> Path:
-        return (
-            self.workdir
-            / f"group-{group:03d}"
-            / f"chunk-{chunk:05d}{self._extension()}"
-        )
+        return self.workdir / f"group-{group:03d}" / f"chunk-{chunk:05d}.bam"
 
     def _piece(self, group: int) -> Path:
         return self.workdir / f"piece-{group:03d}{self._extension()}"

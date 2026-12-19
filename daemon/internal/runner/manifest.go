@@ -206,7 +206,7 @@ type ActionReference struct {
 	ActionID  string `json:"actionID"`
 }
 
-// LocationKey produces a canonical map key for a ManifestLocation, matching manifest-lookup.ts.
+// LocationKey produces a canonical map key for a ManifestLocation.
 func LocationKey(loc ManifestLocation) string {
 	var ctrl, setting any
 	if loc.ControlID != "" {

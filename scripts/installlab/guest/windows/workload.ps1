@@ -25,7 +25,7 @@ function W([string]$Name, [string[]]$CliArgs) {
 W "help" @("--help")
 W "deps" @("tools", "check")
 # Save the library path: microarray's --ref FASTA is outside the vendor templates.
-W "bootstrap" @("ref", "bootstrap", "--ref", (Join-Path $Out "reference"), "--save-config")
+W "bootstrap" @("data", "get", "bootstrap", "--ref", (Join-Path $Out "reference"), "--save-config")
 # The truncated mini genome cannot infer HG00096's known male sex.
 W "sample_sex" @("library", "facts", "set", "--input", $BAM, "--sex", "Male")
 W "info" @("inspect", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "info"), "--detailed")

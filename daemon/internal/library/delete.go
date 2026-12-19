@@ -480,8 +480,8 @@ func removableOutputsPlan(
 	return items, stampsByID
 }
 
-// computeRemovableOutputsVersion computes the exact SHA-256 token matching
-// library_outputs.py:removable_outputs_version().
+// computeRemovableOutputsVersion computes the SHA-256 optimistic-concurrency token for
+// removable outputs confirmation.
 func computeRemovableOutputsVersion(libraryVersion, personID string, sidecarStamps map[string][]sidecarStamp) string {
 	encodedStamps := make(map[string]any, len(sidecarStamps))
 	for fid, list := range sidecarStamps {

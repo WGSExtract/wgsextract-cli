@@ -320,12 +320,12 @@
         <p>
           <strong>{t.geneSpans}</strong> <code>downloads/genes_hg19.tsv</code>
           {t.or} <code>downloads/genes_hg38.tsv</code>.
-          {t.downloadWith} <code>wgsextract ref gene-map</code>.
+          {t.downloadWith} <code>wgsextract data get gene-map</code>.
         </p>
         <p>
           <strong>{t.cytobands}</strong> <code>downloads/cytobands_hg19.tsv</code>
           {t.or} <code>downloads/cytobands_hg38.tsv</code>.
-          {t.downloadWith} <code>wgsextract ref cytobands --build hg38 --download</code>. {t.cytobandBuild}
+          {t.downloadWith} <code>wgsextract data get cytobands --build hg38</code>. {t.cytobandBuild}
         </p>
         <p>{t.viewerDataPrivacy}</p>
       </div>

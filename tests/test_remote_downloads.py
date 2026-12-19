@@ -56,7 +56,7 @@ def _download_urls() -> list[str]:
     ]
     urls = [url for table in tables for url in table.values() if url]
     urls += [url + ".tbi" for url in ar.SPLICEAI_URLS.values() if url]
-    # ref cadd fetches each file's index and checks both against published MD5s.
+    # data get cadd fetches each file's index and checks both against published MD5s.
     for remote_dir, indel_name in ar.CADD_FILES.values():
         for name in (indel_name, ar.CADD_SNV_FILE):
             data = f"{ar.CADD_BASE_URL}/{remote_dir}/{name}"

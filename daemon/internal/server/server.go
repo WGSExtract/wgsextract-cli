@@ -259,8 +259,7 @@ type requestAuthInfo struct {
 }
 
 // ValidateLocalJobServerURL verifies that u targets a numeric loopback job server
-// (127.0.0.0/8 or ::1, http or https, no credentials, query, fragment, or extra path),
-// matching gui/app/web/src/server/local-job-server-url.ts.
+// (127.0.0.0/8 or ::1, http or https, no credentials, query, fragment, or extra path).
 func ValidateLocalJobServerURL(u *url.URL) (*url.URL, error) {
 	if u == nil {
 		return nil, errors.New("upstream URL is nil")
@@ -1382,8 +1381,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		isRemoteListener:     remoteListenerReq,
 	}
 
-	allowPublicAuth := (method == http.MethodGet && pathname == "/api/remote-access/status") ||
-		(method == http.MethodPost && (pathname == "/api/remote-access/login" || pathname == "/api/remote-access/logout"))
+	allowPublicAuth := isPublicAuthRoute(method, pathname)
 
 	hostnames := s.scopedHostnames(r, listenPort, remoteListenerReq, remoteConfig.Enabled)
 	if guardErr := auth.GuardRequest(r, pathname, auth.GuardOptions{
@@ -1426,145 +1424,18 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		req = r.WithContext(streamCtx)
 	}
 
+	if byMethod, knownPath := desktopExactAPIRouteIndex[pathname]; knownPath {
+		if route, ok := byMethod[method]; ok {
+			route.handler(s, w, req, authInfo)
+			return
+		}
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+		return
+	}
+
 	switch {
-	case method == http.MethodGet && pathname == "/api/remote-access/status":
-		s.handleRemoteStatus(w, req, authInfo)
-	case method == http.MethodGet && pathname == "/api/locales":
-		s.handleLocales(w, req, authInfo)
-	case method == http.MethodGet && pathname == "/api/manifest":
-		s.handleManifest(w, req, authInfo)
-	case method == http.MethodGet && pathname == "/api/network-settings":
-		s.handleNetworkSettingsGet(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/remote-access/login":
-		s.handleRemoteLogin(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/remote-access/logout":
-		s.handleRemoteLogout(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/remote-access/config":
-		s.handleRemoteConfig(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/remote-access/sessions/revoke":
-		s.handleRemoteRevoke(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/path/pick":
-		s.handlePathPick(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/shutdown":
-		s.handleShutdown(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/result/open":
-		s.handleResultOpen(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/result/card":
-		s.handleResultCard(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/jobs/result-card":
-		s.handleJobsResultCard(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/docs/open":
-		s.handleDocsOpen(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/docs/link":
-		s.handleNextDocsLink(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/certification/open":
-		s.handleCertificationOpen(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/gene/iobio/open":
-		s.handleGeneIobioOpen(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/gene/open":
-		s.handleGeneOpen(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/gene/prerequisites":
-		s.handleGenePrerequisites(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/gene/prerequisites/install/stream":
-		s.handleGenePrerequisitesInstallStream(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/prerequisites":
-		s.handlePrerequisites(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/prerequisites/install/stream":
-		s.handlePrerequisitesInstallStream(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/problem-report/preview":
-		s.handleNextProblemReportPreview(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/problem-report/open":
-		s.handleNextProblemReportOpen(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/references":
-		s.handleNextReferences(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/references/folders/create":
-		s.handleNextReferencesFoldersCreate(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/references/examples":
-		s.handleNextReferencesExamples(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/references/download":
-		s.handleNextReferencesDownload(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/references/resource":
-		s.handleNextReferencesResource(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/references/check":
-		s.handleNextReferencesCheck(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/references/remove":
-		s.handleNextReferencesRemove(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/open-bundle-workspace":
-		s.handleOpenBundleWorkspace(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/workspace-location/move":
-		s.handleWorkspaceMove(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/datasource":
-		s.handleDataSource(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/existing-output":
-		s.handleExistingOutput(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/run/stream":
-		s.handleRunStream(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/run/stop":
-		s.handleRunStop(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/run/detach":
-		s.handleRunDetach(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/precheck":
-		s.handlePrecheck(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/file-state":
-		s.handleFileState(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/bundle/load":
-		s.handleBundleLoad(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/network-settings":
-		s.handleNetworkSettingsSave(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/state/save":
-		s.handleStateSave(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/config/load":
-		s.handleConfigLoad(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/config/save":
-		s.handleConfigSave(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/setup/stream":
-		s.handleSetupStream(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/uninstall/stream":
-		s.handleUninstallStream(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/setup/report-problem":
-		s.handleSetupReportProblem(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/setup":
-		s.handleNextSetup(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/setup/tool/stream":
-		s.handleNextSetupToolStream(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/setup/job-server":
-		s.handleNextSetupJobServer(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/settings":
-		s.handleNextSettings(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/settings/save":
-		s.handleNextSettingsSave(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/settings/allowed-roots":
-		s.handleNextAllowedRoots(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/tools":
-		s.handleNextTools(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/ui-preference":
-		s.handleUIPreference(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/storage/summary":
-		s.handleStorageSummary(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/settings/storage":
-		s.handleNextStorage(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/next/library/outputs/delete":
-		s.handleNativeNextLibraryOutputsDelete(w, req, authInfo)
 	case pathname == "/api/next/working-copies" || nextWorkingCopyRe.MatchString(pathname):
 		s.handleNativeNextWorkingCopies(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/open":
-		s.handleViewerOpen(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/open-context":
-		s.handleViewerOpenContext(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/check":
-		s.handleViewerCheck(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/close":
-		s.handleViewerClose(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/rsid":
-		s.handleViewerRsid(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/remote/status":
-		s.handleViewerRemoteStatus(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/remote/import":
-		s.handleViewerRemoteImport(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/remote/forget":
-		s.handleViewerRemoteForget(w, req, authInfo)
-	case method == http.MethodPost && pathname == "/api/viewer/remote/open":
-		s.handleViewerRemoteOpen(w, req, authInfo)
 	case strings.HasPrefix(pathname, "/viewer-remote-data/"):
 		s.handleViewerRemoteData(w, req, authInfo)
 	case strings.HasPrefix(pathname, "/viewer-data/"):
@@ -1587,84 +1458,120 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeNotFound(w)
 	default:
-		if isKnownPostRoute(pathname) {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
-			return
-		}
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 	}
 }
 
-func isKnownPostRoute(pathname string) bool {
-	switch pathname {
-	case "/api/remote-access/login",
-		"/api/remote-access/logout",
-		"/api/remote-access/config",
-		"/api/remote-access/sessions/revoke",
-		"/api/path/pick",
-		"/api/shutdown",
-		"/api/result/open",
-		"/api/result/card",
-		"/api/jobs/result-card",
-		"/api/docs/open",
-		"/api/next/docs/link",
-		"/api/certification/open",
-		"/api/gene/iobio/open",
-		"/api/gene/open",
-		"/api/gene/prerequisites",
-		"/api/gene/prerequisites/install/stream",
-		"/api/prerequisites",
-		"/api/prerequisites/install/stream",
-		"/api/next/problem-report/preview",
-		"/api/next/problem-report/open",
-		"/api/next/references",
-		"/api/next/references/folders/create",
-		"/api/next/references/examples",
-		"/api/next/references/download",
-		"/api/next/references/resource",
-		"/api/next/references/check",
-		"/api/next/references/remove",
-		"/api/open-bundle-workspace",
-		"/api/workspace-location/move",
-		"/api/datasource",
-		"/api/existing-output",
-		"/api/run/stream",
-		"/api/run/stop",
-		"/api/run/detach",
-		"/api/precheck",
-		"/api/file-state",
-		"/api/bundle/load",
-		"/api/network-settings",
-		"/api/state/save",
-		"/api/config/load",
-		"/api/config/save",
-		"/api/setup/stream",
-		"/api/uninstall/stream",
-		"/api/setup/report-problem",
-		"/api/next/setup",
-		"/api/next/setup/tool/stream",
-		"/api/next/setup/job-server",
-		"/api/next/settings",
-		"/api/next/settings/save",
-		"/api/next/settings/allowed-roots",
-		"/api/next/tools",
-		"/api/ui-preference",
-		"/api/storage/summary",
-		"/api/next/settings/storage",
-		"/api/next/library/outputs/delete",
-		"/api/viewer/open",
-		"/api/viewer/open-context",
-		"/api/viewer/check",
-		"/api/viewer/close",
-		"/api/viewer/rsid",
-		"/api/viewer/remote/status",
-		"/api/viewer/remote/import",
-		"/api/viewer/remote/forget",
-		"/api/viewer/remote/open":
-		return true
-	default:
-		return false
+type apiRouteHandler func(s *Server, w http.ResponseWriter, r *http.Request, info requestAuthInfo)
+
+type apiRoute struct {
+	method     string
+	path       string
+	handler    apiRouteHandler
+	publicAuth bool
+}
+
+// desktopExactAPIRoutes is the single canonical registration table for exact desktop API
+// routes. Both HTTP dispatch and 404/405 decisions are derived from this list.
+var desktopExactAPIRoutes = []apiRoute{
+	{method: http.MethodGet, path: "/api/remote-access/status", handler: (*Server).handleRemoteStatus, publicAuth: true},
+	{method: http.MethodGet, path: "/api/locales", handler: (*Server).handleLocales},
+	{method: http.MethodGet, path: "/api/manifest", handler: (*Server).handleManifest},
+	{method: http.MethodGet, path: "/api/network-settings", handler: (*Server).handleNetworkSettingsGet},
+	{method: http.MethodPost, path: "/api/remote-access/login", handler: (*Server).handleRemoteLogin, publicAuth: true},
+	{method: http.MethodPost, path: "/api/remote-access/logout", handler: (*Server).handleRemoteLogout, publicAuth: true},
+	{method: http.MethodPost, path: "/api/remote-access/config", handler: (*Server).handleRemoteConfig},
+	{method: http.MethodPost, path: "/api/remote-access/sessions/revoke", handler: (*Server).handleRemoteRevoke},
+	{method: http.MethodPost, path: "/api/path/pick", handler: (*Server).handlePathPick},
+	{method: http.MethodPost, path: "/api/shutdown", handler: (*Server).handleShutdown},
+	{method: http.MethodPost, path: "/api/result/open", handler: (*Server).handleResultOpen},
+	{method: http.MethodPost, path: "/api/result/card", handler: (*Server).handleResultCard},
+	{method: http.MethodPost, path: "/api/jobs/result-card", handler: (*Server).handleJobsResultCard},
+	{method: http.MethodPost, path: "/api/docs/open", handler: (*Server).handleDocsOpen},
+	{method: http.MethodPost, path: "/api/next/docs/link", handler: (*Server).handleNextDocsLink},
+	{method: http.MethodPost, path: "/api/certification/open", handler: (*Server).handleCertificationOpen},
+	{method: http.MethodPost, path: "/api/gene/iobio/open", handler: (*Server).handleGeneIobioOpen},
+	{method: http.MethodPost, path: "/api/gene/open", handler: (*Server).handleGeneOpen},
+	{method: http.MethodPost, path: "/api/gene/prerequisites", handler: (*Server).handleGenePrerequisites},
+	{method: http.MethodPost, path: "/api/gene/prerequisites/install/stream", handler: (*Server).handleGenePrerequisitesInstallStream},
+	{method: http.MethodPost, path: "/api/prerequisites", handler: (*Server).handlePrerequisites},
+	{method: http.MethodPost, path: "/api/prerequisites/install/stream", handler: (*Server).handlePrerequisitesInstallStream},
+	{method: http.MethodPost, path: "/api/next/problem-report/preview", handler: (*Server).handleNextProblemReportPreview},
+	{method: http.MethodPost, path: "/api/next/problem-report/open", handler: (*Server).handleNextProblemReportOpen},
+	{method: http.MethodPost, path: "/api/next/references", handler: (*Server).handleNextReferences},
+	{method: http.MethodPost, path: "/api/next/references/folders/create", handler: (*Server).handleNextReferencesFoldersCreate},
+	{method: http.MethodPost, path: "/api/next/references/examples", handler: (*Server).handleNextReferencesExamples},
+	{method: http.MethodPost, path: "/api/next/references/download", handler: (*Server).handleNextReferencesDownload},
+	{method: http.MethodPost, path: "/api/next/references/resource", handler: (*Server).handleNextReferencesResource},
+	{method: http.MethodPost, path: "/api/next/references/check", handler: (*Server).handleNextReferencesCheck},
+	{method: http.MethodPost, path: "/api/next/references/remove", handler: (*Server).handleNextReferencesRemove},
+	{method: http.MethodPost, path: "/api/open-bundle-workspace", handler: (*Server).handleOpenBundleWorkspace},
+	{method: http.MethodPost, path: "/api/workspace-location/move", handler: (*Server).handleWorkspaceMove},
+	{method: http.MethodPost, path: "/api/datasource", handler: (*Server).handleDataSource},
+	{method: http.MethodPost, path: "/api/existing-output", handler: (*Server).handleExistingOutput},
+	{method: http.MethodPost, path: "/api/run/stream", handler: (*Server).handleRunStream},
+	{method: http.MethodPost, path: "/api/run/stop", handler: (*Server).handleRunStop},
+	{method: http.MethodPost, path: "/api/run/detach", handler: (*Server).handleRunDetach},
+	{method: http.MethodPost, path: "/api/precheck", handler: (*Server).handlePrecheck},
+	{method: http.MethodPost, path: "/api/file-state", handler: (*Server).handleFileState},
+	{method: http.MethodPost, path: "/api/bundle/load", handler: (*Server).handleBundleLoad},
+	{method: http.MethodPost, path: "/api/network-settings", handler: (*Server).handleNetworkSettingsSave},
+	{method: http.MethodPost, path: "/api/state/save", handler: (*Server).handleStateSave},
+	{method: http.MethodPost, path: "/api/config/load", handler: (*Server).handleConfigLoad},
+	{method: http.MethodPost, path: "/api/config/save", handler: (*Server).handleConfigSave},
+	{method: http.MethodPost, path: "/api/setup/stream", handler: (*Server).handleSetupStream},
+	{method: http.MethodPost, path: "/api/uninstall/stream", handler: (*Server).handleUninstallStream},
+	{method: http.MethodPost, path: "/api/setup/report-problem", handler: (*Server).handleSetupReportProblem},
+	{method: http.MethodPost, path: "/api/next/setup", handler: (*Server).handleNextSetup},
+	{method: http.MethodPost, path: "/api/next/setup/tool/stream", handler: (*Server).handleNextSetupToolStream},
+	{method: http.MethodPost, path: "/api/next/setup/job-server", handler: (*Server).handleNextSetupJobServer},
+	{method: http.MethodPost, path: "/api/next/settings", handler: (*Server).handleNextSettings},
+	{method: http.MethodPost, path: "/api/next/settings/save", handler: (*Server).handleNextSettingsSave},
+	{method: http.MethodPost, path: "/api/next/settings/allowed-roots", handler: (*Server).handleNextAllowedRoots},
+	{method: http.MethodPost, path: "/api/next/tools", handler: (*Server).handleNextTools},
+	{method: http.MethodPost, path: "/api/ui-preference", handler: (*Server).handleUIPreference},
+	{method: http.MethodPost, path: "/api/storage/summary", handler: (*Server).handleStorageSummary},
+	{method: http.MethodPost, path: "/api/next/settings/storage", handler: (*Server).handleNextStorage},
+	{method: http.MethodPost, path: "/api/next/library/outputs/delete", handler: (*Server).handleNativeNextLibraryOutputsDelete},
+	{method: http.MethodPost, path: "/api/viewer/open", handler: (*Server).handleViewerOpen},
+	{method: http.MethodPost, path: "/api/viewer/open-context", handler: (*Server).handleViewerOpenContext},
+	{method: http.MethodPost, path: "/api/viewer/check", handler: (*Server).handleViewerCheck},
+	{method: http.MethodPost, path: "/api/viewer/close", handler: (*Server).handleViewerClose},
+	{method: http.MethodPost, path: "/api/viewer/rsid", handler: (*Server).handleViewerRsid},
+	{method: http.MethodPost, path: "/api/viewer/remote/status", handler: (*Server).handleViewerRemoteStatus},
+	{method: http.MethodPost, path: "/api/viewer/remote/import", handler: (*Server).handleViewerRemoteImport},
+	{method: http.MethodPost, path: "/api/viewer/remote/forget", handler: (*Server).handleViewerRemoteForget},
+	{method: http.MethodPost, path: "/api/viewer/remote/open", handler: (*Server).handleViewerRemoteOpen},
+}
+
+var desktopExactAPIRouteIndex = buildDesktopExactAPIRouteIndex(desktopExactAPIRoutes)
+
+func buildDesktopExactAPIRouteIndex(routes []apiRoute) map[string]map[string]apiRoute {
+	idx := make(map[string]map[string]apiRoute, len(routes))
+	for _, rt := range routes {
+		if rt.method == "" || rt.path == "" || rt.handler == nil {
+			panic(fmt.Sprintf("invalid desktop API route registration: %+v", rt))
+		}
+		byMethod := idx[rt.path]
+		if byMethod == nil {
+			byMethod = make(map[string]apiRoute, 1)
+			idx[rt.path] = byMethod
+		}
+		if _, dup := byMethod[rt.method]; dup {
+			panic(fmt.Sprintf("duplicate desktop API route: %s %s", rt.method, rt.path))
+		}
+		byMethod[rt.method] = rt
 	}
+	return idx
+}
+
+func isPublicAuthRoute(method, pathname string) bool {
+	if byMethod, ok := desktopExactAPIRouteIndex[pathname]; ok {
+		if rt, ok := byMethod[method]; ok {
+			return rt.publicAuth
+		}
+	}
+	return false
 }
 
 func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listenPort int, remoteListenerReq bool) {

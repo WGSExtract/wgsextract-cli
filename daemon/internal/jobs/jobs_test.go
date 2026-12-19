@@ -923,7 +923,7 @@ func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
 	}
 
 	// 3. Download targeting the SAME folder (outA) queues due to "output_folder".
-	dlConflict, err := mgr.Submit(SubmitRequest{Op: "ref/clinvar", Kind: KindJob, Params: map[string]any{"outdir": outA}})
+	dlConflict, err := mgr.Submit(SubmitRequest{Op: "data/get", Kind: KindJob, Params: map[string]any{"dataset": "clinvar", "outdir": outA}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -933,7 +933,7 @@ func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
 	}
 
 	// 4. Download targeting a DIFFERENT folder (outB) starts immediately on download lane!
-	dlFree, err := mgr.Submit(SubmitRequest{Op: "ref/clinvar", Kind: KindJob, Params: map[string]any{"outdir": outB}})
+	dlFree, err := mgr.Submit(SubmitRequest{Op: "data/get", Kind: KindJob, Params: map[string]any{"dataset": "clinvar", "outdir": outB}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1202,10 +1202,12 @@ func TestConcurrentSubmitCancelAndSSEUnderRace(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			op := "call/small"
+			var params map[string]any
 			if idx%3 == 0 {
-				op = "ref/clinvar"
+				op = "data/get"
+				params = map[string]any{"dataset": "clinvar"}
 			}
-			snap, err := mgr.Submit(SubmitRequest{Op: op, Kind: KindJob})
+			snap, err := mgr.Submit(SubmitRequest{Op: op, Kind: KindJob, Params: params})
 			if err != nil {
 				t.Errorf("submit %d: %v", idx, err)
 				return

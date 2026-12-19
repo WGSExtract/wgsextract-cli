@@ -28,8 +28,7 @@ type PrerequisiteOptions struct {
 	IsOnlineOnlyPath OnlineOnlyCheckFunc
 }
 
-// MissingPrerequisites returns what action needs that isn't installed yet,
-// matching missingPrerequisites in gui/app/web/src/server/prerequisites.ts.
+// MissingPrerequisites returns what action needs that isn't installed yet.
 // An action the check doesn't cover, or a check that fails, returns an empty slice.
 func MissingPrerequisites(
 	ctx context.Context,
@@ -128,8 +127,7 @@ func CheckPrerequisites(
 	return parseMissingPrerequisites(res.Stdout)
 }
 
-// InstallPrerequisite installs the missing item id of action as reported by a fresh prerequisite check,
-// matching installPrerequisite in gui/app/web/src/server/prerequisites.ts.
+// InstallPrerequisite installs the missing item id of action as reported by a fresh prerequisite check.
 func InstallPrerequisite(
 	ctx context.Context,
 	manifest *BundleManifest,

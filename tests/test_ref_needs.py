@@ -352,7 +352,7 @@ def test_missing_annotation_data_names_its_download(tmp_path, library, capsys):
     missing = _needs(capsys, library, "annotate", "clinvar", "--vcf-input", str(vcf))
 
     assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "clinvar")]
-    assert missing[0]["installArguments"][:2] == ["ref", "clinvar"]
+    assert missing[0]["installArguments"][:3] == ["data", "get", "clinvar"]
 
 
 def _vcf(tmp_path: Path) -> str:
@@ -373,7 +373,7 @@ def test_1419_gnomad_install_suggestion_explicitly_enables_download(
     )
 
     assert [resource["id"] for resource in missing] == ["gnomad"]
-    assert "--download" in missing[0]["installArguments"]
+    assert missing[0]["installArguments"][:3] == ["data", "get", "gnomad"]
 
 
 def test_annotation_reads_the_vcf_the_command_would(tmp_path, library, capsys):
@@ -460,7 +460,7 @@ def test_info_gene_reports_missing_gene_map_and_cram_reference_only(
     # Default hg38 gene query needs the RefSeq gene map transcripts in reference data.
     missing = _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1")
     assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "gene-map")]
-    assert missing[0]["installArguments"] == ["ref", "gene-map"]
+    assert missing[0]["installArguments"] == ["data", "get", "gene-map"]
 
     # T2T has no refGene transcript models, so gene-map is not required.
     assert (
@@ -511,7 +511,7 @@ def test_ancestral_roots_needs_its_reference_unless_it_may_download(
     assert [(m["kind"], m["id"]) for m in missing] == [
         ("annotation", "ancestry-reference")
     ]
-    assert missing[0]["installArguments"][:3] == ["ref", "ancestry", "--install"]
+    assert missing[0]["installArguments"][:3] == ["data", "get", "ancestry"]
 
     # With --download the command fetches the reference itself.
     assert _needs(capsys, library, *command, "--download") == []
@@ -534,7 +534,7 @@ def test_lineage_y_needs_yleaf_tables_unless_installed_or_download(
     missing = _needs(capsys, library, *command)
     assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "yleaf-tables")]
     # One Reference Data entry installs every tree.
-    assert missing[0]["installArguments"] == ["ref", "yleaf", "--install"]
+    assert missing[0]["installArguments"] == ["data", "get", "yleaf"]
 
     # Several missing trees still need only that one install.
     multi = _needs(capsys, library, *command, "--tree", "yfull,ftdna,isogg")
@@ -562,7 +562,7 @@ def test_lineage_mt_needs_selected_haplogrep_tree_unless_installed_or_download(
     assert [(m["kind"], m["id"]) for m in missing] == [
         ("annotation", "haplogrep-trees")
     ]
-    assert missing[0]["installArguments"] == ["ref", "haplogrep", "--install"]
+    assert missing[0]["installArguments"] == ["data", "get", "haplogrep"]
 
     # With --download the command fetches the tree itself.
     assert _needs(capsys, library, *command, "--download") == []

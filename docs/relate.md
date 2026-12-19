@@ -15,7 +15,7 @@
 
 ```sh
 pixi install -e somalier                 # once: the optional somalier tool
-wgsextract ref somalier --install        # once: sites and 1000 Genomes sketches (~85 MB)
+wgsextract data get somalier        # once: sites and 1000 Genomes sketches (~85 MB)
 wgsextract ancestry relate me.cram
 wgsextract ancestry relate child.cram mother.cram father.cram --ped trio.ped
 wgsextract ancestry relate me.cram somalier/cousin.somalier
@@ -106,7 +106,7 @@ The sex and superpopulation of each BAM or CRAM are recorded in its
 
 ## Resources and licences
 
-`ref somalier --install` downloads, and checks against pinned SHA-256
+`data get somalier` downloads, and checks against pinned SHA-256
 digests:
 
 - somalier's sites files (MIT), from the brentp/somalier release attachments;
@@ -117,7 +117,7 @@ digests:
   Brent Pedersen).
 
 They go in `<library>/somalier/`. Each sketch's SHA-256 is recorded when the
-archive is unpacked and checked before every use (well under a second); `ref somalier --delete` removes them.
+archive is unpacked and checked before every use (well under a second); `data remove somalier` removes them.
 Ancestry runs when they are installed, unless `--sites` gives another panel
 (`--no-ancestry` skips it).
 

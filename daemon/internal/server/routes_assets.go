@@ -18,7 +18,7 @@ const (
 	maxIndexHTMLBytes       = 2 << 20  // 2 MiB
 	maxBundleAssetBytes     = 16 << 20 // 16 MiB
 
-	// viewerContentSecurityPolicy matches gui/app/web/src/server/routes/assets.ts:
+	// viewerContentSecurityPolicy defines the CSP for the embedded genome viewer:
 	// CRAM's bundled decoder uses WASM; network access stays same-origin only.
 	viewerContentSecurityPolicy = "default-src 'none'; " +
 		"script-src 'self' 'wasm-unsafe-eval'; " +

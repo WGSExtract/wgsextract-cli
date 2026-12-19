@@ -738,7 +738,7 @@ def test_1887_missing_explicit_track_requires_best_effort(
         item for item in manifest["warnings"] if item["code"] == "annotation_skipped"
     ]
     assert warning["details"]["annotation"] == track
-    assert "--download" in warning["details"]["reason"]
+    assert f"wgsextract data get {track} " in warning["details"]["reason"]
     assert manifest["metrics"]["annotations_applied"] == "revel"
     assert "snv:0.9" in _query(final, "%ID:%REVEL\n")
     assert not list(out.glob("chain_gtex*.tsv"))

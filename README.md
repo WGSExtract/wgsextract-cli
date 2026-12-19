@@ -84,7 +84,7 @@ GRCh38 reference.
 
 ```bash
 # Explicit downloads: library metadata, then a matching reference genome
-wgsextract ref bootstrap
+wgsextract data get bootstrap
 wgsextract ref list
 wgsextract ref get hs38
 
@@ -103,7 +103,7 @@ wgsextract lineage mt --input sample.cram --download
 ```
 
 `--download` explicitly allows the first-use public haplogroup tree download,
-which `ref bootstrap` does not include. Omit it for offline use once cached;
+which `data get bootstrap` does not include. Omit it for offline use once cached;
 no sample data is uploaded.
 
 Try a small region (`--region chrM`, where supported) before a whole genome:

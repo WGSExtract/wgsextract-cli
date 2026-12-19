@@ -1,4 +1,4 @@
-"""`call impute` and `ref imputation` on real HG002 data (#621).
+"""`call impute` and `data get imputation` on real HG002 data (#621).
 
 tests/fixtures/imputation_hg002 (provenance.json) holds, for GRCh38
 chr20:10,000,000-10,300,000: HG002 Illumina reads downsampled to about 1x, the
@@ -619,9 +619,12 @@ def _prepared_reflib(cache_dir: Path) -> Path:
                     mp.setattr(
                         imputation_panel, "CHUNK_OPTIONS", _FIXTURE_CHUNK_OPTIONS
                     )
-                    api.ref.imputation(
-                        api.RefImputationParams(
-                            chromosomes="chr20", ref=staging, threads=2
+                    api.data.get(
+                        api.DataGetParams(
+                            dataset="imputation",
+                            chromosomes="chr20",
+                            ref=staging,
+                            threads=2,
                         )
                     )
                 _write_ready_atomic(staging / ".ready")
@@ -676,20 +679,24 @@ needs_glimpse = pytest.mark.skipif(
 def test_ref_imputation_installs_a_chromosome_once(tmp_path, panel_downloads):
     library = tmp_path / "reference"
     library.mkdir()
-    api.ref.imputation(
-        api.RefImputationParams(chromosomes="chr20", ref=library, threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", chromosomes="chr20", ref=library, threads=2
+        )
     )
     assert imputation_panel.installed_chromosomes(str(library)) == ["chr20"]
     fetched = len(panel_downloads)
     assert fetched > 0
 
-    api.ref.imputation(
-        api.RefImputationParams(chromosomes="20", ref=library, threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", chromosomes="20", ref=library, threads=2
+        )
     )
 
     assert len(panel_downloads) == fetched
-    api.ref.imputation(
-        api.RefImputationParams(chromosomes="chr20", ref=library, delete=True)
+    api.data.remove(
+        api.DataRemoveParams(dataset="imputation", chromosomes="chr20", ref=library)
     )
     assert imputation_panel.installed_chromosomes(str(library)) == []
 
@@ -996,7 +1003,9 @@ def test_impute_takes_reads_or_a_vcf_not_both(tmp_path):
 @needs_glimpse
 def test_ref_imputation_rejects_chromosomes_without_a_panel(tmp_path):
     with pytest.raises(api.CommandFailed, match="chrX is not supported"):
-        api.ref.imputation(api.RefImputationParams(chromosomes="chrX", ref=tmp_path))
+        api.data.get(
+            api.DataGetParams(dataset="imputation", chromosomes="chrX", ref=tmp_path)
+        )
 
 
 @needs_glimpse
@@ -1007,14 +1016,16 @@ def test_ref_imputation_checks_free_space_before_downloading(
     monkeypatch.setattr(shutil, "disk_usage", lambda path: usage._replace(free=10**9))
 
     with pytest.raises(api.CommandFailed, match=r"needs about 1\.7 GB free"):
-        api.ref.imputation(api.RefImputationParams(chromosomes="chr20", ref=tmp_path))
+        api.data.get(
+            api.DataGetParams(dataset="imputation", chromosomes="chr20", ref=tmp_path)
+        )
     assert panel_downloads == []
 
 
 @needs_htslib
 @needs_glimpse
 def test_impute_without_an_installed_panel_says_how_to_install_it(tmp_path):
-    with pytest.raises(api.CommandFailed, match="ref imputation --install"):
+    with pytest.raises(api.CommandFailed, match="data get imputation"):
         api.call.impute(
             api.CallImputeParams(
                 vcf_input=FIXTURE / "chip.vcf.gz", ref=tmp_path, outdir=tmp_path
@@ -1028,8 +1039,10 @@ def test_732_windows_arm64_remains_unsupported(tmp_path, monkeypatch, operation)
     monkeypatch.setattr(platform, "machine", lambda: "ARM64")
     with pytest.raises(api.CommandFailed, match="Windows ARM64"):
         if operation == "install":
-            api.ref.imputation(
-                api.RefImputationParams(ref=tmp_path, chromosomes="chr20")
+            api.data.get(
+                api.DataGetParams(
+                    dataset="imputation", ref=tmp_path, chromosomes="chr20"
+                )
             )
         else:
             api.call.impute(
@@ -1056,8 +1069,10 @@ def test_1398_supported_platforms_validate_missing_tools(
     assert "GLIMPSE2_phase" not in platform_unavailable_tools()
     with pytest.raises(api.CommandFailed, match="Missing required .*tool"):
         if operation == "install":
-            api.ref.imputation(
-                api.RefImputationParams(ref=tmp_path, chromosomes="chr20")
+            api.data.get(
+                api.DataGetParams(
+                    dataset="imputation", ref=tmp_path, chromosomes="chr20"
+                )
             )
         else:
             api.call.impute(
@@ -1206,8 +1221,10 @@ def test_732_panel_retry_checks_space_for_pending_binary_chunks(
     monkeypatch.setattr(shutil, "disk_usage", lambda path: usage._replace(free=1))
     fetched = len(panel_downloads)
     with pytest.raises(api.CommandFailed, match="needs about"):
-        api.ref.imputation(
-            api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+        api.data.get(
+            api.DataGetParams(
+                dataset="imputation", ref=reflib, chromosomes="chr20", threads=2
+            )
         )
     assert len(panel_downloads) == fetched
 
@@ -1229,12 +1246,14 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
     with pytest.raises(api.CommandFailed, match="without downloading") as error:
         api.call.impute(params)
     assert (
-        f"wgsextract ref imputation --install --chromosomes chr20 --ref '{reflib}'"
+        f"wgsextract data get imputation --chromosomes chr20 --ref '{reflib}'"
         in str(error.value)
     )
 
-    api.ref.imputation(
-        api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", ref=reflib, chromosomes="chr20", threads=2
+        )
     )
     result = api.call.impute(params)
     assert any(o.role == "imputed_variants" for o in result.outputs)
@@ -1274,8 +1293,10 @@ def test_1399_glimpse_201_marker_rebuilds_offline_for_210(
         imputation_panel.require("chr20", str(reflib), current)
 
     fetched = len(panel_downloads)
-    api.ref.imputation(
-        api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", ref=reflib, chromosomes="chr20", threads=2
+        )
     )
     assert len(panel_downloads) == fetched
     refreshed = json.loads(marker.read_text(encoding="utf-8"))
@@ -1474,3 +1495,111 @@ def test_2642_beagle_index_validation_and_pipeline_thread_budget(tmp_path, monke
         assert len(gt_records) == expected_sites
         # All 4 concurrent stages (view, norm, view, annotate) fit within budget 8.
         assert sum(effective_bcftools_threads(s) for s in prep_stages) <= 8
+
+
+def test_2181_imputation_check_and_list_reject_interrupted_install(
+    tmp_path: Path,
+) -> None:
+    """#2181 P1: empty or partially prepared imputation chromosome dirs fail check and list as missing."""
+    from wgsextract_cli.api.data import DataCheckParams, DataListParams
+
+    lib = tmp_path / "reflib"
+    lib.mkdir()
+    base = imputation_panel.folder(str(lib))
+
+    # Empty chromosome directory created before download failed.
+    (base / "chr20").mkdir(parents=True)
+
+    # Prepared panel files without GLIMPSE2 chunks (interrupted mid-install).
+    chr21 = base / "chr21"
+    chr21.mkdir(parents=True)
+    (chr21 / "panel.vcf.gz").write_bytes(b"vcf")
+    (chr21 / "map.gmap.gz").write_bytes(b"gmap")
+    marker_path = chr21 / imputation_panel._MARKER
+    marker_path.write_text(
+        json.dumps(
+            {
+                "layout": imputation_panel.LAYOUT_VERSION,
+                "panel_sha256": imputation_panel._PANEL["chr21"][1],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    for chrom in ("chr20", "chr21"):
+        res = api.data.check(
+            DataCheckParams(dataset="imputation", chromosomes=chrom, ref=lib),
+            check=False,
+        )
+        assert res.exit_code != 0
+        assert res.error is not None
+        assert chrom in res.error.message
+
+    listing = api.data.list(DataListParams(ref=lib))
+    imp_row = next(
+        row for row in listing.details["datasets"] if row["id"] == "imputation"
+    )
+    assert imp_row["installed"] is False
+    assert imp_row["status"] == "missing"
+
+    # A marker listing chunks whose referenced binary files are missing (e.g. an
+    # interrupted GLIMPSE2 rebuild after bins/ was cleared) must fail verification.
+    marker_path.write_text(
+        json.dumps(
+            {
+                "layout": imputation_panel.LAYOUT_VERSION,
+                "panel_sha256": imputation_panel._PANEL["chr21"][1],
+                "chunks": [["chr21:1-100", "chr21:1-100", "bins/0_chr21.bin"]],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert imputation_panel.installed("chr21", str(lib)) is False
+    assert imputation_panel.installed_chromosomes(str(lib)) == []
+    missing_bin = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr21", ref=lib),
+        check=False,
+    )
+    assert missing_bin.exit_code != 0
+    assert missing_bin.error is not None
+    assert "chr21" in missing_bin.error.message
+    listing_missing_bin = api.data.list(DataListParams(ref=lib))
+    imp_row_missing_bin = next(
+        row
+        for row in listing_missing_bin.details["datasets"]
+        if row["id"] == "imputation"
+    )
+    assert imp_row_missing_bin["installed"] is False
+    assert imp_row_missing_bin["status"] == "missing"
+
+    # An empty 0-byte chunk binary file also fails verification.
+    chunk_bin = chr21 / "bins" / "0_chr21.bin"
+    chunk_bin.parent.mkdir(parents=True)
+    chunk_bin.write_bytes(b"")
+    assert imputation_panel.installed("chr21", str(lib)) is False
+    empty_bin = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr21", ref=lib),
+        check=False,
+    )
+    assert empty_bin.exit_code != 0
+
+    # Once the referenced chunk binary exists and is non-empty, chr21 passes check and list.
+    chunk_bin.write_bytes(b"glimpse2-chunk-binary")
+    assert imputation_panel.installed("chr21", str(lib)) is True
+    assert imputation_panel.installed_chromosomes(str(lib)) == ["chr21"]
+    ok = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr21", ref=lib)
+    )
+    assert ok.exit_code == 0, ok.error
+    still_missing = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr20", ref=lib),
+        check=False,
+    )
+    assert still_missing.exit_code != 0
+
+    listing_after = api.data.list(DataListParams(ref=lib))
+    imp_row_after = next(
+        row for row in listing_after.details["datasets"] if row["id"] == "imputation"
+    )
+    assert imp_row_after["installed"] is True
+    assert imp_row_after["status"] == "installed"

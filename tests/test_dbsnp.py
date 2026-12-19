@@ -323,7 +323,8 @@ def test_dbsnp_install_lookup_status_and_delete(
     monkeypatch: pytest.MonkeyPatch,
     _dbsnp_bgzf_fixture: tuple[bytes, bytes],
 ) -> None:
-    from wgsextract_cli.api.ref import RefDbsnpParams, RefStatusParams
+    from wgsextract_cli.api.data import DataGetParams
+    from wgsextract_cli.api.ref import RefStatusParams
     from wgsextract_cli.commands.ref.status import ref_status_values
 
     vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
@@ -339,7 +340,7 @@ def test_dbsnp_install_lookup_status_and_delete(
             (server.url_for("common_all_hg38.vcf.gz"), md5),
         )
 
-        result = api.ref.dbsnp(RefDbsnpParams(ref=reflib, build="hg38"))
+        result = api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
         vcf_path = reflib / "downloads" / "dbsnp_common_hg38.vcf.gz"
         tbi_path = reflib / "downloads" / "dbsnp_common_hg38.vcf.gz.tbi"
         sqlite_path = reflib / "downloads" / "dbsnp_common_hg38.rsid.sqlite"
@@ -371,7 +372,7 @@ def test_dbsnp_install_lookup_status_and_delete(
 
         # Re-run when already complete touches zero network
         server.requests.clear()
-        api.ref.dbsnp(RefDbsnpParams(ref=reflib, build="hg38"))
+        api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
         assert server.requests == []
 
         # Deleting only SQLite index rebuilds it locally without re-downloading VCF
@@ -382,14 +383,14 @@ def test_dbsnp_install_lookup_status_and_delete(
             ]
             == "false"
         )
-        api.ref.dbsnp(RefDbsnpParams(ref=reflib, build="hg38"))
+        api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
         assert server.requests == []
         assert sqlite_path.is_file()
         assert dbsnp.lookup_rsid(sqlite_path, "rs429358") == ("19", 44908684)
 
         # CLI delete removes VCF, index, and SQLite DB
         run_wgsextract(
-            "ref", "dbsnp", "--delete", "--build", "hg38", "--ref", str(reflib)
+            "data", "remove", "dbsnp", "--build", "hg38", "--ref", str(reflib)
         )
         assert not vcf_path.exists()
         assert not tbi_path.exists()
@@ -406,7 +407,7 @@ def test_dbsnp_md5_mismatch_rejects_corrupt_download(
     monkeypatch: pytest.MonkeyPatch,
     _dbsnp_bgzf_fixture: tuple[bytes, bytes],
 ) -> None:
-    from wgsextract_cli.api.ref import RefDbsnpParams
+    from wgsextract_cli.api.data import DataGetParams
 
     vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
     reflib = tmp_path / "reference"
@@ -420,7 +421,7 @@ def test_dbsnp_md5_mismatch_rejects_corrupt_download(
             (server.url_for("bad.vcf.gz"), "0" * 32),
         )
         with pytest.raises(api.CommandFailed, match="MD5 mismatch"):
-            api.ref.dbsnp(RefDbsnpParams(ref=reflib, build="hg38"))
+            api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
         assert not (reflib / "downloads" / "dbsnp_common_hg38.vcf.gz").exists()
         assert not (reflib / "downloads" / "dbsnp_common_hg38.rsid.sqlite").exists()
 
@@ -440,12 +441,12 @@ def test_dbsnp_delete_refuses_active_installer_lock(tmp_path: Path) -> None:
     with build_lock(f"{vcf}.lock"):
         with pytest.raises(WGSExtractError, match="Another run is installing"):
             run_wgsextract(
-                "ref", "dbsnp", "--delete", "--build", "hg38", "--ref", str(reflib)
+                "data", "remove", "dbsnp", "--build", "hg38", "--ref", str(reflib)
             )
         assert vcf.exists()
         assert sqlite_db.exists()
 
-    run_wgsextract("ref", "dbsnp", "--delete", "--build", "hg38", "--ref", str(reflib))
+    run_wgsextract("data", "remove", "dbsnp", "--build", "hg38", "--ref", str(reflib))
     assert not vcf.exists()
     assert not sqlite_db.exists()
 

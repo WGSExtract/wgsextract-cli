@@ -280,7 +280,7 @@ DeepVariant, Delly and FreeBayes).
 Variant effect prediction runs on Windows with vep-rs, the default VEP
 engine everywhere: install its environment
 (`pixi install --locked -e vep-rs`), build its cache with
-`wgsextract vep download`, and annotate with `wgsextract annotate vep`. Ensembl
+`wgsextract data get vep`, and annotate with `wgsextract annotate vep`. Ensembl
 VEP (`--engine ensembl`) isn't available on Windows. See
 [VEP engines](vep-engines.md).
 

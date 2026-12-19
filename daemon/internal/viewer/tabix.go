@@ -43,7 +43,7 @@ func matchesTabixPreset(aux []byte, preset TabixPreset) bool {
 }
 
 // TabixContigs walks and fully validates a bounded TBI or CSI index against dataSize and preset,
-// returning the indexed sequence names. Matches tabixContigs in viewer-tabix-metadata.ts.
+// returning the indexed sequence names.
 func TabixContigs(file string, dataSize int64, preset TabixPreset) ([]string, error) {
 	vf, err := openLocalViewerFile(context.Background(), file, nil, false, false, nil)
 	if err != nil {

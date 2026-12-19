@@ -1188,7 +1188,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -1639,7 +1639,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-tool-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -1660,7 +1660,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-tool-2238-b",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:03:00Z",
@@ -1867,7 +1867,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-tool-after-fail-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",

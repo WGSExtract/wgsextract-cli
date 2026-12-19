@@ -985,6 +985,7 @@ func TestRunServeRefLibraryExcludedDoesNotRelaunchPython(t *testing.T) {
 				"--host", "127.0.0.1",
 				"--port", "0",
 				"--native-jobs",
+				"--prewarm-python=false",
 				"--workspace-dir", ws,
 				"--config-file", cfgFile,
 				"--python", pythonBin,

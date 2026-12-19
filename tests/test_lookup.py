@@ -252,7 +252,7 @@ def test_1178_missing_rsid_placements_is_an_actionable_offline_error(
         "--ref", str(tmp_path), "--json",
     )  # fmt: skip
     assert code == 1
-    with pytest.raises(api.CommandFailed, match="ref bootstrap"):
+    with pytest.raises(api.CommandFailed, match="data get bootstrap"):
         _lookup(input=sample["vcf"], rsid="rs429358", ref=tmp_path)
 
 

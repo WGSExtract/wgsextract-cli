@@ -62,7 +62,7 @@ class ExtractRegionParams(_ExtractParams):
         False,
         help="With --target y and the vcf format: call installed, allele-annotated "
         "yBrowse "
-        "SNP targets (GRCh38, or GRCh37 after ref ybrowse --grch37; no "
+        "SNP targets (GRCh38, or GRCh37 after data get ybrowse --grch37; no "
         "downloads) into <input>_Y_ybrowse.vcf.gz "
         "instead.",
         action="store_true",

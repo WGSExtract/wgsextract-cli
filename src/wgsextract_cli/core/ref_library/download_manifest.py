@@ -182,6 +182,22 @@ def genome_source_manifest_key(library: Path, genome_name: str, url: str) -> Pat
 
 
 def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
+    record = _read_record(dest)
+    if record is None:
+        return None
+    if (
+        url is not None
+        and hashlib.sha256(url.encode()).hexdigest() != record["url_sha256"]
+    ):
+        raise WGSExtractError(
+            f"{manifest_path(dest)} records a different download URL. Use a new "
+            "destination for a different source."
+        )
+    return str(record["sha256"])
+
+
+def _read_record(dest: Path) -> dict[str, object] | None:
+    """``dest``'s validated download record, or None if it has none."""
     path = manifest_path(dest)
     if not read_scope.may_follow(path):
         raise WGSExtractError(
@@ -208,12 +224,7 @@ def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
         and (etag is None or isinstance(etag, str))
     ):
         raise WGSExtractError(f"Invalid download manifest: {path}")
-    if url is not None and hashlib.sha256(url.encode()).hexdigest() != source:
-        raise WGSExtractError(
-            f"{path} records a different download URL. Use a new destination "
-            "for a different source."
-        )
-    return sha256
+    return record
 
 
 def file_digest(path: Path, cancel: CancelEvent | None = None) -> tuple[str, int]:
@@ -421,6 +432,45 @@ def stage_derived_manifest(
             "etag": None,
         },
     )
+
+
+def _recompression_source(url: str, source_sha256: str) -> str:
+    """The source a recompression record names: ``url``'s download with SHA-256
+    ``source_sha256``. A plain download record names only ``url``."""
+    return hashlib.sha256(
+        json.dumps(["bgzf", url, source_sha256.lower()]).encode()
+    ).hexdigest()
+
+
+def record_recompressed_download(
+    installed: Path, url: str, source_sha256: str, digest: tuple[str, int]
+) -> None:
+    """Record ``installed``, whose SHA-256 and size are ``digest``, as BGZF made
+    in place from ``url``'s download verified as ``source_sha256``."""
+    sha256, size = digest
+    _write_staged_record(
+        installed,
+        {
+            "verification": _METHOD,
+            "url_sha256": _recompression_source(url, source_sha256),
+            "sha256": sha256,
+            "size": size,
+            "etag": None,
+        },
+    )
+
+
+def recorded_recompression_sha256(
+    installed: Path, url: str, source_sha256: str
+) -> str | None:
+    """The SHA-256 recorded for ``installed`` as BGZF made from ``url``'s
+    download verified as ``source_sha256``; None for any other record."""
+    record = _read_record(installed)
+    if record is None or record["url_sha256"] != _recompression_source(
+        url, source_sha256
+    ):
+        return None
+    return str(record["sha256"])
 
 
 def _write_staged_record(installed: Path, record: dict[str, object]) -> None:

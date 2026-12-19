@@ -47,7 +47,7 @@ def test_1901_pharmgkb_delete_clears_interrupted_download_without_table(tmp_path
     other = folder / "other.zip.partial"
     _touch(partial, source, other)
 
-    api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="pharmgkb", ref=tmp_path))
 
     assert not partial.exists()
     assert not source.exists()
@@ -55,28 +55,20 @@ def test_1901_pharmgkb_delete_clears_interrupted_download_without_table(tmp_path
 
 
 @pytest.mark.parametrize(
-    ("delete", "params", "filename"),
+    ("dataset", "filename"),
     [
-        (
-            api.ref.alphamissense,
-            api.RefAlphamissenseParams,
-            ".alphamissense_hg38.tsv.gz.source.download.json",
-        ),
-        (
-            api.ref.pharmgkb,
-            api.RefPharmgkbParams,
-            "pharmgkb_hg38.tsv.gz.clinical.zip.download.json",
-        ),
-    ],  # fmt: skip
+        ("alphamissense", ".alphamissense_hg38.tsv.gz.source.download.json"),
+        ("pharmgkb", "pharmgkb_hg38.tsv.gz.clinical.zip.download.json"),
+    ],
 )
 def test_1901_delete_finds_orphan_source_records_without_installed_tables(
-    tmp_path, delete, params, filename
+    tmp_path, dataset, filename
 ):
     source = tmp_path / "ref" / filename
     other = tmp_path / "ref" / ".other_hg38.tsv.gz.source.download.json"
     _touch(source, other)
 
-    delete(params(ref=tmp_path, delete=True))
+    api.data.remove(api.DataRemoveParams(dataset=dataset, ref=tmp_path))
 
     assert not source.exists()
     assert other.is_file()
@@ -113,7 +105,7 @@ def test_1901_orphan_manifest_does_not_authorize_deleting_a_directory(tmp_path):
     keep = directory / "keep"
     _touch(keep, manifest)
 
-    api.ref.alphamissense(api.RefAlphamissenseParams(ref=tmp_path, delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="alphamissense", ref=tmp_path))
 
     assert keep.is_file()
     assert not manifest.exists()
@@ -162,7 +154,7 @@ def test_annotation_resource_delete_removes_files_and_indexes(
     _touch(*(reflib / f for f in files), reflib / "downloads" / "clinvar_hg38.vcf.gz")
     assert _values(reflib)[value] == "true"
 
-    run_wgsextract("ref", command, "--delete", "--ref", str(reflib))
+    run_wgsextract("data", "remove", command, "--ref", str(reflib))
 
     assert not any((reflib / f).exists() for f in files)
     assert (reflib / "downloads" / "clinvar_hg38.vcf.gz").is_file()  # not theirs
@@ -182,7 +174,7 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
     monkeypatch.setattr(
         "wgsextract_cli.core.reference_processing.download_bootstrap", bootstrap
     )
-    api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+    api.data.get(api.DataGetParams(dataset="bootstrap", ref=reflib))
     # The AADR 2M server is slow: the panel is an optional Reference Data
     # download, not part of the bootstrap. Its chain is in the archive (#2609),
     # never fetched on its own.
@@ -193,23 +185,22 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
     assert values["library.aadrInstalled"] == "false"
     assert values["library.isBootstrapped"] == "true"
 
-    run_wgsextract("ref", "aadr", "--install", "--ref", str(reflib))
+    run_wgsextract("data", "get", "aadr", "--ref", str(reflib))
     assert (reflib / AADR).read_bytes() == fake_aadr_download
     assert (reflib / AADR_HO).is_file()
     assert _values(reflib)["library.aadrInstalled"] == "true"
 
-    run_wgsextract("ref", "aadr", "--delete", "--ref", str(reflib))
+    run_wgsextract("data", "remove", "aadr", "--ref", str(reflib))
     assert not (reflib / "aadr").exists()
     values = _values(reflib)
     assert values["library.aadrInstalled"] == "false"
     assert values["library.isBootstrapped"] == "true"
 
 
-@pytest.mark.parametrize("command", ["aadr", "ybrowse"])
-@pytest.mark.parametrize("flags", [[], ["--install", "--delete"]])
-def test_explicit_downloads_need_install_or_delete(tmp_path, command, flags):
-    with pytest.raises(UsageError, match="--install or --delete"):
-        run_wgsextract("ref", command, *flags, "--ref", str(tmp_path))
+@pytest.mark.parametrize("verb", ["get", "remove"])
+def test_data_verbs_reject_unknown_dataset(tmp_path, verb):
+    with pytest.raises((UsageError, SystemExit)):
+        run_wgsextract("data", verb, "not-a-dataset", "--ref", str(tmp_path))
 
 
 def test_ybrowse_delete_removes_every_snapshot(tmp_path):
@@ -222,7 +213,7 @@ def test_ybrowse_delete_removes_every_snapshot(tmp_path):
     )
     assert _values(reflib)["library.ybrowseInstalled"] == "true"
 
-    run_wgsextract("ref", "ybrowse", "--delete", "--ref", str(reflib))
+    run_wgsextract("data", "remove", "ybrowse", "--ref", str(reflib))
 
     assert not (reflib / "ybrowse").exists()
     assert _values(reflib)["library.ybrowseInstalled"] == "false"
@@ -243,7 +234,7 @@ def test_microarray_targets_delete_removes_them_and_their_leftovers(tmp_path):
     )
     assert _values(reflib)["library.annotationVcfInstalled"] == "true"
 
-    run_wgsextract("ref", "microarray-targets", "--delete", "--ref", str(reflib))
+    run_wgsextract("data", "remove", "microarray-targets", "--ref", str(reflib))
 
     assert sorted(p.name for p in (reflib / "microarray").iterdir()) == [
         "raw_file_templates"
@@ -260,17 +251,21 @@ def test_vep_delete_removes_one_release_only(tmp_path):
         species / "115_GRCh37" / "info.txt",
         reflib / "vep" / "homo_sapiens_vep_116_GRCh38.tar.gz.partial",
     )
-    params = api.VepDeleteParams(ref=reflib, engine="ensembl")
+    params = api.DataRemoveParams(dataset="vep", ref=reflib, engine="ensembl")
 
-    api.vep.delete(params)
+    api.data.remove(params)
 
     assert sorted(p.name for p in species.iterdir()) == ["115_GRCh37"]
     assert not (reflib / "vep" / "homo_sapiens_vep_116_GRCh38.tar.gz.partial").exists()
     assert _values(reflib)["library.vepCacheInstalled"] == "true"  # 115 is left
 
-    api.vep.delete(
-        api.VepDeleteParams(
-            ref=reflib, vep_version="115", assembly="GRCh37", engine="ensembl"
+    api.data.remove(
+        api.DataRemoveParams(
+            dataset="vep",
+            ref=reflib,
+            vep_version="115",
+            assembly="GRCh37",
+            engine="ensembl",
         )
     )
     assert not species.exists()
@@ -282,9 +277,11 @@ def test_deleting_what_is_not_installed_succeeds(tmp_path):
     reflib = tmp_path / "reference"
     reflib.mkdir()
     for command in ("spliceai", "pharmgkb", "microarray-targets"):
-        run_wgsextract("ref", command, "--delete", "--ref", str(reflib))
-    run_wgsextract("ref", "aadr", "--delete", "--ref", str(reflib))
-    assert api.vep.delete(api.VepDeleteParams(ref=reflib)).status == "ok"
+        run_wgsextract("data", "remove", command, "--ref", str(reflib))
+    run_wgsextract("data", "remove", "aadr", "--ref", str(reflib))
+    assert (
+        api.data.remove(api.DataRemoveParams(dataset="vep", ref=reflib)).status == "ok"
+    )
     assert sorted(reflib.iterdir()) == []
 
 
@@ -311,29 +308,27 @@ def test_2194_extended_annotation_deletes_scope_to_resource_and_build(tmp_path):
         downloads / "phylop_hg19.bw",
     )
 
-    api.ref.clinvar(api.RefClinvarParams(ref=reflib, delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="clinvar", ref=reflib))
     assert not (downloads / "clinvar_hg38.vcf.gz").exists()
 
-    api.ref.revel(api.RefRevelParams(ref=reflib, delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="revel", ref=reflib))
     assert not (downloads / "revel_hg19.tsv.gz").exists()
 
-    with pytest.raises(UsageError, match="--download and --delete"):
-        api.RefGnomadParams(ref=reflib, download=True, delete=True)
-    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="4.1", delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="gnomad", ref=reflib, release="4.1"))
     assert not (downloads / "gnomad_hg38.tsv.gz").exists()
     assert not (downloads / ".gnomad_hg38_parts_v4").exists()
 
     # Build-specific deletes leave the other build intact.
-    api.ref.cadd(api.RefCaddParams(ref=reflib, build="hg38", delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="cadd", ref=reflib, build="hg38"))
     assert not (downloads / "cadd_hg38.tsv.gz").exists()
     assert not (downloads / "cadd_indel_hg38.tsv.gz").exists()
     assert (downloads / "cadd_hg19.tsv.gz").is_file()
 
-    api.ref.gerp(api.RefGerpParams(ref=reflib, build="hg38", delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="gerp", ref=reflib, build="hg38"))
     assert not (downloads / "gerp_hg38.bw").exists()
     assert (downloads / "gerp_hg19.bw").is_file()
 
-    api.ref.phylop(api.RefPhylopParams(ref=reflib, build="hg19", delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="phylop", ref=reflib, build="hg19"))
     assert not (downloads / "phylop_hg19.bw").exists()
     assert (downloads / "phylop_hg38.bw").is_file()
 
@@ -356,7 +351,7 @@ def test_2194_annotation_delete_removes_partial_only_downloads_and_preserves_bui
     ]
     _touch(*hg38_partials, *hg19_partials)
 
-    api.ref.cadd(api.RefCaddParams(ref=reflib, build="hg38", delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="cadd", ref=reflib, build="hg38"))
 
     for path in hg38_partials:
         assert not path.exists(), path
@@ -395,12 +390,16 @@ def test_2194_annotation_delete_never_follows_symlinked_dirs_outside_scope(
         assert annotation_resource_paths(str(library), "cadd", build="hg38") == []
         assert gnomad_staging_dirs(str(library)) == []
 
-        api.ref.clinvar(api.RefClinvarParams(ref=library, delete=True))
-        api.ref.cadd(api.RefCaddParams(ref=library, build="hg38", delete=True))
-        api.ref.gnomad(api.RefGnomadParams(ref=library, release="2.1.1", delete=True))
-        api.ref.gnomad(api.RefGnomadParams(ref=library, release="4.1", delete=True))
-        api.ref.pharmgkb(api.RefPharmgkbParams(ref=library, delete=True))
-        api.ref.dbsnp(api.RefDbsnpParams(ref=library, delete=True))
+        api.data.remove(api.DataRemoveParams(dataset="clinvar", ref=library))
+        api.data.remove(api.DataRemoveParams(dataset="cadd", ref=library, build="hg38"))
+        api.data.remove(
+            api.DataRemoveParams(dataset="gnomad", ref=library, release="2.1.1")
+        )
+        api.data.remove(
+            api.DataRemoveParams(dataset="gnomad", ref=library, release="4.1")
+        )
+        api.data.remove(api.DataRemoveParams(dataset="pharmgkb", ref=library))
+        api.data.remove(api.DataRemoveParams(dataset="dbsnp", ref=library))
 
     for path in outside_files:
         assert path.is_file(), path
@@ -432,7 +431,7 @@ def test_2194_gnomad_delete_scopes_to_selected_release(tmp_path: Path) -> None:
     _touch(*v211_files, *v41_files)
 
     # Deleting 4.1 removes the v4.1 table, partials and staging, keeping v2.1.1 intact.
-    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="4.1", delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="gnomad", ref=reflib, release="4.1"))
     for path in v41_files:
         assert not path.exists(), path
     assert not (downloads / ".gnomad_hg38_parts_v4").exists()
@@ -441,7 +440,7 @@ def test_2194_gnomad_delete_scopes_to_selected_release(tmp_path: Path) -> None:
 
     # Re-create 4.1 and delete 2.1.1 (default): removes v2.1.1, keeping v4.1 intact.
     _touch(*v41_files)
-    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="2.1.1", delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="gnomad", ref=reflib, release="2.1.1"))
     for path in v211_files:
         assert not path.exists(), path
     for path in v41_files:

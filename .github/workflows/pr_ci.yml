@@ -37,8 +37,6 @@ jobs:
       site_validation: ${{ steps.diff.outputs.site_validation }}
       native: ${{ steps.diff.outputs.native }}
       site: ${{ steps.diff.outputs.site }}
-      fast: ${{ steps.diff.outputs.fast }}
-      draft_cli: ${{ steps.diff.outputs.draft_cli }}
       python_files: ${{ steps.diff.outputs.python_files }}
       routed: ${{ steps.diff.outputs.routed }}
       setup_checks: ${{ steps.diff.outputs.setup_checks }}
@@ -136,12 +134,22 @@ jobs:
       - name: Require clean PR metadata
         if: steps.pr-metadata.outcome == 'success'
         run: python3 -m scripts.ci_pr_metadata pull-request "$GITHUB_EVENT_PATH" out/pr-metadata/pr.json
+      # A merge-group ref is short-lived and cannot reuse a PR's cache.
+      # Keep the router itself unconditional for merged-tree checks.
+      - name: Restore AST scan cache
+        if: github.event_name == 'pull_request'
+        id: scan-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/ci-scan-cache
+          key: ci-scan-v1-${{ hashFiles('scripts/ci_select_tests.py', 'scripts/_ci_select_*.py', 'scripts/ci_test_dependencies.py') }}-${{ github.sha }}
+          restore-keys: |
+            ci-scan-v1-${{ hashFiles('scripts/ci_select_tests.py', 'scripts/_ci_select_*.py', 'scripts/ci_test_dependencies.py') }}-
       - name: Route the complete PR diff
         id: diff
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          DRAFT: ${{ github.event.pull_request.draft }}
           EVENT_NAME: ${{ github.event_name }}
           CERT_GENERIC: ${{ steps.cert.outputs.generic }}
           CERT_UBUNTU: ${{ steps.cert.outputs.linux_x64 }}
@@ -151,7 +159,6 @@ jobs:
         run: |
           set -euo pipefail
           flags=()
-          if [ "$DRAFT" = true ]; then flags+=(--draft); fi
           if [ "${EVENT_NAME:-}" = merge_group ]; then
             flags+=(--queue)
           elif [ "${EVENT_NAME:-}" = pull_request ]; then
@@ -162,7 +169,14 @@ jobs:
             if [ "$CERT_WINDOWS" = true ]; then flags+=(windows-x64); fi
             if [ "$CERT_ARM64" = true ]; then flags+=(linux-arm64); fi
           fi
-          python3 scripts/ci_changes.py --base "$BASE" --head "$HEAD" "${flags[@]}" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci_changes.py --base "$BASE" --head "$HEAD" --scan-cache out/ci-scan-cache --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save AST scan cache
+        if: github.event_name == 'pull_request' && steps.scan-cache.outputs.cache-hit != 'true' && hashFiles('out/ci-scan-cache/**') != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/ci-scan-cache
+          key: ci-scan-v1-${{ hashFiles('scripts/ci_select_tests.py', 'scripts/_ci_select_*.py', 'scripts/ci_test_dependencies.py') }}-${{ github.sha }}
       - name: Size the hosted pytest matrices
         id: shards
         if: github.event_name == 'pull_request'
@@ -348,37 +362,6 @@ jobs:
           fi
           python3 -m scripts.ci_cancel_stale_queue --repository "$GITHUB_REPOSITORY" \
             --workflow pr_ci.yml --base "$BASE_REF" --run-id "$GITHUB_RUN_ID" --ref "$GITHUB_REF"
-
-  draft-fast:
-    name: Draft lint and fast tests
-    needs: changes
-    if: github.event.pull_request.draft != true && needs.changes.outputs.fast == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-pixi
-        with:
-          environments: lint ci-policy
-          scope: ci-policy
-      - name: Lint, workflow policy and type checks
-        run: |
-          pixi run --no-install -e ci-policy -x ruff check .
-          pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py
-          pixi run --no-install -e ci-policy -x actionlint
-          pixi run --no-install -e ci-policy -x python scripts/validate_github_actions.py
-          pixi run --no-install -e lint typecheck-platforms
-      - name: Fast routing and workflow regressions
-        run: |
-          mkdir -p out
-          pixi run --no-install -e ci-policy -x pytest -q tests/test_ci_changes.py tests/test_github_actions_policy.py tests/test_macos_runner_policy.py --basetemp=out/draft-tests
-
-      - name: Fast product unit tests for CLI changes
-        if: needs.changes.outputs.draft_cli == 'true'
-        run: |
-          pixi run --no-install -e ci-policy -x pytest -q tests/test_microarray_vendor_formats.py tests/test_table_writer.py --basetemp=out/draft-unit-tests
 
   docs:
     name: Documentation freshness
@@ -749,7 +732,7 @@ jobs:
 
   ready-gate:
     name: Ready PR area checks
-    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, macos, windows, arm64, native-smoke, package-smoke, pages, bugfix-red-green]
+    needs: [changes, docs, python-lint, ci-policy, optional-tools, ubuntu, macos, windows, arm64, native-smoke, package-smoke, pages, bugfix-red-green]
     if: >-
       ${{
         !cancelled() &&
@@ -780,7 +763,7 @@ jobs:
   required:
     # A late skipped draft suite must never satisfy the ready run's required check.
     name: ${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}
-    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, queue-smoke, gitleaks, native-smoke, package-smoke, pages, bugfix-red-green, ready-gate]
+    needs: [changes, docs, python-lint, ci-policy, optional-tools, ubuntu, queue-smoke, gitleaks, native-smoke, package-smoke, pages, bugfix-red-green, ready-gate]
     # Run after failed dependencies, but let whole-run cancellation stop this
     # gate. A cancelled dependency in an otherwise active run still fails below.
     # Draft events allocate no runner, including this summary.
@@ -799,7 +782,6 @@ jobs:
           # Keep these keys equal to `needs:` (tests/test_github_actions_policy.py).
           NEEDS_RESULTS: >-
             {"changes": "${{ needs.changes.result }}",
-            "draft-fast": "${{ needs.draft-fast.result }}",
             "docs": "${{ needs.docs.result }}",
             "python-lint": "${{ needs.python-lint.result }}",
             "ci-policy": "${{ needs.ci-policy.result }}",

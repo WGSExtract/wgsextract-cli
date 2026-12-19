@@ -194,7 +194,7 @@ def test_2609_missing_aadr_chain_is_refused_never_fetched(tmp_path, monkeypatch)
     (outdir / "GRCh37_to_GRCh38.chain.gz").write_bytes(
         gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 0 900 1\n900\n\n")
     )
-    with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*ref bootstrap"):
+    with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*data get bootstrap"):
         aadr.aadr_lifter("hg38", str(outdir), str(library))
     assert aadr.aadr_lifter("hg19", str(outdir), str(library)) is None
 
@@ -408,7 +408,7 @@ def test_mixed_2m_vendor_preflights_chain_before_consumer_target_build(
         downloads, "download_file", lambda *a, **kw: pytest.fail("download")
     )
     output = tmp_path / "not_created"
-    with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*ref bootstrap"):
+    with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*data get bootstrap"):
         fast_run_wgsextract(
             "microarray", "make", "--input", str(vcf), "--ref", str(fasta),
             "--formats", "aadr_2m,23andme_v5", "--outdir", str(output),

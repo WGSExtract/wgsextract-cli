@@ -12,7 +12,7 @@ const (
 	// HeaderProtocolVersion is the negotiated MCP protocol version header.
 	HeaderProtocolVersion = "MCP-Protocol-Version"
 
-	// JSON-RPC 2.0 & MCP error codes matching src/wgsextract_cli/server/mcp_server.py.
+	// JSON-RPC 2.0 & MCP error codes.
 	CodeParseError     = -32700
 	CodeInvalidRequest = -32600
 	CodeMethodNotFound = -32601
@@ -24,15 +24,15 @@ const (
 	DefaultMaxConcurrentCalls = 16
 	// DefaultMaxSessions bounds active MCP HTTP sessions in memory.
 	DefaultMaxSessions = 128
-	// DefaultMaxBodyBytes matches MAX_BODY_BYTES (1 MiB) in http_request.py.
+	// DefaultMaxBodyBytes is the 1 MiB maximum JSON-RPC request body size.
 	DefaultMaxBodyBytes int64 = 1 << 20
-	// DefaultInputTimeout matches INPUT_TIMEOUT_SECONDS (10s) in mcp_http.py.
+	// DefaultInputTimeout bounds reading an MCP request body.
 	DefaultInputTimeout = 10 * time.Second
-	// MaxWaitSeconds matches MAX_WAIT_SECONDS in job_api.py / mcp_server.py.
+	// MaxWaitSeconds caps long-poll wait duration for job status requests.
 	MaxWaitSeconds = 600.0
 )
 
-// ProtocolVersions lists supported MCP protocol versions newest-first, matching mcp_server.py.
+// ProtocolVersions lists supported MCP protocol versions newest-first.
 var ProtocolVersions = []string{
 	"2025-11-25",
 	"2025-06-18",
@@ -40,7 +40,7 @@ var ProtocolVersions = []string{
 	"2024-11-05",
 }
 
-// Instructions matches INSTRUCTIONS in src/wgsextract_cli/server/mcp_server.py.
+// Instructions is the server description returned during MCP initialize.
 const Instructions = "WGS Extract analyses a person's whole-genome BAM/CRAM/VCF on this " +
 	"computer. Paths must be absolute and inside the folders the user allowed " +
 	"(see read_manifest errors). Query tools return the result manifest: " +
@@ -82,7 +82,7 @@ type RPCNotification struct {
 	Params  any    `json:"params,omitempty"`
 }
 
-// ToolAnnotations matches MCP ToolAnnotations emitted by mcp_server.py.
+// ToolAnnotations describes MCP tool read-only/destructive hints.
 type ToolAnnotations struct {
 	ReadOnlyHint    bool `json:"readOnlyHint"`
 	DestructiveHint bool `json:"destructiveHint"`
@@ -103,7 +103,7 @@ type TextContent struct {
 	Text string `json:"text"`
 }
 
-// CallToolResult matches MCP CallToolResult emitted by McpTools.call() in mcp_server.py.
+// CallToolResult is the MCP tools/call response envelope.
 type CallToolResult struct {
 	Content           []TextContent `json:"content"`
 	StructuredContent any           `json:"structuredContent,omitempty"`

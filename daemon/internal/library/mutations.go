@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	// MaxRegistryRecords matches MAX_RECORDS in library_registry.py.
+	// MaxRegistryRecords bounds total records permitted in library.json.
 	MaxRegistryRecords = 2_000
 	singletsFolderName = "Microarray Singlets"
 )
@@ -1828,7 +1828,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	}
 	fileID := PathID(selection.Path)
 
-	// Canonical request hash for idempotent registration replay (matching library_registry.py).
+	// Canonical request hash for idempotent registration replay.
 	reqMap := map[string]any{
 		"version":      req.Version,
 		"file_version": req.FileVersion,

@@ -64,7 +64,7 @@ clears the column sort and restores the original order.
 
 ## Row actions
 
-- **Install / Download:** Runs the corresponding `wgsextract ref ...` or `wgsextract vep download` command and streams progress to the terminal pane. Larger downloads ask for confirmation first.
+- **Install / Download:** Runs the corresponding `wgsextract ref ...` or `wgsextract data get vep` command and streams progress to the terminal pane. Larger downloads ask for confirmation first.
 - **Verify:** Checks integrity of an installed resource (for example, the Ensembl VEP cache).
 - **Delete:** Asks for confirmation before removing an installed dataset from disk to free space.
 

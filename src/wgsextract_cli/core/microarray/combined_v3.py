@@ -40,13 +40,13 @@ def convert_to_combined_v3(
     if missing:
         raise WGSExtractError(
             f"CombinedKit v3 templates are incomplete near {templates_dir!r} "
-            f"(missing {', '.join(missing)}); run 'wgsextract ref bootstrap' first."
+            f"(missing {', '.join(missing)}); run 'wgsextract data get bootstrap' first."
         )
     if not lift_chain:
         raise WGSExtractError(
             "CombinedKit v3 needs the NCBI36_to_GRCh37.chain.gz liftOver chain "
             "to include FTDNA_V1_Affy's markers. It ships with the reference "
-            "bootstrap: run 'wgsextract ref bootstrap' (Reference page) to "
+            "bootstrap: run 'wgsextract data get bootstrap' (Reference page) to "
             "install or update it."
         )
     chains = {"NCBI36": lift_chain}
@@ -56,7 +56,7 @@ def convert_to_combined_v3(
     if not v3_markers:
         raise WGSExtractError(
             f"CombinedKit v3 templates not found near {templates_dir!r}; "
-            "run 'wgsextract ref bootstrap' first."
+            "run 'wgsextract data get bootstrap' first."
         )
 
     check_rsids = bool(identity and identity.resolve_rsids)

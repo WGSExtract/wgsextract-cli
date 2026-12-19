@@ -49,7 +49,7 @@ const nonRerunnableOps = new Set([
   "vcf/unindex",
   "library/facts/unset",
   "ref/remove",
-  "vep/delete",
+  "data/remove",
   "library/remove",
 ]);
 

@@ -429,7 +429,7 @@ def installed_snapshot(
     if version is None:
         raise WGSExtractError(
             "No verified GRCh38 yBrowse resource. Install explicitly with "
-            "wgsextract ref ybrowse --install [--snapshot PATH] --ref LIBRARY."
+            "wgsextract data get ybrowse [--snapshot PATH] --ref LIBRARY."
         )
     directory = root / version
     require_allowed_paths(resource_paths(directory))

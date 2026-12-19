@@ -221,15 +221,15 @@ intervals in the table and on the card.
      so painting's results don't change.
 2. **Painting reads only that file.** Remove `PAINTING_REGIONS_*`,
    `install_painting_regions` and `load_painting_regions`, and the
-   painting-regions entries in `ref status`, `library_commands`, and the
+   painting-regions entries in `data status`, `library_commands`, and the
    `managed_resources` size and verify lists. Then point `_painting.run` at the
    new file for both densities.
 3. **Retire v1's regions file in the CLI.** Leave the release asset in
    `ancestry-regions-1` published. No released CLI uses it: v0.15.0 shipped
-   before painting merged, so only development builds have it. `ref ancestry
-   --install` should remove a leftover
+   before painting merged, so only development builds have it.
+   `data get ancestry` should remove a leftover
    `wgsextract-ancestry-regions-hgdp1kg-v1.npz` and `…painting-hgdp1kg-v1.npz`
-   from the library, so `ref status` and the library size stop counting them.
+   from the library, so `data status` and the library size stop counting them.
    Keep `ancestry-regions-1` in `rights.json`, since its entry is shared with
    `ancestry-ref-1`. Drop `ancestry-painting-1` from `rights.json` only once
    no supported version downloads it.
@@ -258,7 +258,7 @@ fit at 187k sites, whose intervals are 2.55× narrower than at v2's sites
 **Migration.** Libraries that have the v1 files keep working on older
 versions. A new version simply stops reading them, and the cleanup step
 removes them. A run with `--paint` and no painting file asks for
-`ref ancestry --install` (or `--download`), as today.
+`data get ancestry` (or `--download`), as today.
 
 ## PR staging
 

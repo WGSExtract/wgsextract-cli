@@ -584,7 +584,7 @@ class _Build:
 
     def prepare_spliceai(self) -> None:
         """The SpliceAI VCF to cut: the one given, else the library's (as
-        ``ref spliceai`` installs it), downloaded from Ensembl when missing.
+        ``data get spliceai`` installs it), downloaded from Ensembl when missing.
         Its SHA-256 and where it came from go into the manifest."""
         downloaded = False
         if self.spliceai is None:
@@ -634,7 +634,7 @@ class _Build:
                 "label": BY_KEY["spliceai"].label,
                 "url": _acmg_data_plan.SPLICEAI_URL,
             }
-            verified = "BGZF end-of-file block and tabix index (ref spliceai)"
+            verified = "BGZF end-of-file block and tabix index (data get spliceai)"
         elif unchanged and "label" in before:
             # The file an earlier run recorded, untouched since.
             origin = {"label": before["label"], "url": before.get("url", "")}
@@ -794,7 +794,7 @@ def build(
                 tidy_staging(run.staging, keep_downloads=not succeeded)
     if failed:
         raise WGSExtractError(
-            "ref acmg-data didn't finish: "
+            "data get acmg-data didn't finish: "
             + "; ".join(f"{name}: {why.rstrip('.')}" for name, why in failed.items())
             + ". Rerun the command to resume; what was built and downloaded is kept."
         )

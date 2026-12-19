@@ -1,5 +1,5 @@
 """gnomAD structural-variant sites tables for `annotate gnomad-sv`, installed into the
-reference library by ``ref gnomad-sv``.
+reference library by ``data get gnomad-sv``.
 
 Each catalogue's sites VCFs are downloaded one at a time, checked against a
 pinned SHA-256, reduced to a small tab-separated table (CHROM, POS, END,

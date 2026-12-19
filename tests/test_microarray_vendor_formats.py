@@ -1,7 +1,7 @@
 """Vendor raw-data files written from a CombinedKit, and the hg38->hg19 liftover.
 
 Templates here mirror the layout and quirks of the reference library's real ones
-(`ref bootstrap`): AncestryDNA numbers chrX/Y/PAR/MT as 23/24/25/26, 23andMe's
+(`data get bootstrap`): AncestryDNA numbers chrX/Y/PAR/MT as 23/24/25/26, 23andMe's
 API list is chrom, position, rsID, CSV bodies are quoted, and multi-part chips
 are split into numbered bodies.
 """

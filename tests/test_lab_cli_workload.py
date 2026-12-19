@@ -144,8 +144,10 @@ def test_workload_bootstrap_makes_vendor_templates_discoverable(
         "wgsextract_cli.core.reference_processing.download_bootstrap",
         download_bootstrap,
     )
-    api.ref.bootstrap(
-        api.RefBootstrapParams(ref=library, save_config=bootstrap.save_config)
+    api.data.get(
+        api.DataGetParams(
+            dataset="bootstrap", ref=library, save_config=bootstrap.save_config
+        )
     )
     config.reload_settings()
     roots = template_search_roots(str(microarray.ref), None)

@@ -4,7 +4,7 @@ frequencies, shared by `ancestry admixture` and (later) polygenic scores (#617).
 One file, ``wgsextract-ancestry-hgdp1kg-v1.npz``, built by
 scripts/ancestry_reference/ from gnomAD v3.1's HGDP+1KG release (CC0 1.0) and
 published as a GitHub release asset. It is downloaded into
-``<library>/ancestry/`` on first use (or ``ref ancestry --install``) and
+``<library>/ancestry/`` on first use (or ``data get ancestry``) and
 checked against a pinned SHA-256 before every load. It holds:
 
 - 187,417 autosomal biallelic SNPs on GRCh38, with their positions on GRCh37
@@ -19,7 +19,7 @@ A second, optional file, ``wgsextract-ancestry-regions-v2.npz``, holds
 the regional view: the allele frequencies of 58 named regions, each a group of
 reference populations (supervised, unlike K=7 and K=12), over the subset of the
 first file's sites it names in its own row index, and pinned to that file's
-SHA-256. ``ref ancestry
+SHA-256. ``data get ancestry
 --install`` installs both; ``ancestry admixture`` adds the regional view when
 it is installed (or downloads it with ``--download``).
 
@@ -31,7 +31,7 @@ for row, for whole genomes, and at about 1.5M sites that consumer chips test,
 for chips (the base sites are LD-pruned, and a chip tests only 20k-37k of
 them). Painting is continental only: region-level painting isn't reliable at
 any site set (docs/ancestry-painting-v2-options.md). The painting files
-development builds used, OBSOLETE_NAMES, are removed by ``ref ancestry --install``.
+development builds used, OBSOLETE_NAMES, are removed by ``data get ancestry``.
 """
 
 from __future__ import annotations
@@ -415,19 +415,17 @@ def load(
     if not file.is_file():
         from wgsextract_cli.core.network_policy import require_download
 
-        require_download(
-            "HGDP+1KG ancestry reference", "wgsextract ref ancestry --install"
-        )
+        require_download("HGDP+1KG ancestry reference", "wgsextract data get ancestry")
         if not fetch:
             raise WGSExtractError(
                 f"The ancestry reference is not installed ({file}). Run "
-                "'wgsextract ref ancestry --install'."
+                "'wgsextract data get ancestry'."
             )
         install(reflib, progress, cancel)
     if reference_sha256(file) != SHA256:
         raise WGSExtractError(
             f"The ancestry reference {file} doesn't match its pinned SHA-256; "
-            "delete it ('wgsextract ref ancestry --delete') and run again."
+            "delete it ('wgsextract data remove ancestry') and run again."
         )
     return _load(str(file), file.stat().st_mtime)
 
@@ -470,7 +468,7 @@ def _load_view(
 
     if not file.is_file():
         try:
-            require_download(f"HGDP+1KG {what}", "wgsextract ref ancestry --install")
+            require_download(f"HGDP+1KG {what}", "wgsextract data get ancestry")
             install_it()
         except (DownloadRequired, NetworkRestricted):
             return None
@@ -487,7 +485,7 @@ def _load_view(
     if reference_sha256(file) != sha256:
         raise WGSExtractError(
             f"The {what} {file} doesn't match its pinned SHA-256; delete it "
-            "('wgsextract ref ancestry --delete') and run again."
+            "('wgsextract data remove ancestry') and run again."
         )
     regions = _load_regions(str(file), file.stat().st_mtime)
     if regions.info.get("base_sha256") != SHA256:
@@ -528,7 +526,7 @@ def load_painting(
         try:
             require_download(
                 "HGDP+1KG chromosome painting reference",
-                "wgsextract ref ancestry --install",
+                "wgsextract data get ancestry",
             )
             install_painting(reflib, progress, cancel)
         except (DownloadRequired, NetworkRestricted):
@@ -545,7 +543,7 @@ def load_painting(
     if reference_sha256(file) != PAINTING_SHA256:
         raise WGSExtractError(
             f"The chromosome painting reference {file} doesn't match its pinned "
-            "SHA-256; delete it ('wgsextract ref ancestry --delete') and run again."
+            "SHA-256; delete it ('wgsextract data remove ancestry') and run again."
         )
     painting = _load_painting(str(file), file.stat().st_mtime)
     if painting.info.get("base_sha256") != SHA256:

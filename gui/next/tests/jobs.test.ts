@@ -209,7 +209,7 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
     { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
     { id: "paused", op: "ref/get", lane: "download", status: "cancelled", created: "2026-01-01" },
     { id: "fetch", op: "ref/get", lane: "download", status: "running", created: "2026-01-02" },
-    { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
+    { id: "missing", op: "data/get", lane: "download", status: "failed", created: "2026-01-03" },
   ];
   const groups = groupJobs(jobs);
   assert.deepEqual(
@@ -265,7 +265,7 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(needsPublicData(cancelledMicroarray), true);
   assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
   assert.equal(publicDataHref({ op: "health/pgs" }), "/next/references/data");
-  assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
+  assert.equal(publicDataHref({ op: "data/get" }), "/next/references/data");
   assert.equal(publicDataHref({ op: "ref/get" }), "/next/references/genomes");
   assert.equal(
     publicDataHref({ op: "ref/get", reference_download: { code: "hs38", library: "/ref" } }),
