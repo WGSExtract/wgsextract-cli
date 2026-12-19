@@ -501,6 +501,39 @@ pixi install --locked -e default -e dev
 just certify-setup
 ```
 
+When it prepares environments beyond `default` and `dev`, setup checks host
+prerequisites before downloading wheels; generic-only setup skips them. On Windows, the
+certification session (including non-interactive SSH) must resolve Git Bash
+(or another native MSYS2/Cygwin bash), not the WSL launcher, and PowerShell
+7.x's `pwsh` on PATH. Install/configure these explicitly. The bounded Bash
+probe accepts Bash's own `OSTYPE` starting with `msys` or `cygwin`: current
+Git for Windows builds can report `cygwin`. It rejects WSL's `linux-gnu` and
+unknown values. Host probes close stdin
+and capture output in a temporary file rather than pipes, so descendants
+retaining output handles cannot extend the launcher's timeout.
+Windows PowerShell 5.1 is not a substitute. No tools are installed by preflight.
+All native test hosts need the daemon's Go modules cached for offline builds.
+With network access explicitly enabled, prepare them using the locked Go:
+
+```sh
+cd daemon
+pixi run --no-install -e dev go mod download
+```
+
+Unset offline `GOPROXY`/`GOSUMDB` overrides for that preparation command. Setup
+and native certification (including remote `--prepared-only`) check the cache
+using `pixi run --locked --no-install -e dev go list -mod=readonly -deps -test
+./...` in `daemon/`, with `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off`,
+`GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` and `GOWORK=off` (this repository
+has no Go workspace). It loads the daemon's source and test dependencies,
+not just module metadata. It does not modify the checkout, including `go.mod`
+and `go.sum`. The certifier's clean-tree checks also guard the checkout before
+and after execution. Go may extract cached archives and perform its normal
+maintenance inside its own module cache; the check does not promise cache
+immutability. Module and toolchain downloads remain disabled. Missing shell
+and Go prerequisites are reported together with repair commands before tests,
+including optional-only Linux x64 native tests.
+
 `certify-setup` downloads the exact PyPI wheels in `pixi list --locked`, checks
 their lockfile SHA-256, retains them under `out/certify/inputs/wheels/`, and
 validates the installed environments against them. It does not install tools,
@@ -556,6 +589,15 @@ scratch on each certification.
 is an offline way to replace an individual ignored FASTA in a linked checkout:
 it checks the full SHA-256, leaves nonmatching files and sidecars alone, and
 should be run only while nothing is writing to that path.
+
+A new exact-head `scratch/certify-<sha>` worktree needs its own locked
+environments, retained wheels and `reference` link, even when the shared store
+validates. Run setup in that exact worktree; use `--link-reference` for an
+already verified store or `--reference` to prepare missing shared inputs.
+The shared bootstrap archive stays in the store, not in every worktree's
+`out/certify/inputs/`. An absent link selects legacy per-checkout validation,
+which reports a missing bootstrap archive; repair the link rather than copying
+the shared archive into the worktree.
 
 Each checkout still needs its wheel archives. Generic-only and CI-policy-only
 certifications do not need reference setup.
