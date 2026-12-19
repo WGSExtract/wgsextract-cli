@@ -1637,7 +1637,7 @@ func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listen
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": s.cfg.CLIVersion})
+		writeJSON(w, http.StatusOK, Health{OK: true, Version: s.cfg.CLIVersion})
 		return
 	}
 

@@ -1037,3 +1037,65 @@ def test_2297_only_observation_producer_enables_context_coverage() -> None:
                     context_steps.add((path.name, job_name, step.get("id")))
     # Contract: only the trusted backstop's regular pytest may trace contexts.
     assert context_steps == {("os_tests.yml", "test", "regular-pytest")}
+
+
+def test_2841_ubuntu_nightly_runs_real_caller_stand_ins() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))
+    step = next(
+        step
+        for step in workflow["jobs"]["test"]["steps"]
+        if step.get("id") == "regular-pytest"
+    )
+    run = step["run"]
+    assert (
+        'if [ "$OS" = ubuntu ] && [ "$EVENT" = schedule ]; then\n  args+=(--real-stand-ins)'
+        in run
+    )
+    assert '"${args[@]}"' in run
+
+
+@pytest.mark.parametrize("event", ["schedule", "pull_request"])
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None, reason="Ubuntu workflow shell"
+)
+def test_2841_ubuntu_nightly_replay_preserves_originating_stand_in_mode(
+    event: str,
+    tmp_path: Path,
+) -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["test"]["steps"]
+    regular = next(step for step in steps if step.get("id") == "regular-pytest")
+    attribution = next(
+        step
+        for step in steps
+        if step.get("name") == "Attribute failed daily Linux tests"
+    )
+    output = tmp_path / "github-output"
+    environment = {
+        **os.environ,
+        "OS": "ubuntu",
+        "EVENT": event,
+        "TRUSTED_FULL_MAIN": "false",
+        "GITHUB_OUTPUT": str(output),
+    }
+    subprocess.run(
+        ["bash", "-ec", regular["run"].split("main_cache=(", 1)[0]],
+        env=environment,
+        check=True,
+    )
+    mode = dict(line.split("=", 1) for line in output.read_text().splitlines())[
+        "stand-in-mode"
+    ]
+    assert (
+        attribution["env"]["REAL_STAND_INS"]
+        == "${{ steps.regular-pytest.outputs.stand-in-mode == 'subprocess' }}"
+    )
+    result = subprocess.run(
+        ["bash", "-ec", 'pixi() { printf "%s\\n" "$@"; };\n' + attribution["run"]],
+        env={**environment, "REAL_STAND_INS": str(mode == "subprocess").lower()},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "scripts.ci_impact_backstop" in result.stdout.splitlines()
+    assert ("--real-stand-ins" in result.stdout.splitlines()) == (event == "schedule")

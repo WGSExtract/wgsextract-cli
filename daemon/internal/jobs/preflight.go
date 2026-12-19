@@ -82,15 +82,6 @@ func (pctx PreflightContext) Clone() PreflightContext {
 	return cp
 }
 
-// OperationSummary matches OperationSummary in src/wgsextract_cli/server/transport.py.
-type OperationSummary struct {
-	Op            string `json:"op"`
-	Kind          Kind   `json:"kind"`
-	Summary       string `json:"summary"`
-	Certification string `json:"certification"`
-	Destructive   bool   `json:"destructive,omitempty"`
-}
-
 // OperationSpec describes an operation for both HTTP /v1/ops* and MCP tools/list.
 type OperationSpec struct {
 	Op             string         `json:"op"`

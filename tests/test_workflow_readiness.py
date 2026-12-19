@@ -426,7 +426,8 @@ def test_1492_duration_matrix_leaves_queue_and_arm64_single_job() -> None:
     plan = _workflow_text(WORKFLOWS / "pr_ci.yml").split("id: shards", 1)[1]
     assert "if: github.event_name == 'pull_request'" in plan.split("env:", 1)[0]
     assert "writer: ${{ strategy.job-index == 0 }}" in suite
-    assert 'cache-job "os=$OS tier=all shard=all"' in suite
+    # #2841 partitions pass hashes by stand-in execution mode; the shard stays "all".
+    assert 'cache-job "os=$OS tier=all shard=all stand-ins=$stand_in_mode"' in suite
 
 
 @pytest.mark.parametrize(

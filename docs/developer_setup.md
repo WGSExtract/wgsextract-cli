@@ -191,8 +191,8 @@ git switch -c my-change
 # edit code
 just run inspect --input sample.bam   # try the CLI from this checkout
 just test -n auto --dist loadgroup tests/test_my_area.py  # focused parallel tests
-just check                            # format, lint, typecheck, parallel tests (-n auto)
-just ci                               # read-only CI checks + parallel tests (-n auto) + fake e2e
+just check                            # format, lint, typecheck, diff-selected tests (-n logical)
+just ci                               # read-only CI checks + parallel tests (-n logical) + fake e2e
 git commit -am "Describe the change"
 gh pr create --fill
 ```
@@ -211,30 +211,48 @@ Developer tasks select `dev` automatically:
 | Task | What it runs |
 | :--- | :--- |
 | `pixi run test` | Unit/integration tests, excluding end-to-end suites (pass `-n auto --dist loadgroup` for full runs) |
-| `pixi run test-ci` | Parallel tests (`-n auto --dist loadgroup`), timings/JUnit and scratch under `out/` |
+| `pixi run test-ci` | Parallel tests (`-n logical --dist loadgroup`), timings/JUnit and scratch under `out/` |
 | `pixi run smoke-test` | CLI smoke; `smoke-test-full` adds full-genome/pet tests |
 | `pixi run test-e2e` | Real-data end-to-end suites |
 | `pixi run test-e2e-fake` | Generated-data end-to-end (`pytest --fake-data`), also CI on Linux/macOS/Windows |
 | `pixi run test-remote` | Weekly live download availability, SpliceAI format and HG00096 kit/Omni concordance |
 | `pixi run lint` | Ruff, site-source and GitHub Actions validation |
 | `pixi run format` | `ruff format .` |
-| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli` and `scripts`, checked for each supported platform |
+| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli`, `scripts` and the staged shared-fake list, checked for each supported platform |
 | `pixi run site-build` | Rebuild [site](site_generation.md) |
 | `pixi run benchmark-dataset` | Rebuild release-backed mini-genome |
 | `pixi run stats` | Statistics; install [cloc](https://github.com/AlDanial/cloc) separately |
 
 With [just](https://github.com/casey/just), `just run <args>` runs the CLI.
 `just test`, `lint`, `fmt` and `typecheck` are aliases; `just check` runs
-formatting, lint, typecheck and parallel tests (`-n auto --dist loadgroup`);
-`just ci` runs lint/type checks, parallel tests (`-n auto --dist loadgroup`)
+formatting, lint, typecheck and diff-selected tests (`-n logical --dist loadgroup`);
+`just ci` runs lint/type checks, parallel tests (`-n logical --dist loadgroup`)
 and generated small/full-genome integration without formatting,
-keeping pytest scratch under `out/`.
+keeping pytest scratch under `out/`. `just check` uses the normal affected-test
+selector against the merge base with `origin/main`, including staged, unstaged
+and untracked files. Unknown inputs retain the full-suite fallback; an empty
+selection does not launch pytest. `test-ci` uses one worker per logical CPU and
+`loadgroup` scheduling for both local selections and hosted runs.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only
 environment runs Ruff, workflows and strict mypy without reference downloads;
 genomic jobs cache public hs38. A CI policy test keeps the mypy exemption
 baseline for `wgsextract_cli.core` empty: don't add overrides that match it
 or relax the global strict configuration in `pyproject.toml`.
+Shared-fake typing starts with ten leaf/helper modules explicitly listed in
+`[tool.mypy].files`; their imported helpers are checked too. The remaining
+orchestration fakes currently expose 31 errors across nine test/helper modules
+when all of `tests/fakes` is included (platform-only APIs, implicit re-exports,
+and older pysam stubs). Extend the list as those helpers are corrected, without
+relaxing strict mode or skipping imported modules.
+
+Ruff infers its Python target from `project.requires-python`. The initial
+modernization pass exposed 131 diagnostics across the repository. Import sorting
+was corrected; exact-file exemptions stage the remaining 111 modernization
+findings without changing runtime code. `scripts/ruff_modernization_baseline.json`
+and the tooling policy test require diagnostic counts to match, so new findings
+fail and fixes must remove stale counts/exemptions. Do not increase the baseline.
+
 Action updates retain full commit SHAs and
 version comments from allow-listed sources, not a duplicate validator SHA
 table. See [CI routing](ci_routing.md).

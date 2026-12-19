@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tomllib
 import urllib.error
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
@@ -24,7 +25,6 @@ from typing import Any
 
 import psutil
 import pytest
-import tomllib
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.in_process_cli import (

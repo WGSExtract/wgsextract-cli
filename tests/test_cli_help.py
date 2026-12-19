@@ -245,9 +245,21 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
     setup = out.split("Setup:", 1)[1].split("\n\n", 1)[0]
     assert "tools" in setup
     advanced_line = out.split("Advanced:", 1)[1].split("More:", 1)[0]
-    assert "dev" not in re.findall(r"\b[a-z-]+\b", advanced_line)
+    assert "dev" in re.findall(r"\b[a-z-]+\b", advanced_line)
     assert max(len(line) for line in cli_help.command_map(False).splitlines()) <= 80
     assert not ANSI.search(out)
+
+
+def test_2834_dev_help_lists_its_developer_commands(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main(["dev", "--help"])
+    assert exit_info.value.code == 0
+
+    out = capsys.readouterr().out
+    assert "fake-data" in out
+    assert "Generate fake BAM, CRAM, VCF, and FASTQ files for testing." in out
+    assert "benchmark" in out
+    assert "Benchmark the main CLI workflows" in out
 
 
 def test_help_all_prints_one_line_per_runnable_command(capsys, entries):

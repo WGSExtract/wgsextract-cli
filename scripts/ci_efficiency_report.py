@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import io
+import json
 import math
 import re
 import statistics
 import subprocess
 import time
+import zipfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +20,7 @@ from typing import Any, cast
 from urllib.parse import urlencode
 
 from scripts.ci_certifications import CONTEXTS, WRITERS
-from scripts.ci_github import GitHub
+from scripts.ci_github import TRUSTED, GitHub, gh_api_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 _REVIEW_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
@@ -225,6 +228,233 @@ def overdue_process_rules(ledger_path: Path, as_of: date) -> list[tuple[str, str
     return overdue
 
 
+_WEEKLY_HEADER = re.compile(
+    r"^\(AI\): \*\*Weekly CI efficiency: (\d{4}-\d{2}-\d{2}) to "
+    r"(\d{4}-\d{2}-\d{2}) UTC \(end exclusive\)\*\*"
+)
+
+
+def weekly_record_status(comments: list[Row], start: datetime) -> list[str]:
+    """Audit published #764 weeks before the week currently being generated."""
+    records: dict[date, Row] = {}
+    for comment in comments:
+        if comment.get("user", {}).get("login") not in TRUSTED:
+            continue
+        match = _WEEKLY_HEADER.match(comment.get("body", ""))
+        if not match:
+            continue
+        try:
+            first, last = map(date.fromisoformat, match.groups())
+        except ValueError:
+            continue
+        if first.weekday() == 0 and last - first == timedelta(days=7):
+            records[first] = comment
+    lines = [
+        "### Weekly record coverage",
+        "",
+        "Source: published weekly CI efficiency comments on #764, from the first "
+        "published week; excludes the week being generated. Local token/AIU files "
+        "under `out/efficiency/` are not visible to hosted CI.",
+    ]
+    if not records:
+        lines.append(
+            "- Weekly record history unavailable: no recognized published weeks."
+        )
+    else:
+        cursor = min(records)
+        missing = []
+        while cursor < start.date():
+            if cursor not in records:
+                missing.append(
+                    f"{cursor:%G-W%V} ({cursor} to {cursor + timedelta(days=7)})"
+                )
+            cursor += timedelta(days=7)
+        lines.append(f"- Missing weekly records: {len(missing)}.")
+        lines.extend(f"  - {week}" for week in missing)
+    token_record = records.get(start.date())
+    token_lines = (
+        [
+            line
+            for line in token_record["body"].splitlines()
+            if line.startswith("- Token/AIU evidence: https://")
+        ]
+        if token_record
+        else []
+    )
+    lines.extend(
+        token_lines
+        or [
+            "- Token data missing: supervisor must supply this week's token/AIU and "
+            "per-merged-PR figures or a receipt link in a `- Token/AIU evidence: https://…` "
+            "line on this week's #764 comment."
+        ]
+    )
+    return lines
+
+
+def selector_escape_figures(
+    observations: list[Row], start: datetime, end: datetime
+) -> list[str]:
+    """Publish file-night counts without treating replay-only zero as receipt coverage."""
+    lines = [
+        "### Attributable Linux selector escapes",
+        "",
+        f"Observation window: {start:%Y-%m-%d} to {end:%Y-%m-%d} UTC (end exclusive), "
+        "dated by scheduled Ubuntu run creation. Each row covers one nightly, not a "
+        "rolling or standing rate. Numerator: distinct confirmed missed files; "
+        "denominator: observed failing files in that nightly's replay report.",
+        "",
+        "| Nightly receipt | Numerator | Denominator | Attributable rate | Evidence status |",
+        "| --- | ---: | ---: | --- | --- |",
+    ]
+    receipt_links: set[tuple[str, int]] = set()
+    for observation in observations:
+        run = observation["run"]
+        link = (
+            f"https://github.com/{observation['repository']}/actions/runs/{run['id']}"
+        )
+        label = f"[{run['created_at']}]({link})"
+        artifact = observation.get("artifact")
+        if artifact:
+            label += f" ([report artifact]({link}/artifacts/{artifact}))"
+        payload = observation.get("payload") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        stats = payload.get("escape_rate") or {}
+        if not isinstance(stats, dict):
+            stats = {}
+        misses = payload.get("misses")
+        observed = stats.get("observed_failures")
+        if (
+            not isinstance(misses, list)
+            or type(observed) is not int
+            or observed < 0
+            or any(
+                not isinstance(miss, dict)
+                or not isinstance(miss.get("test"), str)
+                or type(miss.get("pr_run")) is not int
+                for miss in misses
+            )
+        ):
+            lines.append(
+                f"| {label} | unknown | unknown | unavailable | {observation.get('reason', 'invalid or missing report')} |"
+            )
+            continue
+        confirmed = len({miss["test"] for miss in misses})
+        state = stats.get("attribution")
+        if confirmed > observed or (state == "unavailable" and confirmed):
+            lines.append(
+                f"| {label} | unknown | unknown | unavailable | inconsistent report |"
+            )
+            continue
+        if not observed or state == "unavailable":
+            rate = "unavailable"
+            status = (
+                "no failing-file denominator"
+                if not observed
+                else "attribution unavailable"
+            )
+        elif confirmed == observed:
+            rate, status = (
+                f"{confirmed / observed:.2%}",
+                "measured: all failing files have confirmed miss receipts",
+            )
+        else:
+            rate, status = (
+                f"at least {confirmed / observed:.2%}",
+                "partial: negative selector coverage not established",
+            )
+        lines.append(f"| {label} | {confirmed} | {observed} | {rate} | {status} |")
+        receipt_links.update(
+            (observation["repository"], miss["pr_run"]) for miss in misses
+        )
+    if not observations:
+        lines.append(
+            "| No scheduled Ubuntu runs found | unknown | unknown | unavailable | no nightly evidence |"
+        )
+    lines.extend(
+        f"\nConfirmed miss [PR selection receipt {pr_run}](https://github.com/{repository}/actions/runs/{pr_run})."
+        for repository, pr_run in sorted(receipt_links)
+    )
+    lines.extend(
+        [
+            "",
+            "A replay-complete report does not establish negative PR selector coverage. "
+            "0/N is a lower bound, not a measured zero; 0/0 has no rate. A true measured "
+            "zero needs negative-coverage receipts. Missing artifacts are unavailable, "
+            "not zero. No rates are pooled across nights, and the per-nightly kill-switch "
+            "calculation is unchanged.",
+            "",
+            "Historical reconciliation: four advisory omissions in 215 historical "
+            "selection receipts ran under the legacy fallback, not enforced symbol "
+            "omission. They are **not confirmed escapes** and are excluded from these "
+            "numerators and denominators. "
+            "[Parent evidence](https://github.com/WGSExtract/wgsextract-cli/issues/2786#issuecomment-7828512241).",
+        ]
+    )
+    return lines
+
+
+def collect_selector_observations(
+    api: GitHub, start: datetime, end: datetime
+) -> list[Row]:
+    filters = urlencode(
+        {
+            "event": "schedule",
+            "branch": "main",
+            "created": f"{start:%Y-%m-%dT%H:%M:%SZ}..{end:%Y-%m-%dT%H:%M:%SZ}",
+        }
+    )
+    runs = api.pages(f"actions/workflows/ubuntu_ci.yml/runs?{filters}", "workflow_runs")
+    observations = []
+    for run in sorted(runs, key=lambda row: row["created_at"]):
+        if not start <= stamp(run["created_at"]) < end:
+            continue
+        row: Row = {"repository": api.repository, "run": run}
+        artifacts = api.pages(
+            f"actions/runs/{run['id']}/artifacts?name=linux-selector-misses",
+            "artifacts",
+        )
+        found = [
+            artifact
+            for artifact in artifacts
+            if artifact["name"] == "linux-selector-misses" and not artifact["expired"]
+        ]
+        row["reason"] = (
+            "report artifact missing or expired (successful nightlies do not emit replay reports)"
+        )
+        if len(found) == 1 and found[0]["size_in_bytes"] <= 2_000_000:
+            artifact = found[0]["id"]
+            row["artifact"] = artifact
+            try:
+                binary = gh_api_bytes(
+                    f"repos/{api.repository}/actions/artifacts/{artifact}/zip",
+                    retry=True,
+                )
+                with zipfile.ZipFile(io.BytesIO(binary)) as archive:
+                    entry = archive.getinfo("report.json")
+                    if entry.file_size > 4_000_000:
+                        raise ValueError("report exceeds size limit")
+                    payload = json.loads(archive.read(entry))
+                    if isinstance(payload, list):
+                        row["reason"] = (
+                            "legacy receipt list has no failing-file denominator"
+                        )
+                    elif isinstance(payload, dict):
+                        row["payload"] = payload
+                    else:
+                        raise ValueError("report is not an object")
+            except (
+                subprocess.SubprocessError,
+                KeyError,
+                ValueError,
+                zipfile.BadZipFile,
+            ):
+                row["reason"] = "report artifact unreadable or invalid"
+        observations.append(row)
+    return observations
+
+
 def report(
     prs: list[Row],
     runs: list[Row],
@@ -232,6 +462,8 @@ def report(
     end: datetime,
     *,
     overdue_rules: Sequence[tuple[str, str]] = (),
+    coverage: Sequence[str] = (),
+    escapes: Sequence[str] = (),
 ) -> str:
     pr_by_branch: dict[tuple[str, str], list[Row]] = defaultdict(list)
     pr_by_number = {pr["number"]: pr for pr in prs}
@@ -370,6 +602,10 @@ def report(
                 if overdue_rules
                 else []
             ),
+            "",
+            *coverage,
+            "",
+            *escapes,
             "",
             "Merged PRs are sampled by merge date; rework is sampled by event date on PRs into `main`. "
             "Head changes are inferred from PR area runs and force-push events. A re-certification "
@@ -618,15 +854,35 @@ def collect(api: GitHub, start: datetime, end: datetime) -> tuple[list[Row], lis
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True, help="GitHub owner/repository")
+    parser.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        help="UTC date used to choose the last completed week",
+    )
     args = parser.parse_args()
     midnight = datetime.now(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
+    if args.as_of:
+        midnight = datetime.combine(args.as_of, datetime.min.time(), midnight.tzinfo)
     end = midnight - timedelta(days=midnight.weekday())
     start = end - timedelta(days=7)
-    prs, runs = collect(ReportGitHub(args.repository), start, end)
+    api = ReportGitHub(args.repository)
+    prs, runs = collect(api, start, end)
+    comments = api.pages("issues/764/comments")
+    observations = collect_selector_observations(api, start, end)
     overdue = overdue_process_rules(ROOT / "docs" / "process_rules.md", end.date())
-    print(report(prs, runs, start, end, overdue_rules=overdue))
+    print(
+        report(
+            prs,
+            runs,
+            start,
+            end,
+            overdue_rules=overdue,
+            coverage=weekly_record_status(comments, start),
+            escapes=selector_escape_figures(observations, start, end),
+        )
+    )
 
 
 if __name__ == "__main__":

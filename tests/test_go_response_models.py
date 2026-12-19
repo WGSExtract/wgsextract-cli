@@ -1,0 +1,100 @@
+"""Native response generation preserves the checked-in schema contract (#2839)."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def schema_defs() -> dict:
+    from scripts import gen_go_responses
+
+    return json.loads((ROOT / gen_go_responses.SCHEMA).read_text(encoding="utf-8"))[
+        "$defs"
+    ]
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/server/responses_generated.go",
+    ],
+)
+def test_go_response_models_are_fresh(relative: str) -> None:
+    from scripts import gen_go_responses
+
+    path = ROOT / relative
+    assert path.read_text(encoding="utf-8") == gen_go_responses.artifacts()[path]
+
+
+def test_go_response_generation_is_idempotent_and_check_does_not_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts import gen_go_responses
+
+    schema = tmp_path / gen_go_responses.SCHEMA
+    schema.parent.mkdir(parents=True)
+    schema.write_bytes((ROOT / gen_go_responses.SCHEMA).read_bytes())
+    monkeypatch.setattr(gen_go_responses, "ROOT", tmp_path)
+    monkeypatch.setattr("sys.argv", ["gen_go_responses.py"])
+    gen_go_responses.main()
+    first = {path: path.read_bytes() for path in gen_go_responses.artifacts(tmp_path)}
+    gen_go_responses.main()
+    assert {path: path.read_bytes() for path in first} == first
+
+    monkeypatch.setattr("sys.argv", ["gen_go_responses.py", "--check"])
+    gen_go_responses.main()
+    stale = tmp_path / "daemon/internal/jobs/responses_generated.go"
+    stale.write_text("stale\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        gen_go_responses.main()
+    assert exc.value.code == 1
+    assert "Stale Go responses" in capsys.readouterr().err
+    assert stale.read_text(encoding="utf-8") == "stale\n"
+
+
+def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    defs["Health"]["properties"]["count"] = {"type": "integer"}
+    defs["Health"]["properties"]["ok"] = {"type": "string"}
+    defs["Health"]["required"].remove("version")
+    rendered = gen_go_responses.render(defs, {"Health": "Health"}, "server")
+    assert 'Count   int    `json:"count,omitempty"`' in rendered
+    assert 'OK      string `json:"ok"`' in rendered
+    assert 'Version string `json:"version,omitempty"`' in rendered
+
+
+def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    original = gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+    defs["JobProgress"]["properties"]["fraction"]["maximum"] = 1
+    changed = gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+    assert original != changed
+    assert original.splitlines()[3:] == changed.splitlines()[3:]
+
+
+@pytest.mark.parametrize(
+    "shape, message",
+    [
+        ({"$ref": "#/$defs/Unknown"}, "Unmapped response reference"),
+        ({"oneOf": [{"type": "string"}]}, "Unsupported schema keywords"),
+        (
+            {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+            "Unsupported response union",
+        ),
+    ],
+)
+def test_unrepresentable_schema_drift_fails_generation(
+    shape: dict, message: str
+) -> None:
+    from scripts import gen_go_responses
+
+    with pytest.raises(ValueError, match=message):
+        gen_go_responses.go_type(shape, gen_go_responses.JOBS)
