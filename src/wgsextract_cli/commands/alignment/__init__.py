@@ -1,4 +1,4 @@
-"""Internal alignment command helpers, shared through the ``commands.align`` facade.
+"""Internal alignment command helpers, shared through the ``commands.reads.align`` facade.
 
 ``reads`` owns read-source classification, input validation and length sampling.
 ``read_groups`` preserves sample/platform and sequencer read-group metadata.

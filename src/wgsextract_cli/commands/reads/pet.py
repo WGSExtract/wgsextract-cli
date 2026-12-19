@@ -6,7 +6,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._specs.reads import ReadsAlignParams
+from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.commands._messages.pet import LOG_MESSAGES
+from wgsextract_cli.commands.reads.align import (
+    BWA_BATCH_BASES,
+    AlignJob,
+    add_read_inputs,
+    duplicate_marker,
+    ensure_bwa_index,
+    read_group,
+    reads_stem,
+    record_alignment,
+    run_streamed_alignment,
+    short_read_aligner,
+    short_read_sort_memory,
+)
 from wgsextract_cli.core.alignment.memory import check_mapping_memory
 from wgsextract_cli.core.alignment.read_counts import fastq_input_reads
 from wgsextract_cli.core.alignment.samtools_commands import (
@@ -34,21 +48,6 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import verify_paths_exist
 from wgsextract_cli.core.vcf_output import uppercase_vcf
 from wgsextract_cli.core.warnings import warn_alignment_sort_space
-
-from ._extract_helpers import cleanup_files
-from .align import (
-    BWA_BATCH_BASES,
-    AlignJob,
-    add_read_inputs,
-    duplicate_marker,
-    ensure_bwa_index,
-    read_group,
-    reads_stem,
-    record_alignment,
-    run_streamed_alignment,
-    short_read_aligner,
-    short_read_sort_memory,
-)
 
 _SPECIES_REFERENCES = {
     "dog": "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",

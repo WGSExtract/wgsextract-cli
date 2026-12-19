@@ -22,7 +22,7 @@ from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.commands.align import run_streamed_alignment
+from wgsextract_cli.commands.reads.align import run_streamed_alignment
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment import bwa_index

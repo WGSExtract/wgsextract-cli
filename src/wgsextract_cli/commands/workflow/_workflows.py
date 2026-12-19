@@ -14,6 +14,33 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.commands.workflow._results import _RUNNING as _RUNNING
+from wgsextract_cli.commands.workflow._results import (
+    CLINVAR_PATHOGENIC_EXPR as CLINVAR_PATHOGENIC_EXPR,
+)
+from wgsextract_cli.commands.workflow._results import (
+    DISCOVERY_COLUMNS as DISCOVERY_COLUMNS,
+)
+from wgsextract_cli.commands.workflow._results import (
+    SPLICEAI_HIGH_EXPR as SPLICEAI_HIGH_EXPR,
+)
+from wgsextract_cli.commands.workflow._results import _print as _print
+from wgsextract_cli.commands.workflow._results import (
+    _safe_console_text as _safe_console_text,
+)
+from wgsextract_cli.commands.workflow._results import _scalars
+from wgsextract_cli.commands.workflow._results import (
+    record_step_result as record_step_result,
+)
+from wgsextract_cli.commands.workflow._results import (
+    run_discovery_filter as run_discovery_filter,
+)
+from wgsextract_cli.commands.workflow._sample import (
+    filter_structural_discoveries as filter_structural_discoveries,
+)
+from wgsextract_cli.commands.workflow._sample import selected_annotation_input
+from wgsextract_cli.commands.workflow._types import AnalyzeJob as AnalyzeJob
+from wgsextract_cli.commands.workflow._types import AnalyzeResult as AnalyzeResult
 from wgsextract_cli.core import online_only, reference_evidence
 from wgsextract_cli.core import variant_confidence as variant_confidence
 from wgsextract_cli.core.artifacts import (
@@ -62,40 +89,6 @@ from wgsextract_cli.core.vcf_input import (
     vcf_workflow_annotations as vcf_workflow_annotations,
 )
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
-
-from ._analyze_results import (
-    _RUNNING as _RUNNING,
-)
-from ._analyze_results import (
-    CLINVAR_PATHOGENIC_EXPR as CLINVAR_PATHOGENIC_EXPR,
-)
-from ._analyze_results import (
-    DISCOVERY_COLUMNS as DISCOVERY_COLUMNS,
-)
-from ._analyze_results import (
-    SPLICEAI_HIGH_EXPR as SPLICEAI_HIGH_EXPR,
-)
-from ._analyze_results import (
-    _print as _print,
-)
-from ._analyze_results import (
-    _safe_console_text as _safe_console_text,
-)
-from ._analyze_results import (
-    _scalars,
-)
-from ._analyze_results import (
-    record_step_result as record_step_result,
-)
-from ._analyze_results import (
-    run_discovery_filter as run_discovery_filter,
-)
-from ._analyze_sample import (
-    filter_structural_discoveries as filter_structural_discoveries,
-)
-from ._analyze_sample import selected_annotation_input
-from ._analyze_types import AnalyzeJob as AnalyzeJob
-from ._analyze_types import AnalyzeResult as AnalyzeResult
 
 # Step names for --force-step. annotate and discovery run once per VCF, as
 # "annotate:<type>_<name>"; forcing the family forces each of them.
@@ -380,7 +373,7 @@ def run_vcf_workflow(
         vep_step_engine,
     )
 
-    chain_mod = sys.modules.get(f"{__package__}.annotate.chain")
+    chain_mod = sys.modules.get("wgsextract_cli.commands.annotate.chain")
     skip_reason_fn = (
         getattr(chain_mod, "skip_reason", skip_reason)
         if chain_mod is not None

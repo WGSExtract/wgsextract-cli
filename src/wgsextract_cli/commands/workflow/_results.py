@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeVar, cast
 
+from wgsextract_cli.commands.workflow._sample import filter_structural_discoveries
 from wgsextract_cli.core import variant_confidence
 from wgsextract_cli.core.artifacts import artifact_from_dict, finished_step
 from wgsextract_cli.core.result_card import CARD_ROLE
@@ -20,8 +21,6 @@ from wgsextract_cli.core.results import Scalar, current_result, human_output
 from wgsextract_cli.core.steps import StepRun
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
-
-from ._analyze_sample import filter_structural_discoveries
 
 # The step running now: its subcommands' result documents add the files they
 # read (annotation data, the reference) to its inputs.
@@ -43,8 +42,8 @@ _T = TypeVar("_T")
 
 
 def _workflows_attr(name: str, default: _T) -> _T:
-    """Honor monkeypatches applied to ``commands._analyze_workflows`` when loaded."""
-    workflows = sys.modules.get(f"{__package__}._analyze_workflows")
+    """Honor monkeypatches applied to ``commands.workflow._workflows`` when loaded."""
+    workflows = sys.modules.get(f"{__package__}._workflows")
     if workflows is not None and hasattr(workflows, name):
         return cast(_T, getattr(workflows, name))
     return default

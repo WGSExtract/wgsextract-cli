@@ -33,6 +33,84 @@ from typing import Any as Any
 from typing import NamedTuple as NamedTuple
 
 from wgsextract_cli.api._specs.reads import ReadsRealignParams as ReadsRealignParams
+from wgsextract_cli.commands._extract_helpers import (
+    alignments_to_fastq as alignments_to_fastq,
+)
+from wgsextract_cli.commands._extract_helpers import (
+    collate_working_memory as collate_working_memory,
+)
+from wgsextract_cli.commands._extract_helpers import (
+    paired_fastq_stream as paired_fastq_stream,
+)
+from wgsextract_cli.commands.reads import align as align_cmd
+from wgsextract_cli.commands.reads.align import InputReads as InputReads
+from wgsextract_cli.commands.realignment.long_reads import (
+    _long_read_chunks as _long_read_chunks,
+)
+from wgsextract_cli.commands.realignment.long_reads import (
+    _realign_long_reads as _realign_long_reads,
+)
+from wgsextract_cli.commands.realignment.long_reads import _tree_bytes as _tree_bytes
+from wgsextract_cli.commands.realignment.mapping import _align as _align
+from wgsextract_cli.commands.realignment.mapping import _align_step as _align_step
+from wgsextract_cli.commands.realignment.mapping import _align_tools as _align_tools
+from wgsextract_cli.commands.realignment.mapping import _index_path as _index_path
+from wgsextract_cli.commands.realignment.mapping import _index_step as _index_step
+from wgsextract_cli.commands.realignment.mapping import _is_cram as _is_cram
+from wgsextract_cli.commands.realignment.mapping import (
+    _native_aligner_metrics as _native_aligner_metrics,
+)
+from wgsextract_cli.commands.realignment.mapping import (
+    _records_native_gpu_preference as _records_native_gpu_preference,
+)
+from wgsextract_cli.commands.realignment.mapping import (
+    _resume_alignment as _resume_alignment,
+)
+from wgsextract_cli.commands.realignment.preparation import (
+    _FASTQ_PATTERNS as _FASTQ_PATTERNS,
+)
+from wgsextract_cli.commands.realignment.preparation import RealignJob as RealignJob
+from wgsextract_cli.commands.realignment.preparation import _check_gpu as _check_gpu
+from wgsextract_cli.commands.realignment.preparation import (
+    _check_long_read_options as _check_long_read_options,
+)
+from wgsextract_cli.commands.realignment.preparation import (
+    _find_existing_fastqs as _find_existing_fastqs,
+)
+from wgsextract_cli.commands.realignment.preparation import (
+    _input_cram_reference as _input_cram_reference,
+)
+from wgsextract_cli.commands.realignment.preparation import (
+    _long_read_reference as _long_read_reference,
+)
+from wgsextract_cli.commands.realignment.preparation import (
+    _refuse_unpaired_reads as _refuse_unpaired_reads,
+)
+from wgsextract_cli.commands.realignment.preparation import (
+    _single_end_pacbio as _single_end_pacbio,
+)
+from wgsextract_cli.commands.realignment.resources import _disk_fits as _disk_fits
+from wgsextract_cli.commands.realignment.resources import (
+    _disk_requirements as _disk_requirements,
+)
+from wgsextract_cli.commands.realignment.resources import (
+    _long_read_disk_requirements as _long_read_disk_requirements,
+)
+from wgsextract_cli.commands.realignment.resources import (
+    _minimap2_needs as _minimap2_needs,
+)
+from wgsextract_cli.commands.realignment.resources import _Needs as _Needs
+from wgsextract_cli.commands.realignment.resources import (
+    _report_resource_estimates as _report_resource_estimates,
+)
+from wgsextract_cli.commands.realignment.resources import _require as _require
+from wgsextract_cli.commands.realignment.resources import (
+    _short_read_plan as _short_read_plan,
+)
+from wgsextract_cli.commands.realignment.steps import (
+    _recover_retained_fastqs as _recover_retained_fastqs,
+)
+from wgsextract_cli.commands.realignment.steps import _run_steps as _run_steps
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import ultima as ultima
 from wgsextract_cli.core.alignment.memory import available_memory as available_memory
@@ -110,105 +188,6 @@ from wgsextract_cli.core.variant_files import resolve_reference as resolve_refer
 from wgsextract_cli.core.variant_files import verify_paths_exist as verify_paths_exist
 from wgsextract_cli.core.warnings import get_free_space_needed as get_free_space_needed
 from wgsextract_cli.core.warnings import indexed_read_count as indexed_read_count
-
-from . import align as align_cmd
-from ._extract_helpers import alignments_to_fastq as alignments_to_fastq
-from ._extract_helpers import collate_working_memory as collate_working_memory
-from ._extract_helpers import paired_fastq_stream as paired_fastq_stream
-from .align import InputReads as InputReads
-from .realignment.long_reads import (
-    _long_read_chunks as _long_read_chunks,
-)
-from .realignment.long_reads import (
-    _realign_long_reads as _realign_long_reads,
-)
-from .realignment.long_reads import (
-    _tree_bytes as _tree_bytes,
-)
-from .realignment.mapping import (
-    _align as _align,
-)
-from .realignment.mapping import (
-    _align_step as _align_step,
-)
-from .realignment.mapping import (
-    _align_tools as _align_tools,
-)
-from .realignment.mapping import (
-    _index_path as _index_path,
-)
-from .realignment.mapping import (
-    _index_step as _index_step,
-)
-from .realignment.mapping import (
-    _is_cram as _is_cram,
-)
-from .realignment.mapping import (
-    _native_aligner_metrics as _native_aligner_metrics,
-)
-from .realignment.mapping import (
-    _records_native_gpu_preference as _records_native_gpu_preference,
-)
-from .realignment.mapping import (
-    _resume_alignment as _resume_alignment,
-)
-from .realignment.preparation import (
-    _FASTQ_PATTERNS as _FASTQ_PATTERNS,
-)
-from .realignment.preparation import (
-    RealignJob as RealignJob,
-)
-from .realignment.preparation import (
-    _check_gpu as _check_gpu,
-)
-from .realignment.preparation import (
-    _check_long_read_options as _check_long_read_options,
-)
-from .realignment.preparation import (
-    _find_existing_fastqs as _find_existing_fastqs,
-)
-from .realignment.preparation import (
-    _input_cram_reference as _input_cram_reference,
-)
-from .realignment.preparation import (
-    _long_read_reference as _long_read_reference,
-)
-from .realignment.preparation import (
-    _refuse_unpaired_reads as _refuse_unpaired_reads,
-)
-from .realignment.preparation import (
-    _single_end_pacbio as _single_end_pacbio,
-)
-from .realignment.resources import (
-    _disk_fits as _disk_fits,
-)
-from .realignment.resources import (
-    _disk_requirements as _disk_requirements,
-)
-from .realignment.resources import (
-    _long_read_disk_requirements as _long_read_disk_requirements,
-)
-from .realignment.resources import (
-    _minimap2_needs as _minimap2_needs,
-)
-from .realignment.resources import (
-    _Needs as _Needs,
-)
-from .realignment.resources import (
-    _report_resource_estimates as _report_resource_estimates,
-)
-from .realignment.resources import (
-    _require as _require,
-)
-from .realignment.resources import (
-    _short_read_plan as _short_read_plan,
-)
-from .realignment.steps import (
-    _recover_retained_fastqs as _recover_retained_fastqs,
-)
-from .realignment.steps import (
-    _run_steps as _run_steps,
-)
 
 
 class _OfflineRemotePolicy(ResumePolicy):
@@ -335,7 +314,9 @@ def _prepare_alignment_target(
     job: RealignJob, selected_aligner: str, *, dry_run: bool
 ) -> str | None:
     if selected_aligner == "bonefish":
-        from .alignment.bonefish import record_bonefish_certification
+        from wgsextract_cli.commands.alignment.bonefish import (
+            record_bonefish_certification,
+        )
 
         record_bonefish_certification()
     if selected_aligner == "pbmm2" and configured_temp_directory() and not job.gpu:

@@ -32,8 +32,8 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     install_cached_build_parser,
 )
-from wgsextract_cli.commands import align
 from wgsextract_cli.commands.alignment import short_reads
+from wgsextract_cli.commands.reads import align
 from wgsextract_cli.core import bwa_mem2, process_registry
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment import memory as alignment_memory

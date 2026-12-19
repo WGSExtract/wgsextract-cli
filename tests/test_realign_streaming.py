@@ -62,8 +62,8 @@ from tests.tool_version_cache import (
     _platform_key,
     _worker_cache_key,
 )
-from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.alignment import common, preparation, short_reads
+from wgsextract_cli.commands.reads import realign
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core import dependency_checks, file_lock, parabricks
 from wgsextract_cli.core.alignment import memory as alignment_memory

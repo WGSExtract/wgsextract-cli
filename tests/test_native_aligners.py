@@ -39,7 +39,7 @@ from tests.prepared_data import (
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
-from wgsextract_cli.commands import realign
+from wgsextract_cli.commands.reads import realign
 from wgsextract_cli.core import bwa_mem2, native_aligners, results
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.memory import (

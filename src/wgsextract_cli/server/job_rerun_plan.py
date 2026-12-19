@@ -269,7 +269,7 @@ def catalog_files(params: Params) -> list[tuple[str, Path]]:
             for mirror in library_mirrors(params.genome)
         ]
     if isinstance(params, LibraryExamplesParams) and params.download:
-        from wgsextract_cli.commands.examples import catalog_download_plan
+        from wgsextract_cli.commands.library.examples import catalog_download_plan
 
         return catalog_download_plan(params)
     return resource_download_files(params)

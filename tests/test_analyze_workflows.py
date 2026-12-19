@@ -30,7 +30,7 @@ from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
-from wgsextract_cli.commands import _analyze_workflows as wf
+from wgsextract_cli.commands.workflow import _workflows as wf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM_MD5,
@@ -985,9 +985,10 @@ def test_batch_gen_refuses_two_alignments_with_one_sample_name(tmp_path: Path) -
 def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the #2606 lookup contract after the #2836 workflow module moves."""
     from types import SimpleNamespace
 
-    from wgsextract_cli.commands import _analyze_results
+    from wgsextract_cli.commands.workflow import _results as _analyze_results
 
     seen: list[list[str]] = []
     captured: dict[str, object] = {}
@@ -1047,6 +1048,7 @@ def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
 def test_2606_p7_run_vcf_workflow_honors_chain_monkeypatches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep annotation lookup on its canonical module after #2836."""
     from types import SimpleNamespace
 
     from wgsextract_cli.commands.annotate import chain

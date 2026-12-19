@@ -711,7 +711,7 @@ def test_1727_gatk_warns_on_a_synced_system_temp_directory(tmp_path, monkeypatch
 
 
 def test_native_pbmm2_rejects_an_unsupported_internal_sort_override(tmp_path):
-    from wgsextract_cli.commands.align import AlignJob, align_pbmm2
+    from wgsextract_cli.commands.reads.align import AlignJob, align_pbmm2
 
     with (
         run_temporary_directory(tmp_path),

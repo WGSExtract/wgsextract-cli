@@ -15,8 +15,8 @@ from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands._bam_ubam import read_group_from_name
-from wgsextract_cli.commands.bam import cmd_convert, cmd_merge
+from wgsextract_cli.commands.reads._ubam import read_group_from_name
+from wgsextract_cli.commands.reads.files import cmd_convert, cmd_merge
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError, WGSExtractError

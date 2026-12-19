@@ -8,6 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
+from wgsextract_cli.commands.reads import align as align_cmd
+from wgsextract_cli.commands.reads.align import InputReads
 from wgsextract_cli.core.alignment import publication
 from wgsextract_cli.core.alignment.memory import (
     available_memory,
@@ -38,13 +40,11 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.warnings import indexed_read_count
 
-from .. import align as align_cmd
 from .._extract_helpers import (
     alignments_to_fastq,
     collate_working_memory,
     paired_fastq_stream,
 )
-from ..align import InputReads
 from .long_reads import (
     _realign_long_reads,
 )

@@ -476,7 +476,7 @@ def test_283_staging_keeps_tp_arrays_that_the_old_decoder_corrupts(
 
 
 def test_691_calling_profile_reaches_deepvariant_without_a_compatibility_copy(dv):
-    from wgsextract_cli.commands.align import run_streamed_alignment
+    from wgsextract_cli.commands.reads.align import run_streamed_alignment
 
     output = dv.tmp / "calling.cram"
     run_streamed_alignment(

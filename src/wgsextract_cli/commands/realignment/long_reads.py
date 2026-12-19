@@ -5,6 +5,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
+from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.publication import refuse_output_aliases
 from wgsextract_cli.core.atomic_output import atomic_output, atomic_outputs_enabled
@@ -33,7 +34,6 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 
-from .. import align as align_cmd
 from ..alignment.bonefish import verify_bonefish
 from .mapping import (
     _align,

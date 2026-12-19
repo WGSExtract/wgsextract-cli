@@ -24,7 +24,7 @@ from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 if TYPE_CHECKING:
-    from ..align import AlignJob
+    from wgsextract_cli.commands.reads.align import AlignJob
 
 # Base-modification tags (and ONT's MN), and the parent read ID (pi) of a read
 # Dorado split, that long reads keep through alignment.

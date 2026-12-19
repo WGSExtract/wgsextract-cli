@@ -29,8 +29,8 @@ from tests.test_alignment_commands import _samtools, _short_reads
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
-from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
+from wgsextract_cli.commands.reads.align import read_group, run_streamed_alignment
 from wgsextract_cli.core import native_aligners, process_registry, results
 from wgsextract_cli.core import staged_alignment as staged_alignment_mod
 from wgsextract_cli.core import utils as core_utils

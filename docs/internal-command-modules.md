@@ -1,0 +1,51 @@
+# Internal task-module migration
+
+Public task names and typed API facades have already shipped. This inventory
+tracks internal implementation paths for
+[#2836 (remaining command-module moves)](https://github.com/WGSExtract/wgsextract-cli/issues/2836),
+without adding public aliases or changing command behavior. The historical
+[command-name crosswalk](command-name-changes.md) covers public names separately.
+
+## Moved single-domain implementations
+
+| Task | Implementation modules |
+| --- | --- |
+| Reads | `commands/reads/align.py`, `realign.py`, `basecall.py`, `pet.py`, `files.py`, `fastq.py`, `fastq_sets.py`, `_merge.py`, `_ubam.py` |
+| Workflow | `commands/workflow/run.py`, `_results.py`, `_sample.py`, `_types.py`, `_workflows.py` |
+| Tools | `commands/tools/manage.py`, `_status.py` |
+| Library | `commands/library/manage.py`, `facts.py`, `examples.py` |
+| Consensus | `commands/consensus/compare.py`, `phase.py` |
+| Inspect format readers | `commands/info/dfasta.py`, `fastq.py` (beside the existing inspect runner) |
+| Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
+
+Imports, lazy registration targets, generator inputs, test monkeypatch targets,
+and platform-selection paths use these destinations. The public `api.reads`,
+`api.workflow`, `api.tools`, `api.library`, `api.consensus` and `api.inspect`
+facades retain their names and parameter exports.
+
+## Remaining internal work
+
+These are not claimed complete by the single-domain move. They need a separate
+split or move with import, API, selection and regeneration checks:
+
+| Current implementation | Task destination or boundary still to extract |
+| --- | --- |
+| `commands/extract.py`, `_extract_helpers.py`, `_extract_locus.py`, `_extract_region.py`, `_extract_ybrowse.py`, `_extract_yfull.py`, `_extract_poz.py` | Split shared regional mechanics from `reads`, `call` and `consensus` runners. |
+| `commands/_extract_hirisplex.py` | Move the report workflow under the report task. |
+| `commands/repair.py`, `_ftdna_vcf.py` | Separate read-name repair from VCF repair, retaining both stdin pipelines. |
+| `commands/info/`, `commands/inspect.py` | Separate coverage QC from inspection, then consolidate the inspect implementation under its task name. |
+| `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
+| `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
+| `commands/clair3_onnx.py` | Separate the call workflow from tools model export. |
+| `commands/benchmark/` | Move under the dev task. |
+| `commands/report_delta.py` | Consolidate under the report task. |
+| `api/_specs/extract.py` | Split reads extraction, mitochondrial consensus and mitochondrial/Y calling declarations. |
+| `api/vcf_specs/` | Split calling, annotation, consensus and VCF declarations along the existing public facade boundaries. |
+| `api/_clair3_onnx.py` | Separate calling parameters from tools-model parameters. |
+| `api/_server_bam.py`, `api/_specs/_server_bam.py`, `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private server/reference declarations against the task boundaries. |
+
+Format names such as BAM, FASTQ and VCF remain valid for actual file-format
+helpers; only retired task/domain ownership needs changing. Internal function
+names and message-catalog keys have not been renamed merely for spelling.
+The saved-name table remains solely in the one-time migration module; its
+version and rewriting behavior are unchanged.

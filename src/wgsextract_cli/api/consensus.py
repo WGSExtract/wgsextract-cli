@@ -78,7 +78,7 @@ def compare(
     check: bool = True,
 ) -> CommandResult:
     """Compare two ``.dfna`` files, or a ``.dfna`` and a microarray RAW file."""
-    from wgsextract_cli.commands.raw_compare import run_raw_compare
+    from wgsextract_cli.commands.consensus.compare import run_raw_compare
 
     return execute(
         params, run_raw_compare, progress=progress, cancel=cancel, check=check
@@ -93,6 +93,6 @@ def phase(
     check: bool = True,
 ) -> CommandResult:
     """Phase a child ``.dfna`` into maternal and paternal haploid FASTAs."""
-    from wgsextract_cli.commands.raw_phase import run_raw_phase
+    from wgsextract_cli.commands.consensus.phase import run_raw_phase
 
     return execute(params, run_raw_phase, progress=progress, cancel=cancel, check=check)

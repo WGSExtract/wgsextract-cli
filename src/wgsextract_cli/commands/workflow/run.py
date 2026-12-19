@@ -13,22 +13,7 @@ from wgsextract_cli.api._specs.workflow import (
     WorkflowBatchParams,
     WorkflowRunParams,
 )
-from wgsextract_cli.core.artifact_checks import require_consumable
-from wgsextract_cli.core.config import typed_settings
-from wgsextract_cli.core.dependency_checks import (
-    log_dependency_info,
-    verify_dependencies,
-)
-from wgsextract_cli.core.messages import LOG_MESSAGES
-from wgsextract_cli.core.output_location import make_output_folder
-from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.steps import Step, StepJournal, resume_policy
-from wgsextract_cli.core.utils import UsageError, WGSExtractError
-from wgsextract_cli.core.variant_confidence import thresholds_from
-from wgsextract_cli.core.variant_files import verify_paths_exist
-
-from ._analyze_workflows import (
+from wgsextract_cli.commands.workflow._workflows import (
     JOURNAL,
     AnalyzeJob,
     AnalyzeResult,
@@ -44,6 +29,20 @@ from ._analyze_workflows import (
     run_vcf_workflow,
     subcommand_action,
 )
+from wgsextract_cli.core.artifact_checks import require_consumable
+from wgsextract_cli.core.config import typed_settings
+from wgsextract_cli.core.dependency_checks import (
+    log_dependency_info,
+    verify_dependencies,
+)
+from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.output_location import make_output_folder
+from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.steps import Step, StepJournal, resume_policy
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.variant_confidence import thresholds_from
+from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
 class BatchSample(TypedDict):

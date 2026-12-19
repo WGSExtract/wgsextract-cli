@@ -5,7 +5,6 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.bam import _InputParams
 from wgsextract_cli.api._specs.inspect import InspectBuildParams
 from wgsextract_cli.api._specs.reads import (
     ReadsConvertParams,
@@ -15,7 +14,18 @@ from wgsextract_cli.api._specs.reads import (
     ReadsUnindexParams,
     ReadsUnsortParams,
 )
+from wgsextract_cli.api._specs.reads._alignment import _InputParams
+from wgsextract_cli.commands._extract_helpers import (
+    BaseArgs,
+    alignments_to_fastq,
+    base_args,
+    derive_output_path,
+    named_output_path,
+    region_or_gene,
+    samtools_region_args,
+)
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
+from wgsextract_cli.commands.reads._merge import run_merge
 from wgsextract_cli.core.alignment import samtools_commands
 from wgsextract_cli.core.alignment.metadata import read_group_records
 from wgsextract_cli.core.alignment.publication import (
@@ -82,17 +92,6 @@ from wgsextract_cli.core.warnings import (
     get_free_space_needed,
     indexed_read_count,
     print_warning,
-)
-
-from ._bam_merge import run_merge
-from ._extract_helpers import (
-    BaseArgs,
-    alignments_to_fastq,
-    base_args,
-    derive_output_path,
-    named_output_path,
-    region_or_gene,
-    samtools_region_args,
 )
 
 
@@ -725,7 +724,7 @@ def run_convert(params: ReadsConvertParams) -> None:
     elif params.to == "fastq":
         run_unalign(params)
     else:
-        from ._bam_ubam import run_to_ubam
+        from wgsextract_cli.commands.reads._ubam import run_to_ubam
 
         run_to_ubam(params)
 

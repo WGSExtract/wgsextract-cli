@@ -1795,7 +1795,7 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("src/wgsextract_cli/core/managed_binary_catalog.py", True),
         ("src/wgsextract_cli/core/alignment/memory.py", True),
         ("src/wgsextract_cli/api/_platform_support.py", True),
-        ("src/wgsextract_cli/commands/align.py", True),
+        ("src/wgsextract_cli/commands/reads/align.py", True),
         ("src/wgsextract_cli/commands/alignment/backends.py", True),
         ("src/wgsextract_cli/commands/call/imputation.py", True),
         ("src/wgsextract_cli/commands/vcf/callers.py", True),
@@ -3642,3 +3642,17 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
     assert "tests/test_reads_only.py" in select_tests(
         [f"{app}/cli/registration/vcf.py"], repository=root
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/reads/align.py",
+        "src/wgsextract_cli/commands/tools/manage.py",
+        "src/wgsextract_cli/commands/tools/_status.py",
+    ],
+)
+def test_2836_task_named_platform_modules_retain_arm64_routing(path: str) -> None:
+    assert arm64_platform_relevant([path])
+    lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
+    assert lanes["arm64"] == ["tests/test_table_writer.py"]

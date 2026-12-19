@@ -42,9 +42,9 @@ from tests.test_online_only_files import (
 )
 from wgsextract_cli.api.reads import ReadsRealignParams as ReadsRealignParams
 from wgsextract_cli.api.reads import realign as realign_api
-from wgsextract_cli.commands import realign as realign
 from wgsextract_cli.commands.alignment import short_reads
-from wgsextract_cli.commands.realign import RealignJob as RealignJob
+from wgsextract_cli.commands.reads import realign
+from wgsextract_cli.commands.reads.realign import RealignJob as RealignJob
 from wgsextract_cli.commands.realignment import long_reads as realign_long_reads
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import steps as realign_steps

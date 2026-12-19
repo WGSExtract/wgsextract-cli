@@ -1,6 +1,6 @@
 import pytest
 
-from wgsextract_cli.commands.align import _require_unambiguous_library
+from wgsextract_cli.commands.reads.align import _require_unambiguous_library
 from wgsextract_cli.core.utils import WGSExtractError
 
 

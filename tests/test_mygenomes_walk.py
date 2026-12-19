@@ -408,7 +408,7 @@ def test_cli_add_refuses_a_file_swapped_after_scanning(
             outside.replace(sample)
         return plan
 
-    monkeypatch.setattr("wgsextract_cli.commands.mygenomes.scan", scan_then_swap)
+    monkeypatch.setattr("wgsextract_cli.commands.library.manage.scan", scan_then_swap)
     code, result = _cli(
         "--json", "library", "add", str(root), "--mygenomes-library", str(library)
     )

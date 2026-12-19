@@ -83,7 +83,7 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         ),
     )
     _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/commands/_analyze_results.py",
+        ROOT / "src/wgsextract_cli/commands/workflow/_results.py",
         (
             PKG_PREFIX + "main",
             PKG_PREFIX + "cli",
@@ -92,7 +92,7 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         ),
     )
     _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/commands/_deps_status.py",
+        ROOT / "src/wgsextract_cli/commands/tools/_status.py",
         (
             PKG_PREFIX + "commands._readiness",
             PKG_PREFIX + "commands.ref.needs",

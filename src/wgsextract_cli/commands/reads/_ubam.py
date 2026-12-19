@@ -9,6 +9,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._specs.reads import ReadsConvertParams
+from wgsextract_cli.commands.info.metrics import determine_sequencer
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import read_groups
 from wgsextract_cli.core.alignment.publication import (
@@ -52,8 +53,6 @@ from wgsextract_cli.core.warnings import (
     get_free_space_needed,
     indexed_read_count,
 )
-
-from .info.metrics import determine_sequencer
 
 # Tags that describe the raw read rather than an alignment (GATK RevertSam keeps
 # these too), and Ultima's (see core.ultima); everything else (AS, MD, NM, XS,

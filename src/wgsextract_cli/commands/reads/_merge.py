@@ -17,7 +17,8 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._specs.reads import ReadsMergeParams
-from wgsextract_cli.commands.fastq_sets import run_merge as _run_fastq_merge
+from wgsextract_cli.commands._extract_helpers import named_output_path
+from wgsextract_cli.commands.reads.fastq_sets import run_merge as _run_fastq_merge
 from wgsextract_cli.core.alignment.metadata import (
     read_group_fields,
     read_group_records,
@@ -57,8 +58,6 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.warnings import check_free_space
-
-from ._extract_helpers import named_output_path
 
 # Primary alignments read from the start of each input to look for reads that
 # two inputs share and for modified-base tags.

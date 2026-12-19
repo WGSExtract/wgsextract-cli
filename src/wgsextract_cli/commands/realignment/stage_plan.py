@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core._resource_inputs import _disk_space, alignment_index_bytes
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
@@ -15,7 +16,6 @@ from wgsextract_cli.core.steps import Decision
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.warnings import indexed_read_count
 
-from .. import align as align_cmd
 from .mapping import _index_path
 from .preparation import RealignJob
 from .resources import _long_read_disk, _short_read_disk, _short_read_plan

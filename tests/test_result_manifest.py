@@ -1134,7 +1134,7 @@ def test_vep_records_an_existing_output_it_skips(tmp_path):
 def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
     tmp_path, _manifest_sample
 ):
-    from wgsextract_cli.commands._analyze_workflows import (
+    from wgsextract_cli.commands.workflow._workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )
@@ -1160,7 +1160,7 @@ def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
 def test_analyze_steps_show_their_output_and_keep_their_results(
     tmp_path, capfd, _manifest_sample, _small_bams
 ):
-    from wgsextract_cli.commands._analyze_workflows import (
+    from wgsextract_cli.commands.workflow._workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )

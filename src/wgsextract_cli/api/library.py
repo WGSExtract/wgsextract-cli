@@ -26,7 +26,7 @@ from ._specs.library import LibraryShowParams as LibraryShowParams
 
 
 def _run_mygenomes(name: str, params: Any, **kw: Any) -> CommandResult:
-    from wgsextract_cli.commands import mygenomes
+    from wgsextract_cli.commands.library import manage as mygenomes
 
     runner: Callable[[Any], None] = getattr(mygenomes, name)
     return execute(params, runner, **kw)
@@ -153,7 +153,7 @@ def facts(
     ``overrides`` with their ``status`` and ``values``), ``outputs`` and,
     with an input, ``effective``: the facts in effect for it, each with its
     ``source`` (override or detected)."""
-    from wgsextract_cli.commands.sample import run_show
+    from wgsextract_cli.commands.library.facts import run_show
 
     return execute(params, run_show, progress=progress, cancel=cancel, check=check)
 
@@ -166,7 +166,7 @@ def facts_set(
     check: bool = True,
 ) -> CommandResult:
     """Set sample overrides; ``details`` is the workspace afterwards, as ``facts``."""
-    from wgsextract_cli.commands.sample import run_set
+    from wgsextract_cli.commands.library.facts import run_set
 
     return execute(params, run_set, progress=progress, cancel=cancel, check=check)
 
@@ -179,7 +179,7 @@ def facts_unset(
     check: bool = True,
 ) -> CommandResult:
     """Remove sample overrides; ``details`` is the workspace afterwards, as ``facts``."""
-    from wgsextract_cli.commands.sample import run_unset
+    from wgsextract_cli.commands.library.facts import run_unset
 
     return execute(params, run_unset, progress=progress, cancel=cancel, check=check)
 
@@ -194,7 +194,7 @@ def facts_detect_sex(
     """Detect sample sex quickly from a local indexed alignment, single-sample
     VCF, microarray raw file or diploid FASTA without building indexes or
     overriding manual declarations."""
-    from wgsextract_cli.commands.sample import run_detect_sex
+    from wgsextract_cli.commands.library.facts import run_detect_sex
 
     return execute(
         params, run_detect_sex, progress=progress, cancel=cancel, check=check
@@ -210,7 +210,7 @@ def examples(
 ) -> CommandResult:
     """List or download curated 1000 Genomes example datasets, or report,
     install or delete the small hg19 benchmark test genome."""
-    from wgsextract_cli.commands.examples import run_examples
+    from wgsextract_cli.commands.library.examples import run_examples
 
     return execute(params, run_examples, progress=progress, cancel=cancel, check=check)
 
