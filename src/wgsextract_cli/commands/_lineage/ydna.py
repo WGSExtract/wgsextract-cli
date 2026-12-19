@@ -304,7 +304,16 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         primary = report["tree_calls"][0]
         if primary["status"] == "called":
             result.add_metrics(haplogroup=primary["haplogroup"])
-        human_output(f"{CLADE_CREDIT}\n{json.dumps(report, indent=2)}")
+        human_output(CLADE_CREDIT)
+        for entry in report["tree_calls"]:
+            names = (
+                ", ".join(candidate["haplogroup"] for candidate in entry["candidates"])
+                or "none"
+            )
+            human_output(
+                f"{entry['id']}: {entry['status']}; score={entry['score']}; candidates={names}"
+            )
+        human_output(f"Report: {prediction}")
         if tree_links:
             from wgsextract_cli.core.lineage_links import link_target
 
@@ -313,7 +322,11 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             for entry in report["tree_calls"]:
                 for candidate in entry["candidates"]:
                     print_tree_links(
-                        link_target(candidate["haplogroup"], tree_id=entry["id"]),
+                        link_target(
+                            candidate["haplogroup"],
+                            marker=candidate["derived_markers"][0],
+                            tree_id=entry["id"],
+                        ),
                         tree_id=entry["id"],
                     )
         return

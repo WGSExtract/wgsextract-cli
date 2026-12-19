@@ -451,3 +451,21 @@ test("batch #48: new API operations and dataset and Y-STR choices have translate
     }
   }
 });
+
+test("#2165: lineage/y scoring choices keep the approved independent-method label in every locale", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const context = { op: "lineage/y", field: "engine" };
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    assert.ok(hasChoiceLabel("yleaf", context), locale);
+    assert.equal(choiceLabel("yleaf", context), "Yleaf scoring", locale);
+    assert.ok(hasChoiceLabel("clade-finder", context), locale);
+    assert.equal(
+      choiceLabel("clade-finder", context),
+      "Clade Finder-style scoring (independent implementation; formula documented here; not a parity claim with YSEQ's tool)",
+      locale
+    );
+    assert.notEqual(choiceLabel("yleaf", context), choiceLabel("yleaf"), locale);
+  }
+});

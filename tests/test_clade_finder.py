@@ -5,6 +5,7 @@ import json
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.htslib_helpers import needs_htslib
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core.results import CommandResult, collecting, load_schema
 from wgsextract_cli.ydna.clade_finder import prediction, rank
@@ -153,6 +154,10 @@ def test_analyze_engines_share_evidence_and_leave_default_bytes_unchanged(
         clade / "sample" / "sample.out"
     ).read_bytes()
     report = json.loads(report_path.read_text())
+    assert report["citation"] == (
+        "Clade Finder-style scoring (independent implementation; formula documented here; "
+        "not a parity claim with YSEQ's tool)"
+    )
     assert report["formula"] == "terminal_positives - path_negatives"
     assert [entry["id"] for entry in report["tree_calls"]] == ["yfull", "ftdna"]
     assert report["tree_calls"][0]["status"] == "tie"
@@ -204,6 +209,16 @@ def test_cli_clade_finder_output_contract(tmp_path, terminal):
         )
     report_path = output / "clade_finder" / "clade_finder.json"
     report = json.loads(report_path.read_text())
+    stdout = result.text
+    assert report["citation"] in stdout
+    assert f"Report: {report_path}" in stdout
+    assert '"tree_calls"' not in stdout
+    assert report["tree_calls"][0]["status"] in stdout
+    if terminal == "GG":
+        assert report["tree_calls"][0]["candidates"][0]["derived_markers"] == [
+            "M1",
+            "M2",
+        ]
     assert result.details == report
     assert report["tree_calls"][0]["status"] == (
         "called" if terminal == "GG" else "no_positive_evidence"
@@ -211,3 +226,58 @@ def test_cli_clade_finder_output_contract(tmp_path, terminal):
     assert result.metrics.get("haplogroup") == ("R" if terminal == "GG" else None)
     assert "qc_score" not in result.metrics
     Draft202012Validator(load_schema()).validate(result.to_dict())
+
+
+@needs_htslib
+@pytest.mark.parametrize("assume_reference", [False, True])
+def test_assume_reference_missing_calls_score_zero(tmp_path, assume_reference):
+    from pathlib import Path
+
+    from tests.htslib_helpers import write_fasta
+    from tests.test_lineage_haplogroups import _vcf
+    from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
+
+    tree_path = tmp_path / "tree.json"
+    tree_path.write_text(json.dumps({Tree.ROOT_KEY: ["R"], "R": ["R1"], "R1": []}))
+    panel = tmp_path / "positions.txt"
+    panel.write_text(
+        "Y\tM100\tR\t100\tA>G\tA\tG\n"
+        "Y\tM110\tR1\t110\tA>G\tA\tG\n"
+        "Y\tM120\tR1\t120\tA>G\tA\tG\n"
+        "Y\tM130\tR1\t130\tA>G\tA\tG\n"
+    )
+    tree = file_tree(tree_path, panel, "hg38")
+    reference = write_fasta(tmp_path / "reference.fa", {"chrY": "A" * 129 + "G"})
+    vcf = _vcf(
+        tmp_path / "sample.vcf.gz",
+        {"chrY": 130},
+        "chrY\t110\t.\tA\tG\t60\tPASS\t.\tGT:DP:GQ\t1:20:60\n"
+        "chrY\t120\t.\tA\t.\t60\tPASS\t.\tGT:DP:GQ\t0:20:60\n",
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n',
+    )
+    report_path = analysis.analyze(
+        Path(vcf),
+        tmp_path / "results",
+        build="hg38",
+        tree=tree,
+        extra_trees=(tree,),
+        reference=reference,
+        assume_reference=assume_reference,
+        engine="clade-finder",
+    )
+    report = json.loads(report_path.read_text())
+    assert report["assume_reference"] is assume_reference
+    assert report["reference_inference"] is True
+    assert report["min_reads"] == 10
+    assert report["base_quality"] == 20
+    assert report["base_majority"] == 90
+    assert report["ancient"] is False
+    for entry in report["tree_calls"]:
+        assert entry["status"] == "called"
+        assert entry["score"] == 0
+        candidate = entry["candidates"][0]
+        assert candidate["haplogroup"] == "R1"
+        assert [
+            (branch["positives"], branch["negatives"]) for branch in candidate["path"]
+        ] == [(0, 0), (0, 0), (1, 1)]

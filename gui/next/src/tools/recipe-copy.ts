@@ -80,7 +80,6 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   emit_partition_vcfs: ["next.data.field.emit-partition-vcfs", "next.data.field.emit-partition-vcfs-help"],
   emit_variants: ["next.data.field.emit-variants", "next.data.field.emit-variants-help"],
   emit_vcf: ["next.data.field.emit-vcf", "next.data.field.emit-vcf-help"],
-  engine: ["next.data.recipe.engine", "next.data.recipe.the-matching-local-cache-must-use"],
   exclude: ["next.data.field.exclude", "next.data.field.exclude-help"],
   exclude_near_gaps: [
     "next.data.recipe.skip-calls-near-reference-gaps",

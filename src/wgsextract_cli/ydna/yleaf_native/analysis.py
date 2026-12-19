@@ -281,10 +281,17 @@ def _clade_finder_report(
     min_reads: int,
     majority: int,
     report_absence: bool,
+    quality: int,
+    ancient: bool,
+    reference_inference: bool,
+    assume_reference: bool,
 ) -> Path:
     from wgsextract_cli.ydna.clade_finder import CREDIT as CLADE_CREDIT
     from wgsextract_cli.ydna.clade_finder import prediction as clade_prediction
 
+    # Assumed reference calls remain in the native evidence tables for Yleaf
+    # compatibility, but missing sites contribute zero to this independent score.
+    calls = {pos: call for pos, call in calls.items() if not call.assumed_reference}
     tree_calls = []
     for index, (tree, markers) in enumerate([(selected, []), *extra_loaded]):
         native_tree = Tree(tree.tree_file)
@@ -317,6 +324,12 @@ def _clade_finder_report(
                 "citation": CLADE_CREDIT,
                 "formula": "terminal_positives - path_negatives",
                 "build": build,
+                "min_reads": min_reads,
+                "base_quality": quality,
+                "base_majority": majority,
+                "ancient": ancient,
+                "reference_inference": reference_inference,
+                "assume_reference": assume_reference,
                 "tree_calls": tree_calls,
                 "marker_panel": {
                     "source": panel_source,
@@ -548,6 +561,11 @@ def analyze(
             newline="\n",
         )
         if engine == "clade-finder":
+            haplotypes = link_markers(
+                (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
+                for o in ordered
+                if not o.call.assumed_reference
+            )
             return _clade_finder_report(
                 output,
                 selected,
@@ -561,6 +579,10 @@ def analyze(
                 min_reads=min_reads,
                 majority=majority,
                 report_absence=is_vcf or is_dfasta,
+                quality=quality,
+                ancient=ancient,
+                reference_inference=is_vcf and not no_ref_inference,
+                assume_reference=assume_reference,
             )
         scores = predictor.predict(haplotypes, min_score)
         primary_row = prediction_row(sample, haplotypes, scores, total_reads)

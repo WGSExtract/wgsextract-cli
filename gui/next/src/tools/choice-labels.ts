@@ -274,6 +274,12 @@ const contextualChoiceLabels: Readonly<Record<string, Readonly<Record<string, Re
       alt: "next.data.choice.het-alt",
     },
   },
+  "lineage/y": {
+    engine: {
+      yleaf: "next.data.choice.yleaf-scoring",
+      "clade-finder": "next.data.choice.clade-finder-scoring",
+    },
+  },
   "qc/vcf": {
     engine: {
       bcftools: "next.data.choice.bcftools-stats",

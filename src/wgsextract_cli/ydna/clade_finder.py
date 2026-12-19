@@ -12,7 +12,10 @@ from typing import Any
 from .yleaf_native.predict import Haplotypes
 from .yleaf_native.tree import Tree
 
-CREDIT = "Clade Finder-style scoring (independent implementation; Hunter Provyn / YSEQ method)"
+CREDIT = (
+    "Clade Finder-style scoring (independent implementation; formula documented here; "
+    "not a parity claim with YSEQ's tool)"
+)
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,7 @@ class BranchEvidence:
 class Candidate:
     haplogroup: str
     score: int
+    derived_markers: list[str]
     path: list[BranchEvidence]
     conflicts: list[str]
     off_path_positives: list[str]
@@ -68,6 +72,7 @@ def rank(tree: Tree, evidence: Haplotypes) -> list[Candidate]:
             Candidate(
                 name,
                 evidence[name].nr_derived - sum(item.negatives for item in path),
+                sorted(evidence[name].get_derived_markers()),
                 path,
                 [item.haplogroup for item in path if item.negatives],
                 sorted(
