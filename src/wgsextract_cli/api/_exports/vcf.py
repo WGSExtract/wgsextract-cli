@@ -25,6 +25,7 @@ from ..vcf import (
 from ..vcf import (
     VcfRepairParams as VcfRepairParams,
 )
+from ..vcf import VcfSiteEvidenceParams as VcfSiteEvidenceParams
 from ..vcf import VcfSnpParams as VcfSnpParams
 from ..vcf import (
     VcfSortParams as VcfSortParams,

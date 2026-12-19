@@ -197,6 +197,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "ToolsReadyParams": ("._specs.tools", "ToolsReadyParams"),
     "ToolsRemoveParams": ("._specs.tools", "ToolsRemoveParams"),
     "UsageError": ("wgsextract_cli.core.utils", "UsageError"),
+    "VcfSiteEvidenceParams": (".vcf_specs.site_evidence", "VcfSiteEvidenceParams"),
     "VcfCompareParams": (".vcf_specs.compare", "VcfCompareParams"),
     "VcfCompressParams": (".vcf_specs.files", "VcfCompressParams"),
     "VcfConvertParams": (".vcf_specs.files", "VcfConvertParams"),

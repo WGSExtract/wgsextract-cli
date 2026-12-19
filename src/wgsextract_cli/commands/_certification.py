@@ -447,6 +447,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_vcf_prepare.py",
             "Normalization, indexing and legacy FTDNA FILTER repair checked on fixture VCFs.",
         ),
+        "vcf site-evidence": tested(
+            "2026-12-19",
+            "test_site_evidence.py",
+            "Conservative SNP evidence on synthetic reads; no genotype or whole-genome performance claim.",
+        ),
         "vcf compare": validated(
             "2026-11-25",
             "Normalized allele and gVCF comparison checked on a 12 kb HG002 slice; no whole-genome or inheritance claim.",

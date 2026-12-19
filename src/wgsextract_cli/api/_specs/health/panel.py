@@ -163,6 +163,16 @@ class HealthPanelAuditParams(HealthPanelCheckParams):
         path="file",
         metavar="GVCF",
     )
+    alignment: Path | None = param(
+        None,
+        path="file",
+        help="Indexed BAM/CRAM point evidence; skips companion gVCF discovery.",
+    )
+    alignment_reference: Path | None = param(
+        None,
+        path="file",
+        help="Exact indexed alignment FASTA (default: local library).",
+    )
     sex: str | None = param(
         None,
         help="Override sample sex for chrX calibration (male/female).",
@@ -300,6 +310,10 @@ class HealthPanelAuditParams(HealthPanelCheckParams):
             except ValueError as e:
                 raise UsageError(f"--sex: {e}.") from None
         super().__post_init__()
+        if self.alignment is not None and self.gvcf is not None:
+            raise UsageError("Choose --alignment or --gvcf, not both.")
+        if self.alignment_reference is not None and self.alignment is None:
+            raise UsageError("--alignment-reference requires --alignment.")
         if not self.research_panel:
             raise UsageError("Give --research-panel to acknowledge research-only use.")
         if (self.target_cnv is None) != (self.target_cnv_manifest is None):
