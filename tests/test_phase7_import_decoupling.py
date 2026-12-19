@@ -87,7 +87,7 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         (
             PKG_PREFIX + "main",
             PKG_PREFIX + "cli",
-            PKG_PREFIX + "commands._analyze_workflows",
+            PKG_PREFIX + "commands.workflow._workflows",
             PKG_PREFIX + "commands.annotate.chain",
         ),
     )
@@ -110,11 +110,25 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
     )
 
     graph = import_graph(ROOT)
-    assert PKG_PREFIX + "commands._analyze_workflows" not in graph.reaches(
-        PKG_PREFIX + "commands._analyze_results"
+    # #2836 moved these modules; a stale name would make reaches() vacuously empty.
+    for module in (
+        "commands.workflow._results",
+        "commands.workflow._workflows",
+        "commands.annotate._chain_metadata",
+        "commands.annotate.chain",
+        "commands.benchmark._subprocess",
+        "commands.benchmark.execution",
+        "commands.tools._status",
+        "commands._readiness",
+        "commands.ref.needs",
+    ):
+        path = ROOT / "src/wgsextract_cli" / (module.replace(".", "/") + ".py")
+        assert path.is_file(), module
+    assert PKG_PREFIX + "commands.workflow._workflows" not in graph.reaches(
+        PKG_PREFIX + "commands.workflow._results"
     )
     assert PKG_PREFIX + "main" not in graph.reaches(
-        PKG_PREFIX + "commands._analyze_results"
+        PKG_PREFIX + "commands.workflow._results"
     )
     assert PKG_PREFIX + "commands.annotate.chain" not in graph.reaches(
         PKG_PREFIX + "commands.annotate._chain_metadata"
@@ -129,10 +143,10 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         PKG_PREFIX + "commands.benchmark._subprocess"
     )
     assert PKG_PREFIX + "commands._readiness" not in graph.reaches(
-        PKG_PREFIX + "commands._deps_status"
+        PKG_PREFIX + "commands.tools._status"
     )
     assert PKG_PREFIX + "commands.ref.needs" not in graph.reaches(
-        PKG_PREFIX + "commands._deps_status"
+        PKG_PREFIX + "commands.tools._status"
     )
 
 
