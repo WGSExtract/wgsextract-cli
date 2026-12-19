@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -169,6 +170,10 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 		}
 
 		enteredScan := make(chan struct{}, 1)
+		releaseScan := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseScan) }) }
+		defer release()
 		srv, _ := newSuggestTestServer(t, library.Options{
 			AllowedRoots: []string{root},
 			RegistryPath: filepath.Join(t.TempDir(), "library.json"),
@@ -178,9 +183,20 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 				default:
 				}
 				<-ctx.Done()
+				<-releaseScan
 				return false, ctx.Err()
 			},
 		})
+		var stopCalls atomic.Int32
+		srv.cfg.JobServerLifecycle = &JobServerLifecycle{Stop: func(context.Context) error {
+			stopCalls.Add(1)
+			return nil
+		}}
+		cfgPath := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ws := srv.snapshotWorkspace()
 
 		compID := "33333333-3333-4333-8333-333333333333"
 		payload, _ := json.Marshal(map[string]any{
@@ -195,11 +211,33 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 			postReq := newLoopbackSuggestReq(http.MethodPost, "/v1/library/suggest", payload)
 			srv.Handler().ServeHTTP(postRec, postReq)
 		}()
+		defer func() {
+			srv.comparisonSlot.Cancel(compID)
+			release()
+			<-done
+		}()
 
 		select {
 		case <-enteredScan:
 		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting for preview scan to begin")
+		}
+
+		// A comparison has no job summary for the idle check to see. Its admission
+		// lease must exclude restart until even a cancelled preview has drained.
+		select {
+		case ws.admissionGate <- struct{}{}:
+			<-ws.admissionGate
+			t.Fatal("restart admission gate is free during library comparison")
+		default:
+		}
+		restartCtx, cancelRestart := context.WithCancel(context.Background())
+		cancelRestart()
+		if got := srv.applyAllowedRoots(restartCtx, ws.generation, cfgPath); got != "deferred" {
+			t.Fatalf("restart during comparison = %q, want deferred", got)
+		}
+		if stopCalls.Load() != 0 {
+			t.Fatal("restart stopped upstream before comparison drained")
 		}
 
 		delReq := newLoopbackSuggestReq(http.MethodDelete, "/v1/library/suggest?id="+compID, nil)
@@ -210,9 +248,19 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 		}
 
 		select {
+		case ws.admissionGate <- struct{}{}:
+			<-ws.admissionGate
+			t.Fatal("cancelling comparison released admission before preview drained")
+		default:
+		}
+		release()
+		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
 			t.Fatal("POST /v1/library/suggest did not abort preview scan on DELETE cancellation")
+		}
+		if got := srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath); got != "applied" || stopCalls.Load() != 1 {
+			t.Fatalf("restart after comparison drained = %q, stop calls = %d", got, stopCalls.Load())
 		}
 
 		if postRec.Code != http.StatusOK {
