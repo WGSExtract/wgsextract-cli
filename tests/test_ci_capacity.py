@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import ci_capacity, ci_capacity_macos
+from scripts import ci_admission, ci_capacity, ci_capacity_macos
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -96,6 +96,11 @@ def _share_select_tests_across_workers(
         mp.setattr(ci_capacity_macos, "select_tests", _cached_select_tests)
         mp.setattr(ci_capacity_macos, "workflow_inventory", _cached_workflow_inventory)
         yield
+
+
+@pytest.fixture(autouse=True)
+def _isolate_admission_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ci_admission, "DEFAULT_LOG", tmp_path / "admission.jsonl")
 
 
 REPO = "WGSExtract/wgsextract-cli"
@@ -809,3 +814,64 @@ def test_1929_late_certificate_does_not_release_an_active_area_reservation(
     code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
     assert code == ci_capacity.HOLD
     assert report["macos"]["fan_out_pending"] == 2
+
+
+@pytest.mark.parametrize("admitted", [True, False])
+def test_2848_wait_records_request_and_terminal_timestamp(
+    tmp_path: Path, capsys: Any, admitted: bool
+) -> None:
+    path = tmp_path / "evidence.jsonl"
+    fake = FakeActions(
+        snapshot()
+        if admitted
+        else snapshot((run(1, "merge_group"), "queued", jobs("queued")))
+    )
+    code, _, err = invoke(
+        fake,
+        "--wait",
+        "--pr",
+        "4",
+        "--timeout",
+        "0",
+        "--admission-log",
+        str(path),
+        capsys=capsys,
+    )
+    request, terminal = [json.loads(line) for line in path.read_text().splitlines()]
+    outcome = "admitted" if admitted else "timeout"
+    assert code == (ci_capacity.OK if admitted else ci_capacity.HOLD)
+    assert request["outcome"] == "requested"
+    assert request["request_id"] == terminal["request_id"]
+    assert request["request_id"] in err
+    assert terminal["outcome"] == outcome
+    assert terminal["repository"] == REPO
+    assert terminal["pr"] == 4
+    assert terminal["head_sha"] == PR_HEAD
+    assert terminal["mode"] == "ready"
+    assert ci_admission.utc(terminal[f"{outcome}_at"]) >= ci_admission.utc(
+        request["requested_at"]
+    )
+    assert terminal["elapsed_seconds"] >= 0
+
+
+def test_2848_request_is_persisted_before_first_api_call(
+    tmp_path: Path, capsys: Any
+) -> None:
+    path = tmp_path / "evidence.jsonl"
+
+    def broken(path_requested: str, *args: str) -> Any:
+        event = json.loads(path.read_text())
+        assert event["outcome"] == "requested"
+        raise ValueError("API unavailable")
+
+    assert (
+        ci_capacity.main(
+            ["--repo", REPO, "--wait", "--timeout", "0", "--admission-log", str(path)],
+            api=broken,
+        )
+        == ci_capacity.ERROR
+    )
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    assert events[-1]["outcome"] == "error"
+    assert "error_at" in events[-1]
+    assert "API unavailable" in capsys.readouterr().err
