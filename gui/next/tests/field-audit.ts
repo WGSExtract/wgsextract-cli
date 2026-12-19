@@ -19,7 +19,6 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   detailed: "Report detailed file facts",
   download: "Allow downloads of missing public data",
   dry_run: "Plan without running",
-  engine: "Tool that generates the report or annotation",
   ensembl_release: "Ensembl GFF3 release version",
   entry: "My Genomes library entry",
   exons: "Exon model TSV",

@@ -183,7 +183,9 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         log_dependency_info(tools)
 
     outdir = str(absolute_path(outdir_arg or str(Path(input_file).absolute().parent)))
-    yleaf_outdir = str(Path(outdir, "yleaf"))
+    yleaf_outdir = str(
+        Path(outdir, "yleaf" if params.engine == "yleaf" else "clade_finder")
+    )
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     logging.debug(f"Output directory: {yleaf_outdir}")
 
@@ -288,7 +290,46 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         no_ref_inference=params.no_ref_inference,
         assume_reference=params.assume_reference,
         vcf_sample=params.sample,
+        **({"engine": params.engine} if params.engine != "yleaf" else {}),
     )
+
+    if params.engine == "clade-finder":
+        from wgsextract_cli.ydna.clade_finder import CREDIT as CLADE_CREDIT
+
+        report = json.loads(prediction.read_text(encoding="utf-8"))
+        result = current_result()
+        result.set_reference(lib.fasta, lib.build)
+        result.add_output(prediction, "haplogroup_report")
+        result.set_details(report)
+        primary = report["tree_calls"][0]
+        if primary["status"] == "called":
+            result.add_metrics(haplogroup=primary["haplogroup"])
+        human_output(CLADE_CREDIT)
+        for entry in report["tree_calls"]:
+            names = (
+                ", ".join(candidate["haplogroup"] for candidate in entry["candidates"])
+                or "none"
+            )
+            human_output(
+                f"{entry['id']}: {entry['status']}; score={entry['score']}; candidates={names}"
+            )
+        human_output(f"Report: {prediction}")
+        if tree_links:
+            from wgsextract_cli.core.lineage_links import link_target
+
+            from .links import print_tree_links
+
+            for entry in report["tree_calls"]:
+                for candidate in entry["candidates"]:
+                    print_tree_links(
+                        link_target(
+                            candidate["haplogroup"],
+                            marker=candidate["derived_markers"][0],
+                            tree_id=entry["id"],
+                        ),
+                        tree_id=entry["id"],
+                    )
+        return
 
     try:
         with open(prediction, encoding="utf-8") as f:

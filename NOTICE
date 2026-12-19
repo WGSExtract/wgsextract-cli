@@ -201,3 +201,14 @@ comparison method of Chromato by Hunter Provyn / YSEQ
 constants tables or data files. This credit acknowledges the method, not a
 licence grant for Chromato material. Attribution for any future use of that
 material remains tracked separately in issue #2172.
+
+Independent Clade Finder-style Y-DNA scoring
+==========================================
+
+src/wgsextract_cli/ydna/clade_finder.py independently implements the documented
+Clade Finder scoring method, credited to Hunter Provyn / YSEQ
+(https://github.com/hprovyn/clade-finder). No Clade Finder or YSEQ code or data
+was copied for this engine. It uses WGS Extract's existing native Yleaf tree
+and evidence; their existing notices and data terms still apply. The exact
+formula and differences are documented in docs/lineage.md. This is not a
+parity claim with YSEQ's tool; YSEQ-dependent work remains in issue #2172.

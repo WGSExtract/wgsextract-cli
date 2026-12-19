@@ -84,6 +84,14 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["data/get", "data/check", "data/remove"], ["next.data.recipe.chromosomes"]),
     "call/impute": ["next.data.recipe.chromosomes", "next.data.recipe.leave-blank-to-use-all-installed"],
   },
+  engine: {
+    ...forOps(
+      ["annotate/vep", "data/get", "data/check", "data/remove"],
+      ["next.data.recipe.engine", "next.data.recipe.the-matching-local-cache-must-use"]
+    ),
+    "qc/vcf": ["next.data.recipe.engine", "next.data.field.vcf-report-engine-help"],
+    "lineage/y": ["next.data.field.y-scoring-engine", "next.data.field.y-scoring-engine-help"],
+  },
   extra_vcf: {
     "vcf/merge": ["next.data.recipe.other-variant-files", "next.data.recipe.use-calls-from-the-same-sample"],
     "qc/vcf": ["next.data.recipe.other-variant-files", "next.data.field.variantqc-extra-help"],
