@@ -212,10 +212,12 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
     mt = ctx.latest_vcf(_command("lineage mt"))
     section = _section("lineage", [y, mt], ctx)
     from wgsextract_cli.core.lineage_links import (
+        candidate_link_target,
         link_target,
         normalize_haplogroup,
         sanitize_haplogroup_text,
         tree_links,
+        tree_links_for,
     )
 
     sex = ctx.fact("sex")
@@ -231,8 +233,6 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
             _missing(section, what, ctx.command_for(command, ctx.alignment, "cram"))
             continue
         haplogroup = sanitize_haplogroup_text(source.metrics.get("haplogroup"))
-        if not haplogroup:
-            continue
         quality_key = "haplogroup_quality" if mitochondrial else "qc_score"
         quality = source.metrics.get(quality_key)
         clade_finder = (
@@ -253,6 +253,36 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
             if x
         )
         link_hg = link_target(haplogroup, marker=marker, mitochondrial=mitochondrial)
+        links = tree_links(link_hg, mitochondrial=mitochondrial)
+        tree_calls = source.details.get("tree_calls")
+        if clade_finder and isinstance(tree_calls, list) and tree_calls:
+            # The first selected tree is primary, as in the caller and Result Card.
+            primary = tree_calls[0]
+            if not isinstance(primary, dict) or primary.get("status") not in {
+                "called",
+                "tie",
+            }:
+                continue
+            candidates = [
+                c for c in primary.get("candidates", []) if isinstance(c, dict)
+            ]
+            if not candidates:
+                continue
+            haplogroup = ", ".join(
+                sanitize_haplogroup_text(c.get("haplogroup")) for c in candidates
+            )
+            if primary.get("status") == "tie":
+                haplogroup = f"Tied: {haplogroup}"
+            tree_id = str(primary.get("id") or "")
+            links = [
+                link
+                for candidate in candidates
+                for link in tree_links_for(
+                    tree_id, candidate_link_target(candidate, tree_id=tree_id)
+                )
+            ]
+        if not haplogroup:
+            continue
         section["findings"].append(
             _finding(
                 "lineage",
@@ -271,7 +301,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
                 evidence=ctx.rel(source.output("haplogroup_report")),
                 region=region,
                 manifest=ctx.rel(source.manifest),
-                links=tree_links(link_hg, mitochondrial=mitochondrial),
+                links=links,
             )
         )
     summary = "; ".join(f"{f['label']} {f['value']}" for f in section["findings"])

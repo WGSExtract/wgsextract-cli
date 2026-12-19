@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -838,6 +839,81 @@ def test_1023_contaminated_sample_caps_acmg_findings_at_moderate(sample):
     (finding,) = _acmg_section(sample)["findings"]
     assert finding["confidence"] == "moderate"
     assert "sample_contaminated" in finding["confidence_reasons"]
+
+
+@pytest.mark.parametrize("tree_id", ["yfull", "ftdna", "isogg", "theytree"])
+@pytest.mark.parametrize("status", ["called", "tie", "no_positive_evidence"])
+def test_clade_finder_lineage_primary_candidate_links_match_result_card(
+    sample, tree_id, status
+):
+    from wgsextract_cli.core import result_card, results
+    from wgsextract_cli.core.lineage_links import tree_links_for
+
+    candidates = (
+        []
+        if status == "no_positive_evidence"
+        else [{"haplogroup": "R1b1a1b", "derived_markers": ["M269", "PF6517"]}]
+    )
+    if status == "tie":
+        candidates.append({"haplogroup": "R1b1a1b1a1", "derived_markers": ["U106"]})
+    metrics = {"haplogroup": "R1b1a1b"} if status == "called" else {}
+    details = {
+        "algorithm": "clade-finder",
+        "tree_calls": [
+            {
+                "id": tree_id,
+                "name": tree_id,
+                "status": status,
+                "haplogroup": "R1b1a1b" if status == "called" else "NA",
+                "score": 3 if candidates else None,
+                "candidates": candidates,
+            },
+            {
+                "id": "yfull",
+                "status": "called",
+                "haplogroup": "R1b1a1b1a2",
+                "candidates": [
+                    {"haplogroup": "R1b1a1b1a2", "derived_markers": ["P312"]}
+                ],
+            },
+        ],
+    }
+    manifest = _manifest(
+        sample,
+        "clade-finder-links",
+        "lineage y",
+        inputs=((sample / "HG002.cram", "input"),),
+        metrics=metrics,
+    )
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document["details"] = details
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    findings = pr.build_report(sample)["sections"]["lineage"]["findings"]
+    y_findings = [f for f in findings if f["label"] == "Y-DNA haplogroup"]
+    if not candidates:
+        assert y_findings == []
+        return
+    (y,) = y_findings
+    assert y["value"] == ("Tied: R1b1a1b, R1b1a1b1a1" if status == "tie" else "R1b1a1b")
+    assert y["confidence"] == "not_assessed"
+    assert y["confidence_reasons"] == []
+    assert y["confidence_basis"] == "Clade Finder-style scoring"
+    targets = [
+        c["haplogroup"] if tree_id == "theytree" else c["derived_markers"][0]
+        for c in candidates
+    ]
+    expected_links = [
+        {"label": label, "url": url}
+        for target in targets
+        for label, url in tree_links_for(tree_id, target)
+    ]
+    assert y["links"] == expected_links
+    card_result = results.CommandResult(command="lineage y", status="ok")
+    card_result.set_details(details)
+    card = result_card.render_card(card_result)
+    assert all(
+        f'href="{escape(link["url"], quote=True)}"' in card for link in y["links"]
+    )
 
 
 def test_clade_finder_lineage_has_no_yleaf_confidence(sample):
