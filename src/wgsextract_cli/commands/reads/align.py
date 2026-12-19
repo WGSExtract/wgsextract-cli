@@ -323,9 +323,8 @@ def _align_step_for_job(
     target: str | None,
     out_path: str,
 ) -> Any:
+    from wgsextract_cli.commands.realignment.mapping import _align_tools
     from wgsextract_cli.core.steps import Step
-
-    from .realignment.mapping import _align_tools
 
     reference = target if target and Path(target).is_file() else None
     inputs: dict[str, str | None] = {
@@ -403,15 +402,14 @@ def run_align(params: ReadsAlignParams) -> None:
             run(job)
         return
 
-    from wgsextract_cli.core.results import human_output
-    from wgsextract_cli.core.steps import StepJournal, StepRun, resume_policy
-
-    from .realignment.mapping import (
+    from wgsextract_cli.commands.realignment.mapping import (
         _finish_alignment,
         _index_path,
         _index_step,
         _resume_alignment,
     )
+    from wgsextract_cli.core.results import human_output
+    from wgsextract_cli.core.steps import StepJournal, StepRun, resume_policy
 
     assert job.r1 is not None
     validate_output_profile(job.output_profile or "default")
