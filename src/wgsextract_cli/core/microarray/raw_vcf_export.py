@@ -283,7 +283,8 @@ def _lift(
         placement = lifter.lift(chromosome_name(site.chrom, prefixed=True), site.pos)
         if placement.reason:
             site.pos = 0
-            site.status = "liftover_" + placement.reason
+            if not site.status.startswith("template_"):
+                site.status = "liftover_" + placement.reason
             blocked.update((site.chrom, pos) for pos in placement.claims)
         else:
             site.pos = placement.position
@@ -297,7 +298,8 @@ def _lift(
         key = (site.chrom, site.pos)
         if claims[key] > 1 or key in blocked:
             site.pos = 0
-            site.status = "liftover_collision"
+            if not site.status.startswith("template_"):
+                site.status = "liftover_collision"
     return [step.chain.name for step in status.steps]
 
 
@@ -358,7 +360,7 @@ def export_raw_vcf(
         if ref is not None:
             warn(
                 "microarray_reference_fallback",
-                "samtools is missing; replacing the explicit --ref FASTA with the packaged reference-base table.",
+                f"samtools is missing; replacing reference FASTA {fasta.name} with the packaged reference-base table.",
             )
         fasta = None
     table = load_ref_bases(target) if fasta is None else None
@@ -403,7 +405,12 @@ def export_raw_vcf(
                 if table
                 else None
             )
-            if site.pos and not base and not site.status.startswith("template_"):
+            if (
+                site.pos
+                and not base
+                and site.status != "invalid_coordinate"
+                and not site.status.startswith("template_")
+            ):
                 site.status = "unknown_ref"
             if (
                 base
