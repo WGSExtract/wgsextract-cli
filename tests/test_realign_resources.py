@@ -940,12 +940,11 @@ def test_2642_streamed_realign_passes_non_oversubscribed_shares_to_mapper_and_so
 
 
 # #2783 review: chunked groups are level-1 BAM whatever the final format. A
-# With #2838's output calibration, 108 GB input CRAM's synthetic sizes:
-# groups 108e9 x 3.75 x 125/108 = 468.75e9 B; final CRAM 275.4e9 and
-# BAM 405e9 B; whole-run spills 324e9 B plus
+# 108 GB input CRAM's synthetic sizes: groups 108e9 x 2.75 x 125/108 =
+# 343.75e9 B; final CRAM 194.4e9 and BAM 297e9 B; whole-run spills 324e9 B plus
 # 33 x 0.65 x 100 MiB merging; a 54e9 B chunk's spills 162e9 B plus the same.
 _2783_INPUT_BYTES = 108_000_000_000
-_2783_GROUPS = 468_750_000_000
+_2783_GROUPS = 343_750_000_000
 _2783_INDEX = 7_200  # 2.4 bytes per base of the 3,000-base reference
 _2783_SPILL = 326_249_195_520
 _2783_CHUNK_SPILL = 164_249_195_520
@@ -998,8 +997,8 @@ def _2783_chunked_disk(
     ("output_format", "assembling"),
     [
         # Merging the first group: every level-1 group plus 2/3 of the output.
-        ("CRAM", _2783_GROUPS + 183_600_000_000),
-        ("BAM", _2783_GROUPS + 270_000_000_000),
+        ("CRAM", _2783_GROUPS + 129_600_000_000),
+        ("BAM", _2783_GROUPS + 198_000_000_000),
     ],
 )
 def test_2783_chunked_disk_budgets_level1_bam_groups_beside_the_output(
@@ -1034,7 +1033,7 @@ def test_2783_split_volume_chunked_disk_keeps_groups_on_the_output_volume(
         tmp_path, monkeypatch, split_scratch=True, done_bytes=100_000_000_000
     )
     assert disk == [
-        (str(out), _2783_GROUPS + 183_600_000_000 - 100_000_000_000),
+        (str(out), _2783_GROUPS + 129_600_000_000 - 100_000_000_000),
         (str(scratch), _2783_GROUP_SPILL),
     ]
 
@@ -1046,7 +1045,7 @@ def test_2783_unchunked_long_read_disk_keeps_its_cram_output_estimate(
     out, scratch, disk = _2783_chunked_disk(
         tmp_path, monkeypatch, split_scratch=split_scratch, chunked=False
     )
-    cram = 275_400_000_000
+    cram = 194_400_000_000
     assert disk == (
         [(str(out), cram), (str(scratch), _2783_SPILL)]
         if split_scratch

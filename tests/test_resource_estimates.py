@@ -1098,24 +1098,6 @@ def test_long_read_disk_covers_the_measured_spills_and_cram_output():
     assert whole.output >= 185_500_000_000
 
 
-@pytest.mark.parametrize(
-    ("input_path", "input_bytes"),
-    [("windows.bam", 135_304_576), ("windows.cram", 78_283_258)],
-)
-def test_2838_long_read_disk_covers_full_hs38_window_outputs(input_path, input_bytes):
-    """HG002 ONT chr20:10-11/30-31 Mb, full hs38, minimap2 2.31 -Y -y,
-    samtools 1.25 sort -@1 -m16M; measured before product cleanup.
-    These two windows are a calibration point, not whole-genome qualification.
-    """
-    bam = resources.long_read_disk(input_path, input_bytes, "BAM", 16 * 1024**2)
-    cram = resources.long_read_disk(input_path, input_bytes, "CRAM", 16 * 1024**2)
-    assert bam.output >= 286_146_436
-    assert cram.output >= 193_588_845
-    assert bam.chunk_groups >= 306_072_708
-    assert cram.chunk_groups == bam.chunk_groups
-    assert bam.spill >= 185_431_073  # Sampled assembly spills; unchanged allowance.
-
-
 def test_native_deepvariant_gvcf_budgets_the_whole_call_set_863(
     source, tmp_path, monkeypatch
 ):

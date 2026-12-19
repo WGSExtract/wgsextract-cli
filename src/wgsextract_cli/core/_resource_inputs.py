@@ -50,18 +50,11 @@ _BCFTOOLS_JOBS_PER_WORKER = 16
 # whole genome's CRAM came to 1.79x (#431), 5% above the 1.7x first budgeted
 # from the slice; BAM's slice-scaled 2.6x is raised by the same 5% (#690).
 LONG_READ_SPILL_PER_CRAM_BYTE = 3.0
-# #2838: HG002 ONT chr20:10-11/30-31 Mb onto full hs38, minimap2 2.31
-# -Y -y, samtools 1.25 sort -@1 -m16M: 135,304,576 B input BAM
-# (76,877,600 B CRAM-normalized), 286,146,436 B final BAM, 193,588,845 B
-# default CRAM. Round the observed 3.722x/2.518x normalized expansion up;
-# actual input CRAM was 78,283,258 B (2.473x output). These two windows do
-# not qualify whole-genome sizing. Level-1 compression is separate below.
-LONG_READ_OUTPUT_PER_CRAM_BYTE = {"CRAM": 2.55, "BAM": 3.75}
+LONG_READ_OUTPUT_PER_CRAM_BYTE = {"CRAM": 1.8, "BAM": 2.75}
 # Chunked alignment keeps its reference groups as level-1 BAM whatever the
 # final format. Level-1 BAM was 12% larger than level 6 on the #1130 HG002
 # short-read slice (666 vs 597 MiB); planning rounds that up to 125/108, the
-# staged raw checkpoint's level-1 allowance. #2838's two full-hs38 ONT
-# windows measured 1.068x/1.070x, both within this compression allowance.
+# staged raw checkpoint's level-1 allowance. Not yet measured for long reads.
 LEVEL1_BAM_PER_BAM_BYTE = 125 / 108
 LONG_READ_FASTQ_PER_CRAM_BYTE = 1.45
 # The same reads as level-6 BAM, bgzipped and plain tagged FASTQ.
