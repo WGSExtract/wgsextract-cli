@@ -1090,12 +1090,96 @@ def test_long_read_disk_covers_the_measured_spills_and_cram_output():
         "PAO83395.pass.cram", 10_728_434_251, "CRAM", 4 * 192 * mib
     )
     assert genome.spill > 42_570_898_460
-    # measured (#431, #690): realigned whole, the 103.7 GB CRAM came to
-    # 185.5 GB of CRAM, 1.79x where 1.7x was first budgeted.
+
+
+def test_long_read_disk_bounds_measured_whole_genome_ont_cram_2870():
+    # #431/#690 whole-genome realign: 103.7 GB input -> 185.5 GB CRAM (1.79x).
+    # Reconfirmed in #2838's closing evidence:
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # 1.25x leaves 25% headroom above measured output, covers today's 1.006x,
+    # and rejects the withdrawn 2.55 coefficient (about 1.43x measured).
     whole = resources.long_read_disk(
-        "PAO83395.pass.cram", 103_700_000_000, "CRAM", 7 * 512 * mib
+        "PAO83395.pass.cram", 103_700_000_000, "CRAM", 7 * 512 * 1024**2
     )
-    assert whole.output >= 185_500_000_000
+    measured = 185_500_000_000
+    assert measured <= whole.output <= measured * 5 // 4
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes"),
+    [("slice.bam", 2_080_508_963), ("slice.cram", 1_150_647_117)],
+)
+@pytest.mark.parametrize(
+    ("output_format", "measured_output"),
+    [("BAM", 2_982_388_216), ("CRAM", 1_957_229_962)],
+)
+def test_long_read_disk_bounds_measured_ont_slice_outputs_2870(
+    input_name, input_bytes, output_format, measured_output
+):
+    # #2838: 92 HG002 ONT windows (1.10966% of whole CRAM) against full hs38.
+    # Source: out/2838/representative/measurements.json and report.md, archived
+    # under wt-2838-final; published table:
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # Near-representative only: density 1.631846922 missed the 1.47-1.63 band.
+    # Keep both input normalizations; BAM-normalized groups are 1.18017x,
+    # CRAM-normalized groups 1.14876x; final BAM is 1.09000x/1.06099x.
+    # Actual-CRAM-normalized CRAM is 1.05821x; also check BAM normalization.
+    # 1.25x covers this observed variation without allowing the withdrawn
+    # two-window output calibration to return unnoticed.
+    disk = resources.long_read_disk(
+        input_name, input_bytes, output_format, 16 * 1024**2
+    )
+    measured_groups = 3_188_087_060
+    assert measured_groups <= disk.chunk_groups <= measured_groups * 5 // 4
+    assert measured_output <= disk.output <= measured_output * 5 // 4
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes", "current_spill_ceiling"),
+    [
+        ("slice.bam", 2_080_508_963, 3_906_193_380),
+        ("slice.cram", 1_150_647_117, 3_811_812_635),
+    ],
+)
+@pytest.mark.parametrize(
+    "measured_spill", [1_211_239_087, 547_480_474], ids=["mapping", "assembly"]
+)
+def test_long_read_disk_caps_measured_ont_slice_spill_overreservation_2870(
+    input_name, input_bytes, current_spill_ceiling, measured_spill
+):
+    # #2838 source: wt-2838-final/out/2838/report.md and
+    # out/2838/representative/{map-disk.json,assemble-disk.json,comparison.json}.
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # Mapping measured/estimate: BAM 0.31008x, CRAM 0.31776x
+    # (estimate/measured 3.22496x/3.14704x); assembly 0.14016x/0.14363x
+    # (7.13485x/6.96246x). Cap today's full-slice envelope at its measured-run
+    # estimate, not a new safety factor: later recalibration can tighten it.
+    # The 50 ms samples are lower bounds; stage peaks need not coincide.
+    # These comparisons do not qualify per-chunk/group budgets or sum stages.
+    disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
+    assert measured_spill <= disk.spill <= current_spill_ceiling
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes", "current_index_ceiling"),
+    [
+        ("slice.bam", 2_080_508_963, 32_507_953),
+        ("slice.cram", 1_150_647_117, 31_642_796),
+    ],
+)
+def test_long_read_disk_caps_measured_ont_slice_bam_index_overreservation_2870(
+    input_name, input_bytes, current_index_ceiling
+):
+    # #2838 source: wt-2838-final/out/2838/report.md and
+    # out/2838/representative/{measurements.json,comparison.json}.
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # Final BAM index measured/estimate: BAM 0.06564x, CRAM 0.06744x
+    # (estimate/measured 15.23443x/14.82898x). This is the final alignment's
+    # index, not the fixed saved minimap2 index. Pin today's ceilings so the
+    # over-reservation cannot grow silently; future tuning may reduce them.
+    disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
+    index = resources.alignment_index_bytes(disk.output)
+    assert 2_133_848 <= index <= current_index_ceiling
 
 
 def test_native_deepvariant_gvcf_budgets_the_whole_call_set_863(
