@@ -161,6 +161,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "microarray/compare",
     "microarray/merge",
     "microarray/liftover",
+    "microarray/to-vcf",
     "qc/coverage",
     "qc/fastp",
     "qc/fastqc",
