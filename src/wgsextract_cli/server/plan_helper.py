@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import signal
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -1055,7 +1056,9 @@ def run_serve_loop(
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--serve":
-        return run_serve_loop()
+        code = run_serve_loop()
+        _block_sigterm_after_stdin_eof()
+        return code
     if len(sys.argv) > 1 and sys.argv[1] == "--stream-scan":
         return run_scan_stream()
     if len(sys.argv) > 1 and sys.argv[1] == "--library-import":
@@ -1064,6 +1067,17 @@ def main() -> int:
             allowed_actions=frozenset({"library_import"}),
         )
     return run_stream()
+
+
+def _block_sigterm_after_stdin_eof() -> None:
+    """Let a ``--serve`` helper finish its normal exit after stdin EOF.
+
+    The daemon closes stdin and signals SIGTERM at once; a SIGTERM landing during
+    interpreter teardown interrupted atexit work such as coverage saves (#2846).
+    The daemon's SIGKILL after its grace period still bounds a hung helper.
+    """
+    if sys.platform != "win32" and hasattr(signal, "pthread_sigmask"):
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 
 
 def _exit_process(code: int) -> None:
