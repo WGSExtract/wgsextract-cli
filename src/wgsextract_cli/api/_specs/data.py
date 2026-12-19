@@ -220,7 +220,7 @@ class _DatasetOperation(_InLibrary, Params):
             args.ref = None
         if dataset != "acmg-data" and "sa_dir" not in explicit_dests:
             args.sa_dir = None
-        if dataset == "cytobands" and "ref" not in explicit_dests:
+        if dataset in ("cytobands", "mitoleaf") and "ref" not in explicit_dests:
             args.ref = None
 
     def ignored_config_fields(self) -> frozenset[str]:
@@ -231,7 +231,7 @@ class _DatasetOperation(_InLibrary, Params):
             ignored.add("ref")
         if self.dataset != "acmg-data":
             ignored.add("sa_dir")
-        if self.dataset == "cytobands":
+        if self.dataset in ("cytobands", "mitoleaf"):
             ignored.add("ref")
         return frozenset(ignored)
 

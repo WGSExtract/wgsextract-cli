@@ -135,10 +135,12 @@ def test_mitoleaf_removal_waits_for_installation(
     removing = threading.Event()
     acquired_remove_lock = threading.Event()
     real_lock = mitoleaf.build_lock
+    lock_paths = {}
 
     @contextmanager
     def observed_lock(path):
         is_removing = threading.current_thread().name == "mitoleaf-remove"
+        lock_paths["remove" if is_removing else "install"] = Path(path)
         if is_removing:
             removing.set()
         with real_lock(path):
@@ -171,6 +173,8 @@ def test_mitoleaf_removal_waits_for_installation(
             assert downloading.wait(5)
             remover.start()
             assert removing.wait(5)
+            assert lock_paths["install"] == lock_paths["remove"]
+            assert not lock_paths["install"].is_relative_to(tmp_path / "mitoleaf")
             assert not acquired_remove_lock.is_set()
             assert Path(str(mitoleaf.table_path(tmp_path)) + ".partial").exists()
         finally:
@@ -314,3 +318,63 @@ def test_mitoleaf_same_size_bad_transfer_is_never_published(
     else:
         assert not path.exists()
     assert not Path(str(path) + ".partial").exists()
+
+
+@pytest.mark.parametrize("interface", ["api", "cli"])
+def test_mitoleaf_default_library_ignores_configured_external_fasta(
+    tmp_path, monkeypatch, synthetic_table, interface
+):
+    library = tmp_path / "configured-library"
+    library.mkdir()
+    fasta = tmp_path / "external" / "reference.fa"
+    fasta.parent.mkdir()
+    fasta.write_text(">chr1\nA\n")
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(library))}\n"
+        f"reference_fasta = {json.dumps(str(fasta))}\n"
+    )
+
+    def download(url, dest, **kwargs):
+        Path(dest).write_bytes(synthetic_table)
+        return True
+
+    monkeypatch.setattr(mitoleaf, "download_file", download)
+
+    def invoke(operation):
+        if interface == "cli":
+            args = ["--config", str(config), "--json", "data", operation]
+            if operation not in ("list", "status"):
+                args.append("mitoleaf")
+            code, stdout, stderr = run_cli_in_process(args)
+            assert code == 0, stderr
+            return json.loads(stdout)["details"]
+        function, params = {
+            "get": (api.data.get, DataGetParams(dataset="mitoleaf")),
+            "check": (api.data.check, DataCheckParams(dataset="mitoleaf")),
+            "remove": (api.data.remove, DataRemoveParams(dataset="mitoleaf")),
+            "list": (api.data.list, DataListParams()),
+            "status": (api.data.status, DataStatusParams()),
+        }[operation]
+        result = function(params)
+        assert result.exit_code == 0
+        return result.details
+
+    with api.scoped_config(config):
+        invoke("get")
+        path = library / "mitoleaf" / mitoleaf.VERSION / mitoleaf.FILENAME
+        assert path.read_bytes() == synthetic_table
+        assert not (fasta.parent / "mitoleaf").exists()
+        assert invoke("check")["status"] == "verified"
+        listing = invoke("list")
+        assert listing["library"] == str(library)
+        row = next(r for r in listing["datasets"] if r["id"] == "mitoleaf")
+        assert row["installed"] is True
+        status = invoke("status")
+        assert status["referenceLibrary"]["path"] == str(library)
+        assert status["mitoleaf"]["file"] == str(path)
+        assert status["mitoleaf"]["installed"] is True
+        invoke("remove")
+        assert not path.exists()
+        assert not (fasta.parent / "mitoleaf").exists()
+        assert invoke("status")["mitoleaf"]["installed"] is False
