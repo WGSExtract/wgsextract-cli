@@ -109,6 +109,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   gvcf: ["next.data.recipe.matching-gvcf", "next.data.recipe.reference-blocks-can-show-which-positions"],
   haplotag: ["next.data.recipe.also-export-haplotype-tagged-reads", "next.data.recipe.save-a-separate-bam-or-cram"],
   haplotype: ["next.data.recipe.apply-alleles", "next.data.recipe.use-iupac-letters-for-mixed-bases"],
+  het_policy: ["next.data.field.het-policy", "next.data.field.het-policy-help"],
   hla_index: ["next.data.recipe.local-hla-index", "next.data.recipe.choose-a-t1k-allele-index-or"],
   imprinted_regions: ["next.data.field.imprinted-regions", "next.data.field.imprinted-regions-help"],
   include: ["next.data.field.include", "next.data.field.include-help"],

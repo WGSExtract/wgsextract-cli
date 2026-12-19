@@ -1007,6 +1007,7 @@
 "next.data.choice.full" = "Completo"  # i18n-source-hash:10b28a8c
 "next.data.choice.genome" = "Genoma completo"  # i18n-source-hash:aacc35b9
 "next.data.choice.gvcf" = "gVCF"  # i18n-ignore
+"next.data.choice.het-alt" = "Escrever a base alternativa"  # i18n-source-hash:a70f3bbd
 "next.data.choice.hla" = "HLA"  # i18n-ignore
 "next.data.choice.hs37" = "GRCh37 (hs37)"  # i18n-ignore
 "next.data.choice.hs37d5" = "GRCh37 (hs37d5)"  # i18n-ignore
@@ -1256,6 +1257,8 @@
 "next.data.field.haploid-target" = "Alvo haploide"  # i18n-source-hash:ad602523
 "next.data.field.haploid-target-help" = "Escolha mtDNA (chrM) ou chrY."  # i18n-source-hash:84d74b73
 "next.data.field.header" = "Incluir cabeçalho completo"  # i18n-source-hash:100cd017
+"next.data.field.het-policy" = "Chamadas heterozigotas"  # i18n-source-hash:80501767
+"next.data.field.het-policy-help" = "Escolha o que escrever onde um chamador diploide relatou uma chamada heterozigota neste alvo haploide. O padrão é Escrever N."  # i18n-source-hash:c5cea4c9
 "next.data.field.identity" = "Identidade do signatário"  # i18n-source-hash:30ac0675
 "next.data.field.imprinted-regions" = "BED de regiões com imprinting"  # i18n-source-hash:4c44e86a
 "next.data.field.imprinted-regions-help" = "BED opcional de regiões de imprinting com linha track indicando o build. Deixe em branco para usar a lista integrada deste build."  # i18n-source-hash:7cf50aca
@@ -2817,6 +2820,7 @@
 "next.jobs.task.bamRemoveSource" = "Remover original verificado"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Verificar conversão"  # i18n-source-hash:fa1474f8
 "next.jobs.task.checkTestGenome" = "Verificar genoma de teste"  # i18n-source-hash:27f77c23
+"next.jobs.task.consensusHfasta" = "Gerar hFASTA (FASTA consenso haploide, .hfna)"  # i18n-source-hash:f8370580
 "next.jobs.task.dataCheck" = "Verificar conjunto de dados de referência"  # i18n-source-hash:93a450a2
 "next.jobs.task.dataGet" = "Baixar conjunto de dados de referência"  # i18n-source-hash:cd2c69a8
 "next.jobs.task.dataList" = "Listar conjuntos de dados de referência"  # i18n-source-hash:af2b27ca
