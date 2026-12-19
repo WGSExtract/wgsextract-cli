@@ -315,18 +315,14 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             )
         human_output(f"Report: {prediction}")
         if tree_links:
-            from wgsextract_cli.core.lineage_links import link_target
+            from wgsextract_cli.core.lineage_links import candidate_link_target
 
             from .links import print_tree_links
 
             for entry in report["tree_calls"]:
                 for candidate in entry["candidates"]:
                     print_tree_links(
-                        link_target(
-                            candidate["haplogroup"],
-                            marker=candidate["derived_markers"][0],
-                            tree_id=entry["id"],
-                        ),
+                        candidate_link_target(candidate, tree_id=entry["id"]),
                         tree_id=entry["id"],
                     )
         return

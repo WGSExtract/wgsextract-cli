@@ -235,7 +235,14 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
             continue
         quality_key = "haplogroup_quality" if mitochondrial else "qc_score"
         quality = source.metrics.get(quality_key)
-        label, reasons = _quality_label(quality, source.warnings())
+        clade_finder = (
+            not mitochondrial and source.details.get("algorithm") == "clade-finder"
+        )
+        label, reasons = (
+            ("not_assessed", [])
+            if clade_finder
+            else _quality_label(quality, source.warnings())
+        )
         marker = normalize_haplogroup(source.metrics.get("haplogroup_marker"))
         detail = ", ".join(
             x
@@ -254,7 +261,13 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
                 detail=detail or None,
                 confidence=label,
                 reasons=reasons,
-                basis="Haplogrep quality" if mitochondrial else "Yleaf QC-score",
+                basis=(
+                    "Haplogrep quality"
+                    if mitochondrial
+                    else "Clade Finder-style scoring"
+                    if clade_finder
+                    else "Yleaf QC-score"
+                ),
                 evidence=ctx.rel(source.output("haplogroup_report")),
                 region=region,
                 manifest=ctx.rel(source.manifest),

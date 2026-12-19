@@ -838,3 +838,21 @@ def test_1023_contaminated_sample_caps_acmg_findings_at_moderate(sample):
     (finding,) = _acmg_section(sample)["findings"]
     assert finding["confidence"] == "moderate"
     assert "sample_contaminated" in finding["confidence_reasons"]
+
+
+def test_clade_finder_lineage_has_no_yleaf_confidence(sample):
+    manifest = _manifest(
+        sample,
+        "clade-finder",
+        "lineage y",
+        inputs=((sample / "HG002.cram", "input"),),
+        metrics={"haplogroup": "R1b1a1b"},
+    )
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document["details"] = {"algorithm": "clade-finder"}
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    findings = pr.build_report(sample)["sections"]["lineage"]["findings"]
+    y = next(f for f in findings if f["label"] == "Y-DNA haplogroup")
+    assert y["confidence"] == "not_assessed"
+    assert y["confidence_reasons"] == []
+    assert y["confidence_basis"] == "Clade Finder-style scoring"
