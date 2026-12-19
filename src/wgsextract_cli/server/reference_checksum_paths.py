@@ -762,7 +762,7 @@ def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
 
 def _y_input_build(path: Path) -> str | None:
     """Return hg19, hg38 or t2t from a local input's Y contig length, or None."""
-    from wgsextract_cli.commands._extract_poz import y_build
+    from wgsextract_cli.commands.reads._poz import y_build
     from wgsextract_cli.core.alignment.cram_header import read_cram_header
     from wgsextract_cli.core.artifact_facts import header_lengths, read_header
     from wgsextract_cli.core.y_contigs import primary_y

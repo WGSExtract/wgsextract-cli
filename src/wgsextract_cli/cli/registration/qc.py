@@ -20,7 +20,7 @@ from wgsextract_cli.core.command_messages.info import CLI_HELP as INFO_CLI_HELP
 cmd_contamination = command_handler(
     "wgsextract_cli.commands.qc.contamination", "cmd_contamination"
 )
-cmd_coverage = command_handler("wgsextract_cli.commands.info.runner", "run_coverage")
+cmd_coverage = command_handler("wgsextract_cli.commands.qc.coverage", "cmd_coverage")
 cmd_fastp = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastp")
 cmd_fastqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastqc")
 cmd_multiqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_multiqc")

@@ -46,9 +46,9 @@ def coverage(
 ) -> CommandResult:
     """Exact coverage (or with ``quick=True``, a sampled estimate); outputs the
     coverage table (or the depth-bins TSV)."""
-    from wgsextract_cli.commands.info.runner import run_info
+    from wgsextract_cli.commands.qc.coverage import run_coverage
 
-    return execute(params, run_info, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_coverage, progress=progress, cancel=cancel, check=check)
 
 
 def fastp(

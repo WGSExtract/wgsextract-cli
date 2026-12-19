@@ -13,10 +13,10 @@ import pytest
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli import api
 from wgsextract_cli.api import InspectParams
-from wgsextract_cli.commands.info.cache import input_signature
-from wgsextract_cli.commands.info.render import render_info
-from wgsextract_cli.commands.info.runner import _current_cached_metrics
-from wgsextract_cli.commands.info.unaligned import render_unaligned
+from wgsextract_cli.commands.inspect.cache import input_signature
+from wgsextract_cli.commands.inspect.render import render_info
+from wgsextract_cli.commands.inspect.runner import _current_cached_metrics
+from wgsextract_cli.commands.inspect.unaligned import render_unaligned
 from wgsextract_cli.core.alignment.metrics import determine_sequencer
 from wgsextract_cli.core.file_origin import (
     extract_alignment_origin,

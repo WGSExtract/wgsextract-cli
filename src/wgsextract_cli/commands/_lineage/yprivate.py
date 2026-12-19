@@ -17,6 +17,7 @@ from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import YPrivateParams
+from wgsextract_cli.commands.reads._poz import poz_intervals, y_build
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.dependency_checks import (
@@ -58,7 +59,6 @@ from wgsextract_cli.core.y_lineage_gate import (
     resolve_y_lineage_reference,
 )
 
-from .._extract_poz import poz_intervals, y_build
 from .dfasta_yprivate import resolve_dfasta_y_reference, select_dfasta_y_calls
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".bcf")
@@ -556,7 +556,7 @@ def run_y_private(params: YPrivateParams) -> None:
         )
 
     if not is_vcf:
-        from wgsextract_cli.commands.extract import require_reference
+        from wgsextract_cli.commands._extract_common import require_reference
 
         assert lib is not None
         lib.verify_fasta()

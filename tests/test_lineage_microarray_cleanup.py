@@ -21,10 +21,10 @@ from wgsextract_cli.commands import lineage, microarray
 from wgsextract_cli.commands._lineage import ydna as _lineage_ydna
 from wgsextract_cli.commands._microarray import combined as _microarray_combined
 from wgsextract_cli.commands._microarray import vcf as _microarray_vcf
-from wgsextract_cli.commands.info import cache as info_cache
-from wgsextract_cli.commands.info import metrics
-from wgsextract_cli.commands.info.targets import read_bed
+from wgsextract_cli.commands.inspect import cache as info_cache
+from wgsextract_cli.commands.inspect import metrics
 from wgsextract_cli.commands.qc.fake_data import fake_contig_name
+from wgsextract_cli.commands.qc.targets import read_bed
 from wgsextract_cli.core import variant_files
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.lookup.identifiers import local_contig
@@ -381,7 +381,7 @@ def _idx(x_reads, y_reads):
     ],
 )
 def test_infer_sex_from_x_and_y_reads(x_reads, y_reads, sex):
-    from wgsextract_cli.commands.info.metrics import infer_sex
+    from wgsextract_cli.commands.inspect.metrics import infer_sex
 
     assert infer_sex(_idx(x_reads, y_reads)) == sex
 

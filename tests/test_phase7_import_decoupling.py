@@ -124,6 +124,22 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         "api._specs.tools",
         "api._specs._extract_common",
         "api._specs._clair3_onnx_common",
+        "commands.inspect",
+        "commands.inspect.runner",
+        "commands.inspect.metrics",
+        "commands.qc.coverage",
+        "commands.qc.bins",
+        "commands.qc.targets",
+        "commands._extract_common",
+        "commands._extract_helpers",
+        "commands.reads.extract",
+        "commands.reads.region",
+        "commands.reads._ybrowse",
+        "commands.reads._yfull",
+        "commands.reads._poz",
+        "commands.reads._locus",
+        "commands.call.extract",
+        "commands.consensus.mt",
         "commands.workflow._results",
         "commands.workflow._workflows",
         "commands.annotate._chain_metadata",
@@ -135,7 +151,9 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         "commands.ref.needs",
     ):
         path = ROOT / "src/wgsextract_cli" / (module.replace(".", "/") + ".py")
-        assert path.is_file(), module
+        assert path.is_file() or (path.with_suffix("") / "__init__.py").is_file(), (
+            module
+        )
     assert PKG_PREFIX + "commands.workflow._workflows" not in graph.reaches(
         PKG_PREFIX + "commands.workflow._results"
     )

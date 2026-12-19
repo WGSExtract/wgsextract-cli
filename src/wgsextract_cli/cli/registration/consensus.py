@@ -18,7 +18,9 @@ from wgsextract_cli.core.command_messages.consensus import CLI_HELP as CONSENSUS
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 
-cmd_mito_fasta = command_handler("wgsextract_cli.commands.extract", "cmd_mito_fasta")
+cmd_mito_fasta = command_handler(
+    "wgsextract_cli.commands.consensus.mt", "cmd_mito_fasta"
+)
 cmd_apply = command_handler("wgsextract_cli.commands.consensus.apply", "cmd_to_fasta")
 cmd_dfasta = command_handler("wgsextract_cli.commands.consensus.dfasta", "cmd_to_fasta")
 cmd_hfasta = command_handler("wgsextract_cli.commands.consensus.hfasta", "cmd_hfasta")

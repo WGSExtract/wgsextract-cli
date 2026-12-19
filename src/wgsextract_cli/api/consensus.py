@@ -33,7 +33,7 @@ def mt(
     check: bool = True,
 ) -> CommandResult:
     """Write the mitochondrial consensus FASTA (output role ``mt_fasta``)."""
-    from wgsextract_cli.commands.extract import run_mito_fasta
+    from wgsextract_cli.commands.consensus.mt import run_mito_fasta
 
     return execute(
         params, run_mito_fasta, progress=progress, cancel=cancel, check=check

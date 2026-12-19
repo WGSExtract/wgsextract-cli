@@ -7,7 +7,13 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.reads import ExtractRegionParams
+from wgsextract_cli.commands._extract_helpers import (
+    BaseArgs,
+    cleanup_files,
+    derive_output_path,
+)
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
@@ -24,8 +30,6 @@ from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed, get_chr_name
 from wgsextract_cli.core.vcf_output import uppercase_vcf
-
-from ._extract_helpers import BaseArgs, cleanup_files, derive_output_path
 
 
 @dataclass(frozen=True)
@@ -67,7 +71,7 @@ def _contigs(target: str, input_path: str, cram_opt: list[str]) -> list[str]:
 
 
 def run_region(params: ExtractRegionParams) -> None:
-    from .extract import (
+    from wgsextract_cli.commands._extract_common import (
         _CALLING_TOOLS,
         _SAMTOOLS,
         _published,
@@ -159,7 +163,7 @@ def run_region(params: ExtractRegionParams) -> None:
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"Region extraction failed: {e}") from e
     if params.ybrowse:
-        from ._extract_ybrowse import call_ybrowse
+        from wgsextract_cli.commands.reads._ybrowse import call_ybrowse
 
         call_ybrowse(input_path, base)
 
@@ -168,6 +172,11 @@ def _run_dfasta_region(
     params: ExtractRegionParams, target: _Target, input_path: str
 ) -> None:
     """``reads region`` on a ``.dfna`` / ``.dfna.gz`` file (FASTA and/or VCF)."""
+    from wgsextract_cli.commands._extract_common import (
+        _published,
+        _scope_suffix,
+        require_reference,
+    )
     from wgsextract_cli.core.chromosomes import match_chromosome_name
     from wgsextract_cli.core.dependency_checks import (
         log_dependency_info,
@@ -175,8 +184,6 @@ def _run_dfasta_region(
     )
     from wgsextract_cli.core.reference_resolver import ReferenceLibrary
     from wgsextract_cli.core.utils import UsageError
-
-    from .extract import _published, _scope_suffix, require_reference
 
     if params.bam or params.ybrowse:
         raise UsageError(
@@ -248,7 +255,7 @@ def _write_bam(
     target: _Target,
     poz: bool,
 ) -> None:
-    from .extract import _extract_regions
+    from wgsextract_cli.commands._extract_common import _extract_regions
 
     if not poz:
         hint = "a female sample has none" if target.has_y else ""
@@ -256,7 +263,7 @@ def _write_bam(
             base, input_path, out_bam, contigs, contents=target.reads, empty_hint=hint
         )
         return
-    from ._extract_poz import poz_bed
+    from wgsextract_cli.commands.reads._poz import poz_bed
 
     lengths = sequence_lengths(get_bam_header(input_path, base.cram_opt))
     with poz_bed(lengths, contigs[0], base.outdir) as bed:
@@ -303,8 +310,11 @@ def _call_diploid_snps(
 ) -> None:
     """Autosome and chrX SNPs, called contig by contig as ``call small --parallel``
     does, chrX with the sample's sex-aware ploidy."""
-    from .vcf.basic import caller_setup
-    from .vcf.contig_calling import call_small_variants, calling_contigs
+    from wgsextract_cli.commands.vcf.basic import caller_setup
+    from wgsextract_cli.commands.vcf.contig_calling import (
+        call_small_variants,
+        calling_contigs,
+    )
 
     region = ",".join(contigs)
     setup = caller_setup(
@@ -360,3 +370,6 @@ def _consensus(
             stdout=f,
             description="Consensus generation",
         )
+
+
+cmd_region = cli_handler(ExtractRegionParams, run_region)

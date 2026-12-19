@@ -213,7 +213,7 @@ def extract(
     check: bool = True,
 ) -> CommandResult:
     """Extract a preset or custom region (see ``ReadsExtractParams``)."""
-    from wgsextract_cli.commands.extract import run_reads_extract
+    from wgsextract_cli.commands.reads.extract import run_reads_extract
 
     return execute(
         params, run_reads_extract, progress=progress, cancel=cancel, check=check
@@ -230,7 +230,7 @@ def region(
     """Extract one region in each chosen format (output roles ``<t>_bam``,
     ``<t>_vcf`` and ``<t>_fasta``, ``<t>`` being ``mt``, ``y``, ``y_mt`` or
     ``autox``; the ``variants`` metric counts the VCF's calls)."""
-    from wgsextract_cli.commands._extract_region import run_region
+    from wgsextract_cli.commands.reads.region import run_region
 
     return execute(params, run_region, progress=progress, cancel=cancel, check=check)
 
@@ -244,7 +244,7 @@ def subset(
 ) -> CommandResult:
     """Extract a random read subset or exome (WES) reads (output role
     ``subset_bam``)."""
-    from wgsextract_cli.commands.extract import run_bam_subset
+    from wgsextract_cli.commands.reads.extract import run_bam_subset
 
     return execute(
         params, run_bam_subset, progress=progress, cancel=cancel, check=check

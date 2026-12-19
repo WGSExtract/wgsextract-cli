@@ -16,7 +16,7 @@ without adding public aliases or changing command behavior. The historical
 | Library | `commands/library/manage.py`, `facts.py`, `examples.py` |
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
-| Inspect format readers | `commands/info/dfasta.py`, `fastq.py` (beside the existing inspect runner) |
+| Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
 | Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
 
 Imports, lazy registration targets, generator inputs, test monkeypatch targets,
@@ -31,11 +31,20 @@ package-directory lookup and loaded execution-module overrides.
 
 | Boundary | Implementation modules |
 | --- | --- |
+| Inspection and coverage QC | `commands/inspect/` owns inspection; `commands/qc/coverage.py`, `bins.py` and `targets.py` own coverage entrypoints and reports. `inspect/runner.py` retains the shared alignment setup and reporting workflow, and `inspect/render.py` retains shared rendering and coverage-sampling mechanics without duplication. |
+| Read extraction | `commands/reads/extract.py` owns extraction and subset runners; `commands/reads/region.py` owns regional BAM/VCF/FASTA exports with `_locus.py`, `_poz.py`, `_ybrowse.py` and `_yfull.py` beside it. |
+| Regional calling and consensus | `commands/call/extract.py` owns mitochondrial/Y calls; `commands/consensus/mt.py` owns mitochondrial consensus. `commands/_extract_common.py` retains shared setup, regional extraction, publication and haploid calling mechanics; `commands/_extract_helpers.py` retains alignment/FASTQ staging helpers. |
 | Read-name repair | `commands/reads/repair.py` owns SAM stdin and BAM/CRAM file runners. |
 | VCF repair | `commands/vcf/repair_ftdna.py` owns FTDNA stdin and VCF/BCF file runners; `commands/vcf/_ftdna.py` holds FILTER rewriting beside generic `commands/vcf/repair.py`. |
 | Shared repair mechanics | `commands/_repair_common.py` retains staging/publication, result recording, pipe-mode JSON checks and subprocess error tails without either task runner. |
 | Report workflows | `commands/report/hirisplex.py` owns the local HIrisPlex-S export; `commands/report/make.py` and `commands/report/diff.py` own report creation and semantic comparison. |
 | Clair3 ONNX | `commands/call/clair3_onnx.py` owns tensor inference; `commands/tools/model_clair3_onnx.py` owns model export. `commands/_clair3_onnx_common.py` retains shared validation and isolated worker execution. |
+
+`BedTarget` now lives in `commands/qc/targets.py`; its former defining module
+`commands/info/targets.py` retains an import-only pickle compatibility export.
+No parameter declarations moved in the inspect/QC split.
+
+Extraction CLI registration, API runner imports and reference-checksum probes use the task-owned modules. No public parameter declarations moved; shared helper classes retain their defining module and runtime annotation bindings.
 
 Both stdin pipelines and the public `api.reads.repair` / `api.vcf.repair`
 facades are unchanged. Static selector dependencies follow the updated imports
@@ -79,8 +88,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| `commands/extract.py`, `_extract_helpers.py`, `_extract_locus.py`, `_extract_region.py`, `_extract_ybrowse.py`, `_extract_yfull.py`, `_extract_poz.py` | Split shared regional mechanics from `reads`, `call` and `consensus` runners. |
-| `commands/info/`, `commands/inspect.py` | Separate coverage QC from inspection, then consolidate the inspect implementation under its task name. |
+| `commands/info/` identification and gene readers | Move identification and gene lookup beside existing microarray and lookup runners without shadowing their modules. |
 | `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
 | `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |

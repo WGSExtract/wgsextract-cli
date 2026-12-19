@@ -8,6 +8,11 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
+from wgsextract_cli.commands._extract_helpers import (
+    BaseArgs,
+    cleanup_files,
+    derive_output_path,
+)
 from wgsextract_cli.core import ybrowse_grch37
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.online_only import reference_read
@@ -33,8 +38,6 @@ from wgsextract_cli.core.ybrowse import (
     installed_snapshot,
     require_allowed_paths,
 )
-
-from ._extract_helpers import BaseArgs, cleanup_files, derive_output_path
 
 _N_RUN = re.compile(rb"[Nn]+")
 
@@ -119,7 +122,11 @@ def _provenance(build: str, manifest: dict[str, object], excluded: int) -> str:
 
 
 def call_ybrowse(input_path: str, base: BaseArgs) -> None:
-    from .extract import _extract_regions, _warn_if_female, require_reference
+    from wgsextract_cli.commands._extract_common import (
+        _extract_regions,
+        _warn_if_female,
+        require_reference,
+    )
 
     ref = require_reference(base.ref, "yBrowse Y calling", input_path)
     require_allowed_paths(ybrowse_grch37.fasta_paths(Path(ref)))

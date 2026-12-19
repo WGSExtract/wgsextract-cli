@@ -10,6 +10,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import IO
 
+from wgsextract_cli.commands.inspect.metrics import (
+    IdxStat,
+    contig_key,
+    is_primary_contig,
+)
+from wgsextract_cli.commands.inspect.render import (
+    _cram_reference_opts,
+    _resolve_sample_targets,
+)
 from wgsextract_cli.core.results import human_output
 from wgsextract_cli.core.table_writer import (
     Column,
@@ -19,9 +28,6 @@ from wgsextract_cli.core.table_writer import (
     write_table,
 )
 from wgsextract_cli.core.utils import WGSExtractError, popen
-
-from .metrics import IdxStat, contig_key, is_primary_contig
-from .render import _cram_reference_opts, _resolve_sample_targets
 
 _DEPTH_CHUNK_BYTES = 8 << 20
 _DEPTH_DIGITS = b"0123456789"
@@ -182,7 +188,7 @@ def _read_bins(path: Path) -> list[_Raw]:
 
 def bins_report_current(path: Path, input_path: str) -> bool:
     """A readable TSV bins report newer than the input."""
-    from .render import is_fresh_output
+    from wgsextract_cli.commands.inspect.render import is_fresh_output
 
     try:
         return is_fresh_output(str(path), input_path) and bool(_read_bins(path))
@@ -266,7 +272,7 @@ def run_depth_bins(
     coverage table it follows is reused the same way). ``--bins`` alone always
     rescans. ``display`` prints the rows as "tsv", "csv" or the v4 "table".
     """
-    from .render import region_file_tag
+    from wgsextract_cli.commands.inspect.render import region_file_tag
 
     ns = n_lengths or {}
 

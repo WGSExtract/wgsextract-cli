@@ -974,7 +974,7 @@ def test_914_sibling_helper_file_inputs_propagate_to_importers(tmp_path: Path) -
 
 
 def test_914_real_lazy_command_and_startup_tests_are_selected() -> None:
-    selected = select_tests(["src/wgsextract_cli/commands/extract.py"])
+    selected = select_tests(["src/wgsextract_cli/commands/reads/extract.py"])
     assert selected != "all"
     assert "tests/test_extract_commands.py" in selected
     assert "tests/test_cli_parser.py" in selected
@@ -3910,3 +3910,73 @@ def test_2836_task_parameter_modules_retain_behavior_dependencies(
     selected = select_tests([path])
     assert isinstance(selected, list)
     assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/_extract_common.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/reads/extract.py",
+            "tests/test_extract_commands.py",
+        ),
+        ("src/wgsextract_cli/commands/reads/region.py", "tests/test_extract_region.py"),
+        (
+            "src/wgsextract_cli/commands/reads/_ybrowse.py",
+            "tests/test_extract_region.py",
+        ),
+        ("src/wgsextract_cli/commands/reads/_yfull.py", "tests/test_wes_yfull.py"),
+        ("src/wgsextract_cli/commands/reads/_poz.py", "tests/test_extract_poz.py"),
+        (
+            "src/wgsextract_cli/commands/reads/_locus.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/extract.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/consensus/mt.py",
+            "tests/test_extract_commands.py",
+        ),
+    ],
+)
+def test_2836_extraction_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/inspect/__init__.py",
+            "tests/test_raw_dfasta_info.py",
+        ),
+        ("src/wgsextract_cli/commands/inspect/runner.py", "tests/test_info.py"),
+        (
+            "src/wgsextract_cli/commands/inspect/metrics.py",
+            "tests/test_info_metrics.py",
+        ),
+        ("src/wgsextract_cli/commands/inspect/fastq.py", "tests/test_fastq_info.py"),
+        (
+            "src/wgsextract_cli/commands/inspect/dfasta.py",
+            "tests/test_raw_dfasta_lineage_ancestry.py",
+        ),
+        ("src/wgsextract_cli/commands/qc/coverage.py", "tests/test_info.py"),
+        ("src/wgsextract_cli/commands/qc/bins.py", "tests/test_info_bins.py"),
+        ("src/wgsextract_cli/commands/qc/targets.py", "tests/test_info_targets.py"),
+    ],
+)
+def test_2836_inspect_and_coverage_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected

@@ -24,8 +24,8 @@ from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands import _extract_yfull
-from wgsextract_cli.commands.info.sequencing import screen_sequencing
+from wgsextract_cli.commands.inspect.sequencing import screen_sequencing
+from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 from wgsextract_cli.core import process_registry, wes_regions, yfull_realign
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library import assets
@@ -403,7 +403,8 @@ def test_bam_subset_wes_with_a_fraction_samples_the_exome_reads(tmp_path, librar
 def test_bam_subset_wes_uses_indexed_multiregion_2653(
     tmp_path, library, monkeypatch, fraction, indexed
 ):
-    from wgsextract_cli.commands import extract as extract_mod
+    from wgsextract_cli.commands import _extract_common as extract_mod
+    from wgsextract_cli.commands.reads import extract as reads_extract
 
     seen_views: list[list[str]] = []
     real_run = extract_mod.run_command
@@ -419,6 +420,7 @@ def test_bam_subset_wes_uses_indexed_multiregion_2653(
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(extract_mod, "run_command", spy_run)
+    monkeypatch.setattr(reads_extract, "run_command", spy_run)
 
     sample = _exome_sample(tmp_path)
     if not indexed:
@@ -503,7 +505,7 @@ def test_a_deep_genome_is_wgs_without_measuring(tmp_path, monkeypatch):
         raise AssertionError("a deep genome isn't screened")
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.info.sequencing.screen_wes", unexpected
+        "wgsextract_cli.commands.inspect.sequencing.screen_wes", unexpected
     )
     data = {"metrics": {"ard_mapped": 31.0}}
     assert screen_sequencing(data, "x.bam", "", None, str(tmp_path))
@@ -623,8 +625,8 @@ OLD = {"chr1": "1", "chrY": "Y", "chrM": "MT"}
 
 
 def test_an_exome_is_reported_as_wes_not_low_coverage():
-    from wgsextract_cli.commands.info._reporting import _record_info
-    from wgsextract_cli.commands.info.render import render_info
+    from wgsextract_cli.commands.inspect._reporting import _record_info
+    from wgsextract_cli.commands.inspect.render import render_info
     from wgsextract_cli.core.results import CommandResult, collecting
 
     data = {

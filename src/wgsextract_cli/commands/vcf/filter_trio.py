@@ -432,10 +432,9 @@ cmd_trio = vcf_input_handler(VcfTrioParams, run_trio)
 def _trio_from_alignments(
     params: VcfTrioParams, alignments: list[str], outdir: str, modes: list[str]
 ) -> None:
+    from wgsextract_cli.commands.inspect.metrics import sample_sex
     from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_dependent_ploidy
     from wgsextract_cli.core.utils import get_resource_threads
-
-    from ..info.metrics import sample_sex
 
     verify_dependencies(["bcftools", "tabix", "samtools"])
     proband = alignments[0]

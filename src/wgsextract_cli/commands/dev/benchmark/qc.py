@@ -7,7 +7,7 @@ from wgsextract_cli.commands.dev.benchmark.execution import (
     _skipped_result,
     _tool_active_for_benchmark,
 )
-from wgsextract_cli.commands.info.render import region_file_tag
+from wgsextract_cli.commands.inspect.render import region_file_tag
 from wgsextract_cli.commands.qc.commands import fastp_stem
 from wgsextract_cli.core.benchmark_models import BenchmarkJob, BenchmarkResult
 from wgsextract_cli.core.dependencies import get_tool_path

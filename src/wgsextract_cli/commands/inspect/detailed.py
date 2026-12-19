@@ -5,8 +5,8 @@ import csv
 import io
 from typing import Any
 
-from ._reporting import reference_model_name
-from .metrics import (
+from wgsextract_cli.commands.inspect._reporting import reference_model_name
+from wgsextract_cli.commands.inspect.metrics import (
     DEPTH_COUNTED,
     DEPTH_SAMPLED,
     LONG_READ_MIN_LEN,
@@ -15,7 +15,7 @@ from .metrics import (
     generate_chrom_table,
     infer_sex_call,
 )
-from .ncounts import n_lengths_digest
+from wgsextract_cli.commands.inspect.ncounts import n_lengths_digest
 
 # The detailed chromosome table's CSV columns (`inspect --detailed --csv`).
 CHROMOSOME_CSV_COLUMNS = [

@@ -12,8 +12,8 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from wgsextract_cli import api
-from wgsextract_cli.commands import _extract_poz
 from wgsextract_cli.commands.ancestry import admixture
+from wgsextract_cli.commands.reads import _poz as _extract_poz
 from wgsextract_cli.core import builds
 from wgsextract_cli.core.mygenomes import facts as mygenomes_facts
 from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_admixture_dosages

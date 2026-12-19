@@ -18,6 +18,7 @@ from wgsextract_cli.commands._command_needs import (
     RUNTIMES,
 )
 from wgsextract_cli.commands._help_catalog import COMMAND_HELP
+from wgsextract_cli.commands.qc.coverage import cmd_coverage
 from wgsextract_cli.core.warnings import EXPECTED_TIME
 from wgsextract_cli.main import main
 
@@ -122,6 +123,13 @@ def test_declared_tools_are_those_the_command_uses(scans):
                 "reached": sorted(reached),
             }
     assert wrong == {}
+
+
+def test_2836_coverage_reaches_the_shared_inspection_runner():
+    """The task-owned wrapper keeps the shared runner visible to tool analysis."""
+    found = scan_handlers({"qc coverage": cmd_coverage})["qc coverage"]
+    assert "samtools" in found.checked
+    assert "bcftools" in found.checked | found.optional
 
 
 def test_runtime_classes_agree_with_the_gui_time_estimates(scans):

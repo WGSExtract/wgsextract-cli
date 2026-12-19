@@ -19,7 +19,7 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.commands.info.metrics import determine_sequencer
+from wgsextract_cli.commands.inspect.metrics import determine_sequencer
 from wgsextract_cli.commands.reads import align
 from wgsextract_cli.commands.reads.align import AlignJob
 from wgsextract_cli.core import results

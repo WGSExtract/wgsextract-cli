@@ -29,7 +29,7 @@ from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.call import structural
-from wgsextract_cli.commands.info import metrics, render
+from wgsextract_cli.commands.inspect import metrics, render
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
