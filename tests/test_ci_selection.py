@@ -3675,3 +3675,28 @@ def test_2836_split_repair_runners_retain_cli_and_api_test_dependencies(
     assert {"tests/test_repair_file_mode.py", "tests/test_repair_ftdna.py"} <= set(
         selected
     )
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/report/make.py",
+            "tests/test_personal_report.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/report/diff.py",
+            "tests/test_release_recheck_delta.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/report/hirisplex.py",
+            "tests/test_extract_hirisplex.py",
+        ),
+    ],
+)
+def test_2836_report_task_modules_retain_cli_and_api_test_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {behavior_test, "tests/test_report_task_modules.py"} <= set(selected)

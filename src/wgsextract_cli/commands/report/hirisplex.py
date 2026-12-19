@@ -13,6 +13,8 @@ from typing import NamedTuple
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.report import HirisPlexParams
+from wgsextract_cli.commands._microarray.vcf import targeted_genotype_pipeline
+from wgsextract_cli.commands.health.common import require_index
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.atomic_output import atomic_write
@@ -61,9 +63,6 @@ from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
 from wgsextract_cli.core.working_copies import working_alignment_slice
 from wgsextract_cli.policy import load_default_policy
-
-from ._microarray.vcf import targeted_genotype_pipeline
-from .health.common import require_index
 
 _POLICY = load_default_policy()
 CALCULATOR_URL = _POLICY.network_links.external_tools.hirisplex_calculator_url
