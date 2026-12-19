@@ -256,3 +256,43 @@ def test_library_person_order_metadata_still_follows_schema_changes() -> None:
     assert 'NewField          string         `json:"new_field,omitempty"`' in person
     assert 'json:"location' not in person
     assert person.index('json:"catalog_unreadable,') < person.index('json:"new_field,')
+
+
+def test_operations_envelope_uses_existing_job_summaries() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
+    assert 'Ops []jobs.OperationSummary `json:"ops"`' in rendered
+    assert (
+        'import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"' in rendered
+    )
+    defs["Operations"]["required"].remove("ops")
+    changed = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
+    assert 'Ops []jobs.OperationSummary `json:"ops,omitempty"`' in changed
+
+
+def test_library_suggestions_preserve_map_order_and_number_representation() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
+    suggestion = rendered.split("type LibrarySuggestion struct {", 1)[1].split("}", 1)[
+        0
+    ]
+    assert 'Compared   float64                     `json:"compared"`' in suggestion
+    assert 'Reason     *string                     `json:"reason"`' in suggestion
+    assert 'Status     string                      `json:"status"`' in suggestion
+    assert suggestion.index('json:"compared"') < suggestion.index('json:"incomplete"')
+    assert suggestion.index('json:"matches"') < suggestion.index('json:"reason"')
+    assert suggestion.index('json:"reason"') < suggestion.index('json:"status"')
+    evidence = rendered.split("type LibrarySuggestionEvidence struct {", 1)[1].split(
+        "}", 1
+    )[0]
+    assert 'SharedSites       float64 `json:"shared_sites"`' in evidence
+    assert evidence.index('json:"chromosomes"') < evidence.index('json:"confidence"')
+    defs["LibrarySuggestion"]["properties"]["aaa"] = {"type": "string"}
+    defs["LibrarySuggestion"]["required"].append("aaa")
+    changed = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
+    suggestion = changed.split("type LibrarySuggestion struct {", 1)[1].split("}", 1)[0]
+    assert suggestion.index('json:"aaa"') < suggestion.index('json:"compared"')

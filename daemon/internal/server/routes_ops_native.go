@@ -388,7 +388,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 		for _, op := range ops {
 			summaries = append(summaries, op.ToSummary())
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ops": summaries})
+		writeJSON(w, http.StatusOK, Operations{Ops: summaries})
 		return true
 
 	case pathname == "/v1/openapi.json" && method == http.MethodGet:
