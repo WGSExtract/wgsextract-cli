@@ -156,11 +156,16 @@ def test_record_uncalled_positions_are_excluded_on_both_sides() -> None:
     assert report.matches[0].compared_positions == len(COMPARED) - 1
 
 
+def _tame(a: str, b: str) -> tuple[str, str]:
+    """No excluded bases on either side."""
+    return "0" * len(a), "0" * len(b)
+
+
 def _full_cost(a: str, b: str) -> int:
     """Reference Gotoh cost over the whole matrix, independent of _align."""
     from wgsextract_cli.core import mt_closest
 
-    return mt_closest._align_in_band(a, b, max(len(a), len(b)))[1]
+    return mt_closest._align_in_band(a, b, *_tame(a, b), max(len(a), len(b)))[1]
 
 
 def _path_cost(a: str, b: str, columns) -> int:
@@ -185,10 +190,13 @@ def test_long_indel_widens_the_band_to_the_exact_alignment() -> None:
     a = RCRS[999:1199]
     b = RCRS[999:1039] + RCRS[1159:1199] + RCRS[1039:1159]
     # A 120-base move is far outside the starting band of 32 diagonals.
-    assert not mt_closest._align_in_band(a, b, mt_closest._BAND_SLACK)[2] or (
-        mt_closest._align_in_band(a, b, mt_closest._BAND_SLACK)[1] > _full_cost(a, b)
+    assert not mt_closest._align_in_band(a, b, *_tame(a, b), mt_closest._BAND_SLACK)[
+        2
+    ] or (
+        mt_closest._align_in_band(a, b, *_tame(a, b), mt_closest._BAND_SLACK)[1]
+        > _full_cost(a, b)
     )
-    columns = mt_closest._align(a, b)
+    columns = mt_closest._align(a, b, *_tame(a, b))
     assert _path_cost(a, b, columns) == _full_cost(a, b)
 
 
@@ -211,7 +219,7 @@ def test_banded_alignment_matches_full_alignment_on_random_windows() -> None:
             elif edit == "i":
                 b[at:at] = rng.choices("ACGT", k=size)
         b_text = "".join(b) or "A"
-        columns = mt_closest._align(a, b_text)
+        columns = mt_closest._align(a, b_text, *_tame(a, b_text))
         assert _path_cost(a, b_text, columns) == _full_cost(a, b_text)
 
 
@@ -275,3 +283,68 @@ def test_lineage_closest_writes_ranking_and_skipped_records(
     )
     assert details["records_skipped"] == 1
     assert [m["accession"] for m in details["matches"]] == ["B2"]
+
+
+@pytest.mark.parametrize("sample_has_changes", [True, False])
+def test_clustered_excluded_substitutions_cannot_pull_a_gap(
+    sample_has_changes: bool,
+) -> None:
+    # 304A 306A 308A in the 303-309 C tract: three substitutions cost more
+    # than two opposing gaps, but all three positions are excluded.
+    changed = normalize_notation(["304A", "306A", "308A"])
+    sides = (changed, ()) if sample_has_changes else ((), changed)
+    assert compare_haplotypes(*sides, COMPARED - {304, 306, 308}) == ()
+    mixed = [MtMixedSite(p, "C", "A", 0.5) for p in (304, 306, 308)]
+    report = rank_closest(sample(mixed=mixed), [record("A1", "304A", "306A", "308A")])
+    assert report.matches[0].distance == 0
+
+
+def test_masked_inversion_substitutions_do_not_count() -> None:
+    inversion = normalize_notation(["3902G", "3904A", "3905A", "3906G", "3908T"])
+    assert compare_haplotypes((), inversion, COMPARED) == ()
+    assert compare_haplotypes(inversion, (), COMPARED) == ()
+
+
+def test_separate_windows_keep_substitutions_counted_once_each() -> None:
+    # Two substitution pairs 50 bases apart: a deletion plus an insertion
+    # over the whole interval must not replace four substitutions.
+    pairs = normalize_notation(
+        [f"{p}{'G' if RCRS[p - 1] != 'G' else 'A'}" for p in (73, 74, 124, 125)]
+    )
+    differences = compare_haplotypes(pairs, (), COMPARED)
+    assert [(d.position, d.kind) for d in differences] == [
+        (73, "substitution"),
+        (74, "substitution"),
+        (124, "substitution"),
+        (125, "substitution"),
+    ]
+
+
+def test_windowed_comparison_matches_unsplit_alignment(monkeypatch) -> None:
+    from wgsextract_cli.core import mt_closest
+
+    rng = random.Random(21672)
+    for _ in range(40):
+        events: list[list[MtVariant]] = [[], []]
+        for side in events:
+            used: set[int] = set()
+            for _ in range(rng.randrange(1, 6)):
+                p = rng.randrange(2002, 2390)
+                if used & set(range(p - 1, p + 6)):
+                    continue
+                used.update(range(p - 1, p + 6))
+                edit = rng.choice("sdi")
+                if edit == "s":
+                    alt = rng.choice([b for b in "ACGT" if b != RCRS[p - 1]])
+                    side.append(MtVariant(p, RCRS[p - 1], alt))
+                elif edit == "d":
+                    side.append(deletion(p, p + rng.choice((0, 1, 3))))
+                else:
+                    side.append(
+                        MtVariant(p, RCRS[p - 1], RCRS[p - 1] + rng.choice("ACGT") * 2)
+                    )
+        windowed = compare_haplotypes(events[0], events[1], COMPARED)
+        monkeypatch.setattr(mt_closest, "_WINDOW_FLANK", 600)
+        unsplit = compare_haplotypes(events[0], events[1], COMPARED)
+        monkeypatch.undo()
+        assert len(windowed) == len(unsplit), (events, windowed, unsplit)

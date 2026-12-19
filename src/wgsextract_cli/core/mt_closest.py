@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from functools import cache
 from itertools import pairwise
 from typing import Literal
 
@@ -45,11 +44,16 @@ MT_CLOSEST_MIN_CALLABLE_FRACTION = 0.95
 # rCRS repeat tract affected by common indels (the 303-315 C runs and the
 # 514-523 CA repeat), so alternative placements share one window.
 _WINDOW_FLANK = 24
-# Integer affine costs: a substitution and a gap opening cost the same unit,
-# gap extension is cheap, so each indel run counts about once.
+# Integer affine costs: a substitution and a gap opening cost the same unit.
+# Each further gap base costs half a substitution, so replacing L bases by a
+# deletion and an insertion (at least 100 * L) never beats the at most L
+# substitutions it would hide; one long gap still beats two short ones.
 _MISMATCH_COST = 100
 _GAP_OPEN_COST = 100
-_GAP_EXTEND_COST = 1
+_GAP_EXTEND_COST = 50
+# A gap over an excluded base is marginally cheaper, so among equally good
+# placements an indel lands on excluded positions and is dropped there.
+_EXCLUDED_GAP_DISCOUNT = 1
 # Starting diagonals beyond the length difference; _align widens the band
 # whenever the best path reaches its edge, so the result is exact.
 _BAND_SLACK = 32
@@ -132,10 +136,12 @@ def _event_span(variant: MtVariant) -> tuple[int, int]:
     return variant.position, variant.position + len(variant.ref) - 1
 
 
-def _windows(events: Iterable[MtVariant], length: int) -> list[tuple[int, int]]:
+def _windows(
+    events: Iterable[MtVariant], length: int, flank: int
+) -> list[tuple[int, int]]:
     """Merged rCRS windows around every event on either side."""
     spans = sorted(
-        (max(1, start - _WINDOW_FLANK), min(length, end + _WINDOW_FLANK))
+        (max(1, start - flank), min(length, end + flank))
         for start, end in map(_event_span, events)
     )
     merged: list[tuple[int, int]] = []
@@ -179,106 +185,143 @@ def _segment(
 _Column = tuple[int | None, int | None]
 
 
-@cache
-def _align(a: str, b: str) -> tuple[_Column, ...]:
+# Alignments shared by records within one ranking; rank_closest clears it and
+# it is bounded so repeated library calls can't grow it without limit.
+_ALIGNMENTS: dict[tuple[str, str, str, str], tuple[_Column, ...]] = {}
+_ALIGNMENT_CACHE_LIMIT = 50_000
+
+
+def _align(a: str, b: str, wild_a: str, wild_b: str) -> tuple[_Column, ...]:
     """Global affine-gap (Gotoh) alignment; columns index into a and b.
 
-    Cached: published records share most event windows with each other.
+    ``wild_a``/``wild_b`` mark excluded bases with ``1``. A column with an
+    excluded base costs nothing, so excluded differences can't pull a gap.
+    A deletion can't directly follow an insertion or the reverse.
+    """
+    key = (a, b, wild_a, wild_b)
+    if (cached := _ALIGNMENTS.get(key)) is not None:
+        return cached
+    n, m = len(a), len(b)
+    difference = abs(n - m)
+    # Any gapped alignment of equal lengths opens two gaps, so one or two
+    # counted substitutions are already optimal; skip the matrix for them.
+    if n == m and (
+        sum(
+            x != y and wa == wb == "0"
+            for x, y, wa, wb in zip(a, b, wild_a, wild_b, strict=True)
+        )
+        <= 2
+    ):
+        columns: tuple[_Column, ...] = tuple((i, i) for i in range(n))
+    else:
+        # Widen the band until the banded optimum is provably the full
+        # optimum: its path stays off the band edge and costs no more than
+        # the cheapest path that could leave the band (two gap openings and
+        # the extensions needed to reach diagonal band + 1 and return), or
+        # the band covers everything.
+        band = difference + _BAND_SLACK
+        while True:
+            columns, cost, touched_edge = _align_in_band(a, b, wild_a, wild_b, band)
+            leaving_cost = 2 * (_GAP_OPEN_COST - _EXCLUDED_GAP_DISCOUNT) + (
+                2 * band - difference
+            ) * (_GAP_EXTEND_COST - _EXCLUDED_GAP_DISCOUNT)
+            if band >= max(n, m) or (not touched_edge and cost <= leaving_cost):
+                break
+            band *= 2
+    if len(_ALIGNMENTS) >= _ALIGNMENT_CACHE_LIMIT:
+        _ALIGNMENTS.clear()
+    _ALIGNMENTS[key] = columns
+    return columns
+
+
+def _align_in_band(
+    a: str, b: str, wild_a: str, wild_b: str, band: int
+) -> tuple[tuple[_Column, ...], int, bool]:
+    """Gotoh alignment restricted to ``|i - j| <= band``: columns, cost and
+    whether the traceback path touched the band edge.
+
+    Rows store only the band: cell (i, j) is at index ``j - i + band``.
     """
     n, m = len(a), len(b)
-    # Any gapped alignment of equal lengths opens two gaps, so one or two
-    # substitutions are already optimal; skip the matrix for them.
-    if n == m and sum(x != y for x, y in zip(a, b, strict=True)) <= 2:
-        return tuple((i, i) for i in range(n))
-    # Widen the band until the banded optimum is provably the full optimum:
-    # its path stays off the band edge and costs no more than the cheapest
-    # path that could leave the band (two gap openings and the extensions
-    # needed to reach diagonal band + 1 and return), or the band covers all.
-    difference = abs(n - m)
-    band = difference + _BAND_SLACK
-    while True:
-        columns, cost, touched_edge = _align_in_band(a, b, band)
-        leaving_cost = 2 * _GAP_OPEN_COST + (2 * band - difference) * _GAP_EXTEND_COST
-        if band >= max(n, m) or (not touched_edge and cost <= leaving_cost):
-            return columns
-        band *= 2
-
-
-def _align_in_band(a: str, b: str, band: int) -> tuple[tuple[_Column, ...], int, bool]:
-    """Gotoh alignment restricted to ``|i - j| <= band``: columns, cost and
-    whether the traceback path touched the band edge."""
-    n, m = len(a), len(b)
     inf = 1 << 60
-    # match[i][j]: ends with a[i-1]/b[j-1]; gap_a: a[i-1] against a gap;
-    # gap_b: b[j-1] against a gap.
-    match = [[inf] * (m + 1) for _ in range(n + 1)]
-    gap_a = [[inf] * (m + 1) for _ in range(n + 1)]
-    gap_b = [[inf] * (m + 1) for _ in range(n + 1)]
-    match[0][0] = 0
+    width = 2 * band + 1
+    # match: ends with a[i-1]/b[j-1]; gap_a: a[i-1] against a gap (a
+    # deletion from b); gap_b: b[j-1] against a gap.
+    match = [[inf] * width for _ in range(n + 1)]
+    gap_a = [[inf] * width for _ in range(n + 1)]
+    gap_b = [[inf] * width for _ in range(n + 1)]
+    match[0][band] = 0
+    for i in range(1, min(n, band) + 1):
+        gap_a[i][band - i] = (
+            (gap_a[i - 1][band - i + 1] + _GAP_EXTEND_COST) if i > 1 else _GAP_OPEN_COST
+        ) - (_EXCLUDED_GAP_DISCOUNT if wild_a[i - 1] == "1" else 0)
+    for j in range(1, min(m, band) + 1):
+        gap_b[0][band + j] = (
+            (gap_b[0][band + j - 1] + _GAP_EXTEND_COST) if j > 1 else _GAP_OPEN_COST
+        ) - (_EXCLUDED_GAP_DISCOUNT if wild_b[j - 1] == "1" else 0)
     for i in range(1, n + 1):
-        gap_a[i][0] = _GAP_OPEN_COST + (i - 1) * _GAP_EXTEND_COST
-    for j in range(1, m + 1):
-        gap_b[0][j] = _GAP_OPEN_COST + (j - 1) * _GAP_EXTEND_COST
-    for i in range(1, n + 1):
+        previous_m, previous_a, previous_b = match[i - 1], gap_a[i - 1], gap_b[i - 1]
+        row_m, row_a, row_b = match[i], gap_a[i], gap_b[i]
+        base_a, free_a = a[i - 1], wild_a[i - 1] == "1"
         for j in range(max(1, i - band), min(m, i + band) + 1):
-            cost = 0 if a[i - 1] == b[j - 1] else _MISMATCH_COST
-            match[i][j] = cost + min(
-                match[i - 1][j - 1], gap_a[i - 1][j - 1], gap_b[i - 1][j - 1]
+            k = j - i + band
+            cost = (
+                0
+                if free_a or base_a == b[j - 1] or wild_b[j - 1] == "1"
+                else _MISMATCH_COST
             )
-            gap_a[i][j] = min(
-                min(match[i - 1][j], gap_b[i - 1][j]) + _GAP_OPEN_COST,
-                gap_a[i - 1][j] + _GAP_EXTEND_COST,
-            )
-            gap_b[i][j] = min(
-                min(match[i][j - 1], gap_a[i][j - 1]) + _GAP_OPEN_COST,
-                gap_b[i][j - 1] + _GAP_EXTEND_COST,
-            )
+            row_m[k] = cost + min(previous_m[k], previous_a[k], previous_b[k])
+            if k + 1 < width:
+                row_a[k] = min(
+                    previous_m[k + 1] + _GAP_OPEN_COST,
+                    previous_a[k + 1] + _GAP_EXTEND_COST,
+                ) - (_EXCLUDED_GAP_DISCOUNT if free_a else 0)
+            if k > 0:
+                row_b[k] = min(
+                    row_m[k - 1] + _GAP_OPEN_COST, row_b[k - 1] + _GAP_EXTEND_COST
+                ) - (_EXCLUDED_GAP_DISCOUNT if wild_b[j - 1] == "1" else 0)
+    end = m - n + band
+    best = min(match[n][end], gap_a[n][end], gap_b[n][end])
+    state = (
+        "match"
+        if match[n][end] == best
+        else "gap_a"
+        if gap_a[n][end] == best
+        else "gap_b"
+    )
     columns: list[_Column] = []
     i, j = n, m
-    best = min(match[n][m], gap_a[n][m], gap_b[n][m])
-    state = min(
-        ("match", match[n][m]),
-        ("gap_a", gap_a[n][m]),
-        ("gap_b", gap_b[n][m]),
-        key=lambda item: item[1],
-    )[0]
     touched_edge = False
     while i > 0 or j > 0:
-        touched_edge = touched_edge or abs(i - j) >= band
+        k = j - i + band
+        touched_edge = touched_edge or k in (0, width - 1)
         if state == "match":
-            cost = 0 if a[i - 1] == b[j - 1] else _MISMATCH_COST
-            here = match[i][j] - cost
+            here = match[i][k]
+            cost = (
+                0
+                if a[i - 1] == b[j - 1] or "1" in (wild_a[i - 1], wild_b[j - 1])
+                else _MISMATCH_COST
+            )
             columns.append((i - 1, j - 1))
             i, j = i - 1, j - 1
+            here -= cost
             state = (
                 "match"
-                if match[i][j] == here
+                if match[i][k] == here
                 else "gap_a"
-                if gap_a[i][j] == here
+                if gap_a[i][k] == here
                 else "gap_b"
             )
         elif state == "gap_a":
-            here = gap_a[i][j]
+            here = gap_a[i][k] + (_EXCLUDED_GAP_DISCOUNT if wild_a[i - 1] == "1" else 0)
             columns.append((i - 1, None))
             i -= 1
-            state = (
-                "gap_a"
-                if i > 0 and gap_a[i][j] + _GAP_EXTEND_COST == here
-                else "match"
-                if match[i][j] + _GAP_OPEN_COST == here
-                else "gap_b"
-            )
+            state = "gap_a" if gap_a[i][k + 1] + _GAP_EXTEND_COST == here else "match"
         else:
-            here = gap_b[i][j]
+            here = gap_b[i][k] + (_EXCLUDED_GAP_DISCOUNT if wild_b[j - 1] == "1" else 0)
             columns.append((None, j - 1))
             j -= 1
-            state = (
-                "gap_b"
-                if j > 0 and gap_b[i][j] + _GAP_EXTEND_COST == here
-                else "match"
-                if match[i][j] + _GAP_OPEN_COST == here
-                else "gap_a"
-            )
+            state = "gap_b" if gap_b[i][k - 1] + _GAP_EXTEND_COST == here else "match"
     columns.reverse()
     return tuple(columns), best, touched_edge
 
@@ -302,10 +345,15 @@ def _equivalent_footprints(
         first, last = first + 1, last + 1
 
 
+def _wildcards(origins: Sequence[_Origin], compared: frozenset[int]) -> str:
+    return "".join("0" if origin[0] in compared else "1" for origin in origins)
+
+
 def _differences(
     sample: tuple[str, list[_Origin]],
     published: tuple[str, list[_Origin]],
     compared: frozenset[int],
+    columns: Sequence[_Column],
 ) -> list[MtDifference]:
     sample_bases, sample_origins = sample
     published_bases, published_origins = published
@@ -336,7 +384,7 @@ def _differences(
             found.append(difference)
         run.clear()
 
-    for column in _align(sample_bases, published_bases):
+    for column in columns:
         i, j = column
         if i is None or j is None:
             if run and (run[0][0] is None) != (i is None):
@@ -347,7 +395,7 @@ def _differences(
         if sample_bases[i] == published_bases[j]:
             continue
         position = sample_origins[i][0]
-        if position in compared:
+        if position in compared and published_origins[j][0] in compared:
             found.append(
                 MtDifference(
                     position, "substitution", sample_bases[i], published_bases[j]
@@ -374,13 +422,33 @@ def compare_haplotypes(
     reference = pinned_sequences()[0]
     sample_events = _check_events(sample)
     published_events = _check_events(published)
-    found: list[MtDifference] = []
-    for start, end in _windows((*sample_events, *published_events), len(reference)):
-        sample_segment = _segment(reference, sample_events, start, end)
-        published_segment = _segment(reference, published_events, start, end)
-        if sample_segment[0] != published_segment[0]:
-            found.extend(_differences(sample_segment, published_segment, compared))
-    return tuple(found)
+    flank = _WINDOW_FLANK
+    while True:
+        found: list[MtDifference] = []
+        reached_edge = False
+        for start, end in _windows(
+            (*sample_events, *published_events), len(reference), flank
+        ):
+            sample_segment = _segment(reference, sample_events, start, end)
+            published_segment = _segment(reference, published_events, start, end)
+            if sample_segment[0] == published_segment[0]:
+                continue
+            columns = _align(
+                sample_segment[0],
+                published_segment[0],
+                _wildcards(sample_segment[1], compared),
+                _wildcards(published_segment[1], compared),
+            )
+            # A gap at a window end may continue past it: widen and redo.
+            if (None in columns[0] or None in columns[-1]) and flank < len(reference):
+                reached_edge = True
+                break
+            found.extend(
+                _differences(sample_segment, published_segment, compared, columns)
+            )
+        if not reached_edge:
+            return tuple(found)
+        flank *= 2
 
 
 def callable_fraction(sample_callable: Iterable[int]) -> float:
@@ -398,6 +466,7 @@ def rank_closest(
     """Top ``top`` records by distance, keeping every tie at the cutoff."""
     if top < 1:
         raise ValueError("--closest needs a positive number of records")
+    _ALIGNMENTS.clear()
     fraction = callable_fraction(sample.callable_positions)
     if fraction < MT_CLOSEST_MIN_CALLABLE_FRACTION:
         raise MtClosestInsufficientEvidenceError(fraction)
