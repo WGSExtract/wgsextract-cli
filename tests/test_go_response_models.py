@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts import gen_go_responses
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def schema_defs() -> dict:
+    from scripts import gen_go_responses
+
     return json.loads((ROOT / gen_go_responses.SCHEMA).read_text(encoding="utf-8"))[
         "$defs"
     ]
@@ -24,6 +24,8 @@ def schema_defs() -> dict:
     ],
 )
 def test_go_response_models_are_fresh(relative: str) -> None:
+    from scripts import gen_go_responses
+
     path = ROOT / relative
     assert path.read_text(encoding="utf-8") == gen_go_responses.artifacts()[path]
 
@@ -31,6 +33,8 @@ def test_go_response_models_are_fresh(relative: str) -> None:
 def test_go_response_generation_is_idempotent_and_check_does_not_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from scripts import gen_go_responses
+
     schema = tmp_path / gen_go_responses.SCHEMA
     schema.parent.mkdir(parents=True)
     schema.write_bytes((ROOT / gen_go_responses.SCHEMA).read_bytes())
@@ -53,6 +57,8 @@ def test_go_response_generation_is_idempotent_and_check_does_not_write(
 
 
 def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
+    from scripts import gen_go_responses
+
     defs = schema_defs()
     defs["Health"]["properties"]["count"] = {"type": "integer"}
     defs["Health"]["properties"]["ok"] = {"type": "string"}
@@ -64,6 +70,8 @@ def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
 
 
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
+    from scripts import gen_go_responses
+
     defs = schema_defs()
     original = gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
     defs["JobProgress"]["properties"]["fraction"]["maximum"] = 1
@@ -86,5 +94,7 @@ def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
 def test_unrepresentable_schema_drift_fails_generation(
     shape: dict, message: str
 ) -> None:
+    from scripts import gen_go_responses
+
     with pytest.raises(ValueError, match=message):
         gen_go_responses.go_type(shape, gen_go_responses.JOBS)
