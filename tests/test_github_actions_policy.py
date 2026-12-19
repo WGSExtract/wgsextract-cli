@@ -1024,3 +1024,16 @@ def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes(
         encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_2297_only_observation_producer_enables_context_coverage() -> None:
+    context_steps = set()
+    for path in WORKFLOWS.glob("*.yml"):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in workflow["jobs"].items():
+            for step in job.get("steps", []):
+                command = step.get("run", "")
+                if "--cov-context" in command or "coverage-impact.ini" in command:
+                    context_steps.add((path.name, job_name, step.get("id")))
+    # Contract: only the trusted backstop's regular pytest may trace contexts.
+    assert context_steps == {("os_tests.yml", "test", "regular-pytest")}

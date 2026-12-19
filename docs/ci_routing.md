@@ -1477,9 +1477,28 @@ minutes, until cold lockfile-change runs establish a safe tighter budget.
 
 Per-test timing XML and the slowest 60 durations remain available on **every**
 run, separately named by OS. Non-gating line coverage is collected on
-nightly and manual runs, not PRs; each report covers the all-tier suite.
-It uses coverage's `sysmon` core (Python 3.12+ `sys.monitoring`): the default C
-tracer added 35–55% to a sampled subset's time locally, sysmon about 5%.
+nightly and manual runs, not PRs or merge groups; each report covers the
+all-tier suite. Coverage mode follows the report's consumer:
+
+- Ordinary full runs (macOS, Windows, Linux ARM64, Ubuntu balanced dispatches
+  and dispatches off main) explicitly use `pyproject.toml`: plain line coverage
+  with no per-test contexts and the `sysmon` core on Python 3.12+. Older Python
+  versions fall back to the C tracer without contexts. The XML is published
+  with test timings; no gate or selector consumes this line-coverage report.
+  Real-data smoke coverage uses the same plain defaults.
+- The trusted Ubuntu daily run and default full manual dispatch on exact
+  `refs/heads/main` publish the Linux observation map. Only these runs use
+  `.github/coverage-impact.ini`, `--cov-context=test` and the observations
+  plugin. They retain the C tracer (`ctrace`), because `sysmon` cannot record
+  per-test contexts, including inherited subprocess attribution. Their XML
+  line report is still published alongside the selector data.
+
+The routing regressions execute the coverage argument builder and check its
+selected config, alongside the trusted-main export/upload guards. Changing
+which runs publish observation maps must change both contracts together;
+plain coverage must never be published as per-test selector evidence.
+The default C tracer added 35–55% to a sampled subset's time locally, sysmon
+about 5%; attribution is reserved for the runs whose selector data needs it.
 
 `CLI package and benchmark smoke` runs the existing package-smoke and real-data
 smoke benchmark commands sequentially in one job on each of the three x64 OSes.
@@ -1899,7 +1918,9 @@ Main pushes do not run the OS pytest suite. If the cron run is delayed or missin
 Both triggers run the full regular suite without skipping from either result
 cache. A passing run refreshes main's test cache and exports the Linux
 observation map as a seven-day workflow artifact, separate from the
-evictable Actions cache. Dispatches on other refs cannot publish that map.
+evictable Actions cache. These map-producing runs retain per-test contexts
+and the C tracer; other full runs use the plain coverage mode described
+above. Balanced dispatches and dispatches on other refs cannot publish that map.
 The Ubuntu jobs and activation canary use a read-only Actions token to find
 the latest compatible artifact from a successful scheduled or full manual
 Ubuntu run on main. The artifact digest, run and attempt, source ancestry,

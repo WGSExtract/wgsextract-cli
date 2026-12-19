@@ -7,6 +7,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import coverage
 import pytest
 
 from tests.test_github_actions_policy import WORKFLOWS, matches_workflow_condition
@@ -397,3 +398,56 @@ def test_2654_canary_verify_handles_unavailable_fallback_and_hard_errors(
     else:
         assert "::warning::" not in result.stdout
         assert "::error::" not in result.stdout
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None, reason="Actions bash runner"
+)
+@pytest.mark.parametrize(
+    ("event", "trusted", "mode"),
+    [
+        ("schedule", True, "contexts"),
+        ("workflow_dispatch", True, "contexts"),
+        ("schedule", False, "plain"),
+        ("workflow_dispatch", False, "plain"),
+        ("push", False, "plain"),
+        ("pull_request", False, "none"),
+        ("merge_group", False, "none"),
+    ],
+)
+def test_2297_full_suite_coverage_mode(event: str, trusted: bool, mode: str) -> None:
+    # Execute the workflow's argument builder, without setup or the test runner.
+    step = suite_step("Run Tests").split("        run: |\n", 1)[1]
+    script = textwrap.dedent(step.split("          # A module earns", 1)[0])
+    result = subprocess.run(
+        ["bash", "-ec", script + '\nprintf "%s\\n" "${args[@]}"'],
+        env=os.environ
+        | {"EVENT": event, "TRUSTED_FULL_MAIN": "true" if trusted else ""},
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    options = result.stdout.splitlines()
+    collects = "--cov=wgsextract_cli" in options
+    assert collects is (mode != "none")
+    assert ("--cov-report=xml:out/coverage.xml" in options) is collects
+    assert ("--cov-context=test" in options) is (mode == "contexts")
+    assert ("scripts.ci_impact_observations" in options) is (mode == "contexts")
+    configs = [
+        option.partition("=")[2]
+        for option in options
+        if option.startswith("--cov-config=")
+    ]
+    if not collects:
+        assert not configs
+        return
+    assert len(configs) == 1
+    root = WORKFLOWS.parents[1]
+    config = coverage.Coverage(config_file=str(root / configs[0]))
+    assert config.get_option("run:core") == (
+        "ctrace" if mode == "contexts" else "sysmon"
+    )
+    if mode == "plain":
+        assert config.get_option("run:context") is None
+        assert config.get_option("run:dynamic_context") is None
