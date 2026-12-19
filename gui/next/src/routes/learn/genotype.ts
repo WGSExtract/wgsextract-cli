@@ -1,3 +1,15 @@
+import { message, plural } from "../../locale.ts";
+
+export function formatGenotypeSupport(referenceReads: number, alternateReads: number) {
+  const readCount = (count: number) =>
+    plural({ one: "next.ui.learn.genotype.read-count.one", other: "next.ui.learn.genotype.read-count.other" }, count);
+  return message("next.ui.learn.genotype.support", {
+    reference: readCount(referenceReads),
+    alternate: readCount(alternateReads),
+    total: referenceReads + alternateReads,
+  });
+}
+
 export type IllustrativeGenotype = "./." | "0/0" | "0/1" | "1/1";
 
 // Teaching thresholds only: real callers also weigh qualities and other evidence.

@@ -378,6 +378,7 @@ test("Learn genotype support responds to keyboard sliders offline and fits mobil
   await state.getByText("./.", { exact: true }).waitFor();
   await page.keyboard.press("ArrowRight");
   await state.getByText("No call: fewer than two reads.", { exact: true }).waitFor();
+  await state.getByText("A: 0 reads; G: 1 read; total: 1.", { exact: true }).waitFor();
   await page.keyboard.press("End");
   await state.getByText("1/1", { exact: true }).waitFor();
   await reference.focus();

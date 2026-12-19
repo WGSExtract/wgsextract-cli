@@ -5811,10 +5811,12 @@
 "next.ui.learn.genotype.instructions" = "Ändern Sie die Anzahl der Reads an einer Position. Jeder Balken steht für einen Read; der Buchstabe zeigt seine Base an dieser Position."  # i18n-source-hash:7b3a9e49
 "next.ui.learn.genotype.mixed-call" = "Heterozygot (A/G): 20% bis 80% der Reads unterstützen G, einschließlich der Grenzwerte."  # i18n-source-hash:8711d3c8
 "next.ui.learn.genotype.no-call" = "Kein Aufruf: weniger als zwei Reads."  # i18n-source-hash:624f3d4f
+"next.ui.learn.genotype.read-count.one" = "%{count} Read"  # i18n-source-hash:71bf84ef
+"next.ui.learn.genotype.read-count.other" = "%{count} Reads"  # i18n-source-hash:95a213d2
 "next.ui.learn.genotype.reference-call" = "Homozygot Referenz (A/A): weniger als 20% der Reads unterstützen G."  # i18n-source-hash:c50f06a2
 "next.ui.learn.genotype.reference-reads" = "Reads mit Referenzbase A"  # i18n-source-hash:8c777cd4
 "next.ui.learn.genotype.result" = "Veranschaulichter Genotyp:"  # i18n-source-hash:e09eddaa
-"next.ui.learn.genotype.support" = "A: %{reference} Reads; G: %{alternate} Reads; insgesamt: %{total}."  # i18n-source-hash:329033f4
+"next.ui.learn.genotype.support" = "A: %{reference}; G: %{alternate}; insgesamt: %{total}."  # i18n-source-hash:dbb61438
 "next.ui.learn.genotype.title" = "Leseunterstützung und Genotyp"  # i18n-source-hash:677dd242
 "next.ui.references.references.bwa" = "bwa"  # i18n-ignore
 "next.ui.references.references.bwa-mem2" = "bwa-mem2"  # i18n-ignore

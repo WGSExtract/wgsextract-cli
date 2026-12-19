@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveGenotypeSupport } from "../src/routes/learn/genotype.ts";
+import { deriveGenotypeSupport, formatGenotypeSupport } from "../src/routes/learn/genotype.ts";
+import { activeLocale, setLocale } from "../src/locale.ts";
+
+for (const [locale, singular, several] of [
+  ["en", "A: 1 read; G: 5 reads; total: 6.", "A: 5 reads; G: 1 read; total: 6."],
+  ["de", "A: 1 Read; G: 5 Reads; insgesamt: 6.", "A: 5 Reads; G: 1 Read; insgesamt: 6."],
+  ["fr", "A : 1 lecture ; G : 5 lectures ; total : 6.", "A : 5 lectures ; G : 1 lecture ; total : 6."],
+  ["pt-BR", "A: 1 leitura; G: 5 leituras; total: 6.", "A: 5 leituras; G: 1 leitura; total: 6."],
+] as const) {
+  test(`#2780: ${locale} genotype support pluralizes each allele's read count`, (t) => {
+    const previous = activeLocale();
+    t.after(() => setLocale(previous));
+    setLocale(locale);
+    assert.equal(formatGenotypeSupport(1, 5), singular);
+    assert.equal(formatGenotypeSupport(5, 1), several);
+  });
+}
 
 for (const [reference, alternate, genotype] of [
   [0, 0, "./."],

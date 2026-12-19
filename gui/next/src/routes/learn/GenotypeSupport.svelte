@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { deriveGenotypeSupport } from "./genotype.ts";
+  import { deriveGenotypeSupport, formatGenotypeSupport } from "./genotype.ts";
 
   let referenceReads = $state(5);
   let alternateReads = $state(5);
@@ -33,11 +33,7 @@
   </div>
   <div role="status" aria-live="polite" aria-atomic="true">
     <p>
-      {message("next.ui.learn.genotype.support", {
-        reference: referenceReads,
-        alternate: alternateReads,
-        total: support.total,
-      })}
+      {formatGenotypeSupport(referenceReads, alternateReads)}
     </p>
     <p>{message("next.ui.learn.genotype.result")} <code>{support.genotype}</code></p>
     <p>{message(support.explanationKey)}</p>
