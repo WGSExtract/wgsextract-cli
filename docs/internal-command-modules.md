@@ -17,6 +17,8 @@ without adding public aliases or changing command behavior. The historical
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
 | Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
+| Microarray | `commands/microarray/` (make, identify, compare, merge, liftover and VCF export, with combined-kit, CHM13, output and reuse mechanics) |
+| Lookup | `commands/lookup/variant.py`, `gene.py` |
 | Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
 
 Imports, lazy registration targets, generator inputs, test monkeypatch targets,
@@ -38,11 +40,18 @@ package-directory lookup and loaded execution-module overrides.
 | VCF repair | `commands/vcf/repair_ftdna.py` owns FTDNA stdin and VCF/BCF file runners; `commands/vcf/_ftdna.py` holds FILTER rewriting beside generic `commands/vcf/repair.py`. |
 | Shared repair mechanics | `commands/_repair_common.py` retains staging/publication, result recording, pipe-mode JSON checks and subprocess error tails without either task runner. |
 | Report workflows | `commands/report/hirisplex.py` owns the local HIrisPlex-S export; `commands/report/make.py` and `commands/report/diff.py` own report creation and semantic comparison. |
+| Small-variant callers | `commands/call/gatk.py` and `freebayes.py` own their runners; `gatk_scatter.py` and `_gatk_gather.py` retain GATK scatter and bounded gathering beside the GATK runner. `commands/vcf/basic.py` retains shared setup, reference staging and record publication used by other callers; VCF naming, ploidy partitioning and contig-calling mechanics remain format helpers without duplication. |
 | Clair3 ONNX | `commands/call/clair3_onnx.py` owns tensor inference; `commands/tools/model_clair3_onnx.py` owns model export. `commands/_clair3_onnx_common.py` retains shared validation and isolated worker execution. |
 
 `BedTarget` now lives in `commands/qc/targets.py`; its former defining module
 `commands/info/targets.py` retains an import-only pickle compatibility export.
 No parameter declarations moved in the inspect/QC split.
+
+Microarray identification and gene lookup now live beside their task runners,
+without module/package shadowing. The public microarray and lookup facades and
+CLI invocations are unchanged. `Unit` lives in `commands/microarray/reuse.py`;
+`commands/_microarray/reuse.py` retains its import-only pickle export.
+All moved runner annotations retain runtime bindings.
 
 Extraction CLI registration, API runner imports and reference-checksum probes use the task-owned modules. No public parameter declarations moved; shared helper classes retain their defining module and runtime annotation bindings.
 
@@ -88,8 +97,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| `commands/info/` identification and gene readers | Move identification and gene lookup beside existing microarray and lookup runners without shadowing their modules. |
-| `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK and FreeBayes are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
 | `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |
 | `api/_server_bam.py`, `api/_specs/_server_bam.py`, `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private server/reference declarations against the task boundaries. |
@@ -99,3 +107,7 @@ helpers; only retired task/domain ownership needs changing. Internal function
 names and message-catalog keys have not been renamed merely for spelling.
 The saved-name table remains solely in the one-time migration module; its
 version and rewriting behavior are unchanged.
+
+The GATK/FreeBayes split changes no public classes or parameter declarations,
+so it introduces no new former-module pickle exports. Runtime parameter
+bindings, scatter helper script lookup and function-local imports are preserved.

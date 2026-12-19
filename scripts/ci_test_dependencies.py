@@ -335,6 +335,12 @@ def marked_test_modules(root: Path, marker: str) -> frozenset[str]:
     )
 
 
+@cache
+def present_docs_test_targets(root: Path) -> tuple[str, ...]:
+    """``DOCS_TEST_TARGETS`` in this checkout, cached per root like ``test_inputs``."""
+    return tuple(target for target in DOCS_TEST_TARGETS if target_exists(target, root))
+
+
 def docs_test_targets(
     paths: list[str], *, cli: bool = False, repository: Path = ROOT
 ) -> list[str]:
@@ -342,9 +348,7 @@ def docs_test_targets(
     if cli:
         return []
     guards = repository_guard_targets(paths, repository=repository)
-    present = [
-        target for target in DOCS_TEST_TARGETS if target_exists(target, repository)
-    ]
+    present = present_docs_test_targets(repository.resolve())
     if not present:
         return guards
     selected = set()

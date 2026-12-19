@@ -471,12 +471,13 @@ def select_tests(
             readers.update(packaged_readers)
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
-        reader_closures = direct_closures if is_ci else closures
-        selected.update(
-            test
-            for test, reached in reader_closures.items()
-            if reached & reader_modules
-        )
+        if reader_modules:
+            reader_closures = direct_closures if is_ci else closures
+            selected.update(
+                test
+                for test, reached in reader_closures.items()
+                if not reached.isdisjoint(reader_modules)
+            )
         if path in tests:
             selected.add(path)
         if path in by_path:
@@ -501,9 +502,12 @@ def select_tests(
                 selected.add(test)
             if reached & changed_modules:
                 selected.add(test)
-    selected.update(
-        test for test, reached in direct_closures.items() if reached & ci_modules
-    )
+    if ci_modules:
+        selected.update(
+            test
+            for test, reached in direct_closures.items()
+            if not reached.isdisjoint(ci_modules)
+        )
     return sorted(selected)
 
 
@@ -615,7 +619,8 @@ ARM64_PLATFORM_FILES = frozenset(
         "src/wgsextract_cli/commands/call/clair3_onnx.py",
         "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
         "src/wgsextract_cli/commands/tools/manage.py",
-        "src/wgsextract_cli/commands/vcf/callers.py",
+        "src/wgsextract_cli/commands/call/gatk.py",
+        "src/wgsextract_cli/commands/call/freebayes.py",
         "src/wgsextract_cli/core/_managed_binary_paths.py",
         "src/wgsextract_cli/core/_resource_callers.py",
         "src/wgsextract_cli/core/dependencies.py",

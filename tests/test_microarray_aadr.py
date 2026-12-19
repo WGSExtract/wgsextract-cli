@@ -25,7 +25,7 @@ from tests.htslib_helpers import needs_tools
 from tests.microarray_helpers import install_all_sites, microarray_params
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text, fast_run_wgsextract
-from wgsextract_cli.commands import microarray
+from wgsextract_cli.commands.microarray import make as microarray
 from wgsextract_cli.core import aadr_resources, process_registry
 from wgsextract_cli.core.microarray import aadr
 from wgsextract_cli.core.results import CommandResult, collecting

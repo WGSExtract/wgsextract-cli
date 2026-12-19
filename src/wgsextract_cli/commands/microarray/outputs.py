@@ -10,6 +10,13 @@ from pathlib import Path
 from pyliftover import LiftOver
 
 from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
+from wgsextract_cli.commands.microarray.combined import (
+    record_aadr,
+    record_kept,
+    record_kit,
+    record_liftover,
+    zip_kit,
+)
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.aadr_resources import resolve_aadr_resource_root
 from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
@@ -42,14 +49,6 @@ from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.table_writer import Column, write_table
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
-
-from .combined import (
-    record_aadr,
-    record_kept,
-    record_kit,
-    record_liftover,
-    zip_kit,
-)
 
 PACKAGED_ASSETS = absolute_path(__file__).parents[2] / "assets"
 

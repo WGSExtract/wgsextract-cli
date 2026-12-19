@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.commands._microarray.combined import zip_kit
+from wgsextract_cli.commands.microarray.combined import zip_kit
 from wgsextract_cli.core.microarray.revisions import read_raw_bytes
 from wgsextract_cli.server.library import _kind
 

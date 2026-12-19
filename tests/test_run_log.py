@@ -11,7 +11,7 @@ import pytest
 
 from wgsextract_cli.cli.bootstrap import configure_logging
 from wgsextract_cli.commands._extract_helpers import cleanup_files
-from wgsextract_cli.commands.vcf.gatk_scatter import _run_worker
+from wgsextract_cli.commands.call.gatk_scatter import _run_worker
 from wgsextract_cli.core import dependency_checks, run_log
 from wgsextract_cli.core.run_log import RunLogError, run_logging
 from wgsextract_cli.core.utils import WGSExtractError, run_command

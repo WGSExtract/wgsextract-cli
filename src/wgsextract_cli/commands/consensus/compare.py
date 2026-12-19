@@ -9,7 +9,7 @@ from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.consensus import ConsensusCompareParams
 from wgsextract_cli.commands.consensus.dfasta import _strip_raw_suffixes
-from wgsextract_cli.commands.microarray_compare import _template_roots
+from wgsextract_cli.commands.microarray.compare import _template_roots
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.raw.dfasta_compare import compare_dfasta_files
 from wgsextract_cli.core.raw.dfasta_compare_render import (

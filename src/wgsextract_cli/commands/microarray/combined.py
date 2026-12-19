@@ -13,8 +13,10 @@ import zipfile
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TextIO
 
+from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
+from wgsextract_cli.commands.microarray.reuse import SIDECAR_SUFFIX
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.imputed_vcf import imputation_info
 from wgsextract_cli.core.microarray.command_output import command_lines
@@ -32,11 +34,6 @@ from wgsextract_cli.core.variant_files import (
     chromosome_aliases,
     match_chromosome_name,
 )
-
-from .reuse import SIDECAR_SUFFIX
-
-if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 
 _command_lines = command_lines
 

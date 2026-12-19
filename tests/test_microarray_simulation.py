@@ -784,7 +784,7 @@ def test_vcf_legacy_opt_in_fills_absent_targets_with_the_reference(tmp_path, lib
 def test_vcf_with_no_variant_at_any_target_warns(
     tmp_path, library, monkeypatch, caplog
 ):
-    from wgsextract_cli.commands._microarray import combined
+    from wgsextract_cli.commands.microarray import combined
 
     # A kit this small can be all reference; the warning is for a whole chip's.
     monkeypatch.setattr(combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
@@ -1083,7 +1083,7 @@ def test_duplicate_vcf_record_cannot_restore_a_strand_mask(
 def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
     tmp_path, quality_library, _base_male_bam, monkeypatch, kind
 ):
-    from wgsextract_cli.commands import microarray
+    from wgsextract_cli.commands.microarray import make as microarray
     from wgsextract_cli.core.microarray import identity as microarray_identity
 
     fasta, _ = quality_library

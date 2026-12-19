@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.microarray_helpers import kit_text, microarray_params
-from wgsextract_cli.commands import microarray
+from wgsextract_cli.commands.microarray import make as microarray
 from wgsextract_cli.core.microarray.coordinates import project_coordinates
 from wgsextract_cli.core.microarray.templates import (
     convert_to_vendor_format,

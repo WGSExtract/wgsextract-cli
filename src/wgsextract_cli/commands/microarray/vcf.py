@@ -12,8 +12,14 @@ from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
 from threading import Event
-from typing import TYPE_CHECKING, Any, TextIO
+from typing import Any, TextIO
 
+from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
+from wgsextract_cli.commands.microarray.combined import (
+    _command_lines,
+    _fasta_chromosomes,
+    _open_text,
+)
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -51,11 +57,6 @@ from wgsextract_cli.core.variant_sample import (
     ensure_sample_vcf_indexed,
     subset_vcf_sample,
 )
-
-from .combined import _command_lines, _fasta_chromosomes, _open_text
-
-if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 
 # Reads with MAPQ under 10 could belong elsewhere in the genome. With them, a
 # marker where every read has MAPQ 0 (a duplicated region, or ALT-unaware
