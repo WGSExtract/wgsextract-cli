@@ -191,3 +191,15 @@ sources and licences are in its provenance.json. Cite Willems et al. 2016,
 Am J Hum Genet 98:919-933 (PMID 27126583). Flanks are derived from public
 GRCh38, GRCh37 and T2T-CHM13 reference sequences. These additions do not use
 YSEQ indel-analyzer, YBrowse or Y-STR_Kit definitions.
+
+
+Independent Clade Finder-style Y-DNA scoring
+==========================================
+
+src/wgsextract_cli/ydna/clade_finder.py independently implements the documented
+Clade Finder scoring method, credited to Hunter Provyn / YSEQ
+(https://github.com/hprovyn/clade-finder). No Clade Finder or YSEQ code or data
+was copied for this engine. It uses WGS Extract's existing native Yleaf tree
+and evidence; their existing notices and data terms still apply. The exact
+formula and differences are documented in docs/lineage.md. This is not a
+parity claim with YSEQ's tool; YSEQ-dependent work remains in issue #2172.
