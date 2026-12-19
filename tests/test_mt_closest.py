@@ -6,7 +6,6 @@ import pytest
 
 from wgsextract_cli.core.mt_closest import (
     MtClosestInsufficientEvidenceError,
-    MtDifference,
     MtMixedSite,
     MtPublishedMitogenome,
     MtSampleHaplotype,
@@ -17,7 +16,6 @@ from wgsextract_cli.core.mt_comparison_filters import MT_COMPARISON_EXCLUDED_POS
 from wgsextract_cli.core.mt_variant_normalization import (
     MtVariant,
     normalize_notation,
-    normalize_variant,
 )
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 
@@ -73,10 +71,14 @@ def test_indel_run_counts_once_and_substitution_once() -> None:
         normalize_notation(["8001-8003del"]),
         COMPARED,
     )
-    assert differences == (
-        MtDifference(73, "substitution", "G", "A"),
-        MtDifference(8001, "insertion", RCRS[8000:8003], "-"),
+    assert [(d.kind, d.sample, d.published) for d in differences][0] == (
+        "substitution",
+        "G",
+        "A",
     )
+    (run,) = differences[1:]
+    assert (run.kind, len(run.sample), run.published) == ("insertion", 3, "-")
+    assert 8001 <= run.position <= 8004
 
 
 def test_mask_exclusion_on_both_sides() -> None:
@@ -84,8 +86,10 @@ def test_mask_exclusion_on_both_sides() -> None:
     published = (*normalize_notation(["11778A"]), deletion(9205, 9206))
     assert compare_haplotypes((), published, COMPARED) == ()
     assert compare_haplotypes(published, (), COMPARED) == ()
+    # An indel touching an excluded position under any placement is dropped.
     partly_masked = (deletion(9206, 9208),)
-    assert len(compare_haplotypes((), partly_masked, COMPARED)) == 1
+    assert compare_haplotypes((), partly_masked, COMPARED) == ()
+    assert len(compare_haplotypes((), (deletion(9208, 9210),), COMPARED)) == 1
     uncalled = COMPARED - {73}
     assert compare_haplotypes((), normalize_notation(["73G"]), uncalled) == ()
 
@@ -144,9 +148,10 @@ def test_small_synthetic_reference_set() -> None:
         ("MT001", 1),
         ("MT004", 1),
     ]
-    assert report.matches[2].differences == (
-        MtDifference(8001, "insertion", RCRS[8000:8002], "-"),
-    )
+    ((kind, inserted),) = [
+        (d.kind, len(d.sample)) for d in report.matches[2].differences
+    ]
+    assert (kind, inserted) == ("insertion", 2)
     assert rank_closest(query, published[2:3]).matches[0].distance == 3
 
 
@@ -157,73 +162,6 @@ def test_record_uncalled_positions_are_excluded_on_both_sides() -> None:
     report = rank_closest(sample("16519C"), [published])
     assert report.matches[0].distance == 1
     assert report.matches[0].compared_positions == len(COMPARED) - 1
-
-
-def _tame(a: str, b: str) -> tuple[str, str]:
-    """No excluded bases on either side."""
-    return "0" * len(a), "0" * len(b)
-
-
-def _full_cost(a: str, b: str) -> int:
-    """Reference Gotoh cost over the whole matrix, independent of _align."""
-    from wgsextract_cli.core import mt_closest
-
-    return mt_closest._align_in_band(a, b, *_tame(a, b), max(len(a), len(b)))[1]
-
-
-def _path_cost(a: str, b: str, columns) -> int:
-    from wgsextract_cli.core import mt_closest
-
-    cost, previous = 0, None
-    for i, j in columns:
-        kind = "a" if j is None else "b" if i is None else "m"
-        if kind == "m":
-            cost += 0 if a[i] == b[j] else mt_closest._MISMATCH_COST
-        elif kind == previous:
-            cost += mt_closest._GAP_EXTEND_COST
-        else:
-            cost += mt_closest._GAP_OPEN_COST
-        previous = kind
-    return cost
-
-
-def test_long_indel_widens_the_band_to_the_exact_alignment() -> None:
-    from wgsextract_cli.core import mt_closest
-
-    a = RCRS[999:1199]
-    b = RCRS[999:1039] + RCRS[1159:1199] + RCRS[1039:1159]
-    # A 120-base move is far outside the starting band of 32 diagonals.
-    assert not mt_closest._align_in_band(a, b, *_tame(a, b), mt_closest._BAND_SLACK)[
-        2
-    ] or (
-        mt_closest._align_in_band(a, b, *_tame(a, b), mt_closest._BAND_SLACK)[1]
-        > _full_cost(a, b)
-    )
-    columns = mt_closest._align(a, b, *_tame(a, b))
-    assert _path_cost(a, b, columns) == _full_cost(a, b)
-
-
-def test_banded_alignment_matches_full_alignment_on_random_windows() -> None:
-    from wgsextract_cli.core import mt_closest
-
-    rng = random.Random(2167)
-    for _ in range(150):
-        start = rng.randrange(1, 16000)
-        a = RCRS[start : start + rng.randrange(20, 160)]
-        b = list(a)
-        for _ in range(rng.randrange(1, 8)):
-            at = rng.randrange(len(b) + 1)
-            edit = rng.choice("sdi")
-            size = rng.choice((1, 1, 2, 5, 40))
-            if edit == "s" and at < len(b):
-                b[at] = rng.choice("ACGT")
-            elif edit == "d":
-                del b[at : at + size]
-            elif edit == "i":
-                b[at:at] = rng.choices("ACGT", k=size)
-        b_text = "".join(b) or "A"
-        columns = mt_closest._align(a, b_text, *_tame(a, b_text))
-        assert _path_cost(a, b_text, columns) == _full_cost(a, b_text)
 
 
 def test_sample_from_mutserve_evidence_uses_depth_and_levels() -> None:
@@ -323,83 +261,11 @@ def test_separate_windows_keep_substitutions_counted_once_each() -> None:
     ]
 
 
-# Low-complexity tracts where equivalent indel placements slide furthest.
-_TRACTS = ((303, 315), (16184, 16193), (514, 524), (5747, 5752), (9205, 9206))
-WINDOW_PROPERTY_SEED = 21672
-WINDOW_PROPERTY_CASES = 500
-
-
-def _random_events(rng: random.Random, low: int, high: int) -> tuple[MtVariant, ...]:
-    events: dict[MtVariant, None] = {}
-    for _ in range(rng.randrange(1, 7)):
-        nearby = [t for t in _TRACTS if low <= t[0] and t[1] <= high]
-        if nearby and rng.random() < 0.7:
-            tract = rng.choice(nearby)
-            p = rng.randrange(max(low, tract[0] - 2), min(high, tract[1] + 2) + 1)
-        else:
-            p = rng.randrange(low, high + 1)
-        edit = rng.choice("sdi")
-        if edit == "s":
-            alt = rng.choice([b for b in "ACGT" if b != RCRS[p - 1]])
-            variant = MtVariant(p, RCRS[p - 1], alt)
-        elif edit == "d":
-            end = p + rng.choice((0, 0, 1, 2, 3))
-            variant = MtVariant(p - 1, RCRS[p - 2 : end], RCRS[p - 2])
-        else:
-            unit = rng.choice(("C", "A", "CA", "T", RCRS[p - 1]))
-            variant = MtVariant(p, RCRS[p - 1], RCRS[p - 1] + unit * rng.choice((1, 2)))
-        events[normalize_variant(*variant)] = None
-    return tuple(events)
-
-
-def test_windowed_comparison_matches_one_window_over_all_events() -> None:
-    """Windowed distance equals one alignment over all events plus 200 bp.
-
-    500 random haplotype pairs, most with events in the low-complexity
-    tracts, are compared both ways; the seed and count are fixed above.
-    """
-    from wgsextract_cli.core import mt_closest
-
-    rng = random.Random(WINDOW_PROPERTY_SEED)
-    compared_cases = 0
-    while compared_cases < WINDOW_PROPERTY_CASES:
-        center = rng.choice([(t[0] + t[1]) // 2 for t in _TRACTS] + [2200, 12000])
-        low, high = max(3, center - 120), min(len(RCRS) - 5, center + 120)
-        sides = (_random_events(rng, low, high), _random_events(rng, low, high))
-        try:
-            sides = tuple(mt_closest._check_events(side) for side in sides)
-        except ValueError:
-            continue
-        compared_cases += 1
-        compared = COMPARED - frozenset(rng.sample(range(low, high + 1), 3))
-        windowed = compare_haplotypes(*sides, compared)
-        spans = [mt_closest._event_span(v) for side in sides for v in side]
-        start = max(1, min(s for s, _ in spans) - 200)
-        end = min(len(RCRS), max(e for _, e in spans) + 200)
-        segments = [mt_closest._segment(RCRS, side, start, end) for side in sides]
-        columns = mt_closest._align(
-            segments[0][0],
-            segments[1][0],
-            mt_closest._wildcards(segments[0][1], compared),
-            mt_closest._wildcards(segments[1][1], compared),
-        )
-        whole = mt_closest._differences(*segments, compared, columns)
-        assert len(windowed) == len(whole), (sides, windowed, whole)
-
-
 def test_multi_base_insertion_dropped_at_its_excluded_anchor() -> None:
     insertion = normalize_notation(["309.1C", "309.2C"])
     assert compare_haplotypes(insertion, (), COMPARED - {309}) == ()
     assert compare_haplotypes((), insertion, COMPARED - {309}) == ()
     assert len(compare_haplotypes(insertion, (), COMPARED)) == 1
-
-
-def test_right_anchored_deletion_keeps_the_surviving_base_origin() -> None:
-    from wgsextract_cli.core import mt_closest
-
-    bases, origins = mt_closest._segment(RCRS, [MtVariant(1, RCRS[:2], RCRS[1])], 1, 4)
-    assert bases == RCRS[1:4]
-    assert origins == [(2, 0), (3, 0), (4, 0)]
 
 
 @pytest.mark.parametrize(
@@ -515,3 +381,144 @@ def test_existing_numeric_option_still_needs_a_value() -> None:
         parser.build_parser()[0].parse_args(
             ["lineage", "mt", "--input", "s.bam", "--threads"]
         )
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_excluded_evidence_never_changes_insertion_distance(sample_side: bool) -> None:
+    # Reviewer's counterexamples: 4.1GG is anchored at callable position 4.
+    def distance(events, compared):
+        sides = (events, ()) if sample_side else ((), events)
+        return len(compare_haplotypes(*sides, compared))
+
+    insertion = normalize_notation(["4.1GG"])
+    assert distance(insertion, COMPARED - {5, 6}) == 1
+    with_excluded = normalize_notation(["4.1GG", "5G"])
+    assert distance(insertion, COMPARED - {5}) == 1
+    assert distance(with_excluded, COMPARED - {5}) == 1
+
+
+def test_right_anchored_deletion_keeps_the_surviving_base_origin() -> None:
+    from wgsextract_cli.core import mt_closest
+
+    deletion_at_1 = [MtVariant(1, RCRS[:2], RCRS[1])]
+    assert mt_closest._rebuild(RCRS, deletion_at_1)[:3] == RCRS[1:4]
+    assert [mt_closest._origin(deletion_at_1, i) for i in range(3)] == [2, 3, 4]
+
+
+def _brute_cost(a: str, b: str) -> int:
+    """Full-matrix gap-affine DP with the WFA costs; no gap of one kind may
+    directly follow a gap of the other kind."""
+    from wgsextract_cli.core import mt_closest as m
+
+    inf = 1 << 30
+    n, k = len(a), len(b)
+    match = [[inf] * (k + 1) for _ in range(n + 1)]
+    gap_a = [[inf] * (k + 1) for _ in range(n + 1)]
+    gap_b = [[inf] * (k + 1) for _ in range(n + 1)]
+    match[0][0] = 0
+    open_cost = m._WFA_GAP_OPEN + m._WFA_GAP_EXTEND
+    for i in range(n + 1):
+        for j in range(k + 1):
+            if i and j:
+                cost = 0 if a[i - 1] == b[j - 1] else m._WFA_MISMATCH
+                match[i][j] = cost + min(
+                    match[i - 1][j - 1], gap_a[i - 1][j - 1], gap_b[i - 1][j - 1]
+                )
+            if i:
+                gap_a[i][j] = min(
+                    match[i - 1][j] + open_cost, gap_a[i - 1][j] + m._WFA_GAP_EXTEND
+                )
+            if j:
+                gap_b[i][j] = min(
+                    match[i][j - 1] + open_cost, gap_b[i][j - 1] + m._WFA_GAP_EXTEND
+                )
+    return min(match[n][k], gap_a[n][k], gap_b[n][k])
+
+
+def test_wfa_equals_brute_force_dp_on_short_random_sequences() -> None:
+    from wgsextract_cli.core.mt_closest import wfa_align
+
+    rng = random.Random(2167)
+    for _ in range(400):
+        a = "".join(rng.choices("ACGT", k=rng.randrange(0, 25)))
+        b = list(a)
+        for _ in range(rng.randrange(0, 6)):
+            at = rng.randrange(len(b) + 1)
+            edit = rng.choice("sdi")
+            if edit == "s" and at < len(b):
+                b[at] = rng.choice("ACGT")
+            elif edit == "d":
+                del b[at : at + rng.choice((1, 2, 4))]
+            else:
+                b[at:at] = rng.choices("ACGT", k=rng.choice((1, 3)))
+        b_text = "".join(b) if rng.random() < 0.8 else "".join(rng.choices("AC", k=9))
+        cost, columns = wfa_align(a, b_text)
+        assert cost == _brute_cost(a, b_text), (a, b_text)
+        assert [i for i, _ in columns if i is not None] == list(range(len(a)))
+        assert [j for _, j in columns if j is not None] == list(range(len(b_text)))
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_reviewer_window_counterexample_counts_four(sample_side: bool) -> None:
+    changed = normalize_notation(["4G", "5C", "309A", "310C"])
+    compared = COMPARED - set(range(6, 309))
+    sides = (changed, ()) if sample_side else ((), changed)
+    assert [d.position for d in compare_haplotypes(*sides, compared)] == [
+        4,
+        5,
+        309,
+        310,
+    ]
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_insertion_anchor_is_the_reference_column_before_it(sample_side: bool) -> None:
+    # 4.1GG has the single anchor 4 (C before, A after).
+    insertion = normalize_notation(["4.1GG"])
+    sides = (insertion, ()) if sample_side else ((), insertion)
+    assert compare_haplotypes(*sides, COMPARED - {4}) == ()
+    (difference,) = compare_haplotypes(*sides, COMPARED - {5})
+    assert difference.position == 4
+    assert difference.kind == ("insertion" if sample_side else "deletion")
+
+
+def test_events_at_excluded_positions_never_change_a_distance() -> None:
+    rng = random.Random(21673)
+    for _ in range(150):
+        low = rng.choice((280, 490, 5720, 9180, 16160, 2000))
+        sites = rng.sample(range(low, low + 60), 8)
+        excluded = frozenset(sites[:3])
+        compared = COMPARED - excluded
+
+        def events(positions):
+            tokens = []
+            for p in positions:
+                kind = rng.choice("sdi")
+                if kind == "s":
+                    tokens.append(f"{p}{'G' if RCRS[p - 1] != 'G' else 'A'}")
+                elif kind == "d":
+                    tokens.append(f"{p}del")
+                else:
+                    tokens.append(f"{p}.1{rng.choice('ACGT')}")
+            try:
+                return normalize_notation(tokens)
+            except ValueError:
+                return None
+
+        base = [events(rng.sample(sites[3:], 2)) for _ in range(2)]
+        extra = [events([p]) for p in excluded]
+        if None in base or None in extra:
+            continue
+        before = compare_haplotypes(base[0], base[1], compared)
+        for added in extra:
+            try:
+                after_sample = compare_haplotypes(
+                    tuple(sorted({*base[0], *added})), base[1], compared
+                )
+                after_published = compare_haplotypes(
+                    base[0], tuple(sorted({*base[1], *added})), compared
+                )
+            except ValueError:
+                continue
+            assert len(after_sample) == len(before)
+            assert len(after_published) == len(before)

@@ -87,32 +87,27 @@ classification or new lineage filtering is enabled by this helper.
 rules set for #2167 on 2026-12-19. These defaults can change later.
 
 - **Whole haplotypes.** Each side's normalized events are applied to the
-  bundled rCRS and the rebuilt sequences are aligned globally with an
-  affine-gap aligner. Away from events both sequences are identical rCRS, so
-  only merged windows around events, with 24 identical flanking bases, are
-  aligned. The aligner starts in a diagonal band and widens it until the
-  banded result is provably the full-matrix optimum. Its internal costs are
-  100 for a substitution or a gap opening and 50 for each further gap base,
-  and a deletion can't directly follow an insertion. So replacing a stretch
-  with a deletion and an insertion never beats the substitutions it would
-  hide. Excluded positions cost nothing when aligned, so they can't pull a
-  gap onto callable positions, and a gap over them is 1 cheaper, so an
-  equally good indel lands on the mask. A window whose alignment starts or
-  ends in a gap is widened. These costs only choose the alignment; the
-  reported distance still counts one per substitution and one per indel run.
-  A seeded test (500 haplotype pairs, most with events in the 303–315,
-  16184–16193 and 514–524 tracts, 5747–5752 and 9205–9206) checks that the
-  windows give the same distance as one alignment over every event plus
-  200 bp. Equivalent decompositions, such as `310C` versus deleting 310 and
-  inserting a C after 315, or `5747del` versus `5752del`, give no difference.
+  bundled rCRS and the two full rebuilt sequences are aligned globally with
+  an exact gap-affine wavefront alignment (WFA; Marco-Sola et al. 2021,
+  Bioinformatics 37:456). Its costs are a substitution 2 and a gap of L
+  bases 1 + L, so a one-base gap costs the same as a substitution and each
+  further gap base half as much; a gap can't directly follow a gap of the
+  other kind. These costs only choose the alignment. WFA's work grows with
+  the alignment cost, so the whole 16,569 bases are aligned without windows.
+  Equivalent decompositions, such as `310C` versus deleting 310 and inserting
+  a C after 315, or `5747del` versus `5752del`, give no difference.
   Positions map back to rCRS through each rebuilt base's origin; an inserted
-  base reports its anchor position.
+  base reports its anchor, the reference position before it.
 - **Distance.** One per substitution and one per indel run, whatever its length.
-- **Excluded positions.** The Marshall 2020 mask, 3107 and every position the
-  sample did not call are left out on both sides. An indel run is dropped only
-  when an equivalent placement of it lies entirely inside excluded positions.
-  This keeps the Marshall `9205–9206` deletion excluded although rCRS
-  left-aligns it to 9204–9205.
+- **Excluded positions.** The Marshall 2020 mask, 3107, every position the
+  sample did not call, its mixed sites and the record's own uncalled
+  positions are excluded. Before rebuilding either haplotype, every
+  substitution at an excluded position, and every indel touching an excluded
+  position under any equivalent placement (deleted positions, or insertion
+  anchors, as the indel slides through a repeat), is dropped from both
+  sides. Excluded evidence therefore can't change a distance. The Marshall
+  `9205–9206` deletion is dropped even though rCRS left-aligns it to
+  9204–9205.
 - **Sample events.** Separate sample calls that normalize to the same or
   overlapping events, such as two one-base deletions in the 5747–5752 A run,
   stop `--closest` with an error naming both calls rather than losing one.
