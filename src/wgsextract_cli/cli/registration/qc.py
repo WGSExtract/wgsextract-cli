@@ -11,6 +11,7 @@ from wgsextract_cli.api._specs.qc import (
     MultiqcParams,
     QcContaminationParams,
     QcCoverageParams,
+    QcSegmentsParams,
     QcVcfParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
@@ -20,6 +21,7 @@ from wgsextract_cli.core.command_messages.info import CLI_HELP as INFO_CLI_HELP
 cmd_contamination = command_handler(
     "wgsextract_cli.commands.qc.contamination", "cmd_contamination"
 )
+cmd_segments = command_handler("wgsextract_cli.commands.qc.segments", "cmd_segments")
 cmd_coverage = command_handler("wgsextract_cli.commands.qc.coverage", "cmd_coverage")
 cmd_fastp = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastp")
 cmd_fastqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastqc")
@@ -34,6 +36,12 @@ def register(
     parser = subparsers.add_parser("qc", help=CLI_HELP["cmd_qc"])
     qc_subs = parser.add_subparsers(dest="qc_cmd", required=True)
     commands: tuple[tuple[str, type[Params], Any, str], ...] = (
+        (
+            "segments",
+            QcSegmentsParams,
+            cmd_segments,
+            "Find shared autosomal segments in two VCFs on local SNP sites.",
+        ),
         ("coverage", QcCoverageParams, cmd_coverage, CLI_HELP["cmd_qc-coverage"]),
         ("fastp", FastpParams, cmd_fastp, CLI_HELP["cmd_fastp"]),
         ("fastqc", FastqcParams, cmd_fastqc, CLI_HELP["cmd_fastqc"]),

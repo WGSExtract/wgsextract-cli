@@ -333,3 +333,56 @@ class QcContaminationParams(Params):
         if self.svd_prefix:
             for suffix in SVD_PANEL_SUFFIXES:
                 yield "svd_prefix", Path(self.svd_prefix + suffix)
+
+
+@dataclass(frozen=True, kw_only=True)
+class QcSegmentsParams(Params):
+    """Compare two single-sample VCFs on a named local autosomal SNP panel.
+
+    Writes segments.tsv, blocks.tsv.gz and summary.json in a separate run
+    folder. Lengths are physical Mb, not genetic-map cM.
+    """
+
+    COMMAND = "qc segments"
+
+    input: Path = input_param("First single-sample VCF (same confirmed build).")
+    input2: Path = param(help="Second single-sample VCF.", path="file")
+    sites: Path = param(
+        help="Named local SNP sites VCF with build contig lengths.", path="file"
+    )
+    outdir: Path | None = outdir_param()
+    min_snps: int = param(
+        100, help="Minimum callable SNPs per segment (100).", minimum=1
+    )
+    min_mb: float = param(
+        6.0, help="Minimum physical segment length in Mb (6).", minimum=0.000001
+    )
+    block_size: int = param(100000, help="Block width in bases (100000).", minimum=1)
+    max_gap: int = param(
+        500000, help="Maximum gap between called sites in bases (500000).", minimum=1
+    )
+    hard_match_snps: int = param(
+        100, help="Matching SNPs needed for a hard shared block (100).", minimum=1
+    )
+    hard_mismatch_snps: int = param(
+        2, help="Opposite homozygotes needed for a hard unshared block (2).", minimum=1
+    )
+    hard_mismatch_rate: float = param(
+        0.03, help="Hard unshared block mismatch fraction (0.03).", minimum=0.0
+    )
+    shared_mismatch_rate: float = param(
+        0.01, help="Expected shared-block mismatch fraction (0.01).", minimum=0.000001
+    )
+    unshared_mismatch_rate: float = param(
+        0.12, help="Expected unshared-block mismatch fraction (0.12).", minimum=0.000001
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if (
+            not 0 < self.shared_mismatch_rate < self.unshared_mismatch_rate < 1
+            or self.hard_mismatch_rate > 1
+        ):
+            raise UsageError(
+                "--shared-mismatch-rate must be less than --unshared-mismatch-rate."
+            )
