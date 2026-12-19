@@ -426,3 +426,28 @@ test("#2632: bcftools uses a caller-neutral label for call/small and BCFtools St
     );
   }
 });
+
+test("batch #48: new API operations and dataset and Y-STR choices have translated labels", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    for (const op of ["microarray/to-vcf", "vcf/site-evidence"]) {
+      assert.ok(hasOperationLabel(op), `${op} [${locale}]`);
+      assertHumanisedLabel(operationLabel(op), `${op} [${locale}]`);
+    }
+    for (const op of ["data/get", "data/check", "data/remove"]) {
+      const context = { op, field: "dataset" };
+      assert.ok(hasChoiceLabel("mitoleaf", context), `${op} [${locale}]`);
+      assert.match(choiceLabel("mitoleaf", context), /mitoLEAF/, `${op} [${locale}]`);
+      assert.equal(operationLabel(op, "mitoleaf"), choiceLabel("mitoleaf", context), locale);
+    }
+    const context = { op: "lineage/y-str", field: "panel" };
+    assert.ok(hasChoiceLabel("extended", context), locale);
+    assertHumanisedLabel(choiceLabel("extended", context), `extended Y-STR [${locale}]`);
+    if (locale === "en") {
+      assert.equal(choiceLabel("mitoleaf"), "mitoLEAF published mitogenomes");
+      assert.match(choiceLabel("extended", context), /uncalibrated/i);
+    }
+  }
+});

@@ -1095,6 +1095,7 @@
 "next.data.choice.y-67" = "Y-67"  # i18n-ignore
 "next.data.choice.yfiler-plus" = "Yfiler Plus"  # i18n-ignore
 "next.data.choice.yfull-mtree-rcrs" = "YFull MTree (rCRS)"  # i18n-ignore
+"next.data.choice.ystr-extended" = "Erweitertes Y-STR-Panel (nicht kalibriert)"  # i18n-source-hash:1f486cae
 "next.data.convert.bam" = "BAM"  # i18n-ignore
 "next.data.convert.cram" = "CRAM"  # i18n-ignore
 "next.data.convert.fastq" = "FASTQ"  # i18n-ignore
@@ -1230,6 +1231,13 @@
 "next.data.field.emit-vcf-help" = "Schreibt eine indizierte Einzelproben-Anker-VCF aus dem ersten Callset oder dem ersten eingeschlossenen Namen."  # i18n-source-hash:4f446612
 "next.data.field.ensembl-release" = "Ensembl-Version"  # i18n-source-hash:80f0eac9
 "next.data.field.entry" = "Bibliothekseintrag"  # i18n-source-hash:76fdd01c
+"next.data.field.evidence-alignment" = "Alignment für Read-Evidenz"  # i18n-source-hash:a568c4b4
+"next.data.field.evidence-alignment-help" = "Ein indiziertes BAM oder CRAM derselben Probe. Die Reads an jeder Position werden als Evidenz gezählt; daraus wird kein Genotyp bestimmt."  # i18n-source-hash:c8a01d47
+"next.data.field.evidence-reference-help" = "Die genaue indizierte FASTA, die für das Alignment verwendet wurde. Leer lassen, um eine passende Referenz aus der lokalen Bibliothek zu verwenden."  # i18n-source-hash:b23ec559
+"next.data.field.evidence-sample" = "Probe"  # i18n-source-hash:58fabfa7
+"next.data.field.evidence-sample-help" = "Wählen Sie eine Probe in einem gVCF mit mehreren Proben. Bei einem Alignment muss dessen Read-Group-SM-Tag übereinstimmen."  # i18n-source-hash:e8e6fb24
+"next.data.field.evidence-sites" = "Zu prüfende Positionen"  # i18n-source-hash:c00e1e15
+"next.data.field.evidence-sites-help" = "Wählen Sie eine BED-Datei mit Einzelbasen, eine TSV-Datei mit 1-basierten Positionen oder eine VCF-Datei mit den zu prüfenden Positionen."  # i18n-source-hash:8315ba1d
 "next.data.field.example-ids" = "Beispielgenom-IDs"  # i18n-source-hash:23c8606b
 "next.data.field.exclude" = "Träger ausschließen"  # i18n-source-hash:ce7dab82
 "next.data.field.exclude-filtered" = "Gefilterte Aufrufe ausschließen"  # i18n-source-hash:33350998
@@ -1321,6 +1329,7 @@
 "next.data.field.microarray-ploidy-file-help" = "Wird beim Aufrufen aus BAM oder CRAM verwendet. Andere Builds als GRCh37 und GRCh38 benötigen eine, außer CHM13, das seine eigene verwendet und keine annimmt."  # i18n-source-hash:91b229d1
 "next.data.field.microarray-raw" = "Microarray-Rohdatei"  # i18n-source-hash:b5cdd61f
 "next.data.field.microarray-raw-help" = "Liest die gewählte Datei als Microarray-Rohdatenexport statt als Alignment oder VCF."  # i18n-source-hash:6dcc8a4d
+"next.data.field.microarray-vcf-target-help" = "Leer lassen, um den Ausgangs-Build beizubehalten. Für einen Wechsel wählen Sie einen Build, den eine lokal installierte liftOver-Kette erreicht."  # i18n-source-hash:5b3432e1
 "next.data.field.mimalloc" = "Windows-CRAM-Allokator"  # i18n-source-hash:c27ee926
 "next.data.field.mimalloc-bcftools" = "Apple-Silicon-Allokator für bcftools"  # i18n-source-hash:04735462
 "next.data.field.mimalloc-bcftools-help" = "Automatisch verwendet wgse-mimalloc für bcftools auf Apple Silicon, wenn es installiert ist."  # i18n-source-hash:6b3f21bb
@@ -2025,7 +2034,7 @@
 "next.data.recipe.small-variant-output" = "Kleinvariante Ausgabe"  # i18n-source-hash:eb8b258a
 "next.data.recipe.sniffles" = "Schnupfen"  # i18n-source-hash:84f65858
 "next.data.recipe.snps" = "SNPs"  # i18n-ignore
-"next.data.recipe.source-build" = "Source Build"  # i18n-source-hash:571a1fc7
+"next.data.recipe.source-build" = "Ausgangs-Build"  # i18n-source-hash:571a1fc7
 "next.data.recipe.species" = "Spezies"  # i18n-source-hash:83a72388
 "next.data.recipe.spliceai" = "SpliceAI"  # i18n-ignore
 "next.data.recipe.split-fastq-file" = "Split FASTQ Datei"  # i18n-source-hash:aebf1c1d
@@ -2853,6 +2862,7 @@
 "next.jobs.task.lineageYPrivate" = "Private Y-Chromosom-Varianten"  # i18n-source-hash:01fdf757
 "next.jobs.task.lookup" = "Variantensuche"  # i18n-source-hash:089e2caf
 "next.jobs.task.methylationRegions" = "Methylierungsregionen"  # i18n-source-hash:3f53c069
+"next.jobs.task.microarrayToVcf" = "Microarray-Genotypen als VCF exportieren"  # i18n-source-hash:aed91cd5
 "next.jobs.task.multiqcMetrics" = "MultiQC-Kennzahlen"  # i18n-source-hash:a83bdb91
 "next.jobs.task.mygenomesAdd" = "Dateien zur Bibliothek hinzufügen"  # i18n-source-hash:d42990d0
 "next.jobs.task.mygenomesList" = "Bibliothekseinträge auflisten"  # i18n-source-hash:f1076e16
@@ -2884,6 +2894,7 @@
 "next.jobs.task.refLibraryDelete" = "Referenzgenom entfernen"  # i18n-source-hash:03242fed
 "next.jobs.task.refLibraryList" = "Referenzbibliothek auflisten"  # i18n-source-hash:43d902a0
 "next.jobs.task.refMicroarrayTargets" = "Microarray-SNP-Ziele"  # i18n-source-hash:f71dd01b
+"next.jobs.task.refMitoleaf" = "Von mitoLEAF veröffentlichte Mitogenome"  # i18n-source-hash:ef54a17b
 "next.jobs.task.refPharmgkb" = "PharmGKB-Referenzdaten"  # i18n-source-hash:be874a5e
 "next.jobs.task.refPhylop" = "PhyloP-Konservierungsscores"  # i18n-source-hash:a1e8798b
 "next.jobs.task.refRecheck" = "Referenzversionen prüfen"  # i18n-source-hash:82806843
@@ -2903,6 +2914,7 @@
 "next.jobs.task.vcfGtex" = "GTEx-Expressionsabgleich"  # i18n-source-hash:b80b13ed
 "next.jobs.task.vcfPrepare" = "Variantendatei vorbereiten"  # i18n-source-hash:42fb68d5
 "next.jobs.task.vcfRegulatory" = "Abgleich regulatorischer Regionen"  # i18n-source-hash:3488eeee
+"next.jobs.task.vcfSiteEvidence" = "Evidenz an einzelnen Positionen prüfen"  # i18n-source-hash:5d6fe8d6
 "next.jobs.task.vepDelete" = "VEP-Cache entfernen"  # i18n-source-hash:4f0f8d05
 "next.jobs.task.vepDownload" = "VEP-Cache herunterladen"  # i18n-source-hash:3f0176f2
 "next.jobs.task.vepVerify" = "VEP-Cache prüfen"  # i18n-source-hash:b0d16dc9
