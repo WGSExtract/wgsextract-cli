@@ -218,7 +218,7 @@ Developer tasks select `dev` automatically:
 | `pixi run test-remote` | Weekly live download availability, SpliceAI format and HG00096 kit/Omni concordance |
 | `pixi run lint` | Ruff, site-source and GitHub Actions validation |
 | `pixi run format` | `ruff format .` |
-| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli` and `scripts`, checked for each supported platform |
+| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli`, `scripts` and the staged shared-fake list, checked for each supported platform |
 | `pixi run site-build` | Rebuild [site](site_generation.md) |
 | `pixi run benchmark-dataset` | Rebuild release-backed mini-genome |
 | `pixi run stats` | Statistics; install [cloc](https://github.com/AlDanial/cloc) separately |
@@ -239,6 +239,20 @@ environment runs Ruff, workflows and strict mypy without reference downloads;
 genomic jobs cache public hs38. A CI policy test keeps the mypy exemption
 baseline for `wgsextract_cli.core` empty: don't add overrides that match it
 or relax the global strict configuration in `pyproject.toml`.
+Shared-fake typing starts with ten leaf/helper modules explicitly listed in
+`[tool.mypy].files`; their imported helpers are checked too. The remaining
+orchestration fakes currently expose 31 errors across nine test/helper modules
+when all of `tests/fakes` is included (platform-only APIs, implicit re-exports,
+and older pysam stubs). Extend the list as those helpers are corrected, without
+relaxing strict mode or skipping imported modules.
+
+Ruff infers its Python target from `project.requires-python`. The initial
+modernization pass exposed 131 diagnostics across the repository. Import sorting
+was corrected; exact-file exemptions stage the remaining 111 modernization
+findings without changing runtime code. `scripts/ruff_modernization_baseline.json`
+and the tooling policy test require diagnostic counts to match, so new findings
+fail and fixes must remove stale counts/exemptions. Do not increase the baseline.
+
 Action updates retain full commit SHAs and
 version comments from allow-listed sources, not a duplicate validator SHA
 table. See [CI routing](ci_routing.md).

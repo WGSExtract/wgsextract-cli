@@ -199,7 +199,7 @@ def local_test_selection(base: str) -> str:
         ["git", "ls-files", "--others", "--exclude-standard", "-z"]
     )
     paths = sorted(set((changed + untracked).decode("utf-8").split("\0")) - {""})
-    selected = select_tests(paths)
+    selected = select_tests(paths, repository=Path.cwd())
     return selected if isinstance(selected, str) else json.dumps(selected)
 
 

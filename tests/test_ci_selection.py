@@ -3654,7 +3654,7 @@ def test_2841_local_selection_includes_all_worktree_changes(
     subprocess.run(["git", "config", "user.name", "Test"], check=True)
     tests = tmp_path / "tests"
     tests.mkdir()
-    for name in ("committed", "staged", "unstaged", "deleted"):
+    for name in ("committed", "staged", "unstaged", "unrelated"):
         (tests / f"test_{name}.py").write_text(
             "def test_case(): pass\n", encoding="utf-8"
         )
@@ -3670,13 +3670,14 @@ def test_2841_local_selection_includes_all_worktree_changes(
             "def test_changed(): pass\n", encoding="utf-8"
         )
     subprocess.run(["git", "add", "tests/test_staged.py"], check=True)
-    (tests / "test_deleted.py").unlink()
     selected = ci_run_tests.local_test_selection(base)
-    # Deleted/unknown inputs may conservatively select the full suite.
-    assert selected == "all" or {
+    assert {
         f"tests/test_{name}.py"
         for name in ("committed", "staged", "unstaged", "untracked")
-    } <= set(json.loads(selected))
+    } == set(json.loads(selected))
+    # Unknown non-Python inputs must retain the selector's full fallback.
+    (tmp_path / "unknown.setting").write_text("changed", encoding="utf-8")
+    assert ci_run_tests.local_test_selection(base) == "all"
 
 
 def test_2841_local_check_and_test_ci_use_selected_logical_workers() -> None:
