@@ -38,6 +38,7 @@ from wgsextract_cli.core.command_migration import (
     MARKER_FILENAME,
     MARKER_SCHEMA,
     MIGRATION_VERSION,
+    RENAMED_COMMAND_ARGUMENTS,
     RENAMED_COMMANDS,
     RENAMED_OPS,
     ensure_migrated,
@@ -223,6 +224,18 @@ def test_complete_command_name_crosswalk_matches_shipped_commands(
             action == expected or action.startswith(expected + " ")
             for action in invocation.split("; ")
         ), (old, invocation, expected)
+    entries = {entry.path: entry for entry in cli_help.command_index(root)}
+    for old, arguments in RENAMED_COMMAND_ARGUMENTS.items():
+        tokens = shlex.split(table[old])
+        entry = entries[RENAMED_COMMANDS[old]]
+        for name, value in arguments.items():
+            flag = "--" + name.replace("_", "-")
+            index = tokens.index(flag)
+            action = next(a for a in entry.parser._actions if flag in a.option_strings)
+            if action.nargs == 0:
+                assert index + 1 == len(tokens) or tokens[index + 1].startswith("--")
+            else:
+                assert tokens[index + 1] == str(value)
     assert table["extract region"] == "reads region"
     assert table["vcf clair3-onnx"] == "call clair3-onnx"
 

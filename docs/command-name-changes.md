@@ -36,6 +36,17 @@ modules.
   Y/mitochondrial selector is `ymt`, SNP/indel filtering uses `--variants`, and
   the VEP cache dataset is named `vep`. `dev` visibility and resource HTTP
   endpoints are tracked separately in #2834 and #2835.
+- Dataset verification formerly requested as `ref status --verify-resource DATASET`
+  now uses `data check DATASET`; `--resource-build` and `--resource-release`
+  become `--build` and `--release` for that check. Ordinary `ref status` remains
+  genome status; inert resource build/release options are discarded from saved
+  status requests, as described in the
+  [status-option migration notes](release-notes/unreleased/2181-status-resource-options.md).
+- For resource rows, choose `get`, `check` or `remove` according to the former
+  download/install, verification or delete action. These verbs do not imply
+  that every dataset supports every action; `data <verb> --help` documents
+  dataset-specific requirements. Library destination options formerly named
+  `--target-root`, `--dataset-library` or `--genome-library` now use `--library`.
 
 ## Original 181 commands
 
@@ -43,7 +54,7 @@ modules.
 | --- | --- | --- |
 | `info` | `inspect` | Input format is detected by inspect. |
 | `info calculate-coverage` | `qc coverage` |  |
-| `info coverage-sample` | `qc coverage --quick true` |  |
+| `info coverage-sample` | `qc coverage --quick` |  |
 | `info gene` | `lookup gene` |  |
 | `info chip` | `microarray identify` |  |
 | `microarray` | `microarray make` |  |
