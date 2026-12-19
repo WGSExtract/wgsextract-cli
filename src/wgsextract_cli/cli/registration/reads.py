@@ -48,7 +48,7 @@ cmd_split = command_handler("wgsextract_cli.commands.reads.fastq_sets", "cmd_spl
 cmd_extract = command_handler("wgsextract_cli.commands.extract", "cmd_reads_extract")
 cmd_region = command_handler("wgsextract_cli.commands.extract", "cmd_region")
 cmd_subset = command_handler("wgsextract_cli.commands.extract", "cmd_bam_subset")
-cmd_repair = command_handler("wgsextract_cli.commands.repair", "repair_bam")
+cmd_repair = command_handler("wgsextract_cli.commands.reads.repair", "repair_bam")
 cmd_archive = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_archive")
 cmd_restore = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_restore")
 

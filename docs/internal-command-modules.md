@@ -23,6 +23,18 @@ and platform-selection paths use these destinations. The public `api.reads`,
 `api.workflow`, `api.tools`, `api.library`, `api.consensus` and `api.inspect`
 facades retain their names and parameter exports.
 
+## Split mixed-domain implementations
+
+| Boundary | Implementation modules |
+| --- | --- |
+| Read-name repair | `commands/reads/repair.py` owns SAM stdin and BAM/CRAM file runners. |
+| VCF repair | `commands/vcf/repair_ftdna.py` owns FTDNA stdin and VCF/BCF file runners; `commands/vcf/_ftdna.py` holds FILTER rewriting beside generic `commands/vcf/repair.py`. |
+| Shared repair mechanics | `commands/_repair_common.py` retains staging/publication, result recording, pipe-mode JSON checks and subprocess error tails without either task runner. |
+
+Both stdin pipelines and the public `api.reads.repair` / `api.vcf.repair`
+facades are unchanged. Static selector dependencies follow the updated imports
+and lazy registration targets; repair has no separate platform override map.
+
 ## Remaining internal work
 
 These are not claimed complete by the single-domain move. They need a separate
@@ -32,7 +44,6 @@ split or move with import, API, selection and regeneration checks:
 | --- | --- |
 | `commands/extract.py`, `_extract_helpers.py`, `_extract_locus.py`, `_extract_region.py`, `_extract_ybrowse.py`, `_extract_yfull.py`, `_extract_poz.py` | Split shared regional mechanics from `reads`, `call` and `consensus` runners. |
 | `commands/_extract_hirisplex.py` | Move the report workflow under the report task. |
-| `commands/repair.py`, `_ftdna_vcf.py` | Separate read-name repair from VCF repair, retaining both stdin pipelines. |
 | `commands/info/`, `commands/inspect.py` | Separate coverage QC from inspection, then consolidate the inspect implementation under its task name. |
 | `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |

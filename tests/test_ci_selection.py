@@ -3656,3 +3656,22 @@ def test_2836_task_named_platform_modules_retain_arm64_routing(path: str) -> Non
     assert arm64_platform_relevant([path])
     lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
     assert lanes["arm64"] == ["tests/test_table_writer.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/reads/repair.py",
+        "src/wgsextract_cli/commands/vcf/repair_ftdna.py",
+        "src/wgsextract_cli/commands/vcf/_ftdna.py",
+        "src/wgsextract_cli/commands/_repair_common.py",
+    ],
+)
+def test_2836_split_repair_runners_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {"tests/test_repair_file_mode.py", "tests/test_repair_ftdna.py"} <= set(
+        selected
+    )
