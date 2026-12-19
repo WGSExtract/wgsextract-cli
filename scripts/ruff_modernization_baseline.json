@@ -76,9 +76,6 @@
   "src/wgsextract_cli/commands/annotate/_chain_metadata.py": {
     "UP047": 1
   },
-  "src/wgsextract_cli/commands/benchmark/_subprocess.py": {
-    "UP047": 1
-  },
   "src/wgsextract_cli/commands/health/acmg.py": {
     "UP017": 1
   },
