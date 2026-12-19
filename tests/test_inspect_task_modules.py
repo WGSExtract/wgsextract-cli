@@ -18,6 +18,21 @@ def test_inspect_and_coverage_runner_annotations_resolve() -> None:
     assert get_type_hints(BedTarget.__init__)["histogram"] == dict[int, int]
 
 
+def test_trio_sample_sex_uses_the_inspect_task_module() -> None:
+    """#2836: function-local imports must follow the inspection module move too."""
+    path = ROOT / "src/wgsextract_cli/commands/vcf/filter_trio.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imports = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and any(alias.name == "sample_sex" for alias in node.names)
+    ]
+    assert [(node.module, node.level) for node in imports] == [
+        ("wgsextract_cli.commands.inspect.metrics", 0)
+    ]
+
+
 def test_inspect_and_coverage_task_modules_use_absolute_imports() -> None:
     paths = list((ROOT / "src/wgsextract_cli/commands/inspect").glob("*.py"))
     paths += [
