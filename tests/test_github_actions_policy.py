@@ -22,6 +22,7 @@ from scripts.ci_codeql_scope import LANGUAGES as LANGUAGES
 from scripts.ci_github import GitHub as GitHub
 from scripts.ci_optional_tools import main as optional_main
 from scripts.ci_optional_tools import require_executed as require_executed
+from tests.ci_routing_helpers import stage_router
 
 
 @pytest.mark.skipif(
@@ -956,7 +957,9 @@ def test_2786_scan_cache_is_pr_only_but_queue_still_routes() -> None:
     assert "--queue" in route["run"]
 
 
-def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes() -> None:
+def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes(
+    tmp_path: Path,
+) -> None:
     """Every --certified platform literal passed by pr_ci.yml must be accepted by
     scripts/ci_changes.py (regression for linux_arm64 vs linux-arm64)."""
     from scripts.ci_certifications import PLATFORMS
@@ -980,7 +983,28 @@ def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes() -> None
     valid_choices = {*PLATFORMS, "generic"}
     assert set(certified) <= valid_choices
 
-    root = WORKFLOWS.parents[1]
+    # Parser acceptance needs a real CLI and git diff, not the full source tree.
+    root = tmp_path / "repo"
+    root.mkdir()
+    stage_router(root)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=CI",
+            "-c",
+            "user.email=ci@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base",
+        ],
+        cwd=root,
+        check=True,
+    )
     result = subprocess.run(
         [
             sys.executable,
