@@ -296,3 +296,58 @@ def test_library_suggestions_preserve_map_order_and_number_representation() -> N
     changed = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
     suggestion = changed.split("type LibrarySuggestion struct {", 1)[1].split("}", 1)[0]
     assert suggestion.index('json:"aaa"') < suggestion.index('json:"compared"')
+
+
+@pytest.mark.parametrize(
+    "name, reference", [("Jobs", "JobSummary"), ("DetailedJobs", "JobDetail")]
+)
+def test_job_list_envelopes_use_generated_job_references(
+    name: str, reference: str
+) -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, {name: name}, "server")
+    assert f'Jobs []jobs.{reference} `json:"jobs"`' in rendered
+    assert (
+        'import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"' in rendered
+    )
+    defs[name]["required"].remove("jobs")
+    changed = gen_go_responses.render(defs, {name: name}, "server")
+    assert f'Jobs []jobs.{reference} `json:"jobs,omitempty"`' in changed
+
+
+def test_job_history_removed_list_requiredness_comes_from_schema() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    names = {"JobHistoryRemoved": "JobHistoryRemoved"}
+    rendered = gen_go_responses.render(defs, names, "server")
+    assert 'Removed []string `json:"removed"`' in rendered
+    defs["JobHistoryRemoved"]["required"].remove("removed")
+    changed = gen_go_responses.render(defs, names, "server")
+    assert 'Removed []string `json:"removed,omitempty"`' in changed
+
+
+def test_avatar_mutations_preserve_required_pointer_and_map_order() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    names = {
+        name: name
+        for name in ("LibraryAvatar", "LibraryAvatarUpdate", "LibraryAvatarRemoval")
+    }
+    rendered = gen_go_responses.render(defs, names, "library")
+    assert 'Avatar *LibraryAvatar `json:"avatar"`' in rendered
+    removal = rendered.split("type LibraryAvatarRemoval struct {", 1)[1].split("}", 1)[
+        0
+    ]
+    assert 'Avatar  *LibraryAvatar `json:"avatar"`' in removal
+    assert 'Removed bool           `json:"removed"`' in removal
+    assert removal.index('json:"avatar"') < removal.index('json:"removed"')
+    defs["LibraryAvatarRemoval"]["properties"]["aaa"] = {"type": "string"}
+    defs["LibraryAvatarRemoval"]["required"].remove("removed")
+    changed = gen_go_responses.render(defs, names, "library")
+    removal = changed.split("type LibraryAvatarRemoval struct {", 1)[1].split("}", 1)[0]
+    assert 'Removed bool           `json:"removed,omitempty"`' in removal
+    assert removal.index('json:"aaa,') < removal.index('json:"avatar"')
