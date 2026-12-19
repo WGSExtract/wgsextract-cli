@@ -103,6 +103,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     fresh_graph = _fresh_cache(ci_select_tests.import_graph)
     fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
     fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+    fresh_docs = _fresh_cache(ci_test_dependencies.present_docs_test_targets)
 
     mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
     mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
@@ -115,6 +116,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
     mp.setattr(ci_moves, "selection_context", fresh_ctx)
     mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+    mp.setattr(ci_test_dependencies, "present_docs_test_targets", fresh_docs)
     mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
 
 
@@ -1631,6 +1633,22 @@ def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
         )
         assert "package-smoke" in needs_line
     assert '"package-smoke": "${{ needs.package-smoke.result }}"' in workflow
+
+
+def test_2297_docs_target_presence_is_cached_per_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_ci_caches(monkeypatch)
+    regen_script = "/".join(("scripts", "regen.py"))
+    regen_test = "/".join(("tests", "test_regen.py"))
+    with_test = repository(tmp_path / "with", {regen_script: "X = 1\n", regen_test: ""})
+    without_test = repository(tmp_path / "without", {regen_script: "X = 1\n"})
+    assert docs_test_targets([regen_script], repository=with_test) == [regen_test]
+    assert docs_test_targets([regen_script], repository=without_test) == []
+    (without_test / regen_test).parent.mkdir()
+    (without_test / regen_test).write_text("", encoding="utf-8")
+    ci_test_dependencies.present_docs_test_targets.cache_clear()
+    assert docs_test_targets([regen_script], repository=without_test) == [regen_test]
 
 
 def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None:

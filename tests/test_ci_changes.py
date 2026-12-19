@@ -152,6 +152,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     fresh_graph = _fresh_cache(ci_select_tests.import_graph)
     fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
     fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+    fresh_docs = _fresh_cache(ci_test_dependencies.present_docs_test_targets)
 
     mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
     mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
@@ -164,6 +165,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
     mp.setattr(ci_moves, "selection_context", fresh_ctx)
     mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+    mp.setattr(ci_test_dependencies, "present_docs_test_targets", fresh_docs)
     mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
 
 

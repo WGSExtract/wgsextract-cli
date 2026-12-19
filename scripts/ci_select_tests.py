@@ -471,12 +471,13 @@ def select_tests(
             readers.update(packaged_readers)
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
-        reader_closures = direct_closures if is_ci else closures
-        selected.update(
-            test
-            for test, reached in reader_closures.items()
-            if reached & reader_modules
-        )
+        if reader_modules:
+            reader_closures = direct_closures if is_ci else closures
+            selected.update(
+                test
+                for test, reached in reader_closures.items()
+                if not reached.isdisjoint(reader_modules)
+            )
         if path in tests:
             selected.add(path)
         if path in by_path:
@@ -501,9 +502,12 @@ def select_tests(
                 selected.add(test)
             if reached & changed_modules:
                 selected.add(test)
-    selected.update(
-        test for test, reached in direct_closures.items() if reached & ci_modules
-    )
+    if ci_modules:
+        selected.update(
+            test
+            for test, reached in direct_closures.items()
+            if not reached.isdisjoint(ci_modules)
+        )
     return sorted(selected)
 
 
