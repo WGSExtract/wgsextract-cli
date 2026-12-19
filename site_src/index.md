@@ -22,6 +22,7 @@ auto_hero: false
       <p class="lede">
         WGS Extract CLI is a modern, scriptable command-line recreation of WGS Extract. It wraps common bioinformatics tools so you can inspect BAM/CRAM files, build consumer microarray files, call variants, extract Y/MT reads, manage references, and automate repeatable genome work.
       </p>
+      <p class="callout"><strong>Under active development.</strong> WGS Extract CLI and the desktop app aren't ready for general release yet. You're welcome to try them, but expect instability, bugs and breaking changes between updates.</p>
       <div class="actions">
         <a class="btn primary" href="install.html">Install the CLI</a>
         <a class="btn" href="gui.html">Download the GUI</a>

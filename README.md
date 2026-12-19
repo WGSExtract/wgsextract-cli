@@ -13,6 +13,11 @@ with native Yleaf-derived Y-DNA analysis.
 [Pixi](https://pixi.sh) provides Python and bioinformatics tools on macOS,
 Linux and Windows.
 
+> [!WARNING]
+> **Under active development.** WGS Extract CLI and the desktop app aren't
+> ready for general release yet. You're welcome to try them, but expect
+> instability, bugs and breaking changes between updates.
+
 - [Documentation site](https://wgsextract.github.io/wgsextract-cli/)
 - [All topic guides](docs/README.md)
 - [Desktop app](gui/README.md), which bundles this CLI; installers ship with
