@@ -7,11 +7,11 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
-import tomllib
 
 from wgsextract_cli.core import config, file_lock
 from wgsextract_cli.core.file_lock import shared_file_lock

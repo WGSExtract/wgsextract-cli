@@ -4,10 +4,10 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
-import tomllib
 
 REPOSITORY_GUARD = True
 

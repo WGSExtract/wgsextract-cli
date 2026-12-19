@@ -506,8 +506,11 @@ def test_backstop_replays_only_the_failed_parameter_and_collection_module(
     }
 
 
+@pytest.mark.parametrize(
+    ("real_stand_ins", "supports_mode"), [(False, True), (True, True), (True, False)]
+)
 def test_replay_reuses_tools_and_runs_historical_source(
-    tmp_path: Path, _git_template: Path
+    tmp_path: Path, _git_template: Path, real_stand_ins: bool, supports_mode: bool
 ) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
@@ -526,10 +529,17 @@ def test_replay_reuses_tools_and_runs_historical_source(
     (tmp_path / "tests").mkdir()
     (tmp_path / test).write_text(
         "from pathlib import Path\n"
-        "def test_tool():\n"
+        "def test_tool(request):\n"
+        f"    assert request.config.getoption('--real-stand-ins', default=False) is {real_stand_ins}\n"
         "    assert Path('.pixi/envs/prepared/bin/tool').read_text() == 'ready'\n",
         encoding="utf-8",
     )
+    if supports_mode:
+        (tmp_path / "tests/conftest.py").write_text(
+            "def pytest_addoption(parser):\n"
+            "    parser.addoption('--real-stand-ins', action='store_true')\n",
+            encoding="utf-8",
+        )
     git("add", ".")
     git("commit", "-qm", "Use prepared local tool")
     sha = git("rev-parse", "HEAD")
@@ -539,10 +549,9 @@ def test_replay_reuses_tools_and_runs_historical_source(
     tool = tmp_path / ".pixi/envs/prepared/bin/tool"
     tool.parent.mkdir(parents=True)
     tool.write_text("ready", encoding="utf-8")
-    assert (
-        replay(tmp_path, workspace, sha, test, f"{test}::test_tool", "failure")
-        == "pass"
-    )
+    assert replay(
+        tmp_path, workspace, sha, test, f"{test}::test_tool", "failure", real_stand_ins
+    ) == ("pass" if supports_mode else "unknown")
     assert tool.read_text(encoding="utf-8") == "ready"
     assert not (workspace / "tree").exists()
     collision = workspace / "tree"
@@ -1135,11 +1144,13 @@ def test_sota6_escape_rate_summary_trips_kill_switch_above_threshold() -> None:
     assert empty["trip_kill_switch"] is False
 
 
+@pytest.mark.parametrize("real_stand_ins", [False, True])
 def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     _git_template: Path,
+    real_stand_ins: bool,
 ) -> None:
     """SOTA-6: backstop CLI computes escape rate from real JUnit observations,
     writes it to report.json + step summary, and surfaces CI_DISABLE_SYMBOL_SELECTION=true
@@ -1198,13 +1209,15 @@ def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
 
     monkeypatch.chdir(repo)
     monkeypatch.setattr(backstop, "green_nightly", lambda *_a, **_kw: baseline_sha)
-    monkeypatch.setattr(
-        backstop,
-        "replay",
-        lambda _root, _ws, sha, test, _node, _sig: (
-            "fail" if sha == bad_sha and test == "tests/test_alpha.py" else "pass"
-        ),
-    )
+    replay_modes: list[tuple[str, bool]] = []
+
+    def replay_mode(
+        _root: Path, _ws: Path, sha: str, test: str, _node: str, _sig: str, mode: bool
+    ) -> str:
+        replay_modes.append((sha, mode))
+        return "fail" if sha == bad_sha and test == "tests/test_alpha.py" else "pass"
+
+    monkeypatch.setattr(backstop, "replay", replay_mode)
     monkeypatch.setattr(
         backstop,
         "attribution",
@@ -1236,8 +1249,12 @@ def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
             str(report_path),
             "--summary",
             str(investigate_summary),
+            *(["--real-stand-ins"] if real_stand_ins else []),
         ]
     )
+    assert (bad_sha, real_stand_ins) in replay_modes
+    assert (baseline_sha, real_stand_ins) in replay_modes
+    assert all(mode == real_stand_ins for _sha, mode in replay_modes)
     inv_stdout = capsys.readouterr().out
     payload = json.loads(report_path.read_text(encoding="utf-8"))
     assert len(payload["misses"]) == 1

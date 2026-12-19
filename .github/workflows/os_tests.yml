@@ -251,10 +251,17 @@ jobs:
           QUEUE_DEDUPE: ${{ inputs.queue-dedupe }}
           MERGE_GROUP_RUN: ${{ steps.merge-group.outcome == 'success' && steps.merge-group.outputs.run || '' }}
           SYMBOL_DISABLED: ${{ vars.CI_DISABLE_SYMBOL_SELECTION }}
-        # -n logical overrides test-ci's -n auto: with psutil installed, auto
-        # counts physical cores, two of the four vCPUs on hosted x64 runners (#1305).
+        # Keep logical CPU parallelism explicit, matching test-ci (#1305).
         run: |
           args=(-n logical)
+          stand_in_mode=in-process
+          # Ubuntu's nightly backstop exercises subprocess caller stand-ins;
+          # parity tests still compare them with forced in-process execution.
+          if [ "$OS" = ubuntu ] && [ "$EVENT" = schedule ]; then
+            args+=(--real-stand-ins)
+            stand_in_mode=subprocess
+          fi
+          echo "stand-in-mode=$stand_in_mode" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             args+=(--cov=wgsextract_cli --cov-report=xml:out/coverage.xml)
           fi
@@ -264,7 +271,7 @@ jobs:
             export PYTHONDEVMODE=1
           fi
           # A module earns the same hash whichever duration bin it lands in.
-          cache=(--cache-job "os=$OS tier=all shard=all")
+          cache=(--cache-job "os=$OS tier=all shard=all stand-ins=$stand_in_mode")
           main_cache=(--cache-read main=out/test-cache/main/passed.json)
           for index in 2 3; do
             if [ -f "out/test-cache/main-shard-$index/passed.json" ]; then
@@ -454,13 +461,19 @@ jobs:
       - name: Attribute failed daily Linux tests
         if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'failure' }}
         timeout-minutes: 18
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          pixi run -e dev --no-install python -m scripts.ci_impact_backstop
-          --repository "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"
-          --junit out/pytest.xml --report out/selector-misses/report.json
-          --summary "$GITHUB_STEP_SUMMARY"
+          REAL_STAND_INS: ${{ steps.regular-pytest.outputs.stand-in-mode == 'subprocess' }}
+        run: |
+          args=()
+          if [ "$REAL_STAND_INS" = true ]; then
+            args+=(--real-stand-ins)
+          fi
+          pixi run -e dev --no-install python -m scripts.ci_impact_backstop \
+            --repository "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" \
+            --junit out/pytest.xml --report out/selector-misses/report.json \
+            --summary "$GITHUB_STEP_SUMMARY" "${args[@]}"
       - name: Upload Linux selector miss receipts
         if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

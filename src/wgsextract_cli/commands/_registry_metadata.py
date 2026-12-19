@@ -104,7 +104,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "dev",
         ADVANCED,
         "Developer-only test data and benchmarking.",
-        hidden=True,
     ),
     CommandTier(
         "serve", ADVANCED, "Local HTTP/JSON and MCP server for apps and AI agents."

@@ -1411,7 +1411,10 @@ regular suite,
 then executes the selected tests without a pass cache. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 
-Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
+Ubuntu scheduled regular pytest also passes `--real-stand-ins`, exercising caller
+stand-in scripts as subprocesses. Caller parity tests compare those scripts with
+forced in-process execution in the same suite. Other lanes retain the faster
+in-process default. Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
 Ordinary local pytest collects everything. `--ci-tier` narrows collection;
 `--ci-shard INDEX/COUNT` is the local stable-hash fallback.
 
@@ -1929,3 +1932,41 @@ The summary compares the unrounded fraction with the threshold (5% by
 default). Exceeding it prints a warning and identifies the repository
 variable to set. The summary does not change that variable or calculate a
 rolling rate.
+
+### Weekly selector evidence and record gaps
+
+The efficiency comment on #764 names missing weeks in that issue's published
+weekly CI series, starting at its first recognized Monday-to-Monday record.
+It excludes the week being generated; it cannot inspect supervisors' local
+`out/efficiency/` token/AIU files. Without a supervisor-supplied receipt it says
+**Token data missing**. To carry a receipt when regenerating a week's report,
+add `- Token/AIU evidence: https://...` to that week's published comment.
+
+The same report publishes one dated row per scheduled Ubuntu nightly in the
+previous completed UTC week, linking the nightly, replay artifact (when present)
+and confirmed misses' PR selection receipts. Counts are distinct failing files
+within a nightly, not deduplicated incidents across a rolling window. Missing,
+expired or legacy artifacts without a denominator are **unavailable**, not zero.
+Replay completion alone does not prove negative PR coverage: 0/N is a partial
+lower bound, not a measured zero. N/N with confirmed receipts is measured; 0/0
+has no rate. A true measured zero requires negative-coverage receipts. These
+figures do not change the nightly kill-switch calculation.
+
+Reproduce the previous completed week's full report with
+`python -m scripts.ci_efficiency_report --repository WGSExtract/wgsextract-cli --as-of 2026-12-19`.
+The date fixes the window, not GitHub artifact retention or later comment edits.
+On 2026-12-19 the 2026-12-07–2026-12-14 window contained seven scheduled Ubuntu
+runs: two had legacy receipt lists without denominators and five had no available
+replay report. The attributable rate for that window is **unavailable**, not a
+measured zero. The [first nightly's artifact](https://github.com/WGSExtract/wgsextract-cli/actions/runs/47928829398/artifacts/16112151315)
+and [second legacy artifact](https://github.com/WGSExtract/wgsextract-cli/actions/runs/49044651266/artifacts/16647811112)
+are the denominator-less receipts. The four advisory omissions in 215 historical
+selection receipts ran under legacy fallback and are **not confirmed escapes**;
+see the [parent reconciliation](https://github.com/WGSExtract/wgsextract-cli/issues/2786#issuecomment-7828512241).
+
+CI-1 hosted timing, recorded 2026-12-19: the successful
+[PR routing step](https://github.com/WGSExtract/wgsextract-cli/actions/runs/50449772026/job/155665004365)
+ran from 05:37:08 to 05:37:33 UTC (**25 seconds**, GitHub step timestamps).
+This is one hosted observation, not a before/after savings measurement. The
+router's `Route time` summary is instrumentation; local unit-test durations do
+not establish hosted speedup.

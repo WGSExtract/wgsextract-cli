@@ -30,7 +30,7 @@ else:
     import tomli as tomllib
 
 
-def test_targets(selection: str) -> list[str] | None:
+def test_targets(selection: str, *, task_name: str = "test-ci") -> list[str] | None:
     if selection == "all":
         return None
     targets = json.loads(selection)
@@ -46,7 +46,7 @@ def test_targets(selection: str) -> list[str] | None:
     manifest = Path(__file__).resolve().parents[1] / "pixi.toml"
     task = tomllib.loads(manifest.read_text(encoding="utf-8"))["feature"]["dev"][
         "tasks"
-    ]["test-ci"]
+    ][task_name]
     words = shlex.split(task if isinstance(task, str) else task["cmd"])
     ignored: set[str] = set()
     patterns: set[str] = set()
@@ -69,6 +69,8 @@ def apply_cache(
     job: str,
     sources: dict[str, Path],
     summary: Path | None,
+    *,
+    task_name: str = "test-ci",
 ) -> tuple[list[str] | None, Fingerprint, dict[str, str]]:
     """Drop test files whose exact dependency hash already passed (#915).
 
@@ -78,7 +80,9 @@ def apply_cache(
     current = fingerprint(job)
     hashes = current.hashes
     candidates = (
-        targets if targets is not None else test_targets(json.dumps(sorted(hashes)))
+        targets
+        if targets is not None
+        else test_targets(json.dumps(sorted(hashes)), task_name=task_name)
     )
     assert candidates is not None
     manifests = {label: Manifest.load(path) for label, path in sources.items()}
@@ -185,9 +189,36 @@ def record_executed(
         print(f"Cannot share verified merge-group passes ({error}); main runs all.")
 
 
+def local_test_selection(base: str) -> str:
+    """Select committed, staged, unstaged and untracked changes from the branch base."""
+    from scripts.ci_select_tests import ci_test_targets, select_tests
+
+    merge_base = subprocess.check_output(
+        ["git", "merge-base", base, "HEAD"], text=True, encoding="utf-8"
+    ).strip()
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", merge_base, "--"]
+    )
+    untracked = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"]
+    )
+    paths = sorted(set((changed + untracked).decode("utf-8").split("\0")) - {""})
+    selected = select_tests(paths, repository=Path.cwd())
+    if isinstance(selected, str):
+        return selected
+    return json.dumps(
+        sorted(set(selected) | set(ci_test_targets(paths, repository=Path.cwd())))
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--selection", default="all")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--selection", default="all")
+    selection.add_argument(
+        "--diff-base",
+        help="Select local changes (including uncommitted files) from this base.",
+    )
     parser.add_argument(
         "--cache-job",
         help="Partition identity (OS, tier, shard, flags) for dependency hashes.",
@@ -240,7 +271,11 @@ def main() -> None:
             "--cache-read, --cache-record, --cache-junit, --record-executed, "
             "--scope and --summary need --cache-job"
         )
-    targets = test_targets(args.selection)
+    task_name = "test" if args.diff_base else "test-ci"
+    targets = test_targets(
+        local_test_selection(args.diff_base) if args.diff_base else args.selection,
+        task_name=task_name,
+    )
     current: Fingerprint | None = None
     skipped: dict[str, str] = {}
     if args.cache_job and targets != []:
@@ -250,11 +285,15 @@ def main() -> None:
             args.cache_job,
             {label: Path(path) for label, path in sources.items()},
             args.summary,
+            task_name=task_name,
         )
     if args.scope is not None:
         ran = targets
         if ran is None and current is not None:
-            ran = test_targets(json.dumps(sorted(current.hashes))) or []
+            ran = (
+                test_targets(json.dumps(sorted(current.hashes)), task_name=task_name)
+                or []
+            )
         write_scope(args.scope, ran or [], skipped)
     if current is not None and targets == []:
         print("Every selected test file already passed with these inputs.")
@@ -274,15 +313,30 @@ def main() -> None:
         cache_junit.unlink(missing_ok=True)
     if args.record_executed:
         args.record_executed[1].unlink(missing_ok=True)
+    if args.diff_base:
+        Path("out").mkdir(exist_ok=True)
+        options = [
+            "-n",
+            "logical",
+            "--dist",
+            "loadgroup",
+            "--junitxml=out/pytest.xml",
+            "--durations=60",
+            "--basetemp=out/pytest-tmp",
+            *options,
+        ]
     result = subprocess.run(
-        ["pixi", "run", "--no-install", "test-ci", *options, *(targets or [])]
+        ["pixi", "run", "--no-install", task_name, *options, *(targets or [])]
     )
     # A sparse selection may contain no tests in this tier/hash shard.
     passed = result.returncode == 0 or result.returncode == 5 and targets is not None
     if passed and current is not None:
         ran = targets
         if ran is None:
-            ran = test_targets(json.dumps(sorted(current.hashes))) or []
+            ran = (
+                test_targets(json.dumps(sorted(current.hashes)), task_name=task_name)
+                or []
+            )
         if args.cache_record:
             if result.returncode == 0:
                 record_passes(

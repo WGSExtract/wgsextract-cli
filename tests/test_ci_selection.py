@@ -3642,3 +3642,123 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
     assert "tests/test_reads_only.py" in select_tests(
         [f"{app}/cli/registration/vcf.py"], repository=root
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/gen_go_responses.py",
+        "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
+        "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/server/responses_generated.go",
+    ],
+)
+def test_2839_go_response_inputs_select_model_freshness(path: str) -> None:
+    selected = select_tests([path])
+    assert selected == "all" or "tests/test_go_response_models.py" in selected
+
+
+def test_2841_local_selection_includes_all_worktree_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """just check must see work not yet committed, including new test modules."""
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.org"], check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], check=True)
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for name in ("committed", "staged", "unstaged", "unrelated"):
+        (tests / f"test_{name}.py").write_text(
+            "def test_case(): pass\n", encoding="utf-8"
+        )
+    subprocess.run(["git", "add", "."], check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], check=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    (tests / "test_committed.py").write_text(
+        "def test_changed(): pass\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "commit", "-qam", "topic"], check=True)
+    for name in ("staged", "unstaged", "untracked"):
+        (tests / f"test_{name}.py").write_text(
+            "def test_changed(): pass\n", encoding="utf-8"
+        )
+    subprocess.run(["git", "add", "tests/test_staged.py"], check=True)
+    selected = ci_run_tests.local_test_selection(base)
+    assert {
+        f"tests/test_{name}.py"
+        for name in ("committed", "staged", "unstaged", "untracked")
+    } == set(json.loads(selected))
+    # Unknown non-Python inputs must retain the selector's full fallback.
+    (tmp_path / "unknown.setting").write_text("changed", encoding="utf-8")
+    assert ci_run_tests.local_test_selection(base) == "all"
+
+
+def test_2841_local_check_and_test_ci_use_selected_logical_workers() -> None:
+    import tomllib
+
+    tasks = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))["feature"][
+        "dev"
+    ]["tasks"]
+    # contract: logical CPUs and loadgroup preserve CI worker/group behavior.
+    assert "-n logical --dist loadgroup" in tasks["test-ci"]
+    check = (
+        (ROOT / "justfile")
+        .read_text(encoding="utf-8")
+        .split("check: fmt lint typecheck\n", 1)[1]
+        .split("\n\n", 1)[0]
+    )
+    assert "ci_run_tests.py --diff-base origin/main" in check
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("native/upstream.toml", "tests/test_ci_native_upstream.py"),
+        ("scripts/site_source_validation.py", "tests/test_ci_site_sources.py"),
+    ],
+)
+def test_2841_local_selection_includes_explicit_ci_routes(
+    path: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(ROOT)
+    outputs = iter(["base", f"{path}\0".encode(), b""])
+    monkeypatch.setattr(subprocess, "check_output", lambda *_a, **_kw: next(outputs))
+    selected = ci_run_tests.local_test_selection("origin/main")
+    assert selected != "all"
+    assert expected in json.loads(selected)
+
+
+@pytest.mark.parametrize("selection", ["all", '["tests/test_smoke_real_full.py"]'])
+def test_2841_local_run_retains_local_task_exclusions(
+    selection: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local checks retain synthetic regressions and work without existing outputs."""
+    root = repository(tmp_path, {"tests/test_smoke_real_full.py": ""})
+    monkeypatch.chdir(root)
+    assert not (root / "out").exists()
+    monkeypatch.setattr(ci_run_tests, "local_test_selection", lambda _base: selection)
+    monkeypatch.setattr(sys, "argv", ["ci_run_tests.py", "--diff-base", "origin/main"])
+    commands: list[list[str]] = []
+
+    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+        assert (root / "out").is_dir()
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ci_run_tests.subprocess, "run", run)
+    with pytest.raises(SystemExit) as result:
+        ci_run_tests.main()
+    assert result.value.code == 0
+    (command,) = commands
+    # contract: local checks dispatch to the original test task, not test-ci.
+    assert command[:4] == ["pixi", "run", "--no-install", "test"]
+    assert command[4:8] == ["-n", "logical", "--dist", "loadgroup"]
+    assert "--basetemp=out/pytest-tmp" in command
+    assert "--junitxml=out/pytest.xml" in command
+    if selection != "all":
+        assert command[-1] == "tests/test_smoke_real_full.py"
+    assert ci_run_tests.test_targets('["tests/test_smoke_real_full.py"]') == []
+    assert ci_run_tests.test_targets(
+        '["tests/test_smoke_real_full.py"]', task_name="test"
+    ) == ["tests/test_smoke_real_full.py"]
