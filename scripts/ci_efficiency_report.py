@@ -864,7 +864,7 @@ def main() -> None:
         hour=0, minute=0, second=0, microsecond=0
     )
     if args.as_of:
-        midnight = datetime.combine(args.as_of, datetime.min.time(), timezone.utc)
+        midnight = datetime.combine(args.as_of, datetime.min.time(), midnight.tzinfo)
     end = midnight - timedelta(days=midnight.weekday())
     start = end - timedelta(days=7)
     api = ReportGitHub(args.repository)
