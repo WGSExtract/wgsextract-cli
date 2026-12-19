@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>wgsextract microarray make | WGS Extract</title>
+  <meta name="description" content="wgsextract microarray make">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../commands/index.html">Command reference</a> / <span aria-current="page">wgsextract microarray make</span></nav>
+      <article class="doc">
+<h1><code>wgsextract microarray make</code></h1>
+<p class="doc-lede">Simulate a consumer microarray (23andMe, AncestryDNA, ...) from WGS data.</p>
+<h2>Usage</h2>
+<pre><code>usage: wgsextract microarray make [-h] [--formats FORMATS]
+                                  [--format {tsv,parquet}] [--sample SAMPLE]
+                                  [-r REGION] [--help-all]</code></pre>
+<h2>Options</h2>
+<dl class="options">
+<dt><code>-h, --help</code></dt><dd>show this help message and exit</dd>
+<dt><code>--formats FORMATS</code></dt><dd>Comma-separated list of formats to generate (default: all). Variants are named by letter (h600.org&#x27;s Microarray File Formats); similar minor variants are merged into one file, e.g. ancestry_v2ab. Available formats: Combined formats: all, combined_v5 (CombinedKit v5: every chip&#x27;s markers in one 23andMe-style file, e.g. for GEDmatch; always written, writes no vendor files alone) combined_v3 (CombinedKit v3: classic 14-template subset of CombinedKit v5, written as &lt;sample&gt;_CombinedKit_v3.zip) 23andMe: 23andme_v2 (also v1: same markers), 23andme_v3, 23andme_v4 (v4a-c), 23andme_v5, 23andme_v3+v5, 23andme_api AncestryDNA: ancestry_v1, ancestry_v2ab (v2a and v2b merged; alias: ancestry_v2), ancestry_v2cd (v2c and v2d merged), ancestry_v2e Family Tree DNA: ftdna_v1 (Affymetrix, NCBI36 positions), ftdna_v2 (v2a-d), ftdna_v3, ftdna_v4 ftdna_v2y, ftdna_v3y, ftdna_v4y (the separate Y files, GRCh38 positions) Living DNA: ldna_v1, ldna_v2 MyHeritage: myheritage_v1, myheritage_v2, myheritage_v3 Other vendors: tellmegen, genera, mthfr (MTHFR Genetics), meudna_v1, meudna_v2, selfdecode, nucleus AADR v66.p1 (GRCh37 outputs, PLINK .bed/.bim/.fam AND EIGENSTRAT .geno/.snp/.ind): aadr_1240k, aadr_ho, aadr_1240k+ho (HO is a subset of 1240K in this release) aadr_2m (opt-in; first run &#x27;data get aadr&#x27;; v66.p1 genetic distances differ from legacy 1240K/HO at 1,200,251 sites; maps are never mixed)</dd>
+<dt><code>--format {tsv,parquet}</code></dt><dd>Also save the genotypes as &lt;input&gt;_genotypes.tsv or .parquet (needs pyarrow): rsID, chrom, pos (in the input&#x27;s build) and genotype</dd>
+<dt><code>--sample SAMPLE</code></dt><dd>Sample to use from a multi-sample VCF (e.g. a joint-called nf-core/sarek VCF); required when the VCF has more than one</dd>
+<dt><code>-r, --region REGION</code></dt><dd>Chromosomal region (e.g. chrM, chrY:10000-20000)</dd>
+<dt><code>--help-all</code></dt><dd>Show this help with the advanced options too, and exit.</dd>
+</dl>
+<h2>Global options</h2>
+<dl class="options">
+<dt><code>-i/--input, -o/--outdir, --genome, --ref, -t/--threads, -m/--memory, --json,</code></dt><dd>&nbsp;</dd>
+<dt><code>--quiet, --debug, --config, --network and the other global options are</code></dt><dd>&nbsp;</dd>
+<dt><code>accepted before or after the command; &#x27;wgsextract --help&#x27; lists them all.</code></dt><dd>15 advanced options not shown; &#x27;wgsextract microarray make --help-all&#x27; lists them.</dd>
+</dl>
+<h2>Certification</h2>
+<p>Validated. HG00096 GRCh38 and CHM13 vendor exports compared with independent chip truth in sampled windows, not at every chip site. <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/microarray-benchmarks.md">Test evidence</a></p>
+<h2>Examples</h2>
+<pre><code>wgsextract microarray make --input sample.cram --formats 23andme_v5
+wgsextract microarray make --input sample.cram --formats 23andme_v5,ancestry_v2
+outputs (in the output directory unless noted):
+&lt;stem&gt;_&lt;format&gt;.zip per format, &lt;stem&gt;_CombinedKit.txt, and with --format
+&lt;stem&gt;_genotypes.tsv/.parquet; each output gets an .inputs.json so unchanged
+reruns reuse outputs.</code></pre>
+<h2>Needs</h2>
+<p>bcftools, bgzip, samtools, tabix; minutes on a 30x genome.</p>
+<p class="doc-source">Generated from <code>wgsextract microarray make --help</code>, version 0.17.2.</p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

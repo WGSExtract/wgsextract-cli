@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>AI-isms ban list | WGS Extract</title>
+  <meta name="description" content="AI-isms ban list">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">AI-isms ban list</span></nav>
+      <article class="doc">
+<h1 id="ai-isms-ban-list">AI-isms ban list</h1>
+<p>Words and patterns that AI tools put into user-facing text and that WGS Extract doesn't use. Agents check new text against this list, and <strong>add an entry whenever an owner or reviewer spots a new one</strong>: one line, the replacement, and where it was seen if useful. Terminology choices (which term names a concept) live in <a href="terminology.html">Terminology rules</a>.</p>
+<h2 id="banned-words-and-phrases">Banned words and phrases<a class="heading-anchor" href="#banned-words-and-phrases" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Don't write</th><th>Write instead</th></tr></thead>
+<tbody>
+<tr><td>proportion, proportions (ancestry)</td><td>Ancestral Roots (Admixture); <em>mixture</em> for the result</td></tr>
+<tr><td>kit, DNA kit, DNA-test kit (as generic names for consumer microarray tests or files)</td><td>microarray test, microarray file (see <a href="terminology.html">terminology</a>); keep established vendor product names, format names such as CombinedKit, and exact inputs such as <code>--kit</code></td></tr>
+<tr><td>autosomal test</td><td>microarray test</td></tr>
+<tr><td>GRCh37 (hg19), GRCh37/hg19, hg19/GRCh37 (and the 38/hg38 forms)</td><td>the exact model, or the major build (see <a href="terminology.html#reference-genomes">reference genomes</a>)</td></tr>
+<tr><td>elevate, supercharge, unleash, empower, unlock, transform, streamline</td><td>say what it does</td></tr>
+<tr><td>seamless, effortless, powerful, intuitive, cutting-edge, next-generation, robust</td><td>delete, or give the measurable fact</td></tr>
+<tr><td>"It's not just X, it's Y"</td><td>say what it is</td></tr>
+<tr><td>"Welcome back! Ready to…?"</td><td>the page title</td></tr>
+</tbody>
+</table></div>
+<h2 id="banned-patterns">Banned patterns<a class="heading-anchor" href="#banned-patterns" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>The app describing its own plumbing.</strong> Don't put <em>job server</em>, <em>CLI</em>, <em>runtime</em>, <em>bundle</em>, <em>recipe</em>, op names (<code>call/small</code>), config keys or raw enum values (<code>illumina</code>, <code>ont</code>) in app text when referring to internal implementation. Describe the person's task and the fix. Use <em>preview</em> for an actual report, output or pedigree preview, and use Illumina or ONT when naming the sequencing platform. (Specialist CLI help and developer docs may name the CLI.)</li>
+<li><strong>Policy words on buttons.</strong> Not <em>Run again offline</em> or <em>Verified offline</em>. State the privacy promise once, where it's relevant.</li>
+<li><strong>Hints that repeat their button</strong>, and disabled buttons labelled with an instruction (<em>Select items to import</em>).</li>
+<li><strong>Decorative status.</strong> No always-on badges or dots for normal states (<em>Active</em>, <em>Ready</em>, <em>Live</em>); show status only when it's exceptional.</li>
+<li><strong>Labels above headings</strong> in small uppercase or monospace ("eyebrows").</li>
+<li><strong>Emoji</strong> in headings, buttons, navigation or result text.</li>
+<li><strong>Placeholder telemetry</strong>: <em>0 bytes</em>, <em>Unknown</em>, <em>—</em> shown where nothing is known. Hide the field instead.</li>
+</ul>
+<h2 id="adding-an-entry">Adding an entry<a class="heading-anchor" href="#adding-an-entry" aria-label="Link to section">#</a></h2>
+<p>Add the word or pattern, what to write instead, and, if it isn't obvious, one line on why. When the entry can be checked mechanically, also add or update it in the rule block below so <code>scripts/check_terminology.py</code> enforces it (see <a href="terminology.html#automated-check-and-periodic-re-audit">automated check and periodic re-audit</a>). Fix existing occurrences in the same PR, or link the issue that will.</p>
+<p>&lt;details&gt; &lt;summary&gt;Machine-readable lint rules&lt;/summary&gt;</p>
+<pre><code class="language-json">[
+  {
+    &quot;id&quot;: &quot;ai-marketing-verbs&quot;,
+    &quot;pattern&quot;: &quot;\\b(?:elevat(?:e|es|ed|ing)|supercharg(?:e|es|ed|ing)|unleash(?:es|ed|ing)?|empower(?:s|ed|ing)?|unlock(?:s|ed|ing)?|transform(?:s|ed|ing)?|streamlin(?:e|es|ed|ing))\\b&quot;,
+    &quot;ignore_case&quot;: true,
+    &quot;english_only&quot;: true,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;, &quot;cli-help&quot;, &quot;docs&quot;, &quot;site&quot;],
+    &quot;replacement&quot;: &quot;say what it does&quot;
+  },
+  {
+    &quot;id&quot;: &quot;ai-marketing-adjectives&quot;,
+    &quot;pattern&quot;: &quot;\\b(?:seamless(?:ly)?|effortless(?:ly)?|powerful|intuitive|cutting-edge|next-generation|robust)\\b&quot;,
+    &quot;ignore_case&quot;: true,
+    &quot;english_only&quot;: true,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;, &quot;cli-help&quot;, &quot;docs&quot;, &quot;site&quot;],
+    &quot;exclude_patterns&quot;: [
+      &quot;\\bnext-generation\\s+sequencing\\b&quot;
+    ],
+    &quot;replacement&quot;: &quot;delete, or give the measurable fact&quot;
+  },
+  {
+    &quot;id&quot;: &quot;ai-contrast-formula&quot;,
+    &quot;pattern&quot;: &quot;\\b(?:it[&#x27;’]?s|it\\s+is)\\s+not\\s+just\\b[^.!?\\n]{1,100}\\bit[&#x27;’]?s\\b&quot;,
+    &quot;ignore_case&quot;: true,
+    &quot;english_only&quot;: true,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;, &quot;cli-help&quot;, &quot;docs&quot;, &quot;site&quot;],
+    &quot;replacement&quot;: &quot;say what it is&quot;
+  },
+  {
+    &quot;id&quot;: &quot;ai-chatty-opener&quot;,
+    &quot;pattern&quot;: &quot;\\bwelcome\\s+back\\b|\\bready\\s+to\\b[^.!?\\n]{0,60}\\?&quot;,
+    &quot;ignore_case&quot;: true,
+    &quot;english_only&quot;: true,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;, &quot;cli-help&quot;, &quot;docs&quot;, &quot;site&quot;],
+    &quot;replacement&quot;: &quot;use the page title or state the task directly&quot;
+  },
+  {
+    &quot;id&quot;: &quot;app-plumbing-terms&quot;,
+    &quot;pattern&quot;: &quot;\\b(?:CLI|[Jj]ob\\s+server|[Rr]untime|[Bb]undle|[Rr]ecipes?)\\b&quot;,
+    &quot;ignore_case&quot;: false,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;],
+    &quot;replacement&quot;: &quot;describe the person&#x27;s task instead of internal app plumbing&quot;,
+    &quot;note&quot;: &quot;Applies to GUI app strings only; real preview features are allowed.&quot;
+  },
+  {
+    &quot;id&quot;: &quot;app-plumbing-raw-enum&quot;,
+    &quot;pattern&quot;: &quot;(?&lt;![-\\w])(?:illumina|ont)(?![-\\w])&quot;,
+    &quot;ignore_case&quot;: false,
+    &quot;english_only&quot;: true,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;],
+    &quot;replacement&quot;: &quot;use platform labels Illumina or ONT, not raw enum values&quot;
+  },
+  {
+    &quot;id&quot;: &quot;app-plumbing-op-name&quot;,
+    &quot;pattern&quot;: &quot;(?&lt;![-\\w/])\\b(?:vcf|bam|raw|ref|qc|call|reads|extract|ancestry|health|annotate|lineage|consensus|microarray|methylation|cohort|pet|panel|report)/[a-z][a-z0-9_-]+\\b&quot;,
+    &quot;ignore_case&quot;: false,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;],
+    &quot;exclude_patterns&quot;: [
+      &quot;\\bcall/no-call\\b&quot;
+    ],
+    &quot;replacement&quot;: &quot;use the plain task name instead of an internal op name&quot;
+  },
+  {
+    &quot;id&quot;: &quot;policy-button-offline&quot;,
+    &quot;pattern&quot;: &quot;\\b(?:run\\s+again|verified)\\s+offline\\b&quot;,
+    &quot;ignore_case&quot;: true,
+    &quot;english_only&quot;: true,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;],
+    &quot;replacement&quot;: &quot;state the privacy promise once, not on buttons&quot;
+  },
+  {
+    &quot;id&quot;: &quot;emoji-in-ui&quot;,
+    &quot;pattern&quot;: &quot;[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]&quot;,
+    &quot;ignore_case&quot;: false,
+    &quot;scopes&quot;: [&quot;gui-strings&quot;],
+    &quot;replacement&quot;: &quot;remove emoji from UI text&quot;
+  }
+]</code></pre>
+<p>&lt;/details&gt;</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/ai-isms.md">docs/ai-isms.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

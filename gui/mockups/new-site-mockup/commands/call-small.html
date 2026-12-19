@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>wgsextract call small | WGS Extract</title>
+  <meta name="description" content="wgsextract call small">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../commands/index.html">Command reference</a> / <span aria-current="page">wgsextract call small</span></nav>
+      <article class="doc">
+<h1><code>wgsextract call small</code></h1>
+<p class="doc-lede">Call small variants from aligned reads.</p>
+<h2>Usage</h2>
+<pre><code>usage: wgsextract call small [-h] [-r REGION] [--parallel | --no-parallel]
+                             [--baq | --no-baq]
+                             [--reference-evidence {none,gvcf}]
+                             [--mimalloc {auto,off}] [--dry-run] [--scatter]
+                             [--gpu] [--pair-hmm-cuda PAIR_HMM_CUDA]
+                             [--pair-hmm-neon PAIR_HMM_NEON] [--wes] [--ont]
+                             [--pacbio] [--force] [--force-step STEP]
+                             [--model NAME|DIR]
+                             [--caller {bcftools,freebayes,gatk,deepvariant,clair3}]
+                             [--variants {snp,indel}] [--help-all]</code></pre>
+<h2>Options</h2>
+<dl class="options">
+<dt><code>-h, --help</code></dt><dd>show this help message and exit</dd>
+<dt><code>-r, --region REGION</code></dt><dd>Region; BED and lists depend on the caller.</dd>
+<dt><code>--parallel, --no-parallel</code></dt><dd>Use contig workers (default: on above 1 thread). Recall SNP sites above 255 reads in one stream.</dd>
+<dt><code>--baq, --no-baq</code></dt><dd>Use heuristic BAQ (bcftools 1.13+, not Ultima). May reduce low-depth recall. Default: off unless configured.</dd>
+<dt><code>--reference-evidence {none,gvcf}</code></dt><dd>Write gVCF reference evidence (a gVCF + .tbi, costs not with FreeBayes) or none (default: config reference_evidence).</dd>
+<dt><code>--mimalloc {auto,off}</code></dt><dd>Apple Silicon: use wgse-mimalloc if installed (auto) or skip it (off).</dd>
+<dt><code>--scatter</code></dt><dd>Opt in to GATK Ultima flow-mode interval scattering. Can change genotypes and annotations; limited by threads and RAM (6 GiB per worker).</dd>
+<dt><code>--gpu</code></dt><dd>GPU calling (GATK, DeepVariant or Clair3).</dd>
+<dt><code>--pair-hmm-cuda PAIR_HMM_CUDA</code></dt><dd>Opt in to GATK 4.6.2.0 CUDA PairHMM on Linux x86-64. Not with --gpu or --scatter.</dd>
+<dt><code>--pair-hmm-neon PAIR_HMM_NEON</code></dt><dd>Opt in to GATK 4.6.2.0 NEON PairHMM on Apple Silicon. Not with --gpu or --scatter.</dd>
+<dt><code>--wes</code></dt><dd>Set model type to WES (default: WGS)</dd>
+<dt><code>--ont</code></dt><dd>Alias for ONT_R104 (R10.4.1, x86-64).</dd>
+<dt><code>--pacbio</code></dt><dd>Alias for --model-type PACBIO.</dd>
+<dt><code>--model NAME|DIR</code></dt><dd>Clair3 model for the reads&#x27; basecaller. Overrides clair3_model; default: detect from reads.</dd>
+<dt><code>--caller {bcftools,freebayes,gatk,deepvariant,clair3}</code></dt><dd>Small-variant caller.</dd>
+<dt><code>--variants {snp,indel}</code></dt><dd>bcftools only: call snp (default) or indel.</dd>
+<dt><code>--help-all</code></dt><dd>Show this help with the advanced options too, and exit.</dd>
+</dl>
+<h2>Global options</h2>
+<dl class="options">
+<dt><code>-i/--input, -o/--outdir, --genome, --ref, -t/--threads, -m/--memory,</code></dt><dd>&nbsp;</dd>
+<dt><code>--json, --quiet, --debug, --config, --network and the other global options</code></dt><dd>&nbsp;</dd>
+<dt><code>are accepted before or after the command; &#x27;wgsextract --help&#x27; lists them</code></dt><dd>&nbsp;</dd>
+<dt><code>all.</code></dt><dd>&nbsp;</dd>
+</dl>
+<h2>Resuming</h2>
+<p>Completed steps are recorded in &lt;output&gt;.steps.json and skipped when a rerun&#x27;s inputs, settings and tools are unchanged. --dry-run Print planned/skipped steps and exit. --force, --no-resume Rerun all steps, ignoring prior completions. --force-step STEP Rerun STEP and the steps that use its outputs (repeatable). Steps: stage_reads, make_examples, call_variants, postprocess_variants. 9 advanced options not shown; &#x27;wgsextract call small --help-all&#x27; lists them.</p>
+<h2>Certification</h2>
+<p>Tested. Caller dispatch and VCF outputs tested on fixtures. <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_vcf_callers.py">Test evidence</a></p>
+<h2>Examples</h2>
+<pre><code>wgsextract call small --input sample.cram
+wgsextract call small --input sample.cram --variants indel
+wgsextract call small --caller deepvariant --input sample.cram
+outputs (in the output directory unless noted):
+snps.vcf.gz by default, indels.vcf.gz with --variants indel, or a caller-
+specific VCF, all indexed.</code></pre>
+<h2>Needs</h2>
+<p>samtools, tabix; depending on options and inputs, also: bcftools, bgzip, docker, freebayes, gatk, rgatk, run_clair3.sh, run_deepvariant, wgse-clair3, wgse-deepvariant; hours on a 30x genome.</p>
+<p class="doc-source">Generated from <code>wgsextract call small --help</code>, version 0.17.2.</p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

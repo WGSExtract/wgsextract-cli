@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>WGS Extract 0.16.1 | WGS Extract</title>
+  <meta name="description" content="WGS Extract 0.16.1">
+  <link rel="preload" href="../../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../../index.html"><img src="../../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../../get.html">Get WGS Extract</a></li>
+        <li><a href="../../files.html">File types</a></li>
+        <li><a href="../../docs.html">Docs</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../releases.html">Releases</a> / <span aria-current="page">WGS Extract 0.16.1</span></nav>
+      <article class="doc">
+<h1 id="wgs-extract-0161">WGS Extract 0.16.1</h1>
+<p>WGS Extract 0.16.1 supersedes the unpublished 0.16.0 candidate, carrying everything in the <a href="v0.16.0.html">0.16.0 release notes</a> since <a href="v0.15.0.html">v0.15.0</a> (diploid FASTA parity, chromosome painting, regional ancestry breakdowns, unified folder scans, and New UI tasks/consent prompts) plus <code>extract hirisplex-s</code> export, low-coverage ancestry calibration fixes, sambamba indexing/conversion fallback, online-only checksum disclosures, and shared guided task layouts in the New UI.</p>
+<h2 id="new">New<a class="heading-anchor" href="#new" aria-label="Link to section">#</a></h2>
+<ul>
+<li><code>extract hirisplex-s</code> exports HIrisPlex-S genotypes from a BAM/CRAM, VCF, diploid FASTA or microarray file for Erasmus MC's third-party eye, hair and skin colour calculator. The export reports missing and low-coverage markers. WGS Extract makes no prediction and sends nothing; uploading the CSV yourself sends these genotypes to Erasmus MC (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2169" target="_blank" rel="noopener noreferrer">#2169</a>).</li>
+</ul>
+<h2 id="fixes">Fixes<a class="heading-anchor" href="#fixes" aria-label="Link to section">#</a></h2>
+<ul>
+<li><code>ancestry admixture</code> no longer shifts its shares by several points on low-coverage BAM/CRAM files, such as 2x genomes. It now fits each sample's read error rate instead of assuming 1%. With <code>--paint</code>, a BAM/CRAM below 15x is read directly rather than through unreliable diploid calls. The manifest adds <code>ancestry_panel_depth</code> and <code>ancestry_read_error</code>, and confidence is at most medium below 1x. Rerun low-coverage files to update their shares; the sample workspace needs a rerun for any file's ancestry to show again (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2257" target="_blank" rel="noopener noreferrer">#2257, shifts at lower coverage</a>).</li>
+<li>Server jobs now ask before opening online-only dFASTA indexes (<code>.fai</code> and <code>.gzi</code>) and refuse to open an index that became online-only after admission unless it was approved (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2293" target="_blank" rel="noopener noreferrer">#2293</a>).</li>
+<li>The server now lists the exact online-only files it needs to resume a reference genome or gene map download, or to check the integrity of a reference resource with <code>ref status --verify-resource</code>. These checks can read the listed files after you approve them (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2538" target="_blank" rel="noopener noreferrer">#2538</a>).</li>
+<li>Ancestry painting preflight now reports a missing chromosome painting reference and offers it for download before the job starts. Ancestry estimates without painting can still run without that file (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2539" target="_blank" rel="noopener noreferrer">#2539, missing painting reference</a>).</li>
+<li><code>extract hirisplex-s</code> reports filtered gVCF reference blocks and blocks without a required minimum depth as missing/unusable, not low coverage. Both still produce <code>NA</code> in the CSV (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2563" target="_blank" rel="noopener noreferrer">#2563, gVCF block depth</a>).</li>
+<li>BAM indexing and conversion now retry once with samtools if sambamba crashes, as <code>reads sort</code> already does. This keeps targeted Y calls from failing when sambamba crashes while indexing the temporary BAM. The retry logs the crash signal and does not run after a cancellation or an ordinary tool failure (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2565" target="_blank" rel="noopener noreferrer">#2565, sambamba crash fallback</a>).</li>
+<li>The local server now asks before <code>vcf annotate</code> opens an online-only annotation table or index inferred from the reference library. Sibling annotators also refuse to open tracks that were not part of the approval (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2571" target="_blank" rel="noopener noreferrer">#2571</a>).</li>
+<li>Server jobs for <code>analyze comprehensive</code> ask before opening online-only annotation tracks, indexes, or download receipts. VCF annotation also lists possible tables when only the VCF records identify the build, accounts for paths containing <code>..</code>, and suggests setting <code>ann_vcf</code> when an annotation search folder cannot be listed (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/2584" target="_blank" rel="noopener noreferrer">#2584, annotation consent</a>).</li>
+</ul>
+<h2 id="desktop-app">Desktop app<a class="heading-anchor" href="#desktop-app" aria-label="Link to section">#</a></h2>
+<h3 id="changed">Changed<a class="heading-anchor" href="#changed" aria-label="Link to section">#</a></h3>
+<ul>
+<li>Microarray files, Convert and Ancestry and lineage now share a task layout with a consistent source-file card and a shortcut to a person's Tasks list when working with their files. The full forms stay under <strong>All options</strong>, and closing the section no longer clears the settings entered there. Convert shows its main action without opening <strong>All options</strong>, and the full forms scroll with the page while keeping their actions within reach.</li>
+</ul>
+<h3 id="fixed">Fixed<a class="heading-anchor" href="#fixed" aria-label="Link to section">#</a></h3>
+<ul>
+<li>Opening <strong>All options</strong> in Microarray files, Convert and Ancestry and lineage no longer shows a second source picker or replaces the run controls. Advanced settings apply to the same run and are kept when you close the section.</li>
+</ul>
+<p><strong>Full changelog:</strong> <a href="https://github.com/WGSExtract/wgsextract-cli/compare/v0.16.0...v0.16.1" target="_blank" rel="noopener noreferrer">https://github.com/WGSExtract/wgsextract-cli/compare/v0.16.0...v0.16.1</a></p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/release-notes/v0.16.1.md">docs/release-notes/v0.16.1.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../../releases.html" aria-current="page">Releases</a></li>
+        <li><a href="../../about.html">About</a></li>
+        <li><a href="../../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

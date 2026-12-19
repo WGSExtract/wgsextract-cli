@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Export genotypes for the HIrisPlex-S calculator | WGS Extract</title>
+  <meta name="description" content="Export genotypes for the HIrisPlex-S calculator">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Export genotypes for the HIrisPlex-S calculator</span></nav>
+      <article class="doc">
+<h1 id="export-genotypes-for-the-hirisplex-s-calculator">Export genotypes for the HIrisPlex-S calculator</h1>
+<p><code>wgsextract report hirisplex-s</code> writes a CSV for the <a href="https://hirisplex.erasmusmc.nl/" target="_blank" rel="noopener noreferrer">third-party HIrisPlex-S calculator</a>, run by Erasmus MC. <strong>WGS Extract makes no eye, hair or skin colour prediction. It sends nothing and does not open the website.</strong> If you choose to open the website and upload the CSV, you send the genotypes in the file to Erasmus MC. Read their terms before uploading. The CSV has no personal name or path inside; it uses the same <code>sample</code> identifier for everyone. The filename may still identify the sample, so rename the file before sharing it if needed. Share only the CSV, not the local result manifest.</p>
+<pre><code class="language-sh">wgsextract report hirisplex-s --input sample.vcf.gz
+wgsextract report hirisplex-s --input sample.cram --ref GRCh38.fa --outdir export
+wgsextract report hirisplex-s --input microarray.txt.gz --build GRCh37</code></pre>
+<p>The export reads one local BAM or CRAM (with its index and matching indexed reference FASTA), VCF/BCF (select a sample with <code>--sample</code> for a multi-sample file), indexed <a href="diploid-consensus-fasta.html">diploid FASTA</a> (<code>.dfna</code>, or BGZF with <code>.fai</code> and <code>.gzi</code>), or supported <a href="microarray.html">microarray file</a> (plain text, gzip, or ZIP). Coordinates are supported on GRCh37, GRCh38 and T2T CHM13 v2.0 primary autosomes, with or without the <code>chr</code> prefix. Use <code>--build</code> if the input has no assembly metadata or its build could only be guessed. Microarray files must match the marker's rsID and position; use files with forward-strand genotypes or a recognised vendor-strand correction. Recognised forward-strand commercial exports (such as 23andMe, AncestryDNA, FamilyTreeDNA, MyHeritage, Living DNA and SelfDecode, identified from the file header, a forward/plus strand declaration, or a matched chip revision) keep the palindromic markers <code>rs1805009</code>, <code>rs16891982</code>, <code>rs6119471</code> and <code>rs1545397</code>. Generic files whose strand cannot be identified, or files marked non-forward (for example <code># strand: reverse</code>), report those four markers as <code>NA</code> with an unknown-strand warning unless a <code># strand: forward</code> (or forward/plus strand) header line is present. Add <code># strand: forward</code> only to a copy whose genotypes you have verified are on the forward strand for that build.</p>
+<p>The file <code>&lt;input&gt;_hirisplex-s.csv</code> follows the <a href="https://hirisplex.erasmusmc.nl/examples/hirisplexs.csv" target="_blank" rel="noopener noreferrer">calculator's upload template</a>: the header contains <code>sampleid</code> and 41 marker columns, and the single data row contains allele counts (<code>0</code>, <code>1</code>, <code>2</code>) or <code>NA</code>. The results list markers that are missing/unusable and those with low coverage separately; both are <code>NA</code> in the CSV. A BAM/CRAM or a VCF with usable sample depth at the site uses a default minimum of 10 reads (<code>--min-dp</code> overrides it). A VCF record without depth, a microarray file, or a diploid FASTA cannot be checked for low coverage. BAM/CRAM calls also require genotype quality of at least 20. The exporter uses the gap in genotype likelihoods (<code>PL</code>) for reference calls where bcftools does not emit <code>GQ</code>. The caller caps depth at 250 per input; <code>--min-dp</code> above 250 is rejected for BAM/CRAM. The pileup uses mapping quality of at least 10 and base quality of at least 13. VCF site filters other than <code>PASS</code> or <code>.</code> and sample-level <code>FORMAT/FT</code> values other than <code>PASS</code> make a genotype <code>NA</code> (the <code>FT</code> field may be absent). Absent SNPs, ambiguous calls and unsupported alleles are also <code>NA</code>; the exporter does not expand gVCF blocks into SNP genotypes. A gVCF reference block used to assess the insertion needs <code>MIN_DP</code> when <code>--min-dp</code> is greater than zero. Filtered blocks and blocks without a required minimum depth are missing/unusable, not low coverage.</p>
+<h2 id="panel-sources-and-allele-orientation">Panel sources and allele orientation<a class="heading-anchor" href="#panel-sources-and-allele-orientation" aria-label="Link to section">#</a></h2>
+<ul>
+<li>Walsh et al., <a href="https://doi.org/10.1007/s00439-017-1808-5" target="_blank" rel="noopener noreferrer"><em>Global skin colour prediction from DNA</em></a> (2017), Table 1, and Chaitanya et al., <a href="https://doi.org/10.1016/j.fsigen.2018.04.004" target="_blank" rel="noopener noreferrer"><em>The HIrisPlex-S system for eye, hair and skin colour prediction from DNA</em></a> (2018), Table 1, describe the marker set and assayed alleles.</li>
+<li>GRCh37 and GRCh38 sites use <a href="https://www.ncbi.nlm.nih.gov/snp/" target="_blank" rel="noopener noreferrer">dbSNP</a> genomic placements (1-based), from RefSNP and <a href="https://rest.ensembl.org/documentation/info/variation_id" target="_blank" rel="noopener noreferrer">Ensembl's dbSNP mappings</a>. T2T CHM13 v2.0 positions are unique, same-strand primary chromosome mappings from UCSC's <a href="https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/hg38ToHs1.over.chain.gz" target="_blank" rel="noopener noreferrer">hg38ToHs1 chain</a>, with reference alleles checked against UCSC hs1 sequence. These coordinates are bundled; nothing is fetched at run time.</li>
+<li>The <a href="https://hirisplex.erasmusmc.nl/pdf/hirisplex.erasmusmc.nl.pdf" target="_blank" rel="noopener noreferrer">Erasmus MC manual</a> and upload template specify what the calculator counts. The counted allele is not always the reference or alternate allele and may be named on the opposite strand. For example, forward <code>A</code> is counted for <code>rs12913832_T</code>, and forward <code>G</code> for <code>rs6119471_C</code>, as the manual's strand note explains.</li>
+<li>The panel has 40 SNPs plus the MC1R single-A insertion, <code>rs312262906</code> (N29insA, <a href="https://www.ncbi.nlm.nih.gov/snp/rs796296176" target="_blank" rel="noopener noreferrer">merged into rs796296176</a>). In VCF/BCF, the record must include an allele matching this insertion, or explicitly call homozygous reference across the entire repeat and both flanks (for example, a covering gVCF reference block or a spanning all-sites record). SNP-only records and unrelated indels cannot establish a zero dosage. For a BAM/CRAM zero dosage, usable reads from at least <code>--min-dp</code> distinct fragments (and at least one even with <code>--min-dp 0</code>) must span and match the repeat and both flanks without an indel there. Coverage at individual bases is not enough. A generic microarray <code>I/D</code> genotype cannot identify which repeat allele was measured, so that marker is <code>NA</code> for microarray files.</li>
+</ul>
+<p>The Python API is <code>api.report.hirisplex_s</code>; the local server advertises it as <code>report/hirisplex-s</code>. Neither provides a prediction or an upload operation.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hirisplex-s.md">docs/hirisplex-s.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

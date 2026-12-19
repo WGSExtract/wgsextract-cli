@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Diploid Consensus FASTA (.dfna) | WGS Extract</title>
+  <meta name="description" content="Diploid Consensus FASTA (.dfna)">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Diploid Consensus FASTA (.dfna)</span></nav>
+      <article class="doc">
+<h1 id="diploid-consensus-fasta-dfna">Diploid Consensus FASTA (<code>.dfna</code>)</h1>
+<p>The <code>.dfna</code> (<strong>diploid FASTA nucleic acid</strong>) format is a coordinate-preserving multi-FASTA standard in the <strong>RAW</strong> category for exchanging quality-processed 30x WGS diploid genotype calls — serving the same simple, self-contained role for whole-genome sequencing that consumer microarray RAW files serve for SNP chips.</p>
+<h2 id="commands">Commands<a class="heading-anchor" href="#commands" aria-label="Link to section">#</a></h2>
+<pre><code class="language-bash"># Convert a gVCF (or VCF) to a bgzipped, faidx-indexed diploid consensus .dfna.gz
+wgsextract consensus dfasta --input sample.g.vcf.gz --ref hs38.fa.gz
+
+# Apply depth/GQ thresholds before stripping quality fields
+wgsextract consensus dfasta --input sample.g.vcf.gz --ref hs38.fa.gz --min-dp 10 --min-gq 20
+
+# Reconstruct a standard bgzipped, tabix-indexed gVCF from a .dfna / .dfna.gz
+wgsextract consensus to-gvcf --input sample.dfna.gz --ref hs38.fa.gz
+
+# Emit haploid genotypes (0/1/.) on haploid contigs when converting back
+wgsextract consensus to-gvcf --input sample.dfna.gz --ref hs38.fa.gz --haploid-contigs chrY,chrM</code></pre>
+<p><code>consensus dfasta</code> also takes a BAM/CRAM: it first calls the sample's gVCF into the output folder (<code>bcftools.g.vcf.gz</code>, as <code>call all --reference-evidence gvcf</code> writes it), then converts that, in one run.</p>
+<pre><code class="language-bash">wgsextract consensus dfasta --input sample.cram --ref hs38.fa.gz</code></pre>
+<p>In the desktop app, <strong>Tasks: Generate dFASTA</strong> makes a .dfna from a BAM/CRAM or a gVCF: choose the input type, then the file. <strong>RAW: Extract &amp; Transform</strong> turns a .dfna back into a gVCF, under <strong>dFASTA to gVCF</strong>.</p>
+<h2 id="encoding-table">Encoding table<a class="heading-anchor" href="#encoding-table" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Code</th><th>Standard IUPAC</th><th><code>.dfna</code> diploid meaning</th><th>Unordered alleles</th></tr></thead>
+<tbody>
+<tr><td><code>A</code>, <code>C</code>, <code>G</code>, <code>T</code></td><td>Concrete base</td><td>Homozygous (or haploid) base</td><td><code>AA</code>, <code>CC</code>, <code>GG</code>, <code>TT</code></td></tr>
+<tr><td><code>R</code>, <code>Y</code>, <code>S</code>, <code>W</code>, <code>K</code>, <code>M</code></td><td>2-base ambiguity</td><td>Heterozygous SNV</td><td><code>AG</code>, <code>CT</code>, <code>CG</code>, <code>AT</code>, <code>GT</code>, <code>AC</code></td></tr>
+<tr><td><code>B</code>, <code>D</code>, <code>H</code>, <code>V</code></td><td>3-base ("not A/C/G/T")</td><td>Heterozygous deletion + base</td><td><code>-A</code>, <code>-C</code>, <code>-G</code>, <code>-T</code></td></tr>
+<tr><td><code>-</code></td><td>Gap</td><td>Homozygous deletion (1 bp per <code>-</code>)</td><td><code>--</code></td></tr>
+<tr><td><code>N</code></td><td>Any base</td><td>Unread / undetermined position in the sample (including reference <code>N</code>)</td><td><code>NN</code></td></tr>
+</tbody>
+</table></div>
+<h3 id="coordinate-preservation-insertion-contigs">Coordinate preservation &amp; insertion contigs<a class="heading-anchor" href="#coordinate-preservation-insertion-contigs" aria-label="Link to section">#</a></h3>
+<ul>
+<li>Every reference chromosome keeps <strong>exact 1:1 coordinate length</strong> with the reference genome (<code>len(seq) == LN</code>). Deletions never shift downstream coordinates.</li>
+<li><strong>Alphabetic case changes only to signal insertions:</strong> lowercasing the 1-based anchor base immediately before the insertion (<code>a, c, g, t, r, y, s, w, k, m, b, d, h, v</code>) indicates that diploid inserted bases live in a trailing insertion contig appended after all reference contigs:
+<ul>
+<li>Header: <code>&gt;&lt;chrom&gt;_&lt;pos&gt; [LN=&lt;len&gt;] [anchor=&lt;chrom&gt;:&lt;pos&gt;]</code></li>
+<li>Homozygous insertion (e.g. <code>C -&gt; CGG</code>, <code>1/1</code>): main seq has <code>c</code>; contig has <code>GG</code>.</li>
+<li>Heterozygous insertion (e.g. <code>C -&gt; CTT</code>, <code>0/1</code>): main seq has <code>c</code>; contig has <code>VV</code> (<code>-T, -T</code>).</li>
+<li>Compound heterozygous insertion (e.g. <code>A -&gt; AGG,AT</code>, <code>1/2</code>): main seq has <code>a</code>; contig has <code>KH</code> (<code>G/T</code>, <code>G/-</code>).</li>
+</ul></li>
+<li>Reference sequence headers use GenBank <code>[key=value]</code> modifiers:
+<ul>
+<li>Every reference contig: <code>&gt;&lt;chrom&gt; [LN=&lt;length&gt;] [M5=&lt;md5&gt;]</code></li>
+<li>First contig also includes <code>[name=&lt;sample&gt;] [assembly_date=&lt;YYYY-MMM-DD&gt;] [reference=&lt;code&gt;] [assembly_type=diploid] [organism=Homo sapiens] [format=wgse-diploid-fasta/1]</code>.</li>
+</ul></li>
+</ul>
+<h2 id="comparison-with-bcftools-consensus---iupac-codes">Comparison with <code>bcftools consensus --iupac-codes</code><a class="heading-anchor" href="#comparison-with-bcftools-consensus---iupac-codes" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Feature</th><th><code>.dfna</code> standard (<code>wgsextract consensus dfasta</code>)</th><th><code>bcftools consensus -I</code> (v1.25)</th></tr></thead>
+<tbody>
+<tr><td>Homozygous &amp; het SNVs / MNVs</td><td><code>ACGT</code> + <code>RYSWKM</code></td><td>Same (<code>ACGT</code> + <code>RYSWKM</code>)</td></tr>
+<tr><td>Raw gVCF (<code>&lt;NON_REF&gt;</code> / <code>&lt;*&gt;</code>)</td><td>Supported natively (with <code>MIN_DP</code>/<code>GQ</code>)</td><td>Fails unless pre-trimmed with <code>bcftools view --trim-alt-alleles</code></td></tr>
+<tr><td>Homozygous deletions</td><td><code>-</code> per base (1:1 reference coordinates)</td><td>Shifts coordinates by default; <code>--mark-del -</code> keeps length but merges hom &amp; het deletions</td></tr>
+<tr><td>Heterozygous deletions</td><td>Overloaded <code>B</code> (<code>-A</code>), <code>D</code> (<code>-C</code>), <code>H</code> (<code>-G</code>), <code>V</code> (<code>-T</code>)</td><td>Applied as homozygous (same <code>-</code> as hom-del); no het-del encoding</td></tr>
+<tr><td>Spanning deletions (<code>*</code> + SNV)</td><td>Encoded accurately (e.g. <code>*,G</code> -&gt; <code>H</code>)</td><td>Skips overlapping SNV record with warning, losing the non-deleted allele</td></tr>
+<tr><td>Insertions</td><td>Lowercase anchor + diploid trailing <code>&lt;chrom&gt;_&lt;pos&gt;</code> contig</td><td>Applied in-situ (breaks coordinates, requires <code>.chain</code>); het insertions applied as homozygous</td></tr>
+<tr><td>Compound het indels (<code>1/2</code>)</td><td>Both alleles preserved (e.g. <code>b</code> + <code>B</code>, or <code>KH</code>)</td><td>Drops shorter allele</td></tr>
+<tr><td>Unread / undetermined sites</td><td>Always <code>N</code> (linear-time buffer initialization; no <code>.</code> symbol)</td><td><code>--absent</code> is $O(n^2)$ on centromeres</td></tr>
+<tr><td>Partial missing (<code>0/.</code>, <code>./1</code>)</td><td>Always homozygous unread (<code>N</code>)</td><td>Emits the single present allele as homozygous</td></tr>
+<tr><td>Header provenance</td><td><code>[LN=...] [M5=...] [name=...] [reference=...]</code></td><td>Bare <code>&gt;&lt;chrom&gt;</code></td></tr>
+</tbody>
+</table></div>
+<h3 id="notes-for-a-future-upstream-bcftools-consensus-pr">Notes for a future upstream <code>bcftools consensus</code> PR<a class="heading-anchor" href="#notes-for-a-future-upstream-bcftools-consensus-pr" aria-label="Link to section">#</a></h3>
+<p>Adding <code>.dfna</code> support natively to <code>bcftools consensus</code> (e.g. a <code>--diploid-fasta</code> mode) would require five focused changes:</p>
+<ol>
+<li>Accept gVCF <code>&lt;NON_REF&gt;</code> / <code>&lt;*&gt;</code> reference blocks (<code>END=</code>) directly without failing the REF length check or requiring <code>--trim-alt-alleles</code>.</li>
+<li>Encode heterozygous deletions as <code>B/D/H/V</code> (<code>-A/-C/-G/-T</code>) instead of applying them as homozygous deletions, and resolve VCF 4.2 spanning <code>*</code> alleles at overlapping SNV positions.</li>
+<li>Add coordinate-preserving insertion output: lowercase the anchor base in the primary contig and emit diploid trailing <code>&lt;chrom&gt;_&lt;pos&gt;</code> contigs (using <code>B/D/H/V</code> for heterozygous insertions) after all reference contigs.</li>
+<li>Mark unread / undetermined sites and partial missing genotypes (<code>0/.</code>, <code>./1</code>) as <code>N</code> in linear time (fixing <code>--absent</code>'s quadratic scan).</li>
+<li>Emit <code>[LN=...] [M5=...]</code> and first-contig assembly metadata modifiers on <code>&gt;</code> headers.</li>
+</ol>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/diploid-consensus-fasta.md">docs/diploid-consensus-fasta.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

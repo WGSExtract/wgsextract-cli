@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Static site generation | WGS Extract</title>
+  <meta name="description" content="Static site generation">
+  <link rel="preload" href="../../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../../index.html"><img src="../../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../../get.html">Get WGS Extract</a></li>
+        <li><a href="../../files.html">File types</a></li>
+        <li><a href="../../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../docs.html">Docs</a> / <a href="../../app/devdocs/index.html">Desktop app developer docs</a> / <span aria-current="page">Static site generation</span></nav>
+      <article class="doc">
+<h1 id="static-site-generation">Static site generation</h1>
+<p>Edit the Markdown pages in <code>site_src/</code>, then run:</p>
+<pre><code class="language-bash">python3 scripts/validate_site_sources.py
+python3 scripts/build_site.py
+open site/index.html</code></pre>
+<p>The generator writes deployable HTML files into <code>site/</code>. It is intentionally small and dependency-free, matching the static-site technique used by the WGSExtract CLI repository: Markdown sources, simple front matter, a Python generator, committed CSS, and generated static HTML output.</p>
+<p>The source check uses the repository's shared front-matter validator. Unlike the <a href="../../docs/site_generation.html">CLI site check</a>, it does not check abbreviation TOML or render generated references.</p>
+<p>The generated site is focused on the public product story: what WGS Extract GUI does, how the TypeScript and Tauri app is put together, and how WGSExtract became the first real app for the toolkit.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/devdocs/site_generation.md">gui/devdocs/site_generation.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../../releases.html">Releases</a></li>
+        <li><a href="../../about.html">About</a></li>
+        <li><a href="../../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

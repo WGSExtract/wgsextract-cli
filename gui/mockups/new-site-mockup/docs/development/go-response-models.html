@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Native response model generation | WGS Extract</title>
+  <meta name="description" content="Native response model generation">
+  <link rel="preload" href="../../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../../index.html"><img src="../../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../../get.html">Get WGS Extract</a></li>
+        <li><a href="../../files.html">File types</a></li>
+        <li><a href="../../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../docs.html">Docs</a> / <a href="../../docs/index.html">Command-line guides</a> / <span aria-current="page">Native response model generation</span></nav>
+      <article class="doc">
+<h1 id="native-response-model-generation">Native response model generation</h1>
+<p><code>scripts/gen_go_responses.py</code> reads <code>src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json</code>. The schema is produced from Python's transport records by <code>scripts/gen_server_contracts.py</code>. Run <code>pixi run python scripts/regen.py</code> to regenerate in dependency order, or add <code>--check</code> to either individual generator to check its outputs without writing. Generation uses only Python's standard library, not a Go schema tool or runtime validator.</p>
+<p><code>tests/test_go_response_models.py</code> checks freshness, repeat generation, stale output detection and schema drift. The existing Go response contract fixtures in <code>daemon/internal/server/response_schema_contract_test.go</code> still validate full and minimal JSON values against the schema. Generated files include a digest of their selected definitions so constraint-only changes also require regeneration.</p>
+<h2 id="generated-inventory">Generated inventory<a class="heading-anchor" href="#generated-inventory" aria-label="Link to section">#</a></h2>
+<p><code>daemon/internal/jobs/responses_generated.go</code> owns these schema definitions (Go names match unless shown):</p>
+<ul>
+<li><code>OnlineOnlyDisclosure</code>, <code>WorkingCopyUsage</code>, <code>JobProgress</code>, <code>RepairHint</code></li>
+<li><code>JobError</code>, <code>FailureAdvice</code>, <code>JobInvocation</code>, <code>JobOrigin</code>, <code>JobQueue</code>, <code>JobInputs</code></li>
+<li><code>ReferenceDownload</code>, <code>JobEvent</code>, <code>JobSummary</code>, <code>JobDetail</code>, <code>JobHistoryUsage</code></li>
+<li><code>Job</code> → <code>JobView</code>, <code>OperationSummary</code></li>
+<li><code>CoverageChromosome</code>, <code>CoverageSummary</code>, <code>LibrarySex</code> → <code>SexEvidence</code></li>
+</ul>
+<p><code>daemon/internal/server/responses_generated.go</code> owns <code>Health</code>, used directly by <code>/v1/health</code>. It also owns the <code>Operations</code> listing envelope, which references existing generated <code>jobs.OperationSummary</code> values. The envelope preserves the previous map's JSON bytes, including null versus empty operation lists. Existing job handlers use the generated job types without adapters. Methods remain in their original source files. <code>Kind</code> and <code>Status</code> stay hand-written because they have domain constants and lifecycle methods. The private ordering fields in <code>JobSummary</code> and <code>JobDetail</code> are generator-owned Go metadata, not public schema properties.</p>
+<p>Go representation choices in the generator preserve the previous field names, integer widths, pointer semantics and <code>omitempty</code> tags. Optional numeric values and selected optional booleans retain explicit zero/false through pointers; optional string and flag fields keep their existing zero-value omission. Schema string literals use Go strings (or existing named types), not runtime enum validation. <code>RepairHint.params</code> retains <code>map[string]any</code> for string/boolean values because Go has no union scalar.</p>
+<p><code>daemon/internal/library/responses_generated.go</code> owns <code>BrowseEntry</code>, <code>LibraryBrowse</code>, <code>LibraryDisk</code> and <code>LibraryDisks</code>, used directly by the browse and disk handlers. <code>GenomeSelection</code> and <code>DiskReservation</code> remain hand-written internal records, not HTTP responses. The same generated file owns the mutation responses <code>LibraryRevision</code>, <code>LibraryPersonCreated</code>, <code>LibraryPersonRemoved</code>, <code>LibraryRegistration</code> and <code>LibraryFileMoved</code>. Mutation request structs remain hand-written. <code>LibraryAvatar</code> is generated too; its timestamp remains <code>int64</code>, its entity-tag field remains <code>ETag</code>, and its <code>Clone</code> method stays in <code>photo.go</code>. <code>LibraryRemovableFile</code> and <code>LibraryRemovableOutputs</code> are generated and used by the removable-output listing handler. Their required slice fields retain null versus empty-array serialization. <code>DeleteOutputsRequest</code> remains a request; <code>DeleteOutputsResult</code> is not present in the checked-in response schema.</p>
+<p>Library <code>CoverageChromosome</code>, <code>CoverageSummary</code> and <code>LibrarySex</code> are generated separately from their jobs-package counterparts. Existing clone methods stay in <code>types.go</code>. The generator's package-specific field-order metadata preserves the library coverage JSON byte order, while fields and requiredness still come from the schema. Optional numeric values and coverage booleans remain pointers; required chromosomes retain null versus empty-array serialization.</p>
+<p><code>LibrarySelection</code> is generated too; all three selection strings remain required, including empty values. The <code>LibraryPerson</code> and <code>Library</code> inventory envelopes are also generated. Their clone and redaction methods stay in <code>types.go</code>. Required slices preserve null versus empty arrays, and the person envelope retains its existing avatar-before-sex-evidence byte order through package-specific metadata. <code>LibraryFile</code> remains an explicitly mapped, hand-written reference rather than a generated definition; it contains internal metadata and differs from the schema.</p>
+<p>Server <code>LibrarySuggestion</code> and <code>LibrarySuggestionEvidence</code> are generated too. The existing comparison validation and cancellation APIs remain unchanged; the HTTP handler converts their validated reports to the generated response types. Alphabetical field ordering preserves the old map-backed JSON bytes, including nested evidence. Integer-valued fields retain the validator's <code>float64</code> representation rather than narrowing large numbers or changing negative zero. Required nullable reasons remain pointers and required matches retain arrays. Raw-byte snapshots compare the previous map writer and the generated writer.</p>
+<h2 id="exclusions-and-remaining-work">Exclusions and remaining work<a class="heading-anchor" href="#exclusions-and-remaining-work" aria-label="Link to section">#</a></h2>
+<p>This is a partial delivery of #2839 (Go response generation), not completion of every response family:</p>
+<ul>
+<li>Library file inventory and readiness response structs remain hand-written in <code>daemon/internal/library</code>; library scan/import models and remaining response envelopes also await migration. The existing fixture/schema checks still cover them. <code>LibraryFile</code> has schema-only properties (<code>y_sex_evidence</code>, <code>sex_pending</code>, <code>sex_refreshing</code>, <code>person_sources_complete</code>, <code>active_job</code>) absent from its Go declaration. <code>LibraryReadiness</code> also has schema-only properties and different Go representations for repairs and possible sources. Migrating these requires preserving those existing wire differences explicitly.</li>
+<li>Other definitions (capabilities, estimates, operations descriptions, rerun, working-copy lists and variant pages) remain in their existing writers.</li>
+<li>Request definitions included in the shared schema are not response models: <code>LibraryPersonCreate</code>, <code>LibraryPersonUpdate</code>, <code>LibraryConfirmation</code>, <code>LibraryPersonRemove</code>, <code>LibraryVisibility</code>, <code>LibraryBatchVisibility</code>, <code>LibraryPrimaryUpdate</code>, <code>LibraryFileOriginUpdate</code>, <code>LibraryOriginUpdate</code>, <code>LibraryFileMove</code>, <code>LibraryScanRequest</code>, <code>LibraryImportRequest</code> and <code>LibraryImportDecision</code>.</li>
+<li><code>jobs.JobRecord</code> is the durable on-disk job format, not a response schema definition. It deliberately remains hand-written, including its nullable timestamps, ordering metadata and non-serialized sidecar fields. Its nested response values now use generated types. The response schema has <code>Job</code>, <code>JobDetail</code> and <code>JobSummary</code>, not <code>JobRecord</code>; no persistence fields are added to those HTTP definitions. Any separate job-record schema correction must preserve that distinction.</li>
+<li>Internal worker protocol, receipts, caches, preflight requests and operation specifications are not HTTP response DTOs and are not generated here.</li>
+</ul>
+<p>Server <code>Jobs</code> and <code>DetailedJobs</code> own the native <code>/v1/jobs</code> list envelopes, using existing generated <code>jobs.JobSummary</code> and <code>jobs.JobDetail</code> values. Required lists retain null versus empty arrays, and the ETag writer remains unchanged. Source candidate lists and Next's local completion/remote projections remain separate wire shapes, not replacements for these schema envelopes.</p>
+<p>Server <code>JobHistoryRemoved</code> owns both native job-history removal replies (batch POST and single-job DELETE). Its required removed-ID list preserves null, empty arrays and ID order. History storage and removal semantics are unchanged.</p>
+<p>Library <code>LibraryAvatarUpdate</code> and <code>LibraryAvatarRemoval</code> own the native photo upload/delete reply envelopes. Both retain avatar pointers; a successful upload returns an avatar, while deletion may return null or a fallback photo. The update pointer also preserves the former map's null serialization. Deletion fields are alphabetically ordered, matching the old map, while nested avatars keep their existing struct order. Photo storage and discovery are unchanged.</p>
+<h3 id="open-shape-preflight-responses-need-a-contract-decision">Open-shape preflight responses need a contract decision<a class="heading-anchor" href="#open-shape-preflight-responses-need-a-contract-decision" aria-label="Link to section">#</a></h3>
+<p>Operation descriptions and capabilities cannot be migrated solely by replacing the current map writers. <code>PythonPreflightEvaluator.DescribeOperation</code> and <code>Capabilities</code> in <code>daemon/internal/jobs/preflight.go</code> decode into <code>map[string]any</code> and reject only invalid JSON or a null object. They accept <code>{}</code>, extra properties such as <code>{&quot;extra&quot;:&quot;worker&quot;}</code>, and wrong field types such as <code>{&quot;op&quot;:false}</code> or <code>{&quot;logical_cpus&quot;:&quot;unknown&quot;}</code>. Generated schema structs would add missing required keys, remove extras or change those values. The owner must decide whether to tighten the validator to the schema or keep these responses open. No validator or wire behavior is changed here.</p>
+<p>The same object-only decoding applies to <code>Estimate</code>, <code>ListWorkingCopies</code>, <code>RemoveWorkingCopy</code>, <code>LibraryImport</code> and variant lookup (<code>RunLookupQuery</code>). Quick scan decoding uses a struct with map-valued plan/progress; deep scan messages also retain arbitrary map properties. These families need a shape decision before migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun GET returns the unvalidated description map; internal rerun-plan parsing is not a validator for that public reply. Source-filtered and Next job lists use distinct projections (including Next's <code>complete</code> key), outside <code>Jobs</code>/<code>DetailedJobs</code>.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/development/go-response-models.md">docs/development/go-response-models.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../../releases.html">Releases</a></li>
+        <li><a href="../../about.html">About</a></li>
+        <li><a href="../../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

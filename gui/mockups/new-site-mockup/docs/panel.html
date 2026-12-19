@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Research panels | WGS Extract</title>
+  <meta name="description" content="Research panels">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Research panels</span></nav>
+      <article class="doc">
+<h1 id="research-panels">Research panels</h1>
+<p>A <strong>research panel</strong> is a file that says which genes, sites and allele combinations you want to examine, and which filters a variant must pass to count. <code>wgsextract health panel check</code> validates one and resolves its genes. <code>health panel audit --research-panel</code> applies it to a genome (<a href="https://github.com/WGSExtract/wgsextract-cli/issues/1287" target="_blank" rel="noopener noreferrer">#1287, declarative research panel audit</a>).</p>
+<blockquote>
+<p><strong>Research use only; not a diagnosis.</strong> A panel records its author's hypotheses. A variant that "qualifies" only passes the panel's filters; nothing in checking or auditing a panel says that it causes or predicts any condition. Every output carries <code>research_only: true</code> and the <code>panel_research_only</code> warning. Don't act on panel results without a clinical genetics professional.</p>
+</blockquote>
+<p>Panels stay on your computer: checking one reads only the file and the gene annotations bundled with the CLI, and contacts no server. WGS Extract ships no clinical panels. If you build one from PanelApp, PharmVar or ClinPGx data, their terms (including CC BY-SA share-alike) apply to your file.</p>
+<h2 id="check-a-panel">Check a panel<a class="heading-anchor" href="#check-a-panel" aria-label="Link to section">#</a></h2>
+<pre><code class="language-console">$ wgsextract health panel check --panel my_panel.toml
+Example research panel (example-panel 0.1.0): a valid wgsextract.panel/1 research panel.
+SHA-256: 9ac1…
+Genes resolved in hg38 (NCBI RefSeq GCF_000001405.40-RS_2025_08):
+  group_a: 6 of 6 genes, 10,776 coding bp
+  group_b: 3 of 4 genes, 4,083 coding bp; not resolved: NOT_A_GENE</code></pre>
+<ul>
+<li>Genes resolve in the panel's <code>build</code>, else hg38; <code>--build hg19</code> or <code>--build t2t</code> resolves them in another build.</li>
+<li>An invalid panel exits 1 with error code <code>panel_invalid</code> and lists every problem with its location (below). <code>--json</code> (or <code>api.health.panel_check</code>) gives the same list in <code>details.problems</code>.</li>
+<li>A valid panel exits 0. <code>details</code> holds the panel's id, version and SHA-256; each gene's resolution, HGNC ID, spans and coding length; each group's effective filters; and the calibration settings.</li>
+<li>The check writes no files.</li>
+</ul>
+<h3 id="warnings">Warnings<a class="heading-anchor" href="#warnings" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>panel_research_only</code></td><td>Always: the research-only disclaimer.</td></tr>
+<tr><td><code>panel_gene_unresolved</code></td><td>A name is no gene in the bundled annotation (with close symbols when there are some). The audit leaves it out.</td></tr>
+<tr><td><code>panel_gene_ambiguous</code></td><td>A synonym of several genes. Give the symbol.</td></tr>
+<tr><td><code>panel_gene_alias</code></td><td>A synonym of one gene, which is used instead.</td></tr>
+<tr><td><code>panel_gene_noncoding</code></td><td>The gene has no coding sequence, so coding filters can't qualify its variants.</td></tr>
+<tr><td><code>panel_haplotype_pharmcat_gene</code></td><td>A haplotype watches a gene whose star alleles PharmCAT calls. The watch is allowed, but <code>wgsextract health pgx</code> handles that gene's exceptions and copy-number alleles; this watch only matches the panel's combinations.</td></tr>
+<tr><td><code>panel_build_differs</code></td><td><code>--build</code> differs from the panel's build, so its sites and haplotypes can't be audited on that build.</td></tr>
+</tbody>
+</table></div>
+<h2 id="export-a-gene-bed">Export a gene BED<a class="heading-anchor" href="#export-a-gene-bed" aria-label="Link to section">#</a></h2>
+<p><code>health panel bed --panel FILE</code> takes the resolved genes from a JSON or TOML panel's groups and haplotype watches, skipping unresolved names with warnings. It doesn't turn standalone sites into gene targets. You can also give <code>--genes</code>, <code>--gene-file</code> or <code>--preset</code>. Coordinates use <code>--build</code>, the identified <code>--ref</code> build, the panel's build, or hg38, in that order.</p>
+<p>By default, the BED is padded by 100 kb per side and merged for adaptive sampling. Use <code>--no-merge</code> for exact RefSeq spans, with the canonical gene symbol in column 4. Padding is then zero; nonzero <code>--pad-kb</code> and presets that define multi-gene spans are rejected. Overlapping genes stay separate:</p>
+<pre><code class="language-console">wgsextract health panel bed --genes CYP21A2,TNXB --no-merge</code></pre>
+<h2 id="the-format-wgsextractpanel1">The format: <code>wgsextract.panel/1</code><a class="heading-anchor" href="#the-format-wgsextractpanel1" aria-label="Link to section">#</a></h2>
+<p>A panel is TOML (<code>.toml</code>) or the same structure in JSON (<code>.json</code>). Both are checked against one schema, <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/src/wgsextract_cli/assets/schemas/wgsextract.panel.1.schema.json" target="_blank" rel="noopener noreferrer"><code>wgsextract.panel.1.schema.json</code></a>, which editors can use for completion. Every key is checked; an unknown key is an error, never ignored. No key holds an expression.</p>
+<pre><code class="language-toml">schema = &quot;wgsextract.panel/1&quot;
+id = &quot;example-panel&quot;                 # lower-case letters, digits and &#x27;-&#x27;
+name = &quot;Example research panel&quot;
+version = &quot;0.1.0&quot;                    # your version; outputs also record the file&#x27;s SHA-256
+build = &quot;GRCh38&quot;                     # coordinates of sites and haplotypes: GRCh38, GRCh37 or CHM13v2.0
+
+[source]                             # free text, copied into outputs, never read
+citation = &quot;Synthetic example&quot;
+
+[defaults]                           # filters for every group; a group may override any
+max_af = 0.003                       # gnomAD allele frequency, as a fraction (not a percentage)
+max_popmax_af = 0.01
+pass_only = true                     # default true
+min_confidence = &quot;moderate&quot;          # high, moderate or low
+missing_scores = &quot;unscored&quot;          # unscored (default) or drop
+
+[[defaults.qualify]]                 # OR between clauses ...
+impacts = [&quot;HIGH&quot;]
+[[defaults.qualify]]                 # ... AND inside one
+consequences = [&quot;missense_variant&quot;]
+min_revel = 0.5
+[[defaults.qualify]]
+min_spliceai = 0.2
+
+[[groups]]
+id = &quot;group_a&quot;
+name = &quot;Group A&quot;
+genes = [&quot;GENE1&quot;, &quot;GENE2&quot;, &quot;HGNC:613&quot;]   # symbols, unique synonyms or HGNC IDs
+recessive = [&quot;GENE2&quot;]                    # a subset of genes: report cis/trans and biallelic state
+[groups.overrides]
+max_af = 0.001
+
+[[sites]]                            # one site to watch
+id = &quot;site_1&quot;
+locus = &quot;GRCh38:chr1:1000000:G&gt;A&quot;    # BUILD:CHROM:POS:REF&gt;ALT, 1-based
+rsid = &quot;rs123&quot;                       # optional
+
+[[haplotypes]]                       # named allele combinations over sites on one chromosome
+id = &quot;hap_1&quot;
+gene = &quot;GENE3&quot;
+sites = [&quot;GRCh38:chr19:2000000:T&quot;, &quot;GRCh38:chr19:2000138:C&quot;]   # BUILD:CHROM:POS:REF
+alleles = { a = [&quot;C&quot;, &quot;T&quot;], b = [&quot;T&quot;, &quot;T&quot;], c = [&quot;T&quot;, &quot;C&quot;] }
+
+[calibration]                        # all optional
+null_sets = 1000                     # 100 to 100000; default 1000
+match_on = [&quot;callable_cds_bp&quot;]       # default; see the gnomAD option below
+bins = 20                            # 2 to 100; default 20
+seed = 1287                          # default 0
+exclude_genes = [&quot;GENE4&quot;]            # optional: never draw these as controls</code></pre>
+<p>A panel needs at least one group, site or haplotype.</p>
+<h3 id="filters">Filters<a class="heading-anchor" href="#filters" aria-label="Link to section">#</a></h3>
+<p><code>[defaults]</code> sets the filters of every group, and a group's <code>[groups.overrides]</code> replaces any of them for that group. <code>qualify</code> is replaced whole, not merged. Every group needs <code>qualify</code> clauses, from the defaults or its overrides.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Key</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td><code>max_af</code></td><td>Keep variants whose gnomAD allele frequency is at most this fraction (0–1). A variant without a frequency is kept and flagged.</td></tr>
+<tr><td><code>max_popmax_af</code></td><td>The same for the highest population frequency, where the table has one.</td></tr>
+<tr><td><code>pass_only</code></td><td>Require FILTER <code>PASS</code> unless <code>missing_filter</code> allows an unset FILTER. Default <code>true</code>.</td></tr>
+<tr><td><code>min_confidence</code></td><td>The lowest <a href="variant-confidence.html">confidence label</a> kept: <code>high</code>, <code>moderate</code> or <code>low</code>.</td></tr>
+<tr><td><code>missing_filter</code></td><td>With <code>pass_only</code>, <code>drop</code> (default) or <code>keep</code> records with FILTER <code>.</code> (not applied). <code>keep</code> still rejects named filters such as <code>LowQual</code>.</td></tr>
+<tr><td><code>missing_confidence</code></td><td>With <code>min_confidence</code>, <code>drop</code> (default) or <code>keep</code> records with no confidence label. <code>keep</code> still rejects labels below the minimum.</td></tr>
+<tr><td><code>missing_scores</code></td><td>What to do when a clause needs a score the variant lacks: <code>unscored</code> (list it, never count it; the default) or <code>drop</code>.</td></tr>
+<tr><td><code>score_order</code></td><td>Optional fallback order over the listed predictors (<code>revel</code>, <code>alphamissense</code>, <code>cadd_phred</code>, <code>spliceai</code>). Unlisted predictors are evaluated independently.</td></tr>
+<tr><td><code>exclude_clinvar_benign</code></td><td>When <code>true</code>, veto an otherwise qualifying allele with an unambiguous allele-matched ClinVar germline benign or likely benign aggregate. Default <code>false</code>.</td></tr>
+<tr><td><code>qualify</code></td><td>Clauses; a variant qualifies when it passes any clause.</td></tr>
+</tbody>
+</table></div>
+<p>A clause passes when the variant passes every condition in it:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Key</th><th>Passes when</th></tr></thead>
+<tbody>
+<tr><td><code>impacts</code></td><td>The impact is one of <code>HIGH</code>, <code>MODERATE</code>, <code>LOW</code>, <code>MODIFIER</code>.</td></tr>
+<tr><td><code>consequences</code></td><td>The consequence is one of these Sequence Ontology terms (<code>missense_variant</code>).</td></tr>
+<tr><td><code>min_revel</code>, <code>min_alphamissense</code>, <code>min_spliceai</code></td><td>The score is at least this (0–1).</td></tr>
+<tr><td><code>min_cadd_phred</code></td><td>The CADD PHRED score is at least this (0–100).</td></tr>
+<tr><td><code>weight</code></td><td>Not a condition: a passing clause contributes this weight (0–1, default 1). The ALT takes the largest passing weight. A zero-weight ALT still qualifies and is counted in the raw results.</td></tr>
+</tbody>
+</table></div>
+<p>Scores use three-valued logic. A failed condition rules out its clause even if that clause also needs a missing score. A passing clause qualifies the variant regardless of what other clauses say. If no clause passes and one is undecided, the variant is <code>unscored</code>, listed but never counted by default.</p>
+<p>With <code>score_order</code>, every score-bearing clause must test exactly one predictor. For predictors in the list, the first finite, in-range score on the ALT wins, even if it is zero, fails its threshold, or has no applicable clause for that ALT. Other listed predictors' clauses are disabled. If no listed score is valid, applicable listed clauses use the missing-score logic above.</p>
+<p>Omission from <code>score_order</code> is meaningful: a clause for an unlisted predictor uses its own score, regardless of which listed score wins. A missing, non-finite, or out-of-range value is missing, not zero. An independent clause still has to meet its own conditions and the group-wide filters. For example, these clauses let a splice prediction qualify an ALT separately from the missense fallback:</p>
+<pre><code class="language-toml">[defaults]
+score_order = [&quot;revel&quot;, &quot;alphamissense&quot;, &quot;cadd_phred&quot;]
+qualify = [
+  { consequences = [&quot;missense_variant&quot;], min_revel = 0.5 },
+  { consequences = [&quot;missense_variant&quot;], min_alphamissense = 0.5 },
+  { consequences = [&quot;missense_variant&quot;], min_cadd_phred = 25 },
+  { min_spliceai = 0.8 }
+]</code></pre>
+<p>Listing <code>spliceai</code> instead keeps it in the fallback order. Older CLI versions reject panels that combine an order with an unlisted score clause. The example thresholds are not defaults. <code>min_spliceai</code> tests the ALT's <code>spliceai_max</code>; if its row gene was not scored, that value may come from another gene. A hit does not establish a splice effect in the counted gene or transcript. Predictor values are not interchangeable probabilities. See the <a href="variant-table.html#in-silico-scores">score annotation notes</a> for local inputs and track-specific terms.</p>
+<p>The ClinVar veto uses the direct germline <code>CLNSIG</code>, ClinVar Variation ID and review annotation written by local <code>annotate clinvar</code> matching. The evidence must be ALT-specific: <code>annotate clinvar</code> now writes a per-ALT germline tag so scalar fields copied by VCF splitting don't qualify as independent evidence. Re-run local <code>annotate clinvar</code> matching if an older VCF lacks this evidence. It accepts exact benign, likely benign or combined benign/likely benign aggregates only. VEP-only <code>CLIN_SIG</code>, ambiguous multiallelic fields, conflicting assertions, pathogenicity and missing evidence never veto an ALT. Missing annotation does not imply benignity. The audit lists vetoed ALTs and warns when the group has no usable matched annotation. When a missing FILTER or confidence policy is explicit and active, the audit counts missing labels on observed group ALTs and warns when it finds any; these counts precede other filters. No annotation or downloads are done by these options.</p>
+<h3 id="optional-weighted-burden">Optional weighted burden<a class="heading-anchor" href="#optional-weighted-burden" aria-label="Link to section">#</a></h3>
+<p>Set <code>weight</code> on qualifying clauses or set a group-level <code>dosage</code> table to enable weighted burden for that group. For example, after a panel's header:</p>
+<pre><code class="language-toml">[defaults]
+score_order = [&quot;revel&quot;, &quot;cadd_phred&quot;]
+qualify = [
+  { min_revel = 0.75, weight = 1.0 },
+  { min_revel = 0.5, weight = 0.5 },
+  { min_cadd_phred = 25, weight = 0.5 }
+]
+
+[[groups]]
+id = &quot;example&quot;
+genes = [&quot;MTHFR&quot;]
+dosage = { het = 0.5, hom = 1.0, trans = 1.0, cis = 0.5, phase_unknown = 0.5 }</code></pre>
+<p>Each qualifying ALT contributes <code>called copies × clause weight × dosage multiplier</code>. Dosage multipliers range from 0 to 1; an omitted category uses</p>
+<ol>
+<li>A complete diploid homozygous ALT (<code>hom</code>) contributes two copies. A</li>
+</ol>
+<p>complete haploid ALT contributes one copy with multiplier 1 and doesn't affect the dosage category of diploid hits. Incomplete and polyploid calls use <code>phase_unknown</code> and prevent phase comparisons across records.</p>
+<p>Two qualifying ALTs in a complete diploid <code>1/2</code> call use <code>trans</code> even without a phase set or when other calls are unresolved. Otherwise, a lone diploid heterozygote uses <code>het</code> if there are no qualifying incomplete or polyploid calls. Multiple diploid heterozygotes use <code>cis</code> or <code>trans</code> only when all are phased on the same contig in the same explicit phase set and there are no qualifying incomplete or polyploid calls. In that block, if all are on one copy they use <code>cis</code>; if both copies have hits they use <code>trans</code>. Heterozygotes that meet none of these rules use <code>phase_unknown</code>. Dosage categories never stack. Only qualifying ALTs are considered after vetoes, including zero-weight ALTs. The gene's separate biallelic evidence summary can report a demonstrated pair even when other hits are unresolved.</p>
+<p>Set <code>max_gene_weight</code> in a group's <code>dosage</code> to cap each gene's total small-variant weight. For example, <code>dosage = { max_gene_weight = 1.0 }</code> limits the gene to 1.0; choose a cap that matches the group's weight scale. If the uncapped sum exceeds the cap, the audit scales that gene's per-ALT contributions proportionally. Raw copy counts and phase are unchanged. Matched controls use the same cap. If the cap is the only weight, structural variants can still qualify for the unweighted counts, but do not contribute to the weighted sum. Separate CNV contributions are not capped.</p>
+<p>The audit JSON keeps raw copy counts and adds the applied clause weight, dosage category, multiplier, and contribution for each qualifying ALT. It reports gene-level dosage components and a group total; the allele table adds the four per-ALT fields when at least one group uses weights. Without the new keys the legacy report and allele table are unchanged.</p>
+<h3 id="optional-target-cnv-burden">Optional target-CNV burden<a class="heading-anchor" href="#optional-target-cnv-burden" aria-label="Link to section">#</a></h3>
+<p>Set <code>deletion_weight</code> and/or <code>duplication_weight</code> on a group (0 to 1, default 0). A called CN0 contributes twice the deletion weight, CN1 once, CN2 neither, and CN3+ contributes one duplication weight regardless of the estimated number of extra copies. <code>health panel check</code> validates the weights without reading sample data.</p>
+<p>Before reviewing variants or depth calls, choose a control pool independently of the observed outcomes. <code>health panel bed --no-merge --control-pool N</code> can generate one BED for both the panel genes and controls, with one exact, nonoverlapping, 0-based half-open RefSeq span per row. It selects controls offline, using the bundled conservative GIAB v3.5 segmental-duplication and low-mappability mask. Eligible controls are protein-coding genes with a unique autosomal locus and coding sequence (MANE Select on GRCh38). Selection excludes panel genes and overlaps with targets or other controls. It fails if it cannot select all N. <code>--seed</code> (default 0) makes the selection repeatable. This designs intervals; depth, callability and availability of matched controls still depend on the sample. With <code>--panel</code>, the control BED must use the declared panel build, if any. Use the same design and WGS alignment for the entire screen.</p>
+<p>An overlapping panel (such as <code>CYP21A2,TNXB</code>) can be exported exactly without controls, but cannot be used as-is for a joint target-CNV audit. Padded, merged, partial, duplicated and multi-locus targets are also not accepted. The placement in <code>health panel check</code> gives exact spans on the panel's build. For example:</p>
+<pre><code class="language-console">wgsextract health panel bed --panel my_panel.json --no-merge --control-pool 500 \
+  --seed 1 --outdir design
+wgsextract health target-cnv --input sample.bam --ref matching.fa.gz \
+  --bed design/*_exact_controls500_seed1.bed --outdir depth
+wgsextract health panel audit --panel my_panel.json --vcf-input sample.vcf.gz \
+  --gvcf sample.g.vcf.gz --null-sets 2000 --research-panel \
+  --target-cnv depth/sample.target-cnv.tsv \
+  --target-cnv-manifest depth/manifests/sample.target-cnv.tsv.manifest.json</code></pre>
+<p>Both local files are required for nonzero weights. Audit checks the manifest against the TSV checksum, caller, assembly, and the alignment's read-group sample ID (which must match the VCF sample). Rerun <code>health target-cnv</code> if an older manifest lacks this provenance. These inputs are never fetched or sent anywhere.</p>
+<p>For an annotated VCF with several samples, pass <code>--sample NAME</code> or <a href="usage.html#choosing-a-vcf-sample">configure a matching sample identity</a>. The audit only reads that person's genotypes and reference evidence.</p>
+<p>Only medium- or high-confidence calls for unmasked diploid autosomes can contribute. Missing, low-confidence, masked and specialist calls are not CN2 and cannot contribute. The JSON reports per-gene CNV callability and the separate deletion and gain contributions. The allele table stays a small-variant table. With <code>--no-calibration</code>, audit reports descriptive CNV evidence but does not calculate a joint null.</p>
+<p>The joint null uses measured, same-sample gVCF coding callability on GRCh38, with the same small-variant and CNV scoring on the observed and control genes. In addition to existing CDS strata, controls must be in the same 5x expected-coverage and five-percentage-point GC bins and pass the same GIAB mappability/segmental duplication mask. Expected coverage comes from the caller's GC-matched WGS baseline, not the gene's observed depth (the signal being tested). Other panel groups' genes are excluded from controls. Each joint stratum needs more controls than observed genes to permit resampling. If any target lacks acceptable CNV or callable CDS evidence, including a CN0 without callable CDS, or if comparable controls are too sparse, the joint statistic is withheld. The small-variant-only calibration is reported separately.</p>
+<p>The joint JSON gives separate observed and null-mean burdens for small variants, deletions and gains, and the control null's spread and z-score. The control mean and variance use the entire matched pool, not just the sampled draws used to display the histogram. The joint null is flagged as underpowered if the group has fewer than ten targets, the matched null averages fewer than one contributing gene per draw, or its control variance is zero. Rescaling positive weights alone does not change the count of contributing genes. The one-sided p-value exchanges panel and control labels within the same strata. Audit enumerates up to 100,000 assignments exactly; above that it samples assignments and reports Monte Carlo uncertainty. The z-score and p-value are withheld if the matched control null has zero variance. This assumes neither independence between assays nor SNV–CNV phase. It is for research only, not diagnosis or evidence of disease association.</p>
+<h3 id="genes">Genes<a class="heading-anchor" href="#genes" aria-label="Link to section">#</a></h3>
+<p>A gene is a symbol (any case), an unambiguous synonym, or an HGNC ID (<code>HGNC:613</code>), resolved in the bundled NCBI RefSeq annotations (<code>assets/panel/genes_&lt;build&gt;.tsv.gz</code>, public domain). A gene listed twice in one group (also through a synonym) is an error.</p>
+<p>Each gene's coding length (<code>cds_bp</code>, stop codon included) is that of one transcript: its MANE Select transcript on GRCh38, else its RefSeq Select one (the GRCh37 and T2T annotations tag no MANE), else its longest coding transcript. <code>details</code> names the transcript and how it was chosen (<code>cds_basis</code>). Null-panel calibration will match genes on this length, counting only bases a genome actually covers.</p>
+<h3 id="sites-and-haplotypes">Sites and haplotypes<a class="heading-anchor" href="#sites-and-haplotypes" aria-label="Link to section">#</a></h3>
+<p>Coordinates are build-qualified and must match the panel's <code>build</code>; nothing is lifted over. A haplotype's sites share one chromosome, each allele lists one base per site in the sites' order, and two allele names can't share the same bases. Allele names are the panel author's labels and get no interpretation.</p>
+<h2 id="audit-a-sample">Audit a sample<a class="heading-anchor" href="#audit-a-sample" aria-label="Link to section">#</a></h2>
+<pre><code class="language-console">wgsextract health panel audit --panel my_panel.toml --vcf-input sample.vcf.gz \
+  --gvcf sample.g.vcf.gz --research-panel</code></pre>
+<p>The audit reads one local sample. Gene groups use the <a href="variant-table.html">variant table's annotations</a>: annotate gene consequences first with VEP or SnpEff. The annotation must name a gene and the variant must fall within its RefSeq span. A homozygous ALT counts as two copies; imputed genotypes do not enter group counts. Missing population frequencies are flagged, not treated as evidence of rarity.</p>
+<p>At watched loci, a gVCF can show confident reference. An absent locus in a variants-only VCF is <code>not_assessed</code>. The audit uses the input's gVCF companion if one was recorded, or you can name one with <code>--gvcf</code>. It recognizes DeepVariant reference blocks even when the caller omits the symbolic ALT header. For gene callability the default exon models cover selected genes on GRCh38 and GRCh37; specify <code>--exons</code> for a local model covering other genes. No gVCF or no exon model for a gene means the audit does not infer that its coding bases were read.</p>
+<p>Heterozygotes are compared across positions only within a common phase set; two qualifying ALTs in a complete diploid <code>1/2</code> call establish <code>trans</code> without a phase set. Two qualifying ALTs on the same chromosome copy are <code>cis</code> (<code>one_copy</code> if there is no other evidence); on opposite copies they are <code>trans</code> (<code>biallelic</code>). A gene's phase and a haplotype watch's named allele match are separate results. Haplotype watches show <code>ambiguous_phase</code> when more than one orientation is possible, even if only one matches the named patterns. For pharmacogenes, prefer <code>health pgx</code> for star alleles and copy-number exceptions.</p>
+<p>The results are a JSON document, a variant TSV (or <code>--format parquet</code>), and a result manifest. They are research-only, not a diagnosis. No files, variants, or coordinates are sent over the network.</p>
+<h3 id="matched-null-calibration">Matched null calibration<a class="heading-anchor" href="#matched-null-calibration" aria-label="Link to section">#</a></h3>
+<p>Add <code>[calibration]</code> to the panel, or pass <code>--null-sets 1000</code>, to request a null comparison. Use a whole-genome GRCh38 VCF with a comparable annotation scope for the panel and controls. <code>--no-calibration</code> skips it even if the panel requests it. A VCF marked as called on a restricted region is rejected for calibration. The first run uses an installed, checksum-pinned MANE Select exon model; <code>--download</code> explicitly fetches the public model from the WGSExtract GitHub release, or <code>--exons FILE</code> supplies a local model in the same format. No sample information is sent. The model is derived from NCBI RefSeq (public domain) and NIST GIAB stratifications (freely reusable).</p>
+<p>The audit applies the same group filters to the observed and control genes. For calibration it counts only qualifying alleles inside coding bases where the gVCF supports a variant or reference call, or inside model CDS when no gVCF is supplied. It excludes genes with at least half their CDS in segmental duplications, and all panel genes from the control pool. Use <code>calibration.exclude_genes</code> in the panel TOML or JSON to exclude additional symbols, synonyms or HGNC IDs from every control pool without adding them to a target group. <code>health panel check</code> reports the resolved symbols and warns about unresolved or ambiguous names. Controls are drawn without replacement within quantile bins of coding length and the same chromosome class. With a third-party VCF, pass <code>--sex male</code> or <code>--sex female</code> (<code>M</code> and <code>F</code> also work) to include chrX. The flag overrides a sample workspace declaration and the calling-policy header for matching; it does not rewrite calls. Without the flag, audit uses a workspace override, the calling-policy header (companion gVCF first, then input VCF), then a current detected sex fact for that input. It does not scan alignments or reuse an unrelated file's detection. The audit JSON records <code>sex</code> and <code>sex_source</code> for an explicit flag or when calibration uses a workspace fact. The audit withholds the null statistic if opportunity is missing or too few genes match. ChrY is excluded from calibration. For XY samples, the audit matches pseudoautosomal and non-pseudoautosomal X genes separately and excludes genes whose CDS spans both. In haploid X regions, <code>1</code> and <code>1/1</code> each count as one ALT copy. In those regions, heterozygous and partial calls contribute no copies to calibration; ordinary audit counts are unaffected. The audit withholds the statistic if a target length lies outside its chromosome class's control range or the expected control total differs by more than 20% from the target total.</p>
+<p>The report shows observed copies and genes, the null allele-count histogram and matched lengths, mean, population standard deviation, percentile (midrank for ties), and the finite-sample empirical upper-tail probability <code>(1 + null counts &gt;= observed) / (1 + number of draws)</code>. Small panels and a null mean below one are flagged as underpowered. The comparison is to other genes in <strong>this sample</strong>, not population disease association.</p>
+<p>For weighted groups, panel genes and controls use the same per-gene scorer after the same coding-opportunity gate. Phase for the matched statistic uses only alleles that pass that gate, and non-PAR haploid X calls keep the one-copy convention. The observed raw count is still shown, alongside the weighted score. Weighted groups skip symbolic and breakend ALTs and ALTs with an <code>SVTYPE</code> annotation; use an annotated small-variant call set, not a structural-variant or target-CNV call set. Histogram keys are lower edges of fixed unit-width bins (<code>[0,1)</code>, <code>[1,2)</code>, …). The empirical tail and percentile use unbinned, exact sums of the configured decimal weights, so equal scores tie regardless of how the copies were combined. <code>z_score</code> is null when the standard deviation is zero or the result cannot be represented. For weighted groups, the low-count warning uses the mean <strong>raw</strong> ALT count; zero variance also flags the comparison as underpowered. Copy-number burden is not part of this statistic.</p>
+<h3 id="optional-gnomad-expected-count-covariate">Optional gnomAD expected-count covariate<a class="heading-anchor" href="#optional-gnomad-expected-count-covariate" aria-label="Link to section">#</a></h3>
+<p><code>--gnomad-expected</code>, or <code>match_on = [&quot;callable_cds_bp&quot;, &quot;gnomad_expected_syn&quot;]</code> under <code>[calibration]</code>, adds a second comparison. Its source is gnomAD v4.1 gene constraint metrics (<code>syn.exp</code>, <a href="https://gnomad.broadinstitute.org/terms" target="_blank" rel="noopener noreferrer">CC0 1.0</a>), matched to the exact versioned RefSeq MANE Select transcript. Genes without a matching expectation are listed or counted as exclusions; missing values are not zero. The public checksum-pinned file is fetched from the WGS Extract GitHub data release only with explicit <code>--download</code>. No sample data is sent.</p>
+<p>The original CDS-only null is unchanged. On the subset with expected counts, the report compares a CDS-only null with one also matched within four expected-count quantiles per CDS stratum. The two arms use the same genes and filters, so the comparison separates covariate effects from missing data. It shows balance on both axes and flags a joint null that becomes underpowered or has no comparable controls. A joint target more than 20% outside its actual control range on either axis is not calibrated. The synonymous expectation is a matching covariate, not a risk score.</p>
+<h2 id="problems-and-their-locations">Problems and their locations<a class="heading-anchor" href="#problems-and-their-locations" aria-label="Link to section">#</a></h2>
+<p>A location is a key path with 0-based indices (<code>groups[1].genes[3]</code>), or a line and column for a syntax error.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>syntax</code></td><td>Not valid TOML or JSON, or (JSON) a key given twice.</td></tr>
+<tr><td><code>unsupported_schema</code></td><td><code>schema</code> names another format or version.</td></tr>
+<tr><td><code>unknown_key</code></td><td>A key the format doesn't have; the message lists the ones it has.</td></tr>
+<tr><td><code>missing_key</code></td><td>A required key is absent.</td></tr>
+<tr><td><code>wrong_type</code></td><td>A value of the wrong type (a string where a number belongs).</td></tr>
+<tr><td><code>bad_value</code></td><td>A value out of range, not allowed, empty or in the wrong form.</td></tr>
+<tr><td><code>bad_qualify_rule</code></td><td>A weighted clause lacks a condition, or a clause tests multiple predictors when <code>score_order</code> is set.</td></tr>
+<tr><td><code>duplicate</code></td><td>A repeated id, gene, site, list item or allele combination.</td></tr>
+<tr><td><code>empty_panel</code></td><td>No groups, sites or haplotypes.</td></tr>
+<tr><td><code>no_qualify_rule</code></td><td>A group without <code>qualify</code> clauses.</td></tr>
+<tr><td><code>recessive_not_in_group</code></td><td>A <code>recessive</code> gene that isn't one of the group's genes.</td></tr>
+<tr><td><code>build_mismatch</code></td><td>Sites or haplotypes without a panel <code>build</code>, or on another build.</td></tr>
+<tr><td><code>locus_out_of_range</code></td><td>A position beyond the end of its chromosome.</td></tr>
+<tr><td><code>allele_length</code></td><td>An allele with more or fewer bases than the haplotype has sites.</td></tr>
+<tr><td><code>haplotype_split</code></td><td>A haplotype's sites on more than one chromosome.</td></tr>
+</tbody>
+</table></div>
+<h3 id="read-evidence-for-watched-sites">Read evidence for watched sites<a class="heading-anchor" href="#read-evidence-for-watched-sites" aria-label="Link to section">#</a></h3>
+<p>With a variants-only VCF and the original indexed BAM or CRAM, use <code>--alignment sample.bam --alignment-reference reference.fa</code> to add per-site read counts to the audit JSON. Explicit alignment evidence skips companion gVCF discovery and cannot be combined with <code>--gvcf</code>. It does not change VCF genotypes, resolve missing haplotype sites or replace exon callability. See <a href="site-evidence.html">site evidence</a> for filters, states and the standalone <code>vcf site-evidence</code> command.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/panel.md">docs/panel.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

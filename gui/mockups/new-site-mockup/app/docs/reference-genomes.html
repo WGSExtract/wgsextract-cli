@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Reference Genomes | WGS Extract</title>
+  <meta name="description" content="Reference Genomes">
+  <link rel="preload" href="../../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../../index.html"><img src="../../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../../get.html">Get WGS Extract</a></li>
+        <li><a href="../../files.html">File types</a></li>
+        <li><a href="../../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../docs.html">Docs</a> / <a href="../../app/docs/index.html">Desktop app guide</a> / <span aria-current="page">Reference Genomes</span></nav>
+      <article class="doc">
+<h1 id="reference-genomes">Reference Genomes</h1>
+<p>The <strong>Reference Genomes</strong> page (near the bottom of the sidebar) manages the human reference genome FASTA files and their indexes (<code>.fai</code>, <code>.dict</code>, and aligner indexes) used for CRAM decoding, read alignment, variant calling, and viewing reads in the <a href="genome-viewer.html">Genome Viewer</a>.</p>
+<p>For scientific background on choosing a build (GRCh37, GRCh38, or T2T-CHM13) and data provenance, see the CLI <a href="../../docs/reference-genomes.html">Reference genomes guide</a>.</p>
+<h2 id="reference-genome-library-folder">Reference Genome Library folder<a class="heading-anchor" href="#reference-genome-library-folder" aria-label="Link to section">#</a></h2>
+<p>The <strong>Reference Genome Library</strong> path at the top of the page shows where FASTA files and indexes are stored. Reference genomes and aligner indexes take several gigabytes each, so you can place this library on a secondary or external drive.</p>
+<p>Changing the folder opens the same <strong>Move / Change Setting Only / Cancel</strong> dialog used across the app, in both Basic and Advanced mode.</p>
+<h2 id="catalog-columns-and-statuses">Catalog columns and statuses<a class="heading-anchor" href="#catalog-columns-and-statuses" aria-label="Link to section">#</a></h2>
+<p>Opening the page runs <code>wgsextract ref list</code> locally using bundled catalog metadata and cached sizes — it does <strong>not</strong> contact remote servers on page load.</p>
+<p>Each row displays:</p>
+<ul>
+<li><strong>Name:</strong> Human-readable genome description, with a <strong>Recommended</strong> badge on preferred builds.</li>
+<li><strong>Code:</strong> Short catalog code used by the CLI (for example <code>hs37d5</code>, <code>hs38</code>, <code>hs38DH</code>, <code>chm13v2</code>).</li>
+<li><strong>Tag:</strong> Build family tag (such as <code>37</code>, <code>38</code>, or <code>T2T</code>).</li>
+<li><strong>Source:</strong> Upstream provider (NIH/NCBI, EBI, UCSC, T2T Consortium, etc.).</li>
+<li><strong>SN:</strong> Sequence naming convention (<code>chr</code> prefix vs. numeric contigs).</li>
+</ul>
+<p>Each genome has one of four statuses:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><strong>Installed</strong></td><td>The FASTA file and required indexes are present and ready to use.</td></tr>
+<tr><td><strong>Unindexed</strong></td><td>The FASTA file is present, but one or more indexes need to be built.</td></tr>
+<tr><td><strong>Incomplete</strong></td><td>A previous download was interrupted and can be resumed or deleted.</td></tr>
+<tr><td><strong>Missing</strong></td><td>Not installed locally yet; available to download from the catalog.</td></tr>
+</tbody>
+</table></div>
+<h2 id="sorting-and-filtering-the-table">Sorting and filtering the table<a class="heading-anchor" href="#sorting-and-filtering-the-table" aria-label="Link to section">#</a></h2>
+<p>Click a column heading to sort the table by it: the first click sorts ascending (▲) and each further click reverses the order (▼). Sizes sort by their actual size, and empty cells stay at the bottom. Type in <strong>Filter by keyword</strong> to show only matching rows. <strong>Default Sort</strong>, beside the filter, clears the column sort and restores the original order.</p>
+<h2 id="row-actions">Row actions<a class="heading-anchor" href="#row-actions" aria-label="Link to section">#</a></h2>
+<p>The icon buttons on each row adapt to that genome's status:</p>
+<ul>
+<li><strong>Download / Install</strong> (missing rows): Downloads and installs the genome (<code>wgsextract ref get &lt;code&gt;</code>).</li>
+<li><strong>Resume</strong> (incomplete rows): Resumes an interrupted download.</li>
+<li><strong>Index</strong> (unindexed rows): Builds FASTA/aligner indexes locally (<code>wgsextract ref index</code>).</li>
+<li><strong>Verify</strong> (installed or unindexed rows): Verifies sequence dictionary checksums and index integrity (<code>wgsextract ref check</code>).</li>
+<li><strong>Count Ns</strong> (installed or unindexed rows): Counts unknown (<code>N</code>) bases per chromosome (<code>wgsextract ref check --count-ns</code>).</li>
+<li><strong>Delete</strong> (installed, unindexed, or incomplete rows): Asks for confirmation and removes the genome and its indexes to reclaim disk space.</li>
+</ul>
+<blockquote>
+<p><strong>Interactive prompts:</strong> When you run an action on a CRAM file or call variants and the matching reference genome is not installed yet, WGS Extract detects the exact required reference from the file header and offers <strong>Install and Continue</strong> right in the confirmation dialog.</p>
+</blockquote>
+<h2 id="download-sizes-and-privacy">Download sizes and privacy<a class="heading-anchor" href="#download-sizes-and-privacy" aria-label="Link to section">#</a></h2>
+<p>Opening <strong>Reference Genomes</strong> reads only local metadata and any sizes already cached in <code>.remote-sizes.json</code> (even if the cache is older than 30 days). No network lookup runs automatically when you view the page. When a <strong>Look up sizes</strong> action is used, it confirms the destination hosts first before sending lightweight HTTP <code>HEAD</code> / FTP <code>SIZE</code> requests for uncached entries; no sample data is ever sent. See <a href="privacy.html">Privacy and network access</a>.</p>
+<h2 id="advanced-mode-options">Advanced mode options<a class="heading-anchor" href="#advanced-mode-options" aria-label="Link to section">#</a></h2>
+<p>In <a href="modes.html">Advanced mode</a>, an <strong>Aligner index</strong> dropdown appears below the genome table so you can choose whether <strong>Index</strong> builds default indexes, <code>bwa</code> indexes, or <code>bwa-mem2</code> indexes.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/reference-genomes.md">gui/docs/reference-genomes.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../../releases.html">Releases</a></li>
+        <li><a href="../../about.html">About</a></li>
+        <li><a href="../../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

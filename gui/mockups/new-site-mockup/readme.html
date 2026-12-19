@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>WGS Extract CLI (wgsextract-cli) | WGS Extract</title>
+  <meta name="description" content="WGS Extract CLI (wgsextract-cli)">
+  <link rel="preload" href="fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="index.html"><img src="logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="get.html">Get WGS Extract</a></li>
+        <li><a href="files.html">File types</a></li>
+        <li><a href="docs.html" aria-current="page">Docs</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="docs.html">Docs</a> / <a href="docs/index.html">Command-line guides</a> / <span aria-current="page">WGS Extract CLI (wgsextract-cli)</span></nav>
+      <article class="doc">
+<h1 id="wgs-extract-cli-wgsextract-cli">WGS Extract CLI (<code>wgsextract-cli</code>)</h1>
+<p><a href="https://www.gnu.org/licenses/gpl-3.0" target="_blank" rel="noopener noreferrer">License: GPL v3</a> <a href="https://www.python.org/downloads/" target="_blank" rel="noopener noreferrer">Python 3.13+</a> <a href="https://github.com/astral-sh/ruff" target="_blank" rel="noopener noreferrer">Ruff</a></p>
+<p>An independent command-line recreation of <a href="https://github.com/WGSExtract/WGSExtract-Dev/" target="_blank" rel="noopener noreferrer">WGS Extract</a>. Inspect BAM/CRAM files, simulate consumer microarray files, extract Y/mtDNA, call and annotate variants, and manage reference genomes from the terminal. It wraps samtools, bcftools, bwa/minimap2, GATK, Haplogrep, VEP and other tools, with native Yleaf-derived Y-DNA analysis. <a href="https://pixi.sh" target="_blank" rel="noopener noreferrer">Pixi</a> provides Python and bioinformatics tools on macOS, Linux and Windows.</p>
+<blockquote>
+<p>[!WARNING] <strong>Under active development.</strong> WGS Extract CLI and the desktop app aren't ready for general release yet. You're welcome to try them, but expect instability, bugs and breaking changes between updates.</p>
+</blockquote>
+<ul>
+<li><a href="https://wgsextract.github.io/wgsextract-cli/" target="_blank" rel="noopener noreferrer">Documentation site</a></li>
+<li><a href="docs/index.html">All topic guides</a></li>
+<li><a href="app/readme.html">Desktop app</a>, which bundles this CLI; installers ship with each <a href="https://github.com/WGSExtract/wgsextract-cli/releases" target="_blank" rel="noopener noreferrer">release</a>. See the <a href="https://wgsextract.github.io/wgsextract-cli/app/" target="_blank" rel="noopener noreferrer">app site</a>.</li>
+</ul>
+<h2 id="privacy">Privacy<a class="heading-anchor" href="#privacy" aria-label="Link to section">#</a></h2>
+<p>Default commands stay offline: no telemetry, background update checks or silent reference downloads. Missing public data requires an explicit <code>--download</code>; sample-derived information must never be sent without a separate, documented opt-in. See <a href="docs/privacy.html">network permissions and destinations</a>.</p>
+<h2 id="install">Install<a class="heading-anchor" href="#install" aria-label="Link to section">#</a></h2>
+<p>On macOS or Linux, open Terminal and run:</p>
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install.sh | sh</code></pre>
+<p>The script comes from <code>main</code> but installs the latest published release into <code>./wgsextract-cli/</code>, not the development branch. On macOS it checks for Xcode Command Line Tools. Linux x86_64 and native ARM64 use the same installer; see <a href="docs/linux-arm64.html">Linux ARM64 support and limitations</a>.</p>
+<p>On Windows, download the current <code>install_windows.bat</code> from <a href="https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat" target="_blank" rel="noopener noreferrer"><code>main</code></a> into an empty local folder (it downloads and verifies the latest published release automatically) — or clone or unzip the release — then run in PowerShell:</p>
+<pre><code class="language-powershell">.\install_windows.bat</code></pre>
+<p>This installs Pixi when missing and installs native Windows tools. The current source installer also writes a user-scope <code>wgsextract.cmd</code> launcher in that folder; this launcher is an unreleased installer feature, absent from the published v0.16.1 installer. With that release's installer, run <code>pixi run wgsextract</code> from the install folder instead. Use <code>--scope machine</code> from an administrator PowerShell to install <code>wgsextract</code> onto every user's <code>PATH</code>. No WSL or MSYS2 is needed. See the <a href="docs/windows.html">Windows guide</a>.</p>
+<p><a href="docs/installation.html">Installer options and uninstall details</a> cover pinned versions, custom directories, verification and preserved data. The <a href="https://wgsextract.github.io/wgsextract-cli/install.html" target="_blank" rel="noopener noreferrer">site install guide</a> also walks through platform setup and the reference library.</p>
+<h3 id="running-the-cli">Running the CLI<a class="heading-anchor" href="#running-the-cli" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Install type</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>macOS/Linux installer</td><td><code>./wgsextract-cli/wgsextract</code>, or add <code>wgsextract-cli/</code> to <code>PATH</code></td></tr>
+<tr><td>Current source Windows installer (user scope; unreleased)</td><td><code>.\wgsextract.cmd</code>, or add the install folder to <code>PATH</code></td></tr>
+<tr><td>Published v0.16.1 Windows installer (user scope)</td><td><code>pixi run wgsextract</code>, from the install folder</td></tr>
+<tr><td>Windows installer (<code>--scope machine</code>)</td><td><code>wgsextract</code> (already on <code>PATH</code>)</td></tr>
+<tr><td>Source checkout</td><td><code>pixi run wgsextract</code>, from the repository directory</td></tr>
+</tbody>
+</table></div>
+<p>Examples below write plain <code>wgsextract</code>; substitute your launcher. Optional tools must be <a href="docs/developer_setup.html#pixi-environments">installed explicitly</a> before use. Feature commands check dependencies; they never install them.</p>
+<h3 id="uninstall">Uninstall<a class="heading-anchor" href="#uninstall" aria-label="Link to section">#</a></h3>
+<pre><code class="language-bash">./wgsextract-cli/uninstall.sh --yes</code></pre>
+<p>This removes the installation, launcher, Pixi environments and cache under it. If <code>app/reference/</code>, <code>app/genomes/</code> or <code>app/jartools/</code> contain files, move them outside the install directory first — <code>uninstall.sh</code> refuses to delete them. Configuration and user-level Pixi are kept unless you request <code>--remove-config</code> or <code>--remove-pixi</code>. For Windows and custom locations, see the <a href="docs/installation.html#uninstall">uninstall guide</a>.</p>
+<h2 id="quick-start">Quick start<a class="heading-anchor" href="#quick-start" aria-label="Link to section">#</a></h2>
+<p>Use your own BAM/CRAM in place of <code>sample.cram</code>. Start by inspecting the file and checking what references or tools the command you want to run needs:</p>
+<pre><code class="language-bash"># 1. Validate installed tools (exit 3 if a mandatory tool is missing)
+wgsextract tools check
+
+# 2. Inspect the alignment and its reference build
+wgsextract inspect --input sample.cram --detailed
+
+# 3. Ask which reference genome or data your next command needs (prints the exact install line)
+wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_v5
+
+# 4. Run the explicit downloads printed above (library metadata, then the matching genome)
+wgsextract data get bootstrap
+wgsextract ref list
+wgsextract ref get hs38
+
+# 5. Simulate a 23andMe v5 raw-data file
+wgsextract microarray make --input sample.cram --formats 23andme_v5
+
+# 6. Extract mitochondrial variants and predict the maternal haplogroup
+wgsextract call mt --input sample.cram
+wgsextract lineage mt --input sample.cram --download</code></pre>
+<p><code>hs38</code> above is an example — always install the exact reference printed by <code>tools needs</code> (not every GRCh38 reference is interchangeable). <code>--download</code> explicitly allows the first-use public haplogroup tree download, which <code>data get bootstrap</code> does not include. Omit it for offline use once cached; no sample data is uploaded.</p>
+<p>Try a small region (<code>--region chrM</code>, where supported) before a whole genome: large jobs can take hours and hundreds of gigabytes of working space. See <a href="docs/resource_estimates.html">resource estimates</a> before starting.</p>
+<p>Find the next command with <code>wgsextract help --all</code> or the <a href="https://wgsextract.github.io/wgsextract-cli/commands.html" target="_blank" rel="noopener noreferrer">command reference</a>. For scripts and agents, use <code>wgsextract help --all --json</code> for the compact index, then <code>wgsextract help &lt;command&gt; --json</code> for required arguments, options, examples and typed input schemas. Key flags in the index are hints, not complete invocations.</p>
+<p>Commands exit non-zero on failure. Writers record inputs, outputs, warnings and provenance in a <a href="docs/result-manifest.html">result manifest</a>; <code>--json</code> prints structured results while logs stay on stderr. See <a href="docs/usage.html">running commands</a> for option placement, progress and logging.</p>
+<h2 id="where-to-go-next">Where to go next<a class="heading-anchor" href="#where-to-go-next" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Task</th><th>Guide</th></tr></thead>
+<tbody>
+<tr><td>Choose a workflow or find a command</td><td><a href="https://wgsextract.github.io/wgsextract-cli/commands.html" target="_blank" rel="noopener noreferrer">Command reference</a>, <a href="https://wgsextract.github.io/wgsextract-cli/workflows.html" target="_blank" rel="noopener noreferrer">workflow recipes</a></td></tr>
+<tr><td>Export consumer chips or AADR panels</td><td><a href="docs/microarray.html">Microarray rules and formats</a>, <a href="docs/aadr.html">AADR</a></td></tr>
+<tr><td>Extract Y/mtDNA or find haplogroups</td><td><a href="docs/lineage.html">Lineage and yBrowse</a></td></tr>
+<tr><td>Call variants, annotate or type pharmacogenes</td><td><a href="docs/variants.html">Variant workflows</a>, <a href="docs/variant-confidence.html">confidence and accuracy</a></td></tr>
+<tr><td>Work with Nanopore or PacBio</td><td><a href="docs/ont.html">Long-read support</a></td></tr>
+<tr><td>Choose hardware and plan disk/RAM</td><td><a href="docs/hardware.html">Hardware and acceleration</a>, <a href="docs/resource_estimates.html">resource estimates</a></td></tr>
+<tr><td>Configure paths, resources or keep-awake</td><td><a href="https://wgsextract.github.io/wgsextract-cli/configuration.html" target="_blank" rel="noopener noreferrer">Configuration</a></td></tr>
+<tr><td>Organise samples or download example genomes</td><td><a href="docs/sample-workspace.html#dataset-library">Dataset library and sample workspace</a></td></tr>
+<tr><td>Install and verify reference genomes</td><td><a href="docs/reference-genomes.html">Reference genomes</a></td></tr>
+<tr><td>Resume an interrupted workflow</td><td><a href="docs/step-resume.html">Step journals</a></td></tr>
+<tr><td>Combine pipeline outputs or MultiQC reports</td><td><a href="docs/interop.html">Professional pipeline interoperability</a></td></tr>
+<tr><td>Read a local personal report</td><td><a href="docs/personal-report.html">Personal report</a>, <a href="docs/genotype-qc.html">genotype QC</a></td></tr>
+<tr><td>Integrate from Python, HTTP or MCP</td><td><a href="https://wgsextract.github.io/wgsextract-cli/api.html" target="_blank" rel="noopener noreferrer">Typed Python API</a>, <a href="docs/server.html">local server</a></td></tr>
+<tr><td>Browse every guide</td><td><a href="docs/index.html">Documentation index</a></td></tr>
+</tbody>
+</table></div>
+<h2 id="reporting-a-problem">Reporting a problem<a class="heading-anchor" href="#reporting-a-problem" aria-label="Link to section">#</a></h2>
+<p>Run <code>wgsextract report-issue --last-failed</code> to prepare a locally redacted report, or <code>wgsextract report-issue --print</code> to inspect the last run without opening a browser. Nothing is uploaded automatically: review before submitting. See <a href="docs/usage.html#reporting-a-problem">report contents, privacy and options</a>, or <a href="https://github.com/WGSExtract/wgsextract-cli/issues/new/choose" target="_blank" rel="noopener noreferrer">open an issue</a>.</p>
+<h2 id="development">Development<a class="heading-anchor" href="#development" aria-label="Link to section">#</a></h2>
+<p>Start with <a href="docs/developer_setup.html">developer setup</a> for the setup scripts, Pixi environments, tests and contribution workflow. The desktop app has its <a href="app/docs/index.html">user documentation</a> and <a href="app/devdocs/developer_setup.html">developer setup guide</a>. See <a href="docs/releasing.html">releasing</a> for coordinated CLI/app releases.</p>
+<h2 id="data-licences">Data licences<a class="heading-anchor" href="#data-licences" aria-label="Link to section">#</a></h2>
+<p>Downloaded reference data is separate from the program and retains its own licences. See the <a href="docs/lineage.html#data-licences">data-module licence table</a> and <a href="docs/reference-genomes.html#sources-and-terms">reference sources and terms</a>.</p>
+<p>Y-DNA prediction credits Yleaf's authors at Erasmus MC: Arwin Ralf, Diego Montiel Gonzalez, Kaiyin Zhong, Manfred Kayser and Bram van Wersch. Please cite Ralf et al., <em>Molecular Biology and Evolution</em> 35(5):1291–1294 (2018), <a href="https://doi.org/10.1093/molbev/msy032" target="_blank" rel="noopener noreferrer">doi:10.1093/molbev/msy032</a>. Modified Yleaf-derived files remain GPL-3.0-or-later; see <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/NOTICE" target="_blank" rel="noopener noreferrer">NOTICE</a> and the <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/src/wgsextract_cli/ydna/yleaf_native/README.md" target="_blank" rel="noopener noreferrer">upstream sync procedure</a>.</p>
+<h2 id="license">License<a class="heading-anchor" href="#license" aria-label="Link to section">#</a></h2>
+<p>Distributed under <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPL-3.0</a>. Downloaded data modules have their own licences; they do not change the program's licence.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/README.md">README.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="releases.html">Releases</a></li>
+        <li><a href="about.html">About</a></li>
+        <li><a href="docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

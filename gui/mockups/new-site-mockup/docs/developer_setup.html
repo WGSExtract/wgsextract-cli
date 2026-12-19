@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Developer setup | WGS Extract</title>
+  <meta name="description" content="Developer setup">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Developer setup</span></nav>
+      <article class="doc">
+<h1 id="developer-setup">Developer setup</h1>
+<h2 id="set-up-a-machine">Set up a machine<a class="heading-anchor" href="#set-up-a-machine" aria-label="Link to section">#</a></h2>
+<p>macOS or Linux:</p>
+<pre><code class="language-bash">git clone https://github.com/WGSExtract/wgsextract-cli.git
+cd wgsextract-cli
+./scripts/dev_setup.sh</code></pre>
+<p>Windows (PowerShell; no WSL or MSYS2 needed):</p>
+<pre><code class="language-powershell">git clone https://github.com/WGSExtract/wgsextract-cli.git
+cd wgsextract-cli
+powershell -ExecutionPolicy Bypass -File scripts\dev_setup.ps1</code></pre>
+<p>The script needs only git (and the Xcode Command Line Tools on macOS). It:</p>
+<ol>
+<li>Installs <a href="https://pixi.sh" target="_blank" rel="noopener noreferrer">Pixi</a> for your user if it's missing. Pixi provides Python and every bioinformatics tool.</li>
+<li>Installs the <code>default</code> and <code>dev</code> Pixi environments exactly as locked in <code>pixi.lock</code>. The first run downloads a few GB.</li>
+<li>Installs <a href="https://just.systems" target="_blank" rel="noopener noreferrer">just</a> with <code>pixi global install just</code> if it's missing.</li>
+<li>Installs the pre-commit checks (ruff, shellcheck, gitleaks, whitespace) and the commit-message hook. In an existing checkout, rerun <code>pixi run pre-commit install</code> to install both stages.</li>
+<li>Runs <code>wgsextract --version</code>, <code>wgsextract tools check</code> and the quick smoke tests.</li>
+<li>Lists anything else worth having: a git identity, the GitHub CLI (<code>gh</code>), and an AI coding agent.</li>
+</ol>
+<p>Pixi <strong>0.82.0 or newer</strong> is required (declared in <code>pixi.toml</code>, kept in agreement with CI). Setup checks existing installations before loading the manifest; it never updates them automatically. If yours is older, run <code>pixi self-update</code> and rerun setup.</p>
+<p><code>tools check</code> marks tools in optional Pixi environments (GATK, VEP, DeepVariant, ...) as missing. That's expected: install one when you need it with the <code>pixi install</code> command <code>tools check</code> prints. When the script installs Pixi or <code>just</code>, open a new terminal before using them (or add <code>~/.pixi/bin</code>, <code>%USERPROFILE%\.pixi\bin</code> on Windows, to <code>PATH</code>). Rerun the script at any time; <code>just setup</code> does the same once <code>just</code> is installed. <code>--skip-tests</code> (<code>-SkipTests</code> on Windows) skips the smoke tests.</p>
+<p>On agent hosts only, opt in to the main-checkout reminder from the primary checkout:</p>
+<pre><code class="language-sh">git config --local wgsextract.mainCheckoutGuard true
+pixi run pre-commit install --hook-type post-checkout --allow-missing-config</code></pre>
+<p>The hook warns after Git leaves the primary checkout off <code>main</code>; it does not block the checkout. It skips file-only checkouts, linked worktrees, rebases and bisects. The checked-out revision must contain the hook config and script for the reminder to run. Ordinary contributor clones can switch branches as usual.</p>
+<p>The lint and pre-commit checks also reject new Python process-environment accesses under <code>src/</code> and hard-coded home paths or private hostnames in tracked text. The allowlists in <code>scripts/check_env_settings_allowlist.json</code> and <code>scripts/check_machine_paths_allowlist.json</code> count occurrences by file and access or matched literal. Lower or remove stale entries when the code changes; don't regenerate them to admit new settings or workstation details. Use <code>config.toml</code>, flags and portable path placeholders instead. Machine-path exceptions cover synthetic fixtures, docs examples and fixed test/container accounts.</p>
+<h3 id="pixi-environments">Pixi environments<a class="heading-anchor" href="#pixi-environments" aria-label="Link to section">#</a></h3>
+<p>Optional tools live in separate environments. From a source checkout or the installed <code>wgsextract-cli/app/</code>, run <code>pixi install --locked -e &lt;environment&gt;</code> explicitly before use. Feature commands never install dependencies: missing tools name the exact install command, including the app manifest path so it works from any directory. Installed tools outside PATH launch with <code>pixi run --no-install -e &lt;environment&gt;</code>. You may also run a whole command inside its installed environment.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Environment</th><th>Used for</th></tr></thead>
+<tbody>
+<tr><td><code>default</code></td><td>Standard commands</td></tr>
+<tr><td><code>pacbio</code></td><td>pbmm2, pbsv, Sniffles; <code>pixi run -e pacbio wgsextract call sv --pacbio</code></td></tr>
+<tr><td><code>vep-rs</code></td><td>Default <code>annotate vep</code> / <code>data get vep</code>, all platforms; <a href="vep-engines.html">engines</a></td></tr>
+<tr><td><code>vep</code></td><td><code>annotate vep --engine ensembl</code>, not native Windows</td></tr>
+<tr><td><code>cyrius</code>, <code>smn</code>, <code>t1k</code>, <code>expansionhunter</code>, <code>longtr</code>, <code>strkit</code></td><td>CYP2D6, SMN, HLA and repeat typing, Linux/macOS; <a href="variants.html#pharmacogenomics-and-repeat-typing">requirements/licences</a></td></tr>
+<tr><td><code>pharmcat</code></td><td>PharmCAT Python/Java/bcftools runtime</td></tr>
+<tr><td><code>modkit</code></td><td>Methylation pileup, Linux/macOS</td></tr>
+<tr><td><code>verifybamid2</code></td><td>Contamination QC, Linux/macOS</td></tr>
+<tr><td><code>parquet</code></td><td>pyarrow for <code>--format parquet</code>, e.g. <code>pixi run -e parquet wgsextract vcf export ... --format parquet</code>; no Windows ARM64; <a href="parquet.html">details</a></td></tr>
+<tr><td><code>dev</code></td><td>pytest, Ruff, mypy, Node.js, uv, Go (<code>&gt;= 1.27.0</code>, <code>go-nocgo</code> for <code>wgsextractd</code>); automatically selected by development tasks</td></tr>
+</tbody>
+</table></div>
+<p>Other optional environments are documented with their features: <a href="hardware.html">hardware</a>, <a href="ont.html">ONT</a>, <a href="interop.html#multiqc">MultiQC</a>, <a href="relate.html">relatedness</a>, <a href="imputation.html">imputation</a> and <a href="acmg.html">ACMG</a>. Cyrius permits noncommercial use only, no distribution/modification, and is not bundled.</p>
+<p>On macOS, <code>bio-tools</code> environments and the separate <code>pharmcat</code> environment use Apple's Accelerate BLAS so <code>bcftools</code> does not load LLVM OpenMP through GSL. Before starting workers, pytest removes only current-user, unwritten OpenMP registration files whose PID is absent. For other tools and manual cleanup, see <a href="installation.html#macos-openmp-error-15-with-unknown-library">OpenMP troubleshooting</a>.</p>
+<h3 id="benchmarking-on-macos">Benchmarking on macOS<a class="heading-anchor" href="#benchmarking-on-macos" aria-label="Link to section">#</a></h3>
+<p>Setup creates <code>.metadata_never_index</code> in <code>out/</code>, <code>scratch/</code> and <code>tmp/</code> (safe to rerun). For existing indexed trees, also add those folders or the repository to <strong>System Settings → Spotlight → Search Privacy</strong>. Keep heavy benchmark inputs and outputs out of Photos libraries and Spotlight-indexed folders. Check volume indexing with <code>mdutil -s /</code> and thermal pressure with <code>pmset -g therm</code> before timing; wait for indexing and throttling to settle.</p>
+<h3 id="coordinate-liftover-dependency">Coordinate liftover dependency<a class="heading-anchor" href="#coordinate-liftover-dependency" aria-label="Link to section">#</a></h3>
+<p>The CLI pins <code>pyliftover==0.4.1</code> for local microarray and chrY point projections. CrossMap 0.7.4 agreed on individual placements in a synthetic forward/reverse chain comparison, including block edges and gaps. It did not preserve the hit order for overlapping chains (it does not report chain scores), and returned <code>None</code> for both an unknown contig and a known contig in a gap. The chrY mapper uses that distinction to accept a chain whose first block starts after base 1, and inspects chain headers to validate the build lengths. The bcftools liftover plugin transforms VCF records against reference FASTAs; it is not a drop-in for raw chip or chrY point lookups. Keep the pin until a replacement preserves those behaviors and passes the microarray and chrY output regressions.</p>
+<h3 id="long-run-benchmark-drivers">Long-run benchmark drivers<a class="heading-anchor" href="#long-run-benchmark-drivers" aria-label="Link to section">#</a></h3>
+<p>Use <code>scripts.longrun.LongRun</code> from a driver in <code>scratch/</code>. It needs Python 3.10+ on Linux (including WSL) or macOS, and can run scripts with macOS's stock Bash. It does not need <code>/usr/bin/time</code>. Put each run in its own gitignored <code>out/</code> directory on an SSD.</p>
+<p>For example, from the checkout root, run <code>python -m scratch.bench slice</code> before <code>python -m scratch.bench full</code>. In <code>scratch/bench.py</code>:</p>
+<pre><code class="language-python">import argparse
+from pathlib import Path
+
+from scripts.longrun import LongRun
+
+parser = argparse.ArgumentParser()
+parser.add_argument(&quot;mode&quot;, choices=(&quot;slice&quot;, &quot;full&quot;))
+mode = parser.parse_args().mode
+out = Path(&quot;out/bench&quot;)
+root = out / mode
+with LongRun(root, name=&quot;bench-123&quot;, target=&quot;wgsextract-cli&quot;) as run:
+    reference = Path(&quot;out/shared/reference.dict&quot;)
+    pin = Path(&quot;scratch/reference.dict.sha256&quot;).read_text().strip()
+    run.check_sha256(reference, pin)
+    run.check_reference(Path(&quot;out/shared/reads.cram&quot;), reference, dictionary=True)
+    if mode == &quot;full&quot;:
+        run.require_slice(out / &quot;slice&quot;)
+    run.stage(mode, [&quot;bash&quot;, &quot;scratch/benchmark.sh&quot;, mode, str(root)])</code></pre>
+<ul>
+<li><strong>Check inputs before staging or resuming.</strong> Use a SHA-256 from a trusted source, not a pin computed from the just-downloaded file. <code>check_reference</code> uses <code>samtools view -H</code> on a local CRAM and checks every <code>@SQ</code> name and M5. Pass a pinned <code>samtools dict</code> file to verify before staging a large FASTA, or pass a local FASTA without <code>dictionary=True</code> to generate the dictionary in place. Still verify that the FASTA you actually use matches the pin. For remote sources, opt in explicitly and check the source version or checksum in the driver; the helper never fetches inputs.</li>
+<li><strong>Size first.</strong> Have the slice command run the same workflow on 1–2% of the data. Review <code>slice/metrics.json</code> for wall time and peak RSS before estimating the full run; measure peak temp disk and output size in the benchmark itself. RSS is the OS-reported high-water mark for the stage command, not simultaneous use across a process tree. Record slice measurements and full-run estimates on the issue.</li>
+<li><strong>Reserve resources and exercise the alert.</strong> Launch heavy work with <code>agent-coord run</code> and size the lease from the slice. If the driver has already started outside a lease and needs registering, call <code>run.hold(&quot;--cores&quot;, &quot;2&quot;, &quot;--mem&quot;, &quot;4G&quot;)</code> inside the context; it registers <code>driver.pid</code> with the coordinator but does not cap or queue the job. On the target host, smoke-test both a valid run and an intentional missing input. The exit alert names the driver, host, step, exit code and log. If <code>agent-coord</code> cannot send, check the launcher's stderr. Keep an external watcher for power loss or <code>SIGKILL</code>, which cannot send an exit alert.</li>
+<li><strong>Resume deliberately.</strong> Use foreground stage commands that validate their outputs before returning zero and can retry after partial writes. For power-loss recovery, have each command sync its outputs and their directories before returning. The helper appends <code>stage.log</code> and syncs <code>metrics.json</code> before atomically publishing and syncing <code>PASS</code>. The driver updates <code>handoff.md</code> for the watcher and holds an OS lock on the run directory. Rerun the same driver in the same directory to skip passed stages. Use a new directory if inputs, commands or parameters change; a <code>PASS</code> marker does not fingerprint them or revalidate outputs.</li>
+</ul>
+<h2 id="make-a-change">Make a change<a class="heading-anchor" href="#make-a-change" aria-label="Link to section">#</a></h2>
+<pre><code class="language-bash">git switch -c my-change
+# edit code
+just run inspect --input sample.bam   # try the CLI from this checkout
+just test -n auto --dist loadgroup tests/test_my_area.py  # focused parallel tests
+just check                            # format, lint, typecheck, diff-selected tests (-n logical)
+just ci                               # read-only CI checks + parallel tests (-n logical) + fake e2e
+git commit -am &quot;Describe the change&quot;
+gh pr create --fill</code></pre>
+<p><code>just</code> lists every recipe. Each wraps a <code>pixi run</code> task, so <code>pixi run test -n auto --dist loadgroup</code> and <code>pixi run test-ci</code> work without <code>just</code>. Avoid running the full suite serially with plain <code>pixi run test</code>; pass <code>-n auto --dist loadgroup</code> (or select only diff-affected files with <code>python scripts/ci_changes.py --base origin/main --head HEAD --print-tests</code>).</p>
+<p>Use <code>encoding=&quot;utf-8&quot;</code> for project text files and text subprocess pipes. If an external format specifies a different encoding, use that encoding and document why. Keep binary streams in binary mode. Ruff's <code>PLW1514</code> checks text file opens for an explicit encoding.</p>
+<h3 id="checks-and-test-data">Checks and test data<a class="heading-anchor" href="#checks-and-test-data" aria-label="Link to section">#</a></h3>
+<p>Developer tasks select <code>dev</code> automatically:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Task</th><th>What it runs</th></tr></thead>
+<tbody>
+<tr><td><code>pixi run test</code></td><td>Unit/integration tests, excluding end-to-end suites (pass <code>-n auto --dist loadgroup</code> for full runs)</td></tr>
+<tr><td><code>pixi run test-ci</code></td><td>Parallel tests (<code>-n logical --dist loadgroup</code>), timings/JUnit and scratch under <code>out/</code></td></tr>
+<tr><td><code>pixi run smoke-test</code></td><td>CLI smoke; <code>smoke-test-full</code> adds full-genome/pet tests</td></tr>
+<tr><td><code>pixi run test-e2e</code></td><td>Real-data end-to-end suites</td></tr>
+<tr><td><code>pixi run test-e2e-fake</code></td><td>Generated-data end-to-end (<code>pytest --fake-data</code>), also CI on Linux/macOS/Windows</td></tr>
+<tr><td><code>pixi run test-remote</code></td><td>Weekly live download availability, SpliceAI format and HG00096 kit/Omni concordance</td></tr>
+<tr><td><code>pixi run lint</code></td><td>Ruff, site-source and GitHub Actions validation</td></tr>
+<tr><td><code>pixi run format</code></td><td><code>ruff format .</code></td></tr>
+<tr><td><code>pixi run typecheck</code></td><td>Strict mypy on <code>src/wgsextract_cli</code>, <code>scripts</code> and the staged shared-fake list, checked for each supported platform</td></tr>
+<tr><td><code>pixi run site-build</code></td><td>Rebuild <a href="site_generation.html">site</a></td></tr>
+<tr><td><code>pixi run benchmark-dataset</code></td><td>Rebuild release-backed mini-genome</td></tr>
+<tr><td><code>pixi run stats</code></td><td>Statistics; install <a href="https://github.com/AlDanial/cloc" target="_blank" rel="noopener noreferrer">cloc</a> separately</td></tr>
+</tbody>
+</table></div>
+<p>With <a href="https://github.com/casey/just" target="_blank" rel="noopener noreferrer">just</a>, <code>just run &lt;args&gt;</code> runs the CLI. <code>just test</code>, <code>lint</code>, <code>fmt</code> and <code>typecheck</code> are aliases; <code>just check</code> runs formatting, lint, typecheck and diff-selected tests (<code>-n logical --dist loadgroup</code>); <code>just ci</code> runs lint/type checks, parallel tests (<code>-n logical --dist loadgroup</code>) and generated small/full-genome integration without formatting, keeping pytest scratch under <code>out/</code>. <code>just check</code> uses the normal affected-test selector against the merge base with <code>origin/main</code>, including staged, unstaged and untracked files. Unknown inputs retain the full-suite fallback; an empty selection does not launch pytest. <code>test-ci</code> uses one worker per logical CPU and <code>loadgroup</code> scheduling for both local selections and hosted runs.</p>
+<p>PR/main CI is bounded and cancels superseded runs. A separate lint-only environment runs Ruff, workflows and strict mypy without reference downloads; genomic jobs cache public hs38. A CI policy test keeps the mypy exemption baseline for <code>wgsextract_cli.core</code> empty: don't add overrides that match it or relax the global strict configuration in <code>pyproject.toml</code>. Shared-fake typing starts with ten leaf/helper modules explicitly listed in <code>[tool.mypy].files</code>; their imported helpers are checked too. The remaining orchestration fakes currently expose 31 errors across nine test/helper modules when all of <code>tests/fakes</code> is included (platform-only APIs, implicit re-exports, and older pysam stubs). Extend the list as those helpers are corrected, without relaxing strict mode or skipping imported modules.</p>
+<p>Ruff infers its Python target from <code>project.requires-python</code>. The initial modernization pass exposed 131 diagnostics across the repository. Import sorting was corrected; exact-file exemptions stage the remaining 111 modernization findings without changing runtime code. <code>scripts/ruff_modernization_baseline.json</code> and the tooling policy test require diagnostic counts to match, so new findings fail and fixes must remove stale counts/exemptions. Do not increase the baseline.</p>
+<p>Action updates retain full commit SHAs and version comments from allow-listed sources, not a duplicate validator SHA table. See <a href="ci_routing.html">CI routing</a>.</p>
+<p>The weekly <strong>Pixi refresh</strong> resolves within manifest pins, restores declared archive digests and validates the lock candidate with a read-only token. It force-pushes validated changes to fixed <code>automation/pixi-refresh</code> and opens/updates one PR; no change opens none and closes a superseded PR. CI waits for maintainer approval (“Approve workflows to run” or the PR-body command), then runs normal checks. It never auto-merges dependencies. Numerical-tool updates still need public small/full-genome byte-parity checks.</p>
+<p>Real-data tests use pytest options or config:</p>
+<pre><code class="language-bash">pixi run pytest tests/test_smoke_real_basics.py \
+  --real-input /data/HG002.cram --real-ref /data/reference/hs38.fa --real-region chr20</code></pre>
+<p>Options include <code>--real-input</code>, <code>--real-ref</code>, <code>--real-vcf</code>, <code>--real-region</code>, <code>--real-targets</code>, <code>--real-fastq-r1</code>/<code>--real-fastq-r2</code>, <code>--fake-data</code> and <code>--full-data</code> (see <code>tests/conftest.py</code>). Or set <code>real_genome_test_path</code> and <code>real_genome_tests_enabled = true</code> in <code>[dev]</code> at the end of config.toml. <code>download_cache = true</code> caches downloads under <code>$XDG_CACHE_HOME/wgsextract/downloads</code> (default <code>~/.cache/wgsextract/downloads</code>), pruned after <code>download_cache_ttl_seconds</code> (default one week). Former top-level settings, including <code>dev_download_cache</code> and <code>dev_download_cache_ttl_seconds</code>, now fail with their <code>[dev]</code> replacement.</p>
+<p><code>wgsextract dev fake-data</code> generates BAM/CRAM/VCF/FASTQ for tests and reports; see <a href="https://wgsextract.github.io/wgsextract-cli/workflows.html#testing" target="_blank" rel="noopener noreferrer">testing workflows</a>.</p>
+<h3 id="filesystem-paths">Filesystem paths<a class="heading-anchor" href="#filesystem-paths" aria-label="Link to section">#</a></h3>
+<p>Use <code>pathlib.Path</code>. Shared helpers accept strings/<code>os.PathLike[str]</code> (<code>core.paths.PathInput</code>); keep Paths during manipulation, converting at string-based CLI/config/tool-wrapper/public-return boundaries. Use <code>input_stem</code>/<code>fasta_prefix</code> for compound genomic extensions and <code>append_suffix</code> for <code>.vcf.gz.tbi</code>/<code>.cram.crai</code> sidecars. <code>absolute_path</code> normalizes <code>..</code> without following symlinks; <code>Path.resolve()</code> compares real targets. Wrapper commands and samtools <code>out##idx##index</code> arguments stay strings; do not convert native Windows paths to POSIX spelling.</p>
+<h3 id="the-desktop-app">The desktop app<a class="heading-anchor" href="#the-desktop-app" aria-label="Link to section">#</a></h3>
+<p>The WGS Extract desktop app is in <code>gui/</code>. It has its own toolchain (uv, Node, Go and Rust) and setup; see <a href="../app/devdocs/developer_setup.html">gui/devdocs/developer_setup.md</a>. Building the <code>wgsextractd</code> daemon (used by <code>just gui-setup</code>, the desktop app, GUI dev servers and the <code>gui-lint</code> pre-commit hook on <code>git commit</code>) requires the Go version declared in <code>daemon/go.mod</code> (<code>&gt;= 1.27.0</code>). Running <code>pixi install -e dev</code> provides Go via <code>go-nocgo</code>, and <code>just gui-setup</code>, <code>wgsextractd-bin.mjs</code> and plain <code>git commit</code> automatically fall back to <code>.pixi/envs/dev</code> whenever <code>go</code> is absent from <code>PATH</code> or older than <code>daemon/go.mod</code> (no <code>pixi run -e dev</code> wrapper needed); a standalone Go install from <a href="https://go.dev/dl/" target="_blank" rel="noopener noreferrer">go.dev/dl</a> or <code>WGSEXTRACTD_BIN</code> also works. From the repository root:</p>
+<pre><code class="language-bash">just gui-setup        # install uv, Node and Rust if missing, and the app&#x27;s locked dependencies
+just gui-run          # build and serve the Web UI in a browser
+just gui-web          # open the Web UI with live reload; no Rust build
+just gui-tauri        # run the desktop app in dev mode
+just gui-ci           # the app&#x27;s lint and tests, as GUI CI runs them
+just gui-package      # build this platform&#x27;s installers into gui/out/release/tauri</code></pre>
+<p>Root ruff, mypy and pytest skip <code>gui/</code>; changes there run GUI CI instead of the CLI's CI, and changes elsewhere don't run GUI CI.</p>
+<p>When you add or rename a command:</p>
+<ul>
+<li>Give a new top-level command a tier (core, setup or advanced) and a short summary in <code>COMMAND_TIERS</code> in <code>src/wgsextract_cli/commands/_registry_metadata.py</code>.</li>
+<li>Give every runnable command an example and an outputs line in its command group's module under <code>src/wgsextract_cli/commands/_help_catalog/</code>.</li>
+<li>Register its parser in <code>src/wgsextract_cli/cli/registration/</code>, keeping execution imports inside handlers. <code>cli/_lazy.py</code> defers loading command implementations until execution; help must not import scientific libraries. Add its required/optional external tools and runtime to <code>COMMAND_NEEDS</code> in <code>src/wgsextract_cli/commands/_command_needs.py</code>.</li>
+<li>Run <code>pixi run site-build</code> to preview the automatically generated command reference and the cards on the site's CLI page.</li>
+</ul>
+<p>The compact help index is not committed. <code>just regen</code> and developer setup warm it, and the first <code>help --all --json</code> after <code>pixi install</code> also builds it if needed. Managed installs keep it in the installation's writable cache so uninstall removes it; other installs use the platform's per-user cache. The cache expires when the package version or parser and registry sources change.</p>
+<p><code>tests/test_help_index.py</code> checks cache behavior; <code>tests/test_site_references.py</code> builds the site and checks the published references.</p>
+<p>Keep command-specific messages with the code that uses them. If registration and implementation both need the same strings, use the group's lightweight module under <code>src/wgsextract_cli/core/command_messages/</code> or, for strings used only by the CLI and its runner, <code>src/wgsextract_cli/commands/_messages/</code>.</p>
+<h3 id="benchmark-fixture-ploidy">Benchmark fixture ploidy<a class="heading-anchor" href="#benchmark-fixture-ploidy" aria-label="Link to section">#</a></h3>
+<p>The <code>benchmark</code> timing workload explicitly calls SNPs, indels and microarray sites with uniform diploid ploidy for generated data and the <code>real</code> mini-genome archive. Scaled, regional and low-depth fixtures cannot reliably infer sex; the benchmark is not a karyotype or genotype-accuracy validation. This override is passed only to those child commands and does not change the sample's declared/observed sex or weaken normal Unknown-sex refusal. Full-reference <code>real-1x</code>/<code>real-30x</code> runs retain build-specific ploidy.</p>
+<h3 id="vcf-api-specifications">VCF API specifications<a class="heading-anchor" href="#vcf-api-specifications" aria-label="Link to section">#</a></h3>
+<p>For any typed command, re-export its <code>Params</code> from the API group's module under <code>src/wgsextract_cli/api/_exports/</code>. This keeps <code>api.SomeParams</code> available to both Python callers and type checkers.</p>
+<p>Public API group modules are import and dispatch facades. Parameter declarations live in <code>api/_specs/</code>, <code>api/vcf_specs/</code> or the existing <code>api/_ref_*</code> modules. Update the responsible specification module when adding fields, and retain its explicit facade export. Parameter types keep their physical source modules for introspection; facade aliases keep pre-split pickle lookups working.</p>
+<h3 id="generated-references-and-parallel-prs">Generated references and parallel PRs<a class="heading-anchor" href="#generated-references-and-parallel-prs" aria-label="Link to section">#</a></h3>
+<p>Run <code>just regen</code> (or <code>pixi run python scripts/regen.py</code>) after changing CLI/API help. It warms the compact discovery cache. The <a href="site_generation.html">site build</a> generates the public references and CLI cards separately; they are not committed. If a branch still tracks a retired generated reference, <code>just regen-resolve</code> stages its deletion after you resolve source conflicts. In <code>site_src/cli.md</code>, keep the <code>&lt;!-- command cards --&gt;</code> placeholder, not the old generated cards. It also generates the public sample-workspace JSON Schema from the output types in <code>core/sample_document.py</code>. Output types use <code>TypedDict</code>, dataclasses and <code>Annotated</code> constraints; <code>core/output_schema.py</code> rejects unsupported annotations. Its supported subset is TypedDict, dataclasses, Literal, Annotated, primitives, unions, lists and string-keyed dicts; Enum, tuple and Mapping fields are not yet supported. Dataclasses describe complete <code>dataclasses.asdict</code>-style projections: every field, including nullable/defaulted and <code>init=False</code> fields, is required in the output. <code>ClassVar</code>, <code>InitVar</code> and <code>KW_ONLY</code> pseudo-fields are excluded before resolving annotations, including postponed Python 3.10 hints. Real fields resolve in their declaring module and class/MRO namespaces. Generation never constructs instances or calls default factories, and does not infer field omission or custom <code>to_dict</code> behavior. Use an explicit serialized model when a custom writer changes the field projection. For recursive fields on Python 3.10, postpone the whole annotation (<code>children: &quot;list[Tree]&quot;</code>), not only the element (<code>list[&quot;Tree&quot;]</code>): that version's <code>get_type_hints</code> leaves partial PEP 585 forward references unresolved. Definition names and extension-key policies are supplied explicitly to each generation call, never registered globally. Workspace reads retain unrecognised TOML data in <code>WorkspaceState</code>; new fact/override/output records are written through the typed document models rather than casting unvalidated loaded data to those types. Keep these committed: readers, release archives and freshness tests need them without running Python.</p>
+<p>The generators run by <code>scripts/regen.py</code> write LF on every platform, and <code>.gitattributes</code> keeps their fully generated files at LF on checkout. The setup scripts configure the <code>merge=generated</code> driver assigned to those files. For an existing checkout, configure it once:</p>
+<pre><code class="language-bash">git config merge.generated.name &quot;Keep generated references until regeneration&quot;
+git config merge.generated.driver true</code></pre>
+<p>This is an <strong>ours-style placeholder</strong>, not an automatic generator: a merge driver runs before all source files are merged, so regeneration there could silently use inconsistent sources. Merge locally with <code>git merge --no-commit origin/main</code>, resolve and stage source conflicts, then run <strong><code>just regen-resolve</code></strong> (or <code>pixi run python scripts/regen.py --resolve</code>). It regenerates all references from the combined sources and stages them; it refuses unresolved source conflicts. Review the diff, run the freshness tests and commit the merge. The same command resolves generated-file conflicts without the driver installed. Site command cards share a file with hand-written content, so resolve any <code>site_src/cli.md</code> conflict as a source conflict before regenerating.</p>
+<p>GitHub <strong>does not execute custom merge drivers</strong>. If it reports generated-file conflicts, use the local workflow above and push the resolution; don't choose one side in GitHub's conflict editor or expect its Update branch button to regenerate. No freshness checks are bypassed. Re-run regeneration after <em>every</em> merge, even if Git reported no conflicts.</p>
+<p>Help-size tests gate each command's JSON (12,000 characters maximum) and the average (3,000), rather than a global total that every new command changes. The JSON and text-index totals are reported as test properties, not gates; the text index's existing per-line width check still catches bloated entries. The compact discovery index has a separate 60,000-character ceiling and a 20,000-token approximation ceiling (word pieces plus JSON punctuation, without downloading a tokenizer model). Agents read this index first, then <code>wgsextract help &lt;command&gt; --json</code> for full schemas.</p>
+<p>The CLI help document is not the server protocol. HTTP discovery uses <code>GET /v1/ops</code> (summaries) then <code>GET /v1/ops/{op}</code> (full Params schema); MCP <code>tools/list</code> must include its protocol-required <code>inputSchema</code>. Both use the same typed Params definitions as per-command CLI help, not the compact help index, so their invocation schemas remain complete.</p>
+<p>Server response envelopes are writer-used TypedDicts in <code>server/transport.py</code>. <code>scripts/gen_server_contracts.py --check</code> checks the committed response JSON Schema bundle and result/report writer types. OpenAPI 3.1 and the GUI transport types are not committed. CLI developer setup builds OpenAPI under <code>out/contracts/</code> and <code>just regen</code> rebuilds both. The GUI build regenerates the transport declarations from OpenAPI before compiling. Wheel and sdist builds include the generated JSON under the CLI's schema assets. <code>wgsextract serve --openapi</code> generates the same default document without reading a file. Keep GUI presentation types and tolerant parsing adapters handwritten: they are not wire documents. Loaded result/report documents remain opaque in the server spec until their own writer models drive their public schemas; a schema ID check is not full document validation. Job projections still omit unset fields and compact results still omit provenance and empty values.</p>
+<p>The three read-only lookup inputs live in <code>server/lookup_inputs.py</code>. Their frozen dataclasses and annotated constraints drive both HTTP/MCP discovery schemas and request validation, and lookup readers consume the resulting typed objects. This deliberately supports strings, booleans, integers and string arrays; unsupported annotations fail closed. Optional <code>None</code> defaults represent omitted fields internally: explicitly supplied JSON null is still rejected. This input-specific adapter keeps its constructor/omission semantics separate from the output-schema generator's complete dataclass projections.</p>
+<p>The "Start from what you have" paths in both come from <code>JOURNEYS</code> in <code>registry.py</code>. To retire a command, don't delete it: add it to <code>DEPRECATIONS</code> there with its replacement and the next minor version as <code>remove_in</code>, and add it under <code>## Deprecated</code> in a release-note fragment in <code>docs/release-notes/unreleased/</code> (see its README). A deprecated command keeps working, warns <code>deprecated_command</code> when run, and is listed apart in the help and docs.</p>
+<h3 id="merging-builtinstrings-locale-tables-locally">Merging BuiltinStrings locale tables locally<a class="heading-anchor" href="#merging-builtinstrings-locale-tables-locally" aria-label="Link to section">#</a></h3>
+<p><code>just setup</code> registers a repository-local Git driver for the four flat, key-sorted tables in <code>gui/resources/BuiltinStrings</code>. In an existing Pixi dev checkout, install the same driver without rerunning setup:</p>
+<pre><code class="language-bash">git config --local merge.builtin-strings.name &quot;Merge BuiltinStrings by key&quot;
+git config --local merge.builtin-strings.driver &#x27;pixi run --locked --no-install -e dev python scripts/merge_builtin_strings.py &quot;%O&quot; &quot;%A&quot; &quot;%B&quot;&#x27;</code></pre>
+<p>The driver runs code from the local checkout: use it only in trusted developer checkouts. Keep one quoted string assignment per line, sorted by key. The three-way merge keeps independent key changes and their inline comments, including translation source hashes. If both sides change the same key differently, the driver writes conflict markers around that key and leaves the file unmerged. If the layout is unsupported, it leaves the file unmerged without writing markers. To recreate the file from the index using a text merge instead, override the driver for this command (this discards any edits made while resolving the conflict):</p>
+<pre><code class="language-bash">git -c &#x27;merge.builtin-strings.driver=git merge-file -L ours -L base -L theirs &quot;%A&quot; &quot;%O&quot; &quot;%B&quot;&#x27; checkout --conflict=merge -- &lt;path&gt;</code></pre>
+<p>Resolve the key and its translations before staging. Run <code>just gui-lint</code> after resolving locale conflicts; do not refresh hashes to hide stale translations.</p>
+<p>GitHub does not run this driver. If GitHub reports a conflict, merge locally with the driver configured and push the resulting merge commit after review.</p>
+<h3 id="running-state-and-worker-threads">Running state and worker threads<a class="heading-anchor" href="#running-state-and-worker-threads" aria-label="Link to section">#</a></h3>
+<p>What a running command reads (its result, progress callback, cancel token, settings, where its tools' stdout goes) is on the <code>ExecutionContext</code> in <code>core/execution_context.py</code>, a <code>ContextVar</code>, so concurrent library calls keep apart. Reach it through <code>current_result()</code>, <code>report()</code>, <code>checkpoint()</code> and <code>settings</code> as before. Start worker threads with <code>context_thread</code> or <code>ContextThreadPoolExecutor</code>, which run them in the caller's context (a future's done-callbacks in the context they were added in); ruff rejects a bare <code>threading.Thread</code> or <code>ThreadPoolExecutor</code> in command code.</p>
+<p><code>core/</code> must not import <code>api/</code>, <code>cli/</code>, <code>commands/</code>, <code>server/</code>, or the CLI entrypoints, even lazily or for type checking. Put shared cancellation and progress in <code>core/operation_signals.py</code>, and keep reusable metrics and evidence parsing in core. Upper layers own command registration, typed dispatch, and request errors; pass only the data or policies a core check needs.</p>
+<h3 id="issue-report-package">Issue-report package<a class="heading-anchor" href="#issue-report-package" aria-label="Link to section">#</a></h3>
+<p>Issue-report internals live in <code>core/issue_report/</code>: <code>redaction.py</code> sanitizes text, <code>runs.py</code> loads local run records and discovers sensitive names, and <code>environment.py</code> collects installation diagnostics. The package initializer assembles reports and fits GitHub links; existing <code>core.issue_report</code> and <code>api.support</code> imports remain unchanged.</p>
+<h3 id="alignment-pipeline">Alignment pipeline<a class="heading-anchor" href="#alignment-pipeline" aria-label="Link to section">#</a></h3>
+<p>The <code>commands/reads/align.py</code> command retains orchestration and existing job/helper imports. Its <code>alignment/</code> package separates shared jobs/reference primitives (<code>common.py</code>), native BWA/memory planning (<code>short_reads.py</code>), read/reference preflight (<code>preparation.py</code>), Parabricks dispatch (<code>gpu.py</code>) and Ultima, minimap2 and pbmm2 execution (<code>backends.py</code>). Existing read-source, read-group, selection and output helpers remain in the same package.</p>
+<h3 id="realignment-pipeline">Realignment pipeline<a class="heading-anchor" href="#realignment-pipeline" aria-label="Link to section">#</a></h3>
+<p>The <code>commands/reads/realign.py</code> command retains orchestration and existing job/helper imports. Its <code>realignment/</code> package separates job/input qualification and FASTQ discovery (<code>preparation.py</code>), memory/disk/time planning (<code>resources.py</code>), journaled alignment/index publication (<code>mapping.py</code>), single-pass/chunked long-read execution (<code>long_reads.py</code>) and extraction/streaming/resumption (<code>steps.py</code>). The resumable workflow bodies remain intact; helper dependencies flow through these layers without importing the realign facade.</p>
+<h3 id="deepvariant-pipeline">DeepVariant pipeline<a class="heading-anchor" href="#deepvariant-pipeline" aria-label="Link to section">#</a></h3>
+<p>The <code>call small</code> DeepVariant backend keeps orchestration and helper imports in its VCF runner. Its <code>deepvariant_pipeline/</code> package separates model/image selection (<code>models.py</code>), host/postprocess resource planning (<code>resources.py</code>) and resumable stage execution (<code>stages.py</code>).</p>
+<h3 id="command-resource-estimates">Command resource estimates<a class="heading-anchor" href="#command-resource-estimates" aria-label="Link to section">#</a></h3>
+<p><code>core/resource_estimates.py</code> exposes the resource estimate API. <code>core/_resource_pipeline.py</code> resolves shared inputs and groups disk needs by volume. Alignment and sorting estimates live in <code>_resource_alignment.py</code>, variant caller estimates in <code>_resource_callers.py</code>, and conversion estimates in <code>conversion_resources.py</code>. Operation planners return ungrouped disk needs; staged alignment lists the files that coexist in each phase so the pipeline can report the peak rather than summing all phases.</p>
+<h3 id="python-import-layers">Python import layers<a class="heading-anchor" href="#python-import-layers" aria-label="Link to section">#</a></h3>
+<p>API facades import command implementations inside operation functions, not at module level. Runners, CLI registration and API facades import parameter types from the shared specification modules. Keep specifications independent of runners, including path helpers used by parameter methods. Put help text and other runner-consumed declarations in a shared module, not a dispatch facade.</p>
+<h2 id="network-access-in-new-features">Network access in new features<a class="heading-anchor" href="#network-access-in-new-features" aria-label="Link to section">#</a></h2>
+<p>Keep the CLI predictable for scripts, server jobs and the desktop app. Use local files and caches by default, including in prerequisite checks and subprocesses. If public data is missing, name it and point to <code>--download</code> or a dedicated install command. Respect the CLI's network mode in addition to the operation's own opt-in: <code>low</code> requires <code>--allow-large-download</code> for bulk transfers, and <code>off</code> blocks outbound operations. A public-data download opt-in never permits sending sample files, genotypes or variant coordinates to a server. Ask separately and disclose the data and destination before the request.</p>
+<p>For HTTP transfers, use <code>core.cancellable_http</code> for requests or <code>ref_library.download_file</code> for resumable files. HTTP(S) download redirects cannot downgrade HTTPS, and authorization and cookies stay on their original origin. The GitHub release checksum lookup also rejects cross-origin redirects; asset downloads can still follow GitHub's HTTPS CDN redirects. If an expected checksum cannot be obtained, fail before using the download rather than retrying without verification.</p>
+<p>Use <code>http_response</code> as a context manager for HTTP metadata and byte ranges. It closes the response and uses the running operation's cancellation token. Keep the caller's network permission checks ahead of any request. Use the common subprocess helpers (or <code>restricted_hts_env</code> for direct HTSlib calls) so local inputs cannot cause implicit reference lookups over the network. An HTTP(S) URL passed directly to an HTSlib tool can be opened when network mode permits bulk reads. Check any separate download consent before launch.</p>
+<h3 id="network-capable-third-party-commands">Network-capable third-party commands<a class="heading-anchor" href="#network-capable-third-party-commands" aria-label="Link to section">#</a></h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Tool</th><th>Offline analysis boundary</th></tr></thead>
+<tbody>
+<tr><td>Ensembl VEP</td><td>Pass <code>--offline</code> and a validated local <code>--dir_cache</code>. Use a private subprocess home and drop inherited <code>VEP_*</code> options so neither <code>vep.ini</code> nor the environment can silently add a remote annotation. <code>data get vep</code> remains the explicit public-data path. <code>vep-rs</code> uses only the local cache; WGSE stages public sources for its cache builder.</td></tr>
+<tr><td>Haplogrep 3</td><td>For classification and version probes, write a private <code>haplogrep3.yaml</code> with no repositories. Classification points at the verified local tree; WGSE can fetch a missing tree only with download permission.</td></tr>
+<tr><td>PharmCAT</td><td>The upstream pipeline has no offline switch: it auto-fetches a missing JAR, positions VCF or FASTA. Refuse an incomplete extraction, prepare the local indexed FASTA before launch and run in private staging. <code>--download</code> lets WGSE fetch only the verified FASTA archive.</td></tr>
+<tr><td>MultiQC</td><td>Disable MegaQC upload, version checks and AI summary generation. For older releases, pass the equivalent <code>--cl-config</code> settings for flags they do not recognize.</td></tr>
+<tr><td>Dorado and T1K</td><td>Dorado has no general offline switch for model-name or modified-base selection; use a local model directory without <code>--modified-bases</code> for offline use. T1K's HLA download is a separate <code>--download</code> invocation.</td></tr>
+<tr><td>Pixi, pip, Conda, Nextflow</td><td>Analysis uses already-installed Pixi environments (<code>--no-install --frozen</code>). Analysis does not launch pip, Conda or Nextflow; dependency installation and bootstrap are separate operations.</td></tr>
+<tr><td>HTSlib, HTSJDK and local containers</td><td>Restrict HTSlib reference lookups to local use; WGSE does not enable HTSJDK's opt-in CRAM downloader. Docker/Podman analyses use <code>--pull=never</code> and <code>--network=none</code>.</td></tr>
+</tbody>
+</table></div>
+<p>Tool options are not a host-level network sandbox. Explicit local VEP <code>--vep-args</code> can load custom configuration or executable plugins, and user-supplied tool wrappers can ignore vendor offline options. Use trusted local plugins and binaries, or an OS-level restriction when you need to rule out all egress. A public-data download opt-in still does not authorize sending sample-derived data.</p>
+<p>The desktop app handles the prompts and passes the appropriate CLI flags. Keep startup requests behind the first-launch choice and the <strong>Network mode</strong> and <strong>Allow check for updates</strong> settings (<strong>Settings → Setup</strong>). After that choice, distinguish automatic activity from actions the user explicitly requests. When adding a network path, test that the default does not try DNS or connect, and that an allowed request only sends the disclosed data. See the <a href="privacy.html">CLI privacy guide</a> and <a href="../app/docs/privacy.html">desktop privacy guide</a>.</p>
+<h2 id="write-tests">Write tests<a class="heading-anchor" href="#write-tests" aria-label="Link to section">#</a></h2>
+<p>A good test fails when the behaviour a user relies on breaks, and survives a refactor that keeps that behaviour.</p>
+<p>Large DeepVariant, native-aligner, realign, personal-report and server/path suites are divided into focused <code>test_&lt;family&gt;_&lt;topic&gt;.py</code> modules. Their original <code>test_&lt;family&gt;.py</code> modules keep shared helpers and function-scoped fixtures, so existing imports and fixture behavior remain stable. New integration modules must retain their CI tier. Imported fixture aliases preserve autouse behavior too: report siblings retain <code>served_lists</code> so their gene-list downloads stay isolated behind the fake network. Modules using the shared <code>out/fake_30x</code> data set <code>pytestmark = pytest.mark.shared_fake_data</code>. The shard planner and loadgroup scheduler use that marker to keep these modules together, including when they use the data through an imported fixture. The standalone <code>test_server_shared_data.py</code> guard names its source inputs with explicit repository-relative paths, so affected-test selection runs it whenever those consumer modules change. Its companion <code>test_server_shared_data_routing.py</code> checks that selection and runs when the worker guard changes; both guards stay outside the CI-only test list.</p>
+<p>CI routing and workflow-policy tests also have focused landing/required-gate and readiness/path-filter siblings. Original modules retain shared helper owners; all siblings stay in the CI-only and documentation selections, so splitting tests never removes their checks from readiness or certification.</p>
+<ul>
+<li><strong>Extend a test module and reuse its fixtures first.</strong> Add a test file only for a new feature area.</li>
+<li><strong>Keep parametrization to about five cases per test.</strong> Use more only when the cases are the scientific contract, such as expected coordinates for each reference build.</li>
+<li><strong>Assert observable behaviour.</strong> That means:
+<ul>
+<li>output files and their content</li>
+<li>exit codes 0/1/2/3</li>
+<li>the result manifest</li>
+<li>structured warnings</li>
+<li>documented CLI and API behaviour</li>
+</ul></li>
+<li><strong>Use real tools on tiny data.</strong> Prefer the fake genomes and fixtures with real samtools and bcftools. The helpers live in <code>tests/htslib_helpers.py</code> and <code>tests/smoke_utils.py</code>. Import tool stand-ins from their specific modules under <code>tests/fakes/</code> so changes select only their consumers. For Pixi environments, import the <code>fake_pixi</code> fixture from <code>tests.fakes.pixi</code> to run a stand-in pixi with fake environments in a temporary folder. For disk-space preflights, <code>tests/disk_volumes.Volumes</code> puts folders on fake volumes with a set amount of free space and makes inputs look bigger than they are.</li>
+<li><strong>Mock only true boundaries:</strong> network, containers, GPU, very slow tools, the OS or platform, and the clock. Don't patch private helpers (<code>_name</code>) or the command runner to record what would have run.</li>
+<li><strong>Assert argv only where the flags are the scientific contract.</strong> For example, a caller's ploidy or a minimum mapping quality. Assert just those flags, with a <code># contract: &lt;why&gt;</code> comment.</li>
+<li><strong>Check message codes or key facts, not whole prose.</strong> Help text is checked once, by the generated-help and doc tests.</li>
+<li><strong>Name the bug in each regression test</strong> (<code>#123</code> or a short description), and check the symptom the user saw.</li>
+<li><strong>Keep the PR fast tier small.</strong> Reserve it for regressions that guard security, data correctness, or code changed in roughly the last 30 days. Put other regressions in the nightly tier. CI marks whole modules in <code>NIGHTLY_ONLY_MODULES</code> in <code>scripts/ci_test_tiers.py</code>; don't move a shared module out of the fast tier if it contains tests that need to stay there. Directly affected tests still run on the relevant PR.</li>
+<li><strong>Don't restate constants, defaults or re-exports.</strong></li>
+</ul>
+<h3 id="sampled-mutation-check">Sampled mutation check<a class="heading-anchor" href="#sampled-mutation-check" aria-label="Link to section">#</a></h3>
+<p><code>scripts/mutation_sample.py</code> checks that tests still catch small bugs after a change to the tests, such as a speed-up that shares or fakes work. It needs no mutation tool. For each module in its fixed sample it applies a seeded set of mutants (flipped comparisons, <code>and</code>/<code>or</code> swaps, a dropped <code>not</code>, inverted constants and dropped return values), runs only that module's covering tests against each one and reports how many mutants they kill:</p>
+<pre><code class="language-bash">pixi run -e dev python scripts/mutation_sample.py --json out/mutants.json
+pixi run -e dev python scripts/mutation_sample.py --baseline scripts/mutation_baseline.json
+pixi run -e dev python scripts/mutation_sample.py \
+  --module src/wgsextract_cli/core/file_lock.py --tests tests/test_file_lock_shared.py</code></pre>
+<p><code>--baseline</code> exits 1 when a module's tests kill fewer mutants than the committed baseline: fewer kills of the same mutants, or a lower kill rate once the module or sample changed. A speed-up PR runs it on its base and its head and reports both. The script writes each mutant over the module and restores the original afterwards, so run it in a worktree where nothing else is running.</p>
+<p><code>pixi run test-smells --check</code> fails on private-internal patches or whole-argv asserts on added or changed lines under <code>tests/</code>, compared with the merge base with <code>origin/main</code>. Without <code>--check</code> it only reports findings. PR lint runs in blocking mode on the PR's changes; it ignores untouched files and existing findings on untouched lines.</p>
+<h3 id="local-parser-fuzzing-and-paired-benchmarks">Local parser fuzzing and paired benchmarks<a class="heading-anchor" href="#local-parser-fuzzing-and-paired-benchmarks" aria-label="Link to section">#</a></h3>
+<p>Two standalone helpers live under <code>scripts/</code> for local, on-demand checks only (never collected by pytest or run in PR CI):</p>
+<ul>
+<li><code>python scripts/fuzz_parsers.py --iterations 1000 --seed 1</code> runs seeded random, bit-flip, truncation, and splice mutations against the custom dFASTA, microarray, BGZF/header, HTTP framing, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.</li>
+<li><code>python scripts/bench_pair.py --cmd-a &quot;...&quot; --cmd-b &quot;...&quot; --rounds 2</code> (or <code>--ref-a</code>/<code>--ref-b</code> or <code>--worktree-a</code>/<code>--worktree-b</code> with <code>--cmd</code>, plus optional <code>--lease</code> for <code>agent-coord run</code>) runs paired ABBA side-by-side timings and prints per-run times, paired ratios, medians, min/max, and speedup as a Markdown table.</li>
+</ul>
+<h2 id="make-a-change-with-an-ai-agent">Make a change with an AI agent<a class="heading-anchor" href="#make-a-change-with-an-ai-agent" aria-label="Link to section">#</a></h2>
+<p>Coding agents follow <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>.</p>
+<ol>
+<li>Install an agent, for example GitHub Copilot CLI (<code>npm install -g @github/copilot</code>), and start it in the repository: <code>copilot</code>.</li>
+<li>Pick an issue from the <a href="https://github.com/WGSExtract/wgsextract-cli/labels/good%20first%20issue" target="_blank" rel="noopener noreferrer">good first issue</a> list and tell the agent the outcome, how to check it, and where to stop. For example:</li>
+</ol>
+<blockquote>
+<p>Fix issue #N. Add tests that fail without the change, run <code>just check</code>, then open a pull request that closes the issue.</p>
+</blockquote>
+<ol>
+<li>Review what it did: read the diff (<code>/diff</code> in Copilot CLI, or <code>git diff</code>), and check that the tests would fail without the change. Run the command yourself on real data when you have it.</li>
+<li>Have it push and open the pull request, then watch CI (<code>gh pr checks --watch</code>). Paste failures or review comments back to the agent until it's green.</li>
+</ol>
+<p>For hosted failures, see <a href="ci_failures.html">CI failure observation and retries</a>.</p>
+<p>Keep each change small and state how you'll verify it. Most problems show up when the result is checked against real data, not in review.</p>
+<h3 id="measure-agent-workflow-cost">Measure agent workflow cost<a class="heading-anchor" href="#measure-agent-workflow-cost" aria-label="Link to section">#</a></h3>
+<p>Run the collector on each host for the same half-open interval. Use local-week boundaries with the UTC offset at each endpoint (which can differ across a daylight-saving change). Keep the output in the ignored <code>out/</code> directory:</p>
+<pre><code class="language-sh">mkdir -p out/efficiency
+python -m scripts.agent_workflow_usage collect \
+  --start 2026-11-16T00:00:00-08:00 --end 2026-11-23T00:00:00-08:00 \
+  &gt; out/efficiency/host-a.json
+python -m scripts.agent_workflow_usage summarize \
+  out/efficiency/host-a.json out/efficiency/host-b.json</code></pre>
+<p><code>summarize</code> uses <code>gh</code> to ask GitHub for <strong>all</strong> repository PRs merged in the collections' window, including PRs by other people and merges to feature branches. It sends only the repository and time bounds. To summarize offline, pass <code>--merges</code> with a previously verified count for those exact bounds. <code>collect</code> is always offline and reads retained Copilot CLI SQLite accounting, not prompts or transcripts. Tokens include cached prompt plus output; root and subagent are role proxies. The token total sums the available counts. The token rate is <code>null</code> if any call in that role lacks a prompt or output count; the summary reports both missing counts. Record missing hosts or days rather than treating missing records as zero activity.</p>
+<h4 id="operational-metrics-for-the-same-pacific-week">Operational metrics for the same Pacific week<a class="heading-anchor" href="#operational-metrics-for-the-same-pacific-week" aria-label="Link to section">#</a></h4>
+<p>The usage script measures AIU, tokens, and prompt sizes only. The normal <code>pr-coord --project wgsextract-cli report</code> uses UTC weeks. To get the coordinator's operational metrics on the same Pacific bounds, call its collectors directly from a configured installation (using <code>pr-coord</code>'s Python). Run once on the controller with <code>mode=github</code> for review-round and superseded-workflow metrics, and on each measured host with <code>mode=polling</code> for local foreground polling tool-hours. Only the GitHub mode makes API requests.</p>
+<pre><code class="language-sh">mkdir -p out/efficiency
+mode=github
+start=2026-11-16T00:00:00-08:00
+end=2026-11-23T00:00:00-08:00
+python - &quot;$mode&quot; &quot;$start&quot; &quot;$end&quot; &gt; &quot;out/efficiency/pacific-$mode.json&quot; &lt;&lt;&#x27;PY&#x27;
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+mode, start, end = sys.argv[1:]
+lo, hi = (int(datetime.fromisoformat(bound).timestamp()) for bound in (start, end))
+tool = shutil.which(&quot;pr-coord&quot;)
+if tool is None:
+    raise SystemExit(&quot;pr-coord is not installed&quot;)
+sys.path.insert(0, str(Path(tool).resolve().parent))
+from efficiency_github import GitHub
+from efficiency_local import certification, sessions
+from runtime import Project
+
+project = Project(&quot;wgsextract-cli&quot;, required=True)
+if mode == &quot;github&quot;:
+    markers = set(project.get(&quot;certification&quot;, &quot;busy_markers&quot;, [])) | {
+        &quot;No available certification host&quot;, &quot; is held by &quot;,
+    }
+    certs, _, _ = certification(project.data / &quot;logs&quot;, lo, hi, markers)
+    metrics = GitHub(project).collect(lo, hi, certs)
+    keys = (&quot;merged_prs&quot;, &quot;review_rounds_p50&quot;, &quot;review_rounds_p90&quot;, &quot;superseded_hosted_runs&quot;)
+    notes = []
+elif mode == &quot;polling&quot;:
+    metrics, notes = sessions(project, lo, hi)
+    keys = (&quot;polling_hours&quot;,)
+else:
+    raise SystemExit(&quot;use github or polling&quot;)
+print(json.dumps({&quot;metrics&quot;: {key: metrics.get(key) for key in keys}, &quot;notes&quot;: notes}))
+PY</code></pre>
+<p>Use the same <code>start</code> and exclusive <code>end</code> as the usage collections. The polling collector reads retained local tool execution events and clips completed spans to the interval. Keep the checkout and any repository aliases configured on each host. Save each host's result separately and sum the observed tool-hours (they can overlap); report missing traces as missing. For the per-100-merge rates, multiply the polling hours and the superseded hosted-run count by 100 and divide each by the all-repository merge count from <code>summarize</code> (leave the rates unavailable if no PRs merged). Review percentiles include merged PRs with no Copilot review.</p>
+<h2 id="live-dev-server-browser-annotations">Live dev server &amp; browser annotations<a class="heading-anchor" href="#live-dev-server-browser-annotations" aria-label="Link to section">#</a></h2>
+<p><code>scripts/dev_annotate_proxy.py</code> runs a local HTTP reverse proxy in front of the Web UI development server. It injects <code>scripts/dev_annotate_ui.js</code> into <code>200 OK</code> HTML pages so you can click any element in the browser (<code>Annotate</code> in the dev build bar, or <code>Alt+A</code>), write a note, and either deliver the structured prompt to a local coding agent or save it in <code>out/dev-annotations/queue.jsonl</code>.</p>
+<p>The proxy uses only the Python 3.13 standard library, binds loopback (<code>127.0.0.1:8781</code>) by default, validates incoming <code>Host</code>/<code>Origin</code> headers, and rejects non-loopback <code>--listen</code> addresses unless <code>--allow-non-loopback</code> is passed explicitly on the CLI.</p>
+<h3 id="start-the-dev-server-and-proxy">Start the dev server and proxy<a class="heading-anchor" href="#start-the-dev-server-and-proxy" aria-label="Link to section">#</a></h3>
+<ol>
+<li>Start the Web UI development server with <code>WGSE_DEV_BUILD=1</code> so the dev build bar is rendered. <code>just gui-run</code> serves the Web UI on <code>http://127.0.0.1:8787</code> by default (or set <code>PORT=8780</code> to use <code>8780</code>):</li>
+</ol>
+<pre><code class="language-bash">   WGSE_DEV_BUILD=1 just gui-run</code></pre>
+<p>The Web UI server is the HTML upstream for the annotation proxy. If you also run the CLI HTTP/JSON API server directly, it uses <code>--listen</code> (for example <code>pixi run wgsextract serve --listen 127.0.0.1:8780</code> or <code>wgsextractd --listen 127.0.0.1:8780</code>).</p>
+<ol>
+<li>Start the annotation proxy in a second terminal, pointing <code>--upstream</code> at the Web UI server (<code>http://127.0.0.1:8787</code>, or <code>http://127.0.0.1:8780</code> if you started it with <code>PORT=8780</code>):</li>
+</ol>
+<pre><code class="language-bash">   pixi run python scripts/dev_annotate_proxy.py serve \
+     --upstream http://127.0.0.1:8787 \
+     --listen 127.0.0.1:8781</code></pre>
+<ol>
+<li>Open <code>http://127.0.0.1:8781</code>, click <strong>Annotate</strong> (or press <code>Alt+A</code>), pick an element, and choose <strong>Send &amp; execute</strong> (<code>Cmd/Ctrl+Enter</code>) or <strong>Save TODO</strong>. Click <strong>Queue</strong> to inspect, resend, mark done, or delete saved annotations.</li>
+</ol>
+<p>Persistent local overrides can live in an untracked TOML file passed via <code>--config</code> (for example <code>--config out/dev-annotations/proxy.toml</code>; <code>allow_non_loopback</code> is intentionally CLI-only):</p>
+<pre><code class="language-toml">[dev_annotate]
+listen = &quot;127.0.0.1:8781&quot;
+upstream = &quot;http://127.0.0.1:8787&quot;
+sink = &quot;auto&quot;</code></pre>
+<h3 id="private-remote-access-over-tailscale-serve">Private remote access over Tailscale Serve<a class="heading-anchor" href="#private-remote-access-over-tailscale-serve" aria-label="Link to section">#</a></h3>
+<p>To inspect and annotate the local dev server from another device on your private tailnet without binding the proxy to a public interface, keep the proxy on <code>127.0.0.1:8781</code>, pass the HTTPS Serve origin via <code>--allowed-origin</code> (or <code>allowed_origins</code> in TOML), and expose it through Tailscale Serve:</p>
+<pre><code class="language-bash">pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --listen 127.0.0.1:8781 \
+  --allowed-origin &quot;https://&lt;tailnet-host&gt;:8443&quot;
+
+tailscale serve --https=8443 http://127.0.0.1:8781</code></pre>
+<p>Stop the listener when finished with <code>tailscale serve --https=8443 off</code>.</p>
+<h3 id="agent-delivery-recipes">Agent delivery recipes<a class="heading-anchor" href="#agent-delivery-recipes" aria-label="Link to section">#</a></h3>
+<p>The default <code>--sink auto</code> checks <code>pi-intercom</code>, then <code>claude-tmux</code>, and falls back to <code>queue</code> if no live session matches <code>--repo</code>.</p>
+<p><strong>Pi (<code>pi-intercom</code>)</strong></p>
+<p>Discovers <code>pi-intercom</code> on <code>PATH</code> or under <code>~/.pi/agent/npm/node_modules/pi-intercom/cli.mjs</code> (override with <code>--pi-intercom-cli</code>) and sends to the live non-worker Pi session matching <code>--repo</code>:</p>
+<pre><code class="language-bash">pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink pi-intercom</code></pre>
+<p><strong>Claude Code (<code>claude-tmux</code>, <code>claude-print</code>, or <code>queue</code> CLI)</strong></p>
+<p>Deliver into an interactive Claude Code <code>tmux</code> pane whose working directory matches <code>--repo</code> (or specify <code>--tmux-target session:0.0</code>; the proxy verifies the pane's foreground command is <code>claude</code> immediately before pasting):</p>
+<pre><code class="language-bash">pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink claude-tmux</code></pre>
+<p>Launch supervised <code>claude -p &lt;prompt&gt;</code> children asynchronously in the background when no interactive pane is attached (bounded by <code>--claude-max-concurrent</code> and <code>--claude-timeout</code>):</p>
+<pre><code class="language-bash">pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink claude-print \
+  --claude-timeout 300 \
+  --claude-max-concurrent 2 \
+  --claude-flags &quot;--permission-mode acceptEdits&quot;</code></pre>
+<p>Or keep the proxy in queue mode (<code>--sink queue</code>) and let Claude Code, a shell loop, or a hook drain <code>queue.jsonl</code> with the <code>queue</code> subcommands:</p>
+<pre><code class="language-bash">pixi run python scripts/dev_annotate_proxy.py queue list --status queued
+pixi run python scripts/dev_annotate_proxy.py queue next --prompt
+pixi run python scripts/dev_annotate_proxy.py queue done ann-1234abcd</code></pre>
+<p><strong>Codex or custom agents (<code>command</code>)</strong></p>
+<p><code>--sink command</code> splits <code>--sink-command</code> with <code>shlex.split</code> (without a shell) and writes a JSON object (<code>{&quot;item&quot;: ..., &quot;prompt&quot;: ..., &quot;repo&quot;: ..., &quot;queue&quot;: ...}</code>) to the command's standard input with a 30-second handoff timeout. For long-running coding agents such as Codex, spawn the job asynchronously and exit 0 to acknowledge handoff:</p>
+<pre><code class="language-bash">pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink command \
+  --sink-command &quot;python3 -c &#x27;import json, subprocess, sys; d = json.load(sys.stdin); subprocess.Popen([\&quot;codex\&quot;, \&quot;exec\&quot;, d[\&quot;prompt\&quot;]], cwd=d[\&quot;repo\&quot;], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)&#x27;&quot;</code></pre>
+<h2 id="retire-stale-agent-worktrees">Retire stale agent worktrees<a class="heading-anchor" href="#retire-stale-agent-worktrees" aria-label="Link to section">#</a></h2>
+<p>The Linux <code>cleanup-worktrees</code> command, optional activity inspector and schedule live in <a href="https://github.com/theontho/skill-dump/tree/main/tools/worktree-cleanup" target="_blank" rel="noopener noreferrer">skill-dump's workstation tooling</a>. Run <code>skill-dump update</code> and follow that guide to configure the primary checkout, GitHub repository (<code>WGSExtract/wgsextract-cli</code>) and maintainer account locally. Keep <code>scratch</code> as the worktree directory to audit the same scope as before. Sibling worktrees remain out of scope. If <code>origin</code> still uses the former GitHub URL, add <code>origin_aliases = [&quot;theontho/wgsextract-cli&quot;]</code> to the local config or update <code>origin</code> to the canonical URL.</p>
+<p>Run <code>cleanup-worktrees</code> from the primary checkout on <code>main</code> for an offline dry run. <code>--github</code> checks PR eligibility using <code>gh</code>; only <code>--apply</code> with <code>--github</code> permits removal. See <code>out/worktree-cleanup/</code> for the private report. Disable any former schedule before migrating and verify the installed inspector with a dry run before approving a replacement schedule.</p>
+<p>Worktrees can still use <code>just certify-setup --link-reference</code> with <a href="ci_routing.html#writer-self-certification">shared certification references</a>. The agent tool checks incoming links from the store and other worktrees before removing a checkout.</p>
+<h2 id="release-a-change">Release a change<a class="heading-anchor" href="#release-a-change" aria-label="Link to section">#</a></h2>
+<p>Merged changes ship in the next release; see <a href="releasing.html">releasing.md</a>.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/developer_setup.md">docs/developer_setup.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Migrating from WGS Extract v4 (v44.2) | WGS Extract</title>
+  <meta name="description" content="Migrating from WGS Extract v4 (v44.2)">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Migrating from WGS Extract v4 (v44.2)</span></nav>
+      <article class="doc">
+<h1 id="migrating-from-wgs-extract-v4-v442">Migrating from WGS Extract v4 (v44.2)</h1>
+<p>This guide is for people moving from the released WGS Extract v4 desktop program (v44.2, 28 Feb 2023, with the v8 reference library) to the current desktop app and <code>wgsextract</code> CLI. It maps each v4 action to its current page and command, lists changed defaults and what is not yet equivalent, and records the public-data comparison behind those statements.</p>
+<p>The comparison is release-qualified: it inspected and ran the released v44.2 program, not the older <code>WGSExtract-Dev</code> repository, which holds v33-era source and lacks actions that v4 shipped (alignment, FASTQ QC, WES extraction, whole-genome SNP and InDel VCFs). The research is in #994 (WGS Extract v4 before/after); this guide and its corpus are #1187.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Pin</th><th>Identity</th></tr></thead>
+<tbody>
+<tr><td>v44.2 program</td><td><a href="https://get.wgse.io/WGSExtract-v44.2_28Feb2023_program.zip" target="_blank" rel="noopener noreferrer"><code>WGSExtract-v44.2_28Feb2023_program.zip</code></a>, SHA-256 <code>ee7b57e042fb05626a6f3c6dc791bb86857a9802d48ecdbc8d1a1c4604b52a23</code></td></tr>
+<tr><td>v8 reference library</td><td><a href="https://get.wgse.io/WGSExtract-v8_30Jan2023_reflib.zip" target="_blank" rel="noopener noreferrer"><code>WGSExtract-v8_30Jan2023_reflib.zip</code></a>, SHA-256 <code>5cd199c7dfa68ec594e8b23cf1f19ef34aadd6973f22be14a6c1659ffb131365</code></td></tr>
+<tr><td>Development repository</td><td>WGSExtract-Dev <code>f0f50d867c1e395f33abf09d6291d708e7fd1aba</code> (stale v33-era tree)</td></tr>
+<tr><td>CLI source analysis</td><td><code>1cc62f3cbca69937df5499774bdbebd1453bb886</code></td></tr>
+<tr><td>CLI empirical run</td><td><code>6b676c17481d866a96229e8a2db654ecf88d1a3a</code></td></tr>
+<tr><td>Scientific tools</td><td>samtools, bcftools and htslib 1.24 on both sides</td></tr>
+</tbody>
+</table></div>
+<p>Both sides of the comparison ran the same modern samtools/bcftools 1.24. That isolates differences in program logic; it does not reproduce v4's historic bundled installers, and nothing here claims those older binaries behaved identically.</p>
+<h2 id="before-you-start">Before you start<a class="heading-anchor" href="#before-you-start" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Keep your v4 installation, its settings and your original files.</strong> The current app does not change them; keep them until you have checked the new outputs.</li>
+<li><strong>Write new outputs to a separate folder.</strong> By default each command writes to a <code>WGSEv6/</code> folder beside its input; set another with <code>--outdir</code> (or the Advanced-mode Output Directory). Don't point it at v4's output folder: file names differ and you would mix results from two programs.</li>
+<li><strong>Don't reuse v4's <code>reference/</code> folder as the reference library.</strong> Its layout, the all-diploid <code>microarray/ploidy.txt</code>, the chains and the chip templates differ from what the CLI expects. Set up the current library with <code>wgsextract data get bootstrap</code> (an explicit download) and the Reference Genomes page, then check genomes with <code>wgsextract ref check</code>. A reference genome FASTA you already have can be reused; verify it first.</li>
+<li><strong>Settings are not imported.</strong> v4 kept a few values in <code>~/.wgsextract</code> (JSON). Copy the ones you want into <code>config.toml</code> (see <a href="https://wgsextract.github.io/wgsextract-cli/configuration.html" target="_blank" rel="noopener noreferrer">Configuration</a>) or the Settings page:</li>
+</ul>
+<div class="table-wrap"><table>
+<thead><tr><th>v4 <code>~/.wgsextract</code> key</th><th>Current setting</th></tr></thead>
+<tbody>
+<tr><td><code>outdir.FP</code></td><td><code>output_directory</code> (or <code>--outdir</code>)</td></tr>
+<tr><td><code>reflib.FP</code></td><td>review, then <code>reference_library</code>; genomes go in <code>reference_genome_library</code></td></tr>
+<tr><td><code>tempf.FP</code></td><td><code>temp_directory</code></td></tr>
+<tr><td><code>BAM.file_FN</code></td><td><code>input_path</code>, or choose the file on the page</td></tr>
+<tr><td><code>lang.language</code></td><td>the desktop app's language setting (not <code>config.toml</code>)</td></tr>
+<tr><td><code>.wgsewslbwa</code> (Windows WSL BWA)</td><td>none: current Windows builds use native tools (<a href="windows.html">Windows</a>)</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Data terms differ from the program licence.</strong> Reference chains, chip templates, BEDs, Y trees and manuals carry their own terms; see <a href="resource-mirrors.html">Download mirrors</a> and the NOTICE file.</li>
+</ul>
+<h2 id="old-buttons-current-pages-and-commands">Old buttons, current pages and commands<a class="heading-anchor" href="#old-buttons-current-pages-and-commands" aria-label="Link to section">#</a></h2>
+<p>The desktop app has Basic and Advanced modes; Basic covers the familiar v4 tasks, Advanced adds every CLI option. Pages are named as in the app.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>v44.2 action</th><th>Desktop page</th><th>CLI command</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Select BAM, Stats</td><td>BAM / CRAM: Analyze &amp; Report: Detailed Info</td><td><code>inspect --detailed</code></td><td>Placed-unmapped reads are no longer counted as mapped</td></tr>
+<tr><td>Stats: WGS/WES/Poz coverage bins</td><td>BAM / CRAM: Analyze &amp; Report: Detailed Coverage; Detailed WES Coverage</td><td><code>qc coverage</code>, <code>--wes</code>, <code>--by BED</code></td><td>Bins and denominators differ; WES reports depth per exome target</td></tr>
+<tr><td>Header (view, save)</td><td>BAM / CRAM: Analyze &amp; Report: Header</td><td><code>inspect build --header</code></td><td>Save the printed header from the CLI</td></tr>
+<tr><td>Index, Sort, To BAM/CRAM</td><td>BAM / CRAM: Extract &amp; Transform: BAM / CRAM Management</td><td><code>reads index</code>, <code>reads sort</code>, <code>reads convert --to cram</code>, <code>reads convert --to bam</code></td><td></td></tr>
+<tr><td>Realign</td><td>BAM / CRAM: Extract &amp; Transform: Realign BAM/CRAM</td><td><code>reads realign</code></td><td></td></tr>
+<tr><td>Extract WES (TruSeq/xGen BED)</td><td>BAM / CRAM: Extract &amp; Transform: BAM Subset with WES Regions</td><td><code>reads subset --wes</code></td><td>The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names</td></tr>
+<tr><td>Microarray: formats, Recommended, Generate</td><td>BAM / CRAM: Extract &amp; Transform: Generate</td><td><code>microarray make --formats ...</code></td><td><code>all</code> means CombinedKit only (below)</td></tr>
+<tr><td>MT FASTA / BAM / VCF</td><td>BAM / CRAM: Extract &amp; Transform: MT-only</td><td><code>consensus mt</code>, <code>reads extract --region mt</code>, <code>call mt</code></td><td></td></tr>
+<tr><td>Y BAM; Y+MT BAM</td><td>BAM / CRAM: Extract &amp; Transform: Y-only; Y and MT</td><td><code>reads extract --region y</code>, <code>reads extract --region ymt</code></td><td>No <code>chrY_KI270740v1_random</code> reads (#1184)</td></tr>
+<tr><td>Y+MT BAM for yFull</td><td>Tasks: yFull</td><td><code>reads extract --region ymt --t2t</code></td><td>New: on T2T CHM13 v2.0, realigned from other builds</td></tr>
+<tr><td>Y BAM (Poz)</td><td>BAM / CRAM: Extract &amp; Transform</td><td><code>reads extract --region y --poz</code></td><td></td></tr>
+<tr><td>Targeted Y VCF (yBrowse)</td><td>BAM / CRAM: Extract &amp; Transform</td><td><code>call y --ybrowse</code></td><td>GRCh38; GRCh37 after <code>data get ybrowse --grch37</code>, lifted from GRCh38, not YBrowse's GRCh37 file (<a href="lineage.html#grch37">lineage</a>)</td></tr>
+<tr><td>Y haplogroup (Yleaf)</td><td>BAM / CRAM: Analyze &amp; Report: Run Yleaf</td><td><code>lineage y</code></td><td>Yleaf 4.1.9-derived engine; trees selectable</td></tr>
+<tr><td>mt haplogroup (Haplogrep)</td><td>BAM / CRAM: Analyze &amp; Report: Run Mito Haplogrep</td><td><code>lineage mt</code></td><td>Haplogrep 3, not 2.4.0</td></tr>
+<tr><td>Unmapped export</td><td>BAM / CRAM: Extract &amp; Transform: Unmapped</td><td><code>reads extract --region unmapped</code>, <code>--fastq</code></td><td>Paired singletons kept as a separate output; the app always writes the FASTQs</td></tr>
+<tr><td>Unalign</td><td>BAM / CRAM: Extract &amp; Transform: To FASTQ (Advanced)</td><td><code>reads convert --to fastq</code></td><td></td></tr>
+<tr><td>Align (BWA, minimap2)</td><td>FASTQ: Extract &amp; Transform: Run Align</td><td><code>reads align</code></td><td>Also BWA-MEM2 and pbmm2; platform checks</td></tr>
+<tr><td>fastp; FastQC (+MultiQC)</td><td>FASTQ: Analyze &amp; Report: FastP; FastQC</td><td><code>qc fastp</code>, <code>qc fastqc --multiqc</code></td><td></td></tr>
+<tr><td>Whole-genome SNP VCF</td><td>BAM / CRAM: Extract &amp; Transform: BCFTools</td><td><code>call small</code></td><td>Sex-aware ploidy</td></tr>
+<tr><td>InDel VCF</td><td>BAM / CRAM: Extract &amp; Transform: BCFTools</td><td><code>call small --variants indel</code></td><td>v44.2 wrote no indels (below)</td></tr>
+<tr><td>Annotate / Filter / VariantQC ("Coming Soon" in v4)</td><td>VCF / gVCF: Analyze &amp; Report</td><td><code>annotate custom</code>, <code>vcf filter</code>, <code>qc vcf</code></td><td>New in practice: v4's buttons were stubs</td></tr>
+<tr><td>CNV / SV (hidden in v4)</td><td>BAM / CRAM: Extract &amp; Transform (Advanced)</td><td><code>call cnv</code>, <code>call sv</code></td><td>New</td></tr>
+<tr><td>DEBUG: subset</td><td>BAM / CRAM: Extract &amp; Transform: BAM Subset</td><td><code>reads subset --fraction 0.1</code></td><td>Combines with <code>--wes</code></td></tr>
+<tr><td>DEBUG: parallel CombinedKit</td><td>BAM / CRAM: Extract &amp; Transform: Generate</td><td><code>microarray make</code> (parallel with <code>--threads</code> above 1)</td><td>v4 kept its parallel path off; its comments report about 1% wrong values</td></tr>
+<tr><td>DEBUG: memory/threads</td><td>Settings</td><td><code>cpu_threads</code>, <code>memory_limit</code>, <code>--threads</code></td><td></td></tr>
+<tr><td>Language, fonts, Save Window (JPEG)</td><td>Settings</td><td>none</td><td>No Finnish locale or screenshot save yet</td></tr>
+</tbody>
+</table></div>
+<h2 id="working-examples">Working examples<a class="heading-anchor" href="#working-examples" aria-label="Link to section">#</a></h2>
+<p>Each line is checked against the CLI's parser by <code>tests/test_v4_differential.py</code>.</p>
+<pre><code class="language-sh"># Stats and coverage
+wgsextract inspect --input sample.cram --detailed
+wgsextract qc coverage --input sample.cram --by exome_targets.bed
+wgsextract qc coverage --input sample.cram --wes
+
+# v4&#x27;s &quot;Recommended&quot; microarray set: CombinedKit plus 23andMe V3, V5 and V35
+wgsextract microarray make --input sample.cram --formats 23andme_v3,23andme_v5,23andme_v35 --outdir new_outputs
+
+# A low-coverage sample: see why each marker is a no-call
+wgsextract microarray make --input sample.cram --formats 23andme_v3 --call-reasons --outdir new_outputs
+
+# mtDNA and Y-DNA
+wgsextract call mt --input sample.cram --outdir new_outputs
+wgsextract reads extract --region ymt --input sample.cram --outdir new_outputs
+wgsextract reads extract --region ymt --input sample.cram --t2t --outdir new_outputs
+wgsextract lineage y --input sample.cram --outdir new_outputs
+wgsextract lineage mt --input sample.cram --outdir new_outputs
+
+# Exome subset: the library&#x27;s exome BED, or your own
+wgsextract reads subset --input sample.cram --wes --outdir new_outputs
+wgsextract reads extract --input sample.cram --region exome_targets.bed --outdir new_outputs
+
+# FASTQ QC, alignment and variant calling
+wgsextract qc fastqc --input sample_R1.fastq.gz --r2 sample_R2.fastq.gz --multiqc
+wgsextract reads align --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz --ref hs38.fa
+wgsextract call small --input sample.cram --outdir new_outputs
+wgsextract call small --variants indel --input sample.cram --outdir new_outputs</code></pre>
+<h2 id="changed-defaults">Changed defaults<a class="heading-anchor" href="#changed-defaults" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong><code>--formats all</code> is the CombinedKit only</strong>, not every vendor format and not v4's Recommended set. Name the formats you want; the CombinedKit is always written alongside them.</li>
+<li><strong>Quality gates.</strong> Microarray calls ignore reads below MAPQ 10 and no-call sites below depth 10 or GQ 20 (configurable; see <a href="microarray.html">Microarray</a> and <a href="genotype-qc.html">Genotype QC</a>). v4 had no such gates, so a low-coverage sample gets many more no-calls. A no-call is not a failed run: add <code>--call-reasons</code> to see each marker's reason (<code>low_dp</code>, <code>low_mapq</code>, <code>no_reads</code>, ...). Lowering one threshold does not reproduce v4: its calling prior, ploidy and liftover also differ.</li>
+<li><strong>Sex-aware ploidy.</strong> v4's v8 <code>ploidy.txt</code> made every contig diploid for everyone. The CLI calls male non-PAR X and Y haploid and treats a female's Y as no-call, from the sample's sex (<code>library facts set --sex</code> overrides it).</li>
+<li><strong>Haploid output formatting.</strong> Haploid calls are written as one letter where the vendor does (23andMe MT), so files can differ from v4's doubled letters.</li>
+<li><strong>Liftover.</strong> hg38 positions are converted to pyliftover's zero-based API and back, reverse-strand placements are complemented, and ambiguous placements are dropped as no-calls. v4 passed one-based positions directly, ignored strand and kept the first hit. Most markers are unaffected: the two origin errors cancel inside forward chain blocks.</li>
+<li><strong>mtDNA stays rCRS.</strong> MT markers keep their rCRS positions instead of being projected onto hg19's Yoruba chrM.</li>
+<li><strong>File names.</strong> Outputs are named after the input file, for example <code>sample_CombinedKit.txt</code>, <code>sample_CombinedKit_hg19.txt</code> and <code>sample_23andMe_V3.zip</code>, with a result manifest beside them (<a href="result-manifest.html">Result manifest</a>). As in v4, each vendor file is zipped (<code>sample_23andMe_V3.zip</code> holds <code>sample_23andMe_V3.txt</code>); the CombinedKit stays plain text because the vendor conversions read it, and v4 also kept a zipped copy of it. Compare files by content, not by name.</li>
+</ul>
+<h2 id="not-yet-equivalent">Not yet equivalent<a class="heading-anchor" href="#not-yet-equivalent" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>v44.2 capability</th><th>Current state</th></tr></thead>
+<tbody>
+<tr><td>Y and Y+MT BAMs keep <code>chrY_KI270740v1_random</code> reads on GRCh38</td><td>Not kept; #1184 (reference-aware Y-associated contigs)</td></tr>
+<tr><td>Poz coverage bins</td><td>Supply the BED to <code>qc coverage --by</code>; <code>--poz</code> exists for Y extraction</td></tr>
+<tr><td>Header text export from the app, Save Window image, Finnish translation</td><td>Not available; <code>inspect build --header &gt; header.sam</code> saves the header</td></tr>
+<tr><td>Haplogrep 2.4.0 / v4's Yleaf payload</td><td>Haplogrep 3 and a Yleaf 4.1.9-derived engine: haplogroups can differ, especially on older trees</td></tr>
+</tbody>
+</table></div>
+<p>Of the genealogy follow-ups from #994, #1185 (FTDNA VCF FILTER repair) and #1186 (GRCh37 targeted Y VCF) are done (<a href="ftdna-vcf-repair.html">FTDNA VCF repair</a>, <a href="lineage.html#grch37">GRCh37 yBrowse</a>); #1184 above is open.</p>
+<h2 id="fixes-since-the-comparison">Fixes since the comparison<a class="heading-anchor" href="#fixes-since-the-comparison" aria-label="Link to section">#</a></h2>
+<p>The #994 research found three current-CLI issues; all are fixed:</p>
+<ul>
+<li>#1042 (rCRS mtDNA export): MT markers are no longer lifted through the hg38 to hg19 chain on export.</li>
+<li>#1043 (microarray reuse identity): a rerun regenerates outputs when the effective sex/ploidy, template or chain content, or quality settings change, instead of reusing them.</li>
+<li>#1044 (gVCF block depth): a gVCF reference block's start-site depth no longer certifies the chip markers inside the block.</li>
+</ul>
+<h2 id="reading-the-outputs-the-public-comparison">Reading the outputs: the public comparison<a class="heading-anchor" href="#reading-the-outputs-the-public-comparison" aria-label="Link to section">#</a></h2>
+<p>On public 1000 Genomes HG00096 reads, GRCh38 chr20:10,000,000-10,100,000 (24,766 records), with the same 131 v8 targets, ploidy file, chain and 23andMe V3 template on both sides:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Observable</th><th>v44.2</th><th>CLI</th><th>Relation</th></tr></thead>
+<tbody>
+<tr><td>CombinedKit hg19 rows</td><td>131</td><td>131, 0 disagreements</td><td>parity</td></tr>
+<tr><td>23andMe V3 rows / called</td><td>959,286 / 57</td><td>959,286 / 57, 0 disagreements</td><td>parity</td></tr>
+<tr><td>10% subsample: called CombinedKit genotypes</td><td>124</td><td>1 (123 <code>low_dp</code>, 7 <code>no_reads</code>)</td><td>policy</td></tr>
+<tr><td>Mapped records</td><td>24,766</td><td>24,746 (+20 placed unmapped)</td><td>correction</td></tr>
+<tr><td>InDel VCF records</td><td>0</td><td>39</td><td>correction</td></tr>
+</tbody>
+</table></div>
+<p>How to read it:</p>
+<ul>
+<li>The 57 V3 calls are the template markers inside the slice; the other 959,286 rows are no-calls in both. This is 57 observed agreements, not 959,286.</li>
+<li>The low-depth difference is a quality policy, not an accuracy ranking: neither program's calls were checked against a truth set. Where both called a genotype, they agree.</li>
+<li>The 39 indels were not truth-checked either. v44.2's InDel button passed <code>mpileup -I</code> (skip indels), so it could not write any; its release notes say the author had not seen it produce indels.</li>
+<li>Tiny single runs on one core: v44.2 CombinedKit plus V3 conversion 6.6 s, CLI 6.0 s. Descriptive only, not a speed claim.</li>
+</ul>
+<h2 id="platform-qualification">Platform qualification<a class="heading-anchor" href="#platform-qualification" aria-label="Link to section">#</a></h2>
+<p>Feature availability is qualified per tool and platform, not per operating system family. A command existing on every platform does not mean every tool behind it does: check <a href="windows.html">Windows</a>, <a href="linux-arm64.html">Linux ARM64</a> and <a href="hardware.html">Hardware</a>, and run <code>wgsextract tools list</code> on your machine. For example, Ensembl VEP needs Linux or macOS while vep-rs runs on Windows (<a href="vep-engines.html">VEP engines</a>), and GATK and some GPU paths are gated on ARM64. v4's documents described Windows, macOS and Linux support at the level of the whole program; neither program has a single all-platform matrix.</p>
+<h2 id="the-differential-corpus">The differential corpus<a class="heading-anchor" href="#the-differential-corpus" aria-label="Link to section">#</a></h2>
+<p><code>tests/fixtures/v4_differential/corpus.json</code> records every comparison case: v44.2's behaviour with its release source lines, the current behaviour, the relation (parity, correction, policy or known gap) and the evidence. Its cases cover chain-block boundaries, strand, ambiguous placements, sex, the mtDNA reference, calling quality and genealogy (mtDNA VCF, Yoruba refusal, Y contigs).</p>
+<ul>
+<li><code>tests/test_v4_differential.py</code> runs real samtools/bcftools on synthetic genomes and applies the v44.2 rule to the same input for each case; normal test runs include it, offline.</li>
+<li><code>scripts/v4_differential_corpus.py synthetic --outdir out/v4-differential</code> reruns every case's evidence and writes tool versions, outcomes and the SHA-256 of each input and output file.</li>
+<li><code>scripts/v4_differential_corpus.py fetch --cache CACHE --download</code> fetches the pinned public inputs: the HG00096 slice streamed from EBI's CRAM, GRCh38 chr20 (or <code>--reference</code> to take it from your own GRCh38 FASTA) and the v8 reference library (254 MB), each checked against its pin. Nothing is downloaded without <code>--download</code>; the v4 library is not redistributed here.</li>
+<li><code>scripts/v4_differential_corpus.py public --cache CACHE --outdir out/v4-differential</code> reruns the CLI offline on the slice and compares it with the recorded v44.2 outputs (<code>tests/fixtures/v4_differential/hg00096_v44.2.tsv</code>).</li>
+</ul>
+<p>The 10% subsample is pinned by its read names: <code>samtools view --subsample</code> with the same seed keeps different reads on Linux x86-64 and macOS arm64.</p>
+<h2 id="provenance-and-credit">Provenance and credit<a class="heading-anchor" href="#provenance-and-credit" aria-label="Link to section">#</a></h2>
+<p>WGS Extract was written by City Farmer (2018-2020) and Randy Harr (2020-2022); its microarray generator grew out of Thomas Krahn's Extract23. The CombinedKit-to-chip-template design is theirs, and the CLI's template export and liftover are modified ports of v4's <code>aconv.py</code> and <code>hg38tohg19.py</code>, kept under GPL-3.0-or-later with their copyright notices. The desktop renderer's MIT licence does not cover GPL code. See NOTICE, and #864 for the source rights of shipped data.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/migrating-from-v4.md">docs/migrating-from-v4.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

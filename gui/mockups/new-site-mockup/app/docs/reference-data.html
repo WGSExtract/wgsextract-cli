@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Reference Data | WGS Extract</title>
+  <meta name="description" content="Reference Data">
+  <link rel="preload" href="../../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../../index.html"><img src="../../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../../get.html">Get WGS Extract</a></li>
+        <li><a href="../../files.html">File types</a></li>
+        <li><a href="../../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../docs.html">Docs</a> / <a href="../../app/docs/index.html">Desktop app guide</a> / <span aria-current="page">Reference Data</span></nav>
+      <article class="doc">
+<h1 id="reference-data">Reference Data</h1>
+<p>The <strong>Reference Data</strong> page (near the bottom of the sidebar) manages the shared annotation databases, coordinate maps, liftover chains, microarray templates, and research panels used by WGS Extract workflows, the <a href="genome-viewer.html">Genome Viewer</a>, and the <a href="gene-page.html">Gene Page</a>.</p>
+<p>Reference <strong>genomes</strong> (FASTA sequences and aligner indexes) live on their own <a href="reference-genomes.html">Reference Genomes</a> page.</p>
+<h2 id="reference-data-library-folder">Reference Data Library folder<a class="heading-anchor" href="#reference-data-library-folder" aria-label="Link to section">#</a></h2>
+<p>The <strong>Reference Data Library</strong> path at the top of the page shows where these datasets are stored (by default inside your users workspace, <code>~/wgs-extract</code>). It shows the resolved absolute path without changing your saved setting.</p>
+<ul>
+<li>You can point this folder to another location, such as a larger external SSD.</li>
+<li>When you change the folder path, the app offers three choices:
+<ul>
+<li><strong>Move:</strong> Copies existing reference data to the new folder and updates <code>config.toml</code>.</li>
+<li><strong>Change Setting Only:</strong> Updates <code>config.toml</code> to use the new folder without moving or deleting existing files.</li>
+<li><strong>Cancel:</strong> Leaves the path unchanged.</li>
+</ul></li>
+<li>This works in both <a href="modes.html">Basic and Advanced mode</a>.</li>
+</ul>
+<h2 id="installed-and-available-datasets">Installed and available datasets<a class="heading-anchor" href="#installed-and-available-datasets" aria-label="Link to section">#</a></h2>
+<p>The table queries <code>wgsextract ref status</code> locally — opening the page does not contact the network. Each row shows its status (<strong>Installed</strong> or <strong>Missing</strong>), version, target genome build, what it is used for, and either its on-disk size (when installed) or approximate download size (when missing). Hover over a row to see its data source, publishing organization, and license summary.</p>
+<p>Library Bootstrap always shows the current archive's download size. If the installed version differs, the versions are listed as installed / available. An older installation is marked <strong>Update available</strong>.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Dataset</th><th>Purpose</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><strong>Library Bootstrap</strong></td><td>Core liftover chains, microarray chip templates, and N-count tables</td><td>Marked <strong>Required</strong> for microarray, liftover, and reference helpers.</td></tr>
+<tr><td><strong>Gene Map</strong></td><td>RefSeq gene spans and exon/transcript models (GRCh37 &amp; GRCh38)</td><td>Powers the <a href="gene-page.html">Gene Page</a>, Genome Viewer gene search &amp; transcript tracks, and gene filtering.</td></tr>
+<tr><td><strong>dbSNP (hg38 / hg19)</strong></td><td>NCBI dbSNP common human SNPs (~37M rsIDs) and offline SQLite lookup index</td><td>Enables offline rsID annotation and lookup. Large download; asks for confirmation before downloading.</td></tr>
+<tr><td><strong>Cytobands (hg38 / hg19)</strong></td><td>UCSC chromosome banding tables</td><td>Draws the chromosome ideogram track in the <a href="genome-viewer.html">Genome Viewer</a>.</td></tr>
+<tr><td><strong>Microarray Targets</strong></td><td>Genome-wide GRCh37 &amp; GRCh38 SNP target files</td><td>Built locally from Library Bootstrap chip templates.</td></tr>
+<tr><td><strong>AADR 2M</strong></td><td>Allen Ancient DNA Resource (v66.p1) 2M SNP marker panel</td><td>Optional research panel for ancient DNA exports; must be installed explicitly.</td></tr>
+<tr><td><strong>Ancestral Roots Reference</strong></td><td>HGDP + 1000 Genomes reference for the admixture calculator: 187,417 SNPs, K=7 and K=12 component frequencies and a reference PCA (about 16 MB, CC0), and the frequencies of 37 named regions (about 10 MB)</td><td>Needed by <strong>Ancestral Roots</strong> (<code>ancestry admixture</code>); polygenic scores use it for ancestry-adjusted percentiles.</td></tr>
+<tr><td><strong>yBrowse</strong></td><td>GRCh38 Y-chromosome SNP names and haplogroup annotations</td><td>Optional sites-only Y-SNP annotation resource (updated daily upstream).</td></tr>
+<tr><td><strong>Ensembl VEP cache</strong></td><td>Local transcript cache for offline <code>vep-rs</code> / Ensembl VEP annotation</td><td>Supports <strong>Download</strong>, <strong>Verify</strong>, and <strong>Delete</strong> row actions.</td></tr>
+<tr><td><strong>SpliceAI</strong></td><td>Precomputed splicing impact scores (GRCh38 MANE Select)</td><td>Used for splicing impact annotation and research ACMG workflows.</td></tr>
+<tr><td><strong>AlphaMissense</strong></td><td>Missense pathogenicity scores (GRCh37 &amp; GRCh38)</td><td>Research-only pathogenicity scoring; not validated for clinical use.</td></tr>
+<tr><td><strong>PharmGKB / ClinPGx</strong></td><td>Pharmacogenomic variant–drug annotations</td><td>Used for pharmacogenomics annotation.</td></tr>
+<tr><td><strong>ClinVar</strong></td><td>Clinical significance and disease assertions (GRCh37 &amp; GRCh38)</td><td>Used by variant annotation, Gene Page, and personal reports.</td></tr>
+<tr><td><strong>REVEL</strong></td><td>Ensemble missense pathogenicity scores (GRCh37 &amp; GRCh38)</td><td>Research pathogenicity scoring.</td></tr>
+<tr><td><strong>gnomAD</strong></td><td>Population allele frequencies (v2.1.1 / v4.1)</td><td>Used for rare-variant filtering, Gene Page, and Genome Viewer tracks.</td></tr>
+<tr><td><strong>CADD</strong></td><td>Whole-genome deleteriousness scores (GRCh37 &amp; GRCh38)</td><td>Research deleteriousness annotation.</td></tr>
+<tr><td><strong>GERP++</strong></td><td>Evolutionary conservation RS scores (bigWig)</td><td>Conservation annotation and Genome Viewer track.</td></tr>
+<tr><td><strong>PhyloP</strong></td><td>100-way vertebrate conservation scores (bigWig)</td><td>Conservation annotation and Genome Viewer track.</td></tr>
+</tbody>
+</table></div>
+<h2 id="sorting-and-filtering-the-table">Sorting and filtering the table<a class="heading-anchor" href="#sorting-and-filtering-the-table" aria-label="Link to section">#</a></h2>
+<p>Click a column heading to sort the table by it: the first click sorts ascending (▲) and each further click reverses the order (▼). Sizes sort by their actual size, and empty cells stay at the bottom. Type in <strong>Filter by keyword</strong> to show only matching rows. <strong>Default Sort</strong>, beside the filter, clears the column sort and restores the original order.</p>
+<h2 id="row-actions">Row actions<a class="heading-anchor" href="#row-actions" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Install / Download:</strong> Runs the corresponding <code>wgsextract ref ...</code> or <code>wgsextract data get vep</code> command and streams progress to the terminal pane. Larger downloads ask for confirmation first.</li>
+<li><strong>Verify:</strong> Checks integrity of an installed resource (for example, the Ensembl VEP cache).</li>
+<li><strong>Delete:</strong> Asks for confirmation before removing an installed dataset from disk to free space.</li>
+</ul>
+<blockquote>
+<p><strong>Interactive prompts:</strong> If you start an analysis or open the <a href="gene-page.html">Gene Page</a> without a required dataset (such as <strong>Gene Map</strong>), WGS Extract lets you <strong>Install and Continue</strong> directly from the prompt instead of switching to this page first. See <a href="privacy.html">Privacy and network access</a> for what each download sends.</p>
+</blockquote>
+<h2 id="advanced-mode-options">Advanced mode options<a class="heading-anchor" href="#advanced-mode-options" aria-label="Link to section">#</a></h2>
+<p>Switching to <a href="modes.html">Advanced mode</a> reveals extra controls below the table:</p>
+<ul>
+<li><strong>Annotation build</strong> (<code>hg38</code> / <code>hg19</code>) for CADD, GERP++, and PhyloP downloads.</li>
+<li><strong>gnomAD release</strong> (<code>2.1.1</code> / <code>4.1</code>).</li>
+<li><strong>yBrowse snapshot</strong> file path, to install from a local snapshot instead of fetching online.</li>
+<li><strong>VEP species</strong>, <strong>VEP version</strong>, <strong>VEP mirror</strong> (<code>ebi</code> / <code>uk</code>), and <strong>VEP assembly</strong> (<code>GRCh37</code> / <code>GRCh38</code>).</li>
+<li><strong>Custom download section:</strong> Download an arbitrary public reference file from a URL to a chosen local path (<code>wgsextract ref get --url</code>).</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/reference-data.md">gui/docs/reference-data.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../../releases.html">Releases</a></li>
+        <li><a href="../../about.html">About</a></li>
+        <li><a href="../../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

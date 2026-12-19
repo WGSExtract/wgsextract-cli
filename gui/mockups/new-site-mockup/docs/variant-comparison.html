@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Compare local VCFs | WGS Extract</title>
+  <meta name="description" content="Compare local VCFs">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Compare local VCFs</span></nav>
+      <article class="doc">
+<h1 id="compare-local-vcfs">Compare local VCFs</h1>
+<p>Use <code>vcf compare</code> to find small alleles shared by callers, platforms, or samples. Agreement is not a truth benchmark, and sharing does not prove transmission or that two samples have the same haplotype. Nothing is uploaded or downloaded.</p>
+<pre><code class="language-sh">wgsextract vcf compare --callset dv=deepvariant.vcf.gz --callset bc=bcftools.vcf.gz \
+  --ref GRCh38.fa --outdir comparison</code></pre>
+<p>Each label is unique. If a VCF contains multiple samples, select one with <code>--sample dv=SAMPLE</code>. The command does not infer whether two samples are the same person. Labels and their samples are recorded in the manifest.</p>
+<p>The command compares exact <code>CHROM, POS, REF, ALT</code> keys, not just positions. It reconciles <code>chr</code> aliases, splits multiallelic records, and uses an indexed local <code>--ref</code> for left alignment and REF checking. Without <code>--ref</code>, indels that differ in representation may not match. Inputs need a common build identified by header metadata or matching sequence digests. A known build, contig length, sequence digest, or REF mismatch is an error even with <code>--allow-unverified-build</code>. That switch allows only an unverifiable build and records a warning. Without a FASTA, known REF bases must agree where records start at the same position; <code>N</code> is unknown, and longer REF padding is allowed. No file is read from the VCF's <code>##reference</code> URL.</p>
+<p><code>--bed panel.bed</code> accepts zero-based, half-open BED intervals; <code>--region chr22:100-200</code> accepts a one-based inclusive interval or a whole contig. The scope overlaps the <strong>normalized</strong> REF span, including the anchor base of an insertion. Blocks starting outside the panel can still provide reference evidence inside it. Symbolic variants, breakends, <code>*</code>, and non-reference placeholders are not counted as comparison alleles.</p>
+<h3 id="compare-primitive-alleles">Compare primitive alleles<a class="heading-anchor" href="#compare-primitive-alleles" aria-label="Link to section">#</a></h3>
+<p>By default, MNPs and other complex sequence alleles stay intact after splitting and normalization. Add <code>--atomize</code> with an indexed local <code>--ref</code> to let bcftools decompose sequence alleles, then left-align the resulting alleles. An MNP can now match separate SNVs, and summary counts and scopes refer to the resulting primitives. This does not test haplotype equivalence.</p>
+<p>Dosage is the number of copies of a primitive carried by the selected sample. If two ALTs of the same input record contain the same primitive, both copies count in a <code>1/2</code> genotype. Overlapping ALTs can project to missing GT alleles, but only an incomplete source genotype (including a called non-reference placeholder or unsupported ALT) is treated as partial. A phased source GT can retain its separators in the anchor projection; phase is not used for matching and the projection does not establish phase between rows. gVCF reference blocks and overlapping primary evidence are not atomized; evidence is evaluated against each resulting allele's span.</p>
+<h2 id="select-alleles-across-samples">Select alleles across samples<a class="heading-anchor" href="#select-alleles-across-samples" aria-label="Link to section">#</a></h2>
+<pre><code class="language-sh">wgsextract vcf compare --mode shared --callset sib1=sib1.vcf.gz \
+  --callset sib2=sib2.vcf.gz --callset parent=parent.g.vcf.gz \
+  --include sib1 --include sib2 --exclude parent --reference-evidence gvcf \
+  --ref GRCh38.fa --bed panel.bed --emit-vcf --outdir comparison</code></pre>
+<p><code>shared</code> requires two or more <code>--include</code> labels and permits exclusions. <code>unique</code> requires at least one include and one exclusion. Every included sample must carry the exact ALT. With default <code>--reference-evidence none</code>, missing records and explicit non-carriage are treated as assumed absence for exclusions, not evidence of homozygous reference. Filtered or no-call records and another carried ALT at that position do not satisfy exclusion.</p>
+<p>With <code>--reference-evidence gvcf</code>, a primary gVCF supplies its own evidence; use <code>--gvcf LABEL=PATH</code> to supply a separate gVCF for the same selected sample. The comparison does not search for external companion files. Only <code>callable_reference</code> across the whole REF span qualifies for a strict exclusion; insertions also require the adjacent reference base where defined. The <a href="variant-confidence.html">reference confidence rules</a> apply (minimum block depth and caller-specific GQ policy). A plain VCF's <code>0/0</code> does not qualify. <code>not_assessed</code> (no applicable evidence), <code>uncovered</code>, <code>low_quality_reference</code>, <code>filtered</code>, <code>no_call</code>, <code>excluded_by_policy</code>, <code>other_alt</code>, and <code>variant_evidence</code> are not callable-reference results. Primary ALT calls are kept if a companion disagrees; a callable reference conflict is warned about. A companion's reference block cannot establish strict absence when a primary ALT, filtered record, or no-call overlaps the span being assessed. gVCF callability is not proof a caller could detect a particular indel.</p>
+<h2 id="read-the-results">Read the results<a class="heading-anchor" href="#read-the-results" aria-label="Link to section">#</a></h2>
+<ul>
+<li><code>compare.summary.tsv</code> and <code>compare.summary.json</code> show all unordered pairs for <code>snv</code>, <code>indel</code>, <code>other_small</code> and <code>all</code>. A shared allele is counted even if dosage differs. <code>gt_compared</code> requires complete original calls of the same ploidy; phase is ignored, and ploidy mismatches are counted separately. <code>gt_concordance</code> divides equal dosages by compared genotypes. Ti/Tv counts apply only to SNVs, and ratios with zero denominators are blank in tables and null in JSON.</li>
+<li><code>compare.support.tsv</code> counts alleles by how many labels carried them. Identical duplicate observations count once; conflicting duplicates are flagged and do not contribute support. A partial genotype that names an ALT supports its presence, but is not used for dosage concordance.</li>
+<li><code>compare.variants.tsv</code> (family modes or <code>--emit-variants</code>) describes each candidate allele's decision and the labels' states and observed dosages, including inconclusive rows. Use <code>--format parquet</code> to write all requested tables as Parquet.</li>
+<li><code>--emit-vcf</code> writes <code>compare.anchor.vcf.gz</code> and its CSI index. The first callset (first include in family modes) supplies the one sample and its allele annotations, for use with <code>vcf export</code>. The VCF contains alleles the anchor carries (only retained alleles in family modes); calls exclusive to other labels are in the tables. <code>WGSE_COMPARE_STATE</code> uses label order from its INFO header, and <code>WGSE_COMPARE_DECISION</code> describes the outcome. The anchor GT is a biallelic projection, not a joint genotype. With <code>--atomize</code>, anchor rows omit source ID, QUAL, INFO annotations and FORMAT fields other than GT and FT, because annotations from the original record need not describe the primitive.</li>
+<li><code>--emit-partition-vcfs</code> is an independent opt-in for exactly two callsets in concordance mode. It writes <code>compare.shared.vcf.gz</code>, <code>compare.only_a.vcf.gz</code>, and <code>compare.only_b.vcf.gz</code> to the same <code>--outdir</code> as the summary, each with a CSI index. A and B are the first and second callsets. The sites-only rows have no sample genotype or quality, and <code>WGSE_COMPARE_STATE</code> lists both callsets' states in input order. An allele carried by both goes in <code>shared</code> even if dosages differ. An allele carried by just one goes in that callset's file, whether the other callset's state is callable reference, another ALT, or unknown. These files do not label false positives. Rerunning into the same directory without the flag removes the old partitions and indexes so they cannot be mistaken for the new results.</li>
+<li><code>compare.manifest.json</code> records the input fingerprints and policies, counts, outputs, and warnings.</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/variant-comparison.md">docs/variant-comparison.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>wgsextract report-issue | WGS Extract</title>
+  <meta name="description" content="wgsextract report-issue">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../commands/index.html">Command reference</a> / <span aria-current="page">wgsextract report-issue</span></nav>
+      <article class="doc">
+<h1><code>wgsextract report-issue</code></h1>
+<p class="doc-lede">Report a problem: a redacted, pre-filled GitHub bug report.</p>
+<h2>Usage</h2>
+<pre><code>usage: wgsextract report-issue [-h] [--run FILE | --last-failed]
+                               [--title TITLE] [--description DESCRIPTION]
+                               [--print | --open] [--help-all]
+
+Build a bug report about this installation and the last run (or --run FILE),
+with names, paths, reads, genotypes and secrets removed. It is shown first and
+saved locally; nothing is uploaded. The browser opens GitHub&#x27;s new-issue form
+only after you agree (or with --open), and you submit it yourself.</code></pre>
+<h2>Options</h2>
+<dl class="options">
+<dt><code>-h, --help</code></dt><dd>show this help message and exit</dd>
+<dt><code>--run FILE</code></dt><dd>Report on this run: a result manifest (*.manifest.json), a run log (*.log) or its *.provenance.json (default: the last run).</dd>
+<dt><code>--last-failed</code></dt><dd>Report on the last failed run instead of the last run.</dd>
+<dt><code>--title TITLE</code></dt><dd>Issue title (default: the command and its exit code; the error goes in the body).</dd>
+<dt><code>--description DESCRIPTION</code></dt><dd>What you did and what went wrong, for the &#x27;What happened?&#x27; field.</dd>
+<dt><code>--print, --dry-run</code></dt><dd>Only print the report and its link; never open the browser.</dd>
+<dt><code>--open</code></dt><dd>Open the pre-filled issue in the browser without asking.</dd>
+<dt><code>--help-all</code></dt><dd>Show this help with the advanced options too, and exit.</dd>
+</dl>
+<h2>Global options</h2>
+<dl class="options">
+<dt><code>-i/--input, -o/--outdir, --genome, --ref, -t/--threads, -m/--memory,</code></dt><dd>&nbsp;</dd>
+<dt><code>--json, --quiet, --debug, --config, --network and the other global options</code></dt><dd>&nbsp;</dd>
+<dt><code>are accepted before or after the command; &#x27;wgsextract --help&#x27; lists them</code></dt><dd>&nbsp;</dd>
+<dt><code>all.</code></dt><dd>2 advanced options not shown; &#x27;wgsextract report-issue --help-all&#x27; lists them.</dd>
+</dl>
+<h2>Certification</h2>
+<p>Tested. Report content and redaction checked against fixture logs and manifests. <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_report_issue.py">Test evidence</a></p>
+<h2>Examples</h2>
+<pre><code>wgsextract report-issue
+wgsextract report-issue --last-failed --print
+wgsextract report-issue --run out/sample.vcf.gz.manifest.json --open
+wgsextract report-issue --title &#x27;call small hangs&#x27; --description &#x27;Stops at 40%.&#x27;
+outputs (in the output directory unless noted):
+Prints a redacted bug report and its GitHub link and saves the report as
+issue-report-&lt;time&gt;.md in state/reports (setting state_directory); opens the
+browser only after you agree or with --open.</code></pre>
+<h2>Needs</h2>
+<p>no external tools; seconds.</p>
+<p class="doc-source">Generated from <code>wgsextract report-issue --help</code>, version 0.17.2.</p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

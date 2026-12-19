@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Repairing FTDNA VCF files | WGS Extract</title>
+  <meta name="description" content="Repairing FTDNA VCF files">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Repairing FTDNA VCF files</span></nav>
+      <article class="doc">
+<h1 id="repairing-ftdna-vcf-files">Repairing FTDNA VCF files</h1>
+<p>Older FamilyTreeDNA (FTDNA) Big Y <code>variants.vcf</code> files write expressions such as <code>DP=1</code> or <code>QUAL=12.5</code> in the FILTER column. VCF allows only IDs there, each declared by a <code>##FILTER</code> header line, so bcftools, VEP and other tools reject or misread those records. <code>wgsextract vcf repair --source ftdna</code> rewrites the column into declared IDs that keep the failure's meaning:</p>
+<pre><code class="language-sh">wgsextract vcf repair --source ftdna --input variants.vcf        # writes WGSEv6/variants_repaired.vcf
+bcftools view variants.vcf | wgsextract vcf repair --source ftdna &gt; fixed.vcf</code></pre>
+<p>The repair runs offline and needs no reference data. It reads plain, gzipped or BCF input (BCF needs bcftools) and writes plain VCF.</p>
+<h2 id="filter-mapping">FILTER mapping<a class="heading-anchor" href="#filter-mapping" aria-label="Link to section">#</a></h2>
+<p>Each <code>;</code>-separated entry of a FILTER value is handled on its own:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Input entry</th><th>Output ID</th><th>Header description</th></tr></thead>
+<tbody>
+<tr><td><code>PASS</code> or <code>.</code> (whole value)</td><td>unchanged</td><td>unchanged</td></tr>
+<tr><td>an ID declared in the header (<code>LowQual</code>, <code>VQSRTrancheSNP99.90to100.00+</code>)</td><td>unchanged</td><td>the input's own</td></tr>
+<tr><td>a valid ID the header doesn't declare</td><td>unchanged</td><td>declared as "meaning unknown"</td></tr>
+<tr><td><code>DP=1</code></td><td><code>DP1</code></td><td>a single read covers the site</td></tr>
+<tr><td><code>DP=n</code>, n &gt; 750</td><td><code>DPM</code></td><td>more than 750 reads cover the site</td></tr>
+<tr><td><code>DP=n</code>, 2 ≤ n ≤ 750</td><td><code>DPF</code></td><td>failed an FTDNA depth filter of undocumented threshold</td></tr>
+<tr><td><code>QUAL=q</code>, q &lt; 40</td><td><code>Q40</code></td><td>site quality below 40</td></tr>
+<tr><td><code>QUAL=q</code>, q ≥ 40</td><td><code>QF</code></td><td>failed an FTDNA quality filter of undocumented threshold</td></tr>
+<tr><td><code>GTL=x</code></td><td><code>GTL</code></td><td>failed FTDNA's undocumented GTL filter</td></tr>
+<tr><td>anything else (<code>Low Coverage</code>, <code>DP&lt;5</code>, an empty value or <code>;</code>)</td><td><code>FTDNA_UNKNOWN</code></td><td>failed a vendor filter of unknown meaning</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li>A failed call never becomes <code>PASS</code>: <code>PASS</code> next to a failing entry (<code>PASS;DP=1</code>) is dropped, and the remaining failure is kept. A value of only <code>PASS</code> entries (<code>PASS;PASS</code>) becomes <code>PASS</code>, one of only <code>.</code> entries (<code>.;.</code>) becomes <code>.</code>, and <code>.</code> or empty entries beside others (<code>PASS;</code>, <code>.;DP=1</code>) are dropped: an empty separator is not evidence of a failure.</li>
+<li>Several entries stay several IDs (<code>DP=1;QUAL=19.1</code> becomes <code>DP1;Q40</code>).</li>
+<li>Each replaced expression is kept, percent-encoded, in <code>INFO/FTDNA_FILTER</code> (<code>DP%3D1,QUAL%3D19.1</code>), so the original evidence is still in the file.</li>
+<li>Only IDs the records use are declared, and new declarations go just before the <code>#CHROM</code> line. An input whose FILTER values are all valid and declared, and that has no undeclared <code>HG</code>/<code>ISOGG</code> keys, is copied unchanged.</li>
+<li>If the input already declares one of these IDs, or <code>INFO/FTDNA_FILTER</code>, with another description, the repair keeps the input's declaration and uses a new name (<code>DP1_WGSE</code>) for its own category.</li>
+<li><code>INFO/HG</code> and <code>INFO/ISOGG</code> values are copied as they are. If records use them without a header declaration, they're declared as <code>Number=.,Type=String</code>; the repair never adds haplogroup values. Filling them from yBrowse is a separate, explicit step (see <a href="lineage.html">Lineage</a>).</li>
+</ul>
+<h2 id="warnings-and-failures">Warnings and failures<a class="heading-anchor" href="#warnings-and-failures" aria-label="Link to section">#</a></h2>
+<p>The result manifest (<code>--json</code>) counts <code>records</code>, <code>repaired_records</code> and <code>unknown_filter_records</code>, and carries structured warnings:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Code</th><th>When</th></tr></thead>
+<tbody>
+<tr><td><code>ftdna_vcf_unknown_filter</code></td><td>Some entries matched no rule and became <code>FTDNA_UNKNOWN</code></td></tr>
+<tr><td><code>ftdna_vcf_undeclared_filter</code></td><td>Valid IDs were used without a declaration</td></tr>
+<tr><td><code>ftdna_vcf_id_conflict</code></td><td>A mapped ID was renamed because the input already used it</td></tr>
+</tbody>
+</table></div>
+<p>A record before the <code>#CHROM</code> line, a missing <code>#CHROM</code> line or a record with fewer than eight columns stops the repair with an error. The repair reads the whole input first, so malformed input produces nothing on stdout in pipe mode. When using <code>--input</code>, the output cannot be the input file, even through a hard link. If the output is a symlink, choose a regular file path instead. The command writes to a temporary file next to the destination and replaces the destination only on success. A failed repair leaves any existing output intact. On Unix, the repaired file is private to the current user, even when replacing an existing output. Empty input gives empty output. Records beyond 64 MiB are held in an unnamed temporary file in <code>--tmp-dir</code> (or the <code>temp_directory</code> setting), else beside the output, else the system temporary folder; memory use doesn't grow with the number of records.</p>
+<h2 id="differences-from-wgs-extract-v4">Differences from WGS Extract v4<a class="heading-anchor" href="#differences-from-wgs-extract-v4" aria-label="Link to section">#</a></h2>
+<p>WGS Extract v4's standalone <code>fixFTDNAvcf.py</code> declared <code>PASS</code>, <code>DP1</code>, <code>DPM</code>, <code>Q40</code> and <code>GTL</code> and the <code>HG</code>/<code>ISOGG</code> INFO keys in every file, then mapped each entry by substring: <code>DP=1</code> to <code>DP1</code>, any other <code>DP=</code> to <code>DPM</code> ("More than 750 reads"), <code>GTL=</code> to <code>GTL</code> and <code>QUAL=</code> to <code>Q40</code> ("Quality below 40"). This command differs in that it:</p>
+<ul>
+<li>checks the value, so <code>DP=37</code> and <code>QUAL=55</code> don't get a description that is untrue for them (<code>DPF</code> and <code>QF</code> instead);</li>
+<li>keeps already-valid IDs such as <code>LowQual</code> and declares undeclared ones, where v4 blanked every entry it didn't recognise, which could leave an empty FILTER or a bare <code>;</code>;</li>
+<li>maps unrecognised expressions to the declared <code>FTDNA_UNKNOWN</code> and warns, rather than dropping them;</li>
+<li>keeps the original expressions in <code>INFO/FTDNA_FILTER</code>;</li>
+<li>declares only the IDs and INFO keys the file uses, and resolves conflicts with existing declarations.</li>
+</ul>
+<p>The previous version of this command only deleted characters VCF forbids (<code>Low Qual;q&lt;10</code> became <code>LowQual;q10</code>), which could leave undeclared IDs or borrow the meaning of an unrelated declared filter.</p>
+<p>A synthetic corpus of these cases (no donor data) is in <code>tests/fixtures/ftdna_vcf/legacy_filters.vcf</code>.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/ftdna-vcf-repair.md">docs/ftdna-vcf-repair.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

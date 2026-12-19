@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Gene page | WGS Extract</title>
+  <meta name="description" content="Gene page">
+  <link rel="preload" href="../../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../../index.html"><img src="../../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../../get.html">Get WGS Extract</a></li>
+        <li><a href="../../files.html">File types</a></li>
+        <li><a href="../../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../docs.html">Docs</a> / <a href="../../app/docs/index.html">Desktop app guide</a> / <span aria-current="page">Gene page</span></nav>
+      <article class="doc">
+<h1 id="gene-page">Gene page</h1>
+<p><strong>Gene page</strong>, in the WGS Extract sidebar below <strong>Genome viewer</strong>, shows one gene from your own files: its transcripts and exons, your variants in it with their annotations, and how well your reads cover each exon. <strong>Show gene</strong> reads files on this computer with <code>wgsextract lookup gene</code>. It does not download data or send information about your genome.</p>
+<p>In New UI, search for <strong>Look up a gene or variant</strong>. Choose a person to add their reads and variants from the Library, or leave it on <strong>Reference only</strong>. Returning to the page in the same app session restores the last gene you inspected, its Library selection, and the transcript and variant filter.</p>
+<h2 id="opening-a-gene">Opening a gene<a class="heading-anchor" href="#opening-a-gene" aria-label="Link to section">#</a></h2>
+<p>Enter a gene symbol or alias (NCBI RefSeq, such as <code>BRCA1</code>) and, optionally:</p>
+<ul>
+<li><strong>Aligned reads (BAM or CRAM)</strong>: for read depth over each exon. It starts from the BAM/CRAM chosen in the app.</li>
+<li><strong>Variants (VCF)</strong>: for the variant table. Choose the VCF your annotation steps wrote (VEP, ClinVar, gnomAD, ACMG) to fill those columns.</li>
+<li><strong>Callable depth</strong>: the reads an exon base needs to count as callable; empty uses the <code>confidence_min_depth</code> setting.</li>
+</ul>
+<p><strong>Show gene</strong> runs <code>wgsextract lookup gene</code> and shows:</p>
+<ul>
+<li><strong>Transcripts and exons</strong>: the RefSeq transcripts <code>wgsextract data get gene-map</code> installed, longest coding sequence first. The diagram draws the chosen transcript's exons along the gene, green when every base reaches the callable depth, red when some don't, grey without reads, with your variants as ticks.</li>
+<li><strong>Read coverage</strong>: the gene's mean depth and callable share, and each exon of the chosen transcript, numbered from its 5' end, with its mean and lowest depth and the share of its bases at the callable depth.</li>
+<li><strong>Your variants</strong>: the alleles you carry in the gene, with consequence, impact, HGVS, zygosity, depth, ClinVar significance, gnomAD frequency and the research-only ACMG class. <strong>Show</strong> filters them: rare (gnomAD below 1%) with high or moderate impact, ClinVar pathogenic or likely pathogenic, or ACMG pathogenic or likely pathogenic. The CLI tags each row, so the page and the export apply the same rules. <strong>Where each annotation comes from</strong> lists the VCF header lines (tool versions, the files annotated from) behind each column.</li>
+<li><strong>Export TSV</strong> writes the shown rows with <code>lookup gene --export</code> as <code>&lt;vcf stem&gt;_&lt;GENE&gt;_&lt;filter&gt;_variants.tsv</code>, in the <code>WGSEv6/</code> folder beside your files or your output folder, and <strong>Show in folder</strong> reveals it.</li>
+<li><strong>Open in genome viewer</strong> opens the <a href="genome-viewer.html">genome viewer</a> at the gene with your reads or variants, its gene span and the RefSeq transcripts track; <strong>Back to the gene page</strong> returns.</li>
+</ul>
+<p>ACMG classes are fastVEP's automated classification, for research only and not a diagnosis.</p>
+<h2 id="open-in-geneiobio">Open in gene.iobio<a class="heading-anchor" href="#open-in-geneiobio" aria-label="Link to section">#</a></h2>
+<p>For GRCh37 or GRCh38, choose <strong>gene.iobio licence and privacy…</strong> on a gene result. Read the notice and choose <strong>Accept and open gene.iobio</strong> to open <code>gene.iobio.io</code> in your default browser. WGS Extract does not bundle or install gene.iobio or its backend. The CLI has no external hand-off.</p>
+<p>gene.iobio is free for academic and personal use; any other use (including commercial) requires a licence from Frameshift Genomics (info@frameshift.io). Not for clinical use.</p>
+<p>The browser sends only the selected gene symbol and reference build in the link, along with ordinary browser request metadata. The gene and build may themselves be sensitive. WGS Extract does not send reads, variants, filenames, paths or sample IDs. The notice shows the local paths used for the current result. On gene.iobio, choose <strong>Load</strong> → <strong>Specify files</strong> and select each file with its matching index: BAM + BAI, CRAM + CRAI, or <code>.vcf.gz</code> + TBI or CSI. The notice marks filenames the picker does not accept, such as <code>.vcf.bgz</code>. Selecting local files on the website can expose them to iobio's servers through <code>waygate.iobio.io</code>; do not assume access is limited to the selected gene. Each launch requires fresh confirmation. The app records the last acceptance time and notice version locally, without recording the gene or build in the receipt.</p>
+<p>The desktop Gene page accepts local inputs, not remote URLs. gene.iobio's file URL parameters are for files its hosted backend can reach; they cannot load files from your computer. In a Chromium test against the live site (2026-11-26), the site annotated BRCA1 variants from a public VCF and index. With a synthetic loopback VCF and index, the browser sent those URLs to <code>backend.iobio.io/variantHeader</code>, which could not open them. There were no requests to the loopback file server. The site sent the page URL to Google Analytics both with the test file parameters and with just the gene and build. WGS Extract does not start a file server or add file parameters to the link.</p>
+<h2 id="missing-data">Missing data<a class="heading-anchor" href="#missing-data" aria-label="Link to section">#</a></h2>
+<p>Each missing input or resource is listed under <strong>Missing data</strong>, with the command that provides it:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Missing</th><th>Command</th></tr></thead>
+<tbody>
+<tr><td>Transcript and exon models (hg19 and hg38, about 17 MB from UCSC)</td><td><code>wgsextract data get gene-map</code></td></tr>
+<tr><td>Consequences and impacts</td><td><code>wgsextract annotate vep --vcf-input VCF</code></td></tr>
+<tr><td>ClinVar significance</td><td><code>wgsextract annotate clinvar --vcf-input VCF</code></td></tr>
+<tr><td>gnomAD frequencies (needed to pick out rare variants)</td><td><code>wgsextract annotate gnomad --vcf-input VCF</code></td></tr>
+<tr><td>Research-only ACMG classes</td><td><code>wgsextract health acmg --vcf-input VCF</code></td></tr>
+<tr><td>A VCF</td><td><code>wgsextract call all --input BAM</code></td></tr>
+</tbody>
+</table></div>
+<p>When required reference files are missing (such as <strong>Gene Maps</strong> from <code>wgsextract data get gene-map</code> or the CRAM reference genome), <strong>Show gene</strong> stops before running and offers <strong>Cancel</strong>, <strong>Continue</strong> (if you installed them elsewhere), or <strong>Install and Continue</strong> — matching other desktop commands. Missing VCF annotation columns (VEP, ClinVar, gnomAD, ACMG) are listed under <strong>Missing data</strong> without blocking the page or prompting to download anything. T2T references have gene spans but no transcript models.</p>
+<h2 id="checking-it">Checking it<a class="heading-anchor" href="#checking-it" aria-label="Link to section">#</a></h2>
+<p><code>node gui/app/scripts/verify-gene-page.mjs --out out/gene-page</code> (after <code>npm run build</code> in <code>gui/app</code>, with the CLI's Pixi environment installed) builds synthetic hg38 fixtures with the CLI's code, serves the app, and drives the gene page and the viewer opened from it in Chromium with every non-local request aborted. It checks the exon coverage, the filters, the export and the viewer's transcript track, and fails on any outside request, content security policy violation or console error. Screenshots and <code>gene-page-proof.json</code> are written to <code>--out</code>.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/gene-page.md">gui/docs/gene-page.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../../releases.html">Releases</a></li>
+        <li><a href="../../about.html">About</a></li>
+        <li><a href="../../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

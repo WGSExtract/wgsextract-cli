@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Internal task-module migration | WGS Extract</title>
+  <meta name="description" content="Internal task-module migration">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Internal task-module migration</span></nav>
+      <article class="doc">
+<h1 id="internal-task-module-migration">Internal task-module migration</h1>
+<p>Public task names and typed API facades have already shipped. This inventory tracks internal implementation paths for <a href="https://github.com/WGSExtract/wgsextract-cli/issues/2836" target="_blank" rel="noopener noreferrer">#2836 (remaining command-module moves)</a>, without adding public aliases or changing command behavior. The historical <a href="command-name-changes.html">command-name crosswalk</a> covers public names separately.</p>
+<h2 id="moved-single-domain-implementations">Moved single-domain implementations<a class="heading-anchor" href="#moved-single-domain-implementations" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Task</th><th>Implementation modules</th></tr></thead>
+<tbody>
+<tr><td>Reads</td><td><code>commands/reads/align.py</code>, <code>realign.py</code>, <code>basecall.py</code>, <code>pet.py</code>, <code>files.py</code>, <code>fastq.py</code>, <code>fastq_sets.py</code>, <code>_merge.py</code>, <code>_ubam.py</code></td></tr>
+<tr><td>Workflow</td><td><code>commands/workflow/run.py</code>, <code>_results.py</code>, <code>_sample.py</code>, <code>_types.py</code>, <code>_workflows.py</code></td></tr>
+<tr><td>Tools</td><td><code>commands/tools/manage.py</code>, <code>_status.py</code></td></tr>
+<tr><td>Library</td><td><code>commands/library/manage.py</code>, <code>facts.py</code>, <code>examples.py</code></td></tr>
+<tr><td>Dev benchmarks</td><td><code>commands/dev/benchmark/</code> (runner, datasets, execution, reports and supporting benchmark mechanics)</td></tr>
+<tr><td>Consensus</td><td><code>commands/consensus/compare.py</code>, <code>phase.py</code></td></tr>
+<tr><td>Inspect</td><td><code>commands/inspect/</code> (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers)</td></tr>
+<tr><td>Reads parameter implementation</td><td><code>api/_specs/reads/_alignment.py</code> (shared alignment fields; no public BAM API module)</td></tr>
+</tbody>
+</table></div>
+<p>Imports, lazy registration targets, generator inputs, test monkeypatch targets, and platform-selection paths use these destinations. The public <code>api.reads</code>, <code>api.workflow</code>, <code>api.tools</code>, <code>api.library</code>, <code>api.consensus</code> and <code>api.inspect</code> facades retain their names and parameter exports. The <code>api.dev.benchmark</code> facade and <code>dev benchmark</code> CLI retain their parameters and dispatch to <code>commands/dev/benchmark/runner.py</code>. Benchmark subprocess setup retains its package-directory lookup and loaded execution-module overrides.</p>
+<h2 id="split-mixed-domain-implementations">Split mixed-domain implementations<a class="heading-anchor" href="#split-mixed-domain-implementations" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Boundary</th><th>Implementation modules</th></tr></thead>
+<tbody>
+<tr><td>Inspection and coverage QC</td><td><code>commands/inspect/</code> owns inspection; <code>commands/qc/coverage.py</code>, <code>bins.py</code> and <code>targets.py</code> own coverage entrypoints and reports. <code>inspect/runner.py</code> retains the shared alignment setup and reporting workflow, and <code>inspect/render.py</code> retains shared rendering and coverage-sampling mechanics without duplication.</td></tr>
+<tr><td>Read extraction</td><td><code>commands/reads/extract.py</code> owns extraction and subset runners; <code>commands/reads/region.py</code> owns regional BAM/VCF/FASTA exports with <code>_locus.py</code>, <code>_poz.py</code>, <code>_ybrowse.py</code> and <code>_yfull.py</code> beside it.</td></tr>
+<tr><td>Regional calling and consensus</td><td><code>commands/call/extract.py</code> owns mitochondrial/Y calls; <code>commands/consensus/mt.py</code> owns mitochondrial consensus. <code>commands/_extract_common.py</code> retains shared setup, regional extraction, publication and haploid calling mechanics; <code>commands/_extract_helpers.py</code> retains alignment/FASTQ staging helpers.</td></tr>
+<tr><td>Read-name repair</td><td><code>commands/reads/repair.py</code> owns SAM stdin and BAM/CRAM file runners.</td></tr>
+<tr><td>VCF repair</td><td><code>commands/vcf/repair_ftdna.py</code> owns FTDNA stdin and VCF/BCF file runners; <code>commands/vcf/_ftdna.py</code> holds FILTER rewriting beside generic <code>commands/vcf/repair.py</code>.</td></tr>
+<tr><td>Shared repair mechanics</td><td><code>commands/_repair_common.py</code> retains staging/publication, result recording, pipe-mode JSON checks and subprocess error tails without either task runner.</td></tr>
+<tr><td>Report workflows</td><td><code>commands/report/hirisplex.py</code> owns the local HIrisPlex-S export; <code>commands/report/make.py</code> and <code>commands/report/diff.py</code> own report creation and semantic comparison.</td></tr>
+<tr><td>Clair3 ONNX</td><td><code>commands/call/clair3_onnx.py</code> owns tensor inference; <code>commands/tools/model_clair3_onnx.py</code> owns model export. <code>commands/_clair3_onnx_common.py</code> retains shared validation and isolated worker execution.</td></tr>
+</tbody>
+</table></div>
+<p><code>BedTarget</code> now lives in <code>commands/qc/targets.py</code>; its former defining module <code>commands/info/targets.py</code> retains an import-only pickle compatibility export. No parameter declarations moved in the inspect/QC split.</p>
+<p>Extraction CLI registration, API runner imports and reference-checksum probes use the task-owned modules. No public parameter declarations moved; shared helper classes retain their defining module and runtime annotation bindings.</p>
+<p>Both stdin pipelines and the public <code>api.reads.repair</code> / <code>api.vcf.repair</code> facades are unchanged. Static selector dependencies follow the updated imports and lazy registration targets; repair and report have no separate platform override maps. The report CLI and <code>api.report</code> facades retain their existing invocations, parameter types and behavior. The ONNX CLI and <code>api.call</code> / <code>api.tools</code> facades also retain their invocations and parameter types; ARM64 platform selection tracks both task runners and their shared support module.</p>
+<h2 id="split-private-parameter-declarations">Split private parameter declarations<a class="heading-anchor" href="#split-private-parameter-declarations" aria-label="Link to section">#</a></h2>
+<p>Extraction fields live in <code>api/_specs/reads/extract.py</code>, <code>api/_specs/call.py</code> and <code>api/_specs/consensus.py</code>, matching reads extraction, mitochondrial/Y calling and mitochondrial consensus. <code>api/_specs/_extract_common.py</code> retains the shared alignment fields and Y-contig selection mechanics.</p>
+<p>Clair3 ONNX calling and model-export parameters live in <code>api/_specs/call_clair3_onnx.py</code> and <code>api/_specs/tools_model_clair3_onnx.py</code>; <code>api/_specs/_clair3_onnx_common.py</code> retains their shared stage field. The separate ONNX modules preserve evaluated annotations. Public parameter exports and field definitions are unchanged. Root lazy exports, CLI registration, server spec-only loaders and the ONNX workflow path filters use the task-owned declarations.</p>
+<p>Calling declarations formerly in <code>api/vcf_specs/calling.py</code> now live in <code>api/_specs/call_variants.py</code>, including <code>CallImputeParams</code> from the file specs. Annotation declarations formerly in <code>api/vcf_specs/annotations.py</code> now live in <code>api/_specs/annotate.py</code>, including <code>AnnotateCustomParams</code> from the file specs. <code>ConsensusApplyParams</code> and its haplotype choices live in the existing <code>api/_specs/consensus.py</code>. Shared VCF field factories remain in <code>api/vcf_specs/shared.py</code>; VCF file handling, comparison and site-evidence specs remain under their format name. All moved declarations retain their postponed annotation representations and runtime constructor type bindings. Public facades, root lazy exports, CLI registration and server spec-only loaders use the task-owned declarations. No workflow path filter or explicit platform-selector entry referred to these retired spec paths.</p>
+<h2 id="remaining-internal-work">Remaining internal work<a class="heading-anchor" href="#remaining-internal-work" aria-label="Link to section">#</a></h2>
+<p>These are not claimed complete by the single-domain move. They need a separate split or move with import, API, selection and regeneration checks:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Current implementation</th><th>Task destination or boundary still to extract</th></tr></thead>
+<tbody>
+<tr><td><code>commands/info/</code> identification and gene readers</td><td>Move identification and gene lookup beside existing microarray and lookup runners without shadowing their modules.</td></tr>
+<tr><td><code>commands/vcf/callers.py</code> and remaining mixed VCF helpers</td><td>Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery.</td></tr>
+<tr><td><code>commands/ref/</code> dataset implementations, <code>_vep_resources.py</code>, <code>_vep_rs_cache.py</code></td><td>Separate reference genomes from data resources; retain shared dataset support.</td></tr>
+<tr><td><code>api/vcf_specs/</code></td><td>Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers.</td></tr>
+<tr><td><code>api/_server_bam.py</code>, <code>api/_specs/_server_bam.py</code>, <code>api/_ref_genomes.py</code>, <code>api/_ref_library.py</code></td><td>Audit private server/reference declarations against the task boundaries.</td></tr>
+</tbody>
+</table></div>
+<p>Format names such as BAM, FASTQ and VCF remain valid for actual file-format helpers; only retired task/domain ownership needs changing. Internal function names and message-catalog keys have not been renamed merely for spelling. The saved-name table remains solely in the one-time migration module; its version and rewriting behavior are unchanged.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/internal-command-modules.md">docs/internal-command-modules.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Resuming long workflows | WGS Extract</title>
+  <meta name="description" content="Resuming long workflows">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Resuming long workflows</span></nav>
+      <article class="doc">
+<h1 id="resuming-long-workflows">Resuming long workflows</h1>
+<p>A whole-genome <code>reads realign</code>, <code>call small --caller deepvariant</code> or <code>workflow run</code> runs for hours as a series of steps. Each records its completion, so a run stopped by a crash, Ctrl-C, an out-of-memory kill or a reboot resumes when you rerun the same command. Steps that finished are skipped, and the run restarts at the first step that didn't.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Command</th><th>Steps</th><th>Journal</th></tr></thead>
+<tbody>
+<tr><td><code>reads align</code></td><td><code>align</code> (map, mark duplicates, sort), <code>index</code></td><td><code>&lt;output&gt;.steps.json</code>, e.g. <code>sample_aligned.bam.steps.json</code></td></tr>
+<tr><td><code>reads realign</code></td><td><code>extract</code> (BAM/CRAM to FASTQ), <code>align</code> (map, mark duplicates, sort), <code>index</code></td><td><code>&lt;output&gt;.steps.json</code>, e.g. <code>sample_aligned.bam.steps.json</code></td></tr>
+<tr><td><code>call small --caller deepvariant</code></td><td><code>stage_reads</code> (compatibility mode only), <code>make_examples</code>, <code>call_variants</code>, <code>postprocess_variants</code></td><td><code>deepvariant.vcf.gz.steps.json</code></td></tr>
+<tr><td><code>workflow run</code></td><td><code>info</code>, <code>mt-haplogroup</code>, <code>y-haplogroup</code>, <code>snp</code>, <code>indel</code>, then <code>annotate:&lt;vcf&gt;</code> and <code>discovery:&lt;vcf&gt;</code> for each VCF</td><td><code>analyze.steps.json</code> in the output folder (each batch sample's own folder)</td></tr>
+<tr><td><code>annotate chain</code></td><td>Optional <code>select</code>, each annotation in order (e.g. <code>clinvar:1</code>), and <code>trim</code> if needed</td><td><code>chain_annotate.steps.json</code> in the output folder</td></tr>
+</tbody>
+</table></div>
+<h2 id="when-a-step-is-skipped">When a step is skipped<a class="heading-anchor" href="#when-a-step-is-skipped" aria-label="Link to section">#</a></h2>
+<p>When a step finishes, the journal (JSON, schema <code>wgsextract.steps/1</code>) records:</p>
+<ul>
+<li>a key made from its settings, the versions of the tools it ran and the version of the step itself</li>
+<li>the identity of each input (see <a href="#integrity-checks">Integrity checks</a> and <a href="#directory-inputs">Directory inputs</a>), and the run of the step that made it</li>
+<li>the identity of each output, including the files in an output folder (see <a href="#directory-outputs">Directory outputs</a>)</li>
+</ul>
+<p>For <code>analyze</code>, it also records the command run that did each step's work, so the workflow's result manifest can name it in <code>run.children</code> when a later run skips the step (see <a href="result-manifest.html#run-lineage-and-artifacts-pilot">Run lineage and artifacts</a>).</p>
+<p>The internal journal's <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/src/wgsextract_cli/assets/schemas/wgsextract.steps.1.schema.json" target="_blank" rel="noopener noreferrer">JSON Schema</a> is generated from the Python models used by its writers. Its <code>runningStep</code> and <code>completeStep</code> definitions describe newly written records. Historical records remain opaque at the read boundary, so unknown record fields survive an unrelated write and existing resume decisions do not change. Regenerate with <code>scripts/gen_output_schemas.py</code> (or <code>just regen</code>); <code>--check</code> detects drift.</p>
+<p>A rerun skips the step only if all of the following hold:</p>
+<ul>
+<li>the key is unchanged</li>
+<li>every input is unchanged, and no earlier step was rebuilt</li>
+<li>every output is still the one the step wrote</li>
+</ul>
+<p>Otherwise the step runs again, and so does every step that uses its outputs. The log gives the reason for each step, for example:</p>
+<pre><code class="language-text">Skipping step extract: complete (2026-11-05T02:16:41+00:00).
+Running step align: an earlier run was interrupted during it.
+Running step align: settings changed: sample None -&gt; &#x27;Bea&#x27;.
+Running step align: x_aligned.bam changed size (1048576 -&gt; 1048476 bytes; truncated or rewritten) since the step wrote it.
+Running step annotate: its vcf out/snps.vcf.gz changed (sha256 full digest differs).
+Skipping step index: complete (2026-11-05T03:02:11+00:00; checked 1 sha256 full, 1 wgse-fp1 sampled).</code></pre>
+<p>A skipped step's reason says how its inputs and outputs were checked, and the journal records each file's <code>digest</code> (<code>algorithm</code> and <code>strength</code>).</p>
+<p>Settings that don't change a step's output, such as threads and memory, are left out of its key. You can therefore resume with a different <code>--threads</code>.</p>
+<p>Switching <code>call small --caller deepvariant</code> between staged CRAM 3.0 and <code>--direct-cram31</code> invalidates <code>make_examples</code> and all later steps. A compatibility copy left by an interrupted run can still be reused when switching back to staged mode. In direct mode, <code>--force-step make_examples</code> rereads the original alignment; <code>--force-step stage_reads</code> requires staged mode.</p>
+<p><code>annotate chain</code> keeps intermediate VCFs on failure and removes them after success unless you pass <code>--keep-intermediates</code>. Rerun after a failure with the same output folder to reuse completed annotations. Use <code>--force-step clinvar</code> to rerun ClinVar and the steps that depend on it, or <code>--force</code> (<code>--restart</code>) to rerun the chain. With <code>--region</code> or <code>--bed</code>, the chain reads only relevant contigs for steps that can move a variant during normalization or compose one from neighboring records. It then trims to the requested intervals, so those variants are not lost at interval boundaries.</p>
+<p>For best-effort offline annotation, add <code>--continue-on-error</code>. An unavailable or failed track leaves the last good VCF unchanged, and the remaining tracks still run. If at least one requested annotation succeeds, the chain publishes the result and exits 0. Check the manifest for <code>annotation_skipped</code> and <code>annotation_failed</code> warnings and the <code>annotations_applied</code>, <code>annotations_skipped</code>, and <code>annotations_failed</code> metrics. If none succeed, the run fails without publishing a replacement VCF. Partial runs keep their intermediates so a rerun in the same output folder can reuse completed steps after you fix or install the missing track. If requested GTEx processing fails or is skipped, the chain removes the previous GTEx sidecar only if its manifest contains a matching whole-file fingerprint. It warns if a sidecar remains but is not part of the current run. Cancelling an annotation stops the whole chain. The flag never downloads resources or bypasses path checks.</p>
+<p>Use <code>--dry-run</code> to see which steps would run or be reused, including publication and any requested table export. It writes the plan to <code>chain_annotate.plan.manifest.json</code> without running the steps or changing the resume journal or the published outputs.</p>
+<p>With <code>--tmp-dir</code> or <code>temp_directory</code>, a failed <code>reads realign</code> retains completed FASTQs in its run workspace. Rerunning the same command reuses those files after checking the journal's inputs, tools and output fingerprints, even though the new run gets a different workspace. On POSIX, the retained directory and FASTQs must belong to the current user and must not be writable by their group or other users; otherwise extraction runs again. Shared temporary roots must belong to this user or root and either disallow other writers or have the sticky bit set. Changed or missing FASTQs are also regenerated. Use <code>--force-extract</code>, <code>--force-step extract</code>, or <code>--force</code> to explicitly regenerate the pair. Temporary FASTQs are removed after the resumed alignment succeeds.</p>
+<p>Without <code>--tmp-dir</code>, <code>reads realign</code> keeps its FASTQs in the output folder between steps, since they are also usable inputs (<code>reads align --r1 --r2</code>). They stay there when a later step fails, so a rerun skips <code>extract</code>, and are removed once the alignment succeeds. <code>--keep-fastq</code> keeps them as results. Other commands keep all temporary work in the <code>--tmp-dir</code> workspace (or, without one, a hidden folder in the output folder removed when the command ends), and nothing is written beside an input except an index it needs.</p>
+<p>Plain VCFs and annotation tables are compressed into that temporary work, not beside their source files. Without a configured temporary directory, prepared copies use a hidden output subfolder cleaned when the run finishes, including on failure or cancellation. Only standalone preparation without an output/work folder falls back to system temporary storage. Persistent output names and provenance still describe the original inputs, including symlinks.</p>
+<p>A step's inputs include the data it reads, not just the sample: the reference FASTA, region BED files, DeepVariant checkpoint files and installed annotation data (a new ClinVar or gnomAD release reruns <code>annotate</code>). Tool versions include Haplogrep 3 (and haplocheck with <code>--contamination</code>) for <code>mt-haplogroup</code> and, for DeepVariant in Docker, the image's ID, so replacing an image under the same tag reruns every stage.</p>
+<h2 id="integrity-checks">Integrity checks<a class="heading-anchor" href="#integrity-checks" aria-label="Link to section">#</a></h2>
+<p>Each file a step reads or writes is recorded with its size, modification time (to the nanosecond) and a digest of one of two strengths:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Files</th><th>Digest</th><th>Strength</th><th>On resume</th></tr></thead>
+<tbody>
+<tr><td>up to 64 MiB</td><td>SHA-256 of the whole file</td><td><code>full</code></td><td>Hashed again on every check (about 40 ms for 64 MiB), so any change to its bytes reruns the step, even one that restores the size and modification time.</td></tr>
+<tr><td>over 64 MiB</td><td><code>wgse-fp1</code>: the size and the first, middle and last MiB</td><td><code>sampled</code></td><td>Three 1 MiB reads (tens of ms, whatever the file's size). Accepted only while the size, sampled blocks <strong>and modification time</strong> are unchanged: a new modification time alone reruns the step, with the reason <code>was modified</code>.</td></tr>
+</tbody>
+</table></div>
+<p>So an edit in place to a large BAM or FASTQ, even one between the sampled blocks, reruns the steps that read it, while a resume, the GUI or a render never rereads 100 GB just to decide that nothing changed. Moving a file (<code>mv</code>) keeps its modification time and doesn't rerun anything; copying it without times (<code>cp</code> without <code>-p</code>) does. A large file deliberately edited and then given back its old modification time (<code>touch -r</code>) isn't seen; use <code>--force-step</code> after such a change, or <code>wgsextract sign</code> for full-content checksums. A full digest is never taken on trust: it is recomputed, so one recorded earlier can't vouch for a file that has since changed. On Linux and macOS a full digest is reused within one process only while the file's size, modification and change times and inode are all unchanged; on Windows it is rehashed on every check. A file whose digest can't be read never matches, and an output replaced by something other than a regular file (a pipe or device) reruns the step without being read.</p>
+<p>A journal written before these digests runs each step once more, with the reason <code>was recorded by an earlier wgsextract without an integrity digest</code>.</p>
+<h2 id="directory-outputs">Directory outputs<a class="heading-anchor" href="#directory-outputs" aria-label="Link to section">#</a></h2>
+<p>A step whose output is a folder records the files in it. By default every file in the folder is required: adding, deleting, replacing or truncating one reruns the step, with a reason such as <code>report&#x27;s contents changed (12 files, 4096 bytes when written; now 11 files, 3900 bytes)</code>. Like <a href="#directory-inputs">directory inputs</a>, this uses each file's path, size and modification time, without reading it. Lock files and the hidden <code>.partial</code> files of unfinished writes are left out.</p>
+<p>A step can instead declare the folder's required members (<code>members=</code> when it reports the output). Each member then gets the <a href="#integrity-checks">file checks</a> above, and a missing or changed one reruns the step (<code>report/table.tsv, a required member, is missing</code>). Anything else in the folder is disposable, such as a cache, and adding or removing it reruns nothing. A step that declares a member it didn't write fails rather than being recorded complete.</p>
+<p>Today the only folders recorded as step outputs are those a command run by <code>workflow run</code> reports writing (an Ensembl VEP cache it installed), which use the default, every file required.</p>
+<h2 id="directory-inputs">Directory inputs<a class="heading-anchor" href="#directory-inputs" aria-label="Link to section">#</a></h2>
+<p>Some steps read a folder rather than a file: VEP's cache for <code>annotate</code>, or a folder a child command reports reading. The journal records such an input's identity from the path, size and modification time (to the nanosecond) of every file under it, following symbolic links and noting where each points. The rerun runs the step again when a file in the folder is added, removed, renamed, resized or rewritten, or a link in it is repointed, including when the whole folder is replaced by a new release at the same path. A folder that can't be listed is recorded as unreadable, so it reruns the step once it can be read again. Lock files (<code>*.lock</code>, <code>*.guard</code>) and the hidden <code>.partial</code> files of an unfinished download are left out, so another run using the same library doesn't force a rerun.</p>
+<p>No file is read, so checking a cache of tens of thousands of files costs one <code>stat</code> per file, not a pass over its gigabytes. The trade-off: an edit that keeps a file's size and also restores its modification time (<code>touch -r</code>, or a copy with <code>rsync -t</code> of a file the same size) isn't seen. Use <code>--force-step</code> after such a change. Copying a folder without keeping times (<code>cp -r</code>) changes every time, so it reruns the steps that read the folder.</p>
+<p>A journal written by a wgsextract older than this behaviour holds no contents identity for its directory inputs, so the steps that read one run once more, with the reason <code>is a directory whose contents an earlier wgsextract didn&#x27;t record</code>.</p>
+<h2 id="partial-outputs">Partial outputs<a class="heading-anchor" href="#partial-outputs" aria-label="Link to section">#</a></h2>
+<p>A step is marked <code>running</code> in the journal before it starts. It is marked <code>complete</code> only after all of its outputs are written. Outputs are written under temporary names and renamed into place when they are complete. A run killed mid-step therefore never leaves a step, or a file, that looks done. The rerun removes the half-written temporary files, and any output the killed step left, then redoes the step.</p>
+<p>Ensembl VEP and Parabricks DeepVariant stage each completed VCF together with its matching index before replacing either final file. A failed or interrupted cross-volume copy preserves the previous readable VCF/index pair.</p>
+<p>DeepVariant is the exception that keeps partial work. Until the VCF is final, its stages work in <code>.deepvariant.work</code> in the output folder. A <code>make_examples</code> run that was interrupted keeps its finished shards: GNU parallel's <code>--joblog</code> and <code>--resume-failed</code> rerun only the shards that hadn't finished. Those shards are kept only when the rerun has the same key and inputs. Otherwise the folder is cleared. A resume with a different <code>--threads</code> keeps the earlier run's shard count, and <code>--threads</code> sets only how many shards run at once. Once the VCF is written, the work folder is deleted. With <code>--reference-evidence gvcf</code> the gVCF and its index are <code>postprocess_variants</code>' outputs too: a missing one reruns it, and after the work folder is gone, every stage (see <a href="reference-evidence.html#deepvariant">reference-evidence.md</a>).</p>
+<h2 id="options">Options<a class="heading-anchor" href="#options" aria-label="Link to section">#</a></h2>
+<p>Each of the three commands takes these options:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Option</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>--force</code> (alias <code>--no-resume</code>)</td><td>Rerun every step, ignoring the journal.</td></tr>
+<tr><td><code>--force-step STEP</code></td><td>Rerun <code>STEP</code> and the steps that use its outputs. Repeatable. For <code>workflow run</code>, <code>annotate</code> and <code>discovery</code> force the step for every VCF.</td></tr>
+<tr><td><code>--dry-run</code></td><td>Print each step, whether it would run or be skipped, and why. Realign also estimates disk space by stage and filesystem.</td></tr>
+</tbody>
+</table></div>
+<pre><code class="language-console">$ wgsextract reads realign --input sample_hg19.bam --ref hs38.fa --dry-run
+realign plan (sample_hg19_aligned.bam.steps.json):
+  extract  skip  complete (2026-11-05T02:16:41+00:00)
+  align    run   an earlier run was interrupted during it
+  index    run   step align runs before it</code></pre>
+<p>The plan is also in the run's <a href="result-manifest.html">result manifest</a> as <code>details.steps</code>, along with the metrics <code>steps_run</code> and <code>steps_skipped</code>. Library users see each decision as a <code>step</code> progress event (see the <a href="https://wgsextract.github.io/wgsextract-cli/api.html" target="_blank" rel="noopener noreferrer">API</a>).</p>
+<h3 id="plan-a-realignment-across-two-volumes">Plan a realignment across two volumes<a class="heading-anchor" href="#plan-a-realignment-across-two-volumes" aria-label="Link to section">#</a></h3>
+<p>Put collation and sort spills on a fast SSD with <code>--tmp-dir</code>, and keep the source and <code>--outdir</code> on another filesystem with room for the result. Two folders on one filesystem still share the same free space. Use reliable mounts and keep the output directory and its journal together; realign does not move your source or relocate checkpoints across volumes for you.</p>
+<pre><code class="language-sh">wgsextract reads realign --input /data/source.bam --ref /references/hs38.fa \
+  --outdir /data/realigned --tmp-dir /scratch/wgse \
+  --format CRAM --dry-run</code></pre>
+<p>Look at <strong>remaining / free</strong> for each stage and filesystem. The plan shows the bytes read, kept, used as scratch and written as new results. Existing files already occupy disk space. When a result is replaced atomically, the previous copy stays in place while the new one is written. Only the new copy counts against free space. Reused journal steps do not need to write their output again. Add <code>--json</code> or <code>--result-file PATH</code> to read the same estimates under <code>details.stage_plan</code>. The plan's top-level <code>volumes</code> show the maximum remaining requirement per filesystem, not the sum of stage estimates. <code>null</code> means a size or comparison is unknown. An offline preview of a remote input needs <code>--platform</code>; it leaves remote sizes and reuse unverified.</p>
+<p>Eligible paired short reads stream extraction into mapping and sorting, so there is no separate extraction checkpoint. If concurrent RAM is too low, realign can extract to files instead. ONT and PacBio normally stream tagged reads and use resumable chunks when eligible. <code>--keep-fastq</code> retains the extraction beside the result and takes the file path. Choose direct <code>--format CRAM</code> when the exact target FASTA is available to downstream readers; this reduces output size, not sort spill.</p>
+<p>For the <a href="resource_estimates.html#realign-on-two-filesystems">measured 30× HG002 restart</a>, budget about <strong>56 GiB of SSD scratch</strong> if the <strong>48 GiB of FASTQs</strong> are kept beside the result, or <strong>104 GiB of SSD scratch</strong> if the FASTQs are staged there. The BAM was about <strong>31 GiB</strong>, separate from the source. These are planning examples; use your own dry run before removing <code>--dry-run</code>.</p>
+<h2 id="one-run-at-a-time">One run at a time<a class="heading-anchor" href="#one-run-at-a-time" aria-label="Link to section">#</a></h2>
+<p>A run holds a lock on its journal (<code>.&lt;journal&gt;.lock</code>) until it ends. A second run into the same output fails at once and names the lock, instead of both writing one file. The operating system releases the lock when a run dies, even from SIGKILL.</p>
+<p>Tools run in their own process groups, so a SIGKILL or OOM kill of <code>wgsextract</code> alone can leave them running, still writing the step's files. Each step tags the processes it starts (<code>WGSEXTRACT_STEP_RUN</code> in their environment, a marker, not a setting) and its containers (a <code>wgsextract.step</code> label). A rerun lists the killed run's tools and containers that are still alive, then stops before running anything:</p>
+<pre><code class="language-console">$ wgsextract workflow run --input sample.bam --outdir out
+A killed workflow run&#x27;s tools are still writing out: bcftools (pid 4242), ...</code></pre>
+<p>Wait for them to exit, or stop them (<code>kill PID</code>, <code>docker stop NAME</code>), then rerun.</p>
+<p>On Linux and macOS, CLI shutdown also looks for tools that started a new session and outlived their launcher. This check depends on the tool retaining an inherited ownership marker and the OS letting the CLI read its environment. It cannot catch tools that re-exec with a clean environment or run under another account whose environment is not readable. Interrupt the CLI if a detached tool keeps an output pipe open and prevents it from reaching normal shutdown. On Windows, the CLI uses job objects, which do not depend on the tool's environment.</p>
+<h2 id="limits">Limits<a class="heading-anchor" href="#limits" aria-label="Link to section">#</a></h2>
+<ul>
+<li>Resuming works within a step's boundaries. The rest of an interrupted <code>align</code> (one pipeline from FASTQ to sorted, duplicate-marked BAM) is redone from its start. Only DeepVariant's <code>make_examples</code> shards resume within a step.</li>
+<li><code>reads realign</code> keeps its extracted FASTQs only until the alignment is complete. When they are temporary, they are deleted after the alignment, and the journal notes that. A later <code>--force-step align</code> therefore extracts them again.</li>
+<li>A container of a DeepVariant stage in Docker outlives a SIGKILL of <code>wgsextract</code> (a Ctrl-C or SIGTERM stops it with <code>docker kill</code>). The rerun finds it by its <code>wgsextract.step</code> label and stops, as for other tools; stop it with <code>docker stop NAME</code>. If the engine doesn't answer <code>docker ps</code>, the rerun can't check, and goes ahead.</li>
+<li>The GPU (<code>--gpu</code>) DeepVariant path runs as one step, so it doesn't take <code>--dry-run</code> or <code>--force-step</code>.</li>
+</ul>
+<h2 id="chunk-assembly-implementation">Chunk assembly implementation<a class="heading-anchor" href="#chunk-assembly-implementation" aria-label="Link to section">#</a></h2>
+<p>Raw BAM/CRAM chunk assembly lives in <code>core/alignment/splice.py</code>, called by <code>core/chunked_alignment.py</code>. This binary I/O layer preserves encoded records and is separate from step-journal serialization.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/step-resume.md">docs/step-resume.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

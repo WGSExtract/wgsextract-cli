@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Offline SCREEN cCRE annotation | WGS Extract</title>
+  <meta name="description" content="Offline SCREEN cCRE annotation">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Offline SCREEN cCRE annotation</span></nav>
+      <article class="doc">
+<h1 id="offline-screen-ccre-annotation">Offline SCREEN cCRE annotation</h1>
+<p>Install the opt-in GRCh38 track, then annotate a coordinate-sorted VCF or BCF:</p>
+<pre><code class="language-sh">wgsextract data get regulatory --source screen --build hg38
+wgsextract annotate regulatory --input sample.vcf.gz
+wgsextract vcf export --input regulatory_annotated.vcf.gz</code></pre>
+<p>Or include <code>regulatory</code> by name in <code>annotate chain --annotations regulatory,vep --to-table</code> (each step needs its own local data). The chain does not enable this track by default. Annotation checks the VCF header for a GRCh38 assembly declaration, matching primary-contig lengths or matching versioned accessions. Contradictory builds are rejected; there is no liftover and no reference FASTA requirement.</p>
+<h2 id="data-privacy-and-provenance">Data, privacy and provenance<a class="heading-anchor" href="#data-privacy-and-provenance" aria-label="Link to section">#</a></h2>
+<p>Without <code>--bed</code>, <code>data get regulatory</code> fetches the public <a href="https://downloads.wenglab.org/Registry-V4/GRCh38-cCREs.bed" target="_blank" rel="noopener noreferrer">GRCh38 BED</a> from Weng Lab (~129 MB). No sample data are sent. The exact upstream file is pinned to SHA-256 <code>a292aea64edea7efbef275140b78116efdef1bea5b729dc9e5513421dc868dda</code>. Credit: the ENCODE Project and <a href="https://screen.wenglab.org/downloads" target="_blank" rel="noopener noreferrer">SCREEN cCRE Registry v4</a>. The <a href="https://www.genome.ucsc.edu/ENCODE/terms.html" target="_blank" rel="noopener noreferrer">ENCODE data release policy</a> allows unrestricted use of released data.</p>
+<p>On an offline machine, use <code>wgsextract data get regulatory --bed GRCh38-cCREs.bed</code> instead. The file may be gzip-compressed and must have the six SCREEN v4 columns (chromosome, zero-based start, exclusive end, DHS accession, cCRE accession, class), with each chromosome grouped and sorted by start. Only import data you know use native GRCh38 coordinates. Imports replace the local track; they are recorded as local, not verified upstream releases. Run <code>wgsextract data get regulatory</code> without <code>--bed</code> to replace a local import with the pinned release.</p>
+<p>The reference library's <code>downloads/</code> folder holds the BGZF BED, tabix index and JSON provenance (assembly, release, source and installed hashes). <code>data status</code> reports the track, <code>tools needs</code> identifies a missing install, and <code>data check regulatory</code> verifies the local files. Annotation checks the files and never fetches a missing or damaged track.</p>
+<h2 id="reading-the-results">Reading the results<a class="heading-anchor" href="#reading-the-results" aria-label="Link to section">#</a></h2>
+<p><code>CCRE_CLASS</code> and <code>CCRE_ID</code> are per-ALT INFO fields (<code>Number=A</code>). Each ALT's classes and accessions are separately sorted and deduplicated and joined by <code>|</code>. A dot marks an ALT without a hit when another ALT at that site has a hit. <code>vcf export</code> exposes the nullable <code>ccre_class</code> column. Labels are retained as published, for example <code>PLS</code> (promoter-like), <code>pELS</code> (proximal enhancer-like), <code>dELS</code> (distal enhancer-like) and <code>CA-TF</code>.</p>
+<p>The overlap uses only the changed REF bases, after trimming shared prefixes and suffixes separately for each ALT. Insertions use the base immediately to the right of the insertion breakpoint. Symbolic alleles, breakends, spanning-deletion markers and gVCF reference blocks get no annotation.</p>
+<p>These are research annotations. Overlap does not establish a causal effect, a target gene, tissue-specific activity, a promoter impact score or ACMG evidence. <a href="gtex-annotation.html">GTEx eQTL annotation</a> is a separate opt-in track and writes its own TSV.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/regulatory-annotation.md">docs/regulatory-annotation.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Research spike: pangenome-aware DeepVariant calling | WGS Extract</title>
+  <meta name="description" content="Research spike: pangenome-aware DeepVariant calling">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Research spike: pangenome-aware DeepVariant calling</span></nav>
+      <article class="doc">
+<h1 id="research-spike-pangenome-aware-deepvariant-calling">Research spike: pangenome-aware DeepVariant calling</h1>
+<p>Status: <strong>Research spike</strong> (no runtime changes yet; benchmark on consumer hardware before deciding whether to ship an opt-in path).</p>
+<h2 id="background">Background<a class="heading-anchor" href="#background" aria-label="Link to section">#</a></h2>
+<p>DeepVariant's pangenome-aware mode (<code>pangenome_aware_deepvariant</code>) conditions its pileup images on haplotype paths from a human pangenome reference (such as the HPRC Minigraph-Cactus graph) while reading ordinary linear-reference alignments (for example BWA-MEM or BWA-MEM2 BAM/CRAM files on GRCh38). Published DeepVariant evaluations report roughly <strong>10% fewer small-variant errors</strong> on BWA-mapped short reads without requiring users to realign their reads to a pangenome graph.</p>
+<h2 id="why-it-fits-wgs-extract">Why it fits WGS Extract<a class="heading-anchor" href="#why-it-fits-wgs-extract" aria-label="Link to section">#</a></h2>
+<ul>
+<li>Most WGS Extract users already hold GRCh38 BAM or CRAM files aligned with BWA-MEM or BWA-MEM2; skipping realignment avoids hours of compute and hundreds of gigabytes of temporary space.</li>
+<li><code>call small --caller deepvariant</code> already manages Docker and native <code>wgse-deepvariant</code> runs, stage journals (<code>stage_reads</code>, <code>make_examples</code>, <code>call_variants</code>, <code>postprocess_variants</code>), and explicit offline reference downloads (<code>ref</code> commands + <code>--download</code>).</li>
+</ul>
+<h2 id="unknowns-to-measure-before-implementation">Unknowns to measure before implementation<a class="heading-anchor" href="#unknowns-to-measure-before-implementation" aria-label="Link to section">#</a></h2>
+<ol>
+<li><strong>Consumer RAM and disk footprint:</strong>
+<ul>
+<li>Measure <code>make_examples</code> peak RSS and wall time with the HPRC pangenome <code>.gbz</code> / haplotype index on 16 GiB and 32 GiB consumer hosts (Linux x86-64 and Apple Silicon) at 4–8 threads on GIAB HG002 chr20, then whole-genome.</li>
+<li>Record the compressed download size and unpacked library size of the pangenome reference asset and its pinned SHA-256 provenance/licence.</li>
+</ul></li>
+<li><strong>Container vs native backend support:</strong>
+<ul>
+<li>Upstream distributes pangenome-aware DeepVariant as a separate container image (<code>google/deepvariant:pangenome_aware_deepvariant-*</code>) with its own model checkpoint; check whether the native <code>wgse-deepvariant</code> C++ port can load its model without upstream-only graph dependencies.</li>
+</ul></li>
+<li><strong>Reference and sex-chromosome compatibility:</strong>
+<ul>
+<li>Confirm exact GRCh38 contig-naming requirements (<code>chr1</code> vs <code>1</code>) and validate on GIAB HG002 v4.2.1, GIAB X/Y, and T2T-HG002 Q100 (<a href="hardware.html#qualification-benchmarks">qualification benchmarks</a>).</li>
+</ul></li>
+</ol>
+<h2 id="proposed-integration-touchpoints-when-qualified">Proposed integration touchpoints (when qualified)<a class="heading-anchor" href="#proposed-integration-touchpoints-when-qualified" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Reference asset:</strong> an explicit opt-in <code>wgsextract ref pangenome</code> installer (SHA-256-pinned, offline by default) storing the <code>.gbz</code> / index under the reference library.</li>
+<li><strong>CLI option:</strong> an opt-in flag on <code>call small --caller deepvariant</code> (e.g. <code>--pangenome</code>) that refuses to run unless the matching pangenome asset and compatible image/weights are already installed locally.</li>
+<li><strong>Resource estimates:</strong> add measured RAM/disk rows to <code>core/_resource_calling.py</code> and <code>docs/resource_estimates.md</code> before enabling whole-genome runs.</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/pangenome-calling-spike.md">docs/pangenome-calling-spike.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>FASTQ archives | WGS Extract</title>
+  <meta name="description" content="FASTQ archives">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">FASTQ archives</span></nav>
+      <article class="doc">
+<h1 id="fastq-archives">FASTQ archives</h1>
+<p>Use <code>reads archive</code> to compress a single FASTQ or a synchronized pair. Use <code>reads restore</code> before running tools that expect FASTQ, including <code>reads align</code>. Neither command contacts the network, needs a reference genome, or modifies its input. They use Zstandard from the Python standard library (3.14+) or the <code>backports.zstd</code> dependency on earlier versions; no external tool is needed.</p>
+<pre><code class="language-sh">wgsextract reads archive --r1 reads_R1.fastq.gz --r2 reads_R2.fastq.gz --output reads.wgfq
+wgsextract reads restore --input reads.wgfq --output restored_R1.fastq --output-r2 restored_R2.fastq</code></pre>
+<p>Omit <code>--r2</code> and <code>--output-r2</code> for single-end reads. All output paths must be new and on a filesystem that supports hard links (for example APFS, ext4 or NTFS). Successful commands also write a result manifest: <code>fastq_archive</code> for the archive and <code>fastq_r1</code> / <code>fastq_r2</code> for the restored mates.</p>
+<h2 id="what-is-preserved">What is preserved<a class="heading-anchor" href="#what-is-preserved" aria-label="Link to section">#</a></h2>
+<p>Restore writes the same <strong>uncompressed FASTQ bytes</strong> in the same order, per file. It preserves duplicates, names and comments, all bases and quality characters, <code>+</code> lines, mixed LF/CRLF, and a missing final newline. A gzip/BGZF input is decompressed first: the original compression wrapper, timestamps, and block boundaries are not stored. There is no lossy mode.</p>
+<p>The input must use four lines per record with a header starting with <code>@</code>, a separator starting with <code>+</code>, and equal sequence and quality lengths. Wrapped records and truncated records are refused. Lines are limited to 8 MiB, including any terminator, and a single record or pair to 24 MiB in total. Read 2 must have a matching identifier at every ordinal and the same number of records as read 1. The identifier is the first whitespace-delimited token after <code>@</code>, ignoring a terminal <code>/1</code> or <code>/2</code>. Any <code>/1</code>, <code>/2</code> or CASAVA-style <code>1:</code>/<code>2:</code> mate marker must agree with the given mate. Duplicate identifiers are valid, but identifiers alone cannot distinguish pairs with the same name.</p>
+<p>Restore checks the archive before publishing the output files. A checksum failure, malformed block or wrong number of output paths leaves neither restored mate published. Keep the source files until you have verified a round trip and backed up the archive. Checksums detect corruption; they are not signatures or encryption.</p>
+<h2 id="wgfq-version-1-bitstream"><code>.wgfq</code> version 1 bitstream<a class="heading-anchor" href="#wgfq-version-1-bitstream" aria-label="Link to section">#</a></h2>
+<p>All integers are unsigned and little-endian; offsets and sizes are in bytes. No filenames or filesystem paths occur in the container.</p>
+<ol>
+<li>The bytes <code>57 47 53 46 53 01</code> (<code>WGSFS</code>, version 1), then the one-byte number of FASTQ files (1 or 2).</li>
+<li>Zero or more blocks: a <code>u32</code> payload size, a <code>u32</code> CRC-32 (IEEE, as in zlib), and the payload. Blocks carry at most 250,000 records per mate and 24 MiB of restored FASTQ bytes in total. The encoded payload limit is 128 MiB. Block and record order is the original order.</li>
+<li>End marker: <code>u32</code> zero and <code>u32</code> zero. Next are 32 raw SHA-256 bytes per input in mate order, over the entire restored byte stream of that input. No unused data may follow.</li>
+</ol>
+<p>Each block contains, for each mate in order, four streams: headers, sequences, <code>+</code> lines, and qualities. Every stream is a <code>u32</code> transformed length (at most 24 MiB + 5 bytes), a <code>u32</code> compressed length, then that many bytes of a single independent <a href="https://www.rfc-editor.org/rfc/rfc8878" target="_blank" rel="noopener noreferrer">Zstandard frame</a> without a dictionary and with a window at most 64 MiB. Use mode <code>0</code> if packing would exceed the transformed length limit.</p>
+<p>Header and <code>+</code> streams are the concatenated original lines, with terminators. Sequences and qualities can be packed: the decompressed stream begins with one mode byte and a <code>u32</code> original stream length, followed by:</p>
+<ul>
+<li>Mode <code>0</code>: the original stream, including all terminators.</li>
+<li>Mode <code>1</code>: <code>ceil(original length / 4)</code> packed bytes, then an array of <code>u32</code> position deltas and an array of literal bytes. The <code>i</code>th two-bit value occupies bits <code>2(i mod 4)</code> through <code>2(i mod 4)+1</code> of its byte. The alphabets in code order are <code>ACGT</code> for sequences and <code>F:,#</code> for qualities. A literal replaces the unpacked byte at the position given by the cumulative sum of the deltas (the first delta is the zero-based position itself). The number of deltas and literals is the size of the suffix after the packed bytes divided by five.</li>
+</ul>
+<p>Decode each stream, split on LF (keeping any CR), and reassemble one record at a time by interleaving corresponding lines from each of the four streams. The first three streams have an LF after every line. The quality stream may lack its last LF in the final block only; in that case omit the last LF when reconstructing the block. Nothing depends on matching unique identifiers or normalizing a base or a quality character.</p>
+<h2 id="benchmarking">Benchmarking<a class="heading-anchor" href="#benchmarking" aria-label="Link to section">#</a></h2>
+<p><code>scripts/fastq_archive_bench.py</code> compares both prototypes with <code>bgzip -6</code>. It times each encode and decode separately with one codec worker, and checks each mate with an independent SHA-256 after restoration. Throughput uses uncompressed FASTQ bytes; bits/base and the BGZF ratio include archive framing and repairs. The alternative, unaligned CRAM 3.1 plus a sparse literal repair stream, is benchmark-only and is not a <code>.wgfq</code> file. Benchmarks also require <code>samtools</code> 1.24 and <code>bgzip</code>. Use <code>--edge</code> for the small byte-exactness fixture and <code>--records 3000000</code> for a reproducible prefix of a local pair. The harness uses an <code>out/</code> subdirectory for working files; the sources are read-only.</p>
+<p>On the first 3 million HG002 NovaSeq PCR-free 30× pairs (Apple M1 Pro), both formats round-tripped exactly. CRAM with repairs produced the smallest archive (2.413 bits/base), but decoded at 128.2 MB/s in the comparison and did not reach the 150 MB/s gate in the tuning runs. The shipped format measured 2.765 bits/base (26.7% smaller than <code>bgzip -6</code>), 113.4 MB/s encode and 246.5 MB/s decode, at 366.7 and 338.1 MiB peak RSS, respectively. These are slice measurements, not throughput guarantees for other reads, hosts, or storage.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/fastq-archive.md">docs/fastq-archive.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

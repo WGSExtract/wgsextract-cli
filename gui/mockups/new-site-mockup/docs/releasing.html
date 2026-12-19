@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Releasing | WGS Extract</title>
+  <meta name="description" content="Releasing">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">Releasing</span></nav>
+      <article class="doc">
+<h1 id="releasing">Releasing</h1>
+<p><code>pixi run package-smoke</code> builds a source distribution and a wheel from it, checks that both contain the compact CLI help index, and runs discovery from the installed wheel. Builds generate the index without changing the checkout.</p>
+<p>One <code>vX.Y.Z</code> release ships both the CLI and the WGS Extract desktop app (<code>gui/</code>), which bundles that same CLI release. Most of it is automated; this is the whole sequence, with what to check at each step.</p>
+<p>Release versions match the GitHub milestone they complete (milestone <code>vX.Y.0</code> becomes release <code>vX.Y.0</code>), starting with <code>v0.12.0</code>, which skips <code>v0.10.x</code> and <code>v0.11.x</code>.</p>
+<h2 id="data-releases-including-manual-publication">Data releases (including manual publication)<a class="heading-anchor" href="#data-releases-including-manual-publication" aria-label="Link to section">#</a></h2>
+<p>Before publishing or editing a reference-bootstrap, mirror, index, or other non-CLI release:</p>
+<ol>
+<li>Set <code>--latest=false</code> with <code>gh release create</code> or <code>gh release edit</code>, or mark the release as a prerelease. In the GitHub web form, clear <strong>Set as the latest release</strong> before publishing. Never promote a data tag to Latest.</li>
+<li>For a manually published reference-bootstrap release, explicitly run <code>gh release edit reference-bootstrap-vX.Y.Z --latest=false</code> after publication.</li>
+<li>Check that the repository's <code>/releases/latest</code> link still points to a published CLI <code>vX.Y.Z</code> tag, not the data tag.</li>
+</ol>
+<p>The mirror workflows already pass both <code>--prerelease</code> and <code>--latest=false</code>. Keep those options when adding or changing automated data-release publication.</p>
+<h2 id="1-the-release">1. The release<a class="heading-anchor" href="#1-the-release" aria-label="Link to section">#</a></h2>
+<p>Merging the release PR starts the release. The workflow creates the tag and publishes only after preflight passes.</p>
+<ol>
+<li><strong>Bump the version</strong> on a branch named <code>release-X.Y.Z</code>:</li>
+</ol>
+<pre><code class="language-bash">   python scripts/bump_version.py X.Y.Z</code></pre>
+<p>It sets the version in <code>pyproject.toml</code>, <code>pixi.toml</code> and <code>src/wgsextract_cli/__init__.py</code>, and points the app's bundle at the same release with <code>gui/scripts/bump-wgsextract-cli.py vX.Y.Z</code> (the tag file <code>gui/examples/WGSExtract/scripts/wgsextract-release-tag.txt</code>, the bundle version that names the installers). The release workflow checks all four versions against the tag. It does not update the public <a href="https://wgsextract.github.io/wgsextract-cli/" target="_blank" rel="noopener noreferrer">CLI site</a> (<code>site_src/index.md</code> and <code>install.md</code>) or the <a href="https://wgsextract.github.io/wgsextract-cli/app/" target="_blank" rel="noopener noreferrer">app site</a> (<code>gui/site_src/index.md</code>, <code>docs.md</code>, <code>wgsextract.md</code>, and <code>gui/site/</code>): those pages keep pointing at the previous published release and its working download links until <code>release.yml</code> finishes preflight and publishes every asset. Once published, <code>release-watch</code> triggers <code>pages.yml</code> and <em>App release watch</em>, and <code>scripts/update_site_release.py --from-github --verify-urls --pin-to-verified</code> updates both public sites (and <code>wgsextract.github.io</code>'s v6 row via <code>scripts/update_main_site.py</code>) only after confirming the new release and all its installer and archive files are available.</p>
+<ol>
+<li><strong>Write the release notes</strong> in <code>docs/release-notes/vX.Y.Z.md</code>, in the same PR: what users get, under <code>## Changed</code>, <code>## New</code> and <code>## Fixes</code>, plus <code>## Deprecated</code> when commands are deprecated, and <code>## Desktop app</code> for app changes, ending with a compare link (<code>.../compare/vPREVIOUS...vX.Y.Z</code>). PRs record CLI changes under <code>docs/release-notes/unreleased/</code> (deprecations must be announced there) and app changes under <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/changelog/unreleased/README.md" target="_blank" rel="noopener noreferrer"><code>gui/docs/changelog/unreleased/</code></a>. Assemble both sets of fragments with</li>
+</ol>
+<pre><code class="language-bash">   python scripts/release_notes.py assemble X.Y.Z</code></pre>
+<p>which writes the notes file from the fragments, grouped by section, with the title and a compare link from the newest older release tag. It also adds a dated release to <code>gui/docs/CHANGELOG.md</code>, records the new CLI installer target there, and deletes the fragments. Then add a short summary under the title. If a fragment lands on main before the release PR merges, the PR's checks fail: move its entries into the notes file (and the dated changelog entry for a GUI fragment) and delete it. A version bump that leaves fragments or has no dated desktop changelog entry fails the same way. Run assembly even for a release with no fragments. The deprecated commands are also listed in <code>DEPRECATIONS</code> in <code>src/wgsextract_cli/commands/registry.py</code>. A command deprecated in one minor release is removed in the next, so a release that reaches a deprecation's <code>remove_in</code> version removes the command. The PRs since the last release are <code>git log --oneline vPREVIOUS..origin/main</code>.</p>
+<ol>
+<li><strong>Open a PR</strong> titled <code>Release X.Y.Z</code> and merge it once CI is green.</li>
+</ol>
+<p>On the merge, <code>release.yml</code> checks version parity, lint, type checks and the package smoke test on the merge commit, then creates the protected <code>vX.Y.Z</code> tag to pin the exact candidate while main keeps moving (<code>preflight</code> runs the full Linux suite via <code>ubuntu_ci.yml</code> in parallel with the other OS gates).</p>
+<p>To use the MacBook certification host for a manual Release dispatch, certify the existing tag before dispatching <code>release.yml</code> from <code>main</code>. In a clean controller checkout, register the Apple Silicon host as described in <a href="ci_routing.html#remote-certification-on-owned-hosts">Remote certification on owned hosts</a>, then run:</p>
+<pre><code class="language-sh">   git fetch origin tag vX.Y.Z
+   git switch --detach vX.Y.Z
+   just certify --release-tag vX.Y.Z --remote macos-arm64</code></pre>
+<p>The controller needs GitHub write permission; the Mac needs no GitHub credentials. The remote build and test commands run under <code>agent-coord</code>. If running directly on a prepared Mac with GitHub access, omit <code>--remote</code> and reserve the build resources yourself: allow three cores in addition to <code>--workers</code> for HTSlib's nested build (seven cores with the default four workers).</p>
+<p>Prepare full Xcode, CMake, <code>samtools</code>, Pixi and Python 3.11 or newer (<code>python3</code>) on the Mac's SSH PATH. Check <code>xcode-select --print-path</code>; select full Xcode with <code>xcode-select</code> or set <code>DEVELOPER_DIR</code> for the worker if it points at Command Line Tools. The build scripts set <code>SDKROOT</code> to the selected Xcode's macOS SDK. The aligners and DeepVariant keep the hosted deployment targets (macOS 13 and 14 respectively), including when using a newer SDK. DeepVariant downloads the WGS weights from the last published macOS DeepVariant release and checks <code>native/deepvariant/weights-sha256.txt</code> before building. It never reconverts weights. The certifier checks that <code>convert_weights.py</code> and the pinned <code>DEEPVARIANT_IMAGE</code> match the successful hosted run named in the weights release notes. Missing provenance or inputs, conversion input changes, or a missing or mismatched asset leave the gate to hosted CI.</p>
+<p>Prepare the locked environments and reference inputs as in <a href="ci_routing.html#certifying-a-pr">Certifying a PR</a> in the tag's worker checkout (<code>~/src/wgsextract-cli/scratch/certify-&lt;sha&gt;</code> for SSH). The tag command runs the full macOS CLI suite, package smoke, and real-data benchmark and tests. The benchmark may download the public release-backed dataset. The full suite also needs the prepared <code>imputation</code> environment. Wait for <code>local-ci/macos-arm64</code> to succeed to avoid running the hosted CLI gates. A PR certification does not count. The native build certifications are independent: a missing CLI environment does not invalidate a passed build gate. The automatic Release run after merge doesn't wait for certification. Leave that run alone; if a retry is needed, certify the tag before dispatching the retry. Tags predating release certification use hosted macOS.</p>
+<p>Before a manual Release dispatch or preflight rerun, use the <a href="ci_routing.html#macos-runner-budget">macOS dispatch precheck</a> to avoid competing with already-routed hosted jobs.</p>
+<p>Release dispatches the following workflows against that tag and checks the returned run IDs and commit SHA. All dispatched gates must finish successfully. A current, successful certification from an authorized repository writer for the full macOS CLI suite covers <code>macos_ci.yml</code> and the macOS leg of <code>cli_smoke.yml</code>. Linux and Windows smoke, the builds that produce the published release artifacts, and Install Lab remain hosted. Missing, invalid or unsuccessful certification leaves the corresponding gates hosted. To avoid competing for hosted macOS runners, Release starts with CLI smoke and dispatches the other macOS-using workflows one at a time as each succeeds. Workflows without macOS jobs run in parallel. On retry it waits for any still-running macOS gates on that tag. Before publishing, Release verifies that the smoke attempt has not changed and rechecks the local statuses it relied on. If GitHub confirms that the only unsuccessful job in a macOS gate was cancelled before a hosted runner was assigned, Release retries that job up to three times in the same run. The preflight controller has a six-hour limit.</p>
+<p>A preflight reuses any gate that already passed as a dispatch of the exact tag and commit, so a retry dispatches only the failed or missing gates. GitHub's API doesn't show dispatch inputs, so the gates whose inputs change what a run proves put them in the run name, and only a run with the name Release's own dispatch gets counts: the full CLI smoke (or the Linux and Windows smoke with local certification), <code>GUI distribution: vX.Y.Z (candidate)</code>, <code>Install Lab: app run RUN (candidate)</code> naming the reused GUI run and created after it finished, and <code>CI Ubuntu: full suite</code> and <code>CI Windows: full suite</code>. Tags from before these run names give every dispatch of those workflows its default name, so their runs aren't reused. A reused run must still be on the attempt that was selected. A reused GUI run's release artifact must still be unique and unexpired; publishing uploads that run's artifact. A new GUI run always gets a new Install Lab run.</p>
+<p>The macOS build gates (<code>macos_aligners.yml</code>, <code>macos_deepvariant.yml</code>, <code>macos_clair3.yml</code>) build and test only; the release ships none of their output. <code>just certify --release-tag</code> skips a gate if it has a valid local status on the tagged commit or a successful first-party run with the same build inputs, and prints which evidence it reused. Otherwise the Mac runs the hosted build and test commands and reports <code>local-ci/macos_aligners</code>, <code>local-ci/macos_deepvariant</code> or <code>local-ci/macos_clair3</code> on the exact commit. Each status records the input hash and the Mach-O minimum OS (<code>minos</code>). The aligner values are in BWA, BWA-MEM2, bwa-mem3 and minimap2 order. Clair3 reports <code>n/a</code> only after unpacking the built Conda package and checking that it ships no Mach-O files.</p>
+<p>Release preflight accepts either a valid matching local status or a successful first-party run with the same build inputs on any commit. It dispatches the hosted gate if neither is available. The hash covers the sources and recipes (<code>native/</code> apart from <code>native/deepvariant/</code> and <code>native/clair3/</code> for the aligners, <code>native/deepvariant/</code> and <code>native/tests/</code> for DeepVariant, <code>packaging/wgse-clair3/</code> and <code>native/clair3/</code> for Clair3), <code>LICENSE</code>, the workflow, shared build scripts and local actions. Markdown, the runner image, Homebrew packages and the Clair3 channel solve aren't part of the match. A successful run can be of any age: a match shows that the inputs built then, not that they build today. The preflight log names the evidence that satisfied each build gate.</p>
+<p>The gates:</p>
+<ul>
+<li><code>ubuntu_ci.yml</code>, <code>windows_ci.yml</code>, <code>macos_ci.yml</code>, and <code>linux_arm64.yml</code> (full test suites; these workflows also run nightly on <code>main</code>).</li>
+<li><code>linux_aligners.yml</code>, <code>macos_aligners.yml</code>, <code>linux_deepvariant.yml</code>, <code>macos_deepvariant.yml</code>, and <code>macos_clair3.yml</code> (build/test only; no native tool releases).</li>
+<li><code>gui-tauri-installer.yml</code> (Windows install/uninstall lifecycle) and <code>gui-distribution.yml</code> (signed installers and <code>latest.json</code> as artifacts).</li>
+<li><code>pharmcat_e2e.yml</code>, <code>gkl_windows.yml</code>, <code>gatk_windows.yml</code>, and <code>cli_smoke.yml</code> (package and real-data benchmark smoke).</li>
+<li><code>install_lab.yml</code>, after GUI distribution succeeds. It receives the distribution run ID and exercises those installers against the candidate CLI from the tree, with Windows negative controls. The publicly pinned CLI install is tested after publication (section 3).</li>
+</ul>
+<p>These workflows also accept manual dispatches for targeted diagnosis. The release-only checks do not run on PRs, in the merge queue, or on a nightly timer. The <a href="ci_routing.html#setup-checks-on-prs-and-the-daily-backstop">nightly OS suites</a> continue to report regressions on main.</p>
+<p>Once preflight passes, Release creates the draft, uploads the validated distribution's exact artifact, and publishes the installers and updater feed together. It also uploads <code>wgsextract-cli-source.tar.gz</code> and <code>wgsextract-cli-source.zip</code> built from the tagged commit, with one <code>.sha256</code> file per archive. The standalone installers use those digests before extraction. To verify an asset independently, hash it with <code>sha256sum</code> (or <code>Get-FileHash -Algorithm SHA256</code> on Windows) and compare with its <code>.sha256</code> file. Installed apps use the release's <code>latest.json</code>. The native Windows tools aren't part of it: <code>pixi.toml</code> pins their own packages (see <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/packaging/windows/README.md" target="_blank" rel="noopener noreferrer">packaging/windows/README.md</a>).</p>
+<p>Check the <em>Release</em> run on the merge commit and its linked preflight runs. If a check fails or times out, the candidate stays unpublished. For a transient failure, rerun the failed jobs on <strong>Release</strong> (<code>gh run rerun RUN --failed</code>) to start a new preflight, which redoes only the gates that haven't passed, or dispatch <code>release.yml</code> from <code>main</code> to retry the current version's existing tag. A rerun uses the release controller from the commit the run was dispatched from; a fresh dispatch uses the one on <code>main</code>. Either way every gate must pass on the unchanged tag. If the tagged code is wrong, leave that tag unpublished; fix the code and cut a fresh version. Do not move a release tag. A release only becomes latest if no newer version is already published; if GitHub can't confirm that, the run stops without publishing.</p>
+<p>The "Protect release tags" ruleset lets only admins, maintainers and deploy keys create <code>v*</code> tags, so the workflow pushes the tag with a deploy key: <code>RELEASE_TAG_DEPLOY_KEY</code>, a secret of the <code>release-tag</code> environment, which only <code>main</code> can use. To replace the key, add a new write deploy key and set the secret to its private key (<code>gh secret set RELEASE_TAG_DEPLOY_KEY --env release-tag &lt; key</code>), then delete the old deploy key.</p>
+<p>Without a notes file, even a green Release run leaves the draft with generated notes. <strong>Wait for the entire Release run to pass</strong> before editing and publishing it on GitHub. Don't mark an older version as latest. Do not push release tags by hand: old commits still have the workflow that published on tag pushes before preflight was introduced. Start or retry Release from <code>main</code>.</p>
+<ol>
+<li><strong>Pin the output-contract baseline</strong> once the tag exists, in a follow-up PR: <code>git fetch origin tag vX.Y.Z</code>, then <code>python scripts/output_contracts.py pin --release vX.Y.Z</code> writes <code>contracts/baselines/vX.Y.Z.json</code> (the tag, its commit and a digest) from the tag's own files, and the PR removes any <code>approved_breaks</code> entries the new baseline absorbed. After <code>vX.Y.Z</code> is published and all assets are live, you can also run <code>python scripts/update_site_release.py --from-github --verify-urls --rebuild-gui-site</code> in the same PR to bring the committed fallback copies in <code>site_src/</code>, <code>gui/site_src/</code> and <code>gui/site/</code> up to date (<code>pages.yml</code> already resolves the newest published complete release when deploying). Later changes are compared with the pinned baseline; see <a href="output-contracts.html">output contracts</a>.</li>
+</ol>
+<h2 id="2-what-the-apps-release-needs">2. What the app's release needs<a class="heading-anchor" href="#2-what-the-apps-release-needs" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Secrets and variables.</strong> The app's build reads the Apple signing and notarization secrets (<code>APPLE_CERTIFICATE_P12</code>, <code>APPLE_CERTIFICATE_PASSWORD</code>, <code>APPLE_SIGNING_IDENTITY</code>, and <code>APPLE_API_KEY_P8</code>, <code>APPLE_API_KEY_ID</code>, <code>APPLE_API_ISSUER_ID</code> or <code>APPLE_ID</code>, <code>APPLE_APP_SPECIFIC_PASSWORD</code>, <code>APPLE_TEAM_ID</code>), the updater signing key (<code>TAURI_SIGNING_PRIVATE_KEY</code>, optional <code>TAURI_SIGNING_PRIVATE_KEY_PASSWORD</code>) and the <code>TAURI_UPDATER_PUBKEY</code> variable. A release's macOS build fails without the Apple secrets. App publishing fails before uploading assets if any expected platform lacks a uniquely matched updater artifact with a nonempty signature. See <a href="../app/devdocs/distribution.html">gui/devdocs/distribution.md</a>.</li>
+<li><strong>Trying a change first.</strong> <em>Run workflow</em> on <em>GUI distribution</em> (or <code>gh workflow run gui-distribution.yml --ref BRANCH</code>) without a tag builds unsigned Linux, Apple Silicon macOS, and Windows installers as run artifacts; the Install Lab can test them (section 3). The Intel macOS installer is built only for tagged release candidates and repairs of published releases.</li>
+<li><strong>The main site's deploy key.</strong> The <em>App release watch</em> workflow updates the v6 row of <code>README.md</code> in <a href="https://github.com/WGSExtract/wgsextract.github.io" target="_blank" rel="noopener noreferrer">WGSExtract/wgsextract.github.io</a> with <code>MAIN_SITE_DEPLOY_KEY</code>, a secret of the <code>main-site</code> environment (limit that environment to <code>main</code>). Without it the workflow warns and the row stays put. To set it up (the first two commands, once) or replace it:</li>
+</ul>
+<pre><code class="language-bash">  gh api -X PUT repos/WGSExtract/wgsextract-cli/environments/main-site -F &#x27;deployment_branch_policy[protected_branches]=false&#x27; -F &#x27;deployment_branch_policy[custom_branch_policies]=true&#x27;
+  gh api -X POST repos/WGSExtract/wgsextract-cli/environments/main-site/deployment-branch-policies -f name=main -f type=branch
+  ssh-keygen -t ed25519 -N &quot;&quot; -C &quot;wgsextract-cli main-site&quot; -f main-site-key
+  gh repo deploy-key add main-site-key.pub -R WGSExtract/wgsextract.github.io --allow-write -t &quot;wgsextract-cli release watch&quot;
+  gh secret set MAIN_SITE_DEPLOY_KEY --env main-site &lt; main-site-key
+  rm main-site-key main-site-key.pub</code></pre>
+<h3 id="tags-and-earlier-app-releases">Tags and earlier app releases<a class="heading-anchor" href="#tags-and-earlier-app-releases" aria-label="Link to section">#</a></h3>
+<p>The app's releases up to v0.6.6 were made in the former <a href="https://github.com/WGSExtract/gui-for-cli/releases" target="_blank" rel="noopener noreferrer">gui-for-cli</a> repository (also tagged <code>vX.Y.Z</code>, with the same numbers as the CLI release each bundled), and stay there. From the first release after v0.6.6, the app has no tags or releases of its own: it ships in this repository's <code>vX.Y.Z</code> release.</p>
+<p>Apps up to v0.6.6 looked for updates in gui-for-cli's latest release. Only developers had those builds, and releases no longer copy their <code>latest.json</code> there, so those installs don't update themselves: install the current app instead. Apps from v0.8.5 on update from this repository's latest release.</p>
+<h2 id="3-proof-it-reached-users">3. Proof it reached users<a class="heading-anchor" href="#3-proof-it-reached-users" aria-label="Link to section">#</a></h2>
+<p>Once Release publishes, it starts <em>App release watch</em> (<code>app_release_watch.yml</code>), which starts a full Install Lab run named <code>Install Lab: app vX.Y.Z</code>: Linux, macOS and Windows, with the CLI from this tree and with the CLI release the app pins, plus the negative controls. Its hourly run catches a release published another way; to start it by hand: <code>gh workflow run app_release_watch.yml</code>.</p>
+<p>The <strong>pinned</strong> jobs are the ones that matter: they set up the app exactly as a user's machine does, with the CLI release it bundles. The Windows app jobs only collect evidence; <strong>windows-judge</strong> checks it (and the negative controls), so the evidence the release works is the pinned jobs and windows-judge passing. See <a href="install_testing.html">install_testing.md</a> for what the lab checks, and for trying an app fix before releasing it (<code>gh workflow run install_lab.yml -f app_run=&lt;GUI distribution run id&gt;</code>).</p>
+<h2 id="optional-tool-releases">Optional tool releases<a class="heading-anchor" href="#optional-tool-releases" aria-label="Link to section">#</a></h2>
+<p>Native tool builds are released separately from the CLI, as prereleases that never become the latest release:</p>
+<ul>
+<li><strong>Windows tools</strong> (<code>windows-tools-N</code>): Actions &gt; Windows Tools &gt; Run workflow. See <a href="windows.html">windows.md</a>.</li>
+<li><strong>macOS aligners</strong> (<code>macos-aligners-N</code>): Actions &gt; macOS Aligners &gt; Run workflow. It publishes the Apple Silicon <code>wgse-bwa</code>, <code>wgse-bwa-mem2</code>, <code>wgse-bwa-mem3</code> and <code>wgse-minimap2</code> tarballs built from <code>native/</code> (see <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/native/README.md" target="_blank" rel="noopener noreferrer">native/README.md</a>). Each package carries its own version, printed by <code>--version</code>: bump its <code>WGSE_*_VERSION</code> in the corresponding <code>native/&lt;aligner&gt;/CMakeLists.txt</code> and, where present, its conda recipe when it changes.</li>
+<li><strong>Linux aligners</strong> (<code>linux-aligners-N</code>): Actions &gt; Linux Aligners &gt; Run workflow. It publishes the <code>wgse-bwa</code> (x86-64 and ARM64), <code>wgse-bwa-mem3</code> and <code>wgse-minimap2</code> (x86-64) conda packages built from <code>native/</code> by <code>packaging/wgse-bwa</code>, <code>packaging/wgse-bwa-mem3</code> and <code>packaging/wgse-minimap2</code>, with their CUDA backends on x86-64. Bump <code>WGSE_BWA_VERSION</code> in <code>native/bwa/CMakeLists.txt</code>, <code>WGSE_BWA_MEM3_VERSION</code> in <code>native/bwa-mem3/CMakeLists.txt</code> or <code>WGSE_MINIMAP2_VERSION</code> in <code>native/minimap2/CMakeLists.txt</code> together with the recipe's <code>version</code>.</li>
+<li><strong>macOS DeepVariant</strong> (<code>macos-deepvariant-N</code>): Actions &gt; macOS DeepVariant &gt; Run workflow. It publishes the Apple Silicon <code>wgse-deepvariant</code> tarball built from <code>native/deepvariant/</code> and its WGS weights converted from Google's image, with a <code>SHA256SUMS</code> (see <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/native/deepvariant/README.md" target="_blank" rel="noopener noreferrer">native/deepvariant/README.md</a>). Bump <code>WGSE_DEEPVARIANT_VERSION</code> in <code>native/deepvariant/CMakeLists.txt</code> when the package changes.</li>
+<li><strong>Linux DeepVariant</strong> (<code>linux-deepvariant-N</code>): Actions &gt; Linux DeepVariant &gt; Run workflow. It publishes the Linux x86-64 <code>wgse-deepvariant</code> conda packages (CUDA and CPU-only call_variants) built from <code>native/deepvariant/</code> by <code>packaging/wgse-deepvariant</code>, and the WGS weights, with a <code>SHA256SUMS</code>. Bump <code>WGSE_DEEPVARIANT_VERSION</code> and the recipe's <code>version</code> together, then point pixi.toml's <code>deepvariant</code> feature at the new CUDA package's URL and sha256 and run <code>pixi lock</code>.</li>
+</ul>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/releasing.md">docs/releasing.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>wgsextract lineage y | WGS Extract</title>
+  <meta name="description" content="wgsextract lineage y">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../commands/index.html">Command reference</a> / <span aria-current="page">wgsextract lineage y</span></nav>
+      <article class="doc">
+<h1><code>wgsextract lineage y</code></h1>
+<p class="doc-lede">Predict paternal haplogroups with native Yleaf-derived analysis (BAM/CRAM/VCF).</p>
+<h2>Usage</h2>
+<pre><code>usage: wgsextract lineage y [-h] [--download | --no-download]
+                            [--sample SAMPLE] [--force]
+                            [--build {hg19,hg38,t2t}] [--tree TREE]
+                            [--ancient] [--tree-links] [--help-all]</code></pre>
+<h2>Options</h2>
+<dl class="options">
+<dt><code>-h, --help</code></dt><dd>show this help message and exit</dd>
+<dt><code>--download, --no-download</code></dt><dd>Allow public reference/model downloads (no sample data uploaded; docs/privacy.md). Default: allow_reference_downloads or off.</dd>
+<dt><code>--sample SAMPLE</code></dt><dd>VCF sample name.</dd>
+<dt><code>--force</code></dt><dd>Run Y-DNA analysis even when the sample is declared or detected female.</dd>
+<dt><code>--build {hg19,hg38,t2t}</code></dt><dd>Override the detected reference build for this run.</dd>
+<dt><code>--tree TREE</code></dt><dd>Y tree(s): yfull (default/config), ftdna, isogg (frozen 2020), or [y_trees.&lt;id&gt;].</dd>
+<dt><code>--ancient</code></dt><dd>Use ancient-DNA marker tables for low-pass Y tree placement.</dd>
+<dt><code>--tree-links</code></dt><dd>Print YFull and FTDNA tree links.</dd>
+<dt><code>--help-all</code></dt><dd>Show this help with the advanced options too, and exit.</dd>
+</dl>
+<h2>Global options</h2>
+<dl class="options">
+<dt><code>-i/--input, -o/--outdir, --genome, --ref, -t/--threads, -m/--memory,</code></dt><dd>&nbsp;</dd>
+<dt><code>--json, --quiet, --debug, --config, --network and the other global options</code></dt><dd>&nbsp;</dd>
+<dt><code>are accepted before or after the command; &#x27;wgsextract --help&#x27; lists them</code></dt><dd>&nbsp;</dd>
+<dt><code>all.</code></dt><dd>9 advanced options not shown; &#x27;wgsextract lineage y --help-all&#x27; lists them.</dd>
+</dl>
+<h2>Certification</h2>
+<p>Tested. Fixture lineage results compared across reference builds. <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_lineage_chm13_parity.py">Test evidence</a></p>
+<h2>Examples</h2>
+<pre><code>wgsextract lineage y --input sample.cram
+outputs (in the output directory unless noted):
+yleaf/: hg_prediction.hg, the per-sample .out/.fmf/.info reports and
+run.json; prints the haplogroup and the tree&#x27;s name and version.</code></pre>
+<h2>Needs</h2>
+<p>bcftools, samtools; minutes on a 30x genome.</p>
+<p class="doc-source">Generated from <code>wgsextract lineage y --help</code>, version 0.17.2.</p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

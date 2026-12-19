@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>DNA contamination (qc contamination) | WGS Extract</title>
+  <meta name="description" content="DNA contamination (qc contamination)">
+  <link rel="preload" href="../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../index.html"><img src="../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../get.html">Get WGS Extract</a></li>
+        <li><a href="../files.html">File types</a></li>
+        <li><a href="../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../docs.html">Docs</a> / <a href="../docs/index.html">Command-line guides</a> / <span aria-current="page">DNA contamination (qc contamination)</span></nav>
+      <article class="doc">
+<h1 id="dna-contamination-qc-contamination">DNA contamination (<code>qc contamination</code>)</h1>
+<p>A BAM or CRAM can hold reads from more than one person: a mixed-up or contaminated sample at the lab, or two runs merged by mistake. Nothing fails, but another person's reads turn homozygous sites heterozygous, so genotypes, microarray exports, haplogroups and reports can be wrong without any sign. <code>lineage mt --contamination</code> (haplocheck) only sees mtDNA.</p>
+<pre><code class="language-sh">wgsextract qc contamination --input sample.cram
+wgsextract qc contamination --input sample.bam --sites 10k   # faster, noisier</code></pre>
+<h2 id="how-it-works">How it works<a class="heading-anchor" href="#how-it-works" aria-label="Link to section">#</a></h2>
+<p><a href="https://github.com/Griffan/VerifyBamID" target="_blank" rel="noopener noreferrer">VerifyBamID2</a> (Zhang et al. 2020, <em>Genome Research</em> 30:185) counts the reads' alleles at common SNPs and fits them to a mixture of two people whose allele frequencies come from the principal components of a reference panel. It needs no genotypes of the sample, and it works when the sample and the contaminant have different ancestries. Its <strong>FREEMIX</strong> is the estimated fraction of the reads from the second person.</p>
+<p>The panels are the 1000 Genomes phase 3 SVD resources that ship in VerifyBamID2's Bioconda package: 100,000 sites (default) or 10,000 sites (<code>--sites 10k</code>), for GRCh37 and GRCh38. Contig names (<code>chr1</code> or <code>1</code>) are matched to the input. The Bioconda package is checksummed in <code>pixi.lock</code>; WGS Extract downloads or redistributes nothing itself. VerifyBamID2 is MIT licensed, and the 1000 Genomes data are freely usable.</p>
+<p><strong>Builds.</strong> T2T-CHM13 and other builds have no bundled panel, so the command stops with a message saying so. Build a panel from a multi-sample VCF on that build (<code>verifybamid2 --RefVCF panel.vcf.gz --Reference ref.fa</code>, at least 1,000 samples) and pass its prefix with <code>--svd-prefix</code>.</p>
+<p><strong>Platforms.</strong> Linux and macOS: <code>pixi install -e verifybamid2</code>. Bioconda has no Windows build, so <code>qc contamination</code> is not available on native Windows (use WSL2).</p>
+<h2 id="outputs">Outputs<a class="heading-anchor" href="#outputs" aria-label="Link to section">#</a></h2>
+<ul>
+<li><code>&lt;stem&gt;.contamination.selfSM</code>: VerifyBamID2's report (FREEMIX, reads, mean depth).</li>
+<li><code>&lt;stem&gt;.contamination.Ancestry</code>: the sample's (and the contaminant's) position on the panel's first principal components.</li>
+<li>The result manifest's metrics: <code>freemix</code>, <code>freemix_sites</code> (panel sites with reads), <code>freemix_reads</code>, <code>freemix_depth</code>, <code>freemix_confidence</code>, <code>svd_panel</code> and <code>ancestry_pc1</code>, <code>ancestry_pc2</code>.</li>
+<li>In a <a href="sample-workspace.html">sample workspace</a>, FREEMIX is recorded as the <code>contamination</code> fact of the alignment, with <code>high</code> confidence from 5,000 covered sites at 4x or more, <code>medium</code> with fewer, and <code>low</code> below 1,000 or when VerifyBamID2's marker check had to be skipped.</li>
+</ul>
+<p>A region subset (such as one chromosome) covers too few sites for VerifyBamID2's marker check. The check is then skipped, the estimate is still made, and a <code>contamination_few_sites</code> warning says it is rough.</p>
+<h2 id="what-uses-it">What uses it<a class="heading-anchor" href="#what-uses-it" aria-label="Link to section">#</a></h2>
+<p>When FREEMIX is at or above <code>qc_max_contamination</code> (default 0.03, in <code>config.toml</code>; 0 turns this off):</p>
+<ul>
+<li><code>qc contamination</code> itself warns <code>sample_contamination</code>;</li>
+<li><code>microarray</code>, the <code>vcf</code> callers and the haplogroup commands warn <code>sample_contamination</code> before writing genotypes from that alignment (<a href="genotype-qc.html">genotype QC</a>);</li>
+<li><a href="variant-confidence.html">confidence labels</a> of rare and clinical findings cap every call at <code>moderate</code>, with reason <code>sample_contaminated</code>, for VCFs in the same genome folder;</li>
+<li>the <a href="personal-report.html">personal report</a> shows the estimate in the overview, warns there, and caps at <code>moderate</code> the haplogroups of runs that warned. Without an estimate it lists <code>qc contamination</code> among the missing steps.</li>
+</ul>
+<p>Pipelines draw the line between 2% and 5%; gnomAD removed samples above 5%. 3% is a middle choice: clean 30x genomes measure well below 1% (see below), so a value above it is very unlikely to be noise.</p>
+<h2 id="validation">Validation<a class="heading-anchor" href="#validation" aria-label="Link to section">#</a></h2>
+<p>GIAB NovaSeq 30x GRCh38 BAMs (Google brain-genomics-public), chr20 only, VerifyBamID2 2.0.3, 100k-site panel. Mixtures keep 95% or 90% of HG002's reads and add 5% or 10% of the other sample's, in one read group (<code>samtools view --subsample</code>, <code>merge</code>, <code>addreplacerg</code>). Evidence in <code>out/616/</code> of the branch's run.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Input</th><th>Expected</th><th>FREEMIX</th><th>Sites</th><th>Mean depth</th></tr></thead>
+<tbody>
+<tr><td>HG002</td><td>0</td><td>0.0050</td><td>2,613</td><td>30.2x</td></tr>
+<tr><td>HG001 (NA12878)</td><td>0</td><td>0.0085</td><td>2,612</td><td>29.7x</td></tr>
+<tr><td>HG005</td><td>0</td><td>0.0093</td><td>2,613</td><td>30.2x</td></tr>
+<tr><td>95% HG002 + 5% HG001</td><td>0.05</td><td>0.0544</td><td>2,613</td><td>30.2x</td></tr>
+<tr><td>90% HG002 + 10% HG001</td><td>0.10</td><td>0.1023</td><td>2,613</td><td>30.1x</td></tr>
+<tr><td>95% HG002 + 5% HG005</td><td>0.05</td><td>0.0544</td><td>2,613</td><td>30.2x</td></tr>
+<tr><td>90% HG002 + 10% HG005</td><td>0.10</td><td>0.1033</td><td>2,613</td><td>30.2x</td></tr>
+</tbody>
+</table></div>
+<p>Each chr20 run took about 12 seconds on 4 threads. The whole HG002 30x BAM (43.7 GB):</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Panel</th><th>FREEMIX</th><th>Sites</th><th>Mean depth</th><th>Time (4 threads)</th></tr></thead>
+<tbody>
+<tr><td>100k</td><td>0.0058</td><td>99,972</td><td>29.3x</td><td>3 min 15 s</td></tr>
+<tr><td>10k</td><td>0.0065</td><td>9,998</td><td>29.2x</td><td>32 s</td></tr>
+</tbody>
+</table></div>
+<p>The tests build a 5,000-site panel of 1,000 synthetic people on a random reference and measure a 10% mixture of two of them (<code>tests/test_contamination.py</code>); on it a clean sample reads 0.0 and 5% and 10% mixtures 0.048 and 0.097.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/contamination.md">docs/contamination.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../releases.html">Releases</a></li>
+        <li><a href="../about.html">About</a></li>
+        <li><a href="../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <script>
+    // Add a copy control to each command. The text stays selectable without it.
+    document.querySelectorAll("pre > code").forEach(function (code) {
+      if (!navigator.clipboard) return;
+      var pre = code.parentNode;
+      if (/^usage:/.test(code.textContent)) return;
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "copy";
+      button.textContent = "Copy command";
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(code.textContent).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy command"; }, 2000);
+        });
+      });
+      pre.insertAdjacentElement("afterend", button);
+    });
+  </script>
+</body>
+</html>

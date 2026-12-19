@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Tools | WGS Extract</title>
+  <meta name="description" content="Tools">
+  <link rel="preload" href="../../fonts/ahn-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../../fonts/ahn-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../../favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <p class="mockup-note">Mockup, not the live site. <a href="../../index.html">Mockup home</a></p>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="site-name" href="../../index.html"><img src="../../logo.svg" alt="" width="28" height="28">WGS Extract</a>
+      <nav class="site-nav" aria-label="Main">
+        <ul>
+        <li><a href="../../get.html">Get WGS Extract</a></li>
+        <li><a href="../../files.html">File types</a></li>
+        <li><a href="../../docs.html" aria-current="page">Docs</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap doc-wrap">
+      <nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../docs.html">Docs</a> / <a href="../../app/docs/index.html">Desktop app guide</a> / <span aria-current="page">Tools</span></nav>
+      <article class="doc">
+<h1 id="tools">Tools</h1>
+<p>The <strong>Tools</strong> page (near the bottom of the sidebar) shows every bioinformatics tool that WGS Extract uses — both the <strong>mandatory core tools</strong> installed during initial Setup and the <strong>optional tools</strong> for specialized workflows (such as variant callers, annotation engines, phasing/imputation, and long-read analysis).</p>
+<h2 id="how-tools-are-managed">How tools are managed<a class="heading-anchor" href="#how-tools-are-managed" aria-label="Link to section">#</a></h2>
+<p>WGS Extract bundles and runs its tools through isolated, version-locked <strong>Pixi</strong> environments managed by the CLI:</p>
+<ul>
+<li>Opening the <strong>Tools</strong> page runs <code>wgsextract tools list</code> locally to inspect installed versions and platform availability. It does <strong>not</strong> download or install anything automatically.</li>
+<li>Because probing every installed tool version takes a moment (especially on first launch or on Windows), the table may show a loading indicator briefly.</li>
+<li>Hover over any row to view a provenance tooltip with the tool's purpose, upstream homepage, authoring organization, and software license.</li>
+</ul>
+<h2 id="columns">Columns<a class="heading-anchor" href="#columns" aria-label="Link to section">#</a></h2>
+<ul>
+<li><strong>Name:</strong> Tool name (such as <code>samtools</code>, <code>bcftools</code>, <code>bwa-mem2</code>, <code>minimap2</code>, <code>gatk</code>, <code>vep-rs</code>, <code>clair3</code>, <code>modkit</code>).</li>
+<li><strong>Details:</strong> Installed version, status, or platform/availability notes.</li>
+<li><strong>Environment:</strong> Which Pixi environment provides the tool (or whether it is provided externally / by the OS).</li>
+</ul>
+<h2 id="sorting-and-filtering-the-table">Sorting and filtering the table<a class="heading-anchor" href="#sorting-and-filtering-the-table" aria-label="Link to section">#</a></h2>
+<p>Click a column heading to sort the table by it: the first click sorts ascending (▲) and each further click reverses the order (▼). Sizes sort by their actual size, and empty cells stay at the bottom. Type in <strong>Filter by keyword</strong> to show only matching rows. <strong>Default Sort</strong>, beside the filter, clears the column sort and restores the original order.</p>
+<h2 id="row-actions">Row actions<a class="heading-anchor" href="#row-actions" aria-label="Link to section">#</a></h2>
+<p>The action button on each row reflects what WGS Extract can do on your computer:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Action</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><strong>Install</strong></td><td>Runs <code>wgsextract tools install &lt;tool&gt;</code> to install an optional tool: its Pixi environment, or its pinned official release (PLINK 2 on Windows). Streams progress to the terminal pane.</td></tr>
+<tr><td><strong>Install</strong> (licence)</td><td>For a tool with a restrictive licence (Dorado: the Oxford Nanopore Technologies PLC. Public License Version 2.0, research use only), first shows the licence and its terms. <strong>Accept and install</strong> runs <code>wgsextract tools install &lt;tool&gt; --accept-license</code>.</td></tr>
+<tr><td><strong>Uninstall</strong></td><td>Asks for confirmation and runs <code>wgsextract tools remove &lt;tool&gt;</code> to remove an optional environment and free disk space.</td></tr>
+<tr><td><strong>Install it yourself</strong> (disabled)</td><td>This tool is managed outside Pixi (for example, Docker-based DeepVariant or a separately installed runtime). Hover over the button to read the CLI's install instructions.</td></tr>
+<tr><td><strong>Not available</strong> (disabled)</td><td>This tool is not supported on your current operating system or CPU architecture (for example, certain Linux-only callers on Windows or x86-64-only models on Apple Silicon). Hover over the button for details.</td></tr>
+</tbody>
+</table></div>
+<h2 id="core-tools-and-setup">Core tools and Setup<a class="heading-anchor" href="#core-tools-and-setup" aria-label="Link to section">#</a></h2>
+<p>Mandatory tools (<code>WGSExtract-cli</code>, <code>samtools</code>, <code>bcftools</code>, <code>tabix</code>, <code>bgzip</code>, <code>bwa</code>, <code>minimap2</code>, etc.) are installed together when you run <strong>Setup</strong> on the <a href="settings.html">Settings</a> page. <code>WGSExtract-cli</code> is listed first so you can inspect its installed version and path, and is normally updated via <strong>Setup</strong> on <a href="settings.html">Settings</a>. If a core tool is missing or broken (for example, after moving accounts on Windows), rerun <strong>Setup</strong> from <a href="settings.html">Settings</a>.</p>
+<p>If you run a command that requires an optional tool you have not installed yet, the command reports the missing tool rather than silently downloading it during an analysis run. Install it here (or via <code>wgsextract tools install &lt;tool&gt;</code>) and rerun the action.</p>
+<p>In the New UI, <strong>Setup</strong> and <strong>Tools on this computer</strong> offer the same optional installs and removals. Review what will be downloaded and where it comes from before confirming. Removal lists every tool in the selected environment. With a CLI that reports missing dependencies during preflight, choose <strong>Set up ‹tool›</strong>, then <strong>Back to your task</strong> to recheck without re-entering your inputs.</p>
+<p class="doc-source">From <a href="https://github.com/WGSExtract/wgsextract-cli/blob/main/gui/docs/tools.md">gui/docs/tools.md</a></p>
+      </article>
+    </div>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>WGS Extract is free, open-source software under the GPL-3.0-or-later licence.</p>
+      <ul>
+        <li><a href="../../releases.html">Releases</a></li>
+        <li><a href="../../about.html">About</a></li>
+        <li><a href="../../docs.html#report-a-problem">Report a problem</a></li>
+        <li><a href="../../privacy.html">Privacy</a></li>
+        <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>
