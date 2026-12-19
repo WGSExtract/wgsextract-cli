@@ -66,9 +66,14 @@ LIBRARY = {
     )
 }
 
+SERVER = {"Health": "Health", "Operations": "Operations"}
+
 # These referenced records remain hand-written until their schema differences
 # can be reconciled without changing existing Go response bytes.
-HAND_WRITTEN_REFERENCES = {"library": {"LibraryFile": "LibraryFile"}}
+HAND_WRITTEN_REFERENCES = {
+    "library": {"LibraryFile": "LibraryFile"},
+    "server": {"OperationSummary": "jobs.OperationSummary"},
+}
 
 # JSON integers do not encode Go widths or distinguish named string types.
 INT64_FIELDS = {
@@ -226,6 +231,10 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
         f"package {package}",
         "",
     ]
+    if package == "server" and "Operations" in names:
+        lines.extend(
+            ['import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"', ""]
+        )
     for name, go_name in names.items():
         definition = defs[name]
         if definition.get("type") != "object" or "properties" not in definition:
@@ -290,7 +299,7 @@ def artifacts(root: Path | None = None) -> dict[Path, str]:
             defs, LIBRARY, "library"
         ),
         root / "daemon/internal/server/responses_generated.go": render(
-            defs, {"Health": "Health"}, "server"
+            defs, SERVER, "server"
         ),
     }
 

@@ -256,3 +256,17 @@ def test_library_person_order_metadata_still_follows_schema_changes() -> None:
     assert 'NewField          string         `json:"new_field,omitempty"`' in person
     assert 'json:"location' not in person
     assert person.index('json:"catalog_unreadable,') < person.index('json:"new_field,')
+
+
+def test_operations_envelope_uses_existing_job_summaries() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
+    assert 'Ops []jobs.OperationSummary `json:"ops"`' in rendered
+    assert (
+        'import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"' in rendered
+    )
+    defs["Operations"]["required"].remove("ops")
+    changed = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
+    assert 'Ops []jobs.OperationSummary `json:"ops,omitempty"`' in changed

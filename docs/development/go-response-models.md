@@ -26,7 +26,10 @@ names match unless shown):
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
-`/v1/health`. Existing job handlers use the generated job types without adapters.
+`/v1/health`. It also owns the `Operations` listing envelope, which references
+existing generated `jobs.OperationSummary` values. The envelope preserves the
+previous map's JSON bytes, including null versus empty operation lists. Existing
+job handlers use the generated job types without adapters.
 Methods remain in their original source files. `Kind` and `Status` stay
 hand-written because they have domain constants and lifecycle methods. The
 private ordering fields in `JobSummary` and `JobDetail` are generator-owned Go
