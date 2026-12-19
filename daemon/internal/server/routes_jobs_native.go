@@ -185,15 +185,11 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 		if queryFlag(r, "detail") {
 			includeInputs := r.Header.Get("X-WGSE-Job-Inputs") == "1"
 			items, _ := slicePage(mgr.Details(status, includeInputs), offset, limit, paged)
-			writeJSONWithETag(w, r, http.StatusOK, map[string]any{
-				"jobs": items,
-			})
+			writeJSONWithETag(w, r, http.StatusOK, DetailedJobs{Jobs: items})
 			return true
 		}
 		items, _ := slicePage(mgr.Summaries(status), offset, limit, paged)
-		writeJSONWithETag(w, r, http.StatusOK, map[string]any{
-			"jobs": items,
-		})
+		writeJSONWithETag(w, r, http.StatusOK, Jobs{Jobs: items})
 		return true
 	}
 
@@ -858,9 +854,9 @@ var nativeGuidedInspectionOps = map[string]struct{}{
 }
 
 var nativeGuidedOperations = map[string]struct{}{
-	"ancestry/admixture": {},
-	"report/hirisplex-s": {},
-	"lineage/y":          {},
+	"ancestry/admixture":  {},
+	"report/hirisplex-s":  {},
+	"lineage/y":           {},
 	"lineage/mt":          {},
 	"reads/convert":       {},
 	"reads/sort":          {},

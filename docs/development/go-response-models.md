@@ -110,3 +110,9 @@ of every response family:
   preserve that distinction.
 - Internal worker protocol, receipts, caches, preflight requests and operation
   specifications are not HTTP response DTOs and are not generated here.
+
+Server `Jobs` and `DetailedJobs` own the native `/v1/jobs` list envelopes, using
+existing generated `jobs.JobSummary` and `jobs.JobDetail` values. Required lists
+retain null versus empty arrays, and the ETag writer remains unchanged. Source
+candidate lists and Next's local completion/remote projections remain separate
+wire shapes, not replacements for these schema envelopes.

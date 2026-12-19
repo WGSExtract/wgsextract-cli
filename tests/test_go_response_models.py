@@ -296,3 +296,22 @@ def test_library_suggestions_preserve_map_order_and_number_representation() -> N
     changed = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
     suggestion = changed.split("type LibrarySuggestion struct {", 1)[1].split("}", 1)[0]
     assert suggestion.index('json:"aaa"') < suggestion.index('json:"compared"')
+
+
+@pytest.mark.parametrize(
+    "name, reference", [("Jobs", "JobSummary"), ("DetailedJobs", "JobDetail")]
+)
+def test_job_list_envelopes_use_generated_job_references(
+    name: str, reference: str
+) -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, {name: name}, "server")
+    assert f'Jobs []jobs.{reference} `json:"jobs"`' in rendered
+    assert (
+        'import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"' in rendered
+    )
+    defs[name]["required"].remove("jobs")
+    changed = gen_go_responses.render(defs, {name: name}, "server")
+    assert f'Jobs []jobs.{reference} `json:"jobs,omitempty"`' in changed

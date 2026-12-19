@@ -71,6 +71,8 @@ SERVER = {
     for name in (
         "Health",
         "Operations",
+        "Jobs",
+        "DetailedJobs",
         "LibrarySuggestionEvidence",
         "LibrarySuggestion",
     )
@@ -94,7 +96,11 @@ FLOAT64_INTEGER_FIELDS = {
 # because of schema differences; OperationSummary is generated in the jobs package.
 EXTERNAL_REFERENCES = {
     "library": {"LibraryFile": "LibraryFile"},
-    "server": {"OperationSummary": "jobs.OperationSummary"},
+    "server": {
+        "OperationSummary": "jobs.OperationSummary",
+        "JobSummary": "jobs.JobSummary",
+        "JobDetail": "jobs.JobDetail",
+    },
 }
 
 # JSON integers do not encode Go widths or distinguish named string types.
@@ -253,7 +259,11 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
         f"package {package}",
         "",
     ]
-    if package == "server" and "Operations" in names:
+    if package == "server" and names.keys() & {
+        "Operations",
+        "Jobs",
+        "DetailedJobs",
+    }:
         lines.extend(
             ['import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"', ""]
         )
