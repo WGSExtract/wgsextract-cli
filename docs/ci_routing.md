@@ -876,23 +876,21 @@ Before ready admission, prepare **each new pushed head** inside the guest:
    `scratch/certify-<head-sha>` as a detached worktree, or inspect the existing
    worktree for that SHA; verify exact HEAD and a clean tree.
 2. In that worktree, run `pixi install --locked` for default/dev and the native
-   selection's required environments, then `just certify-setup` with the same
-   repeated `-e` list to retain and validate its wheels. Do not copy environments
-   from the primary clone or an older head.
-3. For macOS product suites, prepare `--reference` or reuse the verified shared
-   library with `--link-reference`, then run
+   selection's required environments. Do not copy environments from the
+   primary clone or an older head.
+3. Prepare offline build inputs and host prerequisites **before** setup, because
+   setup checks them whenever it prepares native environments: run
+   `pixi run --no-install -e dev go mod download` in `daemon/` and
+   `pixi run --no-install -e dev npm ci --ignore-scripts --no-audit --no-fund`
+   in `gui/next/` (`npm.cmd` on Windows). On Windows, verify fresh
+   noninteractive SSH sessions find Git Bash's `bash` and `sh` and
+   PowerShell 7's `pwsh`. Certification never installs these tools.
+4. Run `just certify-setup` with the same repeated `-e` list to retain and
+   validate wheels. For macOS product suites, also prepare `--reference` or
+   reuse the verified shared library with `--link-reference`, then run
    `pixi run --no-install python scripts/ci_certify_inputs.py --reference` in
    the exact-head worktree. Windows x64 certification does **not** need the
    reference library or `--link-reference`.
-4. Prepare routed offline build inputs explicitly: run
-   `pixi run --no-install -e dev go mod download` in `daemon/` for daemon tests,
-   and `pixi run --no-install -e dev npm ci --ignore-scripts --no-audit --no-fund`
-   in `gui/next/` for TypeScript replay tests (`npm.cmd` on Windows). On Windows,
-   verify fresh noninteractive SSH sessions find Git Bash's `bash` and `sh`
-   and PowerShell 7's `pwsh`. Track
-   [#2820 (certification host prerequisite preflight)](https://github.com/WGSExtract/wgsextract-cli/issues/2820)
-   for the explicit prerequisite checks available in newer revisions; do not
-   assume an older checkout has them or that certification installs tools.
 5. Revalidate prepared inputs, exact HEAD and clean status before the
    controller's `--platform-only --prepared-only` invocation. Preparation is
    not certification; a prepared primary clone or old head is insufficient.
