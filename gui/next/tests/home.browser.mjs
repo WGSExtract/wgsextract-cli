@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -30,21 +31,66 @@ async function advancePoll(
   const before = getCount();
   const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
   try {
-    let advanced = 0;
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(1_000, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    await response;
+    await withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+      while (getCount() === before && advanced < maxBudgetMs) {
+        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+        if (getCount() > before) break;
+        const step = Math.min(1_000, maxBudgetMs - advanced);
+        await page.clock.fastForward(step);
+        advanced += step;
+      }
+      // Fake time drives the timer, not the real network hop to the fixture server.
+      // Let the armed response wait finish before checking its server-side counter.
+      await response;
+      assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    });
   } catch (error) {
     void response.catch(() => undefined);
     throw error;
   }
 }
+
+test(
+  "#2873: bounded poll clock rejects late timers but permits delayed real delivery",
+  { timeout: 20_000 },
+  async (t) => {
+    for (const intervalMs of [5_000, 8_000]) {
+      await t.test(`timer interval ${intervalMs}ms`, async (t) => {
+        let reads = 0;
+        const server = createHttpServer((request, response) => {
+          if (request.url !== "/poll") return response.end("<html><body></body></html>");
+          setTimeout(() => {
+            reads += 1;
+            response.end("polled");
+          }, 250);
+        });
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        t.after(() => server.close());
+        const url = `http://127.0.0.1:${server.address().port}`;
+        const browser = await openBrowser(t);
+        const page = await browser.newPage();
+        await page.clock.install();
+        await page.goto(url);
+        await page.evaluate((interval) => {
+          globalThis.setTimeout(() => void fetch("/poll"), interval);
+        }, intervalMs);
+        if (intervalMs === 5_000) {
+          await advancePoll(page, () => reads, `${url}/poll`);
+          assert.equal(reads, 1);
+        } else {
+          await assert.rejects(
+            advancePoll(page, () => reads, `${url}/poll`),
+            /Timeout 5000ms exceeded/
+          );
+          assert.equal(reads, 0, "An over-budget timer must not fire while waiting for real I/O");
+        }
+        // Both success and failure must resume the clock for subsequent UI work.
+        await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 25)));
+      });
+    }
+  }
+);
 
 test(
   "#2009: the New UI fits touch viewports and keeps navigation keyboard accessible",
