@@ -357,9 +357,11 @@ under `src/wgsextract_cli/api/_exports/`. This keeps `api.SomeParams`
 available to both Python callers and type checkers.
 
 Public API group modules are import and dispatch facades. Parameter
-declarations live in `api/_specs/`, `api/vcf_specs/` or the existing
-`api/_ref_*` modules. Update the responsible specification module when adding
-fields, and retain its explicit facade export. Parameter types keep their
+declarations live in `api/_specs/` or `api/vcf_specs/`; reference declarations
+and shared library mechanics live in `api/_specs/ref.py` and
+`api/_specs/_ref_library.py`. The former `api/_ref_*` modules are compatibility
+shims. Update the responsible specification module when adding fields, and
+retain its explicit facade export. Parameter types keep their
 physical source modules for introspection; facade aliases keep pre-split
 pickle lookups working.
 
