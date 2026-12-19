@@ -1192,7 +1192,8 @@ test("#2835: desktop downloads retain the wrapper and selector for resource rout
   installDesktopGlobals(
     t,
     () => (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = input instanceof Request ? input.url : input.toString();
+      const url = new URL(input instanceof Request ? input.url : input.toString(), "http://local.invalid");
+      const path = url.pathname + url.search;
       calls.push({ path, body: JSON.parse(typeof init?.body === "string" ? init.body : "null") });
       return Promise.resolve(Response.json({ job: { id: "download-job" } }));
     },
