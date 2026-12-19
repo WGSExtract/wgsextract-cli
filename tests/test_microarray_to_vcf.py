@@ -279,3 +279,21 @@ def test_matching_template_rejects_mixed_coordinates(tmp_path: Path) -> None:
     body.write_text("rs1\t1\t1\nrs2\t1\t2\n", encoding="utf-8")
     with pytest.raises(UsageError, match="wrong or mixed build"):
         checked_source_build(parsed, None, (str(tmp_path),))
+
+
+def test_single_allele_par_call_is_masked_not_doubled(tmp_path: Path) -> None:
+    fasta = tmp_path / "GRCh37.fa"
+    fasta.write_text(">X\n" + "A" * 100010 + "\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(fasta)])
+    raw = _raw(
+        tmp_path,
+        "# Reference build: GRCh37\n# strand: forward\nrsPAR\tX\t100001\tA\nrsXY\tXY\t100002\tG\n",
+    )
+    out, audit = tmp_path / "par.vcf.gz", tmp_path / "par.tsv"
+    details = export_raw_vcf(raw, out, audit, ref=str(fasta))
+    assert details["counts"] == {"par_haploid": 2}
+    records = run_command(
+        ["bcftools", "query", "-f", "%POS\t[%GT]\t%WGSE_STATUS\n", str(out)],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert records == ["100001\t.\tpar_haploid", "100002\t.\tpar_haploid"]

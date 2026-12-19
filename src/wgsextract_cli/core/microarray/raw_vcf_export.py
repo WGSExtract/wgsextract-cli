@@ -153,9 +153,9 @@ def _sites(raw: ParsedRawFile, source: str) -> list[ExportSite]:
             site.status = "palindrome_unresolved"
         if chrom not in PRIMARY_CHROMS or pos < 1:
             site.status = "invalid_coordinate"
-        # Explicit PAR probes must not become haploid during export.
+        # A single observed allele does not establish a diploid PAR genotype.
         if len(site.gt) == 1 and is_x_par(_raw_chrom, pos, source):
-            site.gt *= 2
+            site.status = "par_haploid"
         grouped[(chrom, pos)].append(site)
     sites = []
     for entries in grouped.values():

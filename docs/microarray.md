@@ -357,8 +357,8 @@ Without an independently matched probe rule, A/T and C/G heterozygotes and
 homozygotes whose base complements REF are masked as `palindrome_unresolved`.
 Other forward-strand homozygotes are retained. The full probe allele pair is
 **unknown** unless a strand rule matches; it is not inferred from a homozygote
-or from REF plus the observed allele. Input haploid calls are preserved; explicit
-PAR calls remain diploid. Inferred sex is advisory metadata, not used to invent
+or from REF plus the observed allele. Input haploid calls are preserved outside PAR; single-allele
+PAR calls are masked as `par_haploid`, never doubled into homozygotes. Inferred sex is advisory metadata, not used to invent
 ploidy or reference calls.
 
 Outputs go to `--outdir`, the configured output folder, or `WGSEv6/` beside the
