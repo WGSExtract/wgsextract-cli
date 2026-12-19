@@ -74,6 +74,7 @@ test(
 
         await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
         await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
+        await page.getByRole("img", { name: "From a cell to DNA letters" }).waitFor();
         assert.equal(await page.getByRole("img", { name: "From a cell to DNA letters" }).count(), 1);
         const backToLearn = page.getByRole("banner").getByRole("link", { name: "Learn", exact: true });
         await backToLearn.focus();
