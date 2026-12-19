@@ -18,8 +18,8 @@ from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 
-cmd_mito_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_mito_vcf")
-cmd_ydna_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_ydna_vcf")
+cmd_mito_vcf = command_handler("wgsextract_cli.commands.call.extract", "cmd_mito_vcf")
+cmd_ydna_vcf = command_handler("wgsextract_cli.commands.call.extract", "cmd_ydna_vcf")
 cmd_small = command_handler(
     "wgsextract_cli.commands.call.small", "run_small", CallSmallParams
 )

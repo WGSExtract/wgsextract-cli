@@ -337,7 +337,7 @@ def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
 def test_reference_mismatch_is_rejected_before_extracting_reads(
     tmp_path, synthetic_y, monkeypatch
 ):
-    from wgsextract_cli.commands import extract
+    from wgsextract_cli.commands import _extract_common as extract
 
     reference, bam, _ = synthetic_y
     library = tmp_path / "library"

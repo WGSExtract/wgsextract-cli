@@ -446,7 +446,7 @@ def test_2626_chm13_v2_disambiguates_unmasked_cram_and_preserves_ambiguity():
 def test_2626_yfull_t2t_reference_matches_masked_install_and_legacy_fallback(tmp_path):
     """Installing T2Tv20 creates chm13v2.0_maskedY.fa.gz; find_t2t_reference
     finds it first and still accepts a legacy chm13v2.0.fa.gz install."""
-    from wgsextract_cli.commands import _extract_yfull
+    from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 
     genomes = tmp_path / "genomes"
     genomes.mkdir()
