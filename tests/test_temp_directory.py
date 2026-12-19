@@ -504,7 +504,7 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
 ):
     """#474: a 100 GB ONT CRAM -> CRAM realign with --tmp-dir was refused for
     ~363 GB of scratch. Its reads stream into minimap2 -Y and the sorter: the
-    spills come to ~3x the input CRAM. #2838 raises CRAM output to 2.55x."""
+    spills come to ~3x the input CRAM and the CRAM output to ~1.8x."""
     real_memory = psutil.virtual_memory
     monkeypatch.setattr(
         psutil, "virtual_memory", lambda: real_memory()._replace(available=64 * GIB)
@@ -516,13 +516,11 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     shutil.copyfile(ref + ".fai", str(decoding) + ".fai")
     output, scratch = folders
     volumes.sizes[cram] = 100 * 10**9
-    # #2838: 255,000,000,000 B of CRAM; 305,757,940,532 B of scratch:
-    # 300,000,000,000 B of spills plus 33 x 256 MiB x 0.65 merge allowance.
-    # Round each up to GiB and control free space through Volumes, not the host.
-    # test_2838_long_read_disk_covers_full_hs38_window_outputs anchors output
-    # sizing; test_long_read_disk_covers_the_measured_spills_and_cram_output
-    # anchors scratch sizing to the measurements.
-    budgets = (238, 285)
+    # (output GB, --tmp-dir GB): 1.8e11 B of CRAM; 3e11 B of spills plus the
+    # 32 spill files samtools sort merges beside them.
+    # test_long_read_disk_covers_the_measured_spills_and_cram_output anchors
+    # these ratios to the measurements.
+    budgets = (168, 285)
     volumes.free[output] = budgets[0] - (short == "output")
     volumes.free[scratch] = budgets[1] - (short == "scratch")
     result = _wgsextract(
