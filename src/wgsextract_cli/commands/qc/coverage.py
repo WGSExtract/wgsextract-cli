@@ -7,6 +7,7 @@ from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.qc import QcCoverageParams
+from wgsextract_cli.commands.inspect import runner
 from wgsextract_cli.commands.inspect.render import (
     existing_full_coverage,
     is_fresh_output,
@@ -105,9 +106,7 @@ def coverage_status(params: QcCoverageParams) -> None:
 
 def run_coverage(params: QcCoverageParams, *, as_csv: bool = False) -> None:
     """Run coverage QC through the shared alignment reporting workflow."""
-    from wgsextract_cli.commands.inspect.runner import run_info
-
-    run_info(params, as_csv=as_csv)
+    runner.run_info(params, as_csv=as_csv)
 
 
 def cmd_coverage(args: argparse.Namespace) -> None:
