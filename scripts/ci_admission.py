@@ -9,14 +9,13 @@ import math
 import os
 import sys
 import time
+import tomllib
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 DEFAULT_LOG = Path("out/ci-admission.jsonl")
 
@@ -38,7 +37,7 @@ def log_path(override: Path | None, config: Path) -> Path:
 
 
 def timestamp() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def append(path: Path, record: dict[str, Any]) -> None:
@@ -105,7 +104,7 @@ def utc(value: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise ValueError("window timestamps must include a timezone")
-    return parsed.astimezone(timezone.utc)
+    return parsed.astimezone(UTC)
 
 
 def report(path: Path, since: datetime, until: datetime) -> dict[str, Any]:

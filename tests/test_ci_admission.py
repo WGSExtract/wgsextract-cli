@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +12,8 @@ import pytest
 from scripts import ci_admission
 
 CI_POLICY = True
-START = datetime(2026, 12, 1, tzinfo=timezone.utc)
-END = datetime(2026, 12, 15, tzinfo=timezone.utc)
+START = datetime(2026, 12, 1, tzinfo=UTC)
+END = datetime(2026, 12, 15, tzinfo=UTC)
 
 
 def test_2848_report_counts_never_admitted_and_uses_nearest_rank(
