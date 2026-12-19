@@ -2145,7 +2145,7 @@ def test_1052_mt_tree_needs_download_consent_then_runs_offline(
     options = {"haplogrep_path": _haplogrep(tmp_path)}
     with pytest.raises(CommandFailed) as refused:
         _classify(vcf, tmp_path / "out", **options)
-    assert refused.value.exit_code == 2
+    assert refused.value.exit_code == 3
     assert "Haplogrep tree" in str(refused.value)
     assert "--download" in str(refused.value)
     assert not mini_tree.downloads

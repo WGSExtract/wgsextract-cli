@@ -4,8 +4,10 @@ Phase zero establishes a separate web app, not another renderer for the classic
 JSON page bundle. The [v2 mockups](https://github.com/WGSExtract/wgsextract-cli/tree/mockups/v2/gui/mockups)
 set the visual and interaction direction: Library is Home, files belong to
 people, work appears next to the file it affects, and status is communicated in
-words as well as color. Classic remains the default. The installed preview
-uses the local job server; individual screens still depend on the routes
+words as well as color. The New UI is the default unless the saved setting
+(`ui = "classic"`) or a `--ui classic` override selects Classic
+(`daemon/internal/server/routes_assets.go`). The installed app uses the local
+Go daemon (`wgsextractd`); individual screens still depend on the routes
 available in the installed CLI.
 
 ## Framework decision
@@ -33,14 +35,15 @@ another runtime or state library.
   same-origin `/api/next/jobs` bridge. It does not use the mock proxy in a
   packaged build. Neither the Next components nor their data adapter consume page
   definitions, arbitrary scripts, or classic result-card HTML.
-- **Phase 1:** the desktop host owns a CLI server session using the same
-  installed runtime, selected workspace/config and process lifecycle as
-  Classic. Reuse the existing
-  [`JobServer`](../app/web/src/server/job-server.ts) supervisor so the
-  two frontends don’t compete for the same server state. The supervisor
-  starts `wgsextract --parent-pid PID serve --ready-json` on loopback and
-  reads its ready line. It does not attach to an external server's discovery
-  file. A conflict on the state directory surfaces as an unavailable server.
+- **Phase 1:** the desktop host owns a CLI server session through the local
+  Go daemon ([`daemon/`](../../daemon/)) using the same installed runtime,
+  selected workspace/config and process lifecycle for both Classic and the
+  New UI so the two frontends never compete for server state. The Go daemon
+  ([`daemon/internal/jobs/`](../../daemon/internal/jobs/) and
+  [`daemon/internal/server/`](../../daemon/internal/server/)) runs native
+  jobs and bridges to `wgsextract` on loopback without attaching to an
+  external server's discovery file. A conflict on the state directory surfaces
+  as an unavailable server.
 - **Credential handoff:** the host keeps the CLI bearer in memory and attaches
   it to requests through an allowlisted same-origin bridge. The webview gets
   the address of that bridge and the existing per-launch shell credential,

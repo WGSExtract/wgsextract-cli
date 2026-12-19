@@ -1,7 +1,7 @@
 import type { GenomeFile } from "../../library.ts";
-import { isDfasta } from "./model.ts";
+import { isDfasta, isHfasta } from "./model.ts";
 
-export type StorageCategoryId = "alignment" | "fastq" | "variant" | "microarray" | "dfasta" | "other";
+export type StorageCategoryId = "alignment" | "fastq" | "variant" | "microarray" | "dfasta" | "hfasta" | "other";
 
 export const STORAGE_CATEGORY_ORDER: readonly StorageCategoryId[] = [
   "fastq",
@@ -9,6 +9,7 @@ export const STORAGE_CATEGORY_ORDER: readonly StorageCategoryId[] = [
   "variant",
   "microarray",
   "dfasta",
+  "hfasta",
   "other",
 ];
 
@@ -52,6 +53,7 @@ export function classifyStorageCategory(file: Pick<StorageFileInput, "tag" | "ki
   if (upper === "VCF" || upper === "GVCF" || upper === "BCF") return "variant";
   if (upper === "RAW" || upper === "KIT" || upper === "MICROARRAY") return "microarray";
   if (raw && isDfasta({ tag: raw })) return "dfasta";
+  if (raw && isHfasta({ tag: raw })) return "hfasta";
   return "other";
 }
 

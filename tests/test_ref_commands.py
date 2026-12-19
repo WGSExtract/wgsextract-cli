@@ -429,15 +429,22 @@ def genomes(monkeypatch):
 
 
 def _rows(output: str) -> dict[str, list[str]]:
-    """Library listing rows keyed by their label column."""
-    rows = {}
+    """Library listing rows keyed by their genome/resource label."""
+    rows: dict[str, list[str]] = {}
     for line in output.splitlines():
-        fields = [line[41:53], line[54:69], line[70:]]
+        if line[:3].strip().isdigit():
+            label = line[22:54].strip()
+            fields = [line[5:21], line[55:65], line[66:80], line[81:91], line[92:]]
+        else:
+            label = line[:54].strip()
+            if not label or label.startswith(("-", "REFERENCE ", "(", "#", "Install ")):
+                continue
+            fields = [line[55:65], line[66:80]]
         fields = [f.strip() for f in fields]
         while fields and not fields[-1]:
             fields.pop()
-        if line[:40].strip() and fields:
-            rows[line[:40].strip()] = fields
+        if label and fields:
+            rows[label] = fields
     return rows
 
 
@@ -468,18 +475,40 @@ def test_library_list_reports_genome_status_and_resources(tmp_path, genomes, cap
     out = capsys.readouterr().out
     assert f"REFERENCE LIBRARY: {tmp_path}" in out
     rows = _rows(out)
-    assert rows["hg38 (YSEQ)"] == ["hg38h", "INSTALLED", "N-counts, VEP-GRCh38"]
-    assert rows["hs37d5 (Dante)"] == ["1K37g", "INCOMPLETE", "N-counts"]  # no VEP
-    assert rows["T2T_v2.0"] == ["T2T CHM13", "UNINDEXED", "N-counts"]
-    assert rows["Dog GSD"] == ["", "MISSING", "VEP-Cache"]
-    assert rows["Cat Fca126"] == ["", "MISSING"]  # only the dog's VEP cache is there
-    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "INSTALLED"]
-    assert rows["ClinVar (GRCh38)"] == ["", "INSTALLED"]
-    assert rows["ClinVar (GRCh37)"] == ["", "MISSING"]
-    assert rows["PhyloP (GRCh37)"] == ["", "INSTALLED"]
-    assert rows["gnomAD (GRCh38)"] == ["", "INSTALLED"]
-    assert rows["gnomAD (GRCh37)"] == ["", "MISSING"]
-    assert rows["REVEL (GRCh38)"] == ["", "MISSING"]
+    assert rows["hg38 (YSEQ)"] == [
+        "hg38",
+        "hg38h",
+        "installed",
+        "2.0 MiB",
+        "N-counts, VEP-GRCh38",
+    ]
+    assert rows["hs37d5 (Dante)"] == [
+        "hs37d5",
+        "1K37g",
+        "incomplete",
+        "1 B",
+        "N-counts",
+    ]  # no VEP
+    assert rows["T2T_v2.0"] == [
+        "T2Tv20",
+        "T2T CHM13",
+        "unindexed",
+        "1 B",
+        "N-counts",
+    ]
+    assert rows["Dog GSD"] == ["Dog", "", "not installed", "", "VEP-Cache"]
+    assert rows["Cat Fca126"] == [
+        "Cat",
+        "",
+        "not installed",
+    ]  # only the dog's VEP cache is there
+    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "installed"]
+    assert rows["ClinVar (GRCh38)"] == ["", "installed"]
+    assert rows["ClinVar (GRCh37)"] == ["", "not installed"]
+    assert rows["PhyloP (GRCh37)"] == ["", "installed"]
+    assert rows["gnomAD (GRCh38)"] == ["", "installed"]
+    assert rows["gnomAD (GRCh37)"] == ["", "not installed"]
+    assert rows["REVEL (GRCh38)"] == ["", "not installed"]
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
@@ -532,8 +561,14 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
         "hg38": {"clinvar": True, "revel": False, "phylop": False, "gnomad": True},
     }
     rows = _rows(result.text)
-    assert rows["hg38 (YSEQ)"] == ["hg38h", "INSTALLED", "N-counts, VEP-GRCh38"]
-    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "INSTALLED"]
+    assert rows["hg38 (YSEQ)"] == [
+        "hg38",
+        "hg38h",
+        "installed",
+        "2.0 MiB",
+        "N-counts, VEP-GRCh38",
+    ]
+    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "installed"]
 
 
 def test_api_library_list_expands_home(tmp_path, genomes, monkeypatch):
@@ -567,7 +602,13 @@ def test_library_list_defaults_to_the_configured_fastas_library(
 
     assert result.details["library"] == str(other.parent)
     assert f"REFERENCE LIBRARY: {other.parent}" in result.text
-    assert _rows(result.text)["hg38 (YSEQ)"] == ["hg38h", "UNINDEXED", "N-counts"]
+    assert _rows(result.text)["hg38 (YSEQ)"] == [
+        "hg38",
+        "hg38h",
+        "unindexed",
+        "1 B",
+        "N-counts",
+    ]
 
 
 @contextmanager
@@ -636,7 +677,7 @@ def test_library_list_looks_up_download_sizes_once_and_reports_them_offline(
 
     offline = api.ref.list(RefListParams(ref=tmp_path))
     assert _remote_bytes(offline) == sizes
-    assert _rows(offline.text)["a"] == ["", "MISSING"]
+    assert _rows(offline.text)["a"] == ["a", "", "not installed", "~1000 B"]
 
 
 def test_download_sizes_give_up_on_a_server_that_never_answers(tmp_path, monkeypatch):
@@ -761,8 +802,8 @@ def test_library_install_by_code_or_number(tmp_path, server, catalog, choice, ca
     capsys.readouterr()
     core_commands.cmd_list(Namespace(ref=str(lib)))
     rows = _rows(capsys.readouterr().out)
-    assert rows["tiny (local)"][1] == "INSTALLED"
-    assert rows["other (local)"] == ["", "MISSING"]
+    assert rows["tiny (local)"][2] == "installed"
+    assert rows["other (local)"] == ["other", "", "not installed"]
 
 
 @needs_library_tools
@@ -1237,4 +1278,24 @@ def test_library_list_finds_the_build_of_a_genome_from_its_signature(
     core_commands.cmd_list(Namespace(ref=str(tmp_path)))
 
     row = _rows(capsys.readouterr().out)["human_g1k_v37"]
-    assert row == ["1K37g", "UNINDEXED", "N-counts, VEP-GRCh37"]
+    assert row == ["hs37-", "1K37g", "unindexed", "29.3 KiB", "N-counts, VEP-GRCh37"]
+
+
+def test_library_list_collapses_mirrors_and_flags_missing_folder(
+    tmp_path, monkeypatch, capsys
+):
+    catalog_entries = [
+        {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Primary)"},
+        {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Mirror)"},
+        {"code": "T2Tv20", "final": "chm13v2.0.fa.gz", "label": "T2T_v2.0"},
+    ]
+    monkeypatch.setattr(core_commands, "get_available_genomes", lambda: catalog_entries)
+    missing_lib = tmp_path / "does-not-exist"
+    core_commands.cmd_list(Namespace(ref=str(missing_lib)))
+    out = capsys.readouterr().out
+    assert "this folder does not exist yet" in out
+    assert "Install a genome with: wgsextract ref get <CODE> (or <#>)" in out
+    rows = _rows(out)
+    assert "hg38 (Mirror)" not in rows
+    assert rows["hg38 (Primary)"] == ["hg38", "hg38h", "not installed", "", "2 mirrors"]
+    assert rows["T2T_v2.0"] == ["T2Tv20", "T2T CHM13", "not installed"]

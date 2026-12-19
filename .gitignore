@@ -16,6 +16,7 @@ mygenomes/
 !src/wgsextract_cli/core/mygenomes/
 datasets/
 /state/
+/wgsextract.cmd
 .tmp_home/
 *.log
 *.log.txt

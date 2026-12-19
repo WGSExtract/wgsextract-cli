@@ -107,7 +107,6 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   raw: "next.data.field.microarray-raw",
   ref: "next.data.recipe.reference",
   ref_vcf_tab: "next.data.field.ref-vcf-tab",
-  reference_code: "next.data.field.reference-code",
   reference_evidence: "next.data.field.reference-evidence",
   region: "next.data.recipe.region",
   release: "next.data.field.release",

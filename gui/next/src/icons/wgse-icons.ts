@@ -61,6 +61,8 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
       return "microarray";
     case "DFASTA":
     case "DFNA":
+    case "HFASTA":
+    case "HFNA":
       return "dfasta";
     case "FASTQ":
       return "fastq";

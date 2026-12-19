@@ -474,6 +474,7 @@ _INDEX_SUFFIXES: dict[str, tuple[str, ...]] = {
     "VCF": (".tbi", ".csi", ".idx"),
     "gVCF": (".tbi", ".csi", ".idx"),
     "dFASTA": (".fai", ".gzi"),
+    "hFASTA": (".fai", ".gzi"),
 }
 
 
@@ -523,7 +524,7 @@ def _catalogued_path_sets(
             allowed.add(str(canon_path))
             if kind in _INDEX_SUFFIXES:
                 indexable.add(str(canon_path))
-            if kind == "dFASTA":
+            if kind in ("dFASTA", "hFASTA"):
                 dfasta_sidecars: list[Path] = [Path(f"{canon_path}.fai")]
                 if canon_path.name.lower().endswith((".gz", ".bgz")):
                     dfasta_sidecars.append(Path(f"{canon_path}.gzi"))

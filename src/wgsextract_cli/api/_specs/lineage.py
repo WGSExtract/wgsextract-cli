@@ -130,9 +130,7 @@ class LineageYParams(DownloadParams):
     build: str | None = _build_param()
     tree: str | None = param(
         None,
-        help="Haplogroup tree or comma-separated trees, called in one run: yfull "
-        "(the pinned YFull YTree release), ftdna, isogg, or a config.toml "
-        "[y_trees.<id>] tree (default: config y_tree, else yfull).",
+        help="Y tree(s): yfull (default/config), ftdna, isogg (frozen 2020), or [y_trees.<id>].",
         config_key="y_tree",
         exclusive="tree",
     )

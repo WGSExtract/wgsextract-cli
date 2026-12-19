@@ -7,9 +7,11 @@ import {
   buildName,
   buildReference,
   fileIssue,
+  fileKind,
   fileUnverified,
   isGeneratedFile,
   isGeneratedSubfolder,
+  isHfasta,
   referenceIssue,
 } from "../src/routes/library/model.ts";
 import { onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
@@ -674,4 +676,18 @@ test("explicit origin governs validation and stale indexes or uncompressed lab F
     readiness: { fastq_uncompressed: true },
   });
   assert.equal(fileIssue(plainFastqOriginal), "FASTQ is not gzipped");
+});
+
+test("#2779: hFASTA files are recognized in file summaries, builds, and kind helpers", () => {
+  const mt = makeFile({ id: "mt-1", name: "ada_chrM.hfna.gz", tag: "hFASTA", build: "hg38" });
+  const y = makeFile({ id: "y-1", name: "ada_chrY.hfna.gz", tag: "HFNA", build: "t2t" });
+  const df = makeFile({ id: "df-1", name: "ada.dfna.gz", tag: "dFASTA", build: "hg38" });
+
+  assert.equal(isHfasta(mt), true);
+  assert.equal(isHfasta(y), true);
+  assert.equal(isHfasta(df), false);
+  assert.equal(fileKind("hFASTA"), "hFASTA");
+  assert.equal(fileKind("HFNA"), "hFASTA");
+  assert.equal(summarizeFileTypes([mt, y, df]), "1 dFASTA · 2 hFASTA");
+  assert.deepEqual(summarizeBuilds([mt, y]), ["GRCh38", "T2T CHM13"]);
 });

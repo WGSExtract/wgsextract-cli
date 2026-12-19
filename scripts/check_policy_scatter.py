@@ -199,7 +199,6 @@ RULES: tuple[ScatterRule, ...] = (
         allowlisted_counts=MappingProxyType(
             {
                 # Existing CLI help/API schema metadata & report schema literals (ratcheted: no new sites).
-                "gui/next/src/tools/pgs-recipe.ts": 1,
                 "src/wgsextract_cli/api/_specs/health/_typing_specs.py": 3,
                 "src/wgsextract_cli/api/_specs/health/clinical.py": 2,
                 "src/wgsextract_cli/api/_specs/health/panel.py": 1,

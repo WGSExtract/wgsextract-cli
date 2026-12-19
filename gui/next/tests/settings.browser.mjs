@@ -1110,6 +1110,12 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       return parsed.origin === previewOrigin && parsed.pathname === "/api/next/jobs";
     });
     passiveJobs.catch(() => {});
+    // #2785: the shared jobs store also opens the same-origin job event stream.
+    const passiveJobEvents = page.waitForRequest((request) => {
+      const parsed = new URL(request.url());
+      return parsed.origin === previewOrigin && parsed.pathname === "/api/next/jobs/events";
+    });
+    passiveJobEvents.catch(() => {});
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const { pathname, searchParams } = new URL(request.url());
@@ -1118,6 +1124,9 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       }
       if (pathname === "/api/next/jobs" && request.method() === "GET" && !searchParams.has("connect")) {
         return route.fulfill({ json: { jobs: [] } });
+      }
+      if (pathname === "/api/next/jobs/events" && request.method() === "GET" && !searchParams.has("connect")) {
+        return route.fulfill({ contentType: "text/event-stream", body: "" });
       }
       calls.push(pathname);
       if (pathname === "/api/next/settings") {
@@ -1219,6 +1228,9 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     const snapshot = await passiveJobs;
     assert.equal(snapshot.method(), "GET");
     assert.equal(new URL(snapshot.url()).searchParams.has("connect"), false);
+    const jobEvents = await passiveJobEvents;
+    assert.equal(jobEvents.method(), "GET");
+    assert.equal(new URL(jobEvents.url()).searchParams.has("connect"), false);
     assert.deepEqual(outbound, []);
     assert.deepEqual(calls, ["/api/next/settings"]);
     await mkdir(output, { recursive: true });

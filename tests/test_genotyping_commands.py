@@ -770,7 +770,7 @@ def test_1052_hla_missing_index_requires_download_then_reuses_it_offline(
         input=Path(mhc_bam), outdir=tmp_path / "out", threads=1
     )
     refused = api.health.hla(params, check=False)
-    assert refused.exit_code == 2
+    assert refused.exit_code == 3
     assert refused.error and "IPD-IMGT/HLA" in refused.error.message
     assert "--download" in refused.error.message
     fake_tools(

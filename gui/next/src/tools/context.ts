@@ -11,6 +11,7 @@ const alignment = ["BAM", "CRAM"];
 const variants = ["VCF", "GVCF", "BCF"];
 const kit = ["RAW", "KIT"];
 const dfasta = ["DFASTA", "DFNA"];
+const hfasta = ["HFASTA", "HFNA"];
 const reads = ["FASTQ"];
 const alignmentOrVariants = [...alignment, ...variants];
 const alignmentInputs = new Set([
@@ -108,8 +109,10 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (op === "vcf/trio" && ["proband", "mother", "father"].includes(field)) return alignmentOrVariants;
   if (op === "reads/align" && field === "r1") return slug === "pet-align" ? reads : [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
-  if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
+  if (op === "sign/create" && field === "paths")
+    return [...alignmentOrVariants, ...kit, ...dfasta, ...hfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
+  if (op === "consensus/hfasta") return [...alignmentOrVariants, ...dfasta];
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
   if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
     return [...alignmentOrVariants, ...dfasta];
@@ -118,7 +121,7 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
     return [...variants, ...dfasta];
   if (op === "microarray/make") return [...alignmentOrVariants, ...dfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
-  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...dfasta];
+  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...dfasta, ...hfasta];
   if (op === "reads/merge") return field === "input" ? reads : alignment;
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;

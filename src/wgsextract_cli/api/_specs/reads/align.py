@@ -35,6 +35,7 @@ PLATFORMS = ("illumina", "dnbseq", "ultima", "pacbio", "hifi", "clr", "ont", "na
 ALIGNERS = ("auto", "bwa", "bwa-mem2", "bwa-mem3", "minimap2", "pbmm2", "bonefish")
 PRESETS = ("sr", "map-pb", "map-hifi", "map-ont", "ccs", "subread")
 SPECIES = ("human", "dog", "cat")
+ALIGN_STEPS = ("align", "index")
 REALIGN_STEPS = ("extract", "align", "index")
 
 
@@ -51,7 +52,7 @@ def _native_aligners_param() -> Any:
 def _dense_suffix_array_param() -> Any:
     return param(
         None,
-        help="Use wgse-bwa's dense suffix-array file (`ref index --dense-sa`) in RAM; warns if unused. Default: config dense_suffix_array or off.",
+        help="Use wgse-bwa dense SA file (`ref index --dense-sa`) in RAM; default: config or off.",
         doc="Opt in to wgse-bwa's dense suffix-array file (``ref index --dense-sa``) in RAM; None uses config or off.",
         action="boolean_optional",
         config_key="dense_suffix_array",
@@ -61,7 +62,7 @@ def _dense_suffix_array_param() -> Any:
 def _prefer_native_gpu_param() -> Any:
     return param(
         None,
-        help="Prefer native GPU alignment (Windows CUDA is automatic when it fits).",
+        help="Prefer native GPU alignment (automatic on Windows CUDA when it fits).",
         doc="Windows CUDA is automatic within RAM/commit limits; false forces CPU.",
         action="boolean_optional",
         config_key="prefer_native_gpu",
@@ -69,8 +70,7 @@ def _prefer_native_gpu_param() -> Any:
 
 
 GPU_HELP = (
-    "NVIDIA/Parabricks (Linux/Docker: BWA-MEM short reads, minimap2 HiFi; "
-    "docs/hardware.md). ONT needs CPU for MM/ML tags."
+    "NVIDIA/Parabricks GPU (Linux/Docker; docs/hardware.md). ONT needs CPU for MM/ML."
 )
 
 
@@ -80,7 +80,7 @@ _FORMAT_DOC = "Default: BAM. CRAM is written with the target reference."
 def _output_profile_param() -> Any:
     return param(
         None,
-        help="Lossless CRAM profile (default keeps --format). See docs/ont.md.",
+        help="CRAM profile (archive: ~3.7x decode CPU, ~10%% less disk; docs/ont.md).",
         choices=OUTPUT_PROFILES,
         config_key="output_profile",
     )
@@ -89,7 +89,7 @@ def _output_profile_param() -> Any:
 def _fast_param() -> Any:
     return param(
         False,
-        help="Use bwa-mem3 --fast (~2x faster, implies --aligner bwa-mem3; warns bwa_mem3_fast as records differ from BWA).",
+        help="bwa-mem3 --fast (~2x faster, implies --aligner bwa-mem3; records differ from BWA).",
         action="store_true",
     )
 
@@ -113,13 +113,7 @@ _ENGINE_UI = {
 
 @dataclass(frozen=True, kw_only=True)
 class ReadsAlignParams(Params):
-    """Align FASTQ reads (or a BAM/CRAM of long or Ultima reads) to ``ref`` as ``<reads stem>_aligned.bam`` (or ``.cram``) with its index.
-    With ``species`` set to ``dog`` or ``cat``, aligns FASTQ reads against the
-    species reference (a FASTA or a reference library whose ``genomes`` folder
-    holds the NCBI reference) as ``<reads stem>_<species>.bam`` (or ``.cram``)
-    and calls variants to ``<reads stem>_<species>.vcf.gz``.
-    ``r1`` is required; the CLI's ``--genome`` may fill it in from a sample
-    workspace."""
+    """Align FASTQ reads (or long/Ultima BAM/CRAM) to ``ref`` as ``<stem>_aligned.bam`` (or ``.cram``) with index; ``species`` dog|cat also calls variants."""
 
     COMMAND = "reads align"
     UI_FIELDS = {
@@ -133,11 +127,7 @@ class ReadsAlignParams(Params):
     r1: Path | None = param(
         None,
         help=SHARED_CLI_HELP["arg_r1"],
-        doc=(
-            "Read 1 FASTQ (or FASTA of long reads), or a BAM/CRAM of long reads "
-            "(PacBio is detected) or of Ultima reads. Short reads in a BAM/CRAM "
-            "go through reads realign."
-        ),
+        doc="Read 1 FASTQ/FASTA, or long/Ultima BAM/CRAM.",
         path="file",
     )
     r2: Path | None = param(
@@ -148,14 +138,12 @@ class ReadsAlignParams(Params):
     )
     species: str = param(
         "human",
-        help="Species to align (default: human). dog or cat aligns reads "
-        "against the species reference and calls variants to a VCF.",
+        help="Species: human (default), dog, or cat (aligns and calls variants).",
         choices=SPECIES,
     )
     preset: str | None = param(
         None,
-        help="minimap2 preset for non-BWA alignment. Defaults to map-hifi for "
-        "PacBio and map-ont for ONT.",
+        help="minimap2 preset (default: map-hifi for PacBio, map-ont for ONT).",
         choices=PRESETS,
     )
     platform: str | None = param(
@@ -165,7 +153,7 @@ class ReadsAlignParams(Params):
     )
     aligner: str = param(
         "auto",
-        help="Aligner: auto (bwa-mem2/bwa short, pbmm2/minimap2 long), bwa, bwa-mem2, bwa-mem3, minimap2, pbmm2, or bonefish.",
+        help="Aligner (default: auto).",
         choices=ALIGNERS,
     )
     fast: bool = _fast_param()
@@ -182,8 +170,7 @@ class ReadsAlignParams(Params):
     long_read: bool = param(
         False,
         help=CLI_HELP["arg_long_read"],
-        doc="Treat the reads as long reads (PacBio/ONT) and align them with "
-        "pbmm2, minimap2, or an explicitly selected bonefish.",
+        doc="Treat reads as long reads (PacBio/ONT).",
         action="store_true",
     )
     format: str | None = param(
@@ -194,19 +181,20 @@ class ReadsAlignParams(Params):
     )
     output_profile: str | None = _output_profile_param()
     input: Path | None = optional_input_param(
-        "An aligned BAM/CRAM of the same sample whose header picks the "
-        "reference from the library when ref is unset."
+        "Aligned BAM/CRAM of the same sample for library reference detection."
     )
     ref: Path | None = ref_param()
     input_ref: Path | None = param(
         None,
-        help="Reference FASTA a CRAM --r1 was encoded with (default: --ref when "
-        "its sequence names, lengths and MD5s match the CRAM).",
+        help="Decoding FASTA for CRAM --r1 (default: --ref if matching).",
         path="file",
     )
     outdir: Path | None = outdir_param("the input's folder, else the reads'")
     threads: int | None = threads_param()
     memory: str | None = memory_param()
+    restart: bool = restart_param()
+    force_steps: tuple[str, ...] | None = force_steps_param(ALIGN_STEPS)
+    dry_run: bool = dry_run_param()
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -225,6 +213,9 @@ class ReadsAlignParams(Params):
                 ("--long-read", self.long_read),
                 ("--input", self.input is not None),
                 ("--input-ref", self.input_ref is not None),
+                ("--force", self.restart),
+                ("--force-step", bool(self.force_steps)),
+                ("--dry-run", self.dry_run),
             ):
                 if is_set:
                     raise UsageError(
@@ -255,17 +246,10 @@ class ReadsAlignParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class ReadsRealignParams(Params):
-    """Re-align a BAM/CRAM to ``ref`` (possibly a different build) as
-    ``<input stem>_aligned.bam`` (or ``.cram``) with its index.
-
-    The reads are extracted to FASTQ first, or streamed into the aligner when
-    the machine has the memory; FASTQs from an earlier extraction (beside the
-    input or in ``outdir``) or given as ``r1``/``r2`` are reused. Single-end
-    ONT and PacBio reads (detected, or ``platform``) stream each read's primary
-    record with its MM/ML tags into minimap2 or experimental bonefish. Free disk
-    space is checked first. Completed steps (extract, align, index) are
-    recorded in ``<output>.steps.json`` and skipped on a rerun whose inputs,
-    settings and tools are unchanged."""
+    """Re-align a BAM/CRAM to ``ref`` as ``<stem>_aligned.bam`` (or ``.cram``)
+    with index. Reuses or streams FASTQs when possible, checks free disk space,
+    and records completed steps (extract, align, index) in
+    ``<output>.steps.json`` for resume."""
 
     COMMAND = "reads realign"
     UI_FIELDS = {
@@ -299,8 +283,7 @@ class ReadsRealignParams(Params):
     no_gpu_memory_check: bool = no_gpu_memory_check_param()
     platform: str | None = param(
         None,
-        help="Sequencing platform (default: detected from read groups or read "
-        "names, else illumina).",
+        help="Sequencing platform (default: auto-detected, else illumina).",
         choices=PLATFORMS,
     )
     preset: str | None = param(None, help="minimap2/pbmm2 preset.", choices=PRESETS)
@@ -343,9 +326,7 @@ class ReadsRealignParams(Params):
     force_steps: tuple[str, ...] | None = force_steps_param(REALIGN_STEPS)
     dry_run: bool = dry_run_param()
     input: Path | str = input_param(
-        "The aligned BAM or CRAM to realign. ONT and PacBio reads may also be "
-        "an http(s) URL of one (command line and Python only), streamed "
-        "without a local copy; its index is downloaded beside the output.",
+        "BAM/CRAM to realign (or http(s) URL for ONT/PacBio reads).",
         required_message="--input <BAM|CRAM> is required for reads realign. Pass it "
         "before the subcommand or via --input.",
         url=True,

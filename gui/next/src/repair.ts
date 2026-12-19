@@ -1,6 +1,1 @@
-export interface RepairHint {
-  op: "reads/index" | "reads/sort" | "vcf/index" | "vcf/compress" | "vcf/sort" | "ref/index" | "ref/list" | "ref/get";
-  path: string;
-  params: Record<string, string | boolean>;
-  requires_consent?: true;
-}
+export type { RepairHint } from "../../app/shared/generated/server-transport.ts";

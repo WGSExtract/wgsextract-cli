@@ -484,6 +484,8 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
     [
         ("inspect", {"verify_md5": True}, "hg38.fa", "sample.dfna"),
         ("consensus/to-gvcf", {}, "hg38.fa", "sample.dfna"),
+        ("consensus/hfasta", {"target": "mt"}, "hg38.fa", "sample.dfna"),
+        ("consensus/hfasta", {"target": "mt"}, "hg38.fa.fai", "sample.fa"),
         ("microarray/make", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.dfna"),
         ("microarray/make", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.txt"),
         ("lineage/y-private", {}, "hg38.fa", "sample.dfna"),

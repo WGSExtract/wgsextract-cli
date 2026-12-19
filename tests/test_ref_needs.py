@@ -630,3 +630,62 @@ def test_2181_tools_list_with_cram_input_reports_no_missing_reference(
 ):
     cram = _cram(tmp_path, HS37D5_LIKE)
     assert _needs(capsys, library, "tools", "list", "--input", cram) == []
+
+
+def test_2787_tools_needs_check_exits_3_only_when_missing(tmp_path, library):
+    from wgsextract_cli import api
+    from wgsextract_cli.api import ToolsNeedsParams
+
+    raw = tmp_path / "chip.txt"
+    raw.write_text("# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8")
+    command = ("ancestry", "admixture", "--input", str(raw), "--ref", str(library))
+
+    report = api.tools.needs(ToolsNeedsParams(command_line=command), check=False)
+    assert report.exit_code == 0
+    assert report.details["missing"]
+
+    checked = api.tools.needs(
+        ToolsNeedsParams(check=True, command_line=command), check=False
+    )
+    assert checked.exit_code == 3
+    assert checked.error is not None
+    assert checked.error.kind == "missing_dependency"
+
+    ok = api.tools.needs(
+        ToolsNeedsParams(check=True, command_line=(*command, "--download")),
+        check=False,
+    )
+    assert ok.exit_code == 0
+    assert ok.details["missing"] == []
+
+
+def test_2787_missing_reference_error_names_genome_and_exits_3(tmp_path):
+    from wgsextract_cli.core.ref_library.needs import missing_reference_error
+    from wgsextract_cli.core.results import CommandResult, fail_from_exception
+    from wgsextract_cli.server.job_failure import advice_for
+
+    bam = _hs37d5_bam(tmp_path)
+    err = missing_reference_error("variant calling", input_path=bam)
+    assert err.code == "reference_missing"
+    assert "wgsextract ref get" in str(err)
+
+    result = CommandResult("call small")
+    fail_from_exception(result, err)
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "reference_missing"
+    assert advice_for("failed", result.to_dict()["error"], 3, "call/small") == {
+        "reason": "reference_missing"
+    }
+    assert advice_for(
+        "failed",
+        {"kind": "missing_dependency", "code": "public_data_missing", "message": ""},
+        3,
+        "ancestry/admixture",
+    ) == {"reason": "public_data"}
+
+    unknown = missing_reference_error("microarray generation")
+    assert unknown.code == "reference_missing"
+    assert "wgsextract ref list" in str(unknown)
+    assert "wgsextract ref get <CODE>" in str(unknown)

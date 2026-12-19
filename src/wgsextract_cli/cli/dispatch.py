@@ -1,3 +1,10 @@
+# PEP 810 (Python 3.15+): defer heavy optional/post-parse modules until used.
+__lazy_modules__ = [
+    "wgsextract_cli.core.last_run",
+    "wgsextract_cli.core.sample_workspace",
+    "wgsextract_cli.cli.hints",
+]
+
 import argparse
 import contextlib
 import logging

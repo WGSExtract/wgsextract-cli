@@ -58,6 +58,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   build: {
     ...forOps(["ancestry/admixture", "ancestry/roh", "report/hirisplex-s", "lookup/variant"], inputBuild),
+    "call/impute": ["next.data.field.raw-input-build", "next.data.field.raw-input-build-help"],
     ...forOps(
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
@@ -128,7 +129,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   min_dp: {
     "report/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
     "microarray/make": ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
-    "consensus/dfasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
+    ...forOps(
+      ["consensus/dfasta", "consensus/hfasta"],
+      ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"]
+    ),
   },
   min_score: {
     ...forOps(
@@ -197,6 +201,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "lookup/variant",
         "microarray/make",
         "consensus/dfasta",
+        "consensus/hfasta",
         "report/make",
         "annotate/chain",
         "annotate/clinvar",
@@ -241,6 +246,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "reads/align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
   },
   target: {
+    "consensus/hfasta": ["next.data.field.haploid-target", "next.data.field.haploid-target-help"],
     "reads/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],
     "microarray/liftover": ["next.data.recipe.target-build", "next.data.recipe.choose-the-build-to-write-the"],
   },

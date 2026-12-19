@@ -339,7 +339,7 @@ def test_1052_missing_ancestry_names_data_and_confirmation_without_connecting(
         ),
         check=False,
     )
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert result.error is not None
     assert "HGDP+1KG" in result.error.message
     assert "--download" in result.error.message
@@ -359,7 +359,7 @@ def test_1052_missing_y_tables_and_pgs_weights_do_not_connect(
         ),
         check=False,
     )
-    assert y.exit_code == 2, y.error
+    assert y.exit_code == 3, y.error
     assert y.error and "Yleaf" in y.error.message and "--download" in y.error.message
     pgs = api.health.pgs(
         api.HealthPgsParams(
@@ -367,7 +367,7 @@ def test_1052_missing_y_tables_and_pgs_weights_do_not_connect(
         ),
         check=False,
     )
-    assert pgs.exit_code == 2
+    assert pgs.exit_code == 3
     assert pgs.error and "PGS Catalog" in pgs.error.message
     assert "--download" in pgs.error.message
     assert not blocked_network

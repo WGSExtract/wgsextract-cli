@@ -555,7 +555,7 @@ def test_1429_gnomad_expected_counts_are_not_fetched_without_consent(
         ),
         check=False,
     )
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert (
         result.error and "gnomad-v4.1-mane-expected-syn.tsv.gz" in result.error.message
     )

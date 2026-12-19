@@ -418,7 +418,7 @@ def test_1052_report_missing_gene_list_requires_download(
 ):
     monkeypatch.setitem(settings, "allow_reference_downloads", False)
     refused = api.report.make(api.ReportMakeParams(workspace=sample), check=False)
-    assert refused.exit_code == 2
+    assert refused.exit_code == 3
     assert refused.error and "gene list" in refused.error.message
     assert "--download" in refused.error.message
     assert not served_lists.downloads
