@@ -173,7 +173,7 @@ def test_api_publishes_output_set_beside_input(tmp_path: Path, reference: Path) 
 def test_source_rule_then_chain_inversion_and_destination_ref(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tests.test_microarray_liftover import _chain, _write_chain
+    from tests.microarray_chain_helpers import chain_text, write_chain
     from wgsextract_cli.core.microarray import raw_vcf_export
 
     raw = _raw(
@@ -192,10 +192,10 @@ def test_source_rule_then_chain_inversion_and_destination_ref(
     monkeypatch.setattr(
         raw_vcf_export, "resolve_reference_library", lambda *_args: str(tmp_path)
     )
-    _write_chain(
+    write_chain(
         tmp_path,
         "GRCh37_to_GRCh38.chain.gz",
-        _chain(
+        chain_text(
             ("chr1", 1000, "chr1", "+", 11000, 1000),
             ("chr1", 3000, "chr1", "-", 100000, 1000),
             ("chr1", 7000, "chr1", "+", 20000, 100),
@@ -209,7 +209,7 @@ def test_source_rule_then_chain_inversion_and_destination_ref(
     fasta.write_text(">1\n" + "G" * 1_000_000 + "\n")
     run_command(["samtools", "faidx", str(fasta)])
     output, audit = tmp_path / "out.vcf.gz", tmp_path / "audit.tsv"
-    details = export_raw_vcf(raw, output, audit, target_build="38", ref=str(fasta))
+    details = export_raw_vcf(raw, output, audit, target="38", ref=str(fasta))
     records = run_command(
         [
             "bcftools",
@@ -243,6 +243,7 @@ def test_source_rule_then_chain_inversion_and_destination_ref(
 
 def test_exact_fingerprint_wins_header_and_rejects_explicit_conflict(
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from wgsextract_cli.core.microarray.revisions import Candidate, load_catalogue
 
@@ -258,6 +259,7 @@ def test_exact_fingerprint_wins_header_and_rejects_explicit_conflict(
     selected, evidence = checked_source_build(parsed, None, ())
     assert selected == "hg19"
     assert evidence == "exact coordinate fingerprint"
+    assert "Exact chip coordinates disagree with the header" in caplog.text
     with pytest.raises(UsageError, match="conflicts"):
         checked_source_build(parsed, "38", ())
 
@@ -461,3 +463,58 @@ def test_rerun_retires_stale_indexes(tmp_path: Path, reference: Path) -> None:
     run_command(
         ["bcftools", "view", "-r", "1:1-1", "-o", str(tmp_path / "query.vcf"), str(out)]
     )
+
+
+def test_wrong_build_reference_is_rejected(tmp_path: Path) -> None:
+    fasta = tmp_path / "GRCh38.fa"
+    fasta.write_text(">1\nAAAA\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(fasta)])
+    raw = _raw(
+        tmp_path, "# Reference build: GRCh37\n# strand: forward\nrs1\t1\t1\tAA\n"
+    )
+    with pytest.raises(UsageError, match="verified matching build"):
+        export_raw_vcf(
+            raw, tmp_path / "wrong.vcf.gz", tmp_path / "audit.tsv", ref=str(fasta)
+        )
+
+
+def test_missing_local_chains_require_data_without_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.errors import DownloadRequired
+    from wgsextract_cli.core.microarray import raw_vcf_export
+
+    monkeypatch.setattr(
+        raw_vcf_export, "resolve_reference_library", lambda *_args: str(tmp_path)
+    )
+    raw = _raw(
+        tmp_path, "# Reference build: GRCh37\n# strand: forward\nrs1\t1\t1\tAA\n"
+    )
+    with pytest.raises(DownloadRequired):
+        export_raw_vcf(
+            raw,
+            tmp_path / "missing.vcf.gz",
+            tmp_path / "audit.tsv",
+            target="38",
+            ref=str(tmp_path),
+        )
+
+
+def test_to_vcf_flags_match_liftover_names(tmp_path: Path) -> None:
+    from wgsextract_cli.cli.parser import build_parser
+
+    parser, _ = build_parser()
+    args = parser.parse_args(
+        [
+            "microarray",
+            "to-vcf",
+            "--input",
+            str(tmp_path / "sample.txt"),
+            "--source-build",
+            "37",
+            "--target",
+            "38",
+        ]
+    )
+    assert args.source_build == "37"
+    assert args.target == "38"

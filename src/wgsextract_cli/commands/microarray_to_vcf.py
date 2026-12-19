@@ -35,8 +35,8 @@ def run_microarray_to_vcf(params: MicroarrayToVcfParams) -> None:
             source,
             output,
             audit,
-            build=params.build,
-            target_build=params.target_build,
+            source_build=params.source_build,
+            target=params.target,
             ref=str(params.ref) if params.ref else None,
             template_roots=_template_roots(str(params.ref) if params.ref else None),
         )

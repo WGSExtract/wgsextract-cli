@@ -9,7 +9,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "homozygotes complementing REF without a matched probe rule. "
         "Uses local reference bases; no absent sites are filled.",
         "wgsextract microarray to-vcf --input genome.txt",
-        "wgsextract microarray to-vcf --input genome.txt --build 37 --ref GRCh37.fa",
+        "wgsextract microarray to-vcf --input genome.txt --source-build 37 --ref GRCh37.fa",
     ),
     "microarray make": _h(
         "<stem>_<format>.zip per format, <stem>_CombinedKit.txt, and with "

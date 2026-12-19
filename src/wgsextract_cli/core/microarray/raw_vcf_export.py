@@ -77,11 +77,11 @@ def checked_source_build(
     exact = best is not None and best.match == "exact" and not raw.detection.ambiguous
     detected = build_key(best.revision.build) if exact and best else None
     if explicit and (detected or declared) and explicit != (detected or declared):
-        raise UsageError("--build conflicts with the microarray build evidence.")
+        raise UsageError("--source-build conflicts with the microarray build evidence.")
     selected = detected or explicit or declared
     if selected not in BUILD_NAMES:
         raise UsageError(
-            "Cannot verify the microarray build; pass --build from the original export documentation."
+            "Cannot verify the microarray build; pass --source-build from the original export documentation."
         )
     if detected and declared and detected != declared:
         warn(
@@ -240,17 +240,17 @@ def export_raw_vcf(
     output: Path,
     audit: Path,
     *,
-    build: str | None = None,
-    target_build: str | None = None,
+    source_build: str | None = None,
+    target: str | None = None,
     ref: str | None = None,
     template_roots: Sequence[str] = (),
 ) -> dict[str, object]:
     """Write sorted BGZF + CSI and a site audit; callers publish them together."""
     raw = parse_raw_file(input_path, template_roots=template_roots)
-    source, evidence = checked_source_build(raw, build, template_roots)
-    target = build_key(target_build) or source
+    source, evidence = checked_source_build(raw, source_build, template_roots)
+    target = build_key(target) or source
     if target not in BUILD_NAMES:
-        raise UsageError("Unsupported --target-build.")
+        raise UsageError("Unsupported --target.")
     sites = _sites(raw, source)
     chains = _lift(sites, source, target, ref)
     fasta = find_local_fasta_for_build(target, ref)

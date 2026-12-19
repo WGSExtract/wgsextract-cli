@@ -524,15 +524,17 @@ class MicroarrayToVcfParams(Params):
     COMMAND = "microarray to-vcf"
 
     input: Path = input_param("Microarray RAW file (plain text, .gz or .zip).")
-    build: str | None = param(
+    source_build: str | None = param(
         None,
         help="Source build when not declared; never assumed. Conflicting evidence is rejected.",
-        cli_type=_build_type("--build"),
+        cli_type=_build_type("--source-build"),
+        metavar="BUILD",
     )
-    target_build: str | None = param(
+    target: str | None = param(
         None,
         help="Opt-in destination build using local chains (default: keep source build).",
-        cli_type=_build_type("--target-build"),
+        cli_type=_build_type("--target"),
+        metavar="BUILD",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")

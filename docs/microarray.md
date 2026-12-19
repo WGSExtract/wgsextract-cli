@@ -323,13 +323,13 @@ imputation. It reads the same plain text, gzip and ZIP vendor exports as
 
 ```sh
 wgsextract microarray to-vcf --input genome.txt
-wgsextract microarray to-vcf --input genome.txt --build 37 --ref GRCh37.fa
-wgsextract microarray to-vcf --input genome.txt --target-build 38 --ref GRCh38.fa
+wgsextract microarray to-vcf --input genome.txt --source-build 37 --ref GRCh37.fa
+wgsextract microarray to-vcf --input genome.txt --target 38 --ref GRCh38.fa
 ```
 
 The default keeps the source build. An unambiguous exact chip-coordinate
 fingerprint takes precedence over a contradictory header, with a warning.
-Otherwise the build must be declared in the file or supplied with `--build`;
+Otherwise the build must be declared in the file or supplied with `--source-build`;
 assumed defaults and closest-revision guesses are not used. Conflicting explicit
 builds are rejected. Same-build local chip templates, when available, are checked
 for conflicting marker coordinates. Without such a template, a declared build
@@ -340,7 +340,7 @@ REF comes from a matching indexed local FASTA (`--ref`) or the packaged build 37
 or build 38 reference-base table. An explicit FASTA must have a recognizable
 matching build and an existing `.fai`; missing or non-ACGT reference sites appear
 only in the audit. Reference tables cover array sites, not every genome position.
-No reference downloads are started. Opt-in `--target-build` uses local chains,
+No reference downloads are started. Opt-in `--target` uses local chains,
 requiring a unique same-chromosome placement. Inversions complement calls once,
 after source strand correction; destination REF is looked up again. Unmapped,
 ambiguous and colliding placements remain in the audit, not the VCF.
@@ -351,7 +351,8 @@ flip: a forward `GG` call at REF `A` is `ALT=G,GT=1/1`. ALT contains only observ
 non-reference SNP bases; a hom-reference call may have `ALT=.`. There is no
 sequence-defined indel export in this version. No-calls, partial calls (`N`,
 `A-`), vendor I/D codes, unresolved strand and conflicting duplicate coordinates
-have missing GTs. Identical calls at a coordinate are deduplicated.
+have missing GTs. Identical calls at a coordinate are deduplicated. Marker IDs repeated across
+different coordinates are omitted from VCF IDs but retained in the audit.
 
 Without an independently matched probe rule, A/T and C/G heterozygotes and
 homozygotes whose base complements REF are masked as `palindrome_unresolved`.
