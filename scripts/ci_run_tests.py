@@ -185,9 +185,32 @@ def record_executed(
         print(f"Cannot share verified merge-group passes ({error}); main runs all.")
 
 
+def local_test_selection(base: str) -> str:
+    """Select committed, staged, unstaged and untracked changes from the branch base."""
+    from scripts.ci_select_tests import select_tests
+
+    merge_base = subprocess.check_output(
+        ["git", "merge-base", base, "HEAD"], text=True, encoding="utf-8"
+    ).strip()
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", merge_base, "--"]
+    )
+    untracked = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"]
+    )
+    paths = sorted(set((changed + untracked).decode("utf-8").split("\0")) - {""})
+    selected = select_tests(paths)
+    return selected if isinstance(selected, str) else json.dumps(selected)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--selection", default="all")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--selection", default="all")
+    selection.add_argument(
+        "--diff-base",
+        help="Select local changes (including uncommitted files) from this base.",
+    )
     parser.add_argument(
         "--cache-job",
         help="Partition identity (OS, tier, shard, flags) for dependency hashes.",
@@ -240,7 +263,9 @@ def main() -> None:
             "--cache-read, --cache-record, --cache-junit, --record-executed, "
             "--scope and --summary need --cache-job"
         )
-    targets = test_targets(args.selection)
+    targets = test_targets(
+        local_test_selection(args.diff_base) if args.diff_base else args.selection
+    )
     current: Fingerprint | None = None
     skipped: dict[str, str] = {}
     if args.cache_job and targets != []:

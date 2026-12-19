@@ -191,8 +191,8 @@ git switch -c my-change
 # edit code
 just run inspect --input sample.bam   # try the CLI from this checkout
 just test -n auto --dist loadgroup tests/test_my_area.py  # focused parallel tests
-just check                            # format, lint, typecheck, parallel tests (-n auto)
-just ci                               # read-only CI checks + parallel tests (-n auto) + fake e2e
+just check                            # format, lint, typecheck, diff-selected tests (-n logical)
+just ci                               # read-only CI checks + parallel tests (-n logical) + fake e2e
 git commit -am "Describe the change"
 gh pr create --fill
 ```
@@ -211,7 +211,7 @@ Developer tasks select `dev` automatically:
 | Task | What it runs |
 | :--- | :--- |
 | `pixi run test` | Unit/integration tests, excluding end-to-end suites (pass `-n auto --dist loadgroup` for full runs) |
-| `pixi run test-ci` | Parallel tests (`-n auto --dist loadgroup`), timings/JUnit and scratch under `out/` |
+| `pixi run test-ci` | Parallel tests (`-n logical --dist loadgroup`), timings/JUnit and scratch under `out/` |
 | `pixi run smoke-test` | CLI smoke; `smoke-test-full` adds full-genome/pet tests |
 | `pixi run test-e2e` | Real-data end-to-end suites |
 | `pixi run test-e2e-fake` | Generated-data end-to-end (`pytest --fake-data`), also CI on Linux/macOS/Windows |
@@ -225,10 +225,14 @@ Developer tasks select `dev` automatically:
 
 With [just](https://github.com/casey/just), `just run <args>` runs the CLI.
 `just test`, `lint`, `fmt` and `typecheck` are aliases; `just check` runs
-formatting, lint, typecheck and parallel tests (`-n auto --dist loadgroup`);
-`just ci` runs lint/type checks, parallel tests (`-n auto --dist loadgroup`)
+formatting, lint, typecheck and diff-selected tests (`-n logical --dist loadgroup`);
+`just ci` runs lint/type checks, parallel tests (`-n logical --dist loadgroup`)
 and generated small/full-genome integration without formatting,
-keeping pytest scratch under `out/`.
+keeping pytest scratch under `out/`. `just check` uses the normal affected-test
+selector against the merge base with `origin/main`, including staged, unstaged
+and untracked files. Unknown inputs retain the full-suite fallback; an empty
+selection does not launch pytest. `test-ci` uses one worker per logical CPU and
+`loadgroup` scheduling for both local selections and hosted runs.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only
 environment runs Ruff, workflows and strict mypy without reference downloads;

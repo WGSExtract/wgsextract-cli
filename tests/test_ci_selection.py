@@ -3642,3 +3642,55 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
     assert "tests/test_reads_only.py" in select_tests(
         [f"{app}/cli/registration/vcf.py"], repository=root
     )
+
+
+def test_2841_local_selection_includes_all_worktree_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """just check must see work not yet committed, including new test modules."""
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.org"], check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], check=True)
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for name in ("committed", "staged", "unstaged", "deleted"):
+        (tests / f"test_{name}.py").write_text(
+            "def test_case(): pass\n", encoding="utf-8"
+        )
+    subprocess.run(["git", "add", "."], check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], check=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    (tests / "test_committed.py").write_text(
+        "def test_changed(): pass\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "commit", "-qam", "topic"], check=True)
+    for name in ("staged", "unstaged", "untracked"):
+        (tests / f"test_{name}.py").write_text(
+            "def test_changed(): pass\n", encoding="utf-8"
+        )
+    subprocess.run(["git", "add", "tests/test_staged.py"], check=True)
+    (tests / "test_deleted.py").unlink()
+    selected = ci_run_tests.local_test_selection(base)
+    # Deleted/unknown inputs may conservatively select the full suite.
+    assert selected == "all" or {
+        f"tests/test_{name}.py"
+        for name in ("committed", "staged", "unstaged", "untracked")
+    } <= set(json.loads(selected))
+
+
+def test_2841_local_check_and_test_ci_use_selected_logical_workers() -> None:
+    import tomllib
+
+    tasks = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))["feature"][
+        "dev"
+    ]["tasks"]
+    # contract: logical CPUs and loadgroup preserve CI worker/group behavior.
+    assert "-n logical --dist loadgroup" in tasks["test-ci"]
+    check = (
+        (ROOT / "justfile")
+        .read_text(encoding="utf-8")
+        .split("check: fmt lint typecheck\n", 1)[1]
+        .split("\n\n", 1)[0]
+    )
+    assert "ci_run_tests.py --diff-base origin/main" in check

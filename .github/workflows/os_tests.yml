@@ -251,8 +251,7 @@ jobs:
           QUEUE_DEDUPE: ${{ inputs.queue-dedupe }}
           MERGE_GROUP_RUN: ${{ steps.merge-group.outcome == 'success' && steps.merge-group.outputs.run || '' }}
           SYMBOL_DISABLED: ${{ vars.CI_DISABLE_SYMBOL_SELECTION }}
-        # -n logical overrides test-ci's -n auto: with psutil installed, auto
-        # counts physical cores, two of the four vCPUs on hosted x64 runners (#1305).
+        # Keep logical CPU parallelism explicit, matching test-ci (#1305).
         run: |
           args=(-n logical)
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
