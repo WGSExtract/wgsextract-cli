@@ -281,3 +281,23 @@ def test_assume_reference_missing_calls_score_zero(tmp_path, assume_reference):
         assert [
             (branch["positives"], branch["negatives"]) for branch in candidate["path"]
         ] == [(0, 0), (0, 0), (1, 1)]
+
+
+@pytest.mark.parametrize("tree_links", [False, True])
+def test_cli_clade_finder_tree_links_use_terminal_marker(
+    tmp_path, native_tables, tree_links
+):
+    from tests.cli_helpers import run_wgsextract
+
+    source = tmp_path / "sample.dfna"
+    source.write_text(">chrY\n" + "N" * 129 + "G" + "N" * 50 + "\n")
+    result = CommandResult(command="lineage y")
+    with collecting(result):
+        run_wgsextract(
+            "lineage", "y", "--input", str(source), "--build", "hg38",
+            "--outdir", str(tmp_path / "results"), "--force", "--engine", "clade-finder",
+            *(["--tree-links"] if tree_links else []),
+        )  # fmt: skip
+    assert result.metrics["haplogroup"] == "R1b1"
+    assert ("https://www.yfull.com/tree/M-leaf/" in result.text) is tree_links
+    assert "https://www.yfull.com/tree/R1b1/" not in result.text

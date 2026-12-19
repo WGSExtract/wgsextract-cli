@@ -186,9 +186,9 @@ root to that clade and compute:
 `score = terminal positive SNP count - negative SNP count on the entire path`
 
 The negative count includes ancestral calls at the terminal clade itself.
-Ancestor positives do not add to the score. Missing calls count as zero, including absent sites under
-`--assume-reference`;
-untested descendants are not candidates. The same native evidence filtering
+Ancestor positives do not add to the score. Missing calls count as zero,
+including absent sites under `--assume-reference`; untested descendants are
+not candidates. The same native evidence filtering
 excludes approximate placements and recurrent positions. Scores can be zero
 or negative; all maximum-scoring candidates are retained, sorted by name.
 A tie is reported as a tie with no single haplogroup, not broken by tree depth.

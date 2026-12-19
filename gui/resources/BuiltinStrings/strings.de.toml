@@ -1096,7 +1096,7 @@
 "next.data.choice.y-67" = "Y-67"  # i18n-ignore
 "next.data.choice.yfiler-plus" = "Yfiler Plus"  # i18n-ignore
 "next.data.choice.yfull-mtree-rcrs" = "YFull MTree (rCRS)"  # i18n-ignore
-"next.data.choice.yleaf-scoring" = "Yleaf scoring"  # i18n-ignore
+"next.data.choice.yleaf-scoring" = "Yleaf-Bewertung"  # i18n-source-hash:e4cd6308
 "next.data.choice.ystr-extended" = "Erweitertes Y-STR-Panel (nicht kalibriert)"  # i18n-source-hash:1f486cae
 "next.data.convert.bam" = "BAM"  # i18n-ignore
 "next.data.convert.cram" = "CRAM"  # i18n-ignore
