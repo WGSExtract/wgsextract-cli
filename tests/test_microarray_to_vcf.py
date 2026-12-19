@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import csv
 import gzip
+import subprocess
 import zipfile
 from collections.abc import Iterator
 from contextvars import Context
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -17,14 +19,15 @@ from tests.microarray_template_cache import (
     packaged_templates as packaged_templates,
 )
 from wgsextract_cli import api
-from wgsextract_cli.core.microarray import revisions
+from wgsextract_cli.core.microarray import ref_bases, revisions
 from wgsextract_cli.core.microarray.raw_parse import parse_raw_file
 from wgsextract_cli.core.microarray.raw_vcf_export import (
     check_template_coordinates,
     checked_source_build,
     export_raw_vcf,
 )
-from wgsextract_cli.core.utils import UsageError, run_command
+from wgsextract_cli.core.microarray.ref_bases import fetch_fasta_bases
+from wgsextract_cli.core.utils import ToolExecutionError, UsageError, run_command
 
 pytestmark = needs_htslib
 
@@ -414,6 +417,7 @@ def test_prefixed_fasta_contigs_duplicate_ids_and_haploid_calls(tmp_path: Path) 
             )
         ),
         encoding="utf-8",
+        newline="\n",
     )
     run_command(["samtools", "faidx", str(fasta)])
     raw = _raw(
@@ -833,3 +837,122 @@ def test_missing_samtools_without_packaged_build_names_dependency(
             source_build="36",
             ref=str(fasta),
         )
+
+
+def _write_wrapped_fasta(path: Path, contigs: dict[str, str]) -> None:
+    path.write_text(
+        "".join(
+            f">{name}\n"
+            + "".join(f"{seq[i : i + 60]}\n" for i in range(0, len(seq), 60))
+            for name, seq in contigs.items()
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("compression", ["plain", "bgzf"])
+def test_fetch_fasta_bases_matches_direct_sequence_reads(
+    tmp_path: Path, compression: str
+) -> None:
+    """Sorted, merged faidx lookups (#2863) return exactly the uppercase A/C/G/T
+    bases a direct read of each requested position gives."""
+    cycle = "ACGTacgtNNRacgTTGCA"
+    contigs = {
+        "chr1": (cycle * 400)[:7000],
+        "chr2": ("ggccAATT" * 300)[:2300],
+        "chrX": ("TTTTnnnnACGT" * 100)[:1150],
+        "chrM": ("CAGT" * 4143)[:16569],
+        "chrUn_extra": "ACGT" * 10,
+    }
+    fasta = tmp_path / "GRCh37.fa"
+    _write_wrapped_fasta(fasta, contigs)
+    if compression == "bgzf":
+        run_command(["bgzip", "-f", str(fasta)])
+        fasta = fasta.with_name("GRCh37.fa.gz")
+    run_command(["samtools", "faidx", str(fasta)])
+    requested = {
+        # Unsorted with duplicates, sites both closer and farther than the
+        # merge gap, plus out-of-range positions that must be ignored.
+        "1": [6999, 5, 1, 7000, 64, 3000, 5, 0, 7001, 65, 129, 2, 3, 4, 9, 11, 12],
+        "X": [1150, 1, 5, 6, 9, 700, 5],
+        "2": [2300, 2, 1, 900, 901, 902, 2400],
+        "MT": [1, 16569, 8000],
+        "Y": [10, 20],
+        "22": [1],
+    }
+    bases = fetch_fasta_bases(fasta, requested)
+    by_norm = {"1": "chr1", "2": "chr2", "X": "chrX", "MT": "chrM"}
+    expected = {
+        (norm, pos): contigs[by_norm[norm]][pos - 1].upper()
+        for norm, positions in requested.items()
+        if norm in by_norm
+        for pos in positions
+        if 1 <= pos <= len(contigs[by_norm[norm]])
+        and contigs[by_norm[norm]][pos - 1].upper() in "ACGT"
+    }
+    assert bases == expected
+    assert ("1", 9) not in bases  # N stays unknown
+    assert ("1", 11) not in bases  # so does an IUPAC ambiguity code
+    assert ("1", 5) in bases  # lowercase soft-masked base is uppercased
+    assert ("X", 5) not in bases  # lowercase n stays unknown
+    assert not any(norm == "Y" for norm, _ in bases)
+
+
+def test_fetch_fasta_bases_skips_non_rcrs_mitochondrion(tmp_path: Path) -> None:
+    fasta = tmp_path / "hg19.fa"
+    _write_wrapped_fasta(fasta, {"chr1": "ACGT" * 50, "chrM": "A" * 16571})
+    run_command(["samtools", "faidx", str(fasta)])
+    bases = fetch_fasta_bases(fasta, {"MT": [1, 2], "1": [200, 1]})
+    assert bases == {("1", 1): "A", ("1", 200): "T"}
+
+
+def _faidx_spy(
+    monkeypatch: pytest.MonkeyPatch, fail_contig: str | None = None
+) -> list[str]:
+    """Record the contig of each ``samtools faidx`` call, failing ``fail_contig``."""
+    contigs: list[str] = []
+    real_run_command = ref_bases.run_command
+
+    def spy(
+        cmd: list[str], *args: Any, stdin: BinaryIO, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        regions = stdin.read().decode().splitlines()
+        stdin.seek(0)
+        contig = regions[0].rsplit(":", 1)[0]
+        assert all(region.rsplit(":", 1)[0] == contig for region in regions)
+        contigs.append(contig)
+        if contig == fail_contig:
+            raise ToolExecutionError(1, cmd, "", "faidx failed")
+        return real_run_command(cmd, *args, stdin=stdin, **kwargs)
+
+    monkeypatch.setattr(ref_bases, "run_command", spy)
+    return contigs
+
+
+@pytest.fixture
+def three_contig_fasta(tmp_path: Path) -> Path:
+    fasta = tmp_path / "GRCh37.fa"
+    _write_wrapped_fasta(
+        fasta, {"chr1": "ACGT" * 500, "chr2": "GGCC" * 500, "chrX": "TTAA" * 500}
+    )
+    run_command(["samtools", "faidx", str(fasta)])
+    return fasta
+
+
+def test_fetch_fasta_bases_reads_each_contig_in_one_faidx_call(
+    three_contig_fasta: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contigs = _faidx_spy(monkeypatch)
+    # Sites far apart stay separate regions but share one call per contig.
+    requested = {"1": list(range(1, 2001, 100)), "X": [1, 1000, 2000], "2": [7]}
+    bases = fetch_fasta_bases(three_contig_fasta, requested)
+    assert sorted(contigs) == ["chr1", "chr2", "chrX"]
+    assert len(bases) == 24
+
+
+def test_fetch_fasta_bases_failed_contig_leaves_only_its_sites_unknown(
+    three_contig_fasta: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _faidx_spy(monkeypatch, fail_contig="chr2")
+    bases = fetch_fasta_bases(three_contig_fasta, {"1": [1, 2], "2": [1, 2], "X": [3]})
+    assert bases == {("1", 1): "A", ("1", 2): "C", ("X", 3): "A"}

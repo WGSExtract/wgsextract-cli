@@ -21,6 +21,7 @@ import os
 import re
 import struct
 import subprocess
+import tempfile
 from array import array
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping
@@ -53,9 +54,7 @@ _NCBI36_NAME_RE = re.compile(
     r"(?<![a-z0-9])(?:hg18|ncbi36|build36|b36)(?![a-z0-9])", re.I
 )
 _NCBI36_ALIASES = frozenset({"hg18", "ncbi36", "build36", "build 36", "b36", "36"})
-_INTERVAL_MERGE_GAP = 65_536
-_INTERVAL_MAX_SPAN = 1_048_576
-_REGION_BATCH_SIZE = 200
+_INTERVAL_MERGE_GAP = 64
 _BASES = "ACGT"
 _BASE_TO_CODE = {"A": 0, "C": 1, "G": 2, "T": 3}
 PRIMARY_CHROMS: tuple[str, ...] = (*(str(i) for i in range(1, 23)), "X", "Y", "MT")
@@ -408,15 +407,18 @@ def find_local_fasta_for_build(
     return None
 
 
-def _merge_bounded_intervals(
+def _merge_nearby_positions(
     positions: list[int],
 ) -> list[tuple[int, int, list[int]]]:
-    """Group sorted 1-based positions into bounded ``(start, end, sites)`` intervals."""
+    """Group sorted 1-based positions into short ``(start, end, sites)`` intervals.
+
+    Only sites at most ``_INTERVAL_MERGE_GAP`` apart share an interval, so
+    ``samtools faidx`` returns little more than the requested bases."""
     intervals: list[tuple[int, int, list[int]]] = []
     start = end = positions[0]
     bucket = [positions[0]]
     for pos in positions[1:]:
-        if pos - end <= _INTERVAL_MERGE_GAP and pos - start < _INTERVAL_MAX_SPAN:
+        if pos - end <= _INTERVAL_MERGE_GAP:
             end = pos
             bucket.append(pos)
         else:
@@ -455,36 +457,40 @@ def _fetch_contig_intervals(
     positions: list[int],
     results: dict[tuple[str, int], str],
 ) -> None:
-    """Query positions using bounded merged intervals in batches via ``samtools faidx``."""
-    intervals = _merge_bounded_intervals(positions)
-    for batch_start in range(0, len(intervals), _REGION_BATCH_SIZE):
-        batch = intervals[batch_start : batch_start + _REGION_BATCH_SIZE]
-        regions = [f"{fasta_contig}:{start}-{end}" for start, end, _ in batch]
-        by_region = {
-            f"{fasta_contig}:{start}-{end}": (start, sites)
-            for start, end, sites in batch
-        }
+    """Query one contig's positions with a single ``samtools faidx`` call.
+
+    The region list goes through stdin (``-r -``): passed as arguments, a
+    whole contig's regions in one call would exceed Windows command-line
+    limits."""
+    by_region = {
+        f"{fasta_contig}:{start}-{end}": (start, sites)
+        for start, end, sites in _merge_nearby_positions(positions)
+    }
+    with tempfile.TemporaryFile() as region_list:
+        region_list.write("".join(f"{region}\n" for region in by_region).encode())
+        region_list.seek(0)
         try:
             proc = run_command(
-                [samtools, "faidx", str(fasta_path), *regions],
+                [samtools, "faidx", "-r", "-", str(fasta_path)],
                 capture_output=True,
                 check=True,
+                stdin=region_list,
             )
         except (OSError, subprocess.SubprocessError) as error:
-            logging.debug("samtools faidx batch failed for %s: %s", fasta_contig, error)
-            continue
-        current_key: str | None = None
-        seq_chunks: list[str] = []
-        for line in proc.stdout.splitlines():
-            if line.startswith(">"):
-                _flush_interval_bases(
-                    current_key, by_region, seq_chunks, norm_chrom, results
-                )
-                current_key = line[1:].strip().split(None, 1)[0]
-                seq_chunks = []
-            elif current_key is not None:
-                seq_chunks.append(line.strip())
-        _flush_interval_bases(current_key, by_region, seq_chunks, norm_chrom, results)
+            logging.debug("samtools faidx failed for %s: %s", fasta_contig, error)
+            return
+    current_key: str | None = None
+    seq_chunks: list[str] = []
+    for line in proc.stdout.splitlines():
+        if line.startswith(">"):
+            _flush_interval_bases(
+                current_key, by_region, seq_chunks, norm_chrom, results
+            )
+            current_key = line[1:].strip().split(None, 1)[0]
+            seq_chunks = []
+        elif current_key is not None:
+            seq_chunks.append(line.strip())
+    _flush_interval_bases(current_key, by_region, seq_chunks, norm_chrom, results)
 
 
 def fetch_fasta_bases(
