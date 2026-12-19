@@ -12,7 +12,7 @@ from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.online_only_helpers import _offline
 from wgsextract_cli.api import use_config
-from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
+from wgsextract_cli.api._specs.annotate import AnnotateChainParams
 from wgsextract_cli.commands.annotate.chain import run_chain_annotate
 from wgsextract_cli.commands.dev.benchmark.execution import _run_cli_step
 from wgsextract_cli.commands.workflow._types import AnalyzeJob

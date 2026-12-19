@@ -5,14 +5,14 @@ import argparse
 from wgsextract_cli.api._cli_args import add_typed_subcommand
 from wgsextract_cli.api._specs.call import CallMtParams, CallYParams
 from wgsextract_cli.api._specs.call_clair3_onnx import CallClair3OnnxParams
-from wgsextract_cli.api.vcf_specs.calling import (
+from wgsextract_cli.api._specs.call_variants import (
     CallAllParams,
     CallCnvParams,
+    CallImputeParams,
     CallPhaseParams,
     CallSmallParams,
     CallSvParams,
 )
-from wgsextract_cli.api.vcf_specs.files import CallImputeParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP

@@ -114,6 +114,10 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
     for module in (
         "api._specs.reads.extract",
         "api._specs.call",
+        "api._specs.call_variants",
+        "api._specs.annotate",
+        "api.vcf_specs.files",
+        "api.vcf_specs.shared",
         "api._specs.call_clair3_onnx",
         "api._specs.tools_model_clair3_onnx",
         "api._specs.consensus",

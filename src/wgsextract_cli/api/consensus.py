@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
+from wgsextract_cli.api._runtime import CancelToken, ProgressCallback, execute
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusApplyParams as ConsensusApplyParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusCompareParams as ConsensusCompareParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusDfastaParams as ConsensusDfastaParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusHfastaParams as ConsensusHfastaParams,
+)
 from wgsextract_cli.api._specs.consensus import ConsensusMtParams as ConsensusMtParams
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusPhaseParams as ConsensusPhaseParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusToGvcfParams as ConsensusToGvcfParams,
+)
 from wgsextract_cli.core.results import CommandResult
-
-from ._runtime import CancelToken, ProgressCallback, execute
-from ._specs.consensus import ConsensusCompareParams as ConsensusCompareParams
-from ._specs.consensus import ConsensusDfastaParams as ConsensusDfastaParams
-from ._specs.consensus import ConsensusHfastaParams as ConsensusHfastaParams
-from ._specs.consensus import ConsensusPhaseParams as ConsensusPhaseParams
-from ._specs.consensus import ConsensusToGvcfParams as ConsensusToGvcfParams
-from .vcf_specs.files import ConsensusApplyParams as ConsensusApplyParams
 
 
 def mt(

@@ -14,8 +14,8 @@ from typing import Literal, Protocol, TypeVar
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.vcf_specs.calling import VcfIndelParams, VcfSnpParams
-from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
+from wgsextract_cli.api._specs.annotate import AnnotateCustomParams
+from wgsextract_cli.api._specs.call_variants import VcfIndelParams, VcfSnpParams
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import read_scope, ultima
 from wgsextract_cli.core.alignment.health import warn_about_alignment

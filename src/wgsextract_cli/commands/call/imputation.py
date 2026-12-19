@@ -30,7 +30,7 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf_specs.files import CallImputeParams
+from wgsextract_cli.api._specs.call_variants import CallImputeParams
 from wgsextract_cli.core import imputation_panel
 from wgsextract_cli.core.alignment.memory import available_memory
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples

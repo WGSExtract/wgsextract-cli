@@ -67,7 +67,7 @@
   "src/wgsextract_cli/api/_runtime.py": {
     "UP047": 4
   },
-  "src/wgsextract_cli/api/vcf_specs/calling.py": {
+  "src/wgsextract_cli/api/_specs/call_variants.py": {
     "UP040": 1
   },
   "src/wgsextract_cli/api/vcf_specs/shared.py": {

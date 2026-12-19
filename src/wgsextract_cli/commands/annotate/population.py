@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import (
+from wgsextract_cli.api._specs.annotate import (
     AnnotateGnomadParams,
     AnnotatePhylopParams,
 )

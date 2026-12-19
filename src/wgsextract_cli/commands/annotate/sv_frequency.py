@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import AnnotateGnomadSvParams
+from wgsextract_cli.api._specs.annotate import AnnotateGnomadSvParams
 from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context, resource
 from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.core import gnomad_sv

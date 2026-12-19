@@ -15,7 +15,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf_specs.calling import DEEPVARIANT_STEPS, VcfDeepvariantParams
+from wgsextract_cli.api._specs.call_variants import (
+    DEEPVARIANT_STEPS,
+    VcfDeepvariantParams,
+)
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_reference import (
     clear_cram_reference_caches,

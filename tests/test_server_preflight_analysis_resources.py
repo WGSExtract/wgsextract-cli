@@ -17,7 +17,7 @@ from tests.consent_worker import recorded_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
 from tests.server_helpers import _serve
-from wgsextract_cli.api.vcf_specs.annotations import AnnotateCaddParams
+from wgsextract_cli.api._specs.annotate import AnnotateCaddParams
 from wgsextract_cli.core import (
     aadr_resources,
     annotation_resources,

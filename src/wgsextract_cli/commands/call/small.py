@@ -1,6 +1,6 @@
 """Run the selected small-variant caller without changing its outputs."""
 
-from wgsextract_cli.api.vcf_specs.calling import (
+from wgsextract_cli.api._specs.call_variants import (
     CallSmallParams,
     VcfClair3Params,
     VcfDeepvariantParams,
