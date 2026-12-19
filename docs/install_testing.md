@@ -32,6 +32,81 @@ images, downloads, SSH key) lives in the **main checkout's** `out/installlab`,
 shared by every git worktree: base images take hours to build, and a linked
 worktree's `out/` is deleted with the worktree.
 
+## Local VMs on owned hosts
+
+Use the existing `windows` target on x86_64 Linux with KVM and `macos` on
+Apple silicon with Tart (see [Targets](#targets)). These are disposable install
+guests, not the persistent development guests used for
+[remote certification](ci_routing.md#remote-certification-on-owned-hosts).
+Keep SSH aliases, host paths and VM launch helpers in private host configuration.
+
+Prepare from a task worktree with locked default/dev environments and the
+[target prerequisites](#targets) already installed. Put the lab's Python,
+samtools and bcftools on the noninteractive host PATH too. Preparation can take
+hours for downloads, Windows media conversion, or macOS Command Line Tools;
+reserve CPU, memory and disk through the host's resource coordinator for the
+whole command, including the VM lifetime. Use a detached driver with logs and
+actual exit markers under `out/`, failure notification and an owned completion
+watcher. A launched unit is not a prepared base or a passing run.
+
+For example, after checking available host capacity, wrap each command below
+with `agent-coord run --cores 4 --mem 12G --label "Install Lab" --` (size the
+lease for the host and guest; this is not a universal minimum):
+
+```sh
+python scripts/installlab/lab.py prepare windows
+python scripts/installlab/lab.py prepare windows-gui
+python scripts/installlab/lab.py run windows
+python scripts/installlab/lab.py run windows --gui-installer out/artifacts/setup.exe --cli-from-tree
+```
+
+Prepare Windows CLI first, then its GUI layer; reuse both for subsequent runs.
+Do not rerun preparation over a valid base just to start another test: it
+replaces the named base. The lab reuses an existing `win11-x64.iso` in the
+shared `out/installlab/windows-x64/`. Retain the media's SHA-256 and provenance;
+reuse it only when verified against a trusted digest and compatible with
+this revision's unattended-install contract: the expected architecture,
+boot-without-prompt media and `sources/install.wim` with Windows Pro at index 1.
+A verified retail ISO is not automatically compatible. If that contract is not
+established, let the lab build its default UUP media. The virtio ISO is reused
+only if its SHA-256 matches the lab pin. There is no local-ISO command-line flag.
+
+On macOS, similarly wrap `prepare macos`, `run macos`, and
+`run macos --gui-repo gui --dmg out/artifacts/app.dmg`. Add the **same shared
+coordinator lock**, for example `--lock wgsextract-macos-vms`, to every macOS
+Lab prepare/run and persistent certification VM launcher. Apple's license
+allows at most two concurrent macOS VMs per Mac; serializing these operations
+with one lock keeps them within that limit. The lab does not take this
+coordinator lock itself. A persistent guest must hold it until fully stopped,
+not just until its launcher returns.
+
+For a retained guest, request shutdown inside macOS with
+`sync; sudo -n shutdown -h now` (where noninteractive sudo is configured) and
+wait for Tart to report it stopped before releasing the lock. `tart stop` can lose writes made just
+before it; do not treat it as proof that setup receipts, reference links or
+cleanup acknowledgements reached disk. Keep any forced-stop warning in the
+run evidence and verify persistence after reboot.
+
+### Compare with hosted Install Lab
+
+Use the same source SHA, app artifact SHA-256, CLI source mode
+(`--cli-from-tree` versus the app's pinned CLI), and, for published apps,
+[release contract](#in-ci). Keep each run's `lab-run.json`, `verdict.json`, logs
+and state snapshots under `out/`. Compare CLI with CLI and app with app by
+check name and failed detail, especially `state.uninstall_restores_baseline`;
+record missing evidence and local-only or hosted-only checks, not just totals.
+Hosted Windows evidence is uploaded before `windows-judge`, so its verdict and
+mutation results are in that job's log; downloaded evidence can also be judged
+with the matching source checkout.
+
+The local Windows 11 `windows` guest differs from hosted Windows Server's
+`windows-host`; macOS uses a fresh Tart clone rather than a hosted account.
+Record those target and measured-noise differences. Matching ordinary verdicts
+does not claim the hosted sabotage and mutation checks ran locally. Preserve
+failures without changing the oracle, inventory or noise lists to make results
+agree. Hosted Install Lab remains the required gate; local runs do not replace
+it.
+
 ## SSH keys
 
 The lab logs into its VMs with its own key. The macOS base image trusts

@@ -1289,14 +1289,7 @@ def _git_commit_in(root: Path, message: str) -> None:
 
 
 def _ready_router_outputs(root: Path, base: str) -> dict[str, str]:
-    stdout = _run_ci_changes_in_process(
-        root,
-        "--base",
-        base,
-        "--head",
-        "HEAD",
-        "--ready",
-    )
+    stdout = _run_router_in_process(root, base, "--ready")
     return dict(line.split("=", 1) for line in stdout.splitlines())
 
 

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -306,11 +307,28 @@ func TestInterleavingEnsureStartedCoalescesWithConcurrentStop(t *testing.T) {
 }
 
 // TestInterleavingStopOnlyAddrIgnoresNewGenerationAndConcurrentStopCoalesces verifies
-// two #2232 restart edge cases: a delayed Stop(ctx, staleAddr) never terminates a newly
-// started server generation, and concurrent Stop(ctx, nil) calls coalesce cleanly on the
-// active run's exit channel.
+// #2232 restart edge cases: stale-address stops leave the replacement alone, a stop
+// timeout retains the live process's startup barrier, and concurrent stops coalesce.
 func TestInterleavingStopOnlyAddrIgnoresNewGenerationAndConcurrentStopCoalesces(t *testing.T) {
-	pm := runner.NewProcessManager(runner.ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
+	terminationEntered := make(chan struct{})
+	releaseTermination := make(chan struct{})
+	var holdTermination atomic.Bool
+	var enteredOnce, releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseTermination) }) }
+	pm := runner.NewProcessManager(runner.ProcessManagerOptions{
+		TerminationGrace: 200 * time.Millisecond,
+		TerminateTree: func(ctx context.Context, pid int, grace time.Duration) error {
+			if holdTermination.Load() {
+				enteredOnce.Do(func() { close(terminationEntered) })
+				select {
+				case <-releaseTermination:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return runner.TerminateProcessTree(ctx, pid, grace)
+		},
+	})
 
 	mgr := NewManager(Options{
 		Spec:           Spec{Command: helperPostReadyErrorCommand(t), StartupTimeout: 5 * time.Second},
@@ -348,7 +366,26 @@ func TestInterleavingStopOnlyAddrIgnoresNewGenerationAndConcurrentStopCoalesces(
 		}
 	}
 
-	// Race 3 concurrent Stop(nil) callers on gen2 from a channel barrier; all must succeed cleanly.
+	// Exhaust the stop wait budget while OS termination is held before touching gen2.
+	// The child is still alive: a timeout must not make a replacement startable.
+	defer release()
+	holdTermination.Store(true)
+	stopTimeout := mgr.opts.StopTimeout
+	mgr.opts.StopTimeout = time.Nanosecond
+	if err := mgr.Stop(context.Background(), addr2); !errors.Is(err, ErrJobServerStopping) {
+		t.Fatalf("held termination must time out, got %v", err)
+	}
+	<-terminationEntered
+	addr, startErr := mgr.EnsureStarted(context.Background())
+	mgr.opts.StopTimeout = stopTimeout
+	if !errors.Is(startErr, ErrJobServerStopping) || addr != nil {
+		t.Fatalf("replacement started before timed-out stop confirmed exit: addr=%v err=%v", addr, startErr)
+	}
+	if got := pm.ActiveCount(); got != 1 {
+		t.Fatalf("expected the original process to remain tracked during timed-out stop, got %d", got)
+	}
+
+	// Race 3 concurrent Stop(nil) callers on the same stopping gen2; all must succeed.
 	const stoppers = 3
 	start := make(chan struct{})
 	errs := make([]error, stoppers)
@@ -362,6 +399,7 @@ func TestInterleavingStopOnlyAddrIgnoresNewGenerationAndConcurrentStopCoalesces(
 		}(i)
 	}
 	close(start)
+	release()
 	wg.Wait()
 
 	for i, serr := range errs {
