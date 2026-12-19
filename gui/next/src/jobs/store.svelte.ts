@@ -194,6 +194,12 @@ export function createJobsStore(api: JobsApi) {
 
   function handleGlobalEvent(event: GlobalStreamUpdate) {
     const id = event.jobId;
+    if (event.type === "removed") {
+      updates.delete(id);
+      last.delete(id);
+      if (jobs.has(id)) void reconcile(false);
+      return;
+    }
     if (event.type === "progress") {
       const seq = event.progress.seq;
       if (seq !== undefined) {

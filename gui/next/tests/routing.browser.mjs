@@ -551,6 +551,10 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
         const found = allJobs.get(id);
         return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: "not_found" } });
       });
+      // Registered after the catch-all so it wins: the passive jobs stream is not a job lookup.
+      await page.route("**/api/next/jobs/events*", (route) =>
+        route.fulfill({ status: 200, contentType: "text/event-stream", body: "" })
+      );
 
       // 1. Tools receipt link with a listed-vs-cached 8-char collision rejects lookup without fetching either job.
       await page.goto(`${url}/next/task/check?tool=coverage-sample&op=qc%2Fcoverage&receipt=12345678`, {

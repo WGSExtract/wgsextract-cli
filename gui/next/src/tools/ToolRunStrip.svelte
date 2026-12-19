@@ -56,8 +56,10 @@
   });
   const running = $derived(merged?.status === "running");
   const progressClaims = getProgressClaims();
-  $effect(() => (!unavailable && running ? progressClaims.claim(id) : undefined));
   const active = $derived(merged?.status === "queued" || running);
+  // The strip has no polling of its own: a failed shared jobs refresh leaves an unfinished job's status unknown.
+  const refreshFailed = $derived(unavailable || (jobsStore?.disconnected === true && (!current || active)));
+  $effect(() => (!refreshFailed && running ? progressClaims.claim(id) : undefined));
   const timeRunning = $derived(merged && elapsed(merged.started, merged.finished ?? now));
   const measured = $derived(fraction(merged?.progress));
   const summaryOutput = $derived(resultHeadline(merged) ?? output);
@@ -137,7 +139,7 @@
 
   async function stop() {
     confirm.close();
-    if (!active || stopping || unavailable) return;
+    if (!active || stopping || refreshFailed) return;
     stopping = true;
     stopError = "";
     try {
@@ -152,7 +154,7 @@
 
 <div class="summary">
   <div class="state" role="status" aria-atomic="true">
-    {#if unavailable}
+    {#if refreshFailed}
       <strong>{message("next.ui.tools.toolRunStrip.could-not-refresh-job-status")}</strong>
       <span>{message("next.ui.tools.toolRunStrip.open-jobs-to-check-the-latest")}</span>
     {:else if !current}
@@ -186,7 +188,7 @@
       {:else}<JobFailure job={current} inline />{/if}
     {/if}
   </div>
-  {#if !unavailable && active}
+  {#if !refreshFailed && active}
     {#if timeRunning}<span>
         {message("next.ui.tools.toolRunStrip.timerunning-elapsed", { timeRunning: timeRunning })}
       </span>{/if}
@@ -204,17 +206,17 @@
             : ""}
         </span>{/if}
     {/if}
-  {:else if !unavailable && current?.status === "succeeded" && finishedTime}
+  {:else if !refreshFailed && current?.status === "succeeded" && finishedTime}
     <span>{` · ${finishedTime}`}</span>
   {/if}
   {#if stopError}<span class="stop-error" role="alert">{stopError}</span>{/if}
 </div>
 <div class="actions">
-  {#if unavailable || !current || active}
+  {#if refreshFailed || !current || active}
     {#if active}<button
         class="ui-button"
         type="button"
-        disabled={unavailable || stopping || !!current?.cancel_requested}
+        disabled={refreshFailed || stopping || !!current?.cancel_requested}
         onclick={() => confirm.showModal()}
       >
         {message("next.ui.tools.toolRunStrip.stop")}

@@ -123,7 +123,8 @@ export interface Job
 export type ProgressUpdate = Progress & { seq?: number };
 export type StreamUpdate =
   { type: "progress"; progress: ProgressUpdate } | { type: "status"; status: JobStatus | "cancelling" };
-export type GlobalStreamUpdate = StreamUpdate & { jobId: string; op?: string; seq?: number };
+/** ``removed`` reports that a job left the job list, for example after another window removed its history. */
+export type GlobalStreamUpdate = (StreamUpdate | { type: "removed" }) & { jobId: string; op?: string; seq?: number };
 
 export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
@@ -681,7 +682,11 @@ export function decodeGlobalFrame(event: string, data: string, id?: string): Glo
     const seq =
       typeof record.seq === "number" && Number.isSafeInteger(record.seq) && record.seq >= 0 ? record.seq : parseSeq(id);
     const kind =
-      event === "progress" || event === "status" ? event : typeof record.type === "string" ? record.type : "";
+      event === "progress" || event === "status" || event === "removed"
+        ? event
+        : typeof record.type === "string"
+          ? record.type
+          : "";
     if (kind === "progress") {
       const progress = readProgress(record.progress ?? record);
       if (progress) return { jobId, op, seq, type: "progress", progress: { ...progress, seq } };
@@ -690,6 +695,7 @@ export function decodeGlobalFrame(event: string, data: string, id?: string): Glo
       const status = parseStreamStatus(record.status);
       if (status) return { jobId, op, seq, type: "status", status };
     }
+    if (kind === "removed") return { jobId, op, seq, type: "removed" };
   } catch {
     /* An incomplete or malformed frame supplies no progress. */
   }

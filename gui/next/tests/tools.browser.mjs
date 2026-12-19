@@ -852,18 +852,33 @@ test(
     const jobs = new Map();
     let count = 0;
     let stops = 0;
-    let cannotRefresh = false;
+    let listUnavailable = false;
     let logRequests = 0;
     const releaseLog = Promise.withResolvers();
+    const recorded = "wgsextract --network off qc coverage --quick --input '/resolved/reads file.bam'";
     await page.route(`**/v1/ops/${coverage}`, (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       const id = `sample-${++count}`;
       const created = new Date(Date.now() - 10_000).toISOString();
-      const job = { id, op: coverage, status: "running", started: created, created };
+      const invocation = { shell: "posix", command: recorded };
+      const job = { id, op: coverage, status: "running", started: created, created, invocation };
       jobs.set(id, job);
       return route.fulfill({ status: 202, json: job });
     });
-    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    // #2785: the strip follows the shared jobs store, so job state arrives through the
+    // global event stream and the jobs list instead of per-job polls.
+    await page.route("**/v1/jobs?detail=1", (route) =>
+      listUnavailable ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { jobs: [...jobs.values()] } })
+    );
+    const frames = [];
+    await page.route("**/v1/jobs/events", (route) =>
+      route.fulfill({ contentType: "text/event-stream", body: frames.splice(0).join("") })
+    );
+    const sendFrame = async (type, data) => {
+      frames.push(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+      await advanceJobPoll(page, url, "/v1/jobs/events", 5_000);
+    };
+    const advanceJobsList = () => advanceJobPoll(page, url, "/v1/jobs", 5_000);
     await page.route(/\/v1\/jobs\/sample-\d+(?:\/log\?.*)?$/, async (route) => {
       const path = new URL(route.request().url()).pathname;
       const id = path.split("/")[3];
@@ -879,8 +894,6 @@ test(
         stops++;
         job.status = "cancelled";
         job.finished = new Date().toISOString();
-      } else if (cannotRefresh) {
-        return route.fulfill({ status: 503, json: {} });
       }
       return route.fulfill({ json: job });
     });
@@ -920,10 +933,9 @@ test(
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const recorded = "wgsextract --network off qc coverage --quick --input '/resolved/reads file.bam'";
-    jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
-    jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
-    await advanceJobPoll(page, url, "/v1/jobs/sample-1", 1_200);
+    const progress = { fraction: 0.5, fraction_scope: "job" };
+    jobs.get("sample-1").progress = progress;
+    await sendFrame("progress", { job_id: "sample-1", op: coverage, seq: 1, progress });
     await strip.getByText("50%", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(
       await nav.getByRole("progressbar").count(),
@@ -934,7 +946,7 @@ test(
     jobs.get("sample-1").status = "succeeded";
     jobs.get("sample-1").finished = new Date().toISOString();
     jobs.get("sample-1").result = { metrics: { ard_mapped: 29.4 } };
-    await advanceJobPoll(page, url, "/v1/jobs/sample-1", 1_200);
+    await sendFrame("status", { job_id: "sample-1", op: coverage, status: "succeeded" });
     await status.getByText("Done", { exact: true }).waitFor();
     await status.getByText(/29.4× mean depth/).waitFor();
     await strip.getByRole("link", { name: "View result" }).waitFor();
@@ -949,19 +961,17 @@ test(
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByRole("progressbar").waitFor();
     assert.equal(await nav.getByRole("progressbar").count(), 0);
-    cannotRefresh = true;
-    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 1_200);
+    listUnavailable = true;
+    await advanceJobsList();
     await status.getByText("Could not refresh job status").waitFor();
-    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
     assert.equal(await strip.getByRole("progressbar").count(), 0);
-    cannotRefresh = false;
-    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 2_500);
+    listUnavailable = false;
+    await advanceJobsList();
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByRole("progressbar").waitFor();
-    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor({ state: "hidden" });
     jobs.get("sample-2").status = "failed";
     jobs.get("sample-2").error = { message: "Could not read the alignment." };
-    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 1_200);
+    await advanceJobsList();
     await status.getByText("Failed", { exact: true }).waitFor();
     await status.getByText("Could not read the alignment.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     try {
@@ -1002,7 +1012,7 @@ test(
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     jobs.get("sample-4").status = "interrupted";
-    await advanceJobPoll(page, url, "/v1/jobs/sample-4", 1_200);
+    await sendFrame("status", { job_id: "sample-4", op: coverage, status: "interrupted" });
     await status.getByText("Interrupted", { exact: true }).waitFor();
   }
 );

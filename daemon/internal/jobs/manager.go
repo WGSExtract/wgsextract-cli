@@ -1767,6 +1767,7 @@ func (m *Manager) RemoveHistory(jobIDs []string, allFinished bool, strict bool) 
 		if _, ok := removedSet[id]; ok {
 			removed = append(removed, id)
 			m.hub.ForgetJob(id)
+			m.hub.PublishRemoved(id)
 		}
 	}
 	if strict && len(removed) == 0 {
@@ -2657,6 +2658,7 @@ func (m *Manager) canReleaseHistory(jobID string, removeRecord bool) bool {
 		}
 		delete(m.jobs, jobID)
 		m.hub.ForgetJob(jobID)
+		m.hub.PublishRemoved(jobID)
 	}
 	return true
 }

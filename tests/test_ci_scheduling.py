@@ -708,6 +708,23 @@ def test_2308_state_snapshot_detects_size_mtime_and_directory_changes(
     assert _state_changes(before, _snapshot_state(state_dir)) == ["card-locks"]
 
 
+def test_2786_state_snapshot_ignores_stale_listed_directory_metadata(
+    tmp_path: Path,
+) -> None:
+    from tests.conftest import _snapshot_state, _state_changes
+
+    # Windows lists a directory's metadata from its parent's index, which NTFS
+    # refreshes only once something opens that directory, such as the snapshot
+    # itself or a virus scanner. Backdating server/ and then adding jobs/ leaves
+    # the listed mtime of server/ stale until the first snapshot opens it.
+    server = tmp_path / "state" / "server"
+    server.mkdir(parents=True)
+    os.utime(server, (1_700_000_000, 1_700_000_000))
+    (server / "jobs").mkdir()
+    before = _snapshot_state(server.parent)
+    assert _state_changes(before, _snapshot_state(server.parent)) == []
+
+
 def test_ci8_checkout_state_guard_does_not_blame_tests_when_external_owner_holds_lock(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
 ) -> None:

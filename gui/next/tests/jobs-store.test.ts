@@ -160,6 +160,58 @@ test("#2785: compiled Svelte jobs store marks global SSE healthy, cleans up on d
   assert.equal(store.globalStreamHealthy, true, "reconnected global SSE must become healthy again");
 });
 
+test("#2785: a global SSE removal drops a job another window removed without restarting polling", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+
+  const finishedJob: Job = {
+    id: "j-removed-elsewhere",
+    op: "qc/coverage",
+    status: "succeeded",
+    created: "2026-12-16T00:00:00Z",
+  };
+  let listed: Job[] = [finishedJob];
+  let listCalls = 0;
+  let pushGlobal: ((event: GlobalStreamUpdate) => void) | undefined;
+  let openGlobal: (() => void) | undefined;
+  const api = makeFakeApi({
+    list() {
+      listCalls += 1;
+      return Promise.resolve(listed);
+    },
+    followGlobal(_signal, update, onOpen) {
+      pushGlobal = update;
+      openGlobal = onOpen;
+      return new Promise<{ unsupported?: boolean }>(() => undefined);
+    },
+  });
+
+  const store = createJobsStore(api);
+  t.after(() => store.dispose());
+  store.start();
+  await timers.flushMicrotasks();
+  openGlobal?.();
+  assert.equal(store.globalStreamHealthy, true);
+  assert.deepEqual(
+    store.snapshot.map((job) => job.id),
+    [finishedJob.id]
+  );
+  assert.deepEqual(timers.entries(), [], "a healthy global stream replaces list polling");
+
+  const callsBeforeUnknownRemoval = listCalls;
+  pushGlobal?.({ type: "removed", jobId: "j-never-listed" });
+  await timers.flushMicrotasks();
+  assert.equal(listCalls, callsBeforeUnknownRemoval, "removing a job this window never listed needs no reconcile");
+
+  listed = [];
+  const callsBeforeRemoval = listCalls;
+  pushGlobal?.({ type: "removed", jobId: finishedJob.id });
+  await timers.flushMicrotasks();
+
+  assert.equal(listCalls, callsBeforeRemoval + 1, "a removal event reconciles the job list once");
+  assert.deepEqual(store.snapshot, [], "the removed job leaves the window");
+});
+
 test("#2785: waitForJob retries transient final fetch failures with bounded backoff and rejects persistent/4xx errors", async (t) => {
   const { createJobsStore } = await loadCompiledJobsStore();
   const timers = installFakeTimers(t);

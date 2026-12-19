@@ -1018,6 +1018,7 @@
 "next.data.choice.full" = "Completo"  # i18n-source-hash:10b28a8c
 "next.data.choice.genome" = "Genoma completo"  # i18n-source-hash:aacc35b9
 "next.data.choice.gvcf" = "gVCF"  # i18n-ignore
+"next.data.choice.het-alt" = "Escrever a base alternativa"  # i18n-source-hash:a70f3bbd
 "next.data.choice.hla" = "HLA"  # i18n-ignore
 "next.data.choice.hs37" = "GRCh37 (hs37)"  # i18n-ignore
 "next.data.choice.hs37d5" = "GRCh37 (hs37d5)"  # i18n-ignore
@@ -1264,7 +1265,11 @@
 "next.data.field.haplogroup-min-score" = "Pontuação mínima da previsão de haplogrupo"  # i18n-source-hash:12ab95be
 "next.data.field.haplogroup-min-score-help" = "Relatar uma previsão de haplogrupo apenas quando sua pontuação de controle de qualidade for pelo menos este valor."  # i18n-source-hash:3d74f459
 "next.data.field.haploid-contigs" = "Contigs haploides"  # i18n-source-hash:825d5bb3
+"next.data.field.haploid-target" = "Alvo haploide"  # i18n-source-hash:ad602523
+"next.data.field.haploid-target-help" = "Escolha mtDNA (chrM) ou chrY."  # i18n-source-hash:84d74b73
 "next.data.field.header" = "Incluir cabeçalho completo"  # i18n-source-hash:100cd017
+"next.data.field.het-policy" = "Chamadas heterozigotas"  # i18n-source-hash:80501767
+"next.data.field.het-policy-help" = "Escolha o que escrever onde um chamador diploide relatou uma chamada heterozigota neste alvo haploide. O padrão é Escrever N."  # i18n-source-hash:c5cea4c9
 "next.data.field.identity" = "Identidade do signatário"  # i18n-source-hash:30ac0675
 "next.data.field.imprinted-regions" = "BED de regiões com imprinting"  # i18n-source-hash:4c44e86a
 "next.data.field.imprinted-regions-help" = "BED opcional de regiões de imprinting com linha track indicando o build. Deixe em branco para usar a lista integrada deste build."  # i18n-source-hash:7cf50aca
@@ -1390,6 +1395,10 @@
 "next.data.field.quirks" = "Convenção de fita do fornecedor"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Fita direta grava as chamadas corrigidas. Fita do fornecedor mantém as chamadas na fita reversa quando o fabricante do chip as relatou assim."  # i18n-source-hash:ba2fd436
 "next.data.field.rare-af" = "Limite de frequência rara"  # i18n-source-hash:c35ba1df
+"next.data.field.raw-input" = "Arquivo de dados brutos de microarray"  # i18n-source-hash:cd9b59af
+"next.data.field.raw-input-build" = "Build dos dados brutos"  # i18n-source-hash:336dba66
+"next.data.field.raw-input-build-help" = "Deixe em branco para detectar o build do arquivo de dados brutos."  # i18n-source-hash:1dcafe15
+"next.data.field.raw-input-help" = "Escolha um arquivo de dados brutos do 23andMe, AncestryDNA ou FTDNA. Ele é convertido para GRCh38 antes da imputação."  # i18n-source-hash:a0e92464
 "next.data.field.read-ids" = "Arquivo de IDs de leitura"  # i18n-source-hash:22757765
 "next.data.field.read-ids-help" = "Fazer o basecalling apenas das leituras listadas neste arquivo, um ID de leitura por linha."  # i18n-source-hash:4b163d84
 "next.data.field.reads-convert-input-help" = "Arquivo BAM ou CRAM. Ao converter para BAM não alinhado, escolha este arquivo ou o FASTQ de leitura 1, não ambos."  # i18n-source-hash:c2437b0c
@@ -1399,6 +1408,7 @@
 "next.data.field.reference-alignment" = "Alinhamento que escolhe a referência"  # i18n-source-hash:d6e67813
 "next.data.field.reference-alignment-help" = "Um BAM ou CRAM alinhado da mesma amostra. Quando nenhuma referência é escolhida, o cabeçalho dele escolhe uma da biblioteca."  # i18n-source-hash:fb7efbdf
 "next.data.field.reference-code" = "Código de referência"  # i18n-source-hash:b2acd6af
+"next.data.field.reference-code-help" = "Substitui o código de referência no cabeçalho de saída. Deixe em branco para usar o código da referência escolhida."  # i18n-source-hash:d69e965a
 "next.data.field.reference-evidence" = "Evidências de referência"  # i18n-source-hash:5926284e
 "next.data.field.reference-library" = "Biblioteca de referências"  # i18n-source-hash:188f9921
 "next.data.field.region-set" = "Conjunto de regiões"  # i18n-source-hash:f050f5d0
@@ -2821,6 +2831,7 @@
 "next.jobs.task.bamRemoveSource" = "Remover original verificado"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Verificar conversão"  # i18n-source-hash:fa1474f8
 "next.jobs.task.checkTestGenome" = "Verificar genoma de teste"  # i18n-source-hash:27f77c23
+"next.jobs.task.consensusHfasta" = "Gerar hFASTA (FASTA consenso haploide, .hfna)"  # i18n-source-hash:f8370580
 "next.jobs.task.dataCheck" = "Verificar conjunto de dados de referência"  # i18n-source-hash:93a450a2
 "next.jobs.task.dataGet" = "Baixar conjunto de dados de referência"  # i18n-source-hash:cd2c69a8
 "next.jobs.task.dataList" = "Listar conjuntos de dados de referência"  # i18n-source-hash:af2b27ca

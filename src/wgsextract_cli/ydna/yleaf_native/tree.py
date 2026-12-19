@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Derived from genid/Yleaf v4.1.6, yleaf/tree.py (see provenance.json).
+# Derived from genid/Yleaf v4.1.9, yleaf/tree.py (see provenance.json).
 # Copyright Bram van Wersch, Erasmus MC Department of Genetic Identification.
 # Modified 2026-11-01 by WGS Extract contributors: Python typing and formatting.
 """Read Yleaf's JSON haplogroup tree into parent-linked nodes."""

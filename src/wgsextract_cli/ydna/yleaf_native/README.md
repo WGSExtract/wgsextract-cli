@@ -1,6 +1,6 @@
 # Native Yleaf
 
-Derived from [Yleaf](https://github.com/genid/Yleaf) v4.1.6 (GPL-3.0-or-later).
+Derived from [Yleaf](https://github.com/genid/Yleaf) v4.1.9 (GPL-3.0-or-later).
 `provenance.json` is the authoritative upstream tag/commit. See the repository
 `NOTICE` for authorship and the Ralf et al. (2018) citation
 ([doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032)).
@@ -16,7 +16,7 @@ optional reference FASTA. The CLI exposes the same settings through
 The adapter calls only the existing samtools/bcftools tools, not Yleaf.
 No tools or full reference genomes are automatically installed/downloaded.
 Native Yleaf reads only primary-Y coordinates. The GRCh38 marker tables from
-YFull/YBrowse 14.06.0 and the pinned Yleaf v4.1.6 YFull v10, FTDNA and ISOGG
+YFull/YBrowse 14.06.0 and the pinned Yleaf v4.1.9 YFull v10, FTDNA and ISOGG
 panels (including the ancient variants) contain no markers on
 `chrY_KI270740v1_random` (`KI270740.1`). Reads or VCF records on that scaffold
 are not used in native Yleaf calls. A custom `--pos-file` must also use
@@ -62,7 +62,7 @@ Outputs in `<outdir>/yleaf/`:
   call). Built-in FTDNA/ISOGG runs also record the independently verified
   polarity module, its SHA-256, correction count and build audit.
 
-Calls and QC values preserve v4.1.6 behavior, including recurrent-site and
+Calls and QC values preserve v4.1.9 behavior, including recurrent-site and
 approximate-placement exclusions, 60% node consensus, deepest passing node,
 FTDNA's missing-ancestor policy and v10's use of the v14 QC1 expectation tables.
 Marker names in the final display are sorted (upstream uses unordered sets);
@@ -83,8 +83,8 @@ SHA-256. The config.toml setting `y_tree` picks the default tree.
 | `--tree` | Tree | Version | Markers from |
 |---|---|---|---|
 | `yfull` (default) | YFull YTree, CC-BY-4.0; YBrowse positions, CC-BY-SA (version not stated) | see `trees.json` | data modules built by `scripts/build_yfull_tree.py` |
-| `ftdna` | FamilyTreeDNA Y-DNA tree; no licence published | 2026-03-26 | Yleaf v4.1.6 data |
-| `isogg` | ISOGG Y-DNA tree; "All Rights Reserved" | 2020-07 SNP table, 2023-08 index | Yleaf v4.1.6 data |
+| `ftdna` | FamilyTreeDNA Y-DNA tree; no licence published | 2026-03-26 | Yleaf v4.1.9 data |
+| `isogg` | ISOGG Y-DNA tree; "All Rights Reserved" | 2020-07 SNP table, 2023-08 index | Yleaf v4.1.9 data |
 
 The `yfull` tree comes as two data modules, built reproducibly from a YFull
 [YTree](https://github.com/YFullTeam/YTree) release and a
@@ -139,9 +139,9 @@ the alternative is the unique SNP-named parent represented in the source
 marker table; other ambiguous parentage is refused. Excluded overlay edges
 are counted separately in `tree_audit`.
 The runtime checks the source
-table's SHA-256 before interpreting it. With a distinct ancient table, damage
-filtering follows correction and excludes entire positions, so a recurrent
-site cannot become unique evidence. ISOGG uses the same table in both modes.
+table's SHA-256 before interpreting it. With a distinct ancient table (both
+FTDNA and ISOGG since Yleaf v4.1.8), damage filtering follows correction and
+excludes entire positions, so a recurrent site cannot become unique evidence.
 `--pos-file` and custom trees bypass this module.
 
 The module is CC-BY-SA (version not stated), Thomas Krahn YSEQ, and contains
@@ -285,7 +285,7 @@ Sources and their licenses:
    YBrowse's `snps_hg38.csv` into `scratch/`. Have indexed hg38, hg19 and T2T
    (CHM13v2.0) FASTAs, a reference library with reference bootstrap v1 (for
    its `GRCh38_to_GRCh37.chain.gz` and `grch38-chm13v2.chain`) and the Yleaf
-   v4.1.6 data cache at hand.
+   v4.1.9 data cache at hand.
 2. Build both modules and review `build_info.json`'s counts (capture under
    `out/`). The tarballs are byte-reproducible from the same inputs:
 
@@ -294,7 +294,7 @@ Sources and their licenses:
      --version 14.06.0 --ybrowse scratch/ybrowse/snps_hg38.csv --ybrowse-date 2026-11-05 \
      --chains <reference_library> \
      --ref-hg38 hs38DH.fa.gz --ref-hg19 hg19.fa.gz --ref-t2t chm13v2.0.fa.gz \
-     --major-tables <reference_library>/yleaf/v4.1.6/hg_prediction_tables/major_tables \
+     --major-tables <reference_library>/yleaf/v4.1.9/hg_prediction_tables/major_tables \
      --output out/yleaf-yfull/14.06.0
    ```
 
@@ -336,10 +336,10 @@ results are in the issue.
 
 `data_manifest.json` pins archive URLs, sizes and SHA-256 digests, and the digest
 of every extracted file. Assets are hosted on this repository's dedicated
-`yleaf-data-v4.1.6-2` release (a repack of v4.1.6 without upstream's liftOver
+`yleaf-data-v4.1.9` release (packed without upstream's liftOver
 chains), not in the wheel or GUI bundle. Only the selected
 build and prediction tables are lazily downloaded into
-`<reference_library>/yleaf/v4.1.6/`. Downloads use the reference-library
+`<reference_library>/yleaf/v4.1.9/`. Downloads use the reference-library
 resumable, checksum-verifying downloader. Archives are staged under that
 library and only manifest-listed regular files are accepted. A lock serializes
 publication; cached files are reverified, with corrupt/missing tables repaired.
@@ -394,11 +394,11 @@ pixi run pytest -c pyproject.toml tests/test_yleaf_native.py --basetemp=out/ylea
   --yleaf-upstream scratch/Yleaf
 pixi run pytest -c pyproject.toml tests/test_yleaf_native.py --basetemp=out/yleaf-native/pytest \
   --yleaf-parity-output out/yleaf-native/upstream/sample \
-  --yleaf-library out/yleaf-native/library/yleaf/v4.1.6
+  --yleaf-library out/yleaf-native/library/yleaf/v4.1.9
 # Also rerun extraction (same original input/build and upstream QC defaults):
 pixi run pytest -c pyproject.toml tests/test_yleaf_native.py --basetemp=out/yleaf-native/pytest \
   --yleaf-parity-output out/yleaf-native/upstream/sample \
-  --yleaf-library out/yleaf-native/library/yleaf/v4.1.6 \
+  --yleaf-library out/yleaf-native/library/yleaf/v4.1.9 \
   --yleaf-parity-input out/yleaf-native/sample.bam --yleaf-parity-build hg38
 ```
 
