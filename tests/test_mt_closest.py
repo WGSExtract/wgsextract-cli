@@ -462,3 +462,19 @@ def test_lineage_closest_refuses_before_the_table_and_logs(
     assert "matches" not in details
     assert "no published mitogenomes were compared" in caplog.text
     assert list(tmp_path.iterdir()) == []
+
+
+def test_download_plan_adds_mitoleaf_only_with_closest(tmp_path) -> None:
+    from wgsextract_cli.api._specs.lineage import LineageMtParams
+    from wgsextract_cli.core import mitoleaf
+    from wgsextract_cli.server import analysis_downloads as plan
+
+    without = LineageMtParams(input=tmp_path / "s.bam", tree_file=tmp_path / "t")
+    with_closest = LineageMtParams(
+        input=tmp_path / "s.bam", tree_file=tmp_path / "t", closest=10
+    )
+    assert plan.analysis_files(without) == []
+    assert [url for url, _ in plan.analysis_files(with_closest)] == [mitoleaf.URL]
+    assert plan.analysis_transfer_size(with_closest, [], {}) == mitoleaf.SIZE
+    assert plan.analysis_licences(with_closest) == [mitoleaf.CREDIT]
+    assert plan.analysis_licences(without) == []

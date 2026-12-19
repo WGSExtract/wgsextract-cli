@@ -172,10 +172,14 @@ def _mt_files(params: LineageMtParams) -> list[tuple[str, Path]]:
     from wgsextract_cli.core import haplogrep_trees
 
     params = with_config_defaults(params)
-    if params.tree_file is not None:
-        return []
     library = haplogrep_trees.reference_library_for(params.ref)
     files: list[tuple[str, Path]] = []
+    if params.closest is not None:
+        from wgsextract_cli.core import mitoleaf
+
+        files.append((mitoleaf.URL, mitoleaf.table_path(Path(library))))
+    if params.tree_file is not None:
+        return files
     for tid in haplogrep_trees.selected_tree_ids(params.tree):
         if tid not in haplogrep_trees.MANIFEST["trees"]:
             continue
@@ -335,10 +339,14 @@ def analysis_transfer_size(
         from wgsextract_cli.core import haplogrep_trees
 
         mt_params = with_config_defaults(cast("LineageMtParams", params))
-        if mt_params.tree_file is not None:
-            return None
-        tree_ids = haplogrep_trees.selected_tree_ids(mt_params.tree)
         total = 0
+        if mt_params.closest is not None:
+            from wgsextract_cli.core import mitoleaf
+
+            total += mitoleaf.SIZE
+        if mt_params.tree_file is not None:
+            return total or None
+        tree_ids = haplogrep_trees.selected_tree_ids(mt_params.tree)
         for tree_id in tree_ids:
             if tree_id not in haplogrep_trees.MANIFEST["trees"]:
                 continue
@@ -404,9 +412,13 @@ def analysis_licences(params: Params) -> list[str]:
         from wgsextract_cli.core import haplogrep_trees
 
         mt_params = with_config_defaults(cast("LineageMtParams", params))
-        if mt_params.tree_file is not None:
-            return []
         licences: list[str] = []
+        if mt_params.closest is not None:
+            from wgsextract_cli.core import mitoleaf
+
+            licences.append(mitoleaf.CREDIT)
+        if mt_params.tree_file is not None:
+            return licences
         for tree_id in haplogrep_trees.selected_tree_ids(mt_params.tree):
             if tree_id not in haplogrep_trees.MANIFEST["trees"]:
                 continue
