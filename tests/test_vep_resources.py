@@ -1,3 +1,4 @@
+import errno
 import gzip
 import logging
 import os
@@ -176,7 +177,10 @@ def test_1125_prefix_bgzip_early_exit_reports_stderr(tmp_path, monkeypatch):
     monkeypatch.setattr(resources, "popen", spawn)
     with pytest.raises(WGSExtractError, match="bgzip refused input") as raised:
         preprocess_vcf_chr_prefix(str(source), str(output))
-    assert isinstance(raised.value.__cause__, BrokenPipeError)
+    # Windows reports a write to the exited consumer as EINVAL, not EPIPE.
+    cause = raised.value.__cause__
+    assert isinstance(cause, OSError)
+    assert cause.errno in (errno.EPIPE, errno.EINVAL)
     assert len(children) == 1
     assert children[0].poll() == 2
     assert children[0].stdin.closed

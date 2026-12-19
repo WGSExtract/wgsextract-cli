@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import shutil
@@ -438,7 +439,12 @@ def preprocess_vcf_chr_prefix(
             if proc is not None:
                 terminate_trees([proc])
                 proc.wait()
-                if isinstance(exc, BrokenPipeError) and proc.poll() != 0:
+                # A closed pipe is EPIPE on POSIX; Windows reports EINVAL.
+                closed_pipe = isinstance(exc, OSError) and exc.errno in (
+                    errno.EPIPE,
+                    errno.EINVAL,
+                )
+                if closed_pipe and proc.poll() != 0:
                     error.seek(0)
                     detail = error.read(4096).decode(errors="replace")
                     raise WGSExtractError(
