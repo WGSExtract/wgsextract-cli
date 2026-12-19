@@ -15,7 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCKFILE = ROOT / "pixi.lock"
 
 
-def _load_lock_environments() -> dict[str, dict[str, list[dict[str, str]]]]:
+LockEnvironments = dict[str, dict[str, list[dict[str, str]]]]
+
+
+@pytest.fixture(scope="module")
+def lock_environments() -> LockEnvironments:
+    """Parse the committed lockfile once; these contract checks only read it."""
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     with LOCKFILE.open("rb") as stream:
         data = yaml.load(stream, Loader=loader)
@@ -59,10 +64,10 @@ def _conda_versions(entries: list[dict[str, str]]) -> dict[str, tuple[str, str]]
     ],
 )
 def test_2763_linux_bio_environments_lock_htslib_125_and_exclude_delly(
-    env: str, platform: str
+    env: str, platform: str, lock_environments: LockEnvironments
 ) -> None:
     """Linux caller environments must lock htslib/samtools >= 1.25 and keep Delly isolated."""
-    environments = _load_lock_environments()
+    environments = lock_environments
     packages = _conda_versions(environments[env][platform])
 
     assert Version(packages["htslib"][0]) >= Version("1.25")
@@ -74,9 +79,11 @@ def test_2763_linux_bio_environments_lock_htslib_125_and_exclude_delly(
     assert "delly" not in packages
 
 
-def test_2763_linux_pharmcat_locks_htslib_125() -> None:
+def test_2763_linux_pharmcat_locks_htslib_125(
+    lock_environments: LockEnvironments,
+) -> None:
     """Linux PharmCAT environment must lock htslib >= 1.25 and non-1.24 bcftools."""
-    environments = _load_lock_environments()
+    environments = lock_environments
     packages = _conda_versions(environments["pharmcat"]["linux-64"])
 
     assert Version(packages["htslib"][0]) >= Version("1.25")
@@ -86,9 +93,11 @@ def test_2763_linux_pharmcat_locks_htslib_125() -> None:
         assert not bcftools_build.endswith("_0")
 
 
-def test_2763_delly_environment_is_isolated_across_unix_platforms() -> None:
+def test_2763_delly_environment_is_isolated_across_unix_platforms(
+    lock_environments: LockEnvironments,
+) -> None:
     """Delly resolves from its own Pixi environment on Linux and macOS alike."""
-    environments = _load_lock_environments()
+    environments = lock_environments
     delly_platforms = environments["delly"]
     assert set(delly_platforms) == {
         "linux-64",

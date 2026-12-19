@@ -427,14 +427,19 @@ test("#2187: Classic state save queue drops edits after a committed switch and p
       const samplesSentAfterCommit = [];
       const savedSections = {};
       let serverGeneration = 0;
+      let serverSwitching = false;
+      let firstSampleSent = false;
+      const rejectedPatches = [];
       let transitionSection;
 
       fetch = async (url, init) => {
         if (url === "/api/path/pick") return jsonResponse({ path: "/bundle-b" });
         if (url === "/api/bundle/load") {
+          serverSwitching = true;
           if (outcome === "failure") transitionSection = persistSectionExpansion({ "settings/options": true });
           loadStarted.resolve();
           await hold(`load:${outcome}`);
+          serverSwitching = false;
           if (outcome === "failure") return jsonResponse({ error: "Invalid bundle manifest." }, 400);
           serverGeneration = 1;
           return jsonResponse({ bundleRootPath: "/bundle-b", bundleGeneration: serverGeneration });
@@ -443,12 +448,17 @@ test("#2187: Classic state save queue drops edits after a committed switch and p
         const { state: patch, bundleGeneration } = JSON.parse(init.body);
         const sample = patch.fieldValues?.sample;
         if (serverGeneration === 1) samplesSentAfterCommit.push(sample);
-        if (sample === "old-1") {
+        let rejectedDuringSwitch = serverSwitching;
+        if (sample === "old-1" && !firstSampleSent) {
+          firstSampleSent = true;
           firstSent.resolve();
           await loadStarted.promise;
+          // Admission observes setupContextChanging, even if its 412 reply arrives after failure.
+          rejectedDuringSwitch = serverSwitching;
           await hold("old-1:reply");
         }
-        if (bundleGeneration !== serverGeneration) {
+        if (rejectedDuringSwitch) rejectedPatches.push(patch);
+        if (rejectedDuringSwitch || bundleGeneration !== serverGeneration) {
           return jsonResponse({ error: "bundleStateStale", code: "stale_bundle_generation" }, 412);
         }
         if (sample) committedSamples.push(sample);
@@ -476,12 +486,12 @@ test("#2187: Classic state save queue drops edits after a committed switch and p
             await transitionSection;
           },
         },
-        check(outcomes, trace) {
+        check(outcomes) {
           for (const { status, reason } of Object.values(outcomes)) assert.equal(status, "fulfilled", reason?.stack);
           assert.deepEqual(samplesSentAfterCommit, [], "queued old state must not be sent after commit, even if the server would reject it");
-          const oldReplyFirst = trace.indexOf("old-1:reply") < trace.indexOf(`load:${outcome}`);
-          const expectedSamples = outcome === "failure" || oldReplyFirst ? ["old-1", "old-2"] : [];
-          assert.deepEqual(committedSamples, expectedSamples);
+          assert.ok(rejectedPatches.some((patch) => patch.fieldValues?.sample === "old-1"), "same-generation state save must be refused during replacement");
+          if (outcome === "failure") assert.ok(rejectedPatches.some((patch) => patch.sectionExpansion), "section queue must also replay its refused patch");
+          assert.deepEqual(committedSamples, outcome === "failure" ? ["old-1", "old-2"] : []);
           assert.deepEqual(savedSections, outcome === "failure" ? { "settings/options": true } : {});
           assert.equal(state.bundleGeneration, outcome === "failure" ? 0 : 1);
           assert.equal(state.bundleRootPath, outcome === "failure" ? "/bundle-a" : "/bundle-b");
