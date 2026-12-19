@@ -4,6 +4,7 @@ import re
 
 from wgsextract_cli.core.mt_comparison_filters import (
     MARSHALL_2020_POSITIONS,
+    MT_COMPARISON_EXCLUDED_POSITIONS,
     comparison_positions,
 )
 
@@ -43,15 +44,19 @@ def test_marshall_2020_loads_exactly_table_1_positions() -> None:
 
 
 def test_comparison_positions_excludes_both_sides_without_assuming_reference() -> None:
-    sample = [309, 310, 5752, 11778, 14674, 9205, 9206, 3902, 3908]
-    published = [309, 315, 5752, 11778, 14674, 9205, 9206, 3902, 3908]
+    sample = [309, 310, 3107, 5752, 11778, 14674, 9205, 9206, 3902, 3908]
+    published = [309, 315, 3107, 5752, 11778, 14674, 9205, 9206, 3902, 3908]
     assert comparison_positions(sample, published) == frozenset({309, 5752})
     assert comparison_positions(published, sample) == frozenset({309, 5752})
     assert comparison_positions([], published) == frozenset()
 
 
 def test_comparison_positions_additional_verified_exclusions() -> None:
-    excluded = MARSHALL_2020_POSITIONS | {309}
+    excluded = MT_COMPARISON_EXCLUDED_POSITIONS | {309}
     assert comparison_positions(
-        [309, 310, 11778], [309, 310, 11778], excluded=excluded
+        [309, 310, 3107, 11778], [309, 310, 3107, 11778], excluded=excluded
     ) == frozenset({310})
+
+
+def test_comparison_exclusion_union_adds_only_placeholder_to_marshall() -> None:
+    assert MT_COMPARISON_EXCLUDED_POSITIONS == MARSHALL_2020_POSITIONS | {3107}

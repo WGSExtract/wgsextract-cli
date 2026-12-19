@@ -114,17 +114,23 @@ MARSHALL_2020_POSITIONS = frozenset(
 )
 
 
+# HaploGrep and EMPOP do not report rCRS's 3107 placeholder. It is not
+# comparable on either side, independently of the Marshall Table 1 mask.
+MT_COMPARISON_EXCLUDED_POSITIONS = MARSHALL_2020_POSITIONS | {3107}
+
+
 def comparison_positions(
     sample_callable: Iterable[int],
     published_callable: Iterable[int],
     *,
-    excluded: Iterable[int] = MARSHALL_2020_POSITIONS,
+    excluded: Iterable[int] = MT_COMPARISON_EXCLUDED_POSITIONS,
 ) -> frozenset[int]:
     """Intersect explicit rCRS callable masks, excluding sites on both sides.
 
     Absence from a variants-only file must not be supplied as callability.
-    Additional verified exclusions can be passed as a union with the Marshall
-    list; this function does not infer HaploGrep hotspots or a coverage cutoff.
+    Additional verified exclusions can be passed as a union with
+    MT_COMPARISON_EXCLUDED_POSITIONS (Marshall plus the 3107 placeholder);
+    this function does not infer HaploGrep hotspots or a coverage cutoff.
     """
     return (
         frozenset(sample_callable).intersection(published_callable).difference(excluded)

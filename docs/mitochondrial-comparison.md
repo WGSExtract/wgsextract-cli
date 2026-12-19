@@ -11,7 +11,14 @@ an explicit biallelic VCF-style allele against the bundled, checksum-verified
 rCRS. It trims redundant sequence and left-aligns indels in repeat tracts by
 extending both alleles with the preceding reference base. It retains a VCF
 anchor, including a right anchor for a deletion at position 1. It does not
-wrap around the linear reference origin or cross rCRS's unknown base at 3107.
+wrap around the linear reference origin or shift across rCRS's unknown base
+at 3107. Edits whose changed REF footprint is only that placeholder (including
+`3107del`, `3106 CN C` and `3107 N C`) are not comparable on either side.
+They raise `MtPlaceholderVariantError`, a subclass of `ValueError`, so callers
+can skip the event rather than fail the sample. Other edits changing real
+bases across the placeholder remain invalid. An unchanged N anchor is allowed:
+`3108del`, `3109del` and `3107 NT N` all become the same right-anchored event,
+`(3108, TT, T)`, without moving across 3107.
 
 `normalize_notation(tokens)` accepts SAM2/HaploGrep-style rCRS difference
 notation: substitutions, deletions, deletion ranges and indexed insertions.
@@ -29,7 +36,9 @@ original and normalized alleles reconstruct the same sequence.
 
 This is **single-allele normalization**, not whole-haplotype alignment.
 Neighboring substitutions can alter repeat tracts. Independently normalized
-alleles can overlap, and different decompositions of a complex haplotype are
+alleles can overlap; `normalize_notation` rejects duplicate or overlapping
+normalized reference spans with a "requires haplotype alignment" error rather
+than collapsing events. Different decompositions of a complex haplotype are
 not guaranteed to converge. Whole-haplotype reconstruction, joint
 normalization and callable-mask transport must be qualified before ranking.
 
@@ -47,11 +56,14 @@ and all five changed positions of the 3902–3908 inversion are included.
 Multiple alternate alleles at a position collapse into one exclusion.
 
 `comparison_positions(sample_callable, published_callable)` intersects two
-explicit rCRS callable masks and removes the Marshall positions. The filter
-is allele-independent and applies to both sides. It neither infers
+explicit rCRS callable masks and removes
+`MT_COMPARISON_EXCLUDED_POSITIONS`: the Marshall positions plus the 3107
+placeholder, which HaploGrep and EMPOP do not report. The filter is
+allele-independent and applies to both sides. It neither infers
 callability from a variants-only file nor chooses a coverage threshold.
-Additional verified exclusions can be passed as a union with the Marshall
-list; HaploGrep hotspot exclusions have not yet been verified here.
+Additional verified exclusions can be passed as a union with
+`MT_COMPARISON_EXCLUDED_POSITIONS`; HaploGrep hotspot exclusions have not yet
+been verified here.
 
 The 92-position list is complete as published, but **is not yet a transported
 indel-event mask**. Supplement S1 explicitly notes MitoMap's 5′ versus EMPOP's

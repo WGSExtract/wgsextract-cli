@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from itertools import pairwise
 from typing import NamedTuple
 
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
@@ -23,6 +24,10 @@ class MtVariant(NamedTuple):
     alt: str
 
 
+class MtPlaceholderVariantError(ValueError):
+    """An edit of only rCRS's 3107 placeholder is not comparable on either side."""
+
+
 def normalize_variant(position: int, ref: str, alt: str) -> MtVariant:
     """Left-normalize an explicit rCRS REF/ALT allele, without external tools.
 
@@ -30,11 +35,15 @@ def normalize_variant(position: int, ref: str, alt: str) -> MtVariant:
     empty, then strip redundant prefixes while retaining a VCF anchor. This
     is the bcftools-style linear normalization rule. Unknown/mixed alleles,
     symbolic alleles, reference calls and REF mismatches are rejected rather
-    than converted into evidence of a reference match.
+    than converted into evidence of a reference match. Edits whose changed REF
+    footprint is exactly the 3107 placeholder raise MtPlaceholderVariantError,
+    so callers can skip them on either side. An unchanged N anchor is allowed;
+    deleting a real base just after it uses a right anchor and never shifts
+    across the placeholder.
     """
     sequence = pinned_sequences()[0]
     ref, alt = ref.upper(), alt.upper()
-    if not ref or not alt or set(ref + alt) - set("ACGT"):
+    if not ref or not alt:
         raise ValueError("mtDNA normalization requires explicit A/C/G/T REF and ALT")
     if position < 1 or position + len(ref) - 1 > len(sequence):
         raise ValueError("mtDNA variant is outside the linear rCRS sequence")
@@ -42,6 +51,24 @@ def normalize_variant(position: int, ref: str, alt: str) -> MtVariant:
         raise ValueError("mtDNA REF allele does not match rCRS")
     if ref == alt:
         raise ValueError("mtDNA reference calls are not variants")
+    # Ignore unchanged padding when deciding whether N is the edit or an anchor.
+    changed_position = position
+    changed_ref, changed_alt = ref, alt
+    while changed_ref and changed_alt and changed_ref[0] == changed_alt[0]:
+        changed_position += 1
+        changed_ref, changed_alt = changed_ref[1:], changed_alt[1:]
+    while changed_ref and changed_alt and changed_ref[-1] == changed_alt[-1]:
+        changed_ref, changed_alt = changed_ref[:-1], changed_alt[:-1]
+    if (
+        changed_position == 3107
+        and changed_ref == "N"
+        and not set(changed_alt) - set("ACGT")
+    ):
+        raise MtPlaceholderVariantError(
+            "mtDNA 3107 placeholder-only event is not comparable"
+        )
+    if set(changed_ref + changed_alt) - set("ACGT"):
+        raise ValueError("mtDNA normalization requires explicit A/C/G/T REF and ALT")
     while ref[-1] == alt[-1]:
         if min(len(ref), len(alt)) == 1:
             if position == 1 or sequence[position - 2] not in "ACGT":
@@ -53,6 +80,17 @@ def normalize_variant(position: int, ref: str, alt: str) -> MtVariant:
     while min(len(ref), len(alt)) > 1 and ref[0] == alt[0]:
         position += 1
         ref, alt = ref[1:], alt[1:]
+    if position == 3107 and ref[0] == alt[0] == "N":
+        # Replace the placeholder left anchor with an unambiguous right anchor.
+        position += 1
+        ref, alt = ref[1:], alt[1:]
+        right_position = position - 1 + len(ref)
+        if right_position == len(sequence):
+            raise ValueError(
+                "mtDNA deletion after 3107 requires an available right anchor"
+            )
+        right_anchor = sequence[right_position]
+        return normalize_variant(position, ref + right_anchor, alt + right_anchor)
     return MtVariant(position, ref, alt)
 
 
@@ -144,4 +182,8 @@ def normalize_notation(tokens: Iterable[str]) -> tuple[MtVariant, ...]:
             variants.append(normalize_variant(1, sequence[: end + 1], anchor))
         else:
             raise ValueError("An mtDNA deletion cannot remove the entire reference")
-    return tuple(sorted(variants))
+    variants.sort()
+    for previous, current in pairwise(variants):
+        if current.position < previous.position + len(previous.ref):
+            raise ValueError("Overlapping mtDNA notation requires haplotype alignment")
+    return tuple(variants)

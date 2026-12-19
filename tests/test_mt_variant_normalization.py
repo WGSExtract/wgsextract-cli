@@ -7,6 +7,7 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.core.mt_variant_normalization import (
+    MtPlaceholderVariantError,
     MtVariant,
     normalize_notation,
     normalize_variant,
@@ -42,6 +43,8 @@ def test_paper_5747_5752_deletion(token: str) -> None:
         (["5750del", "5752del", "5751del"], MtVariant(5746, "GAAA", "G")),
         (["514-515del"], MtVariant(513, "GCA", "G")),
         (["522-523del"], MtVariant(513, "GCA", "G")),
+        (["523-524del"], MtVariant(513, "GCA", "G")),
+        (["308-309del"], MtVariant(302, "ACC", "A")),
         (["1del"], MtVariant(1, "GA", "A")),
         (["16569.1G"], MtVariant(16568, "T", "TG")),
         (["11778A"], MtVariant(11778, "G", "A")),
@@ -79,6 +82,22 @@ def test_invalid_notation_is_not_reference_evidence(tokens: list[str]) -> None:
 
 
 @pytest.mark.parametrize(
+    "tokens",
+    [
+        ["303del", "309del"],
+        ["312.1C", "315.1C"],
+        ["303del", "308-309del"],
+        ["310C", "315.1C"],
+    ],
+)
+def test_normalized_notation_overlap_requires_haplotype_alignment(
+    tokens: list[str],
+) -> None:
+    with pytest.raises(ValueError, match="requires haplotype alignment"):
+        normalize_notation(tokens)
+
+
+@pytest.mark.parametrize(
     "variant",
     [
         (0, "G", "A"),
@@ -94,6 +113,42 @@ def test_invalid_notation_is_not_reference_evidence(tokens: list[str]) -> None:
 def test_invalid_vcf_alleles_are_rejected(variant: tuple[int, str, str]) -> None:
     with pytest.raises(ValueError):
         normalize_variant(*variant)
+
+
+@pytest.mark.parametrize("variant", [(3106, "CN", "C"), (3107, "N", "C")])
+def test_placeholder_only_vcf_event_is_not_comparable(
+    variant: tuple[int, str, str],
+) -> None:
+    with pytest.raises(MtPlaceholderVariantError, match="placeholder-only"):
+        normalize_variant(*variant)
+
+
+def test_placeholder_only_notation_event_is_not_comparable() -> None:
+    with pytest.raises(MtPlaceholderVariantError, match="placeholder-only"):
+        normalize_notation(["3107del"])
+
+
+def test_deletion_after_placeholder_has_one_right_anchored_event() -> None:
+    sequence = pinned_sequences()[0]
+    assert sequence[3107:3109] == "TT"
+    expected = MtVariant(3108, "TT", "T")
+    assert normalize_notation(["3108del"]) == (expected,)
+    assert normalize_notation(["3109del"]) == (expected,)
+    assert normalize_variant(3107, "NT", "N") == expected
+    assert normalize_variant(3106, "CNT", "CN") == expected
+    assert normalize_variant(3108, "TT", "T") == expected
+
+
+def test_deletion_after_placeholder_requires_an_available_right_anchor() -> None:
+    sequence = pinned_sequences()[0]
+    with pytest.raises(ValueError, match="requires an available right anchor"):
+        normalize_variant(3107, sequence[3106:], "N")
+
+
+def test_event_changing_real_bases_across_placeholder_remains_invalid() -> None:
+    with pytest.raises(ValueError) as exc_info:
+        normalize_variant(3106, "CN", "A")
+    assert not isinstance(exc_info.value, MtPlaceholderVariantError)
 
 
 @needs_tools("bcftools", "samtools")
@@ -116,6 +171,19 @@ def test_normalization_matches_bcftools_on_rcrs(tmp_path: Path) -> None:
         (16192, "C", "CC"),
         (16569, "G", "GG"),
     ]
+    # Notation-derived alleles must also be stable under bcftools normalization.
+    notation_groups = [
+        ["303del"],
+        ["308-309del"],
+        ["315.1C", "315.2C"],
+        ["523-524del"],
+        ["5747del"],
+        ["5752del"],
+        ["16193.1C"],
+    ]
+    variants.extend(
+        variant for tokens in notation_groups for variant in normalize_notation(tokens)
+    )
     vcf = tmp_path / "calls.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=MT,length=16569>\n"
