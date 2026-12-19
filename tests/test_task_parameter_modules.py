@@ -3,6 +3,7 @@
 from dataclasses import fields
 from pathlib import Path
 from types import ModuleType
+from typing import get_type_hints
 
 import pytest
 
@@ -43,6 +44,21 @@ def test_task_specs_preserve_public_parameter_exports(
     assert params.COMMAND == command
     if not params.LOCAL_ONLY:
         assert find_spec(command.replace(" ", "/")).params is params
+
+
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        ("ReadsExtractParams", "input"),
+        ("ConsensusMtParams", "input"),
+        ("CallMtParams", "input"),
+        ("CallYParams", "input"),
+        ("CallClair3OnnxParams", "model"),
+        ("ToolsModelClair3OnnxParams", "checkpoint"),
+    ],
+)
+def test_task_specs_resolve_constructor_annotations(name: str, field: str) -> None:
+    assert get_type_hints(getattr(api, name).__init__)[field] is Path
 
 
 def test_task_specs_preserve_annotation_evaluation() -> None:

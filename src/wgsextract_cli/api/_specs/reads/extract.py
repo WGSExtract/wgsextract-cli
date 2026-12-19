@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# The generated constructor resolves inherited Path annotations in this module.
+from pathlib import Path as Path
+
 from wgsextract_cli.api._params import param
 from wgsextract_cli.api._specs._extract_common import _ExtractParams, _y_scope_param
 from wgsextract_cli.core.utils import UsageError
