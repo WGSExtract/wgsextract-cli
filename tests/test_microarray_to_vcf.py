@@ -371,3 +371,93 @@ def test_uncertain_template_does_not_disprove_declared_build(
     assert checked_source_build(
         replace(parsed, detection=detection), None, (str(tmp_path),)
     ) == ("hg19", "file header")
+
+
+def test_prefixed_fasta_contigs_duplicate_ids_and_haploid_calls(tmp_path: Path) -> None:
+    fasta = tmp_path / "GRCh37.fa"
+    fasta.write_text(
+        "".join(
+            f">{chrom}\n" + "A" * length + "\n"
+            for chrom, length in (
+                ("chr1", 10),
+                ("chrX", 10),
+                ("chrY", 10),
+                ("chrM", 16569),
+            )
+        ),
+        encoding="utf-8",
+    )
+    run_command(["samtools", "faidx", str(fasta)])
+    raw = _raw(
+        tmp_path,
+        "# Reference build: GRCh37\n# strand: forward\nrsRepeat\t1\t1\tAA\nrsRepeat\t1\t2\tAG\nrsX\tX\t1\tA\nrsY\tY\t1\tG\nrsMT\tMT\t1\tA\n",
+    )
+    out, audit = tmp_path / "prefix.vcf.gz", tmp_path / "audit.tsv"
+    export_raw_vcf(raw, out, audit, ref=str(fasta))
+    records = run_command(
+        ["bcftools", "query", "-f", "%CHROM\t%ID\t[%GT]\n", str(out)],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert records == [
+        "chr1\t.\t0/0",
+        "chr1\t.\t0/1",
+        "chrX\trsX\t0",
+        "chrY\trsY\t1",
+        "chrM\trsMT\t0",
+    ]
+    header = run_command(
+        ["bcftools", "view", "-h", str(out)], capture_output=True
+    ).stdout
+    assert "##contig=<ID=chrM,length=16569>" in header
+    run_command(
+        [
+            "bcftools",
+            "norm",
+            "-c",
+            "e",
+            "-f",
+            str(fasta),
+            "-o",
+            str(tmp_path / "validated.vcf"),
+            str(out),
+        ]
+    )
+    assert "rsRepeat" in audit.read_text(encoding="utf-8")
+
+
+def test_packaged_reference_without_samtools_even_with_local_fasta(
+    tmp_path: Path, reference: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.microarray import raw_vcf_export
+
+    monkeypatch.setattr(raw_vcf_export, "get_tool_path", lambda _tool: None)
+    raw = _raw(
+        tmp_path,
+        "# Reference build: GRCh37\n# strand: forward\nrs3094315\t1\t752566\tAA\n",
+    )
+    out, audit = tmp_path / "packaged.vcf.gz", tmp_path / "audit.tsv"
+    details = export_raw_vcf(raw, out, audit, ref=str(reference))
+    assert details["counts"] == {"ok": 1}
+    assert str(details["reference"]).endswith("grch37.bin.gz")
+    records = run_command(
+        ["bcftools", "query", "-f", "%REF\t[%GT]\n", str(out)], capture_output=True
+    ).stdout.splitlines()
+    assert records == ["G\t1/1"]
+
+
+def test_rerun_retires_stale_indexes(tmp_path: Path, reference: Path) -> None:
+    raw = _raw(
+        tmp_path, "# Reference build: GRCh37\n# strand: forward\nrs1\t1\t1\tAG\n"
+    )
+    params = api.MicroarrayToVcfParams(input=raw, ref=reference)
+    api.microarray.to_vcf(params)
+    out = tmp_path / "WGSEv6/sample_microarray.vcf.gz"
+    stale = [Path(f"{out}.tbi"), out.with_suffix(".tbi"), out.with_suffix(".csi")]
+    for path in stale:
+        path.write_text("stale", encoding="utf-8")
+    api.microarray.to_vcf(params)
+    assert all(not path.exists() for path in stale)
+    assert Path(f"{out}.csi").is_file()
+    run_command(
+        ["bcftools", "view", "-r", "1:1-1", "-o", str(tmp_path / "query.vcf"), str(out)]
+    )

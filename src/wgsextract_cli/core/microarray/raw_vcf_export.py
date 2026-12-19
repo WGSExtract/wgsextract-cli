@@ -11,6 +11,7 @@ from pathlib import Path
 from wgsextract_cli import __version__
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import DownloadRequired
 from wgsextract_cli.core.microarray.raw_info import quick_raw_sex
 from wgsextract_cli.core.microarray.raw_liftover import ChainLifter
@@ -36,6 +37,7 @@ from wgsextract_cli.core.microarray.raw_to_vcf import _sanitize_sample_name
 from wgsextract_cli.core.microarray.ref_bases import (
     PRIMARY_CHROMS,
     _fasta_detected_build,
+    _parse_fai_contigs,
     fetch_fasta_bases,
     find_local_fasta_for_build,
     load_ref_bases,
@@ -47,6 +49,7 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+from wgsextract_cli.core.ref_library.ncount_table import packaged_table
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
@@ -217,6 +220,21 @@ def _lift(
     return [step.chain.name for step in status.steps]
 
 
+def _table_contigs(build: str) -> dict[str, tuple[str, int]]:
+    """Primary assembly lengths for the packaged build 37/38 base tables."""
+    model = {
+        "hg19": "hs37d5.fa.gz",
+        "hg38": "GRCh38.primary_assembly.genome.fa.gz",
+    }.get(build)
+    return {
+        normalize_chrom(name): (normalize_chrom(name), values[0])
+        for entry in packaged_table()
+        if entry.reference == model
+        for name, values in entry.sequences.items()
+        if normalize_chrom(name) in PRIMARY_CHROMS
+    }
+
+
 def export_raw_vcf(
     input_path: Path,
     output: Path,
@@ -248,10 +266,18 @@ def export_raw_vcf(
     for site in sites:
         if site.pos > 0 and site.chrom in PRIMARY_CHROMS:
             positions[site.chrom].append(site.pos)
+    if fasta is not None and not get_tool_path("samtools"):
+        fasta = None
     table = load_ref_bases(target) if fasta is None else None
     bases = fetch_fasta_bases(fasta, positions) if fasta else {}
     reference = (
         str(fasta) if fasta else str(ref_bases_asset_path(target) or "unavailable")
+    )
+    contigs = (
+        _parse_fai_contigs(Path(f"{fasta}.fai")) if fasta else _table_contigs(target)
+    )
+    marker_counts = Counter(
+        marker for site in sites for marker in site.marker.split(";")
     )
     counts: Counter[str] = Counter()
     records = []
@@ -323,10 +349,11 @@ def export_raw_vcf(
             marker = (
                 site.marker
                 if all(c.isalnum() or c in "_.-;" for c in site.marker)
+                and all(marker_counts[token] == 1 for token in site.marker.split(";"))
                 else "."
             )
             records.append(
-                f"{site.chrom}\t{site.pos}\t{marker}\t{base}\t{','.join(alt) or '.'}\t.\t.\t{info}\tGT\t{gt}\n"
+                f"{contigs[site.chrom][0]}\t{site.pos}\t{marker}\t{base}\t{','.join(alt) or '.'}\t.\t.\t{info}\tGT\t{gt}\n"
             )
     if not records:
         raise UsageError(
@@ -361,8 +388,8 @@ def export_raw_vcf(
                     f"##wgse_{key}={str(value).replace(chr(10), ' ').replace(chr(13), ' ')}\n"
                 )
         handle.write(f"##wgse_counts={dict(counts)}\n##wgse_input_md5={raw.md5}\n")
-        for chrom in PRIMARY_CHROMS:
-            handle.write(f"##contig=<ID={chrom}>\n")
+        for name, length in contigs.values():
+            handle.write(f"##contig=<ID={name},length={length}>\n")
         for key, description in (
             ("WGSE_STRAND", "Source orientation: forward, flipped or unresolved"),
             ("WGSE_PAL", "Known probe pair palindrome: yes, no or unknown"),

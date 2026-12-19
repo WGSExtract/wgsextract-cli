@@ -13,7 +13,10 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.microarray.raw_parse import raw_stem
 from wgsextract_cli.core.microarray.raw_vcf_export import export_raw_vcf
 from wgsextract_cli.core.results import current_result, human_output
-from wgsextract_cli.core.variant_files import verify_paths_exist
+from wgsextract_cli.core.variant_files import (
+    indexed_vcf_publication,
+    verify_paths_exist,
+)
 
 
 def run_microarray_to_vcf(params: MicroarrayToVcfParams) -> None:
@@ -37,10 +40,9 @@ def run_microarray_to_vcf(params: MicroarrayToVcfParams) -> None:
             ref=str(params.ref) if params.ref else None,
             template_roots=_template_roots(str(params.ref) if params.ref else None),
         )
-        files = {
-            path: folder / path.name for path in (output, Path(f"{output}.csi"), audit)
-        }
-        publish_output_set(files)
+        indexed, obsolete = indexed_vcf_publication(output, folder / output.name)
+        files = {audit: folder / audit.name, **indexed}
+        publish_output_set(files, retire=obsolete)
     result.set_manifest_stem(folder / stem)
     for path in files.values():
         result.add_output(
