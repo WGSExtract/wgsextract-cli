@@ -146,12 +146,12 @@ func (h *EventHub) Publish(jobID, op string, ev JobEvent, errRec *JobError) JobE
 	}
 	if stored.Type == "progress" {
 		globalEv.Progress = &JobProgress{
-			Stage:         stored.Stage,
-			Message:       stored.Message,
-			Fraction:      stored.Fraction,
-			FractionScope: stored.FractionScope,
-			Step:          stored.Step,
-			StepStatus:    stored.StepStatus,
+			Stage:          stored.Stage,
+			Message:        stored.Message,
+			Fraction:       stored.Fraction,
+			FractionScope:  stored.FractionScope,
+			Step:           stored.Step,
+			StepStatus:     stored.StepStatus,
 			BytesDone:      stored.BytesDone,
 			BytesTotal:     stored.BytesTotal,
 			BytesPerSecond: validBytesPerSecond(stored.BytesPerSecond),

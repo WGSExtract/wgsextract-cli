@@ -387,8 +387,8 @@ type Server struct {
 	hasBaseNativeAllowed       bool
 	baseMCPAllowed             []string
 	hasBaseMCPAllowed          bool
-	rootsRestartFailed       bool
-	activeDestructiveAllowed *bool
+	rootsRestartFailed         bool
+	activeDestructiveAllowed   *bool
 
 	resultReadersMu   sync.Mutex
 	resultReadersCond *sync.Cond
