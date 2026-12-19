@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
@@ -2240,6 +2241,76 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		}
 	})
 
+	t.Run("renderer-disconnect-keeps-proxy-admission-until-upstream-returns", func(t *testing.T) {
+		// #2294 / #2232.10: a delivered admission may still land upstream after the renderer
+		// disconnects, so restart must wait until the upstream call itself returns.
+		synctest.Test(t, func(t *testing.T) {
+			cfgPath := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			upURL, _ := url.Parse("http://127.0.0.1:1")
+			stopEntered := make(chan struct{})
+			srv, err := New(Config{
+				APIToken:      testDesktopToken,
+				UpstreamURL:   upURL,
+				UpstreamToken: "up-token-gen1-abcdefghijklmnopqrstuvwxyz",
+				JobServerLifecycle: &JobServerLifecycle{
+					Stop: func(context.Context) error { close(stopEntered); return nil },
+					Start: func(context.Context) (*url.URL, string, bool, error) {
+						return upURL, "up-token-gen2-abcdefghijklmnopqrstuvwxyz", false, nil
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			admissionEntered := make(chan struct{})
+			upstreamReturn := make(chan struct{})
+			var returnOnce sync.Once
+			releaseUpstream := func() { returnOnce.Do(func() { close(upstreamReturn) }) }
+			defer releaseUpstream()
+			srv.upstreamClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodPost {
+					close(admissionEntered)
+					<-r.Context().Done() // Renderer disconnected; upstream has not answered yet.
+					<-upstreamReturn
+					return nil, r.Context().Err()
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"jobs":[]}`)), Request: r}, nil
+			})}
+
+			ws := srv.snapshotWorkspace()
+			rendererCtx, disconnect := context.WithCancel(context.Background())
+			proxyDone := make(chan struct{})
+			restartDone := make(chan string, 1)
+			defer func() {
+				releaseUpstream()
+				<-proxyDone
+			}()
+			go func() {
+				defer close(proxyDone)
+				srv.Handler().ServeHTTP(httptest.NewRecorder(), desktopJSONRequest(rendererCtx, http.MethodPost, "/v1/ops/info/ping", []byte(`{}`), nil))
+			}()
+			<-admissionEntered
+			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath) }()
+
+			disconnect()
+			synctest.Wait() // Disconnect handling settles; the upstream call is still in flight.
+			select {
+			case <-stopEntered:
+				t.Fatal("restart stopped the job server before the disconnected admission returned upstream")
+			default:
+			}
+			releaseUpstream()
+			<-proxyDone
+			if got := <-restartDone; got != "applied" {
+				t.Fatalf("restart after upstream admission returned = %q, want applied", got)
+			}
+		})
+	})
+
 	t.Run("queued-native-submit-gets-409-after-restart", func(t *testing.T) {
 		inStop := make(chan struct{})
 		releaseStop := make(chan struct{})
@@ -2409,3 +2480,7 @@ func TestInterleavingBundleLoadCancelsAndDrainsAdmittedRunsAndPreservesGenOnFail
 		rel()
 	})
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
