@@ -72,6 +72,8 @@ def format_count(total_bp: int, period: int) -> str:
 
 
 def nist_value(call: Call) -> str:
+    if call.marker.is_extended:
+        return ""
     if not call.value or not call.marker.ftdna_minus_nist:
         return call.value
     units, _, rest = call.value.partition(".")
@@ -351,7 +353,7 @@ def call_markers(
     min_fraction: float,
     min_mapq: int,
 ) -> list[Call]:
-    panel = tracts(build)
+    panel = tracts(build, any(m.is_extended for m in selected))
     unique: dict[str, tuple[str, int, int, str, str]] = {}
     shared: dict[str, tuple[str, int, int, str, str]] = {}
     for m in selected:
@@ -488,7 +490,10 @@ def analyze(
     logging.info(
         "Y-STR panel: %d markers, build %s, contig %s", len(selected), build, contig
     )
-    reads = read_alignments(input_path, contig, tracts(build), output, reference)
+    include_extended = any(m.is_extended for m in selected)
+    reads = read_alignments(
+        input_path, contig, tracts(build, include_extended), output, reference
+    )
     (output / "ystr.bed").unlink(missing_ok=True)
     calls = call_markers(
         reads,
@@ -502,7 +507,7 @@ def analyze(
     table = output / f"{sample}.ystr.tsv"
     write_tsv(calls, table)
     write_ftdna_csv(calls, output / f"{sample}.ftdna.csv")
-    meta = provenance()
+    meta = provenance(include_extended)
     (output / "run.json").write_text(
         json.dumps(
             {
@@ -514,6 +519,7 @@ def analyze(
                 "min_reads": min_reads,
                 "min_fraction": min_fraction,
                 "min_mapq": min_mapq,
+                **({"extended_panel": meta["extended"]} if include_extended else {}),
                 "panel_sources": {k: v.get("url") for k, v in meta["sources"].items()},
             },
             indent=2,

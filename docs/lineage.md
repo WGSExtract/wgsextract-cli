@@ -435,3 +435,34 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).
+
+### Extended Y-STR panel (initial subset)
+
+`--panel extended` adds ten named HipSTR loci to the bundled Y-111 and
+Yfiler Plus markers: DYS453, DYS579, DYS536, DYS554, DYS478, DYS629,
+DYS488, DYS569, DYS545 and DYS480. `--panel all` includes these additions too.
+The default remains Y-111; it does not include or change these loci.
+
+```sh
+wgsextract lineage y-str --input sample.bam --panel extended
+```
+
+The extra values are **uncalibrated HipSTR core repeat counts**, not verified
+FamilyTreeDNA, YFull or NIST alleles. They are marked `unverified` in the TSV's
+`value_convention`; their `nist_value` cells are empty. They appear only in the
+TSV, not the FTDNA-order CSV. This is neither the Big Y-700 nor the YFull product
+panel. The FTDNA-order CSV retains the legacy Y-111 columns.
+
+All three supported builds have placements for this subset. Each call still
+needs reads spanning both 14-base flanks; expansions, poor mapping and low
+coverage can prevent calls. The reference spans and per-locus MIT licence and
+source are recorded in bundled provenance and in `run.json` for extended runs.
+No extra download or external caller is needed.
+
+This first version covers ten of the 105 additional rights-cleared families
+identified in the research for [#2186 (extended Y-STRs)](https://github.com/WGSExtract/wgsextract-cli/issues/2186).
+The other 95, compound and multicopy qualification, population accuracy and
+vendor-numbering calibration remain future work. YSEQ indel-analyzer and
+YBrowse definitions remain excluded pending their licence review in
+[#2172 (source licences)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
+The legacy Y-111 source-rights gaps are unchanged.

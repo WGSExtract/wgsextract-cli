@@ -181,3 +181,13 @@ Clinical Epigenetics 14:143 (2022), https://doi.org/10.1186/s13148-022-01358-9.
 Copyright The Author(s) 2022, CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/). The BED header gives the
 coordinate source and describes the row selection and coordinate conversion.
+
+Extended Y-STR subset
+---------------------
+The opt-in extended Y-STR additions derive from HipSTR-references at commit
+a396cd453c3ad6e5df6415f6a596fde56f20085c (Copyright (c) 2017 HipSTR-Tool),
+MIT licensed. The full notice is in ydna/ystr/extended/LICENSE.txt; per-locus
+sources and licences are in its provenance.json. Cite Willems et al. 2016,
+Am J Hum Genet 98:919-933 (PMID 27126583). Flanks are derived from public
+GRCh38, GRCh37 and T2T-CHM13 reference sequences. These additions do not use
+YSEQ indel-analyzer, YBrowse or Y-STR_Kit definitions.
