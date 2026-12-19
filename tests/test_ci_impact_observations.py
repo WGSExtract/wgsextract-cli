@@ -1,17 +1,18 @@
 """Regressions for impact observation export (#2297)."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
 
+import pytest
 from coverage import Coverage
 from pytest_cov.plugin import TestContextPlugin as PytestCovContexts
 
-from scripts.ci_impact_observations import (
-    FileContextPlugin,
-    Observations,
-    read_observations,
-)
+from scripts.ci_impact_file_contexts import FileContextPlugin
+from scripts.ci_impact_observations import Observations, read_observations
 
 CI_POLICY = True
 
@@ -90,3 +91,85 @@ def test_2297_file_contexts_export_same_observations_as_test_contexts(
         "tests/test_two.py::|file",
     ]
     assert len(per_test_cov.get_data().measured_contexts()) > 3
+
+
+REPO = Path(__file__).resolve().parents[1]
+PROBE = """\
+def test_probe(request):
+    registered = request.config.pluginmanager.has_plugin("impact_file_contexts")
+    print(f"FILE_CONTEXTS={registered}")
+"""
+
+
+@pytest.mark.parametrize(
+    ("args", "exit_code", "expected"),
+    [
+        (["--cov=probe", "--cov-context=test"], 0, "FILE_CONTEXTS=False"),
+        (["--cov=probe", "--impact-file-contexts"], 0, "FILE_CONTEXTS=True"),
+        (
+            ["--cov=probe", "--cov-context=test", "--impact-file-contexts"],
+            4,
+            "replaces --cov-context=test",
+        ),
+        (["--impact-file-contexts"], 4, "requires pytest-cov --cov"),
+        (
+            ["--cov=probe", "--no-cov", "--impact-file-contexts"],
+            4,
+            "requires pytest-cov --cov",
+        ),
+    ],
+    ids=["test-contexts", "file-contexts", "both", "no-cov-plugin", "cov-disabled"],
+)
+def test_2297_impact_file_contexts_option_selects_context_mode(
+    tmp_path: Path, args: list[str], exit_code: int, expected: str
+) -> None:
+    (tmp_path / "test_probe.py").write_text(PROBE, encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(REPO)}
+    env["COVERAGE_FILE"] = str(tmp_path / ".coverage")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(tmp_path / "pytest.ini"),
+            "-p",
+            "scripts.ci_impact_observations",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:xdist",
+            "-s",
+            "-q",
+            "--cov-report=",
+            *args,
+            str(tmp_path / "test_probe.py"),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    assert (result.returncode, expected in output) == (exit_code, True), output
+
+
+def test_2297_receipt_imports_without_site_packages() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-S",
+            "-c",
+            "import scripts.ci_impact_receipt, sys; print('pytest' in sys.modules)",
+        ],
+        cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(REPO)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (result.returncode, result.stdout.strip()) == (0, "False"), result.stderr
