@@ -285,7 +285,7 @@ def test_gvcf_no_call_default_yields_to_cli_and_config(
     tmp_path, monkeypatch, cli, configured, expected
 ):
 
-    from wgsextract_cli.commands import microarray
+    from wgsextract_cli.commands.microarray import make as microarray
     from wgsextract_cli.core.config import settings
 
     gvcf = _vcf(

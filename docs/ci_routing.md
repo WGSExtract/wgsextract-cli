@@ -6,7 +6,7 @@ the full CLI matrix; mixed PRs run the union of their areas.
 
 When moving modules, audit workflow `paths` filters as well as the import graph
 and ownership/review path lists. The remote-resource/real-chip concordance
-workflow covers `commands/microarray.py`, `commands/_microarray/**`, the
+workflow covers `commands/microarray/**`, the
 remaining flat `core/microarray_*.py` modules, and `core/microarray/**`;
 Markdown exclusions still apply.
 

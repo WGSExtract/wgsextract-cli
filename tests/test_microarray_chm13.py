@@ -350,7 +350,7 @@ def test_2609_unmasked_chrY_no_calls_chrX_par_sites(tmp_path: Path) -> None:
     """The release's chrY PARs are HG002's own Y, so a male's PAR alleles
     split between chrX and chrY: chrX PAR sites are no-calls there, and
     only there."""
-    from wgsextract_cli.commands._microarray import chm13 as command
+    from wgsextract_cli.commands.microarray import chm13 as command
 
     catalogue = load_chm13_catalogue(_catalogue(tmp_path, chrY_variants=True))
     sites = {
@@ -391,7 +391,7 @@ def test_2609_catalogue_defaults_are_hashable_on_python_3_11() -> None:
 def test_2609_vcf_chrY_signature_must_match_the_references_chrY(
     tmp_path: Path, fasta_chrY: str, vcf_chrY: str
 ) -> None:
-    from wgsextract_cli.commands._microarray import chm13 as command
+    from wgsextract_cli.commands.microarray import chm13 as command
 
     catalogue = load_chm13_catalogue(_catalogue(tmp_path, chrY_variants=True))
     md5 = {

@@ -3980,3 +3980,62 @@ def test_2836_inspect_and_coverage_task_modules_select_real_consumers(
     selected = select_tests([path], repository=ROOT)
     assert selected != "all"
     assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/microarray/make.py",
+            "tests/test_microarray_aadr.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/identify.py",
+            "tests/test_microarray_revisions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/compare.py",
+            "tests/test_microarray_compare.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/merge.py",
+            "tests/test_microarray_merge.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/liftover.py",
+            "tests/test_microarray_liftover.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/to_vcf.py",
+            "tests/test_microarray_to_vcf.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/chm13.py",
+            "tests/test_microarray_chm13.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/combined.py",
+            "tests/test_microarray_pr43_regressions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/outputs.py",
+            "tests/test_microarray_23andme_v2.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/reuse.py",
+            "tests/test_microarray_reuse.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/vcf.py",
+            "tests/test_microarray_streaming.py",
+        ),
+        ("src/wgsextract_cli/commands/lookup/variant.py", "tests/test_lookup.py"),
+        ("src/wgsextract_cli/commands/lookup/gene.py", "tests/test_info_gene.py"),
+    ],
+)
+def test_2836_microarray_and_lookup_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected

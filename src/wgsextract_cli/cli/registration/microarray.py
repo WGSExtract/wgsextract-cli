@@ -14,11 +14,11 @@ from wgsextract_cli.api._specs.microarray import (
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.core.command_messages.microarray import CLI_HELP
 
-make_handler = command_handler("wgsextract_cli.commands.microarray", "run")
-identify_handler = command_handler("wgsextract_cli.commands.info.chip", "run")
-compare_handler = command_handler("wgsextract_cli.commands.microarray_compare", "run")
-merge_handler = command_handler("wgsextract_cli.commands.microarray_merge", "run")
-liftover_handler = command_handler("wgsextract_cli.commands.microarray_liftover", "run")
+make_handler = command_handler("wgsextract_cli.commands.microarray.make", "run")
+identify_handler = command_handler("wgsextract_cli.commands.microarray.identify", "run")
+compare_handler = command_handler("wgsextract_cli.commands.microarray.compare", "run")
+merge_handler = command_handler("wgsextract_cli.commands.microarray.merge", "run")
+liftover_handler = command_handler("wgsextract_cli.commands.microarray.liftover", "run")
 
 
 def register(
@@ -74,5 +74,5 @@ def register(
     )
     add_arguments(to_vcf_parser, MicroarrayToVcfParams)
     to_vcf_parser.set_defaults(
-        func=command_handler("wgsextract_cli.commands.microarray_to_vcf", "run")
+        func=command_handler("wgsextract_cli.commands.microarray.to_vcf", "run")
     )

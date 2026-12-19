@@ -7,7 +7,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayToVcfParams
-from wgsextract_cli.commands.microarray_compare import _template_roots
+from wgsextract_cli.commands.microarray.compare import _template_roots
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.microarray.raw_parse import raw_stem

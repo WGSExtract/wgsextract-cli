@@ -9,7 +9,7 @@ from pathlib import Path
 from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams
-from wgsextract_cli.commands.microarray_compare import _template_roots
+from wgsextract_cli.commands.microarray.compare import _template_roots
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.microarray.raw_liftover import (

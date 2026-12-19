@@ -136,7 +136,7 @@ facades = {sorted(FACADES)!r}
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
 command_index(build_parser()[0])
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
-for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands._microarray"):
+for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands.microarray"):
     assert not (loaded := [
         name for name in sys.modules if name == package or name.startswith(package + ".")
     ]), loaded

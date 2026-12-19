@@ -17,6 +17,8 @@ without adding public aliases or changing command behavior. The historical
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
 | Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
+| Microarray | `commands/microarray/` (make, identify, compare, merge, liftover and VCF export, with combined-kit, CHM13, output and reuse mechanics) |
+| Lookup | `commands/lookup/variant.py`, `gene.py` |
 | Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
 
 Imports, lazy registration targets, generator inputs, test monkeypatch targets,
@@ -43,6 +45,12 @@ package-directory lookup and loaded execution-module overrides.
 `BedTarget` now lives in `commands/qc/targets.py`; its former defining module
 `commands/info/targets.py` retains an import-only pickle compatibility export.
 No parameter declarations moved in the inspect/QC split.
+
+Microarray identification and gene lookup now live beside their task runners,
+without module/package shadowing. The public microarray and lookup facades and
+CLI invocations are unchanged. `Unit` lives in `commands/microarray/reuse.py`;
+`commands/_microarray/reuse.py` retains its import-only pickle export.
+All moved runner annotations retain runtime bindings.
 
 Extraction CLI registration, API runner imports and reference-checksum probes use the task-owned modules. No public parameter declarations moved; shared helper classes retain their defining module and runtime annotation bindings.
 
@@ -88,7 +96,6 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| `commands/info/` identification and gene readers | Move identification and gene lookup beside existing microarray and lookup runners without shadowing their modules. |
 | `commands/vcf/callers.py` and remaining mixed VCF helpers | Inventory and separate calling, annotation and VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
 | `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |

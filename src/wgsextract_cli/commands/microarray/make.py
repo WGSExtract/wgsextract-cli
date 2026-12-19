@@ -11,6 +11,34 @@ from pyliftover import LiftOver
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
+from wgsextract_cli.commands.microarray import reuse
+from wgsextract_cli.commands.microarray.combined import (
+    _write_microarray_combined_kit,
+    record_kept,
+    record_microarray_run,
+    replay_liftover,
+)
+from wgsextract_cli.commands.microarray.outputs import (
+    PACKAGED_ASSETS as PACKAGED_ASSETS,
+)
+from wgsextract_cli.commands.microarray.outputs import (
+    _convert_microarray_outputs,
+    _liftover_chain_for,
+)
+from wgsextract_cli.commands.microarray.outputs import (
+    _export_genotypes as _export_genotypes,
+)
+from wgsextract_cli.commands.microarray.outputs import (
+    _template_search_roots as _template_search_roots,
+)
+from wgsextract_cli.commands.microarray.outputs import (
+    target_root as _microarray_target_root,
+)
+from wgsextract_cli.commands.microarray.vcf import (
+    _alignment_chromosomes,
+    _prepare_microarray_vcf,
+    _prepare_vcf_target_tab_for_input,
+)
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.aadr_resources import (
     require_aadr_2m,
@@ -93,27 +121,6 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.variant_sample import indexed_sample_vcf, prepare_input_vcf
 from wgsextract_cli.core.warnings import print_warning
-
-from ._microarray import reuse
-from ._microarray.combined import (
-    _write_microarray_combined_kit,
-    record_kept,
-    record_microarray_run,
-    replay_liftover,
-)
-from ._microarray.outputs import PACKAGED_ASSETS as PACKAGED_ASSETS
-from ._microarray.outputs import (
-    _convert_microarray_outputs,
-    _liftover_chain_for,
-)
-from ._microarray.outputs import _export_genotypes as _export_genotypes
-from ._microarray.outputs import _template_search_roots as _template_search_roots
-from ._microarray.outputs import target_root as _microarray_target_root
-from ._microarray.vcf import (
-    _alignment_chromosomes,
-    _prepare_microarray_vcf,
-    _prepare_vcf_target_tab_for_input,
-)
 
 _HG19_TO_HG38 = GRCH37_TO_GRCH38_CHAIN.name
 
@@ -296,7 +303,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         require_bootstrap_major(lib.root, "Microarray generation")
 
     if lib.build and is_t2t_build(lib.build):
-        from ._microarray.chm13 import run_chm13
+        from wgsextract_cli.commands.microarray.chm13 import run_chm13
 
         check_depth()
         try:
