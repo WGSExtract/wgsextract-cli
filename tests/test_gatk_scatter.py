@@ -37,7 +37,8 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     install_cached_build_parser,
 )
-from wgsextract_cli.commands.vcf import callers, gatk_scatter
+from wgsextract_cli.commands.call import gatk as command_gatk
+from wgsextract_cli.commands.call import gatk_scatter
 from wgsextract_cli.core import paths, process_registry, resource_estimates, utils
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -249,7 +250,7 @@ def test_scatter_gathers_shards_in_reference_order(
 def test_1125_scattered_ultima_whole_contig_cram_matches_bam(
     ultima, tmp_path, caplog, monkeypatch
 ):
-    if callers._gatk_version() != "4.6.2.0":
+    if command_gatk._gatk_version() != "4.6.2.0":
         pytest.skip("requires the qualified GATK version")
     monkeypatch.setattr(gatk_scatter, "available_memory", lambda: 16 * GIB)
     ref = tmp_path / "mixed.fa"
@@ -582,7 +583,7 @@ subprocess.run([{bcftools!r}, "view", "-Oz", "-o", out], input=vcf, text=True, c
 def test_2638_gatk_gather_rejects_mismatched_shard_columns(tmp_path):
     from io import BytesIO
 
-    from wgsextract_cli.commands.vcf._gatk_gather import stream_bounded_shards
+    from wgsextract_cli.commands.call._gatk_gather import stream_bounded_shards
 
     first = tmp_path / "000000.vcf"
     second = tmp_path / "000001.vcf"

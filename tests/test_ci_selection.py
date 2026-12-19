@@ -1798,7 +1798,8 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("src/wgsextract_cli/commands/reads/align.py", True),
         ("src/wgsextract_cli/commands/alignment/backends.py", True),
         ("src/wgsextract_cli/commands/call/imputation.py", True),
-        ("src/wgsextract_cli/commands/vcf/callers.py", True),
+        ("src/wgsextract_cli/commands/call/gatk.py", True),
+        ("src/wgsextract_cli/commands/call/freebayes.py", True),
         ("src/wgsextract_cli/commands/vcf/deepvariant.py", True),
         ("src/wgsextract_cli/core/imputation_panel.py", True),
         ("src/wgsextract_cli/core/parabricks.py", True),
@@ -4039,3 +4040,28 @@ def test_2836_microarray_and_lookup_task_modules_select_real_consumers(
     selected = select_tests([path], repository=ROOT)
     assert selected != "all"
     assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        ("src/wgsextract_cli/commands/call/gatk.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/freebayes.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/gatk.py", "tests/test_rgatk.py"),
+        (
+            "src/wgsextract_cli/commands/call/gatk_scatter.py",
+            "tests/test_gatk_scatter.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/_gatk_gather.py",
+            "tests/test_gatk_scatter.py",
+        ),
+        ("src/wgsextract_cli/commands/call/gatk_scatter.py", "tests/test_run_log.py"),
+    ],
+)
+def test_2836_gatk_freebayes_task_modules_retain_behavior_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert behavior_test in selected

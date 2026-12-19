@@ -7,8 +7,9 @@ from wgsextract_cli.api._specs.call_variants import (
     VcfFreebayesParams,
     VcfGatkParams,
 )
+from wgsextract_cli.commands.call.freebayes import run_freebayes
+from wgsextract_cli.commands.call.gatk import run_gatk
 from wgsextract_cli.commands.vcf.basic import run_small_variants
-from wgsextract_cli.commands.vcf.callers import run_freebayes, run_gatk
 from wgsextract_cli.commands.vcf.clair3 import run_clair3
 from wgsextract_cli.commands.vcf.deepvariant import run_deepvariant
 

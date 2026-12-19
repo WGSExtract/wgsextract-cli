@@ -36,7 +36,8 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.commands.vcf import callers
+from wgsextract_cli.commands.call import freebayes
+from wgsextract_cli.commands.call import gatk as command_gatk
 from wgsextract_cli.core import paths
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -143,7 +144,7 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
     genome, tmp_path
 ):
     bed = tmp_path / "regions.bed"
-    callers.write_region_bed(
+    freebayes.write_region_bed(
         "chr1:1,000-1,050, HLA-A*01:01:2-10",
         {"chr1": 5000, "HLA-A*01:01": 100},
         str(bed),
@@ -155,7 +156,7 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
     assert _call(
         "freebayes", genome, genome.cram, tmp_path, "-r", "chr1:1,000-1,050"
     ) == [genome.call]
-    callers.write_region_bed(
+    freebayes.write_region_bed(
         "chr1:1,000,chr2:2,000-,chr3:-3,000",
         {"chr1": 5000, "chr2": 5000, "chr3": 5000},
         str(bed),
@@ -166,7 +167,7 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
         "chr3\t0\t3000",
     ]
     with pytest.raises(UsageError, match="Ambiguous interval"):
-        callers.write_region_bed(
+        freebayes.write_region_bed(
             "chr1:100-200", {"chr1": 5000, "chr1:100-200": 101}, str(bed)
         )
 
@@ -242,7 +243,7 @@ def _calling_cram(genome, cram):
 @needs_tools("gatk", "samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("gvcf", [False, True], ids=["vcf", "gvcf"])
 def test_1125_gatk_whole_contig_cram_matches_staged_bam(genome, tmp_path, caplog, gvcf):
-    if callers._gatk_version() != "4.6.2.0":
+    if command_gatk._gatk_version() != "4.6.2.0":
         pytest.skip("requires the qualified GATK version")
     cram = tmp_path / "calling.cram"
     _calling_cram(genome, cram)
@@ -636,7 +637,7 @@ def test_gatk_on_windows_gets_native_paths_and_a_numeric_warning(
     GATK can't start from a temp dir with a space, which every Windows user with
     a space in their name has, so it gets the dir's 8.3 short path there."""
     monkeypatch.setattr(paths, "sys", Namespace(platform=platform))
-    monkeypatch.setattr(callers, "sys", Namespace(platform=platform))
+    monkeypatch.setattr(command_gatk, "sys", Namespace(platform=platform))
     gatk.set(windows=platform == "win32")
     scratch = tmp_path / "scratch"
     if platform == "win32":

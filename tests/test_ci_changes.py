@@ -343,7 +343,8 @@ def test_release_only_lanes_are_not_exported_by_the_pr_router(
             "tests/test_contamination.py",
         ),
         ("tests/test_contamination.py", "tests/test_contamination.py"),
-        ("src/wgsextract_cli/commands/vcf/callers.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/gatk.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/freebayes.py", "tests/test_vcf_callers.py"),
         ("tests/test_methylation.py", "tests/test_methylation.py"),
         (
             "src/wgsextract_cli/commands/methylation_hp.py",
