@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { REPO_ROOT } from "./test-plan-schema.mjs";
 
 const clinicalPolicy = JSON.parse(readFileSync(path.join(REPO_ROOT, "policy/defaults/clinical.json"), "utf8"));
@@ -244,13 +245,13 @@ function findPayloadMismatch(
       if (
         !actualList ||
         actualList.length !== expected.length ||
-        actualList.some((item, index) => item !== expected[index])
+        actualList.some((item, index) => !isDeepStrictEqual(item, expected[index]))
       ) {
         return valueMismatch();
       }
       continue;
     }
-    if (actual !== expected) return valueMismatch();
+    if (!isDeepStrictEqual(actual, expected)) return valueMismatch();
   }
   return null;
 }
@@ -1341,6 +1342,7 @@ async function runAction(page, action, context) {
       const checkBtn = actionsRegion.getByRole("button", { name: /Check inputs|Recheck/i });
       await checkBtn.waitFor({ state: "visible", timeout: timeoutMs });
       await applyStepToolParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log });
+      context.toolParamsApplied = true;
       await checkBtn.and(page.locator(":enabled")).waitFor({ timeout: timeoutMs });
       const boundary = observer.getRequestBoundary();
       await checkBtn.click({ timeout: timeoutMs });
@@ -1377,8 +1379,11 @@ async function runAction(page, action, context) {
     }
     case "submit-task": {
       const isGuidedMicroarray = step.op === "microarray/make" && step.route.startsWith("/next/task/microarray");
-      if (isGuidedMicroarray && Object.keys(step.params ?? {}).length > 0) {
-        await applyMicroarrayGuidedParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log });
+      // Re-filling controls after Check inputs can invalidate its successful preflight.
+      if (Object.keys(step.params ?? {}).length > 0 && (isGuidedMicroarray || !context.toolParamsApplied)) {
+        const applyParams = isGuidedMicroarray ? applyMicroarrayGuidedParams : applyStepToolParams;
+        await applyParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log });
+        context.toolParamsApplied = true;
       }
       let button;
       if (action.buttonName) {
@@ -1556,18 +1561,20 @@ export async function executeBrowserStep(
   await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: step.timeoutMs });
   await page.getByRole("main").waitFor({ state: "visible", timeout: step.timeoutMs });
 
+  const actionContext = {
+    step,
+    observer,
+    resolvedInputs,
+    workspace,
+    outDir,
+    timeoutMs: step.timeoutMs,
+    signal,
+    log,
+    verifiedRequests,
+    toolParamsApplied: false,
+  };
   for (const action of step.actions) {
-    await runAction(page, action, {
-      step,
-      observer,
-      resolvedInputs,
-      workspace,
-      outDir,
-      timeoutMs: step.timeoutMs,
-      signal,
-      log,
-      verifiedRequests,
-    });
+    await runAction(page, action, actionContext);
   }
   for (const assertion of step.assertions) {
     await runAssertion(page, assertion, { observer, timeoutMs: step.timeoutMs, signal, log });

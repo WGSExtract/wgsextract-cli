@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { PlanReport, RunPlanDeps } from "../scripts/run-test-plan.mjs";
-import { runAllTestPlans, runTestPlan } from "../scripts/run-test-plan.mjs";
+import { runAllTestPlans, runTestPlan, startRealServer } from "../scripts/run-test-plan.mjs";
 import { PLAN_SCHEMA_VERSION, REPO_ROOT } from "../scripts/test-plan-schema.mjs";
 
 const RUNNER_SCRIPT = fileURLToPath(new URL("../scripts/run-test-plan.mjs", import.meta.url));
@@ -247,18 +247,23 @@ const CLI_CHILD_TIMEOUT_MS = 60_000;
 
 /**
  * Binds a loopback listener that keeps the port reserved for the whole test and
- * destroys every connection without an HTTP reply, so the runner's reachability
- * probe fails deterministically.
+ * destroys connections by default, or keeps them open without sending headers
+ * to exercise the reachability probe deadline and caller cancellation.
  */
-async function listenRefusingLoopback(t: test.TestContext) {
+async function listenLoopbackProbe(t: test.TestContext, stall = false) {
+  let onConnection = () => {};
+  const connected = new Promise<void>((resolve) => {
+    onConnection = resolve;
+  });
   const sockets = new Set<Socket>();
   let connections = 0;
   const server = createServer((socket) => {
     connections += 1;
+    onConnection();
     sockets.add(socket);
     socket.on("error", () => {});
     socket.on("close", () => sockets.delete(socket));
-    socket.destroy();
+    if (!stall) socket.destroy();
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -273,7 +278,7 @@ async function listenRefusingLoopback(t: test.TestContext) {
   });
   const address = server.address();
   assert.ok(address && typeof address === "object");
-  return { port: address.port, connectionCount: () => connections };
+  return { port: address.port, connectionCount: () => connections, connected };
 }
 
 /** Runs the runner CLI with a bounded lifetime; a timed-out or failed child is killed in test cleanup. */
@@ -307,7 +312,7 @@ async function runRunnerCli(t: test.TestContext, args: string[]) {
 
 test("run-test-plan CLI exits nonzero with a skipped-step report when the desktop server is unreachable", async (t) => {
   const { tempDir, planPath } = await makeFixtureDir(t, "cli");
-  const listener = await listenRefusingLoopback(t);
+  const listener = await listenLoopbackProbe(t);
   const outDir = path.join(tempDir, "cli");
 
   const { exitCode, stdout, stderr } = await runRunnerCli(t, [
@@ -330,4 +335,71 @@ test("run-test-plan CLI exits nonzero with a skipped-step report when the deskto
   assertAllStepsSkipped(report, "ERR_STEP_SKIPPED");
   const diskReport = JSON.parse(await readFile(path.join(outDir, "report.json"), "utf8")) as PlanReport;
   assert.equal(diskReport.status, "failed");
+});
+
+test(
+  "existing-server probe deadline reports startup failure when a listener never sends headers",
+  { timeout: 15_000 },
+  async (t) => {
+    const { tempDir, planPath } = await makeFixtureDir(t, "stalled-probe");
+    const listener = await listenLoopbackProbe(t, true);
+    const url = `http://127.0.0.1:${listener.port}`;
+    const controller = new AbortController();
+    // The watchdog bounds an old-code replay; it must not be the runner's deadline.
+    const watchdog = setTimeout(() => controller.abort(), 5_000);
+    t.after(() => {
+      clearTimeout(watchdog);
+      controller.abort();
+    });
+    let browserLaunches = 0;
+    const { report, reportPath } = await runTestPlan({
+      planPath,
+      mode: "real",
+      allowNetwork: true,
+      url,
+      outDir: path.join(tempDir, "run"),
+      signal: controller.signal,
+      _deps: {
+        startServer: () =>
+          startRealServer({
+            url,
+            workspaceDir: tempDir,
+            signal: controller.signal,
+            _deps: { startupTimeoutMs: 1_000 },
+          }),
+        launchBrowser: () => {
+          browserLaunches++;
+          throw new Error("must not launch browser");
+        },
+      },
+    });
+    assert.ok(listener.connectionCount() >= 1);
+    assert.equal(report.status, "failed");
+    assert.equal(report.error?.code, "ERR_RUN_STARTUP_FAILED");
+    assert.match(report.error?.message ?? "", /Could not reach real desktop server.*within 1000ms/);
+    assertAllStepsSkipped(report, "ERR_STEP_SKIPPED");
+    assert.equal(browserLaunches, 0);
+    assert.ok(reportPath);
+    const disk = JSON.parse(await readFile(reportPath, "utf8")) as PlanReport;
+    assert.deepEqual(disk.error, report.error);
+  }
+);
+
+test("existing-server probe combines the startup deadline with caller cancellation", { timeout: 10_000 }, async (t) => {
+  const { tempDir } = await makeFixtureDir(t, "cancelled-probe");
+  const listener = await listenLoopbackProbe(t, true);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const result = assert.rejects(
+    startRealServer({
+      url: `http://127.0.0.1:${listener.port}`,
+      workspaceDir: tempDir,
+      signal: controller.signal,
+      _deps: { startupTimeoutMs: 5_000 },
+    }),
+    (error: unknown) => error instanceof Error && error.name === "AbortError"
+  );
+  await listener.connected;
+  controller.abort();
+  await result;
 });

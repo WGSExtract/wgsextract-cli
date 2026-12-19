@@ -406,11 +406,18 @@ export async function startRealServer({ url, serverJson, workspaceDir, signal, _
   if (signal?.aborted) throw createAbortError();
 
   const fetchImpl = _deps.fetchImpl ?? fetch;
+  const startupTimeoutMs = _deps.startupTimeoutMs ?? 30_000;
   if (url) {
     const origin = assertLoopbackUrl(url);
-    const probe = await fetchImpl(`${origin}/next/`, { redirect: "manual", signal }).catch(() => null);
+    const probeSignal = globalThis.AbortSignal.any([
+      globalThis.AbortSignal.timeout(startupTimeoutMs),
+      ...(signal ? [signal] : []),
+    ]);
+    const probe = await fetchImpl(`${origin}/next/`, { redirect: "manual", signal: probeSignal }).catch(() => null);
     if (!probe) {
-      throw new Error(`Could not reach real desktop server at ${origin}`);
+      if (signal?.aborted) throw createAbortError();
+      const deadline = probeSignal.aborted ? ` within ${startupTimeoutMs}ms` : "";
+      throw new Error(`Could not reach real desktop server at ${origin}${deadline}`);
     }
     return { url: origin, async stop() {} };
   }
@@ -418,7 +425,6 @@ export async function startRealServer({ url, serverJson, workspaceDir, signal, _
   // Self-spawn isolated wgsextractd desktop server in its own process group.
   const spawnImpl = _deps.spawnImpl ?? spawn;
   const stopChild = _deps.stopChild ?? stopChildProcess;
-  const startupTimeoutMs = _deps.startupTimeoutMs ?? 30_000;
   const killTimeoutMs = _deps.killTimeoutMs ?? 3_000;
 
   let daemonBin = _deps.daemonBin ?? null;

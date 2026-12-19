@@ -2450,3 +2450,130 @@ for (const { pathname, op, payload, receipt } of [
     assert.equal(observer.getLastSubmittedJobId?.(op), pathname.endsWith("/download") ? "job-a" : null);
   });
 }
+
+test("real-mode validation rejects a download with missing step network declaration before contacting the server", async (t) => {
+  const outRoot = path.join(REPO_ROOT, "out", "next-test-plans");
+  await mkdir(outRoot, { recursive: true });
+  const dir = await mkdtemp(path.join(outRoot, "unit-download-declaration-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const planPath = path.join(dir, "missing-network.json");
+  await writeFile(
+    planPath,
+    JSON.stringify(
+      minimalValidPlan({
+        requiresNetwork: true,
+        steps: [
+          {
+            id: "download",
+            kind: "reference-action",
+            route: "/next/references/genomes",
+            consent: { kind: "download" },
+          },
+        ],
+      })
+    )
+  );
+  let contacted = false;
+  await assert.rejects(
+    runTestPlan({
+      planPath,
+      allowedRoot: dir,
+      mode: "real",
+      url: "http://127.0.0.1:8787",
+      allowNetwork: true,
+      _deps: {
+        startServer: () => {
+          contacted = true;
+          throw new Error("must not contact server");
+        },
+      },
+    }),
+    (error: unknown) => error instanceof PlanValidationError && error.code === "ERR_DOWNLOAD_NETWORK_DECLARATION"
+  );
+  assert.equal(contacted, false);
+});
+
+test("nested request expectations compare JSON structurally and preserve scalar normalization", () => {
+  const expected = {
+    options: { nested: { retries: 2, enabled: true }, mirrors: [{ url: "https://example.test/a", tags: ["a", "b"] }] },
+  };
+  const actual = {
+    options: { mirrors: [{ tags: ["a", "b"], url: "https://example.test/a" }], nested: { enabled: true, retries: 2 } },
+  };
+  assert.doesNotThrow(() => assertSubmittedPayloadMatches("ref/get", expected, actual));
+  assert.doesNotThrow(() =>
+    assertSubmittedPayloadMatches("inspect", { threads: 2, files: ["a", "b"] }, { threads: "2", files: "a,b" })
+  );
+  assert.doesNotThrow(() =>
+    assertSubmittedPayloadMatches("inspect", { regions: [{ start: 1 }] }, { regions: [{ start: 1 }] })
+  );
+  for (const options of [
+    { ...actual.options, nested: { enabled: true, retries: 3 } },
+    { ...actual.options, mirrors: [{ url: "https://example.test/a", tags: ["b", "a"] }] },
+    { ...actual.options, extra: true },
+  ]) {
+    assert.throws(() => assertSubmittedPayloadMatches("ref/get", expected, { options }), /parameter "options"/);
+  }
+  assert.throws(
+    () => assertSubmittedPayloadMatches("inspect", { regions: [{ start: 1 }] }, { regions: [{ start: 2 }] }),
+    /parameter "regions"/
+  );
+});
+
+test("download request verification accepts matching nested options and rejects nested drift", async () => {
+  const original = shippedStep(HG19_PLAN, "download-hg19");
+  const step = structuredClone(original);
+  const request = step.actions.find((action) => action.request)?.request;
+  assert.ok(request);
+  request.body.options = { mirrors: [{ name: "primary", enabled: true }] };
+  const harnessFor = (enabled: boolean) =>
+    createStepHarness({
+      onClick: (clicked, harness) => {
+        if (clicked.includes("Allow and download"))
+          startedJob(
+            harness,
+            "/api/next/references/download",
+            {
+              kind: "reference",
+              id: "hg19",
+              approval: "fixture",
+              options: { mirrors: [{ enabled, name: "primary" }] },
+            },
+            "download-job"
+          );
+      },
+    });
+  await harnessFor(true).run(step);
+  await assert.rejects(harnessFor(false).run(step), /field "options" differs/);
+});
+
+test("submit-task alone applies generic declared params before the Run click", async () => {
+  const harness = createStepHarness({
+    onClick: (_clicked, h) => {
+      const value = h.writes.find((write) => write.path.includes("tool-field-input"))?.value;
+      assert.equal(value, "/synthetic/RIGHT", "the declared input must be filled before submission");
+      assert.equal(h.writes.find((write) => write.path.includes("tool-field-threads"))?.value, "3");
+      h.post("/v1/ops/qc/coverage", { input: value, threads: "3" }, { id: "generic-job", status: "succeeded" });
+    },
+  });
+  const step = syntheticSubmitStep();
+  step.params.threads = 3;
+  await harness.run(step);
+  assert.ok(harness.logs.includes("Verified submitted payload for qc/coverage matches all 2 declared params"));
+});
+
+test("submit-task preserves generic params already applied by Check inputs", async () => {
+  const harness = createStepHarness({
+    onClick: (clicked, h) => {
+      if (clicked.includes("Check inputs"))
+        h.post("/v1/estimate", { op: "qc/coverage", params: { input: "/synthetic/RIGHT" } }, { ready: true });
+      else submitCoverage(h, "checked-job", "/synthetic/RIGHT");
+    },
+  });
+  await harness.run(syntheticSubmitStep([{ type: "check-inputs" }, { type: "submit-task" }]));
+  assert.deepEqual(
+    harness.writes.map(({ value }) => value),
+    ["/synthetic/RIGHT"],
+    "do not invalidate preflight by refilling checked controls"
+  );
+});
