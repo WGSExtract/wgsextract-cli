@@ -466,3 +466,28 @@ vendor-numbering calibration remain future work. YSEQ indel-analyzer and
 YBrowse definitions remain excluded pending their licence review in
 [#2172 (source licences)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
 The legacy Y-111 source-rights gaps are unchanged.
+
+## mitoLEAF published mitogenome reference
+
+`wgsextract data get mitoleaf` explicitly downloads the 3.8 MB mitoLEAF
+Table S4 spreadsheet into the configured reference library. Like other
+`data get` operations, the command itself authorizes the public-data download;
+no sample data is sent. No lineage command downloads or uses this table yet.
+`data check mitoleaf` verifies the installed SHA-256 offline;
+`data list` shows its installation status and `data remove mitoleaf` removes it.
+Use `--ref /path/to/reference-library` to select another library.
+
+Credit: Nicole Huber, Noah Hurmer, Arne Dür and Walther Parson (2025),
+*mitoLEAF: mitochondrial DNA Lineage, Evolution, Annotation Framework*,
+[NAR Genomics and Bioinformatics 7(2):lqaf079](https://doi.org/10.1093/nargab/lqaf079).
+The unmodified table is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+We pin the corrected 2026-04-28 version,
+[DOI 10.5281/zenodo.19845072](https://doi.org/10.5281/zenodo.19845072)
+([concept DOI 10.5281/zenodo.15124030](https://doi.org/10.5281/zenodo.15124030)).
+It contains 61,295 published GenBank mitogenomes with accession, haplogroup
+and a filtered, difference-coded haplotype relative to rCRS.
+
+Closest-mitogenome ranking is not yet available. The table uses SAM2's
+phylogenetic indel placement and removes a published list of pathogenic
+variants. Comparisons must reconcile both conventions with sample calls
+and exclude positions without usable sample evidence before reporting a rank.

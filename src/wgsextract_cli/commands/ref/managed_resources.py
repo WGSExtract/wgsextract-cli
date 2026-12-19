@@ -173,6 +173,9 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
         + _file_bytes(ancestry_reference.regions_path(library))
         + _file_bytes(ancestry_reference.painting_path(library)),
     )
+    from wgsextract_cli.core import mitoleaf
+
+    record("mitoleaf", _file_bytes(mitoleaf.table_path(Path(library))))
     ybrowse_total = 0
     for build in BUILDS:
         root = Path(library, "ybrowse", build)
@@ -615,6 +618,13 @@ def verify_resource(
                     raise WGSExtractError(
                         f"Yleaf tree {tree_id} ({b}) is missing or incomplete."
                     )
+    elif kind == "mitoleaf":
+        from wgsextract_cli.core import mitoleaf
+
+        if not mitoleaf.verified(mitoleaf.table_path(Path(library))):
+            raise WGSExtractError(
+                "mitoLEAF Table S4 is missing or failed SHA-256 verification."
+            )
     elif kind == "haplogrep":
         from wgsextract_cli.core import haplogrep_trees
 
