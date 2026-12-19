@@ -5,13 +5,19 @@ from __future__ import annotations
 import csv
 import gzip
 import zipfile
+from collections.abc import Iterator
+from contextvars import Context
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli import api
+from wgsextract_cli.core.microarray import revisions
 from wgsextract_cli.core.microarray.raw_parse import parse_raw_file
 from wgsextract_cli.core.microarray.raw_vcf_export import (
     check_template_coordinates,
@@ -21,6 +27,18 @@ from wgsextract_cli.core.microarray.raw_vcf_export import (
 from wgsextract_cli.core.utils import UsageError, run_command
 
 pytestmark = needs_htslib
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _reuse_template_ids(packaged_templates: Context) -> Iterator[None]:
+    """Reuse packaged microarray template IDs from the cross-worker disk cache."""
+    cache_map = packaged_templates.get(revisions._TEMPLATE_ID_CACHE)
+    assert cache_map is not None
+    token = revisions._TEMPLATE_ID_CACHE.set(cache_map)
+    try:
+        yield
+    finally:
+        revisions._TEMPLATE_ID_CACHE.reset(token)
 
 
 @pytest.fixture
