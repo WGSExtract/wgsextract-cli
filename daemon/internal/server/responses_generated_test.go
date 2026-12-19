@@ -30,3 +30,48 @@ func TestOperationsResponseJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestLibrarySuggestionResponseJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{name: "minimal", want: `{"compared":0,"incomplete":false,"matches":[],"reason":null,"status":"no_match"}`},
+		{name: "full", want: `{"compared":2,"incomplete":true,"matches":[{"chromosomes":3,"confidence":"strong_similarity","opposing_genotypes":4,"person_id":"person","relatedness":0.5,"shared_sites":5}],"reason":"time_limit","status":"match"}`},
+		{name: "number representation", want: `{"compared":-0,"incomplete":false,"matches":[{"chromosomes":-0,"confidence":"strong_similarity","opposing_genotypes":100000000000000000000,"person_id":"person","relatedness":-0,"shared_sites":9007199254740992}],"reason":null,"status":"ambiguous"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, herr := validateSuggestReport([]byte(tc.want))
+			if herr != nil {
+				t.Fatal(herr)
+			}
+			for _, value := range []any{report, suggestionResponse(report)} {
+				got, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != tc.want {
+					t.Fatalf("JSON = %s, want %s", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestInterruptedLibrarySuggestionResponseJSON(t *testing.T) {
+	for _, reason := range []string{"cancelled", "time_limit"} {
+		t.Run(reason, func(t *testing.T) {
+			report := interruptedSuggestion(reason)
+			want := `{"compared":0,"incomplete":true,"matches":[],"reason":"` + reason + `","status":"insufficient_data"}`
+			for _, value := range []any{report, suggestionResponse(report)} {
+				got, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != want {
+					t.Fatalf("JSON = %s, want %s", got, want)
+				}
+			}
+		})
+	}
+}

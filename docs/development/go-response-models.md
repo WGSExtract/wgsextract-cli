@@ -71,13 +71,21 @@ existing avatar-before-sex-evidence byte order through package-specific metadata
 `LibraryFile` remains an explicitly mapped, hand-written reference rather than a
 generated definition; it contains internal metadata and differs from the schema.
 
+Server `LibrarySuggestion` and `LibrarySuggestionEvidence` are generated too.
+The existing comparison validation and cancellation APIs remain unchanged; the
+HTTP handler converts their validated reports to the generated response types.
+Alphabetical field ordering preserves the old map-backed JSON bytes, including
+nested evidence. Integer-valued fields retain the validator's `float64`
+representation rather than narrowing large numbers or changing negative zero.
+Required nullable reasons remain pointers and required matches retain arrays.
+Raw-byte snapshots compare the previous map writer and the generated writer.
+
 ## Exclusions and remaining work
 
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library file inventory, readiness and suggestion
-  response structs remain hand-written in
+- Library file inventory and readiness response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
   envelopes also await migration. The existing fixture/schema checks still cover
   them. `LibraryFile` has schema-only properties (`y_sex_evidence`,
