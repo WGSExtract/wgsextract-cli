@@ -396,7 +396,7 @@ type Server struct {
 
 	preflight           jobs.PreflightEvaluator
 	capabilitiesMu      sync.Mutex
-	cachedCapabilities  map[string]any
+	cachedCapabilities  *jobs.Capabilities
 	cliRuntimeProbeMu   sync.Mutex
 	cliRuntimeProbePath string
 	cliRuntimeProbeOK   bool

@@ -122,7 +122,7 @@ reads both: its reads as `input` and its calls as `vcf_input`.
 
 ### Y-haplogroup evidence
 
-Successful `lineage y` runs report these `metrics`:
+Successful `lineage y` runs with the default `yleaf` engine report these `metrics`:
 
 | Metric | Meaning |
 | --- | --- |
@@ -139,6 +139,16 @@ panel-wide total. A perfect QC1 or QC3 score may reflect no informative
 evidence for that check. Yleaf's scores are not calibrated confidence
 estimates. The new metrics are optional in `wgsextract.result/1`: if absent
 in an older result, treat them as unknown, not zero.
+
+With `lineage y --engine clade-finder`, `details` contains the
+`clade_finder.json` report: `tree_calls[].status`, `score` and `candidates`
+record each tree's result, including every tied candidate. Only a uniquely
+called primary tree emits `metrics.haplogroup`; this engine emits no Yleaf
+QC or marker-count metrics. Ties and no-positive-evidence results still
+succeed, without a haplogroup metric. The report also records the evidence
+thresholds, ancient-panel selection and reference-inference settings.
+Assumed reference calls in native evidence tables do not contribute to
+Clade Finder-style scores: missing sites remain zero.
 
 ### Repeat calls
 

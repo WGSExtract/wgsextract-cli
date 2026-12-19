@@ -159,6 +159,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "Params": ("._params", "Params"),
     "ProgressCallback": ("wgsextract_cli.core.operation_signals", "ProgressCallback"),
     "ProgressEvent": ("wgsextract_cli.core.operation_signals", "ProgressEvent"),
+    "QcSegmentsParams": ("._specs.qc", "QcSegmentsParams"),
     "QcContaminationParams": ("._specs.qc", "QcContaminationParams"),
     "QcCoverageParams": ("._specs.qc", "QcCoverageParams"),
     "QcVcfParams": ("._specs.qc", "QcVcfParams"),

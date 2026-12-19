@@ -1007,6 +1007,7 @@
 "next.data.choice.cardiac" = "Cardiaque"  # i18n-source-hash:a0148244
 "next.data.choice.cat" = "Chat"  # i18n-source-hash:cebe54c7
 "next.data.choice.ccs" = "PacBio HiFi (CCS)"  # i18n-ignore
+"next.data.choice.clade-finder-scoring" = "Clade Finder-style scoring (independent implementation; formula documented here; not a parity claim with YSEQ's tool)"  # i18n-ignore
 "next.data.choice.concordance" = "Concordance"  # i18n-ignore
 "next.data.choice.corrected" = "Brin direct (corrigé)"  # i18n-source-hash:11d3bccd
 "next.data.choice.cpg" = "Sites CpG"  # i18n-source-hash:50f9d0e6
@@ -1095,6 +1096,7 @@
 "next.data.choice.y-67" = "Y-67"  # i18n-ignore
 "next.data.choice.yfiler-plus" = "Yfiler Plus"  # i18n-ignore
 "next.data.choice.yfull-mtree-rcrs" = "YFull MTree (rCRS)"  # i18n-ignore
+"next.data.choice.yleaf-scoring" = "Score Yleaf"  # i18n-source-hash:e4cd6308
 "next.data.choice.ystr-extended" = "Panel Y-STR étendu (non calibré)"  # i18n-source-hash:1f486cae
 "next.data.convert.bam" = "BAM"  # i18n-ignore
 "next.data.convert.cram" = "CRAM"  # i18n-ignore
@@ -1456,6 +1458,15 @@
 "next.data.field.sample-platform-help" = "Enregistrer cette plateforme de séquençage comme information de l’échantillon."  # i18n-source-hash:642e28c8
 "next.data.field.save-answers" = "Enregistrer le fichier de réponses de versions"  # i18n-source-hash:5bc093e4
 "next.data.field.seed" = "Graine aléatoire"  # i18n-source-hash:e83bff08
+"next.data.field.segments-block-size" = "Largeur des blocs en bases"  # i18n-source-hash:9f06fe5d
+"next.data.field.segments-hard-match-snps" = "Concordances pour un bloc partagé fixe"  # i18n-source-hash:e223b8a5
+"next.data.field.segments-hard-mismatch-rate" = "Fraction de discordances d’un bloc non partagé fixe"  # i18n-source-hash:430cd105
+"next.data.field.segments-hard-mismatch-snps" = "Homozygotes opposés pour un bloc non partagé fixe"  # i18n-source-hash:1bbd7d4f
+"next.data.field.segments-max-gap" = "Écart maximal entre positions appelées en bases"  # i18n-source-hash:24dbf510
+"next.data.field.segments-min-mb" = "Longueur minimale des segments en Mb"  # i18n-source-hash:ab27d2ad
+"next.data.field.segments-min-snps" = "Minimum de SNPs appelés chez les deux personnes"  # i18n-source-hash:7b0be6af
+"next.data.field.segments-shared-mismatch-rate" = "Fraction attendue de discordances des blocs partagés"  # i18n-source-hash:0e12199e
+"next.data.field.segments-unshared-mismatch-rate" = "Fraction attendue de discordances des blocs non partagés"  # i18n-source-hash:1ccef77f
 "next.data.field.site-data" = "Source des fréquences de sites"  # i18n-source-hash:a14045f7
 "next.data.field.snapshot" = "VCF YBrowse"  # i18n-source-hash:68e2fab6
 "next.data.field.source" = "Source de données"  # i18n-source-hash:ffb77dd8
@@ -1489,6 +1500,7 @@
 "next.data.field.values" = "Sortie JSON compacte"  # i18n-source-hash:2b8745f9
 "next.data.field.variantqc-extra-help" = "Ajouter d’autres fichiers VCF à analyser ensemble dans le même rapport VariantQC."  # i18n-source-hash:b25ceaef
 "next.data.field.variations" = "Inclure les variants connus"  # i18n-source-hash:f4257a1d
+"next.data.field.vcf-report-engine-help" = "Choisissez des rapports texte BCFtools, HTML VariantQC ou JSON granite."  # i18n-source-hash:905a216e
 "next.data.field.vcf-type" = "Type de variant"  # i18n-source-hash:d907d5ef
 "next.data.field.vep-cache" = "Cache d’annotation VEP"  # i18n-source-hash:77b408a2
 "next.data.field.vep-cache-version" = "Version du cache VEP"  # i18n-source-hash:19fd6783
@@ -1511,6 +1523,8 @@
 "next.data.field.y-min-reads-help" = "Exiger au moins ce nombre de lectures à l’appui d’un marqueur. Une entrée VCF doit comporter des comptes de lectures (AD ou DP) ou des blocs de référence appelables."  # i18n-source-hash:8520d3b0
 "next.data.field.y-private-build-help" = "Pour un VCF dont l’en-tête n’indique pas la longueur de chrY : GRCh38 ou T2T."  # i18n-source-hash:e9598e99
 "next.data.field.y-private-input-help" = "Choisissez un BAM ou CRAM indexé, une FASTA diploïde ou un VCF/BCF contenant les profondeurs alléliques (AD)."  # i18n-source-hash:6acc1906
+"next.data.field.y-scoring-engine" = "Méthode de score Y-ADN"  # i18n-source-hash:ca001208
+"next.data.field.y-scoring-engine-help" = "Yleaf est utilisé par défaut. Le score de type Clade Finder soustrait tous les marqueurs négatifs du chemin aux marqueurs positifs du clade terminal ; les appels manquants valent zéro, les ex æquo sont conservés et le score minimal Yleaf ne s’applique pas. Voir la formule dans la documentation de lignée ; aucune équivalence avec l’outil YSEQ n’est revendiquée."  # i18n-source-hash:1008c7a2
 "next.data.field.ystr-min-mapq-help" = "S’applique aux marqueurs à copie unique."  # i18n-source-hash:abb583b7
 "next.data.field.ystr-panel" = "Panel de marqueurs Y-STR"  # i18n-source-hash:07209c38
 "next.data.field.ystr-panel-help" = "FamilyTreeDNA Y-12 à Y-111, PowerPlex Y23, Yfiler Plus, ou tous les marqueurs."  # i18n-source-hash:833216b9
@@ -2011,6 +2025,7 @@
 "next.data.recipe.scatter-ultima-flow-mode-calling" = "Éparpillement des appels en mode flux Ultima"  # i18n-source-hash:58b08668
 "next.data.recipe.score-cutoff-for-an-extra-variant" = "Cutoff score pour un fichier de variante supplémentaire"  # i18n-source-hash:f6767748
 "next.data.recipe.second-dna-test-file" = "Second fichier microarray"  # i18n-source-hash:4da6c03b
+"next.data.recipe.second-single-sample-vcf" = "Deuxième VCF à échantillon unique"  # i18n-source-hash:83fcc45c
 "next.data.recipe.separate-paired-reads" = "Lectures séparées par paires"  # i18n-source-hash:e00de458
 "next.data.recipe.separate-sequencing-lanes" = "Voies de séquençage séparées"  # i18n-source-hash:4e89974b
 "next.data.recipe.separate-sequencing-runs" = "Séquences séparées"  # i18n-source-hash:37e546f9
@@ -2871,6 +2886,7 @@
 "next.jobs.task.mygenomesSet" = "Mettre à jour l’entrée de la bibliothèque"  # i18n-source-hash:86d0544a
 "next.jobs.task.mygenomesShow" = "Afficher l’entrée de la bibliothèque"  # i18n-source-hash:be807c66
 "next.jobs.task.qcFakeData" = "Générer un génome de test"  # i18n-source-hash:5fe7a66e
+"next.jobs.task.qcSegments" = "Segments autosomiques partagés"  # i18n-source-hash:b03229e1
 "next.jobs.task.readsArchive" = "Archiver les lectures FASTQ"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "Restaurer l’archive FASTQ"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "Réorganiser %{person}"  # i18n-source-hash:fb431cb3

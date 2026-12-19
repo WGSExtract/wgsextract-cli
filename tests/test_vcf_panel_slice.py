@@ -18,11 +18,8 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import (
-    needs_htslib,
-    reference_for_vcf,
-    write_fasta,
-)
+from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import (

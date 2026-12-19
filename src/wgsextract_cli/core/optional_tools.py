@@ -557,9 +557,16 @@ def _vep_tools(args: argparse.Namespace, *, download: bool) -> list[str]:
     engine = ENGINES.get(
         str(getattr(args, "engine", None) or settings.get("vep_engine") or "")
     )
-    if engine is None:
-        return []
-    return list(engine.cache_tools) if download else [engine.tool]
+    tools = (
+        list(engine.cache_tools)
+        if download and engine
+        else [engine.tool]
+        if engine
+        else []
+    )
+    if not download and getattr(args, "add_chr", False):
+        tools.append("bgzip")
+    return tools
 
 
 def _phase_tools(args: argparse.Namespace) -> list[str]:
@@ -717,7 +724,8 @@ def _chosen(args: argparse.Namespace, optional: Iterable[str]) -> list[str]:
         if name in TOOL_OPTIONS and isinstance(value, str):
             chosen.append(by_name.get(value.lower()))
         elif value is True:
-            chosen.append(by_name.get(name.split("_")[0].lower()))
+            tool_name = "bgzip" if name == "add_chr" else name.split("_")[0].lower()
+            chosen.append(by_name.get(tool_name))
     return [tool for tool in chosen if tool]
 
 

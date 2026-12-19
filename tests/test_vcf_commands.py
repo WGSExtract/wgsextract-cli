@@ -13,12 +13,9 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_tools,
-    reference_for_vcf,
-    write_fasta,
-)
+from tests.htslib_helpers import needs_tools, write_fasta
 from tests.http_server import serving
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index as bgzip_index,

@@ -75,6 +75,7 @@ are generated from their sources.
 | [Recheck and delta](recheck-and-delta.md) | Check for newer ClinVar releases; see what changed between reports |
 | [Contamination](contamination.md) | Screen for another person's DNA |
 | [Relatedness](relate.md) | Check sex, relatedness and continental ancestry |
+| [Shared autosomal segments](qc-segments.md) | Compare two VCFs on a fixed local SNP panel in physical Mb |
 | [Ancestral Roots](ancestry.md) | Estimate HGDP+1KG reference mixture shares (an Admixture calculator) |
 | [Runs of homozygosity](roh.md) | Find ROH with population frequencies; review isodisomy flags |
 | [Imputation](imputation.md) | Review phasing/imputation workflows and limits |

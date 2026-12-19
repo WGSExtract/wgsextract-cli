@@ -907,7 +907,9 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
             },
           })
         );
-        await page.route("**/v1/system", (route) => route.fulfill({ json: { cpus: 4, memory_gb: 16 } }));
+        await page.route("**/v1/system", (route) =>
+          route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: 16e9, gpu: null } })
+        );
         await page.route("**/api/gene/open", (route) => route.fulfill({ json: { document: fixtureGene } }));
         await page.route("**/api/gene/iobio/open", (route) => {
           iobioCalls.push(route.request().postDataJSON());

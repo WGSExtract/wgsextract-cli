@@ -113,7 +113,8 @@ class LineageMtParams(DownloadParams):
 @dataclass(frozen=True, kw_only=True)
 class LineageYParams(DownloadParams):
     """Predict the Y haplogroup with the bundled native Yleaf from a BAM, CRAM
-    or VCF/BCF. Outputs go to ``yleaf/`` in the output folder."""
+    or VCF/BCF, or opt into independent Clade Finder-style scoring.
+    Outputs go to ``yleaf/`` or ``clade_finder/`` in the output folder."""
 
     COMMAND = "lineage y"
 
@@ -141,6 +142,12 @@ class LineageYParams(DownloadParams):
         path="file",
         exclusive="tree",
     )
+    engine: str = param(
+        "yleaf",
+        help="Scoring engine (default: yleaf). clade-finder: terminal positives minus "
+        "all path negatives; independent Clade Finder-style scoring, not YSEQ parity.",
+        choices=("yleaf", "clade-finder"),
+    )
     min_reads: int = param(
         10,
         doc="Reads needed at a marker; VCF requires AD, DP or callable-block MIN_DP.",
@@ -152,7 +159,7 @@ class LineageYParams(DownloadParams):
         90, doc="Percentage of reads at a marker that must agree on the base."
     )
     min_score: float = param(
-        0.95, doc="Minimum QC score of a reported haplogroup prediction."
+        0.95, doc="Minimum Yleaf QC score (not used by clade-finder)."
     )
     ancient: bool = param(
         False,

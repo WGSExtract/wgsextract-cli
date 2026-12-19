@@ -16,6 +16,7 @@ from ..qc import (
 from ..qc import (
     QcCoverageParams as QcCoverageParams,
 )
+from ..qc import QcSegmentsParams as QcSegmentsParams
 from ..qc import (
     QcVcfParams as QcVcfParams,
 )

@@ -182,3 +182,28 @@ test("#1892: microarray to-vcf target copy keeps the source build unless a local
     }
   });
 });
+
+test("#2165: lineage/y engine help describes scoring, not a VEP cache", (t) => {
+  withLocales(t, (locale) => {
+    assert.ok(hasFieldLabel("engine", "lineage/y"), locale);
+    assert.doesNotMatch(fieldHelp("engine", "lineage/y") ?? "", /VEP|cache/i, locale);
+  });
+  setLocale("en");
+  assert.match(fieldLabel("engine", "lineage/y"), /Y-DNA scoring engine/);
+  assert.match(fieldHelp("engine", "lineage/y") ?? "", /not a parity claim with YSEQ's tool/);
+  assert.match(fieldHelp("engine", "lineage/y") ?? "", /missing calls count as zero/);
+  assert.match(fieldHelp("engine", "annotate/vep") ?? "", /cache/i);
+});
+
+test("#2161: segment comparison labels its second input as a single-sample VCF in every locale", (t) => {
+  const expected = {
+    en: "Second single-sample VCF",
+    de: "Zweite Einzelproben-VCF",
+    fr: "Deuxième VCF à échantillon unique",
+    "pt-BR": "Segundo VCF de amostra única",
+  };
+  withLocales(t, (locale) => {
+    assert.equal(fieldLabel("input2", "qc/segments"), expected[locale]);
+    assert.notEqual(fieldLabel("input2", "qc/segments"), fieldLabel("input2", "microarray/compare"));
+  });
+});

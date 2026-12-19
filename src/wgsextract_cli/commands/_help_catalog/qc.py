@@ -3,6 +3,11 @@
 from . import _VCF_IN, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
+    "qc segments": _h(
+        "segments.tsv, blocks.tsv.gz and summary.json in a separate run folder; lengths in Mb, not cM.",
+        "wgsextract qc segments --input a.vcf.gz --input2 b.vcf.gz --sites panel.vcf.gz",
+        "wgsextract qc segments --input a.vcf.gz --input2 b.vcf.gz --sites panel.vcf.gz --min-mb 7",
+    ),
     "qc coverage": _h(
         "<input>_coverage.tsv (--quick: _samplecvg.json; --bins/--with-bins: "
         "_coverage_bins.tsv; --by/--wes: target coverage and summary; --status: none).",
