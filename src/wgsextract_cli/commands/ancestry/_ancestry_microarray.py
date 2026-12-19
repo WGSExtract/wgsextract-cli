@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+from wgsextract_cli.commands.microarray.compare import _template_roots
 from wgsextract_cli.core import ancestry, ancestry_reference
 from wgsextract_cli.core.microarray.raw_parse import (
     COMPLEMENT,
@@ -21,7 +22,6 @@ from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
-from ..microarray_compare import _template_roots
 from ._ancestry_raw_build import select_raw_build
 
 if TYPE_CHECKING:

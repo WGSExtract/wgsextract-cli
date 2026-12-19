@@ -21,9 +21,9 @@ from tests.microarray_helpers import microarray_params
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli.api.microarray import MicroarrayMakeParams
-from wgsextract_cli.commands import microarray
-from wgsextract_cli.commands._microarray import combined as _microarray_combined
-from wgsextract_cli.commands._microarray import vcf as _microarray_vcf
+from wgsextract_cli.commands.microarray import combined as _microarray_combined
+from wgsextract_cli.commands.microarray import make as microarray
+from wgsextract_cli.commands.microarray import vcf as _microarray_vcf
 from wgsextract_cli.core import variant_files
 from wgsextract_cli.core.builds import ploidy_preset
 from wgsextract_cli.core.dependencies import get_tool_path

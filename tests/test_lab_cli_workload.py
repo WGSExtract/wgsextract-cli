@@ -15,7 +15,7 @@ from scripts.installlab.oracle import EXPECTED_FAILURES, WORKLOAD_STEPS
 from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.commands._microarray.outputs import template_search_roots
+from wgsextract_cli.commands.microarray.outputs import template_search_roots
 from wgsextract_cli.core import config
 from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.microarray.templates import template_resource_paths

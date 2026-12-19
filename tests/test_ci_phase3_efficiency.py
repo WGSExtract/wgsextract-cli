@@ -441,7 +441,7 @@ def test_2292_p3_ci_certify_default_env_invocation_runs_optional_tools_e2e(
         (["src/wgsextract_cli/core/bigwig_resources.py"], True),
         (["src/wgsextract_cli/core/gnomad_af.py"], True),
         (["src/wgsextract_cli/core/pharmgkb.py"], True),
-        (["src/wgsextract_cli/commands/microarray.py"], True),
+        (["src/wgsextract_cli/commands/microarray/make.py"], True),
         (["src/wgsextract_cli/core/microarray/calling.py"], True),
         (["src/wgsextract_cli/core/gene_lists.py", "pixi.toml"], True),
         (["src/wgsextract_cli/assets/reference/seed_genomes.csv"], True),

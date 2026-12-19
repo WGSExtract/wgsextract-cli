@@ -13,7 +13,7 @@ from tests.microarray_template_cache import (
 )
 from wgsextract_cli.api import microarray
 from wgsextract_cli.api.microarray import MicroarrayLiftoverParams
-from wgsextract_cli.commands import microarray_liftover
+from wgsextract_cli.commands.microarray import liftover as microarray_liftover
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.microarray.raw_liftover import lift_raw_file
 from wgsextract_cli.core.microarray.raw_liftover_chains import LiftStep

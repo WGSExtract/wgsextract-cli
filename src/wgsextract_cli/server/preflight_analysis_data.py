@@ -248,7 +248,7 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
     params = with_config_defaults(params)
     if params.targets or not params.input or not params.target:
         return []
-    from wgsextract_cli.commands.microarray_liftover import (
+    from wgsextract_cli.commands.microarray.liftover import (
         liftover_library,
         resolve_source_build,
     )

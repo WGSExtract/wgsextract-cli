@@ -103,6 +103,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     fresh_graph = _fresh_cache(ci_select_tests.import_graph)
     fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
     fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+    fresh_docs = _fresh_cache(ci_test_dependencies.present_docs_test_targets)
 
     mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
     mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
@@ -115,6 +116,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
     mp.setattr(ci_moves, "selection_context", fresh_ctx)
     mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+    mp.setattr(ci_test_dependencies, "present_docs_test_targets", fresh_docs)
     mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
 
 
@@ -1633,6 +1635,22 @@ def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
     assert '"package-smoke": "${{ needs.package-smoke.result }}"' in workflow
 
 
+def test_2297_docs_target_presence_is_cached_per_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_ci_caches(monkeypatch)
+    regen_script = "/".join(("scripts", "regen.py"))
+    regen_test = "/".join(("tests", "test_regen.py"))
+    with_test = repository(tmp_path / "with", {regen_script: "X = 1\n", regen_test: ""})
+    without_test = repository(tmp_path / "without", {regen_script: "X = 1\n"})
+    assert docs_test_targets([regen_script], repository=with_test) == [regen_test]
+    assert docs_test_targets([regen_script], repository=without_test) == []
+    (without_test / regen_test).parent.mkdir()
+    (without_test / regen_test).write_text("", encoding="utf-8")
+    ci_test_dependencies.present_docs_test_targets.cache_clear()
+    assert docs_test_targets([regen_script], repository=without_test) == [regen_test]
+
+
 def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None:
     # Build synthetic paths dynamically so the input scanner ignores them.
     regen_script = "/".join(("scripts", "regen.py"))
@@ -1798,7 +1816,8 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("src/wgsextract_cli/commands/reads/align.py", True),
         ("src/wgsextract_cli/commands/alignment/backends.py", True),
         ("src/wgsextract_cli/commands/call/imputation.py", True),
-        ("src/wgsextract_cli/commands/vcf/callers.py", True),
+        ("src/wgsextract_cli/commands/call/gatk.py", True),
+        ("src/wgsextract_cli/commands/call/freebayes.py", True),
         ("src/wgsextract_cli/commands/vcf/deepvariant.py", True),
         ("src/wgsextract_cli/core/imputation_panel.py", True),
         ("src/wgsextract_cli/core/parabricks.py", True),
@@ -3980,3 +3999,87 @@ def test_2836_inspect_and_coverage_task_modules_select_real_consumers(
     selected = select_tests([path], repository=ROOT)
     assert selected != "all"
     assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/microarray/make.py",
+            "tests/test_microarray_aadr.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/identify.py",
+            "tests/test_microarray_revisions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/compare.py",
+            "tests/test_microarray_compare.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/merge.py",
+            "tests/test_microarray_merge.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/liftover.py",
+            "tests/test_microarray_liftover.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/to_vcf.py",
+            "tests/test_microarray_to_vcf.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/chm13.py",
+            "tests/test_microarray_chm13.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/combined.py",
+            "tests/test_microarray_pr43_regressions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/outputs.py",
+            "tests/test_microarray_23andme_v2.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/reuse.py",
+            "tests/test_microarray_reuse.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/vcf.py",
+            "tests/test_microarray_streaming.py",
+        ),
+        ("src/wgsextract_cli/commands/lookup/variant.py", "tests/test_lookup.py"),
+        ("src/wgsextract_cli/commands/lookup/gene.py", "tests/test_info_gene.py"),
+    ],
+)
+def test_2836_microarray_and_lookup_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        ("src/wgsextract_cli/commands/call/gatk.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/freebayes.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/gatk.py", "tests/test_rgatk.py"),
+        (
+            "src/wgsextract_cli/commands/call/gatk_scatter.py",
+            "tests/test_gatk_scatter.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/_gatk_gather.py",
+            "tests/test_gatk_scatter.py",
+        ),
+        ("src/wgsextract_cli/commands/call/gatk_scatter.py", "tests/test_run_log.py"),
+    ],
+)
+def test_2836_gatk_freebayes_task_modules_retain_behavior_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert behavior_test in selected

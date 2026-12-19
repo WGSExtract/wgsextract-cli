@@ -339,8 +339,8 @@ def test_selection_keeps_observed_interface_users(
     src = "src/wgsextract_cli/info.py"
     target = tmp_path / src
     target.parent.mkdir(parents=True)
-    caller = "src/wgsextract_cli/commands/lookup.py"
-    (tmp_path / caller).parent.mkdir()
+    caller = "src/wgsextract_cli/commands/lookup/variant.py"
+    (tmp_path / caller).parent.mkdir(parents=True)
     default = edit == "changed external default"
     target.write_text(
         "VALUE = 1\n" if default else "def lookup():\n    return 1\n", encoding="utf-8"

@@ -124,3 +124,15 @@ def test_2836_former_coverage_target_pickle_resolves_and_round_trips() -> None:
     assert BedTarget.__module__ == "wgsextract_cli.commands.qc.targets"
     instance = legacy("panel", "chr1", 0, 10, {5: 10})
     assert pickle.loads(pickle.dumps(instance)) == instance
+
+
+def test_2836_former_microarray_unit_pickle_resolves_and_round_trips() -> None:
+    from pathlib import Path
+
+    from wgsextract_cli.commands.microarray.reuse import Unit
+
+    legacy = pickle.loads(b"cwgsextract_cli.commands._microarray.reuse\nUnit\n.")
+    assert legacy is Unit
+    assert Unit.__module__ == "wgsextract_cli.commands.microarray.reuse"
+    instance = legacy("all", Path("sample.inputs.json"), {"sample": "legacy"})
+    assert pickle.loads(pickle.dumps(instance)) == instance

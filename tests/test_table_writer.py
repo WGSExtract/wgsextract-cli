@@ -148,7 +148,7 @@ def test_methylation_summary_tsv_is_unchanged(tmp_path):
 
 
 def test_microarray_genotype_table(tmp_path):
-    from wgsextract_cli.commands import microarray
+    from wgsextract_cli.commands.microarray import make as microarray
     from wgsextract_cli.core.results import CommandResult, collecting
 
     kit = tmp_path / "s_CombinedKit.txt"
@@ -169,8 +169,8 @@ def test_chm13_microarray_exports_its_grch37_genotype_table(tmp_path, monkeypatc
     import argparse
     from types import SimpleNamespace
 
-    from wgsextract_cli.commands import microarray
-    from wgsextract_cli.commands._microarray import chm13
+    from wgsextract_cli.commands.microarray import chm13
+    from wgsextract_cli.commands.microarray import make as microarray
 
     bam = tmp_path / "s.bam"
     bam.touch()

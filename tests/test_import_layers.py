@@ -136,10 +136,53 @@ facades = {sorted(FACADES)!r}
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
 command_index(build_parser()[0])
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
-for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands._microarray"):
+for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands.microarray"):
     assert not (loaded := [
         name for name in sys.modules if name == package or name.startswith(package + ".")
     ]), loaded
+""",
+        ],
+        cwd=SOURCE.parent,
+        check=True,
+    )
+
+
+def test_2836_microarray_and_lookup_leaf_imports_stay_independent() -> None:
+    """Packages, independent tasks and legacy Unit must not load heavy runners."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import importlib
+import pickle
+import sys
+
+packages = (
+    "wgsextract_cli.commands.microarray",
+    "wgsextract_cli.commands.lookup",
+)
+for module in (
+    *packages,
+    "wgsextract_cli.commands._microarray.reuse",
+    "wgsextract_cli.commands.microarray.compare",
+    "wgsextract_cli.commands.microarray.identify",
+    "wgsextract_cli.commands.microarray.reuse",
+    "wgsextract_cli.commands.microarray.vcf",
+    "wgsextract_cli.commands.lookup.gene",
+):
+    importlib.import_module(module)
+    for forbidden in (
+        "wgsextract_cli.commands.microarray.make",
+        "wgsextract_cli.commands.lookup.variant",
+    ):
+        assert forbidden not in sys.modules, (module, forbidden)
+    if module in packages:
+        assert "pyliftover" not in sys.modules, module
+
+from wgsextract_cli.commands.microarray.reuse import Unit
+
+assert pickle.loads(b"cwgsextract_cli.commands._microarray.reuse\\nUnit\\n.") is Unit
 """,
         ],
         cwd=SOURCE.parent,
