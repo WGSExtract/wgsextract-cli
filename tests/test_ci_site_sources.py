@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.site_source_validation import PUBLISHED_VERSION_FILES
 from tests.ci_routing_helpers import stage_router
 
 CI_POLICY = True
@@ -69,6 +70,10 @@ def sites(tmp_path: Path) -> Path:
         source = root / "site_src"
         source.mkdir()
         (source / "page.md").write_text(PAGE, encoding="utf-8")
+    for relative in PUBLISHED_VERSION_FILES:
+        destination = tmp_path / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / relative, destination)
     (tmp_path / "site_src" / "abbr.toml").write_text(
         'CLI = "Command"\n', encoding="utf-8"
     )
@@ -150,6 +155,82 @@ def test_1707_both_site_source_gates_report_invalid_markdown(
             assert "Traceback" not in result.stderr
         else:
             assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("relative", "claim"),
+    [
+        ("site_src/install.md", "WGS Extract CLI v{version} uses Pixi"),
+        ("docs/installation.md", "Published v{version} `install_windows.bat`"),
+        ("docs/installation.md", "installer shipped in v{version} does not write"),
+        ("gui/site_src/docs.md", "Current app and CLI: v{version}"),
+        ("gui/site_src/wgsextract.md", "WGSExtract CLI v{version}"),
+        ("site_src/index.md", "releases/tag/v{version}"),
+        ("gui/site_src/index.md", "releases/download/v{version}"),
+        ("gui/site_src/index.md", "WGSExtract_{version}_x64-setup.exe"),
+        ("gui/site_src/index.md", ">v{version}</a>, bundling"),
+        ("gui/site_src/wgsextract.md", "[v{version} release notes]"),
+    ],
+)
+def test_2787_site_validation_rejects_stale_published_versions(
+    sites: Path, relative: str, claim: str
+) -> None:
+    from scripts.site_source_validation import PUBLISHED_VERSION_ANCHOR
+
+    home = (sites / "site_src/index.md").read_text(encoding="utf-8")
+    anchor = PUBLISHED_VERSION_ANCHOR.search(home)
+    assert anchor is not None
+    current = claim.format(version=anchor[1])
+    stale = claim.format(version="0.0.1")
+    path = sites / relative
+    text = path.read_text(encoding="utf-8")
+    assert current in text
+    path.write_text(text.replace(current, stale, 1), encoding="utf-8")
+
+    result = run_validator(sites)
+
+    assert result.returncode == 1
+    assert relative in result.stderr
+    assert (
+        f"published version v0.0.1 disagrees with site_src/index.md current release v{anchor[1]}"
+        in result.stderr
+    )
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_2787_site_validation_requires_one_published_pin(
+    sites: Path, duplicate: bool
+) -> None:
+    from scripts.site_source_validation import PUBLISHED_VERSION_ANCHOR
+
+    path = sites / "site_src/index.md"
+    text = path.read_text(encoding="utf-8")
+    anchor = PUBLISHED_VERSION_ANCHOR.search(text)
+    assert anchor is not None
+    text = (
+        text + "\n" + anchor[0]
+        if duplicate
+        else text.replace(anchor[0], "Release notes")
+    )
+    path.write_text(text, encoding="utf-8")
+
+    result = run_validator(sites)
+
+    assert result.returncode == 1
+    assert "site_src/index.md: expected one current-release marker" in result.stderr
+
+
+def test_2787_site_validation_keeps_published_pin_independent_of_candidate(
+    sites: Path,
+) -> None:
+    (sites / "pyproject.toml").write_text(
+        '[project]\nversion = "99.0.0"\n', encoding="utf-8"
+    )
+
+    result = run_validator(sites)
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_1781_site_checks_keep_distinct_indentation_diagnostics(sites: Path) -> None:

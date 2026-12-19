@@ -45,7 +45,7 @@ published release ZIP automatically), or clone/unzip the release, then run
 the CLI and WGS Extract's native builds of samtools, bcftools, BWA, bwa-mem2,
 minimap2, fastp and samblaster into Pixi. The current source installer also writes
 a user-scope `wgsextract.cmd` launcher in the install folder. This is an
-unreleased installer feature: the installer shipped in v0.16.1 does not write
+unreleased installer feature: the installer shipped in v0.17.2 does not write
 that launcher; run `pixi run wgsextract` from its install folder instead.
 The current standalone installer checks the downloaded source archive in a
 private staging directory before publishing it into the install directory,
@@ -98,7 +98,7 @@ Reference installation has separate [sequence-dictionary checks](reference-genom
 | :--- | :--- |
 | `install.sh` | `./wgsextract-cli/wgsextract`, or add `wgsextract-cli/` to `PATH` |
 | Current source `install_windows.bat` (user scope; unreleased) | `.\wgsextract.cmd`, or add the install folder to `PATH` |
-| Published v0.16.1 `install_windows.bat` (user scope) | `pixi run wgsextract`, from the install folder |
+| Published v0.17.2 `install_windows.bat` (user scope) | `pixi run wgsextract`, from the install folder |
 | `install_windows.bat --scope machine` | `wgsextract` (added to machine `PATH`) |
 | Source checkout | `pixi run wgsextract`, from the repository directory |
 

@@ -44,16 +44,26 @@ publishes only after preflight passes.
    version that names the installers).
    The release workflow checks all four versions against the tag. It does not
    update the public [CLI site](https://wgsextract.github.io/wgsextract-cli/)
-   (`site_src/index.md` and `install.md`) or the
+   (`site_src/index.md` and `install.md`), the install guide
+   (`docs/installation.md`), or the
    [app site](https://wgsextract.github.io/wgsextract-cli/app/)
    (`gui/site_src/index.md`, `docs.md`, `wgsextract.md`, and `gui/site/`):
    those pages keep pointing at the previous published release and its working
    download links until `release.yml` finishes preflight and publishes every
    asset. Once published, `release-watch` triggers `pages.yml` and *App
    release watch*, and `scripts/update_site_release.py --from-github --verify-urls --pin-to-verified`
-   updates both public sites (and `wgsextract.github.io`'s v6 row via
+   updates both public sites and the install guide in one atomic write
+   (and `wgsextract.github.io`'s v6 row via
    `scripts/update_main_site.py`) only after confirming the new release and
    all its installer and archive files are available.
+
+   The current-release tag in `site_src/index.md` is the published-version
+   source of truth, not the candidate version in `pyproject.toml`.
+   `python scripts/validate_site_sources.py` checks current/published version
+   claims, release links and installer filenames in both sites and the install
+   guide against that tag, without network access. Historical release mentions
+   stay unchanged. Run this check after updating the published pin; do not
+   bump individual pages by hand.
 
 2. **Write the release notes** in `docs/release-notes/vX.Y.Z.md`, in the same
    PR: what users get, under `## Changed`, `## New` and `## Fixes`, plus
@@ -265,8 +275,9 @@ before preflight was introduced. Start or retry Release from `main`.
    you can also run
    `python scripts/update_site_release.py --from-github --verify-urls --rebuild-gui-site`
    in the same PR to bring the committed fallback copies in `site_src/`,
-   `gui/site_src/` and `gui/site/` up to date (`pages.yml` already resolves the
-   newest published complete release when deploying). Later changes are compared
+   `gui/site_src/`, `gui/site/` and `docs/installation.md` up to date
+   (`pages.yml` already resolves the newest published complete release when
+   deploying). Later changes are compared
    with the pinned baseline; see [output contracts](output-contracts.md).
 
 ## 2. What the app's release needs

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts.site_source_validation import validate_published_versions
+
 CI_POLICY = True
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "update_site_release.py"
@@ -65,10 +67,13 @@ def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         shutil.copy2(ROOT / rel, dst)
     for rel in SITE_DIRS:
         shutil.copytree(ROOT / rel, tmp_path / rel)
+    (tmp_path / "docs").mkdir()
+    shutil.copy2(ROOT / "docs/installation.md", tmp_path / "docs/installation.md")
     # Keep the promotion fixture at v0.15.0 regardless of the committed release.
     # Normalize text directly so setup does not exercise the updater under test.
     for sources in (
         ("site_src/index.md", "site_src/install.md"),
+        ("docs/installation.md",),
         (
             "gui/site_src/index.md",
             "gui/site_src/docs.md",
@@ -76,7 +81,12 @@ def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ),
     ):
         home = (tmp_path / sources[0]).read_text(encoding="utf-8")
-        current = re.search(r"v(\d+\.\d+\.\d+)", home)
+        pattern = (
+            site_release.INSTALL_DOC_VERSION_ANCHOR
+            if sources == ("docs/installation.md",)
+            else re.compile(r"v(\d+\.\d+\.\d+)")
+        )
+        current = pattern.search(home)
         assert current is not None
         for rel in sources:
             path = tmp_path / rel
@@ -130,7 +140,8 @@ def test_select_verified_version_checks_live_urls() -> None:
 def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) -> None:
     # Start clean at v0.16.1, then promote once v0.17.0 is verified.
     changed = site_release.update_site_files(site_tree, "0.17.0", rebuild_gui_site=True)
-    assert len(changed) == 5
+    assert len(changed) == 6
+    assert validate_published_versions(site_tree) == []
     cli_home = (site_tree / "site_src/index.md").read_text(encoding="utf-8")
     cli_install = (site_tree / "site_src/install.md").read_text(encoding="utf-8")
     gui_home = (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8")
@@ -138,6 +149,10 @@ def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) ->
     assert "The current release is [v0.17.0]" in cli_home
     assert "WGS Extract CLI v0.17.0 uses Pixi" in cli_install
     assert "Since v0.6.6" in cli_install
+    install_doc = (site_tree / "docs/installation.md").read_text(encoding="utf-8")
+    assert "Published v0.17.0 `install_windows.bat`" in install_doc
+    assert "installer shipped in v0.17.0" in install_doc
+    assert "Releases v0.6.5 and earlier" in install_doc
     expected_url = (
         "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
         "v0.17.0/WGSExtract_0.17.0_x64-setup.exe"
@@ -152,10 +167,35 @@ def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) ->
     reverted = site_release.update_site_files(
         site_tree, "0.16.1", allow_downgrade=True, rebuild_gui_site=True
     )
-    assert len(reverted) == 5
+    assert len(reverted) == 6
+    assert validate_published_versions(site_tree) == []
+    assert "Published v0.16.1 `install_windows.bat`" in (
+        site_tree / "docs/installation.md"
+    ).read_text(encoding="utf-8")
     reverted_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
     assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in reverted_html
     assert "0.17.0" not in reverted_html
+
+
+def test_2787_update_site_files_does_not_partially_promote_without_install_marker(
+    site_tree: Path,
+) -> None:
+    install = site_tree / "docs/installation.md"
+    install.write_text("# Installation\n", encoding="utf-8")
+    paths = [
+        site_tree / relative
+        for relative in (
+            *site_release.CLI_SITE_FILES,
+            *site_release.GUI_SITE_FILES,
+            *site_release.INSTALL_DOC_FILES,
+        )
+    ]
+    before = {path: path.read_text(encoding="utf-8") for path in paths}
+
+    with pytest.raises(ValueError, match="has no current-release marker"):
+        site_release.update_site_files(site_tree, "0.17.0")
+
+    assert {path: path.read_text(encoding="utf-8") for path in paths} == before
 
 
 def test_main_refuses_unpublished_version_and_leaves_tree_unchanged(

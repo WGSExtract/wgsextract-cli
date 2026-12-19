@@ -7,6 +7,7 @@ Usage:
 
 The CLI site (site_src/index.md, site_src/install.md) and desktop app site
 (gui/site_src/index.md, gui/site_src/docs.md, gui/site_src/wgsextract.md)
+and install guide (docs/installation.md) name the same published version and
 link directly to release notes and platform installers. Before pointing any
 public page at a release, this script checks that the release is published
 (not a draft or prerelease) and that every expected downloadable asset is
@@ -37,6 +38,10 @@ GUI_SITE_FILES = (
     "gui/site_src/index.md",
     "gui/site_src/docs.md",
     "gui/site_src/wgsextract.md",
+)
+INSTALL_DOC_FILES = ("docs/installation.md",)
+INSTALL_DOC_VERSION_ANCHOR = re.compile(
+    r"Published v(\d+\.\d+\.\d+) `install_windows\.bat`"
 )
 CLI_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
 GUI_VERSION_ANCHOR = re.compile(
@@ -244,11 +249,15 @@ def update_site_files(
 
     cli_current = _detect_version(root / CLI_SITE_FILES[0], CLI_VERSION_ANCHOR)
     gui_current = _detect_version(root / GUI_SITE_FILES[1], GUI_VERSION_ANCHOR)
+    install_current = _detect_version(
+        root / INSTALL_DOC_FILES[0], INSTALL_DOC_VERSION_ANCHOR
+    )
 
     changes: dict[Path, str] = {}
     for current, files in (
         (cli_current, CLI_SITE_FILES),
         (gui_current, GUI_SITE_FILES),
+        (install_current, INSTALL_DOC_FILES),
     ):
         if current == target_version:
             continue
