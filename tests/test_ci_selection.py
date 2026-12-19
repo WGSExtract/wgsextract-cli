@@ -3642,3 +3642,17 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
     assert "tests/test_reads_only.py" in select_tests(
         [f"{app}/cli/registration/vcf.py"], repository=root
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/gen_go_responses.py",
+        "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
+        "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/server/responses_generated.go",
+    ],
+)
+def test_2839_go_response_inputs_select_model_freshness(path: str) -> None:
+    selected = select_tests([path])
+    assert selected == "all" or "tests/test_go_response_models.py" in selected

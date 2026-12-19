@@ -94,13 +94,6 @@ func (s Status) IsFinished() bool {
 	}
 }
 
-// OnlineOnlyDisclosure matches OnlineOnlyDisclosure in src/wgsextract_cli/server/transport.py.
-type OnlineOnlyDisclosure struct {
-	Files      []string `json:"files"`
-	References []string `json:"references"`
-	Digest     string   `json:"digest"`
-}
-
 // Clone returns a deep copy of d with non-nil Files and References slices.
 func (d *OnlineOnlyDisclosure) Clone() *OnlineOnlyDisclosure {
 	if d == nil {
@@ -158,12 +151,6 @@ func (e *RequestError) ToPayload() map[string]any {
 	return payload
 }
 
-// WorkingCopyUsage reports temporary working-copy disk usage metrics from worker progress.
-type WorkingCopyUsage struct {
-	Bytes     int64   `json:"bytes"`
-	IdleHours float64 `json:"idle_hours"`
-}
-
 // Clone returns a deep copy of w.
 func (w *WorkingCopyUsage) Clone() *WorkingCopyUsage {
 	if w == nil {
@@ -171,21 +158,6 @@ func (w *WorkingCopyUsage) Clone() *WorkingCopyUsage {
 	}
 	cp := *w
 	return &cp
-}
-
-// JobProgress matches JobProgress in src/wgsextract_cli/server/transport.py.
-type JobProgress struct {
-	Stage         string            `json:"stage,omitempty"`
-	Message       string            `json:"message,omitempty"`
-	Fraction      *float64          `json:"fraction,omitempty"`
-	FractionScope string            `json:"fraction_scope,omitempty"`
-	Step          string            `json:"step,omitempty"`
-	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone      *int64            `json:"bytes_done,omitempty"`
-	BytesTotal     *int64            `json:"bytes_total,omitempty"`
-	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
-	EtaS           *float64          `json:"eta_s,omitempty"`
-	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
 }
 
 func validBytesPerSecond(v *float64) *float64 {
@@ -277,14 +249,6 @@ func int64PtrEqual(a, b *int64) bool {
 	return *a == *b
 }
 
-// RepairHint matches RepairHint in src/wgsextract_cli/server/transport.py.
-type RepairHint struct {
-	Op              string         `json:"op"`
-	Path            string         `json:"path"`
-	Params          map[string]any `json:"params"`
-	RequiresConsent bool           `json:"requires_consent,omitempty"`
-}
-
 // Clone returns a deep copy of h.
 func (h *RepairHint) Clone() *RepairHint {
 	if h == nil {
@@ -293,15 +257,6 @@ func (h *RepairHint) Clone() *RepairHint {
 	cp := *h
 	cp.Params = cloneMap(h.Params)
 	return &cp
-}
-
-// JobError matches JobError in src/wgsextract_cli/server/transport.py.
-type JobError struct {
-	Kind     string      `json:"kind,omitempty"`
-	Message  string      `json:"message,omitempty"`
-	Code     *string     `json:"code,omitempty"`
-	RepairOp string      `json:"repair_op,omitempty"`
-	Repair   *RepairHint `json:"repair,omitempty"`
 }
 
 // Clone returns a deep copy of e.
@@ -318,12 +273,6 @@ func (e *JobError) Clone() *JobError {
 	return &cp
 }
 
-// FailureAdvice matches FailureAdvice in src/wgsextract_cli/server/transport.py.
-type FailureAdvice struct {
-	Reason string   `json:"reason"`
-	Tools  []string `json:"tools,omitempty"`
-}
-
 // Clone returns a deep copy of a.
 func (a *FailureAdvice) Clone() *FailureAdvice {
 	if a == nil {
@@ -336,13 +285,6 @@ func (a *FailureAdvice) Clone() *FailureAdvice {
 	return &cp
 }
 
-// JobInvocation matches JobInvocation in src/wgsextract_cli/server/transport.py.
-type JobInvocation struct {
-	Argv    []string `json:"argv"`
-	Shell   string   `json:"shell"`
-	Command string   `json:"command"`
-}
-
 // Clone returns a deep copy of inv.
 func (inv *JobInvocation) Clone() *JobInvocation {
 	if inv == nil {
@@ -353,14 +295,6 @@ func (inv *JobInvocation) Clone() *JobInvocation {
 		cp.Argv = append([]string(nil), inv.Argv...)
 	}
 	return &cp
-}
-
-// JobOrigin matches JobOrigin in src/wgsextract_cli/server/transport.py.
-type JobOrigin struct {
-	Surface  string   `json:"surface"`
-	People   []string `json:"people,omitempty"`
-	Position *int     `json:"position,omitempty"`
-	Total    *int     `json:"total,omitempty"`
 }
 
 // Clone returns a deep copy of o.
@@ -383,13 +317,6 @@ func (o *JobOrigin) Clone() *JobOrigin {
 	return &cp
 }
 
-// JobQueue matches JobQueue in src/wgsextract_cli/server/transport.py.
-type JobQueue struct {
-	Position    int    `json:"position"`
-	Reason      string `json:"reason"`
-	BlockingJob string `json:"blocking_job,omitempty"`
-}
-
 // Clone returns a deep copy of q.
 func (q *JobQueue) Clone() *JobQueue {
 	if q == nil {
@@ -397,12 +324,6 @@ func (q *JobQueue) Clone() *JobQueue {
 	}
 	cp := *q
 	return &cp
-}
-
-// JobInputs matches JobInputs in src/wgsextract_cli/server/transport.py.
-type JobInputs struct {
-	Paths          []string `json:"paths"`
-	SampleSelected bool     `json:"sample_selected"`
 }
 
 // Clone returns a deep copy of ji.
@@ -417,12 +338,6 @@ func (ji *JobInputs) Clone() *JobInputs {
 	return &cp
 }
 
-// ReferenceDownload matches ReferenceDownload in src/wgsextract_cli/server/download_transport.py.
-type ReferenceDownload struct {
-	Code    string `json:"code"`
-	Library string `json:"library"`
-}
-
 // Clone returns a deep copy of rd.
 func (rd *ReferenceDownload) Clone() *ReferenceDownload {
 	if rd == nil {
@@ -430,25 +345,6 @@ func (rd *ReferenceDownload) Clone() *ReferenceDownload {
 	}
 	cp := *rd
 	return &cp
-}
-
-// JobEvent matches JobEvent in src/wgsextract_cli/server/transport.py (flat status/progress frame).
-type JobEvent struct {
-	Seq           int64             `json:"seq"`
-	Type          string            `json:"type"`
-	Time          string            `json:"time"`
-	Status        Status            `json:"status,omitempty"`
-	Stage         string            `json:"stage,omitempty"`
-	Message       string            `json:"message,omitempty"`
-	Fraction      *float64          `json:"fraction,omitempty"`
-	FractionScope string            `json:"fraction_scope,omitempty"`
-	Step          string            `json:"step,omitempty"`
-	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone      *int64            `json:"bytes_done,omitempty"`
-	BytesTotal     *int64            `json:"bytes_total,omitempty"`
-	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
-	EtaS           *float64          `json:"eta_s,omitempty"`
-	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
 }
 
 // Clone returns a deep copy of ev.
@@ -499,104 +395,15 @@ func ProgressEvent(seq int64, ts string, progress *JobProgress) JobEvent {
 	return ev
 }
 
-// JobSummary matches JobSummary in src/wgsextract_cli/server/transport.py.
-type JobSummary struct {
-	ID       string `json:"id"`
-	Op       string `json:"op"`
-	Status   Status `json:"status"`
-	Created  string `json:"created"`
-	Finished string `json:"finished,omitempty"`
-	Lane     string `json:"lane,omitempty"`
-
-	// Internal ordering metadata (unexported; never serialized to public HTTP JSON).
-	createdSeq  uint64
-	createdNs   int64
-	finishedSeq uint64
-	finishedNs  int64
-}
-
 func (s JobSummary) CreatedSeq() uint64  { return s.createdSeq }
 func (s JobSummary) CreatedNs() int64    { return s.createdNs }
 func (s JobSummary) FinishedSeq() uint64 { return s.finishedSeq }
 func (s JobSummary) FinishedNs() int64   { return s.finishedNs }
 
-// JobDetail matches JobDetail in src/wgsextract_cli/server/transport.py.
-type JobDetail struct {
-	ID                 string             `json:"id"`
-	Op                 string             `json:"op"`
-	Kind               Kind               `json:"kind"`
-	Status             Status             `json:"status"`
-	Created            string             `json:"created"`
-	SupportsStepResume bool               `json:"supports_step_resume"`
-	OutputCount        int                `json:"output_count"`
-	WarningCount       int                `json:"warning_count"`
-	Lane               string             `json:"lane,omitempty"`
-	Started            string             `json:"started,omitempty"`
-	Finished           string             `json:"finished,omitempty"`
-	CancelRequested    string             `json:"cancel_requested,omitempty"`
-	Progress           *JobProgress       `json:"progress,omitempty"`
-	Error              *JobError          `json:"error,omitempty"`
-	RerunOf            string             `json:"rerun_of,omitempty"`
-	ReferenceDownload  *ReferenceDownload `json:"reference_download,omitempty"`
-	Inputs             *JobInputs         `json:"inputs,omitempty"`
-	BatchMember        bool               `json:"batch_member,omitempty"`
-	Queue              *JobQueue          `json:"queue,omitempty"`
-	Origin             *JobOrigin         `json:"origin,omitempty"`
-	Failure            *FailureAdvice     `json:"failure,omitempty"`
-	ReviewDownload     bool               `json:"review_download,omitempty"`
-	Destructive        bool               `json:"destructive,omitempty"`
-	AnalysisKey        string             `json:"analysis_key,omitempty"`
-	RecipeSelector     string             `json:"recipe_selector,omitempty"`
-
-	// Internal ordering metadata (unexported; never serialized to public HTTP JSON).
-	createdSeq  uint64
-	createdNs   int64
-	finishedSeq uint64
-	finishedNs  int64
-}
-
 func (d JobDetail) CreatedSeq() uint64  { return d.createdSeq }
 func (d JobDetail) CreatedNs() int64    { return d.createdNs }
 func (d JobDetail) FinishedSeq() uint64 { return d.finishedSeq }
 func (d JobDetail) FinishedNs() int64   { return d.finishedNs }
-
-// JobView matches Job in src/wgsextract_cli/server/transport.py.
-type JobView struct {
-	ID              string            `json:"id"`
-	Op              string            `json:"op"`
-	Kind            Kind              `json:"kind"`
-	Status          Status            `json:"status"`
-	Created         string            `json:"created"`
-	Lane            string            `json:"lane,omitempty"`
-	Started         string            `json:"started,omitempty"`
-	Finished        string            `json:"finished,omitempty"`
-	ExitCode        *int              `json:"exit_code,omitempty"`
-	Error           *JobError         `json:"error,omitempty"`
-	Progress        *JobProgress      `json:"progress,omitempty"`
-	WorkingCopy     *WorkingCopyUsage `json:"working_copy,omitempty"`
-	Result          map[string]any    `json:"result,omitempty"`
-	CancelRequested string            `json:"cancel_requested,omitempty"`
-	Params          map[string]any    `json:"params,omitempty"`
-	RecipeSelector  string            `json:"recipe_selector,omitempty"`
-	YSexOverride    bool              `json:"y_sex_override,omitempty"`
-	RerunOf         string            `json:"rerun_of,omitempty"`
-	Invocation      *JobInvocation    `json:"invocation,omitempty"`
-	Inputs          *JobInputs        `json:"inputs,omitempty"`
-	BatchMember     bool              `json:"batch_member,omitempty"`
-	Queue           *JobQueue         `json:"queue,omitempty"`
-	Origin          *JobOrigin        `json:"origin,omitempty"`
-	Failure         *FailureAdvice    `json:"failure,omitempty"`
-	ReviewDownload  bool              `json:"review_download,omitempty"`
-	Destructive     bool              `json:"destructive,omitempty"`
-}
-
-// JobHistoryUsage matches JobHistoryUsage in src/wgsextract_cli/server/transport.py.
-type JobHistoryUsage struct {
-	Jobs     int   `json:"jobs"`
-	Bytes    int64 `json:"bytes"`
-	MinJobs  int   `json:"min_jobs"`
-	MaxBytes int64 `json:"max_bytes"`
-}
 
 // JobRecord is the durable on-disk representation saved at <stateDir>/jobs/<id>.json,
 // matching Job.record() in src/wgsextract_cli/server/job_record.py.

@@ -687,7 +687,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		defName string
 		payload any
 	}{
-		{defName: "Health", payload: map[string]any{"ok": true, "version": "1.0.0"}},
+		{defName: "Health", payload: Health{OK: true, Version: "1.0.0"}},
 		{defName: "ErrorDetail", payload: map[string]any{"code": "not_found", "message": "Not found."}},
 		{defName: "Error", payload: map[string]any{"error": map[string]any{"code": "online_only", "message": "Offline"}, "online_only": jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{}, Digest: hex64}}},
 		{defName: "Jobs", payload: map[string]any{"jobs": []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
