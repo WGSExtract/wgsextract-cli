@@ -147,14 +147,20 @@ def compare_sites(
             key = (site.contig, site.pos)
             a, b = calls_a.get(key), calls_b.get(key)
             called = a is not None and b is not None
+            start = (site.pos - 1) // params.block_size * params.block_size + 1
             if (
                 called
                 and previous_called
                 and site.pos - previous_called > params.max_gap
             ):
-                groups.append([])
+                # Unknown sites in this bin belong with the new called site;
+                # emitting it in both groups would duplicate its coordinates.
+                trailing = groups[-1]
+                moved = (
+                    [trailing.pop()] if trailing and trailing[-1].start == start else []
+                )
+                groups.append(moved)
             group = groups[-1]
-            start = (site.pos - 1) // params.block_size * params.block_size + 1
             if not group or group[-1].start != start:
                 group.append(
                     Block(
@@ -220,11 +226,6 @@ def _validate_inputs(paths: list[Path]) -> tuple[list[str], dict[str, int]]:
             "Both VCFs and --sites need the same confirmed reference build (chr1 length); no build conversion is performed."
         )
     panel_lengths = lengths[-1]
-    for n in lengths[:-1]:
-        if any(n.get(c) != size for c, size in panel_lengths.items()):
-            raise UsageError(
-                "VCF and --sites contig names and lengths must agree; use a matching local SNP panel."
-            )
     for p, h in zip(paths[:2], headers[:2], strict=True):
         row = next((line for line in h.splitlines() if line.startswith("#CHROM")), "")
         if len(row.split("\t")) != 10:
@@ -258,6 +259,12 @@ def run_segments(params: QcSegmentsParams) -> None:
         seen.add(key)
     if not sites:
         raise UsageError("--sites contains no SNPs.")
+    for header in headers[:2]:
+        input_lengths = header_contig_lengths(header)
+        if any(input_lengths.get(s.contig) != lengths[s.contig] for s in sites):
+            raise UsageError(
+                "VCF and --sites contig names and lengths must agree at panel sites; use a matching local SNP panel."
+            )
     sites.sort(key=lambda s: (int(s.contig.removeprefix("chr")), s.pos))
     result = current_result()
     for p in paths:
@@ -269,21 +276,37 @@ def run_segments(params: QcSegmentsParams) -> None:
     )
     assert base is not None
     base.mkdir(parents=True, exist_ok=True)
-    outdir = Path(tempfile.mkdtemp(prefix="segments_", dir=base))
-    result.set_manifest_stem(outdir / "segments")
+    coverage = []
     with tempfile.TemporaryDirectory(
-        dir=scratch_parent(outdir), prefix=".segments_"
+        dir=scratch_parent(base), prefix=".segments_"
     ) as temp:
         work = Path(temp)
         canonical = _relate_vcf.canonical_sites(str(params.sites), work)
         prepared = []
+        ref_disagreements: set[tuple[str, int]] = set()
         for i, (p, h) in enumerate(zip(paths[:2], headers[:2], strict=True)):
             folder = work / str(i)
             folder.mkdir()
             name = next(
                 line for line in h.splitlines() if line.startswith("#CHROM")
             ).split("\t")[9]
-            vcf, _coverage = _relate_vcf.prepare(str(p), h, canonical, folder, [name])
+            vcf, input_coverage = _relate_vcf.prepare(
+                str(p), h, canonical, folder, [name]
+            )
+            if any(c.variants_only and not c.filled for c in input_coverage):
+                raise UsageError(
+                    f"{p}: variants-only input did not pass the whole-genome checks. "
+                    "Absent sites cannot be treated as reference. Use an all-sites VCF "
+                    "or a variants-only VCF with an AF panel."
+                )
+            coverage.append(
+                {
+                    "input": str(p),
+                    "filled": input_coverage[0].filled,
+                    "variants_only": input_coverage[0].variants_only,
+                    "ratio": input_coverage[0].ratio,
+                }
+            )
             calls = read_calls(Path(vcf))
             # Preparation may infer reference only at absent records. Present
             # but unresolved/non-diploid records must never inherit that call.
@@ -295,6 +318,8 @@ def run_segments(params: QcSegmentsParams) -> None:
                 site = panel.get(key)
                 if site is None:
                     continue
+                if fields[2].upper() != site.ref:
+                    ref_disagreements.add(key)
                 gt = fields[5].replace("|", "/").split("/")
                 alleles = [fields[2].upper(), *fields[3].upper().split(",")]
                 if (
@@ -310,9 +335,16 @@ def run_segments(params: QcSegmentsParams) -> None:
                 ):
                     calls.pop(key, None)
             prepared.append(calls)
+        # A REF disagreement makes the panel orientation uncertain for both
+        # people, including reference calls inferred at absent records.
+        for calls in prepared:
+            for key in ref_disagreements:
+                calls.pop(key, None)
         blocks, segments = compare_sites(
             sites, prepared[0], prepared[1], lengths, params
         )
+    outdir = Path(tempfile.mkdtemp(prefix="segments_", dir=base))
+    result.set_manifest_stem(outdir / "segments")
     table = outdir / "segments.tsv"
     with table.open("w", encoding="utf-8", newline="") as dest:
         writer = csv.writer(dest, delimiter="\t")
@@ -360,6 +392,8 @@ def run_segments(params: QcSegmentsParams) -> None:
             if k.endswith(("snps", "rate")) or k in ("min_mb", "block_size", "max_gap")
         },
         "sites": str(params.sites),
+        "inputs": coverage,
+        "panel_ref_disagreement_sites": len(ref_disagreements),
     }
     summary_path = outdir / "summary.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

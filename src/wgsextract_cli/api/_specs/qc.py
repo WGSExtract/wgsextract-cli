@@ -352,7 +352,7 @@ class QcSegmentsParams(Params):
     )
     outdir: Path | None = outdir_param()
     min_snps: int = param(
-        100, help="Minimum callable SNPs per segment (100).", minimum=1
+        100, help="Minimum jointly called SNPs per segment (100).", minimum=1
     )
     min_mb: float = param(
         6.0, help="Minimum physical segment length in Mb (6).", minimum=0.000001
@@ -379,10 +379,11 @@ class QcSegmentsParams(Params):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if (
-            not 0 < self.shared_mismatch_rate < self.unshared_mismatch_rate < 1
-            or self.hard_mismatch_rate > 1
-        ):
+        if self.max_gap < self.block_size:
+            raise UsageError("--max-gap must be at least --block-size.")
+        if self.hard_mismatch_rate > 1:
+            raise UsageError("--hard-mismatch-rate must be at most 1.")
+        if not 0 < self.shared_mismatch_rate < self.unshared_mismatch_rate < 1:
             raise UsageError(
-                "--shared-mismatch-rate must be less than --unshared-mismatch-rate."
+                "--shared-mismatch-rate must be less than --unshared-mismatch-rate (both between 0 and 1)."
             )

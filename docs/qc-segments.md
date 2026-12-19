@@ -11,10 +11,15 @@ wgsextract qc segments --input a.vcf.gz --input2 b.vcf.gz --sites panel.vcf.gz
 ```
 
 Both inputs and the panel must declare chr1 of a known build, and panel contig
-names and lengths must agree with both inputs. Different or unconfirmed builds
+names and lengths at panel sites must agree with both inputs. Unused header
+contigs do not need to agree. Different or unconfirmed builds
 are refused; there is no automatic conversion. The panel is an ordinary VCF
 with unique biallelic autosomal SNPs, contig lengths, and preferably INFO/AF
-allele frequencies. Provide the same panel for reproducible comparisons; the
+allele frequencies. Panel REF must be the reference base, not the major allele.
+A present input record whose REF disagrees with the panel makes that site
+unknown for both people; `panel_ref_disagreement_sites` reports the count.
+This does not check REF against a reference genome at sites absent in both
+inputs. Provide the same panel for reproducible comparisons; the
 union of variants in the two people is not a fixed panel.
 
 ## Calls and segments
@@ -28,8 +33,11 @@ mismatches, and never supply a hard anchor or binomial evidence.
 VCF preparation reuses `ancestry relate`'s whole-genome checks unchanged.
 Absent records may be inferred homozygous reference only in a variants-only
 whole-genome call set passing allele-frequency, autosomal coverage and record
-density checks. Without those checks, including a panel without AF, absent
-records stay unknown. Explicit no-calls are never inferred reference.
+density checks. A variants-only input that does not pass those checks is
+refused: absent sites cannot be treated as reference. Use an all-sites VCF or
+a variants-only VCF with an AF panel; AF alone is not enough to pass the
+whole-genome checks. All-sites inputs may use a panel without AF, and their
+absent records stay unknown. Explicit no-calls are never inferred reference.
 
 gVCFs are not supported: reference and no-call blocks need separate
 qualification. This first version accepts VCF only, not microarray RAW,
@@ -46,7 +54,8 @@ edges the outside state is unshared; without anchors all evidence stays
 unshared. Equal likelihoods choose the earliest transition deterministically.
 Unknown-only blocks stay unknown even when between anchors. Physical gaps
 between jointly called sites longer than the maximum split the analysis before
-anchor assignment. Runs of shared blocks form half-identical segments (full
+anchor assignment. `--max-gap` must be at least `--block-size` so gap splits
+cannot reuse a called block. Runs of shared blocks form half-identical segments (full
 matches count too), with block-aligned, 1-based inclusive endpoints clipped to
 the chromosome length. Segment SNP counts include all jointly called SNPs,
 including tolerated mismatches. Unknown blocks may lie inside a segment, but
@@ -59,15 +68,26 @@ conversion. Tuning options are listed by `qc segments --help-all`.
 
 | Flag | Default | Reason |
 | --- | --- | --- |
-| `--min-snps` | 100 | Require callable evidence as well as length. |
-| `--min-mb` | 6 | Conservative physical minimum; does not mean 6 cM. |
-| `--block-size` | 100000 bases | Use the documented 100 kb comparison scale. |
-| `--max-gap` | 500000 bases | Do not join long uncalled stretches. |
-| `--hard-match-snps` | 100 | Documented minimum matching evidence for an anchor. |
-| `--hard-mismatch-snps` | 2 | A single opposite homozygote cannot make a hard unshared block. |
-| `--hard-mismatch-rate` | 0.03 | Documented hard-block mismatch fraction. |
-| `--shared-mismatch-rate` | 0.01 | Documented shared-state binomial expectation. |
-| `--unshared-mismatch-rate` | 0.12 | Documented unshared-state binomial expectation. |
+| `--min-snps` | 100 | Chromato's described default; require jointly called SNPs as well as length. |
+| `--min-mb` | 6 | Added here as a physical minimum; does not mean Chromato's 6 cM. |
+| `--block-size` | 100000 bases | Chromato's described default comparison scale. |
+| `--max-gap` | 500000 bases | Added here to avoid joining long uncalled stretches. |
+| `--hard-match-snps` | 100 | Chromato's described default matching evidence for an anchor. |
+| `--hard-mismatch-snps` | 2 | Added here so a single opposite homozygote cannot make a hard unshared block. |
+| `--hard-mismatch-rate` | 0.03 | Chromato's described default hard-block mismatch fraction. |
+| `--shared-mismatch-rate` | 0.01 | Chromato's described default shared-state binomial expectation. |
+| `--unshared-mismatch-rate` | 0.12 | Chromato's described default unshared-state binomial expectation. |
+
+Source: [Chromato's method description](https://github.com/hprovyn/chromato#readme).
+These describe the method, not copied constants or a claim of output parity.
+
+The defaults need at least 100 matching SNPs in a 100 kb block to form a
+shared anchor (roughly one site per kb). A microarray-density panel with about
+20 sites per block cannot produce segments with those defaults. For a sparser
+panel, lower `--hard-match-snps` or increase `--block-size` (and keep
+`--max-gap` at least that large). `--min-snps` and `--min-mb` separately filter
+finished segments. Changed settings need qualification on known pairs; they
+are not calibrated microarray defaults.
 
 ## Outputs and totals
 
@@ -80,7 +100,8 @@ or earlier comparisons. Standard `--json` and `--result-card` options apply.
   first/last jointly called site and assigned state. Empty panel blocks are not
   emitted. Unknown-only blocks remain visible.
 - `summary.json`: the exact sum of segment rows in `segment_total_mb`, call
-  totals over the panel, threshold settings and a separately labelled figure.
+  totals over the panel, each input's `filled`, `variants_only` and `ratio`,
+  panel REF disagreement count, threshold settings and a separately labelled figure.
 - The standard result manifest and optional Result Card are separate from
   `summary.json`.
 

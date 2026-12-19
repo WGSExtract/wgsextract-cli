@@ -11,6 +11,7 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli.api import qc
+from wgsextract_cli.api._runtime import CommandFailed
 from wgsextract_cli.commands.qc.segments import Block, assign_blocks
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import operation_specs, operations
@@ -170,3 +171,19 @@ def test_invalid_thresholds(tmp_path: Path) -> None:
             sites=tmp_path / "panel",
             shared_mismatch_rate=0.2,
         )
+
+
+@needs_htslib
+def test_variants_only_without_af_is_refused(tmp_path: Path) -> None:
+    params = qc.QcSegmentsParams(
+        input=write_vcf(tmp_path / "a.vcf", ["0/1"] * 20 + ["absent"] * 20),
+        input2=write_vcf(tmp_path / "b.vcf", ["0/1"] * 20 + ["absent"] * 20),
+        sites=write_vcf(tmp_path / "panel.vcf", None),
+        outdir=tmp_path / "results",
+    )
+    with pytest.raises(
+        CommandFailed, match="Absent sites cannot be treated as reference"
+    ) as error:
+        qc.segments(params)
+    assert isinstance(error.value.__cause__, UsageError)
+    assert list((tmp_path / "results").glob("segments_*")) == []
