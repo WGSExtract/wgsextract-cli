@@ -26,9 +26,10 @@ def only_tools(
         pytest.skip("links the real tools into a bin directory")
     paths = {tool: shutil.which(tool) for tool in tools}
     bindir: Path = request.getfixturevalue("fake_pixi").host_bin
-    for tool, path in paths.items():
-        if not path:
+    for tool, found in paths.items():
+        if not found:
             pytest.skip(f"{tool} missing")
+        path = str(found)
         if HOST_IS_WINDOWS:
             shutil.copy2(path, bindir)
             continue
