@@ -9,7 +9,7 @@ import pytest
 from scripts.benchmark_microarray_chip import main
 from tests.test_remote_benchmark import _in_called_region
 from tests.test_remote_benchmark_chm13 import _in_native_called_region
-from wgsextract_cli.commands.benchmark.chip import (
+from wgsextract_cli.commands.dev.benchmark.chip import (
     CONSUMER_FORMATS,
     ChipCall,
     read_chip_export,

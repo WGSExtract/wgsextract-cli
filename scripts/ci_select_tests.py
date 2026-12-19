@@ -606,7 +606,7 @@ ARM64_PLATFORM_FILES = frozenset(
         "src/wgsextract_cli/commands/tools/_status.py",
         "src/wgsextract_cli/commands/_readiness.py",
         "src/wgsextract_cli/commands/reads/align.py",
-        "src/wgsextract_cli/commands/benchmark/machine.py",
+        "src/wgsextract_cli/commands/dev/benchmark/machine.py",
         "src/wgsextract_cli/commands/call/imputation.py",
         "src/wgsextract_cli/commands/_clair3_onnx_common.py",
         "src/wgsextract_cli/commands/call/clair3_onnx.py",

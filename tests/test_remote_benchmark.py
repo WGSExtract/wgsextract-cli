@@ -18,7 +18,7 @@ from pyliftover import LiftOver
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools
-from wgsextract_cli.commands.benchmark.chip import (
+from wgsextract_cli.commands.dev.benchmark.chip import (
     CONSUMER_FORMATS,
     read_chip_export,
     score_chip,

@@ -1,6 +1,28 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from wgsextract_cli.commands.dev.benchmark.bam_helpers import (
+    _assert_bam_unindexed,
+    _copied_bam_index_path,
+    _copy_bam_with_index,
+)
+from wgsextract_cli.commands.dev.benchmark.execution import (
+    _missing_optional_tool_result,
+    _run_cli_step,
+    _run_internal_step,
+    _skipped_result,
+)
+from wgsextract_cli.commands.dev.benchmark.fixtures import (
+    _prepare_analyze_batch_fixture,
+    _prepare_repair_fixtures,
+    _prepare_trio_vcf_inputs,
+    _run_cli_pipe_step,
+    _trio_benchmark_region,
+)
+from wgsextract_cli.commands.dev.benchmark.qc import (
+    _benchmark_tool_available,
+    _run_heavy_coverage_extract_and_qc_steps,
+)
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkJob,
     BenchmarkResult,
@@ -9,29 +31,6 @@ from wgsextract_cli.core.benchmark_models import (
     _default_heavy_region,
 )
 from wgsextract_cli.core.ref_library.assets import input_stem
-
-from .bam_helpers import (
-    _assert_bam_unindexed,
-    _copied_bam_index_path,
-    _copy_bam_with_index,
-)
-from .execution import (
-    _missing_optional_tool_result,
-    _run_cli_step,
-    _run_internal_step,
-    _skipped_result,
-)
-from .fixtures import (
-    _prepare_analyze_batch_fixture,
-    _prepare_repair_fixtures,
-    _prepare_trio_vcf_inputs,
-    _run_cli_pipe_step,
-    _trio_benchmark_region,
-)
-from .qc import (
-    _benchmark_tool_available,
-    _run_heavy_coverage_extract_and_qc_steps,
-)
 
 
 def _run_heavy_reference_and_bam_steps(

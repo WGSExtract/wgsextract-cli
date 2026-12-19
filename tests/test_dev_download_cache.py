@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.http_server import serving
-from wgsextract_cli.commands.benchmark.datasets import _real_dataset_cache_dir
+from wgsextract_cli.commands.dev.benchmark.datasets import _real_dataset_cache_dir
 from wgsextract_cli.core import dev_download_cache, ref_library
 from wgsextract_cli.core.benchmark_models import BenchmarkJob
 from wgsextract_cli.core.config import settings

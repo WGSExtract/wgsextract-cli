@@ -47,7 +47,7 @@ def benchmark(
     check: bool = True,
 ) -> CommandResult:
     """Run the benchmark (see ``DevBenchmarkParams``)."""
-    from wgsextract_cli.commands.benchmark.runner import run_benchmark
+    from wgsextract_cli.commands.dev.benchmark.runner import run_benchmark
 
     return execute(params, run_benchmark, progress=progress, cancel=cancel, check=check)
 

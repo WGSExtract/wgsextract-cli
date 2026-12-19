@@ -18,7 +18,7 @@ _T = TypeVar("_T")
 
 
 def _execution_attr(name: str, default: _T) -> _T:
-    """Honor monkeypatches applied to ``commands.benchmark.execution`` when loaded."""
+    """Honor monkeypatches applied to ``commands.dev.benchmark.execution`` when loaded."""
     execution = sys.modules.get(f"{__package__}.execution")
     if execution is not None and hasattr(execution, name):
         return cast(_T, getattr(execution, name))
@@ -27,7 +27,7 @@ def _execution_attr(name: str, default: _T) -> _T:
 
 def _subprocess_env() -> dict[str, str]:
     env = os.environ.copy()
-    src_dir = Path(__file__).resolve().parents[2]
+    src_dir = Path(__file__).resolve().parents[3]
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing}" if existing else str(src_dir)
     return env

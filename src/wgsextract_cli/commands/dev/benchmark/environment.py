@@ -6,6 +6,20 @@ from pathlib import Path
 
 import psutil
 
+from wgsextract_cli.commands.dev.benchmark._subprocess import (
+    _tool_active_for_benchmark,
+)
+from wgsextract_cli.commands.dev.benchmark.datasets import (
+    _download_file,
+    _download_filename,
+    _file_digest,
+    _load_real_benchmark_dataset,
+    _normalized_dataset_sha256,
+    _prepare_direct_real_benchmark_dataset,
+    _real_dataset_cache_dir,
+    _verify_digest,
+)
+from wgsextract_cli.commands.qc.fake_data import fake_contig_name
 from wgsextract_cli.core.benchmark_models import (
     BENCHMARK_EXTERNAL_TOOLS,
     DEFAULT_REAL_DATASET_URL,
@@ -31,21 +45,6 @@ from wgsextract_cli.core.mini_genome import extract_zip_safely
 from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import chromosome_aliases
-
-from ..qc.fake_data import fake_contig_name
-from ._subprocess import (
-    _tool_active_for_benchmark,
-)
-from .datasets import (
-    _download_file,
-    _download_filename,
-    _file_digest,
-    _load_real_benchmark_dataset,
-    _normalized_dataset_sha256,
-    _prepare_direct_real_benchmark_dataset,
-    _real_dataset_cache_dir,
-    _verify_digest,
-)
 
 
 def _real_dataset_zip_path(job: BenchmarkJob, outdir: Path) -> Path:

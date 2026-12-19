@@ -709,7 +709,7 @@ Path(sys.argv[2]).write_text(str(child.pid))
 def test_797_windows_benchmark_launcher_cannot_spawn_before_job_assignment(
     tmp_path, monkeypatch
 ):
-    from wgsextract_cli.commands.benchmark._subprocess import _run_cli_subprocess
+    from wgsextract_cli.commands.dev.benchmark._subprocess import _run_cli_subprocess
 
     marker = tmp_path / "started"
     launcher = python_tool(

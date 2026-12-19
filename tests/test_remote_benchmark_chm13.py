@@ -10,7 +10,7 @@ import pytest
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools
 from tests.test_remote_benchmark import OMNI, REGION_HG19, _run, _score_all_exports
-from wgsextract_cli.commands.benchmark.chip import CONSUMER_FORMATS
+from wgsextract_cli.commands.dev.benchmark.chip import CONSUMER_FORMATS
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.microarray.chm13 import load_chm13_catalogue
 from wgsextract_cli.core.microarray.site_map import SiteMap

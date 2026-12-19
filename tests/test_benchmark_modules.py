@@ -52,8 +52,8 @@ from tests.vcf_pipeline_helpers import fast_bgzip_index
 from wgsextract_cli.api import Result
 from wgsextract_cli.api.dev import DevBenchmarkParams, benchmark
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.commands import benchmark as benchmark_entry
-from wgsextract_cli.commands.benchmark import (
+from wgsextract_cli.commands.dev import benchmark as benchmark_entry
+from wgsextract_cli.commands.dev.benchmark import (
     datasets,
     environment,
     execution,
@@ -1097,7 +1097,7 @@ with open({str(log)!r}, "w", encoding="utf-8") as handle:
     ]
     assert result.command == [sys.executable, *argv]
     # The child imports this source tree, not another installed copy.
-    src = str(Path(benchmark_entry.__file__).resolve().parents[2])
+    src = str(Path(benchmark_entry.__file__).resolve().parents[3])
     assert child["pythonpath"].split(os.pathsep) == [src, "/elsewhere"]
 
     quiet = execution._run_cli_step(
@@ -1660,7 +1660,7 @@ def test_unknown_platform_has_no_drive_info(monkeypatch):
 def test_2606_p7_benchmark_subprocess_honors_execution_monkeypatches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from wgsextract_cli.commands.benchmark import _subprocess
+    from wgsextract_cli.commands.dev.benchmark import _subprocess
 
     monkeypatch.setattr(execution.platform, "system", lambda: "Darwin")
     assert (

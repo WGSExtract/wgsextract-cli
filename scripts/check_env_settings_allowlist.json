@@ -13,10 +13,10 @@
   "src/wgsextract_cli/commands/annotate/vep.py": {
     "environ.items()": 1
   },
-  "src/wgsextract_cli/commands/benchmark/_subprocess.py": {
+  "src/wgsextract_cli/commands/dev/benchmark/_subprocess.py": {
     "environ.copy()": 1
   },
-  "src/wgsextract_cli/commands/benchmark/reports.py": {
+  "src/wgsextract_cli/commands/dev/benchmark/reports.py": {
     "environ.get() 'GITHUB_STEP_SUMMARY'": 1
   },
   "src/wgsextract_cli/commands/call/phasing.py": {

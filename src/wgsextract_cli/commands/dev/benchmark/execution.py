@@ -8,6 +8,18 @@ from pathlib import Path
 
 from wgsextract_cli.api._runtime import Cancelled as Cancelled
 from wgsextract_cli.api._runtime import checkpoint as checkpoint
+from wgsextract_cli.commands.dev.benchmark._subprocess import (
+    _BenchmarkStepDraining as _BenchmarkStepDraining,
+)
+from wgsextract_cli.commands.dev.benchmark._subprocess import (
+    _run_cli_subprocess as _run_cli_subprocess,
+)
+from wgsextract_cli.commands.dev.benchmark._subprocess import (
+    _subprocess_env as _subprocess_env,
+)
+from wgsextract_cli.commands.dev.benchmark._subprocess import (
+    _tool_active_for_benchmark as _tool_active_for_benchmark,
+)
 from wgsextract_cli.core import online_only
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkJob,
@@ -23,19 +35,6 @@ from wgsextract_cli.core.process_registry import (
 )
 from wgsextract_cli.core.workspace_activity import (
     forward_workspace_admission as forward_workspace_admission,
-)
-
-from ._subprocess import (
-    _BenchmarkStepDraining as _BenchmarkStepDraining,
-)
-from ._subprocess import (
-    _run_cli_subprocess as _run_cli_subprocess,
-)
-from ._subprocess import (
-    _subprocess_env as _subprocess_env,
-)
-from ._subprocess import (
-    _tool_active_for_benchmark as _tool_active_for_benchmark,
 )
 
 
