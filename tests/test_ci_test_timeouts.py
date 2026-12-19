@@ -47,6 +47,9 @@ def _run_pytest_with_conftest(
             "--no-header",
             "-c",
             str(PYPROJECT_TOML),
+            # Keep the repository config without collecting shared temp ancestors.
+            f"--rootdir={test_file.parent}",
+            f"--confcutdir={test_file.parent}",
             "-p",
             "tests.conftest",
             "-o",
@@ -60,6 +63,42 @@ def _run_pytest_with_conftest(
         encoding="utf-8",
         timeout=timeout,
     )
+
+
+def test_2819_run_pytest_with_conftest_does_not_collect_shared_temp_ancestors(
+    tmp_path: Path,
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tmp_path / "bugfix-red-green-sibling").mkdir()
+    (tree / "conftest.py").write_text(
+        "from pathlib import Path\n"
+        "\n"
+        "class CollectionBoundary:\n"
+        "    def pytest_collect_directory(self, path, parent):\n"
+        "        assert path.is_relative_to(Path(__file__).parent), "
+        "f'collection escaped replay tree: {path}'\n"
+        "\n"
+        "def pytest_configure(config):\n"
+        "    config.pluginmanager.register(CollectionBoundary())\n",
+        encoding="utf-8",
+    )
+    test_file = tree / "test_sample.py"
+    test_file.write_text(
+        "import pytest\n"
+        "\n"
+        "@pytest.mark.timeout(0)\n"
+        "def test_config(request):\n"
+        f"    assert str(request.config.inipath) == {str(PYPROJECT_TOML)!r}\n"
+        "    assert any(m.startswith('timeout:') "
+        "for m in request.config.getini('markers'))\n",
+        encoding="utf-8",
+    )
+
+    result = _run_pytest_with_conftest(test_file, "--strict-markers")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
 
 
 def test_2762_gui_next_package_scripts_bound_node_test_timeout() -> None:

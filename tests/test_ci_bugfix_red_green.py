@@ -135,6 +135,52 @@ def test_2290_run_pytest_keeps_junit_ids_under_symlinked_root(tmp_path: Path) ->
     assert result.passed == {("tests.test_sample", "test_sample")}
 
 
+@pytest.mark.parametrize("has_config", [False, True])
+def test_2819_run_pytest_does_not_collect_shared_temp_ancestors(
+    tmp_path: Path, has_config: bool
+) -> None:
+    tree = tmp_path / "tree"
+    _write_files(
+        tree,
+        {
+            "conftest.py": (
+                "from pathlib import Path\n"
+                "\n"
+                "class CollectionBoundary:\n"
+                "    def pytest_collect_directory(self, path, parent):\n"
+                "        assert path.is_relative_to(Path(__file__).parent), "
+                "f'collection escaped replay tree: {path}'\n"
+                "\n"
+                "def pytest_configure(config):\n"
+                "    config.pluginmanager.register(CollectionBoundary())\n"
+            ),
+            "test_sample.py": (
+                "def test_pass():\n"
+                "    pass\n"
+                "\n"
+                "def test_fail():\n"
+                "    assert False, 'expected regression failure'\n"
+            ),
+        },
+    )
+    if has_config:
+        (tree / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    # Model unrelated workers' temporary directories next to the replay tree.
+    (tmp_path / "bugfix-red-green-sibling").mkdir()
+
+    result = run_pytest(
+        tree,
+        ["test_sample.py"],
+        junit_path=tmp_path / "result.xml",
+        basetemp=tmp_path / "pytest-tmp",
+    )
+
+    assert result.exit_code == 1, result.stdout + result.stderr
+    assert result.collection_errors == ()
+    assert result.passed == {("test_sample", "test_pass")}
+    assert result.failed == {("test_sample", "test_fail")}
+
+
 def test_2290_run_pytest_parallel_selection_and_fallbacks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -447,6 +493,8 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
                 "--no-header",
                 "-p",
                 "no:cacheprovider",
+                f"--rootdir={work}",
+                f"--confcutdir={work}",
             ]
             if bugfix_red_green_mod._python_has_xdist(sys.executable):
                 warm_cmd.extend(["-n", "1", "--dist", "loadgroup", dummy_files[0]])
@@ -793,6 +841,56 @@ def test_2607_preflight_selects_only_changed_new_ui_test_files(
         "app": "false",
         "browser": "true",
     }
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+@pytest.mark.parametrize("package", ["next", "app"])
+def test_2818_node_replay_imports_reporter_as_file_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package: str
+) -> None:
+    scripts = tmp_path / "scripts with spaces # and %"
+    scripts.mkdir()
+    shutil.copyfile(
+        ci_bugfix_gui.SCRIPTS / "ci_bugfix_node_reporter.mjs",
+        scripts / "ci_bugfix_node_reporter.mjs",
+    )
+    monkeypatch.setattr(ci_bugfix_gui, "SCRIPTS", scripts)
+    suffix = ".browser.mjs" if package == "next" else ".test.mjs"
+    # Sandbox path, not a checkout input for repository dependency scanning.
+    target = "/".join(("gui", package, "tests", f"portable{suffix}"))
+    tree = tmp_path / "tree"
+    _write_files(
+        tree,
+        {target: 'import { test } from "node:test";\ntest("portable", () => {});\n'},
+    )
+    reporter_specifiers: list[str] = []
+    original_popen = subprocess.Popen
+
+    def capture_popen(command: list[str], **kwargs: Any) -> subprocess.Popen[str]:
+        reporter_specifiers.extend(
+            arg.removeprefix("--test-reporter=")
+            for arg in command
+            if arg.startswith("--test-reporter=")
+        )
+        return original_popen(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", capture_popen)
+    runs = ci_bugfix_gui.run_gui_tests(
+        tree,
+        "head",
+        {target: [{"name": "portable", "line": 2, "column": 1}]},
+        timeout=30.0,
+    )
+
+    # Node imports custom reporters as ESM, so drive letters must not be schemes.
+    assert len(reporter_specifiers) == 1
+    assert reporter_specifiers[0].startswith("file:")
+    assert "%23" in reporter_specifiers[0]
+    assert "%25" in reporter_specifiers[0]
+    assert len(runs) == 1
+    assert runs[0].exit_code == 0, runs[0].stderr
+    assert len(runs[0].passed) == 1
+    assert not runs[0].collection_errors
 
 
 @pytest.fixture(scope="module")

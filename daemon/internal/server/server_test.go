@@ -1101,7 +1101,7 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 		w.Header().Set("Set-Cookie", "evil=1")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 
-		if r.URL.Path == "/v1/ops/qc/slow" {
+		if r.URL.Path == "/v1/ops/qc/slow" || r.URL.Path == "/v1/library/suggest" {
 			cur := inFlightOps.Add(1)
 			for {
 				prev := maxInFlightOps.Load()
@@ -1308,22 +1308,34 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 		t.Fatalf("expected 502 on upstream 302 redirect, got %d", redirResp.StatusCode)
 	}
 
-	// 6. P0-3: Job admission gate serializes concurrent POST /v1/ops/* requests.
+	// 6. Comparison requests must share job admission, despite having no job
+	// summary for restart's idle check. Hold a delivered comparison first, then
+	// retain the concurrent operation serialization check.
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			r, _ := doJSON(t, client, http.MethodPost, ts.URL+"/v1/ops/qc/slow",
-				map[string]any{"input": "a.bam"},
-				map[string]string{auth.APITokenHeader: testDesktopToken},
-			)
-			if r.StatusCode != http.StatusOK {
-				t.Errorf("gated POST status = %d", r.StatusCode)
-			}
-		}()
+	postHeld := func(path string) {
+		defer wg.Done()
+		r, _ := doJSON(t, client, http.MethodPost, ts.URL+path,
+			map[string]any{"input": "a.bam"},
+			map[string]string{auth.APITokenHeader: testDesktopToken},
+		)
+		if r.StatusCode != http.StatusOK {
+			t.Errorf("gated POST status = %d", r.StatusCode)
+		}
 	}
+	wg.Add(1)
+	go postHeld("/v1/library/suggest")
 	<-opsEntered
+	ws := srv.snapshotWorkspace()
+	select {
+	case ws.admissionGate <- struct{}{}:
+		<-ws.admissionGate
+		close(opsRelease)
+		wg.Wait()
+		t.Fatal("restart admission gate is free during proxied library comparison")
+	default:
+	}
+	wg.Add(1)
+	go postHeld("/v1/ops/qc/slow")
 	time.Sleep(40 * time.Millisecond)
 	if got := maxInFlightOps.Load(); got != 1 {
 		close(opsRelease)

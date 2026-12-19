@@ -30,7 +30,10 @@ from scripts.ci_certifications import (  # noqa: E402
     macos_release_description,
     publish_certification,
 )
-from scripts.ci_certify_inputs import validate_environments  # noqa: E402
+from scripts.ci_certify_inputs import (  # noqa: E402
+    validate_environments,
+    validate_host_prerequisites,
+)
 from scripts.ci_changes import (  # noqa: E402
     changed_entries,
     documentation_targets,
@@ -740,6 +743,7 @@ def validate_release_tag(repository: str, tag: str, sha: str) -> None:
 def run_release_suite(
     sha: str, workers: int, *, stream_output: bool = False
 ) -> tuple[str, str]:
+    validate_host_prerequisites()
     validate_environments(
         required_environments(RELEASE_MACOS, RELEASE_MACOS, True, "all")
     )
@@ -894,6 +898,14 @@ def main() -> None:
             name: str = name,
             commands: list[list[str]] = commands,
         ) -> tuple[str, str]:
+            if name != "generic" and (
+                head.platform_targets or (host == "linux-x64" and head.optional_tests)
+            ):
+                validate_host_prerequisites(
+                    reference=head.cli
+                    and bool(head.platform_targets)
+                    and host in {"linux-x64", "macos-arm64", "macos-x64"}
+                )
             validate_environments(
                 required_environments(
                     name,

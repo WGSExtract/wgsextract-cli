@@ -501,6 +501,39 @@ pixi install --locked -e default -e dev
 just certify-setup
 ```
 
+When it prepares environments beyond `default` and `dev`, setup checks host
+prerequisites before downloading wheels; generic-only setup skips them. On Windows, the
+certification session (including non-interactive SSH) must resolve Git Bash
+(or another native MSYS2/Cygwin bash), not the WSL launcher, and PowerShell
+7.x's `pwsh` on PATH. Install/configure these explicitly. The bounded Bash
+probe accepts Bash's own `OSTYPE` starting with `msys` or `cygwin`: current
+Git for Windows builds can report `cygwin`. It rejects WSL's `linux-gnu` and
+unknown values. Host probes close stdin
+and capture output in a temporary file rather than pipes, so descendants
+retaining output handles cannot extend the launcher's timeout.
+Windows PowerShell 5.1 is not a substitute. No tools are installed by preflight.
+All native test hosts need the daemon's Go modules cached for offline builds.
+With network access explicitly enabled, prepare them using the locked Go:
+
+```sh
+cd daemon
+pixi run --no-install -e dev go mod download
+```
+
+Unset offline `GOPROXY`/`GOSUMDB` overrides for that preparation command. Setup
+and native certification (including remote `--prepared-only`) check the cache
+using `pixi run --locked --no-install -e dev go list -mod=readonly -deps -test
+./...` in `daemon/`, with `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off`,
+`GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` and `GOWORK=off` (this repository
+has no Go workspace). It loads the daemon's source and test dependencies,
+not just module metadata. It does not modify the checkout, including `go.mod`
+and `go.sum`. The certifier's clean-tree checks also guard the checkout before
+and after execution. Go may extract cached archives and perform its normal
+maintenance inside its own module cache; the check does not promise cache
+immutability. Module and toolchain downloads remain disabled. Missing shell
+and Go prerequisites are reported together with repair commands before tests,
+including optional-only Linux x64 native tests.
+
 `certify-setup` downloads the exact PyPI wheels in `pixi list --locked`, checks
 their lockfile SHA-256, retains them under `out/certify/inputs/wheels/`, and
 validates the installed environments against them. It does not install tools,
@@ -556,6 +589,15 @@ scratch on each certification.
 is an offline way to replace an individual ignored FASTA in a linked checkout:
 it checks the full SHA-256, leaves nonmatching files and sidecars alone, and
 should be run only while nothing is writing to that path.
+
+A new exact-head `scratch/certify-<sha>` worktree needs its own locked
+environments, retained wheels and `reference` link, even when the shared store
+validates. Run setup in that exact worktree; use `--link-reference` for an
+already verified store or `--reference` to prepare missing shared inputs.
+The shared bootstrap archive stays in the store, not in every worktree's
+`out/certify/inputs/`. An absent link selects legacy per-checkout validation,
+which reports a missing bootstrap archive; repair the link rather than copying
+the shared archive into the worktree.
 
 Each checkout still needs its wheel archives. Generic-only and CI-policy-only
 certifications do not need reference setup.
@@ -750,7 +792,10 @@ alias = "mac-host"
 platform = "macos-arm64"
 ```
 
-Push the branch, then run on the controller:
+Push the branch, then run from its clean **branch checkout** on the controller,
+at the pushed PR head (not a detached checkout). The certifier finds the PR
+from the current branch. Keep that checkout and its tools in place until the
+controller finishes publication and cleanup:
 
 ```sh
 just certify --remote windows-x64 --remote-config /path/to/config.toml --platform-only
@@ -775,13 +820,17 @@ Workers need neither `gh` nor a GitHub token; configure the worker checkout
 for public HTTPS, without credential-bearing remotes or extra Git hooks.
 
 Prepare an isolated clone at `~/src/wgsextract-cli` on each registered machine
-and ensure Git and locked-compatible Pixi are on the SSH user's PATH. POSIX
-workers need `python3`; Windows uses OpenSSH and PowerShell with Python from
-`pixi install --locked -e dev` in that clone. No administrator access is
-needed. Check the worker's resource coordinator before preparing inputs. If
-`agent-coord` is present on the worker, the test invocation uses its resource
-lease and a worker-side `wgsextract-certification` lock. On hosts without it,
-coordinate explicitly with anyone else using the machine.
+and ensure Git and locked-compatible Pixi are on the SSH user's PATH. Use a
+dedicated **real directory** at that path, not a junction or symlink to another
+checkout: editable-package provenance compares resolved paths with the installed
+package URI. Pixi environments are not relocatable; after moving a checkout,
+reinstall its locked environments and rerun setup rather than editing prefixes.
+POSIX workers need `python3`; Windows uses OpenSSH and PowerShell with Python
+from `pixi install --locked -e dev` in that clone. No administrator access is
+needed for certification. Check the worker's resource coordinator before
+preparing inputs. If `agent-coord` is present on the worker, the test invocation
+uses its resource lease and a worker-side `wgsextract-certification` lock.
+On hosts without it, coordinate explicitly with anyone else using the machine.
 
 The bootstrap fetches the exact pushed head and base SHAs over public HTTPS
 and creates `~/src/wgsextract-cli/scratch/certify-<head-sha>` as a detached
@@ -792,6 +841,70 @@ from ready admission; if required inputs are absent, fall back to hosted
 checks rather than provisioning or retrying for that head. Use
 `--prepared-only` for coordinated remote attempts; the test phase uses
 `--no-install`.
+
+##### Persistent Windows and macOS guests
+
+A persistent native VM can be a registered SSH host just like a physical
+machine; it is **not** an Install Lab clean-install guest. Keep its checkout,
+prepared inputs and SSH identity separate from disposable Lab clones. Start
+and stop it through a private launcher holding a host resource lease for its
+whole lifetime. On macOS, share the
+[Install Lab VM lock](install_testing.md#local-vms-on-owned-hosts) and use guest
+shutdown before releasing it: `tart stop` can lose recent writes, including
+setup receipts and remote cleanup acknowledgements.
+
+Size the host lease above the guest's assigned RAM to cover QEMU/Tart overhead
+(for example, a 16 GiB Windows guest may need a 20 GiB host lease). If the guest
+runs its own coordinator, leave enough guest memory for the certification lease
+**plus that coordinator's reserve and the guest OS**; an 8 GiB guest cannot
+admit an 8 GiB test lease with a reserve. Check admission before preparing a
+head. Without a guest coordinator, the lifetime host lease covers the workload;
+coordinate guest access explicitly.
+
+Check free space **inside the guest at the checkout**, not only on the physical
+host. On Windows inspect the checkout's volume; on macOS use `df -h` at the
+checkout and `diskutil list` / `diskutil apfs list`. A larger Tart virtual disk
+does not imply a larger APFS container: a clone can retain its original small
+filesystem with unused space after a recovery partition. If expansion is
+needed, follow [Tart's disk-resizing procedure](https://tart.run/faq/) under the
+shared VM lock, confirm current disk identifiers, then boot normally and check
+free space again. Do not delete caches or lower the reserve to pass admission.
+
+Before ready admission, prepare **each new pushed head** inside the guest:
+
+1. Fetch the full head SHA over public HTTPS in the dedicated clone. Create
+   `scratch/certify-<head-sha>` as a detached worktree, or inspect the existing
+   worktree for that SHA; verify exact HEAD and a clean tree.
+2. In that worktree, run `pixi install --locked` for default/dev and the native
+   selection's required environments. Do not copy environments from the
+   primary clone or an older head.
+3. Prepare offline build inputs and host prerequisites **before** setup, because
+   setup checks them whenever it prepares native environments: run
+   `pixi run --no-install -e dev go mod download` in `daemon/` and
+   `pixi run --no-install -e dev npm ci --ignore-scripts --no-audit --no-fund`
+   in `gui/next/` (`npm.cmd` on Windows). On Windows, verify fresh
+   noninteractive SSH sessions find Git Bash's `bash` and `sh` and
+   PowerShell 7's `pwsh`. Certification never installs these tools.
+4. Run `just certify-setup` with the same repeated `-e` list to retain and
+   validate wheels. For macOS product suites, also prepare `--reference` or
+   reuse the verified shared library with `--link-reference`, then run
+   `pixi run --no-install python scripts/ci_certify_inputs.py --reference` in
+   the exact-head worktree. Windows x64 certification does **not** need the
+   reference library or `--link-reference`.
+5. Revalidate prepared inputs, exact HEAD and clean status before the
+   controller's `--platform-only --prepared-only` invocation. Preparation is
+   not certification; a prepared primary clone or old head is insufficient.
+   Afterward retain logs/results and the real remote cleanup acknowledgement,
+   then shut down the guest gracefully. Verify newly prepared state survives
+   a shutdown/reboot before relying on it for later runs.
+
+Resource-coordinator leases may give commands a small, quota-limited private
+temporary directory. Large pytest trees can exhaust it despite ample checkout
+disk space. For preparation and manual test drivers, set per-run `TMPDIR`
+(and `TMP`/`TEMP` where used) **inside the lease** to an absolute directory under
+`out/`, and put explicit pytest `--basetemp` there too. Keep paths short on
+Windows for native tools' path limits. Do not redirect tracked outputs or
+change the certifier's own temporary-path handling to bypass its checks.
 
 The worker's filesystem must start with 30 GiB free. A one-second watchdog
 stops the worker below 26 GiB to preserve the 25 GiB reserve. Loss of SSH or

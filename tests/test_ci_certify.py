@@ -6,17 +6,19 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from scripts import ci_certify, ci_run_tests
+from scripts import ci_certify, ci_certify_inputs, ci_certify_setup, ci_run_tests
 from scripts.ci_certifications import (
     CertificationTestFailure,
     certifications,
@@ -1283,3 +1285,362 @@ def test_2607_no_skips_guard_strips_pytest_addopts_and_requires_junit_xml(
             post,
         )
     assert posted == ["pending", "error"]
+
+
+@pytest.mark.parametrize("missing", ["bash", "pwsh", "both"])
+def test_2820_windows_preflight_names_each_missing_shell_and_fix(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        ci_certify_inputs.shutil,
+        "which",
+        lambda name: None if missing in {name, "both"} else name,
+    )
+
+    def probes(args: list[str], **kwargs: Any) -> None:
+        if args[0] in {"bash", "pwsh"}:
+            kwargs["stdout"].write(b"msys" if args[0] == "bash" else b"7.6.1")
+
+    monkeypatch.setattr(subprocess, "run", probes)
+    with pytest.raises(ValueError) as caught:
+        ci_certify_inputs.validate_host_prerequisites()
+    message = str(caught.value)
+    if missing in {"bash", "both"}:
+        assert "native MSYS2/Cygwin bash" in message
+        assert "Git for Windows" in message
+        assert "PATH" in message
+    if missing in {"pwsh", "both"}:
+        assert "PowerShell 7.x (pwsh)" in message
+        assert "install PowerShell 7" in message
+
+
+@pytest.mark.parametrize("version", ["5.1.0", "8.0.0", "invalid"])
+def test_2820_windows_preflight_rejects_non_7_pwsh(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
+
+    def probes(args: list[str], **kwargs: Any) -> None:
+        if args[0] in {"bash", "pwsh"}:
+            kwargs["stdout"].write(("msys" if args[0] == "bash" else version).encode())
+
+    monkeypatch.setattr(subprocess, "run", probes)
+    with pytest.raises(ValueError, match="PowerShell 7.x"):
+        ci_certify_inputs.validate_host_prerequisites()
+
+
+@pytest.mark.parametrize(
+    "version,shell_os", [("7.0.0", "msys"), ("7.6.11", "msys2"), ("7.6.11", "cygwin")]
+)
+def test_2820_prepared_windows_shells_and_offline_go_cache_pass(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str, shell_os: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
+
+    def powershell_version(args: list[str], **kwargs: Any) -> str:
+        if args[0] == "bash":
+            # contract: bounded, noninteractive probe rejects Windows' WSL launcher.
+            assert {"--noprofile", "--norc", "-c", 'printf %s "$OSTYPE"'} <= set(args)
+            assert kwargs["timeout"] <= 10
+            return shell_os + "\n"
+        # contract: query the selected pwsh without profiles or interactive prompts.
+        assert args[0] == "pwsh"
+        assert {"-NoProfile", "-NonInteractive"} <= set(args)
+        assert "$PSVersionTable.PSVersion.ToString()" in args
+        assert kwargs["timeout"] > 0
+        return version + "\n"
+
+    def offline_modules(args: list[str], **kwargs: Any) -> None:
+        # contract: use locked dev Go, no installation or network, in daemon/.
+        assert args[0] == "pixi"
+        assert {"--no-install", "--locked"} <= set(args)
+        assert args[args.index("-e") + 1] == "dev"
+        assert {"go", "list", "-mod=readonly", "-deps", "-test", "./..."} <= set(args)
+        assert kwargs["cwd"] == tmp_path / "daemon"
+        env = kwargs["env"]
+        assert env["GOPROXY"] == "off"
+        assert env["GONOPROXY"] == "none"
+        assert env["GOSUMDB"] == "off"
+        assert env["GOTOOLCHAIN"] == "local"
+        assert env["GOFLAGS"] == "-mod=readonly"
+        assert env["GOWORK"] == "off"
+        assert kwargs["timeout"] > 0
+        assert kwargs["check"] is True
+
+    def probes(args: list[str], **kwargs: Any) -> None:
+        # contract: every host probe closes stdin and avoids inherited pipes.
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        assert kwargs["stdout"] != subprocess.PIPE
+        assert kwargs["stderr"] == subprocess.STDOUT
+        if args[0] == "pixi":
+            offline_modules(args, **kwargs)
+        else:
+            kwargs["stdout"].write(powershell_version(args, **kwargs).encode())
+
+    monkeypatch.setattr(subprocess, "run", probes)
+    ci_certify_inputs.validate_host_prerequisites()
+
+
+@pytest.mark.parametrize("failure", ["missing-modules", "missing-pixi", "timeout"])
+def test_2820_setup_refuses_offline_go_gap_before_downloading_wheels(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ci_certify_setup.py", "-e", "default", "-e", "dev", "-e", "delly"],
+    )
+
+    def fail_go(args: list[str], **kwargs: Any) -> None:
+        if failure == "missing-pixi":
+            raise FileNotFoundError("pixi")
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(args, 120)
+        raise subprocess.CalledProcessError(
+            1, args, stderr="go-toml: module lookup disabled by GOPROXY=off"
+        )
+
+    def unexpected_wheel_download(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Setup downloaded wheels before reporting host prerequisites")
+
+    monkeypatch.setattr(subprocess, "run", fail_go)
+    monkeypatch.setattr(
+        ci_certify_setup.urllib.request, "urlopen", unexpected_wheel_download
+    )
+    with pytest.raises(ValueError) as caught:
+        ci_certify_setup.main()
+    message = str(caught.value)
+    assert "Offline daemon Go module cache" in message
+    assert "pixi install --locked -e dev" in message
+    assert "cd daemon; pixi run --no-install -e dev go mod download" in message
+    if failure == "missing-modules":
+        assert "go-toml" in message
+
+
+def test_2820_generic_setup_does_not_require_native_prerequisites(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys, "argv", ["ci_certify_setup.py", "-e", "default", "-e", "dev"]
+    )
+    prepared: list[str] = []
+
+    def unexpected_probe(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Generic setup probed native host prerequisites")
+
+    monkeypatch.setattr(
+        ci_certify_setup, "validate_host_prerequisites", unexpected_probe
+    )
+    monkeypatch.setattr(ci_certify_setup, "locked_packages", lambda name: name)
+    monkeypatch.setattr(ci_certify_setup, "prepare_wheels", prepared.append)
+    monkeypatch.setattr(ci_certify_setup, "validate_environments", lambda names: None)
+    ci_certify_setup.main()
+    assert prepared == ["default", "dev"]
+
+
+def test_2820_windows_shell_and_go_gaps_are_reported_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: None)
+
+    def missing_go(*args: Any, **kwargs: Any) -> None:
+        raise FileNotFoundError("pixi")
+
+    monkeypatch.setattr(subprocess, "run", missing_go)
+    with pytest.raises(ValueError) as caught:
+        ci_certify_inputs.validate_host_prerequisites()
+    message = str(caught.value)
+    assert "native MSYS2/Cygwin bash" in message
+    assert "PowerShell 7.x (pwsh)" in message
+    assert "Offline daemon Go module cache" in message
+
+
+@pytest.mark.parametrize("bash_result", ["linux-gnu", "unknown", "failed", "timeout"])
+def test_2820_windows_preflight_rejects_resolvable_wsl_or_broken_bash(
+    monkeypatch: pytest.MonkeyPatch, bash_result: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ci_certify_inputs.shutil, "which", lambda name: name)
+
+    def shell_probe(args: list[str], **kwargs: Any) -> str:
+        if args[0] == "pwsh":
+            return "7.6.11\n"
+        if bash_result == "failed":
+            raise subprocess.CalledProcessError(1, args, output="No WSL distribution")
+        if bash_result == "timeout":
+            raise subprocess.TimeoutExpired(args, 10)
+        return bash_result + "\n"
+
+    def probes(args: list[str], **kwargs: Any) -> None:
+        if args[0] in {"bash", "pwsh"}:
+            kwargs["stdout"].write(shell_probe(args, **kwargs).encode())
+
+    monkeypatch.setattr(subprocess, "run", probes)
+    with pytest.raises(ValueError) as caught:
+        ci_certify_inputs.validate_host_prerequisites()
+    assert "native MSYS2/Cygwin bash" in str(caught.value)
+    assert "WSL launcher" in str(caught.value)
+    assert "PATH" in str(caught.value)
+
+
+def test_2820_simulated_release_controls_windows_prerequisite_shells(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ReleaseCheckout(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+    ci_certify_inputs.validate_host_prerequisites()
+
+
+def test_2820_real_go_load_requires_cached_source_without_editing_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = Path(sys.prefix)
+    go = next(
+        (
+            path
+            for path in (
+                prefix / "bin/go",
+                prefix / "bin/go.exe",
+                prefix / "Library/bin/go.exe",
+            )
+            if path.is_file()
+        ),
+        None,
+    )
+    if go is None:
+        pytest.skip(
+            "Locked environment Go unavailable; subprocess contract is covered separately"
+        )
+    go = go.resolve()
+    monkeypatch.chdir(tmp_path)
+    # Shell behavior is tested separately; this regression exercises real Go.
+    monkeypatch.setattr(sys, "platform", "linux")
+    daemon = tmp_path / "daemon"
+    daemon.mkdir()
+    module_text = "module example.org/prereq\n\ngo 1.20\n"
+    proxy = tmp_path / "proxy/example.org/prereq/@v"
+    proxy.mkdir(parents=True)
+    (proxy / "v1.0.0.mod").write_text(module_text, encoding="utf-8")
+    (proxy / "v1.0.0.info").write_text(
+        '{"Version":"v1.0.0","Time":"2020-01-01T00:00:00Z"}', encoding="utf-8"
+    )
+    with zipfile.ZipFile(proxy / "v1.0.0.zip", "w") as archive:
+        archive.writestr("example.org/prereq@v1.0.0/go.mod", module_text)
+        archive.writestr(
+            "example.org/prereq@v1.0.0/prereq.go", "package prereq\nconst Answer = 42\n"
+        )
+    (daemon / "go.mod").write_text(
+        "module example.org/check\n\ngo 1.20\nrequire example.org/prereq v1.0.0\n",
+        encoding="utf-8",
+    )
+    (daemon / "check_test.go").write_text(
+        'package check\nimport ("testing"; "example.org/prereq")\nfunc TestAnswer(t *testing.T) { if prereq.Answer != 42 { t.Fatal("answer") } }\n',
+        encoding="utf-8",
+    )
+    cache = tmp_path / "modules"
+    env = {
+        **os.environ,
+        "GOMODCACHE": str(cache),
+        "GOCACHE": str(tmp_path / "build-cache"),
+        "GOPROXY": (tmp_path / "proxy").as_uri(),
+        "GONOPROXY": "none",
+        "GOSUMDB": "off",
+        "GOTOOLCHAIN": "local",
+        "GOWORK": "off",
+        "GOFLAGS": "",
+    }
+    # Seed only from the tiny local file proxy; no external module downloads.
+    subprocess.run(
+        [str(go), "mod", "download", "example.org/prereq"],
+        cwd=daemon,
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    before = {path.name: path.read_bytes() for path in daemon.iterdir()}
+    for key in ("GOMODCACHE", "GOCACHE"):
+        monkeypatch.setenv(key, env[key])
+    real_run = subprocess.run
+
+    def locked_go_boundary(
+        args: list[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[Any]:
+        if args[0] == "pixi":
+            # Replace activation only; run the production Go load and env unchanged.
+            args = [str(go), *args[args.index("go") + 1 :]]
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", locked_go_boundary)
+    ci_certify_inputs.validate_host_prerequisites()
+    assert {path.name: path.read_bytes() for path in daemon.iterdir()} == before
+    metadata_cache = tmp_path / "metadata-only"
+    metadata = metadata_cache / "cache/download/example.org/prereq/@v"
+    metadata.mkdir(parents=True)
+    for suffix in ("mod", "info"):
+        shutil.copyfile(proxy / f"v1.0.0.{suffix}", metadata / f"v1.0.0.{suffix}")
+    monkeypatch.setenv("GOMODCACHE", str(metadata_cache))
+    with pytest.raises(ValueError, match="Offline daemon Go module cache"):
+        ci_certify_inputs.validate_host_prerequisites()
+    assert {path.name: path.read_bytes() for path in daemon.iterdir()} == before
+
+
+def test_2820_host_probe_timeout_does_not_wait_for_descendant_output_handle(
+    tmp_path: Path,
+) -> None:
+    release = tmp_path / "release-child"
+    child_started = tmp_path / "child.pid"
+    child_done = tmp_path / "child.done"
+    child = (
+        "import pathlib, time; "
+        f"release = pathlib.Path({str(release)!r}); "
+        "deadline = time.monotonic() + 10\n"
+        "while not release.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        f"pathlib.Path({str(child_done)!r}).touch()\n"
+    )
+    launcher = (
+        "import pathlib, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {child!r}], "
+        "stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr)\n"
+        f"pathlib.Path({str(child_started)!r}).write_text(str(child.pid))\n"
+        "time.sleep(30)\n"
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            ci_certify_inputs.run_host_probe(
+                [sys.executable, "-c", launcher], timeout=1.5
+            )
+        elapsed = time.monotonic() - started
+        assert child_started.is_file(), "Launcher must start an output-holding child"
+        assert not child_done.exists(), "Probe must return while child holds output"
+        assert elapsed < 4, f"Timeout waited for inherited output: {elapsed:.2f}s"
+    finally:
+        release.touch()
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_2820_host_probe_captures_output_and_closes_stdin(exit_code: int) -> None:
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; assert sys.stdin.read() == ''; "
+        "print('stdout'); print('stderr', file=sys.stderr); "
+        f"sys.exit({exit_code})",
+    ]
+    if exit_code:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            ci_certify_inputs.run_host_probe(command, timeout=5)
+        output = caught.value.stderr
+        assert caught.value.returncode == exit_code
+    else:
+        output = ci_certify_inputs.run_host_probe(command, timeout=5)
+    assert "stdout" in output
+    assert "stderr" in output
