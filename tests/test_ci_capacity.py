@@ -214,7 +214,13 @@ def priority_pr(
 def invoke(
     fake: FakeActions, *args: str, capsys: Any
 ) -> tuple[int, dict[str, Any], str]:
-    code = ci_capacity.main(["--repo", REPO, "--json", *args], api=fake)
+    overrides = {arg.split("=", 1)[0] for arg in args}
+    evidence_args = (
+        []
+        if overrides & {"--config", "--admission-log"}
+        else ["--admission-log", str(ci_admission.DEFAULT_LOG)]
+    )
+    code = ci_capacity.main(["--repo", REPO, "--json", *evidence_args, *args], api=fake)
     captured = capsys.readouterr()
     return code, json.loads(captured.out), captured.err
 
@@ -814,6 +820,28 @@ def test_1929_late_certificate_does_not_release_an_active_area_reservation(
     code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
     assert code == ci_capacity.HOLD
     assert report["macos"]["fan_out_pending"] == 2
+
+
+def test_2848_wait_does_not_touch_operator_configured_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    operator_log = tmp_path / "operator" / "shared.jsonl"
+    operator_log.parent.mkdir()
+    operator_log.write_text("operator evidence\n")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "config.toml").write_text(
+        f"[ci_admission]\nlog = {json.dumps(str(operator_log))}\n"
+    )
+    monkeypatch.chdir(checkout)
+
+    code, _, _ = invoke(
+        FakeActions(snapshot()), "--wait", "--timeout", "0", capsys=capsys
+    )
+
+    assert code == ci_capacity.OK
+    assert operator_log.read_text() == "operator evidence\n"
+    assert ci_admission.DEFAULT_LOG.is_file()
 
 
 @pytest.mark.parametrize("admitted", [True, False])
