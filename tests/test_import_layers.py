@@ -128,7 +128,9 @@ def test_1785_runner_and_parser_imports_do_not_load_dispatch_facades() -> None:
 import sys
 import wgsextract_cli.commands.reads.align
 import wgsextract_cli.commands.reads.files
-import wgsextract_cli.commands.vcf.basic
+import wgsextract_cli.commands.call.bcftools
+import wgsextract_cli.commands.annotate.custom
+import wgsextract_cli.commands.vcf.inputs
 from wgsextract_cli.cli.help import command_index
 from wgsextract_cli.cli.parser import build_parser
 

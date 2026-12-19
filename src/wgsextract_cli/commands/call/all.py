@@ -17,6 +17,8 @@ from wgsextract_cli.api._specs.call_variants import (
     VcfSnpParams,
     call_types,
 )
+from wgsextract_cli.commands.call.bcftools import run_small_variants
+from wgsextract_cli.commands.call.setup import record_variants
 from wgsextract_cli.commands.call.structural import _sv_caller as sv_caller
 from wgsextract_cli.commands.call.structural import (
     mixed_call_region,
@@ -25,7 +27,6 @@ from wgsextract_cli.commands.call.structural import (
     validate_pbsv_region,
 )
 from wgsextract_cli.commands.vcf._naming import vcf_output_name
-from wgsextract_cli.commands.vcf.basic import record_variants, run_small_variants
 from wgsextract_cli.commands.vcf.merge import merge_vcfs
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result

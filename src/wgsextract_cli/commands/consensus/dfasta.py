@@ -497,8 +497,8 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
     from wgsextract_cli.api._params import with_config_defaults
     from wgsextract_cli.api._specs.call_variants import CallAllParams, VcfSnpParams
     from wgsextract_cli.commands.call.all import run_call
+    from wgsextract_cli.commands.call.bcftools import run_small_variants
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
-    from wgsextract_cli.commands.vcf.basic import run_small_variants
     from wgsextract_cli.core.dependencies import get_tool_path
 
     expected_name = vcf_output_name(params.input, ("snp", "indel", "cnv"), gvcf=True)

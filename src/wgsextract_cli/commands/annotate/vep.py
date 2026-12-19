@@ -523,7 +523,7 @@ def _run_vep_on_input(
                 assert lib.fasta is not None
                 calling_fasta = lib.fasta
                 if calling_fasta.lower().endswith(".gz") and not is_bgzf(calling_fasta):
-                    from wgsextract_cli.commands.vcf.basic import plain_reference
+                    from wgsextract_cli.commands.call.setup import plain_reference
 
                     calling_fasta = stack.enter_context(
                         plain_reference(calling_fasta, work, reuse_sibling=False)

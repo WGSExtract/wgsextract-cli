@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.files import VcfMergeParams
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -19,8 +20,6 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
 from wgsextract_cli.core.variant_sample import indexed_vcf_copy
 from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
-
-from .basic import require_vcf_input, vcf_input_handler
 
 _BGZF_SUFFIXES = (".vcf.gz", ".vcf.bgz")
 _SAMPLE_WHITESPACE = " \t\n\r\v\f"
