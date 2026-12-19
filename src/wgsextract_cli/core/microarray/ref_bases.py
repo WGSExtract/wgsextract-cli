@@ -459,8 +459,9 @@ def _fetch_contig_intervals(
 ) -> None:
     """Query one contig's positions with a single ``samtools faidx`` call.
 
-    The region list goes through stdin (``-r -``) rather than the command
-    line, which keeps the call within Windows command-length limits."""
+    The region list goes through stdin (``-r -``): passed as arguments, a
+    whole contig's regions in one call would exceed Windows command-line
+    limits."""
     by_region = {
         f"{fasta_contig}:{start}-{end}": (start, sites)
         for start, end, sites in _merge_nearby_positions(positions)

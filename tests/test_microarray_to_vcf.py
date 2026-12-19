@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import csv
 import gzip
+import subprocess
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, BinaryIO
 
 import pytest
 
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
+from wgsextract_cli.core.microarray import ref_bases
 from wgsextract_cli.core.microarray.raw_parse import parse_raw_file
 from wgsextract_cli.core.microarray.raw_vcf_export import (
     check_template_coordinates,
@@ -19,7 +22,7 @@ from wgsextract_cli.core.microarray.raw_vcf_export import (
     export_raw_vcf,
 )
 from wgsextract_cli.core.microarray.ref_bases import fetch_fasta_bases
-from wgsextract_cli.core.utils import UsageError, run_command
+from wgsextract_cli.core.utils import ToolExecutionError, UsageError, run_command
 
 pytestmark = needs_htslib
 
@@ -397,6 +400,7 @@ def test_prefixed_fasta_contigs_duplicate_ids_and_haploid_calls(tmp_path: Path) 
             )
         ),
         encoding="utf-8",
+        newline="\n",
     )
     run_command(["samtools", "faidx", str(fasta)])
     raw = _raw(
@@ -883,3 +887,55 @@ def test_fetch_fasta_bases_skips_non_rcrs_mitochondrion(tmp_path: Path) -> None:
     run_command(["samtools", "faidx", str(fasta)])
     bases = fetch_fasta_bases(fasta, {"MT": [1, 2], "1": [200, 1]})
     assert bases == {("1", 1): "A", ("1", 200): "T"}
+
+
+def _faidx_spy(
+    monkeypatch: pytest.MonkeyPatch, fail_contig: str | None = None
+) -> list[str]:
+    """Record the contig of each ``samtools faidx`` call, failing ``fail_contig``."""
+    contigs: list[str] = []
+    real_run_command = ref_bases.run_command
+
+    def spy(
+        cmd: list[str], *args: Any, stdin: BinaryIO, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        regions = stdin.read().decode().splitlines()
+        stdin.seek(0)
+        contig = regions[0].rsplit(":", 1)[0]
+        assert all(region.rsplit(":", 1)[0] == contig for region in regions)
+        contigs.append(contig)
+        if contig == fail_contig:
+            raise ToolExecutionError(1, cmd, "", "faidx failed")
+        return real_run_command(cmd, *args, stdin=stdin, **kwargs)
+
+    monkeypatch.setattr(ref_bases, "run_command", spy)
+    return contigs
+
+
+@pytest.fixture
+def three_contig_fasta(tmp_path: Path) -> Path:
+    fasta = tmp_path / "GRCh37.fa"
+    _write_wrapped_fasta(
+        fasta, {"chr1": "ACGT" * 500, "chr2": "GGCC" * 500, "chrX": "TTAA" * 500}
+    )
+    run_command(["samtools", "faidx", str(fasta)])
+    return fasta
+
+
+def test_fetch_fasta_bases_reads_each_contig_in_one_faidx_call(
+    three_contig_fasta: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contigs = _faidx_spy(monkeypatch)
+    # Sites far apart stay separate regions but share one call per contig.
+    requested = {"1": list(range(1, 2001, 100)), "X": [1, 1000, 2000], "2": [7]}
+    bases = fetch_fasta_bases(three_contig_fasta, requested)
+    assert sorted(contigs) == ["chr1", "chr2", "chrX"]
+    assert len(bases) == 24
+
+
+def test_fetch_fasta_bases_failed_contig_leaves_only_its_sites_unknown(
+    three_contig_fasta: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _faidx_spy(monkeypatch, fail_contig="chr2")
+    bases = fetch_fasta_bases(three_contig_fasta, {"1": [1, 2], "2": [1, 2], "X": [3]})
+    assert bases == {("1", 1): "A", ("1", 2): "C", ("X", 3): "A"}
