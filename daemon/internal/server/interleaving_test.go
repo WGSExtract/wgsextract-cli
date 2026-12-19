@@ -2028,6 +2028,10 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				resultHandler(w, r)
 				return
 			}
+			if strings.HasPrefix(r.URL.Path, "/v1/ops/") && resultHandler != nil {
+				_, _ = w.Write([]byte(`{"id":"job-1"}`)) // Reference reads submit, then read job-1.
+				return
+			}
 			_, _ = w.Write([]byte(`{"jobs":[]}`))
 		}))
 		t.Cleanup(fakeUp.Close)
@@ -2080,74 +2084,90 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 	}
 
 	t.Run("drains-result-reader-before-restart", func(t *testing.T) {
-		// #2294 / #2232: exercise the route's reader lease, not just the drain helper.
-		resultStarted := make(chan struct{})
-		releaseResult := make(chan struct{})
-		var releaseOnce sync.Once
-		releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
-		defer releaseReader()
-		var stopCalled atomic.Bool
-		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
-			stopCalled.Store(true)
-			return nil
-		}, func(w http.ResponseWriter, r *http.Request) {
-			close(resultStarted)
-			select {
-			case <-releaseResult:
-				_, _ = w.Write([]byte(`{"id":"job-1","op":"report/make","status":"succeeded","result":{"outputs":[]}}`))
-			case <-r.Context().Done():
-			}
-		})
+		// #2294 / #2232.9: exercise each upstream route's reader lease, not just the drain helper.
+		for _, tc := range []struct {
+			name, method, path, body string
+			wantStatus               int
+			wantBody                 string
+		}{
+			{"saved-artifact", http.MethodGet, "/api/next/jobs/job-1/report", "", http.StatusNotFound, `"code":"not_found"`},
+			{"reference-check", http.MethodPost, "/api/next/references/check", `{"action":"verify","file":"x.fa"}`, http.StatusConflict, "reference is unavailable"},
+			{"job-file", http.MethodGet, "/api/next/files/jobs/job-1/" + strings.Repeat("a", 43) + "/view", "", http.StatusNotFound, `"code":"not_found"`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				resultStarted := make(chan struct{})
+				releaseResult := make(chan struct{})
+				var releaseOnce sync.Once
+				releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
+				defer releaseReader()
+				var stopCalled atomic.Bool
+				srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+					stopCalled.Store(true)
+					return nil
+				}, func(w http.ResponseWriter, r *http.Request) {
+					close(resultStarted)
+					select {
+					case <-releaseResult:
+						_, _ = w.Write([]byte(`{"id":"job-1","op":"report/make","status":"succeeded","result":{"outputs":[],"details":{}}}`))
+					case <-r.Context().Done():
+					}
+				})
 
-		ws := srv.snapshotWorkspace()
-		resultRec := httptest.NewRecorder()
-		resultDone := make(chan struct{})
-		go func() {
-			defer close(resultDone)
-			srv.Handler().ServeHTTP(resultRec, desktopJSONRequest(context.Background(), http.MethodGet, "/api/next/jobs/job-1/report", nil, nil))
-		}()
-		select {
-		case <-resultStarted:
-		case <-resultDone:
-			t.Fatalf("result route returned before reaching upstream: %d %s", resultRec.Code, resultRec.Body.String())
-		}
+				ws := srv.snapshotWorkspace()
+				resultRec := httptest.NewRecorder()
+				resultDone := make(chan struct{})
+				var reqBody []byte
+				if tc.body != "" {
+					reqBody = []byte(tc.body)
+				}
+				go func() {
+					defer close(resultDone)
+					srv.Handler().ServeHTTP(resultRec, desktopJSONRequest(context.Background(), tc.method, tc.path, reqBody, nil))
+				}()
+				select {
+				case <-resultStarted:
+				case <-resultDone:
+					t.Fatalf("result route returned before reaching upstream: %d %s", resultRec.Code, resultRec.Body.String())
+				}
 
-		waitingOnReader := make(chan uint64, 1)
-		srv.onResultReaderWait = func(gen uint64) {
-			waitingOnReader <- gen
-		}
+				waitingOnReader := make(chan uint64, 1)
+				srv.onResultReaderWait = func(gen uint64) {
+					waitingOnReader <- gen
+				}
 
-		outcomeCh := make(chan string, 1)
-		go func() {
-			outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
-		}()
+				outcomeCh := make(chan string, 1)
+				go func() {
+					outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+				}()
 
-		// Synchronize directly on waitForResultReaders observing active reader count > 0.
-		select {
-		case waitGen := <-waitingOnReader:
-			if waitGen != ws.generation {
-				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
-			}
-		case outcome := <-outcomeCh:
-			t.Fatalf("restart returned %q before the pending terminal-result read completed", outcome)
-		}
-		if stopCalled.Load() {
-			t.Fatal("applyAllowedRoots stopped upstream while result reader was still active")
-		}
+				// Synchronize directly on waitForResultReaders observing active reader count > 0.
+				select {
+				case waitGen := <-waitingOnReader:
+					if waitGen != ws.generation {
+						t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+					}
+				case outcome := <-outcomeCh:
+					t.Fatalf("restart returned %q before the pending terminal-result read completed", outcome)
+				}
+				if stopCalled.Load() {
+					t.Fatal("applyAllowedRoots stopped upstream while result reader was still active")
+				}
 
-		releaseReader()
-		<-resultDone
-		if resultRec.Code != http.StatusNotFound || !strings.Contains(resultRec.Body.String(), `"code":"not_found"`) {
-			t.Fatalf("terminal result must be read before restart, got %d %s", resultRec.Code, resultRec.Body.String())
-		}
-		if got := <-outcomeCh; got != "applied" {
-			t.Fatalf("expected applyAllowedRoots=applied after reader released, got %q", got)
-		}
-		if !stopCalled.Load() {
-			t.Fatal("expected lifecycle.Stop to run after result reader drained")
-		}
-		if srv.snapshotWorkspace().generation <= ws.generation {
-			t.Fatalf("expected workspace generation to advance after restart")
+				releaseReader()
+				<-resultDone
+				if resultRec.Code != tc.wantStatus || !strings.Contains(resultRec.Body.String(), tc.wantBody) {
+					t.Fatalf("terminal result must be read before restart, got %d %s", resultRec.Code, resultRec.Body.String())
+				}
+				if got := <-outcomeCh; got != "applied" {
+					t.Fatalf("expected applyAllowedRoots=applied after reader released, got %q", got)
+				}
+				if !stopCalled.Load() {
+					t.Fatal("expected lifecycle.Stop to run after result reader drained")
+				}
+				if srv.snapshotWorkspace().generation <= ws.generation {
+					t.Fatalf("expected workspace generation to advance after restart")
+				}
+			})
 		}
 	})
 
