@@ -82,6 +82,16 @@ def test_browse_size_preserves_optional_int64_and_kind_union() -> None:
     assert 'Kind        string `json:"kind"`' in rendered
 
 
+def test_disk_reservation_preserves_required_nullable_int64() -> None:
+    rendered = gen_go_responses.render(
+        schema_defs(), gen_go_responses.LIBRARY, "library"
+    )
+    assert 'ReservedBytes      *int64 `json:"reserved_bytes"`' in rendered
+    assert 'KnownReservedBytes int64  `json:"known_reserved_bytes"`' in rendered
+    assert 'FreeBytes          int64  `json:"free_bytes"`' in rendered
+    assert 'TotalBytes         int64  `json:"total_bytes"`' in rendered
+
+
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
     from scripts import gen_go_responses
 

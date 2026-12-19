@@ -42,10 +42,24 @@ JOBS = {
     )
 } | {"Job": "JobView", "LibrarySex": "SexEvidence"}
 
-LIBRARY = {name: name for name in ("BrowseEntry", "LibraryBrowse")}
+LIBRARY = {
+    name: name
+    for name in ("BrowseEntry", "LibraryBrowse", "LibraryDisk", "LibraryDisks")
+}
 
 # JSON integers do not encode Go widths or distinguish named string types.
-INT64_FIELDS = {"bytes", "bytes_done", "bytes_total", "max_bytes", "seq", "size_bytes"}
+INT64_FIELDS = {
+    "bytes",
+    "bytes_done",
+    "bytes_total",
+    "max_bytes",
+    "seq",
+    "size_bytes",
+    "free_bytes",
+    "total_bytes",
+    "reserved_bytes",
+    "known_reserved_bytes",
+}
 # These optional values must retain explicit zero/false, unlike omitempty scalars.
 POINTER_FIELDS = {
     ("BrowseEntry", "size_bytes"),
@@ -157,8 +171,8 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
         fields = []
         for key, prop in definition["properties"].items():
             typ = go_type(prop, names)
-            if typ == "int" and key in INT64_FIELDS:
-                typ = "int64"
+            if key in INT64_FIELDS and typ in {"int", "*int"}:
+                typ = typ.replace("int", "int64")
             if key == "kind" and name in {"Job", "JobDetail", "OperationSummary"}:
                 if typ != "string":
                     raise ValueError(f"Expected string kind: {name}")

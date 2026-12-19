@@ -7,22 +7,6 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
-// LibraryDisk matches LibraryDisk in src/wgsextract_cli/server/transport.py.
-type LibraryDisk struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	FreeBytes          int64  `json:"free_bytes"`
-	TotalBytes         int64  `json:"total_bytes"`
-	ReservedBytes      *int64 `json:"reserved_bytes"`
-	KnownReservedBytes int64  `json:"known_reserved_bytes"`
-	UnestimatedJobs    int    `json:"unestimated_jobs"`
-}
-
-// LibraryDisks matches LibraryDisks in src/wgsextract_cli/server/transport.py.
-type LibraryDisks struct {
-	Disks []LibraryDisk `json:"disks"`
-}
-
 // DiskReservation holds optional active-job disk reservation totals for /v1/disks.
 type DiskReservation struct {
 	KnownBytes      int64
