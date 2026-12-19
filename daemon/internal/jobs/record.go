@@ -1810,12 +1810,18 @@ func AdviceFor(status Status, jobErr *JobError, exitCode *int, op string) *Failu
 			return &FailureAdvice{Reason: "missing_tool", Tools: tools}
 		}
 	}
+	// Missing data prerequisites also fail with kind missing_dependency; their specific codes
+	// come first so the advice names the data, as advice_for in job_failure.py does.
+	switch code {
+	case "reference_missing", defaultJobsPolicy.ReferenceUnconfirmedCode(), "reference_metadata_unavailable", "vep_cache_missing":
+		return &FailureAdvice{Reason: "reference_missing"}
+	case "public_data_missing":
+		return &FailureAdvice{Reason: "public_data"}
+	}
 	if code == "missing_dependency" || code == "tool_missing" || kind == "missing_dependency" {
 		return &FailureAdvice{Reason: "missing_tool"}
 	}
 	switch code {
-	case "reference_missing", defaultJobsPolicy.ReferenceUnconfirmedCode(), "reference_metadata_unavailable", "vep_cache_missing":
-		return &FailureAdvice{Reason: "reference_missing"}
 	case "reference_mismatch", "assembly_mismatch":
 		return &FailureAdvice{Reason: "reference_mismatch"}
 	case "input_unavailable", "fastq_input_missing", "missing_input", "alignment_quickcheck_failed", "roh_input_unreadable":
@@ -1855,9 +1861,6 @@ func AdviceFor(status Status, jobErr *JobError, exitCode *int, op string) *Failu
 	}
 	if strings.Contains(lower, "network access is off") || strings.Contains(lower, "network mode is off") || strings.Contains(lower, "network=off") {
 		return &FailureAdvice{Reason: "offline"}
-	}
-	if code == "public_data_missing" {
-		return &FailureAdvice{Reason: "public_data"}
 	}
 	return nil
 }
