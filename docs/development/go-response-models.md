@@ -53,12 +53,19 @@ the removable-output listing handler. Their required slice fields retain null
 versus empty-array serialization. `DeleteOutputsRequest` remains a request;
 `DeleteOutputsResult` is not present in the checked-in response schema.
 
+Library `CoverageChromosome`, `CoverageSummary` and `LibrarySex` are generated
+separately from their jobs-package counterparts. Existing clone methods stay in
+`types.go`. The generator's package-specific field-order metadata preserves the
+library coverage JSON byte order, while fields and requiredness still come from
+the schema. Optional numeric values and coverage booleans remain pointers;
+required chromosomes retain null versus empty-array serialization.
+
 ## Exclusions and remaining work
 
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Core library inventory, readiness, coverage, sex and suggestion
+- Core library inventory, readiness and suggestion
   response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
   envelopes also await migration. The existing fixture/schema checks still cover

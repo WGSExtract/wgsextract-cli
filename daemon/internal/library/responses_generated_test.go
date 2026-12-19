@@ -76,3 +76,65 @@ func TestLibraryRemovableOutputsResponseJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestLibraryCoverageResponseJSON(t *testing.T) {
+	zero := 0.0
+	no := false
+	sex := LibrarySex{Value: "Male", Method: "depth", Confidence: "high", Declared: true}
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{
+			name:  "zero sex",
+			value: LibrarySex{},
+			want:  `{"value":"","method":"","confidence":"","declared":false}`,
+		},
+		{
+			name:  "full sex",
+			value: sex,
+			want:  `{"value":"Male","method":"depth","confidence":"high","declared":true}`,
+		},
+		{
+			name:  "minimal chromosome",
+			value: CoverageChromosome{Name: "chr1"},
+			want:  `{"name":"chr1"}`,
+		},
+		{
+			name:  "explicit zero chromosome",
+			value: CoverageChromosome{Name: "chr1", Depth: &zero, BreadthPct: &zero},
+			want:  `{"name":"chr1","depth":0,"breadth_pct":0}`,
+		},
+		{
+			name:  "nil chromosomes",
+			value: CoverageSummary{},
+			want:  `{"job_id":"","scope":"","sampled":false,"chromosomes":null}`,
+		},
+		{
+			name:  "empty chromosomes",
+			value: CoverageSummary{Chromosomes: []CoverageChromosome{}},
+			want:  `{"job_id":"","scope":"","sampled":false,"chromosomes":[]}`,
+		},
+		{
+			name:  "explicit zero coverage",
+			value: CoverageSummary{NGapsExcluded: &no, MeanDepth: &zero, MappedPct: &zero, ReadLength: &zero, Paired: &no},
+			want:  `{"job_id":"","scope":"","sampled":false,"n_gaps_excluded":false,"mean_depth":0,"mapped_pct":0,"read_length":0,"paired":false,"chromosomes":null}`,
+		},
+		{
+			name:  "full coverage",
+			value: CoverageSummary{JobID: "job", Scope: "region", Region: "chr1:1-10", Sampled: true, DepthMethod: "read_counts", BreadthMethod: "exact", NGapsExcluded: &no, MeanDepth: &zero, MappedPct: &zero, ReadLength: &zero, Paired: &no, SexEvidence: &sex, Chromosomes: []CoverageChromosome{{Name: "chr1", Depth: &zero, BreadthPct: &zero}}},
+			want:  `{"job_id":"job","scope":"region","region":"chr1:1-10","sampled":true,"depth_method":"read_counts","breadth_method":"exact","n_gaps_excluded":false,"mean_depth":0,"mapped_pct":0,"read_length":0,"paired":false,"sex_evidence":{"value":"Male","method":"depth","confidence":"high","declared":true},"chromosomes":[{"name":"chr1","depth":0,"breadth_pct":0}]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("JSON = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

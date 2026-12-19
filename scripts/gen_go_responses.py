@@ -57,6 +57,9 @@ LIBRARY = {
         "LibraryAvatar",
         "LibraryRemovableFile",
         "LibraryRemovableOutputs",
+        "LibrarySex",
+        "CoverageChromosome",
+        "CoverageSummary",
     )
 }
 
@@ -89,6 +92,25 @@ INITIALISMS = {
     "pct": "Pct",
     "eta": "Eta",
     "etag": "ETag",
+}
+# Preserve the existing library JSON byte order, not the jobs package's order.
+# Properties still come from the schema; newly added properties follow these.
+FIELD_ORDER = {
+    ("library", "CoverageSummary"): (
+        "job_id",
+        "scope",
+        "region",
+        "sampled",
+        "depth_method",
+        "breadth_method",
+        "n_gaps_excluded",
+        "mean_depth",
+        "mapped_pct",
+        "read_length",
+        "paired",
+        "sex_evidence",
+        "chromosomes",
+    ),
 }
 ORDERING_FIELDS = """
 	// Private ordering metadata; never serialized to public HTTP JSON.
@@ -189,7 +211,16 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
             raise ValueError(f"Expected response object: {name}")
         required = set(definition.get("required", []))
         fields = []
-        for key, prop in definition["properties"].items():
+        properties = definition["properties"]
+        preferred = FIELD_ORDER.get((package, name), ())
+        ordered_keys = sorted(
+            properties,
+            key=lambda key: (
+                preferred.index(key) if key in preferred else len(preferred)
+            ),
+        )
+        for key in ordered_keys:
+            prop = properties[key]
             typ = go_type(prop, names)
             if key in INT64_FIELDS and typ in {"int", "*int"}:
                 typ = typ.replace("int", "int64")

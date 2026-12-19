@@ -133,6 +133,42 @@ def test_removable_outputs_preserve_required_slices_and_int64_size() -> None:
     )
 
 
+def test_library_coverage_preserves_pointer_semantics_and_field_order() -> None:
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    coverage = rendered.split("type CoverageSummary struct {", 1)[1].split("}", 1)[0]
+    assert (
+        'NGapsExcluded *bool                `json:"n_gaps_excluded,omitempty"`'
+        in coverage
+    )
+    assert 'Paired        *bool                `json:"paired,omitempty"`' in coverage
+    assert (
+        'MeanDepth     *float64             `json:"mean_depth,omitempty"`' in coverage
+    )
+    assert (
+        'SexEvidence   *LibrarySex          `json:"sex_evidence,omitempty"`' in coverage
+    )
+    assert 'Chromosomes   []CoverageChromosome `json:"chromosomes"`' in coverage
+    assert coverage.index('json:"region,') < coverage.index('json:"sampled"')
+    assert coverage.index('json:"sex_evidence,') < coverage.index('json:"chromosomes"')
+
+    jobs = gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+    coverage = jobs.split("type CoverageSummary struct {", 1)[1].split("}", 1)[0]
+    assert coverage.index('json:"chromosomes"') < coverage.index('json:"region,')
+
+
+def test_library_coverage_order_metadata_does_not_freeze_schema_fields() -> None:
+    defs = schema_defs()
+    defs["CoverageSummary"]["properties"]["new_field"] = {"type": "string"}
+    del defs["CoverageSummary"]["properties"]["region"]
+    defs["CoverageSummary"]["required"].append("new_field")
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    coverage = rendered.split("type CoverageSummary struct {", 1)[1].split("}", 1)[0]
+    assert 'NewField      string               `json:"new_field"`' in coverage
+    assert 'json:"region' not in coverage
+    assert coverage.index('json:"chromosomes"') < coverage.index('json:"new_field"')
+
+
 def test_schema_constraint_drift_changes_generated_fingerprint() -> None:
     from scripts import gen_go_responses
 

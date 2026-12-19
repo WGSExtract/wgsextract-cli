@@ -93,14 +93,6 @@ func (s FileStamp) PythonTuple() [5]int64 {
 	return [5]int64{int64(s.Dev), int64(s.Ino), s.Size, s.MtimeNs, identityNs}
 }
 
-// LibrarySex matches LibrarySex in src/wgsextract_cli/server/transport.py.
-type LibrarySex struct {
-	Value      string `json:"value"`
-	Method     string `json:"method"`
-	Confidence string `json:"confidence"`
-	Declared   bool   `json:"declared"`
-}
-
 // Clone returns a deep copy of LibrarySex.
 func (s *LibrarySex) Clone() *LibrarySex {
 	if s == nil {
@@ -144,13 +136,6 @@ func (r *LibraryReadiness) Clone() *LibraryReadiness {
 	return &cp
 }
 
-// CoverageChromosome matches CoverageChromosome in src/wgsextract_cli/server/transport.py.
-type CoverageChromosome struct {
-	Name       string   `json:"name"`
-	Depth      *float64 `json:"depth,omitempty"`
-	BreadthPct *float64 `json:"breadth_pct,omitempty"`
-}
-
 // Clone returns a deep copy of CoverageChromosome.
 func (c CoverageChromosome) Clone() CoverageChromosome {
 	cp := c
@@ -163,23 +148,6 @@ func (c CoverageChromosome) Clone() CoverageChromosome {
 		cp.BreadthPct = &v
 	}
 	return cp
-}
-
-// CoverageSummary matches CoverageSummary in src/wgsextract_cli/server/transport.py.
-type CoverageSummary struct {
-	JobID         string               `json:"job_id"`
-	Scope         string               `json:"scope"`
-	Region        string               `json:"region,omitempty"`
-	Sampled       bool                 `json:"sampled"`
-	DepthMethod   string               `json:"depth_method,omitempty"`
-	BreadthMethod string               `json:"breadth_method,omitempty"`
-	NGapsExcluded *bool                `json:"n_gaps_excluded,omitempty"`
-	MeanDepth     *float64             `json:"mean_depth,omitempty"`
-	MappedPct     *float64             `json:"mapped_pct,omitempty"`
-	ReadLength    *float64             `json:"read_length,omitempty"`
-	Paired        *bool                `json:"paired,omitempty"`
-	SexEvidence   *LibrarySex          `json:"sex_evidence,omitempty"`
-	Chromosomes   []CoverageChromosome `json:"chromosomes"`
 }
 
 // Clone returns a deep copy of CoverageSummary.
