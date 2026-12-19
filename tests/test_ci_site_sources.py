@@ -325,13 +325,28 @@ def test_1781_shared_site_validator_runs_pages_and_policy_not_product_suites(
     assert json.loads(selected["ci_tests"]) == [test.as_posix()]
 
 
+@pytest.mark.parametrize(
+    ("relative", "marker", "diagnostic"),
+    [
+        (
+            "docs/installation.md",
+            "| Published v",
+            "expected one published Windows installer marker",
+        ),
+        (
+            "gui/site_src/docs.md",
+            "### Current app and CLI: v",
+            "expected one current app and CLI marker",
+        ),
+    ],
+)
 @pytest.mark.parametrize("duplicate", [False, True])
-def test_2787_validator_rejects_missing_or_duplicate_install_marker(
-    sites: Path, duplicate: bool
+def test_2787_validator_rejects_missing_or_duplicate_promotion_marker(
+    sites: Path, duplicate: bool, relative: str, marker: str, diagnostic: str
 ) -> None:
-    path = sites / "docs/installation.md"
+    path = sites / relative
     text = path.read_text(encoding="utf-8")
-    row = next(line for line in text.splitlines() if "| Published v" in line)
+    row = next(line for line in text.splitlines() if marker in line)
     path.write_text(
         text + "\n" + row if duplicate else text.replace(row, ""), encoding="utf-8"
     )
@@ -339,7 +354,8 @@ def test_2787_validator_rejects_missing_or_duplicate_install_marker(
     result = run_validator(sites, in_process=False)
 
     assert result.returncode == 1
-    assert "expected one published Windows installer marker" in result.stderr
+    assert relative in result.stderr
+    assert diagnostic in result.stderr
     assert "Traceback" not in result.stderr
 
 

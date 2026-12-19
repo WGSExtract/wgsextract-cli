@@ -35,6 +35,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.site_source_validation import (  # noqa: E402
+    GUI_VERSION_ANCHOR,
     INSTALL_DOC_VERSION_ANCHOR,
     published_version_matches,
 )
@@ -49,9 +50,6 @@ GUI_SITE_FILES = (
 )
 INSTALL_DOC_FILES = ("docs/installation.md",)
 CLI_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
-GUI_VERSION_ANCHOR = re.compile(
-    r"^### Current app and CLI: v(\d+\.\d+\.\d+)$", re.MULTILINE
-)
 RELEASE_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 HTTP_RETRIES = 2
 HTTP_TIMEOUT_SECONDS = 20

@@ -1,6 +1,7 @@
 """scripts/update_site_release.py updates public site links only when live release assets exist."""
 
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 CI_POLICY = True
 
@@ -120,6 +122,37 @@ def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             )
     monkeypatch.setattr(site_release, "ROOT", tmp_path)
     return tmp_path
+
+
+def test_2787_app_release_watch_updater_runs_from_sparse_checkout(
+    tmp_path: Path,
+) -> None:
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/app_release_watch.yml").read_text(encoding="utf-8")
+    )
+    checkout = workflow["jobs"]["main-site-check"]["steps"][0]["with"]
+    assert checkout["sparse-checkout-cone-mode"] is False
+    for relative in checkout["sparse-checkout"].splitlines():
+        destination = tmp_path / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, destination)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(tmp_path / "scripts/update_site_release.py"),
+            "--print-verified-tag",
+            "--help",
+        ],
+        cwd=tmp_path,
+        env={key: value for key, value in os.environ.items() if key != "PYTHONPATH"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "--print-verified-tag" in result.stdout
 
 
 def test_select_verified_version_keeps_previous_when_new_is_incomplete() -> None:

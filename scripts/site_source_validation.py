@@ -13,6 +13,9 @@ KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 INSTALL_DOC_VERSION_ANCHOR = re.compile(
     r"Published v(\d+\.\d+\.\d+) `install_windows\.bat`"
 )
+GUI_VERSION_ANCHOR = re.compile(
+    r"^### Current app and CLI: v(\d+\.\d+\.\d+)$", re.MULTILINE
+)
 PUBLISHED_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
 PUBLISHED_VERSION_FILES = (
     "site_src/index.md",
@@ -74,6 +77,11 @@ def validate_published_versions(root: Path) -> list[str]:
             errors.append(f"{relative}: missing published-release page")
             continue
         text = path.read_text(encoding="utf-8")
+        if (
+            relative == "gui/site_src/docs.md"
+            and len(GUI_VERSION_ANCHOR.findall(text)) != 1
+        ):
+            errors.append(f"{relative}: expected one current app and CLI marker")
         if (
             relative == "docs/installation.md"
             and len(INSTALL_DOC_VERSION_ANCHOR.findall(text)) != 1
