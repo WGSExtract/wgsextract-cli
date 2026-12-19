@@ -364,7 +364,7 @@ def test_1238_ensembl_missing_cache_fails_without_database(
     )  # fmt: skip
     with pytest.raises(api.CommandFailed) as caught:
         api.annotate.vep(params)
-    assert caught.value.exit_code == 1
+    assert caught.value.exit_code == 3
     error = caught.value.result.error
     assert error is not None and error.code == "vep_cache_missing"
     assert str(missing / "homo_sapiens" / "115_GRCh38") in error.message
@@ -382,7 +382,7 @@ def test_1238_ensembl_missing_cache_fails_without_database(
             "--config", str(config), "--json", "annotate", "vep", "-i", vcf, "--engine", "ensembl",
             "--vep-cache", str(missing), "--assembly", "GRCh38", "--vep-cache-version", "115",
         ])  # fmt: skip
-    assert cli_exit.value.code == 1
+    assert cli_exit.value.code == 3
     captured = capsys.readouterr()
     error_doc = json.loads(captured.out)["error"]
     assert error_doc["code"] == "vep_cache_missing"

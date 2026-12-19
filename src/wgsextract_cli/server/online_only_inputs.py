@@ -16,7 +16,12 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.folder_scope import FolderScope, is_network_path
 from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
-from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
+from wgsextract_cli.core.raw.reader import (
+    is_consensus_fasta_path,
+    is_dfasta_file,
+    is_dfasta_path,
+    is_hfasta_file,
+)
 from wgsextract_cli.core.ref_library.assets import (
     DISCLOSURE_PROBE,
     ReferenceProbe,
@@ -83,6 +88,7 @@ _DFASTA_INPUT_FIELDS = {
     "inspect": ("input",),
     "microarray/make": ("input",),
     "consensus/compare": ("input", "input2"),
+    "consensus/hfasta": ("input",),
     "consensus/phase": ("input", "mother", "father"),
 }
 
@@ -258,7 +264,9 @@ def _has_local_dfasta_header(path: Path) -> bool:
         online_only.local_reads_only(),
         online_only.reference_read(path),
     ):
-        return is_dfasta_file(path)  # Only the bounded first-header probe.
+        return is_dfasta_file(path) or is_hfasta_file(
+            path
+        )  # Only the bounded first-header probe.
     return False
 
 
@@ -390,10 +398,10 @@ def online_only_input_entries(
         )
         # A header can identify a microarray reference dependency even when
         # there are no new online-only indexes to disclose.
-        identified = is_dfasta_path(path) or (
+        identified = is_consensus_fasta_path(path) or (
             not source_online_only
             and (
-                op_name == "microarray/make"
+                op_name in {"microarray/make", "consensus/hfasta"}
                 or any(
                     path_key(idx) not in seen and is_disclosable(idx) for idx in indexes
                 )
@@ -503,10 +511,12 @@ def online_only_input_entries(
                 )
                 check_dfasta = field.name in dfasta_fields and not (
                     (op_name == "microarray/make" and is_vcf_path(path))
-                    or (op_name == "inspect" and non_dfasta_suffix)
+                    or (
+                        op_name in {"inspect", "consensus/hfasta"} and non_dfasta_suffix
+                    )
                 )
                 dfasta = from_dfasta or (
-                    (check_dfasta or is_dfasta_path(path))
+                    (check_dfasta or is_consensus_fasta_path(path))
                     and record_dfasta_indexes(field.name, path)
                 )
                 needs_dfasta_ref = (
@@ -515,6 +525,12 @@ def online_only_input_entries(
                         from_dfasta
                         or verify_dfasta_md5
                         or (dfasta and op_name == "lineage/y-private")
+                        or (
+                            op_name == "consensus/hfasta"
+                            and (
+                                dfasta or (check_dfasta and is_cloud_offline_path(path))
+                            )
+                        )
                         or (
                             dfasta
                             and op_name == "reads/region"
@@ -560,7 +576,8 @@ def online_only_input_entries(
                         for bound in unlisted:
                             unconfirmed_references.setdefault(bound)
                 if dfasta or (
-                    check_dfasta and op_name in {"inspect", "consensus/compare"}
+                    check_dfasta
+                    and op_name in {"inspect", "consensus/compare", "consensus/hfasta"}
                 ):
                     continue
                 suffix = path.suffix.casefold()

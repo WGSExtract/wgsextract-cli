@@ -775,3 +775,26 @@ def test_vcf_merge_needs_a_second_vcf(tmp_path):
     rc, _, stderr = run_cli(["vcf", "merge", "--vcf-input", str(lone)])
     assert rc == 2
     assert "at least two VCFs" in stderr
+
+
+@needs_htslib
+def test_2787_call_small_bcftools_dry_run_plans_without_writing(tmp_path):
+    from wgsextract_cli import api
+
+    sample = snp_sample(tmp_path / "sample", "@RG\tID:rg\tSM:S1")
+    out_dir = tmp_path / "dry_out"
+    result = api.call.small(
+        api.CallSmallParams(
+            input=Path(sample.bam),
+            ref=Path(sample.ref),
+            outdir=out_dir,
+            dry_run=True,
+        )
+    )
+    assert result.exit_code == 0
+    assert result.details["dry_run"] is True
+    assert result.details["caller"] == "bcftools"
+    assert set(result.details["tools"]) == {"bcftools", "tabix"}
+    assert any(path.endswith(".vcf.gz") for path in result.details["outputs"])
+    assert not any(Path(path).exists() for path in result.details["outputs"])
+    assert not list(out_dir.glob("*.vcf*"))

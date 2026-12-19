@@ -49,6 +49,9 @@ test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () 
   assert.equal(fileTagIcon("RAW"), "microarray");
   assert.equal(fileTagIcon("KIT"), "microarray");
   assert.equal(fileTagIcon("dFASTA"), "dfasta");
+  assert.equal(fileTagIcon("hFASTA"), "dfasta");
+  assert.equal(fileTagIcon("HFASTA"), "dfasta");
+  assert.equal(fileTagIcon("HFNA"), "dfasta");
   assert.equal(fileTagIcon("FASTQ"), "fastq");
   assert.equal(fileTagIcon("fastq"), "fastq");
   assert.equal(fileTagIcon("UNKNOWN"), undefined);

@@ -72,6 +72,7 @@ export function previewBundlePath(root) {
     "vite.config.js",
     "svelte.config.js",
     "tsconfig.json",
+    "../tsconfig.base.json",
     "package.json",
     "package-lock.json",
     "node_modules/.package-lock.json",

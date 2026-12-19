@@ -124,7 +124,7 @@ class _Lifted(NamedTuple):
     claims: frozenset[int] = frozenset()
 
 
-class _Lifter:
+class ChainLifter:
     """Lifts (UCSC chromosome, 1-based position) along a route of chains.
 
     Every chain must keep the marker on its own chromosome; a marker the chain
@@ -188,6 +188,9 @@ class _Lifter:
             reason = reason or why
             ambiguous = ambiguous or again
         return places, reason, ambiguous
+
+
+_Lifter = ChainLifter
 
 
 def _ucsc_chrom(norm_chrom: str) -> str:

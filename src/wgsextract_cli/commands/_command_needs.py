@@ -199,6 +199,14 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             optional="delly",
             scale=" from a gVCF (hours from a BAM/CRAM)",
         ),
+        "consensus hfasta": _n(
+            MINUTES,
+            "bcftools",
+            "bgzip",
+            "samtools",
+            "tabix",
+            scale=" for chrM or chrY",
+        ),
         "consensus mt": _n(MINUTES, *_CALL, optional="sambamba"),
         "consensus compare": _n(
             SECONDS, scale=" (minutes for two whole-genome .dfna files)"

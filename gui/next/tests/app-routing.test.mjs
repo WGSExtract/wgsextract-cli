@@ -31,7 +31,8 @@ test("#2187: createStateSaver binds queued theme and linkNames choices to select
       selected.push([key, generation]);
       persistState(patch);
     };
-    fetch = async (url, { body }) => {
+    fetch = async (input, { body }) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
       assert.equal(url, "/api/state/save");
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
@@ -135,7 +136,8 @@ test("#2256: saveDesktopState invalidates cached readDesktopManifest and saveUIP
     const sent = [];
     let inFlight = 0;
     let maxInFlight = 0;
-    fetch = async (url, { body }) => {
+    fetch = async (input, { body }) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
       assert.equal(url, "/api/ui-preference");
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);

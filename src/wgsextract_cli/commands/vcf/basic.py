@@ -30,7 +30,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.errors import ArtifactProblem, CodedError
+from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.genotype_qc import region_targets, warn_low_depth
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.mimalloc import bcftools_environment
@@ -138,6 +138,7 @@ def caller_setup(
     qc_min_depth: float | None,
     allow_reference_subset: bool = False,
     resolve_regions: Callable[[str, str, str], Intervals] | None = None,
+    dry_run: bool = False,
 ) -> CallerSetup:
     """Resolve threads, output folder and reference FASTA for a BAM/CRAM caller,
     and warn about alignment problems and low depth."""
@@ -150,7 +151,8 @@ def caller_setup(
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     thread_count = get_resource_threads(threads, stage="calling")
     outdir = outdir or str(absolute_path(input_file).parent)
-    Path(outdir).mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        Path(outdir).mkdir(parents=True, exist_ok=True)
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
     header = get_bam_header(input_file)
@@ -170,7 +172,7 @@ def caller_setup(
         except WGSExtractError as error:
             raise _reference_missing(resolved_ref, str(error)) from error
     if not resolved_ref or not Path(resolved_ref).is_file():
-        raise _reference_missing(input_file)
+        raise _reference_missing(input_file, header=header, ref=ref)
     warn_workload_storage(outdir, resolved_ref, library=lib.root)
     from wgsextract_cli.core.artifact_checks import require_consumable
     from wgsextract_cli.core.calling_reference import validate_calling_reference
@@ -194,7 +196,7 @@ def caller_setup(
         )
 
     if not resolved_ref or not Path(resolved_ref).is_file():
-        raise _reference_missing(input_file)
+        raise _reference_missing(input_file, header=header, ref=ref)
     current_result().set_reference(resolved_ref, lib.build)
     warn_about_alignment(input_file, resolved_ref)
     intervals = (
@@ -214,13 +216,23 @@ def caller_setup(
     return CallerSetup(thread_count, outdir, resolved_ref, lib, platform, intervals)
 
 
-def _reference_missing(path: str, message: str | None = None) -> CodedError:
-    return CodedError(
-        "reference_missing",
-        message
-        or SHARED_LOG_MESSAGES["ref_required_for"].format(task="variant calling"),
-        artifact=ArtifactProblem(path),
+def _reference_missing(
+    path: str,
+    message: str | None = None,
+    *,
+    header: str | None = None,
+    ref: str | None = None,
+) -> CodedError:
+    from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+    error: CodedError = missing_reference_error(
+        "variant calling",
+        input_path=path,
+        header=header,
+        ref=ref,
+        message=message,
     )
+    return error
 
 
 class CallerParams(Protocol):
@@ -256,6 +268,7 @@ def setup_caller(
         qc_min_depth=params.qc_min_depth,
         allow_reference_subset=allow_reference_subset,
         resolve_regions=resolve_regions,
+        dry_run=bool(getattr(params, "dry_run", False)),
     )
 
 
@@ -372,6 +385,69 @@ def run_small_variants(
         raise UsageError(f"--region: {exc}") from exc
     parallel = int(threads) > 1 if params.parallel is None else params.parallel
     contigs = calling_contigs(input_file, ref, threads, region, parallel)
+    # One bcftools stream uses one core however many threads were given (#583).
+    _, workers = calling_jobs(contigs, threads)
+
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(outdir, vcf_output_name(input_file, "indel" if indels else "snp"))
+    )
+    gvcf = params.reference_evidence == "gvcf"
+    if params.dry_run:
+        from wgsextract_cli.core.results import human_output
+
+        planned_outputs: list[str] = []
+        steps: list[dict[str, object]] = []
+        if variants:
+            planned_outputs.extend([out_vcf, f"{out_vcf}.tbi"])
+            steps.append(
+                {
+                    "step": f"call_{task}",
+                    "decision": "run",
+                    "reason": "dry run",
+                    "outputs": [out_vcf, f"{out_vcf}.tbi"],
+                }
+            )
+        if gvcf:
+            gvcf_path = str(Path(outdir, "bcftools.g.vcf.gz"))
+            planned_outputs.extend([gvcf_path, f"{gvcf_path}.tbi"])
+            steps.append(
+                {
+                    "step": "reference_evidence",
+                    "decision": "run",
+                    "reason": "dry run",
+                    "outputs": [gvcf_path, f"{gvcf_path}.tbi"],
+                }
+            )
+        plan: dict[str, object] = {
+            "dry_run": True,
+            "caller": "bcftools",
+            "variants": task,
+            "input": str(absolute_path(input_file)),
+            "reference": ref,
+            "build": setup.lib.build,
+            "region": region,
+            "threads": int(threads),
+            "workers": workers,
+            "parallel": bool(parallel and workers > 1),
+            "tools": ["bcftools", "tabix"],
+            "outputs": planned_outputs,
+            "steps": steps,
+        }
+        current_result().set_details(plan)
+        human_output(f"Dry run: call small (--caller bcftools --variants {task})")
+        human_output(f"  Input:     {plan['input']}")
+        human_output(
+            f"  Reference: {ref}" + (f" ({setup.lib.build})" if setup.lib.build else "")
+        )
+        if region:
+            human_output(f"  Region:    {region}")
+        human_output(f"  Workers:   {workers} (threads={threads})")
+        human_output("  Tools:     bcftools, tabix")
+        for output in planned_outputs:
+            human_output(f"  Output:    {output}")
+        return
     alignment_header = get_bam_header(input_file)
     estimate = preflight_resources(
         lambda: estimate_resources(
@@ -390,21 +466,13 @@ def run_small_variants(
             parallel=parallel,
             bcftools_contigs=contigs,
             alignment_header=alignment_header,
-            reference_evidence=params.reference_evidence == "gvcf",
+            reference_evidence=gvcf,
         )
     )
     environment = bcftools_environment(params.mimalloc)
-    # One bcftools stream uses one core however many threads were given (#583).
-    _, workers = calling_jobs(contigs, threads)
     print_warning(
         "ButtonInDelVCF" if indels else "ButtonSNPVCF",
         threads=str(workers) if workers > 1 else None,
-    )
-
-    from ._naming import vcf_output_name
-
-    out_vcf = str(
-        Path(outdir, vcf_output_name(input_file, "indel" if indels else "snp"))
     )
     profile, prior = ultima.bcftools_options(input_file)
     # A flat prior beat bcftools' 1.1e-3 for indels on GIAB HG002 and matches it

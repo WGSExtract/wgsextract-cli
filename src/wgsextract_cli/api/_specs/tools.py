@@ -59,6 +59,11 @@ class ToolsNeedsParams(Params):
         help='Print only {"missing": [...]} as JSON, for the desktop app.',
         action="store_true",
     )
+    check: bool = param(
+        False,
+        help="Exit 3 if any prerequisite is missing.",
+        action="store_true",
+    )
     command_line: tuple[str, ...] = param(
         help="The wgsextract command line to check, after --.",
         doc="The command line to check: its arguments after ``wgsextract``.",

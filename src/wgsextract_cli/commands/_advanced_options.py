@@ -105,6 +105,15 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--mask",
         "--reference-code",
     ),
+    "consensus hfasta": (
+        "--uncalled",
+        "--het-policy",
+        "--min-dp",
+        "--min-gq",
+        "--include-filtered",
+        "--mask",
+        "--reference-code",
+    ),
     "consensus to-gvcf": (
         "--emit-nocall-blocks",
         "--no-verify-md5",

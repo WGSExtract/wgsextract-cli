@@ -48,6 +48,7 @@ func TestResolveFileLocationFastPathSkipsUnrelatedFilesAndScanLock(t *testing.T)
 			return false, nil
 		},
 	})
+	useSettledObservationClock(svc)
 
 	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 	if err != nil {
@@ -229,6 +230,7 @@ func TestResolveFileLocationSiblingCatalogCrossFolderHideInvalidatesFastPath(t *
 		AllowedRoots: []string{libRoot},
 		RegistryPath: filepath.Join(stateDir, "library.json"),
 	})
+	useSettledObservationClock(svc)
 
 	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 	if err != nil {
@@ -346,6 +348,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 				return false, nil
 			},
 		})
+		useSettledObservationClock(svc)
 
 		snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 		if err != nil {
@@ -491,6 +494,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 				return false, nil
 			},
 		})
+		useSettledObservationClock(svc)
 
 		snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 		if err != nil {
@@ -626,6 +630,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 				return false, nil
 			},
 		})
+		useSettledObservationClock(svc)
 
 		snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 		if err != nil {

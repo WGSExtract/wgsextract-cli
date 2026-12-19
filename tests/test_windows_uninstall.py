@@ -600,3 +600,62 @@ def test_1087_windows_uninstall_answers_new_workspace_prompt_without_accepting_e
         "legacy": "Yes",
         "error": None,
     }
+
+
+def test_2787_windows_install_and_uninstall_manage_user_launcher(
+    tmp_path: Path,
+) -> None:
+    installer = (ROOT / "install_windows.bat").read_text(encoding="utf-8")
+    uninstaller = (ROOT / "uninstall_windows.bat").read_text(encoding="utf-8")
+    assert "wgsextract.cmd" in installer
+    assert "--manifest-path" in installer
+    assert ".\\wgsextract.cmd --help" in installer
+    assert 'if exist "!SCRIPT_DIR!wgsextract.cmd"' in uninstaller
+    assert 'del /q "!TARGET_PATH!"' in uninstaller
+
+    launcher_lines = [
+        line.strip()
+        for line in installer.splitlines()
+        if "wgsextract.cmd" in line and "-Command" in line
+    ]
+    assert len(launcher_lines) == 1
+    cmd_marker = '-Command "'
+    idx = launcher_lines[0].index(cmd_marker)
+    raw_ps_command = launcher_lines[0][idx + len(cmd_marker) : -1]
+    # cmd.exe Phase 1 expands every unescaped single % at install time.
+    # Every % in the launcher-writing command must be doubled (%%).
+    assert '"' not in raw_ps_command
+    assert "%" not in raw_ps_command.replace("%%", "")
+
+    # Simulate cmd.exe Phase-1 batch unescaping (%% -> %) and execute via PowerShell.
+    cmd_unescaped_ps = raw_ps_command.replace("%%", "%")
+    result = subprocess.run(
+        [
+            str(POWERSHELL),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            cmd_unescaped_ps,
+        ],
+        env={**os.environ, "SCRIPT_DIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    generated_bytes = (tmp_path / "wgsextract.cmd").read_bytes()
+    assert b"\r\n" in generated_bytes
+    assert generated_bytes.decode("utf-8").splitlines() == [
+        "@echo off",
+        "setlocal DisableDelayedExpansion",
+        'set "WGSE_DIR=%~dp0"',
+        'if not defined PIXI_CACHE_DIR set "PIXI_CACHE_DIR=%WGSE_DIR%tmp\\pixi-cache\\windows"',
+        'set "WGSE_PIXI_PATH=%USERPROFILE%\\.pixi\\bin"',
+        'if defined PIXI_HOME set "WGSE_PIXI_PATH=%PIXI_HOME%\\bin;%USERPROFILE%\\.pixi\\bin"',
+        'set "PATH=%WGSE_PIXI_PATH%;%PATH%"',
+        'pixi run --no-install --frozen --manifest-path "%WGSE_DIR%pixi.toml" wgsextract %*',
+    ]

@@ -20,6 +20,9 @@ const (
 	DefaultSubscriberBuffer = 64
 )
 
+// GlobalEventRemoved is the global SSE event type sent when a job leaves the job list.
+const GlobalEventRemoved = "removed"
+
 // GlobalJobEvent is a job-lifecycle/progress update broadcast on the global job SSE stream.
 type GlobalJobEvent struct {
 	Seq      int64        `json:"seq"`
@@ -186,6 +189,32 @@ func (h *EventHub) ForgetJob(jobID string) {
 		sub.closeChannel()
 	}
 	delete(h.jobs, jobID)
+}
+
+// PublishRemoved tells global subscribers that jobID left the job list, so clients that
+// rely on the global stream instead of polling stop showing it.
+func (h *EventHub) PublishRemoved(jobID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.globalSeq++
+	ev := GlobalJobEvent{
+		Seq:   h.globalSeq,
+		JobID: jobID,
+		Type:  GlobalEventRemoved,
+		Time:  JobTimestamp(time.Now()),
+	}
+	for id, sub := range h.globalSubs {
+		select {
+		case sub.ch <- ev:
+		default:
+			sub.overflowed.Store(true)
+			delete(h.globalSubs, id)
+			sub.closeChannel()
+		}
+	}
 }
 
 // JobSubscriberCount returns the active subscriber count for jobID (useful for diagnostics/tests).

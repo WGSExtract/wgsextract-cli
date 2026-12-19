@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { message, plural } from "../locale.ts";
   import { desktopLocation } from "../desktop-location.ts";
   import { lineageKindForOp } from "../../../app/shared/lineage-links.ts";
   import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
@@ -375,7 +375,7 @@
       {#if job}
         {#if exportRun && job.status === "succeeded" && kitCount}
           <p>
-            {kitCount === 1 ? "One microarray file saved locally." : `${kitCount} microarray files saved locally.`}
+            {plural({ one: "next.jobs.microarraySaved.one", other: "next.jobs.microarraySaved.other" }, kitCount)}
             {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
           </p>
         {:else if job.op !== moveOp || remote()}

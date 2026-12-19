@@ -210,6 +210,14 @@ if "!REMOVE_PIXI_CACHE!"=="0" set "LAYOUT_FLAGS=!LAYOUT_FLAGS! -KeepCache"
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action RemoveProject !LAYOUT_FLAGS!
 if errorlevel 1 exit /b 1
 
+if exist "!SCRIPT_DIR!wgsextract.cmd" (
+    set "TARGET_PATH=!SCRIPT_DIR!wgsextract.cmd"
+    call :validate_path
+    if errorlevel 1 goto fail
+    del /q "!TARGET_PATH!"
+    if exist "!TARGET_PATH!" goto fail
+)
+
 if exist "!SCRIPT_DIR!tmp\.managed-help-cache" (
     set "TARGET_DIR=!SCRIPT_DIR!tmp\cache\cli"
     call :remove_dir

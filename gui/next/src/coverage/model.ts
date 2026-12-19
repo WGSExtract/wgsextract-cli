@@ -1,37 +1,20 @@
+import type {
+  CoverageBands,
+  CoverageChromosome,
+  CoverageOutcome as ServerCoverageOutcome,
+  CoverageSummary as ServerCoverageSummary,
+} from "../../../app/shared/generated/server-transport.ts";
 import { formatNumber, message } from "../locale.ts";
 import type { SexEvidence } from "../sample-sex.ts";
 
-export interface CoverageChromosome {
-  name: string;
-  depth?: number;
-  breadth_pct?: number;
-}
+export type { CoverageBands, CoverageChromosome };
 
-export interface CoverageSummary {
-  job_id: string;
-  scope: "whole_file" | "region" | "targets";
-  region?: string;
-  sampled: boolean;
-  depth_method?: "read_counts" | "sampled_windows";
-  breadth_method?: "exact" | "sampled_windows";
-  n_gaps_excluded?: boolean;
-  mean_depth?: number;
-  mapped_pct?: number;
-  read_length?: number;
-  paired?: boolean;
+export interface CoverageSummary extends Omit<ServerCoverageSummary, "sex_evidence"> {
   sex_evidence?: SexEvidence;
-  chromosomes: CoverageChromosome[];
 }
 
-export interface CoverageBands {
-  n_gaps_excluded: boolean;
-  rows: { name: string; fractions: number[] }[];
-}
-
-export interface CoverageOutcome {
+export interface CoverageOutcome extends Omit<ServerCoverageOutcome, "summary"> {
   summary: CoverageSummary;
-  bands?: CoverageBands;
-  bands_unavailable?: boolean;
 }
 
 export function isCoverageOp(op: string) {

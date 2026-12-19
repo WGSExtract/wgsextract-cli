@@ -80,8 +80,12 @@ def run_clinvar(params: AnnotateClinvarParams) -> None:
     )
     logging.info(LOG_MESSAGES["vcf_clinvar_resolve"].format(path=clinvar_vcf))
     if not lib.fasta:
-        raise WGSExtractError(
-            "ClinVar matching requires a reference FASTA; pass --ref with the matching reference."
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "ClinVar matching",
+            input_path=input_file,
+            ref=params.ref,
         )
 
     # Transfer CLNSIG (significance), CLNDN (disease name) and, when the
