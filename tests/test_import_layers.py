@@ -147,6 +147,49 @@ for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands.mic
     )
 
 
+def test_2836_microarray_and_lookup_leaf_imports_stay_independent() -> None:
+    """Packages, independent tasks and legacy Unit must not load heavy runners."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import importlib
+import pickle
+import sys
+
+packages = (
+    "wgsextract_cli.commands.microarray",
+    "wgsextract_cli.commands.lookup",
+)
+for module in (
+    *packages,
+    "wgsextract_cli.commands._microarray.reuse",
+    "wgsextract_cli.commands.microarray.compare",
+    "wgsextract_cli.commands.microarray.identify",
+    "wgsextract_cli.commands.microarray.reuse",
+    "wgsextract_cli.commands.microarray.vcf",
+    "wgsextract_cli.commands.lookup.gene",
+):
+    importlib.import_module(module)
+    for forbidden in (
+        "wgsextract_cli.commands.microarray.make",
+        "wgsextract_cli.commands.lookup.variant",
+    ):
+        assert forbidden not in sys.modules, (module, forbidden)
+    if module in packages:
+        assert "pyliftover" not in sys.modules, module
+
+from wgsextract_cli.commands.microarray.reuse import Unit
+
+assert pickle.loads(b"cwgsextract_cli.commands._microarray.reuse\\nUnit\\n.") is Unit
+""",
+        ],
+        cwd=SOURCE.parent,
+        check=True,
+    )
+
+
 def test_1785_legacy_param_pickle_path_and_source_discovery() -> None:
     legacy = pickle.loads(b"cwgsextract_cli.api.reads\nReadsAlignParams\n.")
     assert legacy is api.ReadsAlignParams
