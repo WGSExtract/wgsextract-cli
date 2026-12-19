@@ -122,3 +122,53 @@ def test_newer_release_on_a_later_page_keeps_the_latest(
 ) -> None:
     github.append(api_ok([release("v0.8.1")] * 100, [release("v0.9.0")]))
     assert decide(capsys, "v0.8.10")[:2] == (0, "false")
+
+
+def _data_release_preserves_latest(command: str) -> bool:
+    import shlex
+
+    return bool(
+        {"--latest=false", "--prerelease", "--prerelease=true"}.intersection(
+            shlex.split(command)
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("flags", "protected"),
+    [
+        ("--prerelease", True),
+        ("--prerelease=true", True),
+        ("--latest=false", True),
+        ("--prerelease=false", False),
+        ("--notes=--prerelease", False),
+        ("--latest=falsehood", False),
+    ],
+)
+def test_2850_data_release_guard_requires_an_enabled_flag(
+    flags: str, protected: bool
+) -> None:
+    assert (
+        _data_release_preserves_latest("gh release create data-tag " + flags)
+        is protected
+    )
+
+
+def test_2850_data_release_workflows_do_not_take_the_latest_slot() -> None:
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    for workflow in (root / ".github/workflows").glob("*.yml"):
+        if workflow.name == "release.yml":
+            continue  # CLI publication has its own version-aware Latest decision.
+        document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        for job in document.get("jobs", {}).values():
+            for step in job.get("steps", []):
+                run = step.get("run", "").replace("\\\n", " ")
+                for command in re.findall(r"gh release create[^\n]*", run):
+                    assert _data_release_preserves_latest(command), (
+                        f"{workflow.name}: data releases must not become Latest: {command}"
+                    )

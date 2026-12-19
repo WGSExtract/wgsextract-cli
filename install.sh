@@ -289,13 +289,88 @@ resolve_latest_release_tag() {
     case "$effective_url" in
         "$REPO_URL"/releases/tag/*)
             latest_tag="${effective_url#"$REPO_URL/releases/tag/"}"
-            is_release_tag "$latest_tag" && printf '%s\n' "$latest_tag" && return 0
-            ;;
-        */latest|*/releases)
-            fail "Could not determine latest release tag from $effective_url. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>."
+            if printf '%s\n' "$latest_tag" | LC_ALL=C grep -Exq 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+                printf '%s\n' "$latest_tag"
+                return 0
+            fi
             ;;
     esac
-    fail "Could not determine latest release tag from $effective_url."
+    # Data releases can occupy GitHub's Latest slot. Inspect the recent releases
+    # by publication date rather than assuming that the first entry is the CLI.
+    case "$REPO_URL" in
+        https://github.com/*/*)
+            releases_url="https://api.github.com/repos/${REPO_URL#https://github.com/}/releases?per_page=100"
+            if releases_json="$(curl --proto '=https' --proto-redir '=https' -fsSL \
+                --max-redirs 0 --retry 2 --retry-delay 1 --retry-max-time 120 \
+                --connect-timeout 15 --max-time 60 \
+                -H 'Accept: application/vnd.github+json' -- "$releases_url")"; then
+                latest_tag="$(printf '%s\n' "$releases_json" | select_latest_cli_release)"
+                if [ -n "$latest_tag" ]; then
+                    printf '%s\n' "$latest_tag"
+                    return 0
+                fi
+            fi
+            ;;
+    esac
+    fail "Could not determine latest release tag from $effective_url. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>."
+}
+
+select_latest_cli_release() {
+    # Tokenize strings before inspecting fields: bodies and nested assets may
+    # contain braces or identically named fields. Use only release-level fields.
+    LC_ALL=C awk '
+        function value(token, quoted) {
+            if (depth != 2 || !key) return
+            if (key == "tag_name" && quoted) tag = token
+            if (key == "draft" && !quoted) draft = token
+            if (key == "prerelease" && !quoted) prerelease = token
+            if (key == "published_at" && quoted) published = token
+            key = ""
+        }
+        {
+            for (i = 1; i <= length($0); i++) {
+                c = substr($0, i, 1)
+                if (string) {
+                    if (escaped) { token = token "\\" c; escaped = 0 }
+                    else if (c == "\\") escaped = 1
+                    else if (c == "\"") {
+                        string = 0
+                        last = token
+                        value(token, 1)
+                        token = ""
+                    } else token = token c
+                    continue
+                }
+                if (completed && c !~ /[[:space:]]/) { invalid = 1; continue }
+                if (c == "\"") { string = 1; token = ""; continue }
+                if (c ~ /[[:space:]]/) {
+                    if (token != "") primitive_ended = 1
+                    continue
+                }
+                if (primitive_ended && c != "," && c != "}" && c != "]") invalid = 1
+                primitive_ended = 0
+                if (c == ":") { if (depth == 2) key = last; continue }
+                if (c == "{" || c == "[") {
+                    depth++
+                    if (depth == 1 && c != "[") invalid = 1
+                    if (depth == 2) tag = draft = prerelease = published = key = ""
+                } else if (c == "," || c == "}" || c == "]") {
+                    if (token != "") { value(token, 0); token = "" }
+                    if (c == "}" && depth == 2 &&
+                        tag ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ &&
+                        draft == "false" && prerelease == "false" &&
+                        published ~ /^[0-9]+-[0-9]+-[0-9]+T[0-9:]+Z$/ &&
+                        published > newest) { newest = published; selected = tag }
+                    if (c == "]" && depth == 1) completed = 1
+                    if (c != ",") depth--
+                    if (depth < 0) invalid = 1
+                } else token = token c
+            }
+            if (token != "" && !string) primitive_ended = 1
+            if (string) invalid = 1
+        }
+        END { if (!invalid && !depth && !string) print selected }
+    '
 }
 
 is_release_tag() {

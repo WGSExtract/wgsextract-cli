@@ -10,6 +10,22 @@ the whole sequence, with what to check at each step.
 
 Release versions match the GitHub milestone they complete (milestone `vX.Y.0` becomes release `vX.Y.0`), starting with `v0.12.0`, which skips `v0.10.x` and `v0.11.x`.
 
+## Data releases (including manual publication)
+
+Before publishing or editing a reference-bootstrap, mirror, index, or other
+non-CLI release:
+
+1. Set `--latest=false` with `gh release create` or `gh release edit`, or mark
+   the release as a prerelease. In the GitHub web form, clear **Set as the latest
+   release** before publishing. Never promote a data tag to Latest.
+2. For a manually published reference-bootstrap release, explicitly run
+   `gh release edit reference-bootstrap-vX.Y.Z --latest=false` after publication.
+3. Check that the repository's `/releases/latest` link still points to a
+   published CLI `vX.Y.Z` tag, not the data tag.
+
+The mirror workflows already pass both `--prerelease` and `--latest=false`.
+Keep those options when adding or changing automated data-release publication.
+
 ## 1. The release
 
 Merging the release PR starts the release. The workflow creates the tag and

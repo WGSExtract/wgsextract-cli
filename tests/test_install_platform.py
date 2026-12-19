@@ -795,3 +795,79 @@ def test_2181_installer_runs_manifest_deps_check_task(
     )
     assert result.returncode == 0, result.stderr
     assert f'deps-check = "{task_cmd}"' in seen_log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("list_result", ["releases", "failure", "empty"])
+def test_2850_data_latest_falls_back_to_cli_release(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    list_result: str,
+) -> None:
+    import json
+
+    from tests.installer_release_helpers import releases_list
+
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
+        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+    )
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    payload = tmp_path / "releases.json"
+    payload.write_text(
+        json.dumps(releases_list() if list_result == "releases" else []),
+        encoding="utf-8",
+    )
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    curl = commands / "curl"
+    curl.write_text(
+        '#!/bin/sh\nset -eu\noutput=""\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  case "$1" in -o) shift; output="$1";; esac\n'
+        '  url="$1"; shift\ndone\n'
+        'case "$url" in\n'
+        '  */releases/latest) printf "%s" '
+        '"https://github.com/WGSExtract/wgsextract-cli/releases/tag/reference-bootstrap-v1.0.3";;\n'
+        '  "https://api.github.com/repos/WGSExtract/wgsextract-cli/releases?per_page=100")\n'
+        + (
+            "    exit 22;;\n"
+            if list_result == "failure"
+            else f'    cat "{payload}";;\n'
+        )
+        + "  */releases/download/v0.18.0/wgsextract-cli-source.tar.gz.sha256)\n"
+        f'    printf "%s\\n" "{digest}" > "$output";;\n'
+        "  */releases/download/v0.18.0/wgsextract-cli-source.tar.gz)\n"
+        f'    cp "{archive}" "$output";;\n'
+        '  *) echo "unexpected curl URL: $url" >&2; exit 99;;\nesac\n',
+        encoding="utf-8",
+    )
+    curl.chmod(0o755)
+    pixi = commands / "pixi"
+    pixi.write_text('#!/bin/sh\necho "pixi 0.84.1"\n', encoding="utf-8")
+    pixi.chmod(0o755)
+    installation = tmp_path / "installation"
+    result = subprocess.run(
+        [str(SH), str(ROOT / "install.sh")],
+        env={
+            **{k: v for k, v in os.environ.items() if not k.startswith("WGSEXTRACT_")},
+            "HOME": str(tmp_path),
+            "PATH": str(commands) + os.pathsep + os.environ.get("PATH", os.defpath),
+            "PIXI": str(pixi),
+            "WGSEXTRACT_NO_OPEN": "1",
+            "WGSEXTRACT_INSTALL_DIR": str(installation),
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if list_result == "releases":
+        assert result.returncode == 0, result.stderr
+        record = json.loads((installation / "install-manifest.json").read_text())
+        assert record["wgsextractRef"] == "v0.18.0"
+        assert (installation / "wgsextract").is_file()
+    else:
+        assert result.returncode != 0
+        assert "Could not determine latest release tag" in result.stderr
+        assert "WGSEXTRACT_RELEASE_TAG=<tag>" in result.stderr
+        assert not (installation / "app").exists()

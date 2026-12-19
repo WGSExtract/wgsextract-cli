@@ -349,3 +349,67 @@ def test_machine_uninstall_dry_run_lists_what_it_removes_and_keeps(tmp_path):
     assert "config.toml (kept)" in result.stdout
     assert r"\genomes (kept)" in result.stdout
     assert not (tmp_path / "PF").exists()
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+@pytest.mark.parametrize("list_result", ["releases", "failure", "empty"])
+def test_2850_windows_data_latest_falls_back_to_cli_release(
+    tmp_path: Path, list_result: str
+) -> None:
+    import hashlib
+
+    from tests.installer_release_helpers import releases_list
+
+    payload = tmp_path / "releases.json"
+    payload.write_text(
+        json.dumps(releases_list() if list_result == "releases" else []),
+        encoding="utf-8",
+    )
+    archive = tmp_path / "source.zip"
+    archive.write_bytes(b"source archive fixture")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    source = (ROOT / "install_windows.bat").read_text(encoding="utf-8")
+    functions = source[
+        source.index("function Request(") : source.index(
+            "function Enable-DurablePublication"
+        )
+    ]
+    script = tmp_path / "latest.ps1"
+    failure = (
+        "throw 'API unavailable'"
+        if list_result == "failure"
+        else f"return Get-Content -Raw -LiteralPath '{payload}'"
+    )
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        + functions
+        + "\n$LegacyDigests = @{}\n"
+        + "$env:WGSE_REPO_URL = 'https://github.com/WGSExtract/wgsextract-cli'\n"
+        + "$env:WGSE_REQUESTED_REF = 'latest'\n"
+        + "$env:WGSE_BOOTSTRAP_ARCHIVE_URL = ''; $env:WGSE_BOOTSTRAP_SHA256 = ''\n"
+        + "function Request([hashtable]$Options) {\n"
+        + "  $url = $Options.Uri\n"
+        + "  if ($url -like '*/releases/latest') { return [uri]'https://github.com/WGSExtract/wgsextract-cli/releases/tag/reference-bootstrap-v1.0.3' }\n"
+        + "  if ($url -eq 'https://api.github.com/repos/WGSExtract/wgsextract-cli/releases?per_page=100') { "
+        + failure
+        + " }\n"
+        + f"  if ($url -like '*/v0.18.0/wgsextract-cli-source.zip.sha256') {{ return '{digest}' }}\n"
+        + f"  if ($url -like '*/v0.18.0/wgsextract-cli-source.zip') {{ Copy-Item -LiteralPath '{archive}' -Destination $Options.OutFile; return }}\n"
+        + '  throw "unexpected request: $url"\n}\n'
+        + f"Get-Archive '{tmp_path / 'download.zip'}'\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-File", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    if list_result == "releases":
+        assert result.returncode == 0, result.stderr
+        assert "/releases/download/v0.18.0/wgsextract-cli-source.zip" in result.stdout
+        assert digest in result.stdout
+    else:
+        assert result.returncode != 0
+        assert "Could not determine latest release tag" in result.stderr
+        assert "WGSEXTRACT_RELEASE_TAG" in result.stderr
