@@ -56,7 +56,7 @@ from wgsextract_cli.core.space_free_paths import (
     space_free_paths,
 )
 from wgsextract_cli.core.stop import completed
-from wgsextract_cli.core.temp_directory import move_file, scratch_parent
+from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -624,37 +624,37 @@ def haplotag(
             )  # fmt: skip
             run_command(["samtools", "index", "-@", str(threads), subset])
             reads, regions = subset, []
-        staged = str(Path(work, f"haplotagged{suffix}"))
-        paths = (slim, reads, ref, work)
-        with (
-            longphase_paths(*paths)
-            if phaser == "longphase"
-            else nullcontext(list(paths))
-        ) as links:
-            tool_vcf, tool_reads, tool_ref, tool_work = links
-            run_command(
-                haplotag_command(
-                    phaser,
-                    tool_vcf,
-                    tool_reads,
-                    tool_ref,
-                    sample,
-                    threads,
-                    str(Path(tool_work, f"haplotagged{suffix}")),
-                    regions,
-                ),
-                env=_tool_env(),
-                stdin=subprocess.DEVNULL,
-            )
-        if not Path(staged).is_file():
-            raise WGSExtractError(f"{phaser} haplotag produced no {suffix[1:]} file.")
-        # A BAM keeps its input's @SQ UR; only its @PG CL names the links, and
-        # BAM can't be reheadered without rewriting every read, so it is left.
-        if suffix == ".cram":
-            restore_cram_paths(staged, real_paths(links, paths), work)
-        with staged_alignment_output(output) as candidate:
-            move_file(staged, candidate)
-            run_command(["samtools", "index", "-@", str(threads), candidate])
+        with staged_alignment_output(output) as staged:
+            paths = (slim, reads, ref, str(Path(staged).parent))
+            with (
+                longphase_paths(*paths)
+                if phaser == "longphase"
+                else nullcontext(list(paths))
+            ) as links:
+                tool_vcf, tool_reads, tool_ref, tool_work = links
+                run_command(
+                    haplotag_command(
+                        phaser,
+                        tool_vcf,
+                        tool_reads,
+                        tool_ref,
+                        sample,
+                        threads,
+                        str(Path(tool_work, Path(staged).name)),
+                        regions,
+                    ),
+                    env=_tool_env(),
+                    stdin=subprocess.DEVNULL,
+                )
+            if not Path(staged).is_file():
+                raise WGSExtractError(
+                    f"{phaser} haplotag produced no {suffix[1:]} file."
+                )
+            # A BAM keeps its input's @SQ UR; only its @PG CL names the links, and
+            # BAM can't be reheadered without rewriting every read, so it is left.
+            if suffix == ".cram":
+                restore_cram_paths(staged, real_paths(links, paths), work)
+            run_command(["samtools", "index", "-@", str(threads), staged])
     current_result().add_output(output, "haplotagged_alignments")
 
 
