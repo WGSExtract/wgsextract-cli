@@ -415,19 +415,29 @@ def test_2654_canary_verify_handles_unavailable_fallback_and_hard_errors(
         ("merge_group", False, "none"),
     ],
 )
-def test_2297_full_suite_coverage_mode(event: str, trusted: bool, mode: str) -> None:
+def test_2297_full_suite_coverage_mode(
+    event: str, trusted: bool, mode: str, tmp_path: Path
+) -> None:
     # Execute the workflow's argument builder, without setup or the test runner.
     step = suite_step("Run Tests").split("        run: |\n", 1)[1]
     script = textwrap.dedent(step.split("          # A module earns", 1)[0])
+    output = tmp_path / "github-output"
     result = subprocess.run(
         ["bash", "-ec", script + '\nprintf "%s\\n" "${args[@]}"'],
         env=os.environ
-        | {"EVENT": event, "TRUSTED_FULL_MAIN": "true" if trusted else ""},
+        | {
+            "EVENT": event,
+            "OS": "ubuntu",
+            "TRUSTED_FULL_MAIN": "true" if trusted else "",
+            "GITHUB_OUTPUT": output.as_posix(),
+        },
         check=True,
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
+    stand_in_mode = "subprocess" if event == "schedule" else "in-process"
+    assert output.read_text(encoding="utf-8") == f"stand-in-mode={stand_in_mode}\n"
     options = result.stdout.splitlines()
     collects = "--cov=wgsextract_cli" in options
     assert collects is (mode != "none")
