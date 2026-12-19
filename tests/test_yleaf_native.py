@@ -724,7 +724,7 @@ def test_lazy_cache_downloads_selected_build_verifies_and_repairs_corruption(
         data,
         "manifest",
         lambda: {
-            "upstream": {"tag": "v4.1.6"},
+            "upstream": {"tag": "v4.1.9"},
             "archives": assets,
         },
     )
@@ -776,7 +776,7 @@ def test_archive_with_an_unexpected_path_is_rejected(tmp_path, monkeypatch):
         data,
         "manifest",
         lambda: {
-            "upstream": {"tag": "v4.1.6"},
+            "upstream": {"tag": "v4.1.9"},
             "archives": {"hg38": asset, "hg_prediction_tables": asset},
         },
     )
@@ -794,7 +794,7 @@ def test_smoke_cache_gate_needs_only_selected_build_and_shared_tables(
     from tests.smoke_utils import yleaf_tables_cached
     from wgsextract_cli.core.ref_library import assets as reference_assets
 
-    root = tmp_path / "yleaf/v4.1.6"
+    root = tmp_path / "yleaf/v4.1.9"
     monkeypatch.setattr(
         reference_assets, "resolve_reference_library", lambda: str(tmp_path)
     )
@@ -802,7 +802,7 @@ def test_smoke_cache_gate_needs_only_selected_build_and_shared_tables(
         data,
         "manifest",
         lambda: {
-            "upstream": {"tag": "v4.1.6"},
+            "upstream": {"tag": "v4.1.9"},
             "archives": {
                 key: {"files": {f"{key}/table.txt": {}}}
                 for key in ("hg19", "hg38", "t2t", "hg_prediction_tables")
@@ -894,7 +894,7 @@ def test_2609_yleaf_packs_ship_no_liftover_chains() -> None:
         for name in archive["files"]
         if "chain" in name.lower() or "README" in name
     ]
-    assert "-" in assets["release_tag"].removeprefix("yleaf-data-")
+    assert assets["release_tag"] != "yleaf-data-v4.1.6"
 
 
 def test_2609_chain_an_older_pack_installed_is_left_alone(tmp_path, monkeypatch):
@@ -909,7 +909,7 @@ def test_2609_chain_an_older_pack_installed_is_left_alone(tmp_path, monkeypatch)
         data,
         "manifest",
         lambda: {
-            "upstream": {"tag": "v4.1.6"},
+            "upstream": {"tag": "v4.1.9"},
             "archives": {
                 "t2t": {"url": "https://example.invalid/t2t.tar.gz", "files": files},
                 "hg_prediction_tables": {
@@ -924,7 +924,7 @@ def test_2609_chain_an_older_pack_installed_is_left_alone(tmp_path, monkeypatch)
         raise AssertionError("verified tables must not be downloaded")
 
     monkeypatch.setattr(data, "download_file", no_download)
-    root = tmp_path / "yleaf" / "v4.1.6"
+    root = tmp_path / "yleaf" / "v4.1.9"
     for name in (*files, *pred):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(payload)
@@ -962,12 +962,12 @@ def test_analysis_clears_previous_result_on_failed_run(native_tables, tmp_path):
 
 
 @pytest.mark.parametrize("tree", ("yfull", "ftdna", "isogg"))
-def test_upstream_v416_prediction_parity(native_tables, request, monkeypatch, tree):
+def test_upstream_v419_prediction_parity(native_tables, request, monkeypatch, tree):
     """Optional live parity; no upstream package or 447 MB download required in CI."""
     checkout = request.config.getoption("--yleaf-upstream")
     if not checkout:
         pytest.skip(
-            "Pass --yleaf-upstream <v4.1.6 checkout> to compare tagged upstream."
+            "Pass --yleaf-upstream <v4.1.9 checkout> to compare tagged upstream."
         )
     monkeypatch.syspath_prepend(str(Path(checkout).resolve()))
     from yleaf import predict_haplogroup as upstream
@@ -1041,8 +1041,8 @@ def test_saved_marker_table_prediction_parity(request, tmp_path):
     root = Path(library)
     upstream_tree = trees.YleafTree(
         id="yfull",
-        name="Yleaf v4.1.6",
-        version="v4.1.6",
+        name="Yleaf v4.1.9",
+        version="v4.1.9",
         date="",
         license="",
         source=library,

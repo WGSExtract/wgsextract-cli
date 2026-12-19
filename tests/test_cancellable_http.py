@@ -463,8 +463,10 @@ def test_aadr_public_download_follows_dataverse_303_to_s3_and_blocks_unrelated(
         with pytest.raises(NetworkRestricted) as refused:
             open_http(AADR_2M_URL, timeout=5)
         message = str(refused.value)
-        assert "https://unapproved.example" in message
-        assert "outside the approved public download" in message
+        assert message == (
+            "This request to https://unapproved.example is outside "
+            "the approved public download."
+        )
         assert "secret456" not in message
         assert "/leak/data" not in message
         assert seen == [AADR_2M_URL]
