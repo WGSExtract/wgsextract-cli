@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "fresh-install-default-hg19-test-genome",
   "title": "Fresh install — default tools with hg19 and downloaded benchmark genome",
-  "description": "End-to-end New UI migration of the Classic fresh-install hg19 mini benchmark scenario covering setup, reference & test-genome downloads, tool inventory, QC, read conversion/alignment/extraction, microarray export, variant calling/filtering/trio, and mtDNA haplogroup.",
+  "description": "Partial Classic execution parity: setup, downloads, inventory and selected QC, extraction, microarray and variant jobs; conversion, alignment, trio, mtDNA haplogroup and unindex steps are navigation/schema checks only, not executed workflows.",
   "classicSource": "gui/examples/WGSExtract/test-plans/fresh-install-default-hg19-test-genome.json",
   "requiresNetwork": true,
   "inputs": {
@@ -410,7 +410,12 @@
       "kind": "navigate",
       "route": "/next/jobs",
       "dependsOn": ["microarray-from-vcf", "vcf-quality-check"],
-      "assertions": [{ "type": "heading", "name": "Jobs" }, { "type": "no-horizontal-overflow" }],
+      "assertions": [
+        { "type": "heading", "name": "Jobs" },
+        { "type": "no-horizontal-overflow" },
+        { "type": "job-result", "op": "microarray/make" },
+        { "type": "job-result", "op": "qc/vcf" }
+      ],
       "timeoutMs": 45000
     }
   ]

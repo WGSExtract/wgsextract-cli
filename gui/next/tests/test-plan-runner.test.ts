@@ -2358,3 +2358,42 @@ test("self-spawned real download scenarios reject deferred desktop consent befor
   );
   assert.equal(launches, 0);
 });
+
+test("job-result declarations require an operation and all fixtures verify submitted results", () => {
+  assert.throws(
+    () =>
+      validatePlan(
+        minimalValidPlan({
+          steps: [{ id: "jobs", kind: "navigate", route: "/next/jobs", assertions: [{ type: "job-result" }] }],
+        })
+      ),
+    /job-result assertion requires a valid operation/
+  );
+  for (const planPath of listShippedPlanPaths()) {
+    const { plan } = loadPlanFile(planPath);
+    const verification = plan.steps.at(-1);
+    assert.ok(verification);
+    assert.ok(verification.assertions.some((item) => item.type === "job-result"));
+    for (const assertion of verification.assertions.filter((item) => item.type === "job-result")) {
+      assert.ok(
+        plan.steps.some(
+          (step) =>
+            step.op === assertion.op &&
+            step.assertions.some((item) => item.type === "api-op" && item.status === "succeeded")
+        )
+      );
+    }
+  }
+});
+
+test("real observer retains the last submitted job ID across Jobs navigation", async () => {
+  const { observer, emitResponse } = createFakeRealObserverPage();
+  emitResponse("POST", "/v1/ops/qc/multiqc", { id: "first", status: "succeeded" });
+  await settleObserver();
+  observer.clearStepOps();
+  emitResponse("POST", "/v1/ops/qc/multiqc", { id: "last", status: "succeeded" });
+  await settleObserver();
+  observer.clearStepOps();
+  assert.equal(observer.getLastSubmittedJobId?.("qc/multiqc"), "last");
+  assert.equal(observer.getLastSubmittedJobId?.("inspect"), null);
+});

@@ -708,6 +708,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
   return {
     getExternalRequestsBlocked: () => externalRequestsBlocked,
     getObservedOps: () => new Map(observedOps),
+    getLastSubmittedJobId: (op) => mockJobs.find((job) => job.op === op)?.id ?? null,
     getRequestBoundary: requestLog.boundary,
     getRequestsSince: requestLog.since,
     clearStepOps: () => {
@@ -730,6 +731,7 @@ export function attachRealApiObserver(page, { baseUrl }) {
   // One entry per job-starting response this step, so same-op siblings (for example the two
   // `ref/check` jobs in `verify-hg19`) are each tracked; `jobId` stays null for ID-less responses.
   const stepSubmissions = [];
+  const runSubmissions = [];
   const stepJobIdToOp = new Map();
   // Latest status of every job ID seen this step, bound or not, so list or detail bodies that
   // resolve before the submission's own body still count once that job ID binds.
@@ -775,6 +777,7 @@ export function attachRealApiObserver(page, { baseUrl }) {
   const addSubmission = (op) => {
     const submission = { op, jobId: null };
     stepSubmissions.push(submission);
+    runSubmissions.push(submission);
     return submission;
   };
 
@@ -913,6 +916,7 @@ export function attachRealApiObserver(page, { baseUrl }) {
   return {
     getExternalRequestsBlocked: () => 0,
     getObservedOps: () => new Map(observedOps),
+    getLastSubmittedJobId: (op) => runSubmissions.filter((submission) => submission.op === op).at(-1)?.jobId ?? null,
     getRequestBoundary: requestLog.boundary,
     getRequestsSince: requestLog.since,
     async pollOpStatus(op) {
@@ -1488,6 +1492,17 @@ async function runAssertion(page, assertion, { observer, timeoutMs, signal, log 
         throw new Error(`Absent assertion failed: found ${count} matching element(s)`);
       }
       log(`Assert absent: ok`);
+      break;
+    }
+    case "job-result": {
+      const jobId = observer.getLastSubmittedJobId?.(assertion.op);
+      if (!jobId) throw new Error(`No submitted job ID recorded for "${assertion.op}"`);
+      const result = page
+        .locator(`li[data-job-id=${JSON.stringify(jobId)}]`)
+        .getByRole("link")
+        .first();
+      await result.waitFor({ state: "visible", timeout: timeoutMs });
+      log(`Assert job-result: ${assertion.op} (${jobId})`);
       break;
     }
     case "no-horizontal-overflow": {

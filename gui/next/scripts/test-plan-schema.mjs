@@ -31,6 +31,7 @@ export const VALID_ASSERTION_TYPES = Object.freeze([
   "absent",
   "no-horizontal-overflow",
   "api-op",
+  "job-result",
 ]);
 // Job-starting endpoints whose POST body a `click` or `review-consent` action can declare in `request`.
 export const ACTION_REQUEST_PATHS = Object.freeze(["/api/next/references/check", "/api/next/references/download"]);
@@ -418,9 +419,10 @@ function validateAssertion(assertion, context) {
       break;
     case "no-horizontal-overflow":
       break;
+    case "job-result":
     case "api-op":
       if (typeof assertion.op !== "string" || !OP_NAME_RE.test(assertion.op)) {
-        throw new PlanValidationError(`${context} api-op assertion requires a valid operation name`);
+        throw new PlanValidationError(`${context} ${assertion.type} assertion requires a valid operation name`);
       }
       if (assertion.status !== undefined && !["ok", "succeeded", "submitted"].includes(assertion.status)) {
         throw new PlanValidationError(`${context}.status must be ok, succeeded, or submitted`);

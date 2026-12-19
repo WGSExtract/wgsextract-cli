@@ -19,11 +19,14 @@ test("mock ref/check success waits for every same-step job ID", async (t) => {
     workspace: "/fixture",
     log() {},
   });
+  const ids = [];
   const submit = async (action) => {
     const handler = routes.get(`${baseUrl}/api/next/references/check`);
     await handler({
       request: () => ({ postDataJSON: () => ({ file: "hg19.fa.gz", action }) }),
-      async fulfill() {},
+      async fulfill({ json }) {
+        ids.push(json.job.id);
+      },
     });
   };
   observer.clearStepOps();
@@ -40,4 +43,6 @@ test("mock ref/check success waits for every same-step job ID", async (t) => {
   assert.notEqual(observer.getObservedOps().get("ref/check"), "succeeded");
   t.mock.timers.tick(25);
   assert.equal(observer.getObservedOps().get("ref/check"), "succeeded");
+  observer.clearStepOps();
+  assert.equal(observer.getLastSubmittedJobId("ref/check"), ids.at(-1));
 });

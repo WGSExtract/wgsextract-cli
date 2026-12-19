@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { attachMockDesktopBridge } from "../scripts/test-plan-mock.mjs";
 import { runAllTestPlans, runTestPlan } from "../scripts/run-test-plan.mjs";
 import {
   loadPlanFile,
@@ -186,4 +187,42 @@ test("CLI entrypoint enforces offline-by-default and succeeds on --dry-run", { t
     execFileAsync(process.execPath, [RUNNER_SCRIPT, "--dry-run", "--plan", networkPlan], { cwd: NEXT_ROOT }),
     (error) => error.code === 1 && /ERR_NETWORK_NOT_ALLOWED/.test(String(error.stderr))
   );
+});
+
+test("Jobs verification rejects an empty list after successful API operations", { timeout: 90_000 }, async (t) => {
+  const outDir = await createTempOutDir(t, "browser-empty-jobs-");
+  const planPath = path.join(outDir, "empty-jobs.json");
+  const plan = JSON.parse(await readFile(path.join(SHIPPED_PLANS_DIR, "post-v063-mini-opt-in.json"), "utf8"));
+  plan.steps.at(-1).timeoutMs = 1000;
+  await writeFile(planPath, JSON.stringify(plan));
+  const { report } = await runTestPlan({
+    planPath,
+    allowedRoot: outDir,
+    outDir,
+    signal: t.signal,
+    _deps: {
+      async attachObserver(page, { baseUrl, log }) {
+        const observer = await attachMockDesktopBridge(page, {
+          baseUrl,
+          allowNetwork: false,
+          workspace: "/fixture",
+          log,
+        });
+        for (const endpoint of ["/api/next/jobs", "/api/next/jobs?*", "/v1/jobs", "/v1/jobs?*"]) {
+          await page.route(`${baseUrl}${endpoint}`, (route) => route.fulfill({ json: { jobs: [] } }));
+        }
+        return observer;
+      },
+    },
+  });
+  assert.equal(report.status, "failed");
+  const verification = report.steps.at(-1);
+  assert.equal(verification.id, "jobs-verify");
+  assert.equal(verification.status, "failed");
+  assert.match(verification.error.message, /data-job-id/);
+  for (const step of report.steps.slice(0, -1)) {
+    assert.equal(step.status, "passed", `${step.id} must complete before the negative Jobs assertion`);
+  }
+  const multiqc = report.steps.find((step) => step.id === "offline-multiqc-explicit-replace");
+  assert.ok(multiqc.observedOps.some(({ op, status }) => op === "qc/multiqc" && status === "succeeded"));
 });

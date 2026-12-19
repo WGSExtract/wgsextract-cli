@@ -116,7 +116,11 @@
       "kind": "navigate",
       "route": "/next/jobs",
       "dependsOn": ["offline-multiqc-explicit-replace"],
-      "assertions": [{ "type": "heading", "name": "Jobs" }, { "type": "no-horizontal-overflow" }],
+      "assertions": [
+        { "type": "heading", "name": "Jobs" },
+        { "type": "no-horizontal-overflow" },
+        { "type": "job-result", "op": "qc/multiqc" }
+      ],
       "timeoutMs": 45000
     }
   ]

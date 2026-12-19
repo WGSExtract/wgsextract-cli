@@ -29,7 +29,7 @@ const USAGE = `Usage: node scripts/run-test-plan.mjs (--plan <path> | --all) [op
 Options:
   --plan <path>                  Path to a declarative Next UI scenario plan JSON file
   --all                          Run all shipped scenario plans under gui/next/test-plans/
-  --dry-run                      Validate plan, resolve step graph & consent/network policy without launching or mutating
+  --dry-run                      Validate without browser/jobs; writes validation reports only with explicit --out
   --mock                         Drive Playwright against the local offline mock preview (default)
   --real                         Drive Playwright against a real wgsextractd + CLI desktop server
   --allow-network                Explicitly opt in to plans/steps that declare requiresNetwork: true

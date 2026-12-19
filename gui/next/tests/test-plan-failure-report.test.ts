@@ -314,6 +314,7 @@ test("run-test-plan CLI exits nonzero with a skipped-step report when the deskto
     "--plan",
     planPath,
     "--real",
+    "--allow-network",
     "--desktop-url",
     `http://127.0.0.1:${listener.port}`,
     "--out",

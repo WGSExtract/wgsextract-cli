@@ -17,6 +17,7 @@ export function assertSubmittedPayloadMatches(
 
 export interface ApiOpObserver {
   getObservedOps(): Map<string, string>;
+  getLastSubmittedJobId?(op: string): string | null;
   pollOpStatus?(op: string): Promise<void>;
 }
 

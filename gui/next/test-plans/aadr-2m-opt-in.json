@@ -96,7 +96,11 @@
       "kind": "navigate",
       "route": "/next/jobs",
       "dependsOn": ["aadr-2m-export"],
-      "assertions": [{ "type": "heading", "name": "Jobs" }, { "type": "no-horizontal-overflow" }],
+      "assertions": [
+        { "type": "heading", "name": "Jobs" },
+        { "type": "no-horizontal-overflow" },
+        { "type": "job-result", "op": "microarray/make" }
+      ],
       "timeoutMs": 45000
     }
   ]

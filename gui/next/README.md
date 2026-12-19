@@ -121,14 +121,15 @@ just gui-ci                           # lint, tests and native Tauri checks; bro
 
 ### E2E test-plan runner
 
-Declarative JSON scenario plans under `gui/next/test-plans/` mirror the four
+Declarative JSON scenario plans under `gui/next/test-plans/` partially migrate the four
 Classic fixture scenarios using current server operation names (`inspect`,
 `qc/coverage`, `microarray/make`, `ref/get`, `data/get`, `qc/multiqc`, etc.).
 Run them via `npm --prefix gui/next run test:plan -- <options>`:
 
 - `--plan <path>` or `--all`: select one plan or all four shipped plans.
 - `--dry-run`: validate schema, paths, overrides, step dependencies, and
-  consent/network requirements without launching a browser or mutating disk.
+  consent/network requirements without launching a browser or jobs. No files are
+  written unless `--out` is explicitly supplied; then validation reports are written.
 - `--mock` (default) or `--real`: drive Playwright against the bundled offline
   mock preview or a real `wgsextractd` + CLI desktop server (`--desktop-url` /
   `--url` required for real execution). Self-spawned real scenarios are rejected:
@@ -143,6 +144,20 @@ Run them via `npm --prefix gui/next run test:plan -- <options>`:
   cannot constrain a desktop daemon's network access.
 - `--out <dir>`: output folder strictly inside `out/` for `report.json` and
   per-step logs under `steps/` (defaults to `out/next-test-plans/`).
+
+The hg19 fixture provides **partial Classic execution parity**, not full workflow
+qualification. Conversion, alignment, trio, mtDNA haplogroup and unindex steps
+are navigation-only or schema/preflight-only: they do not submit jobs or check
+terminal completion. Coverage uses one submission rather than Classic's distinct
+coverage modes; both alignment conversions are not executed. An `api-op` assertion
+with status `ok` can be satisfied by an operation-schema GET, not a completed job.
+The missing submissions, separate coverage modes and terminal checks remain in
+#2205, along with real-server/CLI qualification. Mock success verifies the fixture
+and runner behavior, not scientific outputs or full Classic parity.
+
+Jobs verification checks result links for the last submitted job ID of each
+specified operation, retained across step boundaries; an empty Jobs page or a
+missing expected job fails even if the operation completed through the API.
 
 See [gui/AGENTS.md](../AGENTS.md) and the repository's
 [developer setup](../../docs/developer_setup.md) for contribution and testing

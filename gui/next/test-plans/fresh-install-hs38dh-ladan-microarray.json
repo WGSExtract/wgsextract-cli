@@ -89,7 +89,11 @@
       "kind": "navigate",
       "route": "/next/jobs",
       "dependsOn": ["microarray-ladan-cram"],
-      "assertions": [{ "type": "heading", "name": "Jobs" }, { "type": "no-horizontal-overflow" }],
+      "assertions": [
+        { "type": "heading", "name": "Jobs" },
+        { "type": "no-horizontal-overflow" },
+        { "type": "job-result", "op": "microarray/make" }
+      ],
       "timeoutMs": 45000
     }
   ]
