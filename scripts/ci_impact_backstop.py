@@ -149,7 +149,13 @@ def green_nightly(gh: GitHub, root: Path, run: int, head: str) -> str | None:
 
 
 def replay(
-    root: Path, workspace: Path, sha: str, test: str, node: str, signature: str
+    root: Path,
+    workspace: Path,
+    sha: str,
+    test: str,
+    node: str,
+    signature: str,
+    real_stand_ins: bool = False,
 ) -> str:
     """Use the already prepared local tools; never install historical inputs."""
     if not SHA.fullmatch(sha) or not TEST.fullmatch(test):
@@ -192,6 +198,7 @@ def replay(
                         "0",
                         "--basetemp=out/replay",
                         f"--junitxml={junit}",
+                        *(["--real-stand-ins"] if real_stand_ins else []),
                         node,
                     ],
                     cwd=worktree,
@@ -458,6 +465,7 @@ def investigate(
     *,
     summary: Path | None = None,
     threshold: float = DEFAULT_ESCAPE_RATE_THRESHOLD,
+    real_stand_ins: bool = False,
 ) -> dict[str, Any]:
     root = Path.cwd().resolve()
     output = output.resolve()
@@ -531,7 +539,9 @@ def investigate(
             def runner(
                 sha: str, test: str = test, node: str = node, signature: str = signature
             ) -> str:
-                return replay(root, output.parent, sha, test, node, signature)
+                return replay(
+                    root, output.parent, sha, test, node, signature, real_stand_ins
+                )
 
             if runner(head) != "fail" or runner(baseline) != "pass":
                 print(f"{test}: no reproducible current failure or passing baseline")
@@ -671,6 +681,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--run", type=int, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--junit", type=Path)
+    parser.add_argument(
+        "--real-stand-ins",
+        action="store_true",
+        help="Replay with the originating run's subprocess caller stand-ins.",
+    )
     parser.add_argument("--summary", type=Path)
     parser.add_argument(
         "--escape-rate-threshold",
@@ -690,6 +705,7 @@ def main(argv: list[str] | None = None) -> None:
             args.report,
             summary=summary,
             threshold=args.escape_rate_threshold,
+            real_stand_ins=args.real_stand_ins,
         )
     else:
         publish(

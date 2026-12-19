@@ -746,6 +746,9 @@ def test_2649_module_collection_skip_does_not_reject_passing_files(
         assert not (tmp_path / f"{label}.updated").exists()
 
 
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None, reason="Ubuntu workflow shell"
+)
 def test_2841_stand_in_modes_cannot_reuse_each_others_pass_hashes(
     _files_repo_template: Path,
 ) -> None:
@@ -770,6 +773,7 @@ def test_2841_stand_in_modes_cannot_reuse_each_others_pass_hashes(
                 "OS": "ubuntu",
                 "EVENT": event,
                 "TRUSTED_FULL_MAIN": "false",
+                "GITHUB_OUTPUT": os.devnull,
             },
             capture_output=True,
             text=True,
