@@ -396,7 +396,9 @@ def run_segments(params: QcSegmentsParams) -> None:
         "panel_ref_disagreement_sites": len(ref_disagreements),
     }
     summary_path = outdir / "summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    summary_path.write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     result.add_output(table, "segments", metrics={"rows": len(segments)})
     result.add_output(block_table, "segment_blocks", metrics={"rows": len(blocks)})
     result.add_output(summary_path, "segments_summary")

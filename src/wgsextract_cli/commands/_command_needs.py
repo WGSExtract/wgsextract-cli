@@ -259,6 +259,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "cohort export-burden": _n(MINUTES, "bcftools"),
         "cohort summarize": _n(MINUTES, "bcftools"),
         # qc
+        "qc segments": _n(MINUTES, "bcftools", "bgzip", "tabix", "samtools"),
         "qc coverage": _n(MINUTES, *_SAM, optional="bcftools"),
         "qc fastp": _n(MINUTES, "fastp"),
         "qc fastqc": _n(HOURS, "fastqc", optional="bcftools multiqc"),
