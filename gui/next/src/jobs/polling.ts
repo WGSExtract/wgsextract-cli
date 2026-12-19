@@ -30,6 +30,7 @@ export function nextPollDelayMs(
 ): number | undefined {
   if (!input.started || input.aborted || input.hidden) return undefined;
   if (input.disconnected) return activeIntervalMs;
+  // The global stream reports status, progress and job removals, so it replaces list polling.
   if (input.globalStreamHealthy) return undefined;
   if (input.activeJobIds.length === 0) {
     const idlePolls = input.unchangedIdlePolls ?? IDLE_BACKOFF_POLLS;

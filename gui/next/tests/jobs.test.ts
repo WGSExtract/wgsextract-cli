@@ -924,7 +924,7 @@ test("#2785: createJobsApi().log uses Range incremental tail (206 append, 416 un
   assert.deepEqual(ifNoneMatches, [null, '"rev-1"']);
 });
 
-test("#2785: createJobsApi().followGlobal decodes global SSE progress and status updates and detects unsupported endpoints", async (t) => {
+test("#2785: createJobsApi().followGlobal decodes global SSE progress, status and removal updates and detects unsupported endpoints", async (t) => {
   const originalFetch = globalThis.fetch;
   const originalWindow = (globalThis as Record<string, unknown>).window;
   const originalDocument = (globalThis as Record<string, unknown>).document;
@@ -965,6 +965,11 @@ test("#2785: createJobsApi().followGlobal decodes global SSE progress and status
                 job_id: "job-42",
                 op: "qc/coverage",
                 status: "succeeded",
+              })}\n\n` +
+              `id: 13\nevent: removed\ndata: ${JSON.stringify({
+                job_id: "job-42",
+                op: "",
+                type: "removed",
               })}\n\n`
           )
         );
@@ -990,6 +995,7 @@ test("#2785: createJobsApi().followGlobal decodes global SSE progress and status
   assert.deepEqual(events, [
     { type: "progress", jobId: "job-42", seq: 11 },
     { type: "status", jobId: "job-42", seq: 12 },
+    { type: "removed", jobId: "job-42", seq: 13 },
   ]);
 
   const res2 = await api.followGlobal(new AbortController().signal, () => undefined);
