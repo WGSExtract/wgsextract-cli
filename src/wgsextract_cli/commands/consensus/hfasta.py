@@ -86,7 +86,7 @@ def _warn_female_chry(
 ) -> None:
     """Warn cleanly when targeting chrY on a sample that appears female."""
     if kind == "alignment":
-        from wgsextract_cli.commands.extract import _warn_if_female
+        from wgsextract_cli.commands._extract_common import _warn_if_female
 
         _warn_if_female(input_path, outdir, reference=ref)
         return

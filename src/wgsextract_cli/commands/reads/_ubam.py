@@ -9,7 +9,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._specs.reads import ReadsConvertParams
-from wgsextract_cli.commands.info.metrics import determine_sequencer
+from wgsextract_cli.commands.inspect.metrics import determine_sequencer
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import read_groups
 from wgsextract_cli.core.alignment.publication import (

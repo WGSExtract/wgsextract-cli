@@ -27,8 +27,8 @@ from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.health import common, hla, repeats
-from wgsextract_cli.commands.info.cache import input_signature
-from wgsextract_cli.commands.info.metrics import SEX_INFERENCE_VERSION
+from wgsextract_cli.commands.inspect.cache import input_signature
+from wgsextract_cli.commands.inspect.metrics import SEX_INFERENCE_VERSION
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path

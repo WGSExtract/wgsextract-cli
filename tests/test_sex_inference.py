@@ -41,7 +41,7 @@ from wgsextract_cli.api.lineage import (
 from wgsextract_cli.api.lineage import (
     y as lineage_y,
 )
-from wgsextract_cli.commands.info.metrics import (
+from wgsextract_cli.commands.inspect.metrics import (
     SEX_INFERENCE_VERSION,
     infer_sex_call,
     parse_idxstats,

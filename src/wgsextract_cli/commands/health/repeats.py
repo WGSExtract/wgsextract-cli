@@ -21,7 +21,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.health import HealthRepeatsParams
-from wgsextract_cli.commands.info.metrics import sample_sex_evidence
+from wgsextract_cli.commands.inspect.metrics import sample_sex_evidence
 from wgsextract_cli.core.alignment.publication import refuse_output_aliases
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,

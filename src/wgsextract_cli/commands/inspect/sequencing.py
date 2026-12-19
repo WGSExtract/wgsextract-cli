@@ -3,6 +3,7 @@ but deep over the exome regions as WES, so it isn't reported as low coverage."""
 
 from typing import Any
 
+from wgsextract_cli.commands.inspect.metrics import LONG_READ_MIN_LEN
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.wes_regions import (
@@ -11,8 +12,6 @@ from wgsextract_cli.core.wes_regions import (
     WES_SCREEN_MAX_DEPTH,
     screen_wes,
 )
-
-from .metrics import LONG_READ_MIN_LEN
 
 
 def is_wes(data: dict[str, Any]) -> bool:

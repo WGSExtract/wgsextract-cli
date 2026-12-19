@@ -239,7 +239,7 @@ def test_unmapped_fastq_preserves_pairs_single_end_and_singletons(tmp_path):
     ],
 )
 def test_missing_reference_names_the_exact_catalog_install(tmp_path, code, signature):
-    from wgsextract_cli.commands.extract import require_reference
+    from wgsextract_cli.commands._extract_common import require_reference
 
     bam = _write_bam(
         ["@SQ\tSN:chr1\tLN:248956422"]
@@ -566,7 +566,8 @@ def test_viewer_locus_matches_samtools_open_ended_region_1149(
 def test_bed_only_extract_uses_indexed_multiregion_and_matches_linear_2653(
     genome, tmp_path, monkeypatch
 ):
-    from wgsextract_cli.commands import extract as extract_mod
+    from wgsextract_cli.commands import _extract_common as extract_mod
+    from wgsextract_cli.commands.reads import extract as reads_extract
 
     seen_views: list[list[str]] = []
     real_run = extract_mod.run_command
@@ -582,6 +583,7 @@ def test_bed_only_extract_uses_indexed_multiregion_and_matches_linear_2653(
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(extract_mod, "run_command", spy_run)
+    monkeypatch.setattr(reads_extract, "run_command", spy_run)
 
     bed = tmp_path / "messy.bed"
     bed.write_text(

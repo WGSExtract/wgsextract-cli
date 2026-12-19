@@ -4,15 +4,14 @@ import csv
 import io
 from pathlib import Path
 
+from wgsextract_cli.commands.inspect._tables import CHROMOSOME_TABLE
+from wgsextract_cli.commands.inspect.metrics import IdxStat, contig_key
+from wgsextract_cli.commands.inspect.render import region_file_tag
+from wgsextract_cli.commands.qc import coverage as reports
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.region_selection import literal_region
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.table_writer import table_path, write_table
-
-from . import coverage as reports
-from ._tables import CHROMOSOME_TABLE
-from .metrics import IdxStat, contig_key
-from .render import region_file_tag
 
 
 def report_region(
@@ -88,7 +87,7 @@ def report_region(
         )
         current_result().add_output(path, "coverage_table")
     if with_bins:
-        from .bins import run_depth_bins
+        from wgsextract_cli.commands.qc.bins import run_depth_bins
 
         bins_path = run_depth_bins(
             input_file,

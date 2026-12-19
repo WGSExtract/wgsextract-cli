@@ -13,6 +13,7 @@ import subprocess
 from os import fspath
 from pathlib import Path
 
+from wgsextract_cli.commands._extract_helpers import BaseArgs, derive_output_path
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.builds import build_from_chr1_length
@@ -34,8 +35,6 @@ from wgsextract_cli.core.yfull_realign import (
 from wgsextract_cli.core.yfull_realign import (
     find_t2t_reference as find_t2t_reference,
 )
-
-from ._extract_helpers import BaseArgs, derive_output_path
 
 SUFFIX = "_Y_MT_T2T.bam"
 
@@ -84,7 +83,7 @@ def y_mt_t2t(
 ) -> None:
     """Write ``<input>_Y_MT_T2T.bam``: the input's chrY and chrM reads on T2T
     CHM13 v2.0, realigned there unless the input already is."""
-    from .extract import _extract_regions, y_selection
+    from wgsextract_cli.commands._extract_common import _extract_regions, y_selection
 
     header = get_bam_header(input_path, base.cram_opt) or ""
     out_bam = derive_output_path(input_path, base.outdir, SUFFIX)

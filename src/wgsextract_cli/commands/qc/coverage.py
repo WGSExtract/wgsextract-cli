@@ -1,19 +1,20 @@
 """Where the coverage commands' reports live, and their breadth."""
 
+import argparse
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.qc import QcCoverageParams
-from wgsextract_cli.core.results import current_result, human_output
-
-from .render import (
+from wgsextract_cli.commands.inspect.render import (
     existing_full_coverage,
     is_fresh_output,
     region_file_tag,
     run_full_coverage,
     run_sampled_coverage,
 )
+from wgsextract_cli.core.results import current_result, human_output
 
 
 def coverage_map(
@@ -85,7 +86,7 @@ def coverage_status(params: QcCoverageParams) -> None:
                 ("coverage_bins", "_coverage_bins.tsv"),
             )
         }
-    from .bins import bins_report_current
+    from wgsextract_cli.commands.qc.bins import bins_report_current
 
     current = (
         bool(reports)
@@ -100,3 +101,15 @@ def coverage_status(params: QcCoverageParams) -> None:
         + ("current" if current else "not current")
         + "".join(f"\n  {path}" for path in reports.values())
     )
+
+
+def run_coverage(params: QcCoverageParams, *, as_csv: bool = False) -> None:
+    """Run coverage QC through the shared alignment reporting workflow."""
+    from wgsextract_cli.commands.inspect.runner import run_info
+
+    run_info(params, as_csv=as_csv)
+
+
+def cmd_coverage(args: argparse.Namespace) -> None:
+    """CLI handler of ``qc coverage``."""
+    cli_handler(QcCoverageParams, run_coverage, as_csv="csv")(args)

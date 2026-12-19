@@ -10,6 +10,19 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.commands.inspect.breadth import (
+    breadth_map,
+    exact_breadth,
+    parse_legacy_bincvg,
+    parse_samtools_coverage,
+    whole_contig_ns,
+)
+from wgsextract_cli.commands.inspect.metrics import IdxStat, is_primary_contig
+from wgsextract_cli.commands.inspect.unaligned import (
+    file_stats_line,
+    read_length_lines,
+    render_unaligned,
+)
 from wgsextract_cli.core.alignment.coverage_sampling import (
     contig_windows,
     contigs_with_reads,
@@ -26,16 +39,6 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.region_selection import literal_region, normalized_region
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
-
-from .breadth import (
-    breadth_map,
-    exact_breadth,
-    parse_legacy_bincvg,
-    parse_samtools_coverage,
-    whole_contig_ns,
-)
-from .metrics import IdxStat, is_primary_contig
-from .unaligned import file_stats_line, read_length_lines, render_unaligned
 
 _SEX_CHROMOSOMES = frozenset({"chrX", "chrY", "X", "Y"})
 _cram_reference_opts = cram_reference_opts

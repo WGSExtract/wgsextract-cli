@@ -14,7 +14,7 @@ from wgsextract_cli.api._specs.call_variants import (
     VcfDeepvariantParams,
     VcfGatkParams,
 )
-from wgsextract_cli.commands.info.metrics import sample_sex
+from wgsextract_cli.commands.inspect.metrics import sample_sex
 from wgsextract_cli.commands.vcf.basic import CallerSetup
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.chromosomes import chromosome_name

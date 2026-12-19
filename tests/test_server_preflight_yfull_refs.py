@@ -29,8 +29,8 @@ from tests.online_only_helpers import (
 from tests.server_contract_validation import validate
 from tests.server_preflight_client import _serve
 from tests.session_probe_cache import install_session_probe_cache
-from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
+from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 from wgsextract_cli.core import config, yfull_realign
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import HeaderLimit, read_header

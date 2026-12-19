@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from .metrics import contig_key, is_primary_contig
+from wgsextract_cli.commands.inspect.metrics import contig_key, is_primary_contig
 
 
 def breadth_map(
