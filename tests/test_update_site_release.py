@@ -1,6 +1,7 @@
 """scripts/update_site_release.py updates public site links only when live release assets exist."""
 
 import importlib.util
+import re
 import shutil
 from pathlib import Path
 
@@ -64,6 +65,23 @@ def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         shutil.copy2(ROOT / rel, dst)
     for rel in SITE_DIRS:
         shutil.copytree(ROOT / rel, tmp_path / rel)
+    # Keep the promotion fixture at v0.15.0 regardless of the committed release.
+    # Normalize text directly so setup does not exercise the updater under test.
+    for sources in (
+        ("site_src/index.md", "site_src/install.md"),
+        (
+            "gui/site_src/index.md",
+            "gui/site_src/docs.md",
+            "gui/site_src/wgsextract.md",
+        ),
+    ):
+        home = (tmp_path / sources[0]).read_text(encoding="utf-8")
+        current = re.search(r"v(\d+\.\d+\.\d+)", home)
+        assert current is not None
+        for rel in sources:
+            path = tmp_path / rel
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace(current[1], "0.15.0"), encoding="utf-8")
     monkeypatch.setattr(site_release, "ROOT", tmp_path)
     return tmp_path
 
