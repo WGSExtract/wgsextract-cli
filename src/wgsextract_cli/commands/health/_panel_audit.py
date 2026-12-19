@@ -724,9 +724,7 @@ def run_panel_audit(params: HealthPanelAuditParams) -> None:
     current_result().add_input(source.path, "vcf_input")
     outdir = (
         Path(
-            params.outdir
-            or output_directory([params.alignment or source.path])
-            or Path(source.path).parent
+            params.outdir or output_directory([source.path]) or Path(source.path).parent
         )
         .expanduser()
         .absolute()

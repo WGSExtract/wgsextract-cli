@@ -41,6 +41,33 @@ def _fast_panel_audit_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @needs_htslib
+def test_1889_runner_output_fallback_uses_vcf_not_alignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.health import _panel_audit
+
+    panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
+    alignment = tmp_path / "alignment" / "reads.bam"
+    inputs_seen: list[Path] = []
+
+    class OutputDirectoryResolved(Exception):
+        pass
+
+    def output_directory(inputs: Any) -> Path:
+        inputs_seen.extend(Path(path) for path in inputs)
+        raise OutputDirectoryResolved
+
+    monkeypatch.setattr(_panel_audit, "output_directory", output_directory)
+    params = api.HealthPanelAuditParams(
+        panel=panel, vcf_input=vcf, alignment=alignment, research_panel=True
+    )
+    assert params.outdir is None
+    with pytest.raises(OutputDirectoryResolved):
+        _panel_audit.run_panel_audit(params)
+    assert inputs_seen == [vcf]
+
+
+@needs_htslib
 @pytest.mark.parametrize(
     (
         "phase_set",
