@@ -351,3 +351,46 @@ def test_avatar_mutations_preserve_required_pointer_and_map_order() -> None:
     removal = changed.split("type LibraryAvatarRemoval struct {", 1)[1].split("}", 1)[0]
     assert 'Removed bool           `json:"removed,omitempty"`' in removal
     assert removal.index('json:"aaa,') < removal.index('json:"avatar"')
+
+
+def test_capabilities_preserve_alphabetical_nullable_map_numbers() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    assert defs["Capabilities"]["additionalProperties"] is False
+    rendered = gen_go_responses.render(defs, {"Capabilities": "Capabilities"}, "jobs")
+    assert 'Architecture *string  `json:"architecture"`' in rendered
+    assert 'Gpu          *string  `json:"gpu"`' in rendered
+    assert 'LogicalCpus  *float64 `json:"logical_cpus"`' in rendered
+    assert 'MemoryBytes  *float64 `json:"memory_bytes"`' in rendered
+    assert rendered.index("Architecture") < rendered.index("Gpu")
+    assert rendered.index("Gpu") < rendered.index("LogicalCpus")
+    defs["Capabilities"]["properties"]["added"] = {"type": "string"}
+    rendered = gen_go_responses.render(defs, {"Capabilities": "Capabilities"}, "jobs")
+    assert 'Added        string   `json:"added,omitempty"`' in rendered
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {},
+        {"architecture": None, "gpu": None, "logical_cpus": None},
+        {
+            "architecture": None,
+            "gpu": None,
+            "logical_cpus": "unknown",
+            "memory_bytes": None,
+        },
+        {
+            "architecture": None,
+            "gpu": None,
+            "logical_cpus": None,
+            "memory_bytes": None,
+            "extra": "worker",
+        },
+    ],
+)
+def test_capabilities_schema_rejects_former_object_only_shapes(value: dict) -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert not _response_validator("Capabilities").is_valid(value)

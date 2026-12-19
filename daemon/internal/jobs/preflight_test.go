@@ -395,7 +395,7 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Capabilities via plan_helper: %v", err)
 	}
-	if _, ok := caps["logical_cpus"]; !ok {
+	if caps == nil {
 		t.Fatalf("expected logical_cpus in capabilities: %+v", caps)
 	}
 	wc, err := eval.ListWorkingCopies(context.Background(), pctx)

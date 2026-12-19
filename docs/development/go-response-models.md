@@ -93,7 +93,7 @@ of every response family:
   absent from its Go declaration. `LibraryReadiness` also has schema-only
   properties and different Go representations for repairs and possible sources.
   Migrating these requires preserving those existing wire differences explicitly.
-- Other definitions (capabilities, estimates, operations descriptions, rerun,
+- Other definitions (estimates, operations descriptions, rerun,
   working-copy lists and variant pages) remain in their existing writers.
 - Request definitions included in the shared schema are not response models:
   `LibraryPersonCreate`, `LibraryPersonUpdate`, `LibraryConfirmation`,
@@ -128,17 +128,15 @@ pointer also preserves the former map's null serialization. Deletion fields are
 alphabetically ordered, matching the old map, while nested avatars keep their
 existing struct order. Photo storage and discovery are unchanged.
 
-### Open-shape preflight responses need a contract decision
+### Open-shape preflight responses
 
-Operation descriptions and capabilities cannot be migrated solely by replacing
-the current map writers. `PythonPreflightEvaluator.DescribeOperation` and
-`Capabilities` in `daemon/internal/jobs/preflight.go` decode into
-`map[string]any` and reject only invalid JSON or a null object. They accept `{}`,
-extra properties such as `{"extra":"worker"}`, and wrong field types such as
-`{"op":false}` or `{"logical_cpus":"unknown"}`. Generated schema structs would
-add missing required keys, remove extras or change those values. The owner must
-decide whether to tighten the validator to the schema or keep these responses
-open. No validator or wire behavior is changed here.
+Operation descriptions still use object-only decoding in
+`PythonPreflightEvaluator.DescribeOperation` in
+`daemon/internal/jobs/preflight.go`. They accept `{}`, extra properties such as
+`{"extra":"worker"}`, and wrong field types such as `{"op":false}`. Owner-approved
+Q49 (2026-12-19) directs an audit of producers and consumers before tightening
+these validators and migrating to generated models. Capabilities completed that
+audit and migration below; operation descriptions await a separate slice.
 
 The same object-only decoding applies to `Estimate`, `ListWorkingCopies`,
 `RemoveWorkingCopy`, `LibraryImport` and variant lookup (`RunLookupQuery`). Quick
@@ -148,3 +146,49 @@ migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun
 GET returns the unvalidated description map; internal rerun-plan parsing is not a
 validator for that public reply. Source-filtered and Next job lists use distinct
 projections (including Next's `complete` key), outside `Jobs`/`DetailedJobs`.
+
+
+### Capabilities audit and compatibility decision (#2839, Q49)
+
+The old `PythonPreflightEvaluator.Capabilities` accepted every non-null JSON
+object. Beyond the four required nullable fields in the schema, that included:
+
+- Missing any or all of `architecture`, `gpu`, `logical_cpus`, `memory_bytes`.
+- Any non-string, non-null architecture/GPU value: numbers, booleans, arrays,
+  objects. Any non-integer, non-null CPU/memory value: strings, booleans, arrays,
+  objects and fractional numbers.
+- Arbitrary unknown keys and values. These were actually schema-valid because
+  the previous definition did not forbid additional properties.
+
+The real producer, `server/preflight.py:capabilities`, always emits exactly the
+four required fields, using strings, integers or null. `plan_helper.py` forwards
+that dictionary without adding fields. Native `/v1/system` forwards and caches
+the result without adding fields. The real contract test checks this exact key
+set against a running server.
+
+Next's `tools/api.ts:system` requests the generated `Capabilities` interface;
+`Preflight.svelte` uses the four documented fields and `CompatibilityStrip.svelte`
+uses architecture/GPU. No Next runtime code uses unknown keys or wrong field
+types. No GUI app or CLI runtime capabilities consumer was found. Partial and
+legacy-shaped browser fixtures (including `cpus`/`memory_gb`) were test mocks,
+not shipped producers; they now return schema-valid values. The separate
+`dev-mock/shared/shells/v2/api-proposed.js` contract deliberately models a proposed
+system API; `scripts/preview-tools.mjs` translates it to the four public fields,
+so the proposed contract stays separate.
+
+**Decision:** reject missing required fields and wrong types. With the owner's
+explicit approval, close `Capabilities` with `additionalProperties: false` and
+reject unused unknown keys too. This closes a previously schema-valid shape and
+is documented in the capabilities release fragment. Nullable and negative
+integer values remain accepted; no positivity constraint is added.
+
+`jobs.Capabilities` is generated and used directly by the query interface,
+preflight cache and native server cache/writer. Fields are alphabetical to match
+map-backed JSON. Nullable integers retain `*float64` because the former decoder
+used float64, preserving large-number and negative-zero JSON bytes. Validation
+checks exact integrality before accepting those numbers; it does not round a
+fraction into an integer. Cache cloning preserves independent pointer values.
+Raw-byte snapshots compare maps and generated structs with the same literal
+JSON for nulls, zero/empty strings, populated values, large numbers and negative
+zero. Negative regressions cover each missing field, wrong types and extras;
+a real preflight bridge regression proves invalid replies are not cached.

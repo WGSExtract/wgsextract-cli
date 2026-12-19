@@ -506,6 +506,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			},
 			minimal: jobs.JobDetail{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"},
 		},
+		{name: "jobs.Capabilities", defName: "Capabilities", full: jobs.Capabilities{Architecture: strPtr("arm64"), Gpu: strPtr("NVIDIA"), LogicalCpus: f64(8), MemoryBytes: f64(17179869184)}, minimal: jobs.Capabilities{}},
 		{name: "jobs.JobError", defName: "JobError", full: jobsErr, minimal: jobs.JobError{Kind: "err", Message: "failed"}},
 		{
 			name:    "jobs.JobEvent",
