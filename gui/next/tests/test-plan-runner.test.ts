@@ -3,7 +3,6 @@ import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -225,7 +224,7 @@ test("path traversal and output confinement strictly reject paths outside REPO_R
   assert.throws(() => resolvePlanPath("not-json.txt", { cwd: SHIPPED_PLANS_DIR }), PlanValidationError);
 
   const outsidePaths = [
-    path.join(os.tmpdir(), "wgse-escape-out"),
+    path.join(REPO_ROOT, "tmp", "wgse-escape-out"),
     path.resolve(REPO_ROOT, "..", "outside-repo"),
     REPO_ROOT,
     path.join(REPO_ROOT, "policy"),
@@ -252,7 +251,7 @@ test("path traversal and output confinement strictly reject paths outside REPO_R
   });
   assert.ok(validNested.startsWith(path.join(REPO_ROOT, "out") + path.sep));
 
-  // Symlink escape inside out/ pointing to /tmp (both existing and dangling targets) must be rejected.
+  // Symlink escapes target repository tmp/, which is outside out/ regardless of TMPDIR.
   const outRoot = path.join(REPO_ROOT, "out", "next-test-plans");
   await mkdir(outRoot, { recursive: true });
   const tempDir = await mkdtemp(path.join(outRoot, "unit-symlink-out-"));
@@ -261,8 +260,11 @@ test("path traversal and output confinement strictly reject paths outside REPO_R
   });
   const symlinkToTmp = path.join(tempDir, "escape-link");
   const danglingSymlink = path.join(tempDir, "dangling-escape");
-  await symlink(os.tmpdir(), symlinkToTmp);
-  await symlink(path.join(os.tmpdir(), "wgse-does-not-exist-9999"), danglingSymlink);
+  await mkdir(path.join(REPO_ROOT, "tmp"), { recursive: true });
+  const outsideDir = await mkdtemp(path.join(REPO_ROOT, "tmp", "plan-confinement-"));
+  t.after(() => rm(outsideDir, { recursive: true, force: true }));
+  await symlink(outsideDir, symlinkToTmp);
+  await symlink(path.join(outsideDir, "does-not-exist"), danglingSymlink);
 
   for (const escapeCandidate of [symlinkToTmp, path.join(symlinkToTmp, "sub"), path.join(danglingSymlink, "sub")]) {
     assert.throws(
@@ -274,7 +276,7 @@ test("path traversal and output confinement strictly reject paths outside REPO_R
 
   // Both normal runs and --dry-run must reject --out outside REPO_ROOT/out.
   const offlinePath = path.join(SHIPPED_PLANS_DIR, "post-v063-mini-opt-in.json");
-  const tmpEscape = path.join(os.tmpdir(), "wgse-plan-out-denied");
+  const tmpEscape = path.join(REPO_ROOT, "tmp", "wgse-plan-out-denied");
   await assert.rejects(
     runTestPlan({ planPath: offlinePath, dryRun: true, outDir: tmpEscape }),
     (error: unknown) => error instanceof PlanValidationError && error.code === "ERR_UNSAFE_OUT_DIR"
@@ -926,7 +928,8 @@ test("output confinement refuses symlinks at report.json, steps/, step logs, per
   const outRoot = path.join(REPO_ROOT, "out", "next-test-plans");
   await mkdir(outRoot, { recursive: true });
   const tempDir = await mkdtemp(path.join(outRoot, "unit-child-symlinks-"));
-  const outsideDir = await mkdtemp(path.join(os.tmpdir(), "wgse-outside-target-"));
+  await mkdir(path.join(REPO_ROOT, "tmp"), { recursive: true });
+  const outsideDir = await mkdtemp(path.join(REPO_ROOT, "tmp", "wgse-outside-target-"));
   t.after(async () => {
     await rm(tempDir, { recursive: true, force: true });
     await rm(outsideDir, { recursive: true, force: true });
