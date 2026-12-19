@@ -5,9 +5,10 @@ import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import ExitStack, suppress
 from http.client import HTTPException
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
@@ -23,10 +24,12 @@ from wgsextract_cli.core.download_progress import redact_url
 from wgsextract_cli.core.network_policy import require_download, require_network
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.process_registry import terminate_trees
 from wgsextract_cli.core.ref_library import download_file
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import (
     WGSExtractError,
+    popen,
     run_command,
 )
 from wgsextract_cli.core.vep_engines import (
@@ -381,10 +384,12 @@ def run_vep_verify(params: DataCheckParams) -> None:
     logging.info(LOG_MESSAGES["vep_verification_complete"])
 
 
-def preprocess_vcf_chr_prefix(input_path: str, output_path: str) -> None:
+def preprocess_vcf_chr_prefix(
+    input_path: str, output_path: str, threads: str = "1"
+) -> None:
     """
     Adds 'chr' prefix to numeric chromosomes if missing.
-    Equivalent to the sed command in run_vep_batch.py.
+    Writes BGZF for a .gz destination; retains plain output for path-only readers.
     """
     import gzip
 
@@ -395,20 +400,52 @@ def preprocess_vcf_chr_prefix(input_path: str, output_path: str) -> None:
     )
 
     open_func = gzip.open if input_path.endswith(".gz") else open
-    with (
-        open_func(input_path, "rt", encoding="utf-8") as f_in,
-        open(output_path, "w", encoding="utf-8", newline="\n") as f_out,
-    ):
-        for line in f_in:
-            if line.startswith("##contig=<ID="):
-                line = _prefix_contig_header_line(line)
-            elif line.startswith("#"):
-                pass
-            else:
-                # Variant line
-                parts = line.split("\t", 1)
-                chrom = parts[0]
-                new_chrom = _chr_prefixed_standard_chrom(chrom)
-                if len(parts) > 1 and new_chrom:
-                    line = f"{new_chrom}\t{parts[1]}"
-            f_out.write(line)
+    with ExitStack() as stack:
+        f_in = stack.enter_context(open_func(input_path, "rt", encoding="utf-8"))
+        f_out = stack.enter_context(open(output_path, "wb"))
+        proc = None
+        writer: IO[bytes] = f_out
+        if output_path.endswith(".gz"):
+            error = stack.enter_context(tempfile.TemporaryFile())
+            proc = popen(
+                ["bgzip", "-c", "-@", threads],
+                stdin=subprocess.PIPE,
+                stdout=f_out,
+                stderr=error,
+            )
+            assert proc.stdin is not None
+            writer = proc.stdin
+        try:
+            for line in f_in:
+                checkpoint()
+                if line.startswith("##contig=<ID="):
+                    line = _prefix_contig_header_line(line)
+                elif not line.startswith("#"):
+                    parts = line.split("\t", 1)
+                    new_chrom = _chr_prefixed_standard_chrom(parts[0])
+                    if len(parts) > 1 and new_chrom:
+                        line = f"{new_chrom}\t{parts[1]}"
+                writer.write(line.encode("utf-8"))
+            if proc is not None:
+                writer.close()
+                if proc.wait() != 0:
+                    error.seek(0)
+                    detail = error.read(4096).decode(errors="replace")
+                    raise WGSExtractError(
+                        f"bgzip failed writing {output_path}: {detail}"
+                    )
+        except BaseException as exc:
+            if proc is not None:
+                terminate_trees([proc])
+                proc.wait()
+                if isinstance(exc, BrokenPipeError) and proc.poll() != 0:
+                    error.seek(0)
+                    detail = error.read(4096).decode(errors="replace")
+                    raise WGSExtractError(
+                        f"bgzip failed writing {output_path}: {detail}"
+                    ) from exc
+            raise
+        finally:
+            if proc is not None and proc.stdin is not None:
+                with suppress(OSError):
+                    proc.stdin.close()
