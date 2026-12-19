@@ -109,16 +109,20 @@ def payload(receipts: list[dict[str, Any]], *, missed: bool = False) -> dict[str
     }
 
 
-@pytest.mark.parametrize("evidence", ["missing", "mixed", "covered", "escape"])
+@pytest.mark.parametrize(
+    "evidence", ["missing", "mixed", "covered", "escape", "checkpoint"]
+)
 def test_weekly_and_publish_require_all_cases_for_measured_zero(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     evidence: str,
 ) -> None:
     receipts = [] if evidence == "missing" else [receipt()]
-    if evidence in {"covered", "escape"}:
+    if evidence in {"covered", "escape", "checkpoint"}:
         receipts.append(receipt(included=evidence != "escape", case=TEST + "::test_b"))
     report = payload(receipts, missed=evidence == "escape")
+    if evidence == "checkpoint":
+        report["escape_rate"]["attribution"] = "partial"
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report))
 
@@ -163,7 +167,7 @@ def test_weekly_and_publish_require_all_cases_for_measured_zero(
         "confirmed-escape"
         if evidence == "escape"
         else "verified-non-escape"
-        if evidence == "covered"
+        if evidence in {"covered", "checkpoint"}
         else "unresolved"
     )
 
@@ -218,8 +222,9 @@ def test_investigate_records_coverage_not_just_first_bad_replay(
     assert report["coverage"]["receipts"][0]["reproduced"] is True
 
 
-@pytest.mark.parametrize("unresolved", [False, True])
-def test_weekly_mixed_files_require_complete_receipts(unresolved: bool) -> None:
+@pytest.mark.parametrize("state", ["complete", "unresolved", "checkpoint"])
+def test_weekly_mixed_files_require_complete_receipts(state: str) -> None:
+    unresolved = state == "unresolved"
     escape = receipt(included=False)
     non_escape = receipt()
     second_test = "tests/test_beta.py"
@@ -236,7 +241,9 @@ def test_weekly_mixed_files_require_complete_receipts(unresolved: bool) -> None:
             "tests/test_gamma.py::test_c"
         ]
     report["escape_rate"]["observed_failures"] = 3 if unresolved else 2
-    report["escape_rate"]["attribution"] = "partial" if unresolved else "measured"
+    report["escape_rate"]["attribution"] = (
+        "measured" if state == "complete" else "partial"
+    )
     body = "\n".join(
         selector_escape_figures(
             [
@@ -251,7 +258,11 @@ def test_weekly_mixed_files_require_complete_receipts(unresolved: bool) -> None:
         )
     )
     assert (
-        "at least 33.33% | partial:" if unresolved else "50.00% | measured:"
+        "at least 33.33% | partial:"
+        if unresolved
+        else "at least 50.00% | partial:"
+        if state == "checkpoint"
+        else "50.00% | measured:"
     ) in body
     assert backstop.coverage_files(report)[second_test] == "verified-non-escape"
 

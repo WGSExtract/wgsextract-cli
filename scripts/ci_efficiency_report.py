@@ -355,7 +355,9 @@ def selector_escape_figures(
                 if not observed
                 else "attribution unavailable"
             )
-        elif complete_coverage(payload, observed, {miss["test"] for miss in misses}):
+        elif state == "measured" and complete_coverage(
+            payload, observed, {miss["test"] for miss in misses}
+        ):
             rate, status = (
                 f"{confirmed / observed:.2%}",
                 "measured: complete verified selector coverage receipts",
