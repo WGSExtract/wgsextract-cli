@@ -650,6 +650,15 @@ export function validatePlan(raw) {
         { code: "ERR_UNUSED_PARAMS" }
       );
     }
+    const declaresDownload =
+      consent?.kind === "download" ||
+      actions.some((action) => action.request?.path === "/api/next/references/download");
+    if (declaresDownload && (rawStep.requiresNetwork !== true || raw.requiresNetwork !== true)) {
+      throw new PlanValidationError(
+        `${stepContext} declares a download and requires requiresNetwork: true on both step and plan`,
+        { code: "ERR_DOWNLOAD_NETWORK_DECLARATION" }
+      );
+    }
     const assertions = Array.isArray(rawStep.assertions)
       ? rawStep.assertions.map((item, itemIndex) => validateAssertion(item, `${stepContext}.assertions[${itemIndex}]`))
       : rawStep.assertions === undefined

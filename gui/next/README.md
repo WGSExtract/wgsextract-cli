@@ -135,7 +135,9 @@ Run them via `npm --prefix gui/next run test:plan -- <options>`:
 - `--override <[plan-id:]key=value>`: override declared plan inputs globally or
   scoped to a specific plan ID (repeatable).
 - `--allow-network`: required opt-in for plans that declare
-  `requiresNetwork: true` (offline mode is enforced by default).
+  `requiresNetwork: true`. Offline execution is supported in mock mode only;
+  real execution is refused without `--allow-network` because browser interception
+  cannot constrain a desktop daemon's network access.
 - `--out <dir>`: output folder strictly inside `out/` for `report.json` and
   per-step logs under `steps/` (defaults to `out/next-test-plans/`).
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -126,7 +126,6 @@ test("requiresNetwork defaults to false when omitted and promotes to true if any
           route: "/next/references/genomes?genome=hg19",
           op: "ref/get",
           requiresNetwork: true,
-          consent: { kind: "download", resource: "hg19" },
         },
       ],
     })
@@ -1830,8 +1829,16 @@ test("validatePlan rejects step params that no check-inputs or submit-task actio
 test("validatePlan accepts request expectations only on click and review-consent actions", () => {
   const stepWith = (action: Record<string, unknown>) =>
     minimalValidPlan({
+      requiresNetwork: true,
       steps: [
-        { id: "ref", kind: "reference-action", route: "/next/references/genomes", op: "ref/check", actions: [action] },
+        {
+          id: "ref",
+          kind: "reference-action",
+          requiresNetwork: true,
+          route: "/next/references/genomes",
+          op: "ref/check",
+          actions: [action],
+        },
       ],
     });
   const request = { path: "/api/next/references/check", body: { file: "hg19.fa.gz", action: "verify" } };
@@ -2288,4 +2295,44 @@ test("mock bridge records submissions, estimates and reference requests per step
   bridge.clearStepOps();
   assert.deepEqual(bridge.getRequestsSince(0), []);
   assert.equal(bridge.getRequestBoundary(), boundary + 5);
+});
+
+test("download declarations cannot bypass offline network flags", () => {
+  const raw = JSON.parse(readFileSync(path.join(SHIPPED_PLANS_DIR, "aadr-2m-opt-in.json"), "utf8")) as {
+    requiresNetwork?: boolean;
+    steps: { consent?: unknown; requiresNetwork?: boolean }[];
+  };
+  for (const field of ["plan", "step", "both"]) {
+    const candidate = structuredClone(raw);
+    if (field !== "step") delete candidate.requiresNetwork;
+    if (field !== "plan") {
+      for (const step of candidate.steps) delete step.requiresNetwork;
+    }
+    assert.throws(() => validatePlan(candidate), /declares a download.*requiresNetwork/);
+  }
+  const requestOnly = structuredClone(raw);
+  for (const step of requestOnly.steps) {
+    delete step.consent;
+    delete step.requiresNetwork;
+  }
+  assert.throws(() => validatePlan(requestOnly), /declares a download.*requiresNetwork/);
+});
+
+test("offline real execution refuses a network-capable attached server before contacting it", async () => {
+  let launches = 0;
+  await assert.rejects(
+    runTestPlan({
+      planPath: path.join(SHIPPED_PLANS_DIR, "post-v063-mini-opt-in.json"),
+      mode: "real",
+      url: "http://127.0.0.1:8787",
+      _deps: {
+        startServer: () => {
+          launches++;
+          throw new Error("must not contact server");
+        },
+      },
+    }),
+    (error: unknown) => error instanceof PlanValidationError && error.code === "ERR_REAL_OFFLINE_UNSUPPORTED"
+  );
+  assert.equal(launches, 0);
 });

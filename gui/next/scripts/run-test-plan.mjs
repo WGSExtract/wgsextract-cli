@@ -498,7 +498,7 @@ function resolveChromiumPath(overridePath) {
 }
 
 function createNetworkSummary(plan, { mode, allowNetwork, externalRequestsBlocked = 0 }) {
-  const effective = !plan.requiresNetwork ? "offline" : mode === "mock" ? "mock-simulated" : "online";
+  const effective = mode === "real" && allowNetwork ? "online" : !plan.requiresNetwork ? "offline" : "mock-simulated";
   return {
     required: plan.requiresNetwork,
     allowed: allowNetwork,
@@ -507,6 +507,16 @@ function createNetworkSummary(plan, { mode, allowNetwork, externalRequestsBlocke
     consentSteps: plan.consentSteps.map((item) => ({ ...item })),
     externalRequestsBlocked,
   };
+}
+
+function assertRealExecutionPolicy({ mode, dryRun, allowNetwork }) {
+  // Browser request interception cannot constrain network requests made by the daemon.
+  if (mode === "real" && !dryRun && !allowNetwork) {
+    throw new PlanValidationError(
+      "Offline real execution is unsupported: the runner cannot enforce daemon network isolation. Use --mock, or explicitly authorize network with --allow-network.",
+      { code: "ERR_REAL_OFFLINE_UNSUPPORTED" }
+    );
+  }
 }
 
 function serializeError(error) {
@@ -648,6 +658,8 @@ export async function runTestPlan({
     mode,
     knownPlanIds,
   });
+
+  assertRealExecutionPolicy({ mode, dryRun, allowNetwork });
 
   const stepById = new Map(plan.steps.map((step) => [step.id, step]));
   const orderedSteps = plan.executionOrder.map((id) => stepById.get(id));
@@ -1024,6 +1036,8 @@ export async function runAllTestPlans({
       })
     );
   }
+
+  assertRealExecutionPolicy({ mode, dryRun, allowNetwork });
 
   let sharedServer = null;
   let sharedBrowser = null;
