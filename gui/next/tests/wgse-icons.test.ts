@@ -40,6 +40,29 @@ test("wgse icon directory matches the 16-icon set and grammar", () => {
   }
 });
 
+test("#2780: FASTQ read endpoints leave a visible gap between round caps", () => {
+  const reads = parseWgseSvg(readFileSync(`${svgDir}fastq.svg`, "utf8")).map((node) => {
+    const match = /^M([\d.]+) ([\d.]+)l(-?[\d.]+)[,\s]*(-?[\d.]+)$/.exec(node.attrs.d ?? "");
+    assert.ok(match, "Each FASTQ read must remain a straight segment");
+    const [, x, y, dx, dy] = match.map(Number);
+    assert.ok(x !== undefined && y !== undefined && dx !== undefined && dy !== undefined);
+    return [
+      [x, y],
+      [x + dx, y + dy],
+    ] as const;
+  });
+  for (const [index, read] of reads.entries()) {
+    for (const other of reads.slice(index + 1)) {
+      for (const [x, y] of read) {
+        for (const [otherX, otherY] of other) {
+          // Two 1-unit round caps plus a 1-unit clear gap at the 24-unit viewBox size.
+          assert.ok(Math.hypot(x - otherX, y - otherY) >= 3, "FASTQ read caps must stay visibly separate");
+        }
+      }
+    }
+  }
+});
+
 test("#2780: Classic file-type icons share Next geometry but retain their separate stroke weight", () => {
   for (const [classic, next] of [
     ["bam", "genome"],

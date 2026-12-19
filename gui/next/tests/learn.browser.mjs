@@ -354,3 +354,84 @@ test(
     assert.ok(inView, "The pileup opens just below the top of the reading pane");
   }
 );
+
+test("Learn genotype support responds to keyboard sliders offline and fits mobile", async (t) => {
+  const [url, browser] = await runConcurrent([startPreview(t), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const externalRequests = [];
+  await page.route(/^https?:\/\//, async (route) => {
+    if (new URL(route.request().url()).origin !== new URL(url).origin) {
+      externalRequests.push(route.request().url());
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.goto(`${url}/next/learn/variants`);
+  const diagram = page.locator('[data-diagram="genotype-support"]');
+  const reference = diagram.getByRole("slider", { name: "Reference A reads" });
+  const alternate = diagram.getByRole("slider", { name: "Alternate G reads" });
+  const state = diagram.getByRole("status");
+  await state.getByText("0/1", { exact: true }).waitFor();
+  await reference.focus();
+  await page.keyboard.press("Home");
+  await alternate.focus();
+  await page.keyboard.press("Home");
+  await state.getByText("./.", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await state.getByText("No call: fewer than two reads.", { exact: true }).waitFor();
+  await state.getByText("A: 0 reads; G: 1 read; total: 1.", { exact: true }).waitFor();
+  await page.keyboard.press("End");
+  await state.getByText("1/1", { exact: true }).waitFor();
+  await reference.focus();
+  await page.keyboard.press("End");
+  await state.getByText("0/1", { exact: true }).waitFor();
+  await alternate.focus();
+  await page.keyboard.press("Home");
+  await state.getByText("0/0", { exact: true }).waitFor();
+  assert.match(await state.innerText(), /A: 12 reads; G: 0 reads; total: 12/);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await assertMainFits(page);
+    await diagram.screenshot({ path: `../../out/2780/genotype-${colorScheme}.png` });
+  }
+  assert.deepEqual(externalRequests, []);
+});
+
+test("Learn depth and breadth presets respond to keyboard offline and fit mobile", async (t) => {
+  const [url, browser] = await runConcurrent([startPreview(t), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const externalRequests = [];
+  await page.route(/^https?:\/\//, async (route) => {
+    if (new URL(route.request().url()).origin !== new URL(url).origin) {
+      externalRequests.push(route.request().url());
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.goto(`${url}/next/learn/sequencing`);
+  const diagram = page.locator('[data-diagram="coverage-breadth"]');
+  const state = diagram.getByRole("status");
+  await state.getByText(/Illustrative genome-wide breadth.*98%/).waitFor();
+  for (const [label, breadth, description] of [
+    ["30× exome", 2, /over those targets, not the whole genome/],
+    ["2× low-pass WGS", 85, /Some positions have no reads/],
+    ["30× WGS", 98, /30 reads across the genome/],
+  ]) {
+    const button = diagram.getByRole("button", { name: label, exact: true }); // locator-guard: dynamic — preset labels are checked against the catalogue
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await state.getByText(description).waitFor();
+    assert.match(await state.innerText(), new RegExp(`${breadth}%`));
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
+    assert.ok((await button.boundingBox()).height >= 44);
+    assert.equal(await diagram.locator('button[aria-pressed="true"]').count(), 1);
+    assert.equal(await diagram.locator(".bars > span").count(), 24);
+    await assertMainFits(page);
+  }
+  for (const colorScheme of ["light", "dark"]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme });
+    await diagram.getByRole("button", { name: "30× exome", exact: true }).click();
+    await assertMainFits(page);
+    await diagram.screenshot({ path: `../../out/2780/coverage-${colorScheme}.png` });
+  }
+  assert.deepEqual(externalRequests, []);
+});

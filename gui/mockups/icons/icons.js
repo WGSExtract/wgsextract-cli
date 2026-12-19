@@ -150,7 +150,7 @@ window.WGSM_ICONS = {
  },
  "fastq": {
   "set": "wgse",
-  "body": "<path d=\"M3 6.5l7-2.5\"/><path d=\"M14 4l7 4.5\"/><path d=\"M3.5 13l7.5 2\"/><path d=\"M13.5 13l7-3\"/><path d=\"M6 20l9-2.5\"/>"
+  "body": "<path d=\"M3 6.5l7-2.5\"/><path d=\"M14 4l7 3.5\"/><path d=\"M3.5 13l7.5 2\"/><path d=\"M13.5 13l7.5-2\"/><path d=\"M6 20l9-2.5\"/>"
  },
  "file": {
   "set": "lucide",
