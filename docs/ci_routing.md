@@ -1649,6 +1649,51 @@ prints the counts. The check reserves nothing: each supervisor waits until
 its previous admission is visible before checking the next one. Concurrent
 supervisors can overshoot `--max-ready` by at most one run each.
 
+#### Admission wait evidence
+
+Every `--wait` invocation writes local JSONL evidence to
+`out/ci-admission.jsonl` (#2848): a synced request event before API calls,
+then an admitted, timeout, error or interrupted event with a UTC timestamp
+and monotonic elapsed seconds. The record includes a unique request token,
+repository, ready/dispatch mode, PR number and the PR head SHA read at request
+start (when available). A killed process leaves a pending request rather than
+disappearing from the count. One-shot checks without `--wait` do not record
+requests. This changes neither admission rules nor GitHub state.
+
+Use `--admission-log PATH` for a per-run destination. For a persistent path
+shared across worktrees, configure the local `config.toml` (or `--config PATH`):
+
+```toml
+[ci_admission]
+log = "out/ci-admission.jsonl"
+```
+
+Relative configured paths resolve beside the config file; `~` is expanded.
+Keep the log untracked and retain it when retiring a worktree, or choose a
+shared destination outside disposable worktrees. Do not rely on an Actions
+artifact alone: requests that never became runs would be missing.
+
+The command prints `Admission request: TOKEN` to stderr, preserving JSON
+stdout. After ready/dispatch produces a run, attach its ID explicitly:
+
+```sh
+python scripts/ci_admission.py --link-request TOKEN --run-id RUN_ID
+python scripts/ci_admission.py --since 2026-12-01T00:00:00Z --until 2026-12-15T00:00:00Z
+```
+
+Both commands accept the same `--config` and `--admission-log` options. Linking
+adds a local event, not an Actions change; operators must verify the run belongs
+to the recorded repository/PR/head. Dispatch records have no PR head. A link
+cannot turn a timeout into an admission or replace an existing different run.
+The report groups requests by their request time in the half-open window,
+counts admitted, timeout, error, interrupted and pending requests, and reports
+nearest-rank pre-admission p50/p90 in seconds **among admitted requests only**
+(null if none). `never_admitted` includes all other outcomes as observed when
+the report runs; pending requests may still admit later. Do not treat their
+wait as zero or mix these percentiles with runner-assignment waits. Local
+records cover only operators using this command and retained logs; they cannot
+reconstruct historical waits or automatic retries that bypass the precheck.
+
 #### macOS runner budget
 
 ARM64 macOS CI jobs use a single pinned image (`macos-26`) so there is one

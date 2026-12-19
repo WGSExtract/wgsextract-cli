@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Budget hosted runners before ready PRs and macOS dispatches (#1373, #1929).
 
-Read-only: inspects this repository's pull requests, workflow runs and jobs
+Inspects this repository's pull requests, workflow runs and jobs
 through `gh api`. Exit 0 means a PR may be marked ready; exit 3 means hold.
 Pass --pr for a priority PR to bypass the gate (hands-off and land-asap
 labels do not change capacity admission). Otherwise hold while a priority PR
@@ -27,6 +27,7 @@ from typing import Any, Protocol
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import ci_admission  # noqa: E402
 from scripts import ci_capacity_macos as macos  # noqa: E402
 
 OK = 0
@@ -417,6 +418,12 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
         "--max-interval", type=float, default=600, help="--wait backoff cap in seconds"
     )
     parser.add_argument("--json", action="store_true", help="print a JSON report")
+    parser.add_argument("--config", type=Path, default=Path("config.toml"))
+    parser.add_argument(
+        "--admission-log",
+        type=Path,
+        help="--wait JSONL evidence path; overrides config.toml",
+    )
     args = parser.parse_args(argv)
     if args.pr is not None and args.pr <= 0:
         parser.error("--pr must be a positive PR number")
@@ -424,7 +431,20 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
         parser.error("--max-ready/--timeout must be >= 0 and --interval > 0")
     if args.macos_slots < 0 or (args.dispatch_macos and args.macos_slots == 0):
         parser.error("--macos-slots must be >= 0 and positive with --dispatch-macos")
+    request: ci_admission.Request | None = None
     try:
+        if args.wait:
+            request = ci_admission.Request(
+                ci_admission.log_path(args.admission_log, args.config),
+                args.repo,
+                args.pr,
+                "dispatch-macos" if args.dispatch_macos else "ready",
+            )
+            request.record("requested")
+            print(
+                f"Admission request: {request.request_id} ({request.path})",
+                file=sys.stderr,
+            )
         repository = (
             args.repo
             or json.loads(
@@ -435,6 +455,13 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
                 )
             )["nameWithOwner"]
         )
+
+        if request is not None:
+            request.repository = repository
+            if args.pr is not None:
+                request.head_sha = api(f"repos/{repository}/pulls/{args.pr}")["head"][
+                    "sha"
+                ]
 
         def check() -> Capacity:
             return measure(
@@ -456,6 +483,12 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
             if args.wait
             else check()
         )
+        if request is not None:
+            request.finish("admitted" if capacity.ok else "timeout")
+    except KeyboardInterrupt:
+        if request is not None:
+            request.finish("interrupted")
+        return 130
     except (
         subprocess.SubprocessError,
         OSError,
@@ -463,6 +496,13 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
         KeyError,
         RuntimeError,
     ) as exc:
+        if request is not None:
+            try:
+                request.finish("error")
+            except OSError as write_error:
+                print(
+                    f"Cannot write admission evidence: {write_error}", file=sys.stderr
+                )
         print(f"Cannot read Actions capacity: {exc}", file=sys.stderr)
         return ERROR
     print(json.dumps(capacity.report(), indent=2) if args.json else capacity.summary())
