@@ -396,7 +396,18 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 		t.Fatalf("Capabilities via plan_helper: %v", err)
 	}
 	if caps == nil {
-		t.Fatalf("expected logical_cpus in capabilities: %+v", caps)
+		t.Fatalf("expected capabilities from plan_helper")
+	}
+	capsJSON, err := json.Marshal(caps)
+	if err != nil {
+		t.Fatalf("marshal capabilities: %v", err)
+	}
+	var capsFields map[string]json.RawMessage
+	if err := json.Unmarshal(capsJSON, &capsFields); err != nil {
+		t.Fatalf("decode capabilities: %v", err)
+	}
+	if _, ok := capsFields["logical_cpus"]; !ok {
+		t.Fatalf("expected logical_cpus in capabilities: %s", capsJSON)
 	}
 	wc, err := eval.ListWorkingCopies(context.Background(), pctx)
 	if err != nil {

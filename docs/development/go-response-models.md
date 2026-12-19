@@ -22,7 +22,7 @@ names match unless shown):
 - `OnlineOnlyDisclosure`, `WorkingCopyUsage`, `JobProgress`, `RepairHint`
 - `JobError`, `FailureAdvice`, `JobInvocation`, `JobOrigin`, `JobQueue`, `JobInputs`
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
-- `Job` → `JobView`, `OperationSummary`
+- `Job` → `JobView`, `OperationSummary`, `Capabilities`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
