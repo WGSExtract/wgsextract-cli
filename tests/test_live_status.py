@@ -196,17 +196,31 @@ def test_a_started_tool_has_written_everything_once_it_has_finished(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
 def test_a_timed_wait_counts_relaying_against_its_timeout(monkeypatch):
-    """The tool exits within the timeout, its relay only after it: the
-    timeout covers both, not each in turn."""
-    _slow_relays(monkeypatch, 0.35)
-    tool = ["sh", "-c", "sleep 0.15; printf 'done\\n'"]
-    with _pty_terminal() as (terminal, _side, _received):
+    """#2827: a tool's wait timeout includes draining its relayed output."""
+    relaying = threading.Event()
+    release = threading.Event()
+    with _pty_terminal() as (terminal, _side, received):
+        write = terminal.buffer.write
+
+        def held_write(data):
+            relaying.set()
+            release.wait()
+            return write(data)
+
+        # Hold the terminal I/O boundary, not a private relay implementation.
+        monkeypatch.setattr(terminal.buffer, "write", held_write)
         with live_status.LiveStatus("call small", terminal, delay=0, interval=0.01):
-            process = popen(tool)
-            with pytest.raises(subprocess.TimeoutExpired):
-                process.wait(timeout=0.25)
-            assert process.poll() is None
-            assert process.wait(timeout=5) == 0
+            process = popen(["sh", "-c", "printf 'done\\n'"])
+            try:
+                assert relaying.wait(timeout=5), "tool output did not reach the relay"
+                with pytest.raises(subprocess.TimeoutExpired):
+                    process.wait(timeout=0.01)
+                assert process.poll() is None
+            finally:
+                release.set()
+                assert process.wait(timeout=5) == 0
+        _wait_for(lambda: b"done" in received)
+    assert _screen(received.decode()) == ["done"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX process groups")
