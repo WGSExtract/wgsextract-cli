@@ -371,7 +371,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         )
 
     # Reuse what an earlier run made from these same inputs (see
-    # _microarray/reuse.py); regenerate only what changed or is missing.
+    # commands/microarray/reuse.py); regenerate only what changed or is missing.
     if not ref_vcf_tab and not aadr_panels:
         raise WGSExtractError(
             "--ref-vcf-tab is required and could not be auto-resolved."
