@@ -564,9 +564,6 @@
     padding: 0;
     list-style: none;
   }
-  .shares li {
-    text-transform: capitalize;
-  }
   .shares li::before {
     content: "";
     display: inline-block;
