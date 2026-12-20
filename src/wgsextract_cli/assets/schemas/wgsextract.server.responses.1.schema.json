@@ -677,7 +677,8 @@
         "method",
         "confidence",
         "declared"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageChromosome": {
       "type": "object",
@@ -694,7 +695,8 @@
       },
       "required": [
         "name"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageSummary": {
       "type": "object",
@@ -757,7 +759,8 @@
         "scope",
         "sampled",
         "chromosomes"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageBandRow": {
       "type": "object",

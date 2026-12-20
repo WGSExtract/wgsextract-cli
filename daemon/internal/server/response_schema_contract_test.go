@@ -814,13 +814,13 @@ func TestValidateValueAdditionalProperties(t *testing.T) {
 	}
 }
 
-func TestCoverageOutcomeRetainsOpenSummaryProperties(t *testing.T) {
+func TestCoverageOutcomeValidatesClosedSummaryProperties(t *testing.T) {
 	defs := loadServerResponsesSchemaDefs(t)
 	summary := map[string]any{
 		"job_id": "j", "scope": "whole_file", "sampled": false,
-		"chromosomes":  []any{map[string]any{"name": "chr1", "depth": 0, "extra": map[string]any{"nested": nil}}},
-		"sex_evidence": map[string]any{"value": "", "method": "", "confidence": "low", "declared": false, "extra": nil},
-		"extra":        []any{false, nil},
+		"chromosomes":  []any{map[string]any{"name": "chr1", "depth": 0}},
+		"sex_evidence": map[string]any{"value": "", "method": "", "confidence": "low", "declared": false},
+		"region":       "",
 	}
 	outcome := jobs.CoverageOutcome{Summary: summary}
 	for _, name := range []string{"CoverageSummary", "CoverageOutcome"} {
@@ -829,7 +829,7 @@ func TestCoverageOutcomeRetainsOpenSummaryProperties(t *testing.T) {
 			value = outcome
 		}
 		if err := validateAgainstSchemaDef(defs, name, decodeJSONUseNumber(t, value)); err != nil {
-			t.Fatalf("open %s rejected: %v", name, err)
+			t.Fatalf("valid %s rejected: %v", name, err)
 		}
 	}
 	encoded, err := json.Marshal(outcome)
@@ -842,6 +842,17 @@ func TestCoverageOutcomeRetainsOpenSummaryProperties(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decodeJSONUseNumber(t, roundTrip.Summary), decodeJSONUseNumber(t, summary)) {
 		t.Fatalf("summary metadata lost: %s", encoded)
+	}
+	for _, extraTarget := range []map[string]any{
+		summary,
+		summary["chromosomes"].([]any)[0].(map[string]any),
+		summary["sex_evidence"].(map[string]any),
+	} {
+		extraTarget["extra"] = nil
+		if err := validateAgainstSchemaDef(defs, "CoverageOutcome", decodeJSONUseNumber(t, outcome)); err == nil {
+			t.Fatal("unknown core coverage property accepted")
+		}
+		delete(extraTarget, "extra")
 	}
 	summary["scope"] = "unknown"
 	if err := validateAgainstSchemaDef(defs, "CoverageOutcome", decodeJSONUseNumber(t, outcome)); err == nil {

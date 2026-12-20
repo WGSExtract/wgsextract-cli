@@ -539,28 +539,32 @@ def test_library_readiness_schema_preserves_open_repair_properties() -> None:
     )
 
 
-def test_coverage_outcome_preserves_open_summary_and_closes_only_bands() -> None:
+def test_coverage_outcome_preserves_map_bytes_with_closed_core() -> None:
     from scripts import gen_go_responses
     from tests.server_contract_validation import validate
 
     defs = schema_defs()
-    for name in ("CoverageOutcome", "CoverageBands", "CoverageBandRow"):
+    for name in (
+        "CoverageOutcome",
+        "CoverageBands",
+        "CoverageBandRow",
+        "CoverageSummary",
+        "CoverageChromosome",
+        "LibrarySex",
+    ):
         assert defs[name]["additionalProperties"] is False
-    for name in ("CoverageSummary", "CoverageChromosome", "LibrarySex"):
-        assert defs[name].get("additionalProperties") is not False
     value = {
         "summary": {
             "job_id": "",
             "scope": "region",
             "sampled": False,
-            "chromosomes": [{"name": "chr1", "extra": {"nested": None}}],
-            "extra": [False, None],
+            "chromosomes": [{"name": "chr1", "depth": 0, "breadth_pct": 0}],
+            "region": "",
             "sex_evidence": {
                 "value": "",
                 "method": "",
                 "confidence": "low",
                 "declared": False,
-                "extra": None,
             },
         },
         "bands": {"n_gaps_excluded": False, "rows": [{"name": "", "fractions": []}]},
@@ -624,6 +628,40 @@ def test_coverage_outcome_preserves_open_summary_and_closes_only_bands() -> None
     ],
 )
 def test_coverage_response_schema_rejects_invalid_shapes(
+    name: str, value: dict
+) -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert not _response_validator(name).is_valid(value)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        (
+            "CoverageSummary",
+            {
+                "job_id": "",
+                "scope": "targets",
+                "sampled": False,
+                "chromosomes": [],
+                "extra": None,
+            },
+        ),
+        ("CoverageChromosome", {"name": "chr1", "extra": None}),
+        (
+            "LibrarySex",
+            {
+                "value": "",
+                "method": "",
+                "confidence": "low",
+                "declared": False,
+                "extra": None,
+            },
+        ),
+    ],
+)
+def test_coverage_core_schema_rejects_unknown_properties(
     name: str, value: dict
 ) -> None:
     from tests.server_contract_validation import _response_validator

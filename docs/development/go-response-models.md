@@ -28,7 +28,7 @@ names match unless shown):
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
 - `Job` → `JobView`, `OperationSummary`, `OperationDescription`, `Capabilities`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
-- `CoverageBandRow`, `CoverageBands`, `CoverageOutcome` (open summary retained as a map)
+- `CoverageBandRow`, `CoverageBands`, `CoverageOutcome` (summary map retained for byte compatibility)
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
 `/v1/health`. It also owns the `Operations` listing envelope, which references
@@ -332,7 +332,7 @@ bands/bands_unavailable. `parse_bands_bytes` emits n_gaps_excluded and rows, eac
 with name and fractions. `plan_helper_coverage.handle_job_coverage` independently
 builds the same outcome using verified receipts and pinned band parsing, then
 plan_helper forwards it. No producer adds another property to these three
-objects. Existing summary/chromosome/sex producers remain separate open shapes.
+objects. Summary/chromosome/sex producers are audited in the core-family section below.
 
 Current and shipped desktop readers v0.15.0, v0.16.0, v0.17.0 and v0.17.2 were
 retrieved with `git show TAG:path`. `jobs/api.ts:coverage` fetches the outcome;
@@ -355,23 +355,88 @@ coverage fields; its complete v0.15.0/v0.16.0 sources were inspected (that proxy
 is absent in v0.17.0/v0.17.2). No current app runtime outcome reader was found.
 Complete reader captures and field inventories are in the local coverage audit.
 
-**Decision:** close only CoverageOutcome, CoverageBands and CoverageBandRow under
-owner-approved Q49, after this complete producer/consumer audit. Previously
-accepted missing/wrong/null required values and unknown properties are rejected
-at the bridge. Optional known values cannot be null. CoverageSummary,
-CoverageChromosome and LibrarySex remain open: all known fields, required
-presence, arrays and enums are validated recursively, but arbitrary nested extras
-are accepted and preserved. The generator's guarded `Summary map[string]any`
-override retains those extras and zero/empty optional fields instead of silently
-narrowing to a typed summary. It fails if the schema reference changes.
+**Decision:** the outcome/bands delivery closed CoverageOutcome, CoverageBands and
+CoverageBandRow under owner-approved Q49. The core-family delivery below closes
+its three nested definitions too. The bridge validates all six recursively.
+Optional known values cannot be null. No fraction bounds, row-count constraint or
+positivity rule was added beyond the checked-in schema.
 
-Alphabetical tail fields preserve the former map writer's bytes. Optional
+Alphabetical fields preserve the former map writer's bytes. Optional
 bands_unavailable uses a pointer to retain explicit false; absent flags stay
 absent. Required band arrays preserve direct-writer null versus empty bytes,
-while the bridge requires non-null arrays. Literal snapshots include escaping,
-negative zero, wide numbers, row order and nested open extras. No fraction bounds,
-row-count constraint or positivity rule was added beyond the checked-in schema.
-Complete full/minimal generated fixtures, negative schema/parser tests, real
-Python producer validation and native/Next GET schema checks cover the contract.
-Routing browser mocks now return schema-valid outcomes rather than a success
-object with only status. This completes this tail family, not all of #2839.
+while the bridge requires non-null arrays. Complete full/minimal generated
+fixtures, negative schema/parser tests, real Python producer validation and
+native/Next GET schema checks cover the contract. Routing browser mocks return
+schema-valid outcomes and assert that coverage routes serve the requested job.
+This completes this family, not all of #2839.
+
+### Coverage core and sex audit (#2839, Q49)
+
+The native jobs and library CoverageSummary, CoverageChromosome and
+LibrarySex (jobs.SexEvidence) structs remain unchanged. Receipt extraction,
+indexed library coverage/sex lookups, scanner enrichment and person aggregation
+are recurring per-file hot paths. They receive development-time contract tests,
+not runtime schema validation or JSON adapters. The interactive Python
+JobCoverage bridge validates exact nested shapes before returning the outcome.
+
+Python coverage_results.coverage_receipt builds the four required summary fields
+and only the nine optional schema fields; _chromosomes normalizes name/depth/
+breadth_pct, and _sex_evidence and sex_receipt normalize the four sex fields.
+plan_helper_coverage uses the same receipt builder; cached summaries originate
+there, rather than arbitrary persisted response maps. library._add_facts,
+apply_observed_sex and summarize_person_sex explicitly construct those four sex
+fields. apply_coverage_enrichment attaches normalized coverage summaries.
+Native jobs/coverage.go extracts the same summary/chromosome fields; jobs/sex.go
+normalizes observed evidence from coverage, detection and microarray receipts.
+server/library_coverage.go converts these types without adding properties.
+library/mygenomes.go:factToSexEvidence constructs catalog evidence,
+people.go:SummarizePersonSex constructs person evidence, and types.go clones and
+redacts the same fields. No producer adds an unknown property. Normalization,
+sex interpretation, remote redaction and existing eligibility rules are unchanged.
+
+Current and shipped readers v0.15.0, v0.16.0, v0.17.0 and v0.17.2 were inspected
+using full git-show source captures and per-tag inventories. Independent readers:
+
+| Reader | Core fields consumed |
+| --- | --- |
+| coverage/CoverageFacts.svelte | mean_depth, depth_method, mapped_pct, read_length, paired |
+| coverage/ChromosomeDepth.svelte and model.ts | chromosomes (name/depth/breadth_pct), depth_method, breadth_method, mean_depth, scope |
+| routes/library/PersonCoverage.svelte | sampled, chromosomes; separate file/person sex evidence for value/confidence/declared |
+| routes/library/FileRow.svelte and model.ts | mean_depth, depth_method, mapped_pct |
+| routes/library/person-summary.ts | mean_depth for ranking and display |
+| routes/library/PersonSex.svelte | observed_sex value/method/confidence/declared and declared sex_evidence |
+| sample-sex.ts and its library, guided, batch and Tools callers | person/file/y_sex_evidence value/method/confidence/declared |
+| jobs/JobRelatedness.svelte | person/file sex evidence via sample-sex helpers |
+| tools/source-properties.ts | observed/file/person sex-evidence value (v0.17.0/v0.17.2 and current; absent in earlier tags) |
+
+library.ts preserves nested coverage and sex evidence while projecting native
+file metadata to desktop display values. The presentation readers above are in
+all four releases except the noted Tools source-properties addition. The
+separate Tools receipt path hosts JobCoverage and its CoverageFacts/ChromosomeDepth
+components in all four releases; Tools source selection additionally uses the
+sample-sex helpers and, in later releases, source-properties. JobCoverage and its
+facts/chromosome presentation do not read summary.sex_evidence; later model
+declarations are not runtime consumption. Gene coverage and detection-job result
+metrics are separate contracts. No app runtime core-model reader or shipped
+reader requiring unknown core properties was found.
+
+**Decision:** close CoverageSummary, CoverageChromosome and LibrarySex with
+additionalProperties: false under owner-approved Q49 after this audit. Unknown
+properties were formerly schema-valid; they now fail development-time validation
+and the interactive bridge. Requiredness, enums, numeric constraints and native
+producer bytes are unchanged. Duplicate nested keys are rejected by the bridge;
+its established top-level last-summary-wins behavior is retained.
+
+CoverageOutcome.Summary deliberately remains map[string]any, as approved after
+reviewing byte compatibility: native receipt structs have non-alphabetical field
+order and omit an empty region, while the outcome map alphabetically orders
+nested keys and preserves region:"". Reusing the native struct would change
+bytes; introducing duplicate core types would create drift risk. The map is not
+an open-shape fallback: all its keys and values are validated against the closed
+core definitions at the bridge and in contract tests. Its generator override
+still guards the CoverageSummary reference. Literal outcome snapshots retain
+optional zero/false/empty values, negative zero, wide numbers and escaping.
+Complete native jobs/library full/minimal fixtures and real enriched library GET
+responses validate the closed core definitions. Real Python receipt, chromosome,
+sex, enrichment and aggregation producers validate too. No native hot-path gate
+was added. This is a partial delivery of #2839.
