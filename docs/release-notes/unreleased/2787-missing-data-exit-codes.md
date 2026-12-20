@@ -12,6 +12,6 @@
   including a malformed or unreadable install receipt, remain failures with
   exit code `1`. The gnomAD SV recovery commands preserve the reference-library
   destination with `--ref`. Some other missing-data checks, including
-  missing tracks during `annotate regulatory` or `annotate gtex` and missing
-  tables during `data check gnomad-sv`, still exit with code `1`
+  missing tracks during `annotate regulatory` or `annotate gtex`, still exit
+  with code `1`
   ([#2787, Product UX and docs audit](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).

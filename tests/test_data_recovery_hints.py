@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateGnomadSvParams
 from wgsextract_cli.api.data import DataCheckParams, DataGetParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
@@ -94,6 +95,81 @@ def test_sv_frequency_missing_table_is_prerequisite_with_data_get_hint(tmp_path,
     assert result.error.code == "public_data_missing"
     args = _parse_recovery_hint(str(error.value))
     assert args.dataset == "gnomad-sv"
+    assert args.ref is not None
+    assert Path(args.ref) == root
+
+
+@pytest.mark.parametrize(
+    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
+)
+def test_data_check_gnomad_sv_missing_table_is_prerequisite(tmp_path, source, build):
+    root = tmp_path / "library's folder"
+    root.mkdir()
+    params = DataCheckParams(dataset="gnomad-sv", source=source, build=build, ref=root)
+    result = api.data.check(params, check=False)
+
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "public_data_missing"
+    cat = gnomad_sv.catalogue(source, build)
+    assert cat is not None
+    assert f"{cat.label} ({cat.build})" in result.error.message
+    args = _parse_recovery_hint(result.error.message)
+    assert args.dataset == "gnomad-sv"
+    assert args.source == source
+    assert args.build == build
+    assert args.ref is not None
+    assert Path(args.ref) == root
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
+)
+@pytest.mark.parametrize(
+    "damage",
+    ["table-only", "receipt-only", "index-only", "missing-index", "invalid-receipt"],
+)
+def test_data_check_gnomad_sv_incomplete_install_remains_failure(
+    tmp_path, source, build, damage
+):
+    root = tmp_path / "library's folder"
+    cat = gnomad_sv.catalogue(source, build)
+    assert cat is not None
+    table = gnomad_sv.folder(str(root)) / cat.table
+    table.parent.mkdir(parents=True)
+    if damage in ("table-only", "missing-index", "invalid-receipt"):
+        table.write_bytes(b"original table")
+    if damage in ("index-only", "invalid-receipt"):
+        table.with_name(f"{table.name}.tbi").touch()
+    if damage in ("receipt-only", "missing-index", "invalid-receipt"):
+        receipt = gnomad_sv.receipt_path(table)
+        receipt.write_text(
+            "not JSON"
+            if damage == "invalid-receipt"
+            else json.dumps(
+                {
+                    "sources": [f.sha256 for f in cat.files],
+                    "sha256": hashlib.sha256(b"original table").hexdigest(),
+                }
+            ),
+            encoding="utf-8",
+        )
+    result = api.data.check(
+        DataCheckParams(dataset="gnomad-sv", source=source, build=build, ref=root),
+        check=False,
+    )
+
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None
+    assert f"{cat.label} ({cat.build})" in result.error.message
+    args = _parse_recovery_hint(result.error.message)
+    assert args.dataset == "gnomad-sv"
+    assert args.source == source
+    assert args.build == build
     assert args.ref is not None
     assert Path(args.ref) == root
 

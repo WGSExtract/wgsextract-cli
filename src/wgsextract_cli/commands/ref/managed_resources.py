@@ -1,6 +1,7 @@
 """Local inventory and targeted verification for reference library resources."""
 
 import json
+import shlex
 import stat
 import subprocess
 from collections.abc import Iterable, Iterator
@@ -28,6 +29,7 @@ from wgsextract_cli.core.bigwig_resources import open_bigwig, verify_library_big
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.cytobands import cytoband_path
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
@@ -657,8 +659,28 @@ def verify_resource(
             )
         for cat in catalogues:
             if not gnomad_sv.installed(library, cat.source, cat.build):
-                raise WGSExtractError(
-                    f"{cat.label} ({cat.build}) is missing or incomplete."
+                table = gnomad_sv.folder(library) / cat.table
+                hint = (
+                    "\nTo fix this, run: wgsextract data get gnomad-sv "
+                    f"--source {cat.source} --build {cat.build} "
+                    f"--ref {shlex.quote(library)}"
+                )
+                if any(
+                    path.exists()
+                    for path in (
+                        table,
+                        gnomad_sv.receipt_path(table),
+                        Path(f"{table}.tbi"),
+                    )
+                ):
+                    raise WGSExtractError(
+                        f"{cat.label} ({cat.build}) install is damaged or incomplete."
+                        f"{hint}"
+                    )
+                raise CodedError(
+                    PUBLIC_DATA_MISSING,
+                    f"REQUIRED DATA MISSING: {cat.label} ({cat.build}) is not installed."
+                    f"{hint}",
                 )
     elif kind == "imputation":
         from wgsextract_cli.core import imputation_panel
