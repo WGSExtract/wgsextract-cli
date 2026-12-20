@@ -754,7 +754,7 @@ motifs, so `--context all` turns combining off, and asking for both is an error.
 Before modkit runs, the CLI samples 200 primary reads. If none carries MM/ML
 tags it stops and explains why: the basecaller had no modified-base model, or
 the reads were realigned through FASTQ without keeping the tags. `wgsextract
-realign` keeps them. A partly tagged input only warns. Short-read input
+reads realign` keeps them. A partly tagged input only warns. Short-read input
 (Illumina, Ultima, DNBSEQ) is refused, because bisulfite and EM-seq data need a
 conversion-aware aligner. Input whose platform cannot be told runs with a
 warning, as long as it carries the tags.

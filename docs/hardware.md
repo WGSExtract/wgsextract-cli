@@ -999,7 +999,7 @@ below 20) and 2.1% more kept their place with a different MAPQ. So it is
 never chosen automatically and the run raises the `bwa_mem3_fast` warning.
 
 Parity on the M1 Pro (SHA-256 of the records, `@PG` aside): `wgsextract
-align` gave the same BAM records with `wgse-bwa-mem3` standing in as with bwa
+reads align` gave the same BAM records with `wgse-bwa-mem3` standing in as with bwa
 and bwa-mem2 on the fake genome, on the same genome with three ALT contigs
 (ALT-aware through `<ref>.alt`) and on 5M HG002 read pairs on hs38; see
 [#542](https://github.com/WGSExtract/wgsextract-cli/issues/542).

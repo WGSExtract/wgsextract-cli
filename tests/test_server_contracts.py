@@ -2084,3 +2084,42 @@ def test_library_readiness_python_catalog_producer_matches_closed_schema(
     assert readiness["catalog_reference"] == "missing"
     assert readiness["reference_download_bytes"] == 4294967296
     validate(readiness, "LibraryReadiness")
+
+
+def test_coverage_core_python_producers_match_closed_schema() -> None:
+    from wgsextract_cli.server.coverage_results import _chromosomes, _sex_evidence
+    from wgsextract_cli.server.library import (
+        apply_coverage_enrichment,
+        apply_observed_sex,
+        summarize_person_sex,
+    )
+
+    chromosomes = _chromosomes({"breadth": {"chr1": 0}}, False)
+    assert chromosomes == [{"name": "chr1", "breadth_pct": 0}]
+    validate(chromosomes[0], "CoverageChromosome")
+    evidence = _sex_evidence({"sex": "Male", "sex_confidence": "high"}, {})
+    assert evidence is not None and evidence["declared"] is False
+    validate(evidence, "LibrarySex")
+    file = {
+        "id": "f",
+        "name": "a.bam",
+        "kind": "BAM",
+        "size_bytes": 0,
+        "status": "ready",
+    }
+    assert apply_observed_sex(file, evidence)
+    validate(file["observed_sex"], "LibrarySex")
+    validate(file["sex_evidence"], "LibrarySex")
+    person = {"id": "p", "name": "Alice", "files": [file]}
+    summarize_person_sex(person)
+    validate(person["sex_evidence"], "LibrarySex")
+    summary = {
+        "job_id": "j",
+        "scope": "whole_file",
+        "sampled": False,
+        "chromosomes": chromosomes,
+        "sex_evidence": evidence,
+    }
+    apply_coverage_enrichment([person], [], {"f": summary})
+    assert file["coverage"] is summary
+    validate(file["coverage"], "CoverageSummary")

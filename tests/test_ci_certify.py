@@ -1636,7 +1636,8 @@ def test_2820_host_probe_captures_output_and_closes_stdin(exit_code: int) -> Non
         "print('stdout'); print('stderr', file=sys.stderr); "
         f"sys.exit({exit_code})",
     ]
-    # This checks I/O, not interpreter startup speed on a loaded hosted runner.
+    # contract: The shared timeout is an outer safety bound, not a startup-speed
+    # assertion; this test checks stdin EOF and captured output on loaded runners.
     if exit_code:
         with pytest.raises(subprocess.CalledProcessError) as caught:
             ci_certify_inputs.run_host_probe(

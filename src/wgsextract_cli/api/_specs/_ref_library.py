@@ -24,13 +24,9 @@ class _InLibrary:
 
     def library(self) -> Path:
         """The library folder the operation installs into or reads."""
-        from wgsextract_cli.core.ref_library.assets import (
-            reference_library_of,
-            resolve_reference_library,
-        )
+        from wgsextract_cli.core.ref_library.assets import library_named_by
 
-        ref = reference_library_of(self.ref) if self.ref else None
-        return Path(resolve_reference_library(ref))
+        return Path(library_named_by(self.ref))
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         if self.ref is not None:

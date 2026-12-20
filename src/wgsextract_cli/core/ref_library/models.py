@@ -30,7 +30,7 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
 from wgsextract_cli.core.vcf_header import attributes
 
 _VCF_CONTIG_PREFIX = "##contig=<"
-_CHM13_V2_SIGNATURE = "ed9f80c8e04c461cba35dd1b85a2e2e8"
+CHM13_V2_SIGNATURE = "ed9f80c8e04c461cba35dd1b85a2e2e8"
 CHM13_CHRY_MASKED_MD5 = "dd7264df17e7e4a4dac5b0f1f19dcfe0"
 CHM13_CHRY_UNMASKED_MD5 = "775564f397e3690ae4e4f0372537ff49"
 
@@ -177,7 +177,7 @@ def identify_reference(
 
     if signature and signature in REFERENCE_MODELS:
         name, _catalog_mito, fasta = REFERENCE_MODELS[signature]
-        if signature == _CHM13_V2_SIGNATURE:
+        if signature == CHM13_V2_SIGNATURE:
             name, fasta = _disambiguate_chm13_v2(header, reference_fasta)
         mito = _mito(header, lengths, reference_fasta)
         return ReferenceModel(

@@ -209,9 +209,10 @@ results as an estimate for comparison, not as a replacement for a lab test.
 
 ## Opt-in extended subset
 
-`--panel extended` (also included in `--panel all`) adds 42 single-copy HipSTR
-cores to the legacy panel, including nine substitution-interrupted cores.
-See the [user guide](../../../../docs/lineage.md#extended-y-str-panel-42-locus-subset)
+`--panel extended` (also included in `--panel all`) adds 47 single-copy HipSTR
+cores to the legacy panel, including nine substitution-interrupted cores and
+four single-row cores made of motif blocks, counted the same way.
+See the [user guide](../../../../docs/lineage.md#extended-y-str-panel-47-locus-subset)
 for the marker list and limits. These are uncalibrated core counts, not vendor
 alleles; the extra markers have no FTDNA CSV columns or NIST values.
 The default Y-111 tables and conventions are unchanged.
@@ -229,8 +230,12 @@ pixi run python -m scripts.build_ystr_extended_panel \
 
 The indexed FASTAs must already exist. The builder is offline unless explicitly
 passed `--download` to fetch the public HipSTR table. It rejects a table whose
-SHA-256 differs from the pin, ambiguous cross-build placements, and reference
-tracts over 95 bases. `minimum_reference_span_bp` includes both 14-base flanks;
+SHA-256 differs from the pin, mixed repeat periods, non-integer HipSTR counts,
+overlapping widened parts and reference tracts over 95 bases. A locus without
+exactly one homologous placement on every build, counted across all anchor
+lengths and both strands, is dropped and recorded with its reason
+in `provenance.json` under `dropped_loci`. `minimum_reference_span_bp` includes both 14-base flanks;
 expanded alleles can need longer reads. This is a geometric read requirement,
 not a measured accuracy or mapping-uniqueness claim. Full-data qualification,
-the other 63 rights-cleared families and paired vendor calibration remain undone.
+the remaining compound and multicopy loci and paired vendor calibration remain undone.
+The builder refuses to write anything when every candidate is dropped.
