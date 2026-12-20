@@ -725,9 +725,6 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 		writeJobsError(w, err, jobServerErrorShape)
 		return
 	}
-	if !local {
-		outcome = projectSavedArtifactForRemote("coverage", outcome)
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, outcome)
 }

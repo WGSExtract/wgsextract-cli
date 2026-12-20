@@ -29,6 +29,7 @@ names match unless shown):
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
 - `Job` → `JobView`, `OperationSummary`, `OperationDescription`, `Capabilities`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
+- `CoverageBandRow`, `CoverageBands`, `CoverageOutcome` (open summary retained as a map)
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
 `/v1/health`. It also owns the `Operations` listing envelope, which references
@@ -317,6 +318,64 @@ schema-valid unknown envelope properties now fail development-time validation;
 there is no new runtime validation gate or JSON adapter. Requiredness, enums,
 nullable behavior (optional non-null values), nested RepairHint openness and
 native producer output remain unchanged. This does not complete #2839.
+
+
+### Coverage outcome and bands audit (#2839, Q49)
+
+`jobs.CoverageOutcome`, `CoverageBands` and `CoverageBandRow` are generated and
+used directly by `JobWorkflowEvaluator`, its concurrency limiter and the native
+and Next coverage GET writers. This is an interactive Python preflight response,
+not native per-file enrichment: exact validation runs at the bridge. No runtime
+validation was added to native library scanning or receipt enrichment.
+
+Python `coverage_results.coverage_outcome` builds the required summary and optional
+bands/bands_unavailable. `parse_bands_bytes` emits n_gaps_excluded and rows, each
+with name and fractions. `plan_helper_coverage.handle_job_coverage` independently
+builds the same outcome using verified receipts and pinned band parsing, then
+plan_helper forwards it. No producer adds another property to these three
+objects. Existing summary/chromosome/sex producers remain separate open shapes.
+
+Current and shipped desktop readers v0.15.0, v0.16.0, v0.17.0 and v0.17.2 were
+retrieved with `git show TAG:path`. `jobs/api.ts:coverage` fetches the outcome;
+`jobs/JobResult.svelte` hosts `coverage/JobCoverage.svelte`. That component reads
+summary, bands and bands_unavailable, with band n_gaps_excluded, rows, row name
+and fractions. Summary presentation delegates to CoverageFacts and ChromosomeDepth,
+which read depth, mapped percentage, read properties and chromosome fields,
+not summary.sex_evidence. JobCoverage does not read sex evidence either. All four
+releases use these same outcome and band fields. Optional sex evidence remains
+preserved and recursively validated, but no audited coverage presentation reader
+consumes it. The v0.17.0/v0.17.2 coverage models declare that optional field;
+the v0.15.0/v0.16.0 models do not. A model declaration is not runtime consumption.
+The independent Tools path is
+`tools/JobReceipt.svelte` → JobCoverage → jobs/api.ts:coverage; it exists in all
+four releases and uses the same response, not an artifact-reader projection.
+Tools gene coverage is a different gene report, not CoverageOutcome. Library
+coverage readers consume CoverageSummary, not this outcome envelope. The older
+app job-server proxy forwards authenticated response bodies without interpreting
+coverage fields; its complete v0.15.0/v0.16.0 sources were inspected (that proxy
+is absent in v0.17.0/v0.17.2). No current app runtime outcome reader was found.
+Complete reader captures and field inventories are in the local coverage audit.
+
+**Decision:** close only CoverageOutcome, CoverageBands and CoverageBandRow under
+owner-approved Q49, after this complete producer/consumer audit. Previously
+accepted missing/wrong/null required values and unknown properties are rejected
+at the bridge. Optional known values cannot be null. CoverageSummary,
+CoverageChromosome and LibrarySex remain open: all known fields, required
+presence, arrays and enums are validated recursively, but arbitrary nested extras
+are accepted and preserved. The generator's guarded `Summary map[string]any`
+override retains those extras and zero/empty optional fields instead of silently
+narrowing to a typed summary. It fails if the schema reference changes.
+
+Alphabetical tail fields preserve the former map writer's bytes. Optional
+bands_unavailable uses a pointer to retain explicit false; absent flags stay
+absent. Required band arrays preserve direct-writer null versus empty bytes,
+while the bridge requires non-null arrays. Literal snapshots include escaping,
+negative zero, wide numbers, row order and nested open extras. No fraction bounds,
+row-count constraint or positivity rule was added beyond the checked-in schema.
+Complete full/minimal generated fixtures, negative schema/parser tests, real
+Python producer validation and native/Next GET schema checks cover the contract.
+Routing browser mocks now return schema-valid outcomes rather than a success
+object with only status. This completes this tail family, not all of #2839.
 
 
 ### Working-copy inventory and removal audit (#2839, Q49)

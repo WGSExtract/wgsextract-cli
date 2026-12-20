@@ -539,6 +539,98 @@ def test_library_readiness_schema_preserves_open_repair_properties() -> None:
     )
 
 
+def test_coverage_outcome_preserves_open_summary_and_closes_only_bands() -> None:
+    from scripts import gen_go_responses
+    from tests.server_contract_validation import validate
+
+    defs = schema_defs()
+    for name in ("CoverageOutcome", "CoverageBands", "CoverageBandRow"):
+        assert defs[name]["additionalProperties"] is False
+    for name in ("CoverageSummary", "CoverageChromosome", "LibrarySex"):
+        assert defs[name].get("additionalProperties") is not False
+    value = {
+        "summary": {
+            "job_id": "",
+            "scope": "region",
+            "sampled": False,
+            "chromosomes": [{"name": "chr1", "extra": {"nested": None}}],
+            "extra": [False, None],
+            "sex_evidence": {
+                "value": "",
+                "method": "",
+                "confidence": "low",
+                "declared": False,
+                "extra": None,
+            },
+        },
+        "bands": {"n_gaps_excluded": False, "rows": [{"name": "", "fractions": []}]},
+        "bands_unavailable": False,
+    }
+    validate(value, "CoverageOutcome")
+    validate(value["summary"], "CoverageSummary")
+    defs["CoverageOutcome"]["properties"]["summary"] = {"type": "string"}
+    with pytest.raises(ValueError, match="summary reference"):
+        gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("CoverageOutcome", {}),
+        ("CoverageOutcome", {"summary": None}),
+        (
+            "CoverageOutcome",
+            {
+                "summary": {
+                    "job_id": "",
+                    "scope": "unknown",
+                    "sampled": False,
+                    "chromosomes": [],
+                }
+            },
+        ),
+        (
+            "CoverageOutcome",
+            {
+                "summary": {
+                    "job_id": "",
+                    "scope": "whole_file",
+                    "sampled": False,
+                    "chromosomes": [],
+                },
+                "bands_unavailable": None,
+            },
+        ),
+        (
+            "CoverageOutcome",
+            {
+                "summary": {
+                    "job_id": "",
+                    "scope": "whole_file",
+                    "sampled": False,
+                    "chromosomes": [],
+                },
+                "extra": True,
+            },
+        ),
+        ("CoverageBands", {"rows": []}),
+        ("CoverageBands", {"n_gaps_excluded": False}),
+        ("CoverageBands", {"n_gaps_excluded": False, "rows": None}),
+        ("CoverageBands", {"n_gaps_excluded": False, "rows": [], "extra": None}),
+        ("CoverageBandRow", {"name": ""}),
+        ("CoverageBandRow", {"fractions": []}),
+        ("CoverageBandRow", {"name": "", "fractions": [None]}),
+        ("CoverageBandRow", {"name": "", "fractions": [], "extra": None}),
+    ],
+)
+def test_coverage_response_schema_rejects_invalid_shapes(
+    name: str, value: dict
+) -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert not _response_validator(name).is_valid(value)
+
+
 @pytest.mark.parametrize(
     "name", ["WorkingCopyView", "WorkingCopies", "WorkingCopyRemoved"]
 )

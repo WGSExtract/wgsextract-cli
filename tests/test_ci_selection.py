@@ -4121,3 +4121,70 @@ def test_2836_private_server_read_modules_select_real_consumers(
     selected = select_tests([path], repository=ROOT)
     assert isinstance(selected, list)
     assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vep_resources.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vep_run.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vcf_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_vep_rs.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_data_recovery_hints.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+    ],
+)
+def test_2836_vep_data_resource_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/data_resources/acmg_data.py",
+            "tests/test_ref_acmg_data.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/cytobands.py",
+            "tests/test_cytobands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/gtex.py",
+            "tests/test_gtex.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/regulatory.py",
+            "tests/test_regulatory.py",
+        ),
+    ],
+)
+def test_2836_reference_dataset_modules_select_behavior_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected

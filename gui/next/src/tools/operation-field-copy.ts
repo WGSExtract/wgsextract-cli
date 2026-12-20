@@ -126,6 +126,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "library/examples": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
   },
   long_read: {
+    "call/cnv": ["next.data.field.long-read-data", "next.data.field.cnv-long-read-help"],
     ...forOps(["reads/align", "reads/realign"], ["next.data.field.long-read"]),
     ...forOps(["call/all", "call/sv"], svLongRead),
   },
@@ -271,6 +272,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "call/all": ["next.data.recipe.what-to-call"],
   },
   vcf_input: {
+    "call/cnv": ["next.data.recipe.variant-file", "next.data.field.cnv-vcf-help"],
     ...forOps(
       [
         "health/acmg",
@@ -319,6 +321,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
 
 // Operation-specific detail for field names that mean the same in every operation.
 export const operationRefinements: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  "call/cnv": {
+    bin_size: ["next.data.field.bin-size", "next.data.field.cnv-bin-size-help"],
+  },
   "qc/segments": {
     input2: ["next.data.recipe.second-single-sample-vcf"],
   },

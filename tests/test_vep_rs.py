@@ -37,8 +37,8 @@ from tests.vep_pgs_helpers import (
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.api.data import DataCheckParams, DataGetParams, DataRemoveParams
-from wgsextract_cli.commands import _vep_rs_cache
-from wgsextract_cli.commands._vep_rs_cache import (
+from wgsextract_cli.commands.data_resources import vep_rs_cache as _vep_rs_cache
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _CORE_TABLES,
     _VARIATION_TABLES,
     _expected_sums,
@@ -588,7 +588,7 @@ def _gz(data: bytes) -> bytes:
 def _ensembl_files_cached() -> tuple[tuple[str, bytes], ...]:
     """The files `data get vep --engine vep-rs --no-variations` fetches, as
     Ensembl lays them out: the fixture gene and genome, and empty tables."""
-    from wgsextract_cli.commands import _vep_rs_cache as rc
+    from wgsextract_cli.commands.data_resources import vep_rs_cache as rc
 
     files = {
         "release-116/gff3/homo_sapiens/Homo_sapiens.GRCh38.116.gff3.gz": _gz(
@@ -640,7 +640,7 @@ def test_download_builds_the_vep_rs_cache_from_ensembl_files(
     tmp_path, monkeypatch, vep_server, offline_resume_1591
 ):
     from tests.disk_volumes import Volumes
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     # Room for a real build, whatever the test machine has.
     Volumes(monkeypatch).free[tmp_path] = 100
@@ -691,7 +691,7 @@ def test_download_fails_when_ensembl_checksums_are_unreadable(
 ):
     """Copilot review on #626: without the listing a missing file can't be
     told from a lost one, so nothing is built."""
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     vep_server.files.update(
         {k: v for k, v in _ensembl_files().items() if not k.endswith("CHECKSUMS")}
@@ -812,7 +812,7 @@ def test_download_refuses_a_cache_folder_without_room_for_the_build(
     cache is complete, so a folder without room is refused before any
     download."""
     from tests.disk_volumes import Volumes
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     volumes = Volumes(monkeypatch)
     volumes.free[tmp_path] = 5
@@ -836,7 +836,7 @@ def test_a_failed_download_is_reported_not_the_ones_it_stopped(
     """#626 review: when a later file fails its checksum, the downloads it
     stops must not be reported in its place."""
     from tests.disk_volumes import Volumes
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     Volumes(monkeypatch).free[tmp_path] = 100
     files = _ensembl_files()
@@ -934,7 +934,7 @@ def _chm13_files(**override: bytes) -> dict[str, bytes]:
 
 def _download_chm13(tmp_path, monkeypatch, vep_server, files):
     from tests.disk_volumes import Volumes
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     Volumes(monkeypatch).free[tmp_path] = 100
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)

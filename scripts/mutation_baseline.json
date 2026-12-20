@@ -247,8 +247,8 @@
       ],
       "killed": 8
     },
-    "src/wgsextract_cli/commands/_vep_rs_cache.py": {
-      "module": "src/wgsextract_cli/commands/_vep_rs_cache.py",
+    "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py": {
+      "module": "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
       "sha256": "9126e62c3e071ea3c4ec1050c419e85c93650a6d42423b99856920bbaf185c19",
       "tests": [
         "tests/test_vep_rs.py"
