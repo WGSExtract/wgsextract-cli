@@ -345,6 +345,7 @@ def analyze_dfasta_file(
     )
     if is_haploid and not assembly_type:
         assembly_type = "haploid"
+    strict_haploid = (format_version or "").startswith("wgse-haploid-fasta/")
     target_tag = meta.get("target") or None
     haplotype_tag = meta.get("haplotype") or None
     assembly_date = meta.get("assembly_date") or None
@@ -457,7 +458,8 @@ def analyze_dfasta_file(
     known_names: set[str] = set()
     active_main: _ContigAccum | None = None
     active_main_is_x = False
-    active_ins: tuple[FastaHeader, str, int] | None = None  # (header, chrom, len)
+    # Keep only counters for insertion bodies, not their sequences.
+    active_ins: tuple[FastaHeader, str, int, int] | None = None
     ins_total = 0
     ins_ln_failed = False
     any_ln_checked = False
@@ -485,7 +487,12 @@ def analyze_dfasta_file(
         nonlocal active_ins, ins_ln_failed, any_ln_checked
         if active_ins is None:
             return
-        hdr, _chrom, actual = active_ins
+        hdr, _chrom, actual, non_acgt = active_ins
+        if non_acgt:
+            issues.append(
+                f"Insertion contig '{hdr.name}' has {non_acgt:,} non-ACGT character(s) "
+                "in a guaranteed-haploid .hfna file."
+            )
         declared = _parse_optional_int(hdr.modifiers.get("LN"))
         if declared is not None:
             any_ln_checked = True
@@ -512,7 +519,7 @@ def analyze_dfasta_file(
                         ins_chrom, ins_pos = anchor
                         ins_total += 1
                         ins_anchors.append((ins_chrom, ins_pos, hdr.name))
-                        active_ins = (hdr, ins_chrom, 0)
+                        active_ins = (hdr, ins_chrom, 0, 0)
                     else:
                         base_chrom, reg_start1, reg_end1 = parse_region_spec(
                             hdr.name, known_contigs=known_names, strict=False
@@ -548,8 +555,12 @@ def analyze_dfasta_file(
                         if buf_bytes >= _CHUNK_BUFFER_BYTES:
                             _flush_buf()
                     elif active_ins is not None:
-                        hdr, ins_chrom, cur_len = active_ins
-                        active_ins = (hdr, ins_chrom, cur_len + len(stripped))
+                        hdr, ins_chrom, cur_len, non_acgt = active_ins
+                        if strict_haploid:
+                            non_acgt += len(stripped) - sum(
+                                stripped.count(base) for base in _HOM_UPPER
+                            )
+                        active_ins = (hdr, ins_chrom, cur_len + len(stripped), non_acgt)
             _flush_buf()
             _finish_ins()
     except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
@@ -625,11 +636,7 @@ def analyze_dfasta_file(
             issues.append(
                 f"Contig '{acc.header.name}' has {acc.invalid_chars:,} invalid character(s)."
             )
-        if (
-            is_haploid
-            and (format_version or "").startswith("wgse-haploid-fasta/")
-            and (acc.het_snv > 0 or acc.het_del > 0)
-        ):
+        if is_haploid and strict_haploid and (acc.het_snv > 0 or acc.het_del > 0):
             issues.append(
                 f"Contig '{acc.header.name}' has {acc.het_snv + acc.het_del:,} "
                 "diploid ambiguity code(s) in a guaranteed-haploid .hfna file."

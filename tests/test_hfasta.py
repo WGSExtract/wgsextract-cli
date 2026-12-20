@@ -906,3 +906,55 @@ def test_consensus_hfasta_multisample_alignment_isolates_mpileup_from_high_depth
             res_cohort.metrics["called_del_bases"]
             == res_solo.metrics["called_del_bases"]
         )
+
+
+@pytest.mark.parametrize("compress", [False, True], ids=["plain", "gzip"])
+@pytest.mark.parametrize("insertion", ["RY", "BD", "AN", "A-", "ac", "A?", "AC"])
+def test_hfasta_inspect_checks_strict_insertion_alphabet(
+    tmp_path: Path, compress: bool, insertion: str
+) -> None:
+    text = (
+        f">chrM [LN=4] [format={HAPLOID_FASTA_FORMAT_VERSION}] [assembly_type=haploid]\n"
+        "AcGT\n"
+        f">chrM_2 [LN=2] [anchor=chrM:2]\n{insertion[0]}\n{insertion[1]}\n"
+    )
+    hfna = tmp_path / ("sample.hfna.gz" if compress else "sample.hfna")
+    if compress:
+        hfna.write_bytes(gzip.compress(text.encode("ascii"), mtime=0))
+    else:
+        hfna.write_text(text, encoding="ascii")
+
+    result = api.inspect.inspect(InspectParams(input=hfna, detailed=True, html=False))
+
+    assert result.exit_code == 0
+    assert result.details is not None
+    issues = result.details["integrity_issues"]
+    if insertion == "AC":
+        assert issues == []
+    else:
+        assert any(
+            "Insertion contig 'chrM_2'" in issue and "non-ACGT" in issue
+            for issue in issues
+        )
+    assert result.details["insertion_contig_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("suffix", "assembly_type"), [("dfna", "diploid"), ("hfna", "haploid")]
+)
+def test_hfasta_inspect_preserves_legacy_diploid_insertion_encoding(
+    tmp_path: Path, suffix: str, assembly_type: str
+) -> None:
+    fasta = tmp_path / f"sample.{suffix}"
+    fasta.write_text(
+        ">chrM [LN=4] [format=wgse-diploid-fasta/1] "
+        f"[assembly_type={assembly_type}]\nAcGT\n"
+        ">chrM_2 [LN=2] [anchor=chrM:2]\nRY\n",
+        encoding="ascii",
+    )
+
+    result = api.inspect.inspect(InspectParams(input=fasta, detailed=True, html=False))
+
+    assert result.exit_code == 0
+    assert result.details is not None
+    assert result.details["integrity_issues"] == []
