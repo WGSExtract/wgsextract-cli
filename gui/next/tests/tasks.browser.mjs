@@ -1538,27 +1538,34 @@ test(
     const libraryWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
     assert.ok(libraryWidth > 1200, `Expected Library .page width > 1200px at 1920px viewport, got ${libraryWidth}`);
 
-    // 2. Person page widens and integrates Choose photo… with the avatar instead of below Sample sex.
+    // 2. #2907 ann-700d7013 groups photo actions under Edit photo, still beside the avatar.
     await page.goto(`${url}/next/people/${gordonSlug}`);
     await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     const personWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
     assert.ok(personWidth > 1200, `Expected Person .page width > 1200px at 1920px viewport, got ${personWidth}`);
-    const choosePhoto = main.getByRole("button", { name: "Choose photo…" });
-    await choosePhoto.waitFor();
-    const photoInAvatarBlock = await main
-      .locator(".person-avatar-block")
-      .getByRole("button", { name: "Choose photo…" })
-      .count();
-    assert.equal(photoInAvatarBlock, 1, "Choose photo… must be grouped inside .person-avatar-block with the avatar");
+    const photoMenu = main.locator(".person-avatar-block").getByRole("button", { name: "Edit photo…", exact: true });
+    await photoMenu.waitFor();
+    assert.equal(await photoMenu.count(), 1, "Edit photo must be grouped with the avatar");
+    assert.equal(await photoMenu.getAttribute("aria-expanded"), "false");
+    assert.equal(await main.getByRole("menuitem", { name: "Choose photo…", exact: true }).count(), 0);
+    await photoMenu.click();
+    await main.getByRole("menuitem", { name: "Choose photo…", exact: true }).waitFor();
+    assert.equal(await photoMenu.getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".person-avatar-block .action-menu > summary")?.getAttribute("aria-expanded") === "false"
+    );
+    assert.equal(await photoMenu.getAttribute("aria-expanded"), "false");
     const avatarBox = await main.locator(".person-avatar-block .avatar").boundingBox();
-    const photoBox = await choosePhoto.boundingBox();
+    const photoBox = await photoMenu.boundingBox();
     const headingBox = await main
       .getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }) // locator-guard: dynamic — fixture person name
       .boundingBox();
     assert.ok(avatarBox && photoBox && headingBox);
     assert.ok(
       photoBox.x < headingBox.x,
-      `Choose photo… (x=${photoBox.x}) should align with the avatar column, left of the summary heading (x=${headingBox.x})`
+      `Edit photo (x=${photoBox.x}) should align with the avatar column, left of the summary heading (x=${headingBox.x})`
     );
 
     // 3. Tasks widens and renders a 2-column card grid on wide screens.

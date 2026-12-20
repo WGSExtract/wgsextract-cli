@@ -415,7 +415,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     await chooseSexAction(page, "Redetermine sample sex");
     await page.getByText("Determining sample sex…").waitFor({ state: "hidden" });
     assert.equal(await page.locator(".person-sex-details").count(), 0);
-    assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 removed disclosure text must remain absent
     assert.equal(ctrl.detectRequests.length, 2);
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
     await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });

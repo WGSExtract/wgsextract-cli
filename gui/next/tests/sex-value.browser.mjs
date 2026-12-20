@@ -55,7 +55,7 @@ test("#2887: person and file sex evidence show decorative male and female icons 
         assert.equal(await fact.locator(sex === "Male" ? ".lucide-mars" : ".lucide-venus").count(), 1);
       }
       assert.equal(await page.locator(".person-sex-details").count(), 0);
-      assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0);
+      assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 removed disclosure text must remain absent
       await assertMainFits(page);
       if (sex === "Male" || sex === "Female") {
         await page.screenshot({ path: fileURLToPath(new URL(`person-${sex.toLowerCase()}-${width}.png`, output)) });

@@ -506,7 +506,7 @@
   .file-overflow summary {
     inline-size: var(--touch-target);
   }
-  .file-overflow :is(summary, button) {
+  .file-overflow :is(summary, button, a[role="menuitem"]) {
     min-block-size: var(--touch-target);
   }
   .genome-sheet .person > a {
