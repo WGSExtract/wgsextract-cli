@@ -605,6 +605,43 @@ def test_2885_fences_require_matching_marker_length_and_whitespace(
     assert example.rstrip() in output.read_text(encoding="utf-8")
 
 
+def test_2885_destination_escapes_and_references_are_decoded_before_targets(
+    tmp_path: Path,
+) -> None:
+    """CommonMark backslash escapes and character references name the file
+    they decode to, and the rewritten link still decodes to that file."""
+    notes = notes_dir(
+        tmp_path / "docs" / "release-notes",
+        {
+            "2885-escapes.md": (
+                "## Fixes\n\n"
+                "- [Old](../../guide_\\(old\\).md) [Open](../../open_\\(.md)\n"
+                '  [Amp](../../a&amp;b.md) <a href="../../a&amp;b.md">Amp</a>\n'
+                "  [Char](<../../a&#32;guide.md>)\n"
+            )
+        },
+    )
+    for name in ("guide_(old).md", "open_(.md", "a&b.md", "a guide.md"):
+        (tmp_path / "docs" / name).write_text("guide", encoding="utf-8")
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "assemble", "0.9.0") == 0
+    assembled = (notes / "v0.9.0.md").read_text(encoding="utf-8")
+    assert "[Old](../guide_(old).md)" in assembled
+    assert "[Open](../open_\\(.md)" in assembled
+    assert "[Amp](../a&b.md)" in assembled
+    assert '<a href="../a&amp;b.md">Amp</a>' in assembled
+    assert "[Char](<../a guide.md>)" in assembled
+    assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
+    published = output.read_text(encoding="utf-8")
+    base = "https://github.com/WGSExtract/wgsextract-cli/blob/v0.9.0/docs/"
+    assert f"[Old]({base}guide_(old).md)" in published
+    assert f"[Open]({base}open_\\(.md)" in published
+    assert f"[Amp]({base}a&b.md)" in published
+    assert f'<a href="{base}a&amp;b.md">Amp</a>' in published
+    assert f"[Char](<{base}a%20guide.md>)" in published
+
+
 def test_2885_current_unreleased_fragment_links_resolve_after_assembly(
     tmp_path: Path,
 ) -> None:

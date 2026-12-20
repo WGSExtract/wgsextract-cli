@@ -19,12 +19,14 @@ the change since REF is a release but fragments remain.
 from __future__ import annotations
 
 import argparse
+import html
 import posixpath
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
@@ -366,6 +368,51 @@ def markdown_destination_end(body: str, start: int) -> int | None:
     return None if angle or depth else index
 
 
+# CommonMark backslash escapes and the character references it decodes in a
+# link destination; a named reference HTML doesn't know stays as written.
+MARKDOWN_ESCAPE_OR_REFERENCE = re.compile(
+    r"\\(?P<escaped>[!-/:-@\[-`{-~])"
+    r"|(?P<reference>&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{0,31});)"
+)
+MARKDOWN_REFERENCE_START = re.compile(
+    r"&(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{0,31};)"
+)
+
+
+def decode_markdown_destination(target: str) -> str:
+    """The URL a CommonMark link destination's text stands for."""
+    return MARKDOWN_ESCAPE_OR_REFERENCE.sub(
+        lambda match: (
+            match["escaped"]
+            if match["escaped"] is not None
+            else html.unescape(match["reference"])
+        ),
+        target,
+    )
+
+
+def encode_markdown_destination(url: str, *, angle: bool) -> str:
+    """Write ``url`` as a CommonMark destination that decodes back to it."""
+    url = url.replace("\\", "\\\\")
+    url = MARKDOWN_REFERENCE_START.sub(r"\\&", url)
+    url = re.sub(r"[<>]", r"\\\g<0>", url)
+    if angle:
+        return url
+    url = re.sub(r"[\x00-\x20\x7f]", lambda match: f"%{ord(match[0]):02X}", url)
+    depth = 0
+    for character in url:
+        depth += {"(": 1, ")": -1}.get(character, 0)
+        if depth < 0:
+            break
+    return re.sub(r"[()]", r"\\\g<0>", url) if depth else url
+
+
+def encode_html_attribute(url: str, quote_character: str) -> str:
+    """Write ``url`` as an HTML attribute value inside ``quote_character``."""
+    url = url.replace("&", "&amp;")
+    return url.replace(quote_character, "&quot;" if quote_character == '"' else "&#39;")
+
+
 def map_relative_links(body: str, transform: Callable[[str], str]) -> str:
     """Transform link destinations outside code, preserving other Markdown text."""
     destination = re.compile(
@@ -383,20 +430,23 @@ def map_relative_links(body: str, transform: Callable[[str], str]) -> str:
                 continue
             if match["html_prefix"] is not None:
                 start, target_end = match.span("html_target")
+                url = html.unescape(text[start:target_end])
+                encode = partial(encode_html_attribute, quote_character=match["quote"])
             else:
                 start = match.end()
                 markdown_end = markdown_destination_end(text, start)
                 if markdown_end is None:
                     continue
                 target_end = markdown_end
-                start += text[start : start + 1] == "<"
+                angle = text[start : start + 1] == "<"
+                start += angle
+                url = decode_markdown_destination(text[start:target_end])
+                encode = partial(encode_markdown_destination, angle=angle)
             target = text[start:target_end]
             mapped = (
                 target
-                if not target
-                or target.startswith(("#", "//"))
-                or urlsplit(target).scheme
-                else transform(target)
+                if not url or url.startswith(("#", "//")) or urlsplit(url).scheme
+                else encode(transform(url))
             )
             parts.extend((text[end:start], mapped))
             end = target_end
