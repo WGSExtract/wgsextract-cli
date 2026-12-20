@@ -21,7 +21,7 @@ function number(value: unknown): number | undefined {
 function text(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const clean = value.trim();
-  return clean && !/^(?:unknown|none|null|n\/a|unspecified|[.\-])$/i.test(clean) ? clean : undefined;
+  return clean && !/^(?:unknown|none|null|n\/a|unspecified|[.-])$/i.test(clean) ? clean : undefined;
 }
 
 /** Present stored facts only. Alignment segment counts are not unique read counts. */
@@ -77,13 +77,14 @@ export function sequencingGroups(input: {
       "next.sequencing.gigabasesHelp"
     ),
   ]);
-  const total = Array.isArray(details.chromosomes)
+  const total: unknown = Array.isArray(details.chromosomes)
     ? details.chromosomes.find((row) => isRecord(row) && row["Seq Name"] === "Total")
     : undefined;
   const breadthText = isRecord(total) ? text(total["Breadth Coverage"]) : undefined;
   const breadth =
     breadthText && /^~?\s*\d+(?:\.\d+)?%$/.test(breadthText) ? breadthText.replace(/^~/, "≈ ") : undefined;
-  const nBases = isRecord(total) ? Number(total["Model N Len"]) : undefined;
+  const nText = isRecord(total) ? text(total["Model N Len"]) : undefined;
+  const nBases = nText && /^\d+$/.test(nText) ? Number(nText) : undefined;
   const duplicate = number(metrics.duplicate_pct ?? health.duplicate_pct);
   const marked = metrics.duplicates_marked ?? health.duplicates_marked;
   const levels = number(health.quality_levels);

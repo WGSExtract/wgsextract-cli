@@ -46,7 +46,11 @@
   const { remote } = desktopLocation();
   const coverage = $derived(file.coverage);
   let linkedJob = $state<SavedResult>();
-  const storedJob = $derived(results.find((job) => job.id === pickBestOriginResult(results)?.jobId));
+  const storedJob = $derived(
+    results.find((job) => job.id === pickBestOriginResult(results)?.jobId) ??
+      results.find((job) => job.id === coverage?.job_id && job.op === "qc/coverage" && job.status === "succeeded") ??
+      (!coverage ? results.find((job) => job.op === "inspect" && job.status === "succeeded") : undefined)
+  );
   const detailsJob = $derived(storedJob ?? linkedJob);
   $effect(() => {
     linkedJob = undefined;
