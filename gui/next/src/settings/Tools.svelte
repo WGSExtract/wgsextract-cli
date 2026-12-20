@@ -24,6 +24,7 @@
   } from "./api.ts";
   import SetupLog from "./SetupLog.svelte";
   import ToolAction from "./ToolAction.svelte";
+  import ToolActionDisclosure from "./ToolActionDisclosure.svelte";
   import ToolHealth from "./ToolHealth.svelte";
   import { appendLog, installAllowed, streamSetup } from "./setup-run.ts";
   import { settingsText as t } from "./strings.ts";
@@ -75,6 +76,14 @@
   let query = $state("");
   let sort = $state<TableSort<ToolSortColumn> | null>(null);
   let table = $state<HTMLTableElement>();
+  let expandedActions = $state<Record<string, boolean>>({});
+  const actionId = (rowName: string, kind: "install" | "remove") => `tool-${encodeURIComponent(rowName)}-${kind}`;
+  const actionOpen = (id: string, focused: boolean) => expandedActions[id] ?? focused;
+
+  function closeAction(id: string) {
+    expandedActions[id] = false;
+    document.getElementById(id)?.focus();
+  }
   const matchesFilter = (tool: Tool) => matchesToolFilter(tool, filter, query);
   const matchingTools = $derived(listed.filter(matchesFilter));
   const sortedTools = $derived(sort ? sortTools(matchingTools, sort, activeLocale()) : []);
@@ -249,20 +258,46 @@
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />
   {#if inventory?.status === "ok"}
-    {#snippet action(tool: Tool, kind: "install" | "remove", focused = false, members?: string[])}
-      {@const restriction = disallowedUse(tool.name, currentUseType, activeLocale())}
+    {#snippet action(tool: Tool, kind: "install" | "remove", focused = false, members?: string[], rowName = tool.name)}
+      {@const id = actionId(rowName, kind)}
       <ToolAction
         {tool}
         action={kind}
         {focused}
         {members}
-        {canDownload}
-        {restriction}
-        busy={checking || !!active || !settings}
-        working={running?.tool.name === tool.name && running.action === kind}
-        cancel={() => active?.abort()}
-        run={() => changeTool(tool, kind)}
+        {id}
+        open={actionOpen(id, focused)}
+        toggle={() => (expandedActions[id] = !actionOpen(id, focused))}
       />
+    {/snippet}
+    {#snippet expansion(
+      tool: Tool,
+      kind: "install" | "remove",
+      focused = false,
+      members?: string[],
+      rowName = tool.name
+    )}
+      {@const restriction = disallowedUse(tool.name, currentUseType, activeLocale())}
+      {@const id = actionId(rowName, kind)}
+      <tr class="tool-expansion" hidden={!actionOpen(id, focused)}>
+        <td colspan="4" id={`${id}-disclosure`} aria-labelledby={id}>
+          {#if actionOpen(id, focused)}
+            <ToolActionDisclosure
+              {tool}
+              action={kind}
+              {focused}
+              {members}
+              {canDownload}
+              {restriction}
+              busy={checking || !!active || !settings}
+              working={running?.tool.name === tool.name && running.action === kind}
+              close={() => closeAction(id)}
+              cancel={() => active?.abort()}
+              run={() => changeTool(tool, kind)}
+            />
+          {/if}
+        </td>
+      </tr>
     {/snippet}
     {#snippet row(tool: Tool, install?: Tool, remove?: Tool, managedByGroup = false, members?: string[])}
       {@const focused = tool.name === requested}
@@ -313,8 +348,8 @@
         </td>
         <td data-actions data-empty={!hasAction || undefined}>
           <div class="inventory-row-actions">
-            {#if install}{@render action(install, "install", focused, members)}{/if}
-            {#if remove}{@render action(remove, "remove", false, members)}{/if}
+            {#if install}{@render action(install, "install", focused, members, tool.name)}{/if}
+            {#if remove}{@render action(remove, "remove", false, members, tool.name)}{/if}
             {#if showUpdate}
               <a class="utility-button" href="/next/setup">{t.updateInSetup}</a>
             {/if}
@@ -333,6 +368,8 @@
           </div>
         </td>
       </tr>
+      {#if install}{@render expansion(install, "install", focused, members, tool.name)}{/if}
+      {#if remove}{@render expansion(remove, "remove", false, members, tool.name)}{/if}
     {/snippet}
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
     <div class="program-inventory-summary"><ToolHealth tools={listed} /></div>
@@ -415,6 +452,13 @@
                         </div>
                       </td>
                     </tr>
+                    {#if group.install && !focusedInstall}{@render expansion(
+                        group.install,
+                        "install",
+                        false,
+                        members
+                      )}{/if}
+                    {#if group.remove}{@render expansion(group.remove, "remove", false, members)}{/if}
                   {/if}
                   {#each group.tools.filter(matchesFilter) as tool (tool.name)}
                     {@render row(
@@ -535,6 +579,26 @@
   }
   .data-table :is(td, th) {
     overflow-wrap: anywhere;
+  }
+  .data-table.inventory-table .tool-expansion > td {
+    padding: 0;
+    text-align: start;
+  }
+  .tool-expansion[hidden] {
+    display: none;
+  }
+  @media (max-width: 720px) {
+    .inventory-table tbody .tool-expansion:not([hidden]) {
+      margin-block-start: calc(-1 * var(--sp-2));
+      padding: 0;
+      overflow: hidden;
+      border-start-start-radius: 0;
+      border-start-end-radius: 0;
+    }
+    .inventory-table tbody tr:has(+ .tool-expansion:not([hidden])) {
+      border-end-start-radius: 0;
+      border-end-end-radius: 0;
+    }
   }
   .tool-group {
     background: var(--c-surface-2);
