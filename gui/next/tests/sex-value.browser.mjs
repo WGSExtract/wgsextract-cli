@@ -54,11 +54,8 @@ test("#2887: person and file sex evidence show decorative male and female icons 
         assert.equal(await icon.getAttribute("aria-hidden"), "true");
         assert.equal(await fact.locator(sex === "Male" ? ".lucide-mars" : ".lucide-venus").count(), 1);
       }
-      await page.getByText("Sex evidence by file", { exact: true }).click();
-      const rows = page.locator(".person-sex-details li");
-      assert.equal(await rows.nth(0).locator(".lucide-mars").count(), 2);
-      assert.equal(await rows.nth(1).locator(".lucide-venus").count(), 2);
-      assert.equal(await rows.nth(2).locator("svg").count(), 0);
+      assert.equal(await page.locator(".person-sex-details").count(), 0);
+      assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0);
       await assertMainFits(page);
       if (sex === "Male" || sex === "Female") {
         await page.screenshot({ path: fileURLToPath(new URL(`person-${sex.toLowerCase()}-${width}.png`, output)) });

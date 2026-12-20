@@ -1000,13 +1000,10 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
           await history.getByRole("link", { name: "View result", exact: true }).getAttribute("href"),
           "/next/jobs/old-y"
         );
-        await page.getByText("Sex evidence by file", { exact: true }).click();
-        // #2887: SexValue splits the row's text nodes; assert the complete evidence row.
-        const sexEvidence = page.locator(".person-sex-details li").filter({
-          has: page.getByText("sample.bam", { exact: true }), // locator-guard: dynamic — fixture file name (#2887)
-        });
-        await expect(sexEvidence).toHaveText("sample.bam: Female (from chrX/chrY depth ; medium confidence).");
-        const correction = page.getByRole("link", { name: "Correct sample sex" });
+        assert.equal(await page.locator(".person-sex-details").count(), 0);
+        assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0);
+        await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).click();
+        const correction = page.getByRole("menuitem", { name: "Correct sample sex" });
         await correction.click();
         await page.getByRole("heading", { level: 1, name: "Sample sex and platform", exact: true }).waitFor();
         assert.equal(new URL(page.url()).searchParams.get("op"), "library/facts/set");

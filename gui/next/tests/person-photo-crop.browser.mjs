@@ -363,7 +363,8 @@ test(
 
       // 4. Avatar renders and exposes "Adjust photo" to re-open the crop editor on the saved avatar.
       await page.locator("header.person-heading img.avatar-img.ready").waitFor();
-      const adjustButton = page.getByRole("button", { name: "Adjust photo" });
+      const adjustButton = page.getByRole("menuitem", { name: "Adjust photo" });
+      await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
       await adjustButton.waitFor();
 
       // 4a. Delayed-GET regression: navigating A -> B -> A while Adjust photo GET is in-flight must NOT reopen a stale dialog.
@@ -386,16 +387,18 @@ test(
       );
       assert.equal(await dialog.count(), 0, "stale delayed Adjust photo GET after A->B->A must not open crop dialog");
 
-      // 4b. Clicking Adjust photo and cancelling restores focus back to the Adjust photo trigger button.
+      // 4b. Cancelling restores focus to the persistent Edit photo menu trigger.
+      await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
       await adjustButton.waitFor();
       await adjustButton.click();
       await dialog.waitFor({ state: "visible" });
       assert.ok(fetchedSizes.includes("full"), "Adjust photo fetches full-resolution avatar blob");
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await dialog.waitFor({ state: "hidden" });
-      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Adjust photo");
+      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Edit photo…");
 
       // 4c. Re-open Adjust photo, zoom with mouse wheel (waiting for readout/slider update) and +, pan with keyboard, then save.
+      await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
       await adjustButton.click();
       await dialog.waitFor({ state: "visible" });
       const recropBox = await stage.boundingBox();
