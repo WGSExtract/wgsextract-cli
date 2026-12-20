@@ -389,10 +389,10 @@ test(
     assert.equal((await searchGrace.locator(".search-avatar").textContent())?.trim(), "GH");
     await searchDialog.getByRole("button", { name: "Close" }).click();
 
-    // 4. Library Batch Analysis Picker (MultiSources) + Batch Review Sheet (BatchSheet) via in-app navigation.
-    await page.locator("nav.sidebar").getByRole("link", { name: "Library" }).click();
+    // 4. Tasks Batch Analysis Picker (MultiSources) + Batch Review Sheet (BatchSheet) via in-app navigation.
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     await page.getByRole("button", { name: "Run for several people" }).click();
-    await page.locator("#library-batch-operation").selectOption("qc/coverage");
+    await page.locator("#batch-operation").selectOption("qc/coverage");
     const multiByron = page.locator(".batch-analysis-panel ul.people li", { hasText: "Byron" });
     await assertContainedAvatar(multiByron.locator(".source-avatar"));
     await multiByron.locator('input[type="checkbox"]').check();

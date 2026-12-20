@@ -310,7 +310,7 @@ test(
 );
 
 test(
-  "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
+  "#2102: Tasks batch analysis shares Y eligibility, checks the best files, and links outcomes",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -403,6 +403,7 @@ test(
       page.goto(`${url}/next/`),
     ]);
     assert.ok(library.ok());
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     const opener = page.getByRole("button", { name: "Run for several people…" });
     const analysis = page.getByLabel("Analysis", { exact: true });
     await opener.focus();
@@ -439,7 +440,7 @@ test(
     const batchBar = page.getByRole("progressbar", { name: /Quick coverage estimate 1 of 3/ });
     await batchBar.waitFor();
     assert.equal(await batchBar.count(), 1);
-    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
+    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 1);
     await page.getByText("Batch results · 0 of 3 finished").click(); // locator-guard: dynamic — fixture batch count
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
@@ -565,6 +566,7 @@ for (const cancel of [false, true])
         return route.fulfill({ status: 202, json: { id } });
       });
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
       await page.getByRole("button", { name: "Run for several people…" }).click();
       await page.getByLabel("Analysis", { exact: true }).selectOption(op);
       await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -666,6 +668,7 @@ test(
       return route.fulfill({ status: 202, json: { id } });
     });
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     await page.getByRole("button", { name: "Run for several people…" }).click();
     await page.getByLabel("Analysis", { exact: true }).selectOption(op);
     await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -773,6 +776,7 @@ for (const reload of [false, true])
         return route.fulfill({ status: 202, json: { ids: jobs.map(({ id }) => id) } });
       });
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
       await page.getByRole("button", { name: "Run for several people…" }).click();
       await page.getByLabel("Analysis", { exact: true }).selectOption(op);
       await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -4304,13 +4308,13 @@ test(
     await alexRow.getByText("1 gVCF", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await alexRow.getByText("T2T CHM13", { exact: true }).waitFor();
 
-    // Unassigned, unlisted, batch analysis, quick fix, and Add files stay reachable.
+    // Library inventory and quick fixes remain; batch analysis belongs in Tasks.
     await page
       .getByRole("region", { name: "Not assigned", exact: true })
       .getByText("incoming_mystery.vcf.gz", { exact: true }) // locator-guard: dynamic — fixture filename
       .waitFor();
     await page.getByText("Unlisted files (1)", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived count
-    await page.getByRole("button", { name: "Run for several people…" }).waitFor();
+    assert.equal(await page.locator("section.batch-analysis").count(), 0);
     await page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" }).waitFor();
     await assertMainFits(page);
 

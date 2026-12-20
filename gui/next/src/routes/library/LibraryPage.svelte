@@ -1,10 +1,8 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
   import { ListChecks, ListTodo, UserPlus, Wrench } from "@lucide/svelte";
-  import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
-  import type { BatchPlan } from "../../batch/plan.ts";
   import type { BatchOutcome, createBatchRun } from "../../batch/run.svelte.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import GenomeTable from "../../GenomeTable.svelte";
@@ -53,7 +51,6 @@
     quickFix,
     batch,
     openViewer,
-    confirmAnalysis,
     disconnected,
   }: {
     people: Person[];
@@ -79,7 +76,6 @@
     quickFix?: QuickFix;
     batch: ReturnType<typeof createBatchRun>;
     openViewer?: OpenViewer;
-    confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
     disconnected?: boolean;
   } = $props();
   const { remote } = desktopLocation();
@@ -269,9 +265,6 @@
         <p id="library-repair-details" hidden={!details}>{text.repairDetails}</p>
       {/if}
     </aside>
-  {/if}
-  {#if confirmAnalysis && people.length}
-    <BatchAnalysisPicker {people} {jobs} busy={batch.busy} reserved={batch.isReserved} confirm={confirmAnalysis} />
   {/if}
   {#if batch.outcomes.length}
     <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
