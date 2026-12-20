@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { launchBrowser, slugFor, assertMainFits } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -28,6 +29,7 @@ const job = {
   created: "2026-12-06T10:00:00Z",
   finished: "2026-12-06T10:01:00Z",
   params: { input: "/fixture/sequence.bam" },
+  inputs: { paths: ["/fixture/sequence.bam"] },
   result: {
     status: "ok",
     inputs: [{ role: "input", path: "/fixture/sequence.bam" }],
@@ -36,6 +38,7 @@ const job = {
     details: {
       file_origin: {
         machine: "Illumina NovaSeq",
+        platform: "illumina",
         machine_source: "read_name",
         read_length: 150,
         paired: true,
@@ -45,6 +48,19 @@ const job = {
       alignment_health: { quality_levels: 4 },
       chromosomes: [{ "Seq Name": "Total", "Model N Len": "1000", "Breadth Coverage": "99.5%" }],
     },
+  },
+};
+
+// A plain inspect is preferred for origin facts but has no coverage measurements.
+const inspectJob = {
+  ...job,
+  id: "sequencing-inspect",
+  op: "inspect",
+  result: {
+    status: "ok",
+    inputs: job.result.inputs,
+    outputs: [],
+    details: { file_origin: job.result.details.file_origin },
   },
 };
 
@@ -99,8 +115,9 @@ for (const surface of ["job", "person", "file"]) {
       for (const path of ["**/v1/library*", "**/api/next/library*"])
         await page.route(path, (route) => route.fulfill({ json: library }));
       for (const path of ["**/v1/jobs?*", "**/api/next/jobs?*"])
-        await page.route(path, (route) => route.fulfill({ json: { jobs: [job], complete: true } }));
+        await page.route(path, (route) => route.fulfill({ json: { jobs: [inspectJob, job], complete: true } }));
       for (const prefix of ["v1", "api/next"]) {
+        await page.route(`**/${prefix}/jobs/${inspectJob.id}*`, (route) => route.fulfill({ json: inspectJob }));
         await page.route(`**/${prefix}/jobs/${jobId}*`, (route) => route.fulfill({ json: job }));
         await page.route(`**/${prefix}/jobs/${jobId}/coverage`, (route) =>
           route.fulfill({ json: { summary, bands_unavailable: true } })
@@ -127,6 +144,12 @@ for (const surface of ["job", "person", "file"]) {
           console.error(await page.locator("body").innerText());
           throw error;
         });
+      if (surface === "file") {
+        await page
+          .getByRole("region", { name: "File details & origin", exact: true })
+          .getByRole("link", { name: "View report", exact: true })
+          .waitFor();
+      }
       const content = await panel.innerText();
       for (const value of [
         "Likely sequencer (estimate)",
@@ -134,15 +157,39 @@ for (const surface of ["job", "person", "file"]) {
         "350 bp",
         "600,000,000",
         "90",
-        "hs38DH",
         "1,000",
         "30.4×",
         "99.5%",
-        "2.5%",
+        "≈ 2.5%",
+        "Illumina",
         "4 levels (binned)",
-        "Female",
       ])
         assert.ok(content.includes(value), `Missing ${value} on ${surface}`);
+      if (surface === "person") assert.doesNotMatch(content, /Biological sex/);
+      else assert.match(content, /Female/);
+      if (surface === "file") {
+        assert.doesNotMatch(content, /Reference\n/);
+        const origin = page.getByRole("region", { name: "File details & origin", exact: true });
+
+        assert.match(await origin.innerText(), /Inspected/);
+        assert.doesNotMatch(await origin.innerText(), /Inspect this file to read/);
+        assert.equal(
+          await page
+            .getByRole("region", { name: "Coverage", exact: true })
+            .getByText(/^Size:/)
+            .count(),
+          0
+        );
+      } else {
+        assert.match(content, /hs38DH/);
+        assert.equal(
+          await panel.getByRole("link", { name: "Reference", exact: true }).getAttribute("href"),
+          "/next/learn/glossary/reference"
+        );
+      }
+      for (const label of ["Read layout", "Gigabases", "Average read length"]) {
+        assert.equal(await panel.getByRole("button", { name: label, exact: true }).count(), 0);
+      }
       assert.doesNotMatch(content, /Unknown|Not measured/);
       assert.equal(await panel.count(), 1);
       await panel.getByRole("button", { name: "Likely sequencer (estimate)", exact: true }).click();
@@ -157,7 +204,10 @@ for (const surface of ["job", "person", "file"]) {
         await page.evaluate((value) => {
           document.documentElement.dataset.theme = value;
         }, theme);
-        await panel.screenshot({ path: new URL(`${surface}-${theme}.png`, output).pathname, animations: "disabled" });
+        await panel.screenshot({
+          path: fileURLToPath(new URL(`${surface}-${theme}.png`, output)),
+          animations: "disabled",
+        });
       }
     }
   );

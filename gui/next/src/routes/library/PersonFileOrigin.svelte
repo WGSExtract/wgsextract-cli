@@ -198,11 +198,11 @@
           </div>
         {/each}
       </dl>
-    {:else if file.status === "online_only"}
+    {:else if !facts && file.status === "online_only"}
       <p>{message("next.fileOrigin.onlineOnlyPrompt")}</p>
-    {:else if remote()}
+    {:else if !facts && remote()}
       <p>{message("next.fileOrigin.remoteOnlyPrompt")}</p>
-    {:else if !loading}
+    {:else if !facts && !loading}
       <p>{message("next.fileOrigin.inspectPrompt")}</p>
     {/if}
   </div>

@@ -619,6 +619,7 @@
     {/if}
     {#if coverageFile}
       <PersonCoverage
+        showSex={false}
         {person}
         files={coverageFiles}
         file={coverageFile}

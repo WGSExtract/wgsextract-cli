@@ -18,6 +18,9 @@
 
   let {
     results = [],
+    showSex = true,
+    showReference = true,
+    showSize = true,
     files,
     file,
     person,
@@ -31,6 +34,9 @@
     heading = $bindable(),
   }: {
     results?: SavedResult[];
+    showSex?: boolean;
+    showReference?: boolean;
+    showSize?: boolean;
     files: GenomeFile[];
     file: GenomeFile;
     person?: Person;
@@ -47,12 +53,13 @@
   const coverage = $derived(file.coverage);
   let linkedJob = $state<SavedResult>();
   const originJobId = $derived(pickBestOriginResult(results)?.jobId);
+  const originJob = $derived(results.find((job) => job.id === originJobId));
   const storedJob = $derived(
-    results.find((job) => job.id === originJobId) ??
-      results.find((job) => job.id === coverage?.job_id && job.op === "qc/coverage" && job.status === "succeeded") ??
-      (!coverage ? results.find((job) => job.op === "inspect" && job.status === "succeeded") : undefined)
+    results.find((job) => job.id === coverage?.job_id && job.op === "qc/coverage" && job.status === "succeeded")
   );
-  const detailsJob = $derived(storedJob ?? (linkedJob?.id === coverage?.job_id ? linkedJob : undefined));
+  const detailsJob = $derived(
+    storedJob ?? (linkedJob?.id === coverage?.job_id ? linkedJob : undefined) ?? (!coverage ? originJob : undefined)
+  );
   $effect(() => {
     linkedJob = undefined;
     const id = coverage?.job_id;
@@ -197,9 +204,12 @@
         />
       {/key}
     {/if}
-    {#if file.size_gb > 0}<p>{message("next.coverage.size")}: {bytes(file.size_gb * 1e9)}</p>{/if}
+    {#if showSize && file.size_gb > 0}<p>{message("next.coverage.size")}: {bytes(file.size_gb * 1e9)}</p>{/if}
     <SequencingDetails
       job={detailsJob}
+      {originJob}
+      {showSex}
+      {showReference}
       summary={coverage}
       depth={file.depth}
       estimated={file.depth_estimated}

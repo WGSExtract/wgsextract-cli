@@ -8,18 +8,26 @@
 
   let {
     job,
+    originJob,
+    showSex = true,
+    showReference = true,
     summary,
     reference,
     depth,
     estimated = false,
   }: {
     job?: SavedResult;
+    originJob?: SavedResult;
+    showSex?: boolean;
+    showReference?: boolean;
     summary?: CoverageSummary;
     reference?: string;
     depth?: number | null;
     estimated?: boolean;
   } = $props();
-  const groups = $derived(sequencingGroups({ job, summary, reference, depth, estimated }));
+  const groups = $derived(
+    sequencingGroups({ job, originJob, showSex, showReference, summary, reference, depth, estimated })
+  );
 </script>
 
 {#if groups.length}
@@ -31,7 +39,15 @@
         <dl>
           {#each group.facts as fact (fact.label)}
             <div>
-              <dt><TermLink term="reads" mode="tooltip" definition={fact.explanation}>{fact.label}</TermLink></dt>
+              <dt>
+                {#if fact.term}<TermLink
+                    term={fact.term}
+                    mode={fact.term === "reference" && !fact.explanation ? "link" : "tooltip"}
+                    definition={fact.explanation}
+                  >
+                    {fact.label}
+                  </TermLink>{:else}{fact.label}{/if}
+              </dt>
               <dd>
                 {#if fact.sex}<SexValue value={fact.value} />{:else}{fact.value}{/if}
               </dd>

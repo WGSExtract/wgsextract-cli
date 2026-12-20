@@ -18,6 +18,7 @@ const job: SavedResult = {
         reference: "hs38DH",
       },
       alignment_health: { quality_levels: 4 },
+      sex_inference_version: 7,
       chromosomes: [{ "Seq Name": "Total", "Model N Len": "1000", "Breadth Coverage": "~99.25%" }],
     },
     metrics: {
@@ -27,6 +28,7 @@ const job: SavedResult = {
       duplicates_marked: true,
       duplicate_pct: 0,
       sex: "Female",
+      sex_confidence: "high",
     },
   },
 };
@@ -45,7 +47,7 @@ test("SequencingDetails maps stored origin, segment yield, N bases, coverage, qu
     "Reference N bases": "1,000",
     "Mean depth": "30×",
     "Bases covered": "≈ 99.25%",
-    "Duplicate marking": "0%",
+    "Duplicate marking": "≈ 0%",
     "Base quality values": "4 levels (binned)",
     "Biological sex (estimate)": "Female",
   });
@@ -105,6 +107,7 @@ test("SequencingDetails supports legacy receipts without confusing segments with
   assert.equal(facts["Likely sequencer (estimate)"], "ONT");
   assert.equal(facts["Read segments"], "250,000");
   assert.equal(facts["Read layout"], "Single-end");
+  assert.equal(facts["Average insert size"], undefined);
   assert.equal(facts["Duplicate marking"], "Not marked");
   assert.equal(facts["Base quality values"], "40 levels (full resolution)");
 });
@@ -119,4 +122,89 @@ test("SequencingDetails shows insert-only receipts and hides missing reference N
     },
   };
   assert.deepEqual(values({ job }), { "Average insert size": "325 bp" });
+});
+
+test("SequencingDetails never backfills sex evidence rejected by a summary", () => {
+  const summary = { job_id: job.id, scope: "whole_file" as const, sampled: false, chromosomes: [] };
+  assert.equal(values({ job, summary })["Biological sex (estimate)"], undefined);
+  assert.equal(values({ job, showSex: false })["Biological sex (estimate)"], undefined);
+  for (const [version, confidence] of [
+    [6, "high"],
+    [7, "low"],
+    [undefined, "medium"],
+  ]) {
+    const invalid = structuredClone(job);
+    invalid.result = {
+      details: { sex_inference_version: version },
+      metrics: { sex: "Female", sex_confidence: confidence },
+    };
+    assert.equal(values({ job: invalid })["Biological sex (estimate)"], undefined);
+  }
+  const disagreeing = structuredClone(job);
+  if (!disagreeing.result?.details) throw new Error("Missing fixture details");
+  disagreeing.result.details.sex_call = ["Male", "chrX/chrY depth", "high"];
+  assert.equal(values({ job: disagreeing })["Biological sex (estimate)"], undefined);
+  for (const method of ["", "non-PAR measurement unavailable"]) {
+    const invalid = structuredClone(job);
+    invalid.result = { ...invalid.result, metrics: { ...invalid.result?.metrics, sex_method: method } };
+    assert.equal(values({ job: invalid })["Biological sex (estimate)"], undefined);
+  }
+});
+
+test("SequencingDetails marks sampled yield and uses the depth source's estimate flag", () => {
+  assert.equal(values({ job, depth: 45, estimated: true })["Mean depth"], "30×");
+  const sampled = structuredClone(job);
+  if (!sampled.result?.details) throw new Error("Missing fixture details");
+  sampled.result.details.depth_method = "depth of sampled 1 kb windows / effective genome length";
+  const facts = values({ job: sampled, estimated: false });
+  assert.equal(facts["Mean depth"], "≈ 30×");
+  assert.equal(facts.Gigabases, "≈ 90");
+  assert.equal(values({ depth: 0, estimated: true })["Mean depth"], "≈ 0×");
+  assert.equal(
+    values({
+      job: sampled,
+      summary: {
+        job_id: job.id,
+        scope: "whole_file",
+        sampled: false,
+        chromosomes: [],
+        mean_depth: 40,
+        depth_method: "read_counts",
+      },
+    })["Mean depth"],
+    "40×"
+  );
+});
+
+test("SequencingDetails separates coverage measurements from the origin receipt and retains platform", () => {
+  const originJob: SavedResult = {
+    id: "inspect",
+    op: "inspect",
+    status: "succeeded",
+    result: {
+      details: { file_origin: { machine: "NovaSeq", platform: "illumina", paired: true, read_length: 150 } },
+    },
+  };
+  const facts = values({ job, originJob });
+  assert.equal(facts["Likely sequencer (estimate)"], "NovaSeq");
+  assert.equal(facts.Platform, "Illumina");
+  assert.equal(facts["Read segments"], "600,000,000");
+  assert.equal(facts["Reference N bases"], "1,000");
+  assert.equal(facts["Bases covered"], "≈ 99.25%");
+  assert.equal(values({ job, showReference: false }).Reference, undefined);
+});
+
+test("SequencingDetails limits tooltip labels and uses shared glossary definitions", () => {
+  const facts = sequencingGroups({ job }).flatMap(({ facts }) => facts);
+  for (const label of ["Average read length", "Read layout", "Gigabases", "Average insert size", "Bases covered"]) {
+    assert.equal(facts.find((fact) => fact.label === label)?.term, undefined);
+  }
+  for (const [label, term] of [
+    ["Mean depth", "depth"],
+    ["Reference", "reference"],
+  ]) {
+    const fact = facts.find((fact) => fact.label === label);
+    assert.equal(fact?.term, term);
+    assert.equal(fact?.explanation, undefined);
+  }
 });
