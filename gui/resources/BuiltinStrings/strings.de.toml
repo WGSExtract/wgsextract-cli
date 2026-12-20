@@ -5837,7 +5837,7 @@
 "next.ui.jobs.statesPage.search-when-no-library-items-match" = "Suche, wenn keine Bibliothekselemente übereinstimmen"  # i18n-source-hash:2203a943
 "next.ui.jobs.statesPage.try-a-different-name-or-part" = "Versuchen Sie einen anderen Namen oder einen Teil des Dateinamens."  # i18n-source-hash:af85773d
 "next.ui.learn.alleles.alternate-option" = "G, alternativ (1)"  # i18n-source-hash:f921646b
-"next.ui.learn.alleles.caveat" = "Nur zur Veranschaulichung. GT nennt Allelnummern statt Basen, die kleinste zuerst. A auf einer Kopie und G auf der anderen ergibt deshalb 0/1, gleich welche Kopie G trägt. Der Schrägstrich sagt nicht, von welchem Elternteil ein Allel stammt, und ein fehlender Genotyp (./.) ist nicht A/A."  # i18n-source-hash:97c5db3b
+"next.ui.learn.alleles.caveat" = "Nur zur Veranschaulichung. GT verwendet Allelnummern statt Basen. Bei einem unphasierten Genotyp bedeuten 0/1 und 1/0 dasselbe: ein A und ein G. Dieses Beispiel zeigt 0/1 an, gleich welche Kopie G trägt. Der Schrägstrich sagt nicht, von welchem Elternteil ein Allel stammt, und ein fehlender Genotyp (./.) ist nicht A/A."  # i18n-source-hash:0aaa8be2
 "next.ui.learn.alleles.copy-1" = "Kopie 1"  # i18n-source-hash:39a952ae
 "next.ui.learn.alleles.copy-2" = "Kopie 2"  # i18n-source-hash:1d3f373f
 "next.ui.learn.alleles.heterozygous" = "Heterozygot (A/G): Eine Kopie trägt A, die andere G."  # i18n-source-hash:2b41bf9c
@@ -5870,7 +5870,7 @@
 "next.ui.learn.genotype.result" = "Veranschaulichter Genotyp:"  # i18n-source-hash:e09eddaa
 "next.ui.learn.genotype.support" = "A: %{reference}; G: %{alternate}; insgesamt: %{total}."  # i18n-source-hash:dbb61438
 "next.ui.learn.genotype.title" = "Leseunterstützung und Genotyp"  # i18n-source-hash:677dd242
-"next.ui.learn.sequence-change.caveat" = "Nur zur Veranschaulichung, mit einer erfundenen Sequenz ab Position 1. Striche sind Lücken im Alignment, keine VCF-Schreibweise: Ein VCF-Eintrag für eine Insertion oder Deletion behält die Base davor als Anker, daher enthalten REF und ALT nie einen Strich."  # i18n-source-hash:61e53206
+"next.ui.learn.sequence-change.caveat" = "Nur zur Veranschaulichung, mit einer erfundenen Sequenz ab Position 1. Striche sind Lücken im Alignment, keine VCF-Schreibweise. Hier enthalten REF und ALT die Base unmittelbar vor der Änderung. REF und ALT enthalten nie einen Strich."  # i18n-source-hash:5ea59ff2
 "next.ui.learn.sequence-change.changed-row" = "Geändert"  # i18n-source-hash:cb5424f6
 "next.ui.learn.sequence-change.deletion-description" = "Deletion: C wird entfernt. Die geänderte Sequenz ist eine Base kürzer, daher hat ihre Zeile eine Lücke, wo C stand."  # i18n-source-hash:d34b605e
 "next.ui.learn.sequence-change.deletion-label" = "Deletion"  # i18n-ignore

@@ -459,6 +459,11 @@ test("Learn allele and sequence-change diagrams respond to keyboard and touch-si
         const alleles = page.locator('[data-diagram="allele-genotype"]');
         const alleleState = alleles.getByRole("status");
         await alleleState.getByText("0/1", { exact: true }).waitFor();
+        assert.match(
+          await alleles.locator("figcaption").innerText(),
+          /With an unphased genotype, 0\/1 and 1\/0 mean the same thing: one A and one G\. This example displays 0\/1 whichever copy carries G\./
+        );
+        assert.match(await alleles.locator("figcaption").innerText(), /a missing genotype \(\.\/\.\) is not A\/A/);
         const firstCopy = alleles.getByRole("group", { name: "Copy 1" });
         const secondCopy = alleles.getByRole("group", { name: "Copy 2" });
         await firstCopy.getByRole("button", { name: "G, alternate (1)" }).focus();
@@ -476,6 +481,22 @@ test("Learn allele and sequence-change diagrams respond to keyboard and touch-si
 
         const changes = page.locator('[data-diagram="sequence-change"]');
         const changeState = changes.getByRole("status");
+        assert.match(
+          await changes.locator("figcaption").innerText(),
+          /Here, REF and ALT include the base immediately before the change\./
+        );
+        // Capture at creation: a later snapshot could miss a completed 220ms animation.
+        const alignmentDurations = await changes.evaluateHandle((element) => {
+          const durations = [];
+          const animate = globalThis.Element.prototype.animate;
+          globalThis.Element.prototype.animate = function (keyframes, options) {
+            if (element.contains(this) && this.closest(".alignment")) {
+              durations.push(typeof options === "number" ? options : (options?.duration ?? 0));
+            }
+            return animate.call(this, keyframes, options);
+          };
+          return durations;
+        });
         await changeState.getByText("As a VCF record: POS 2, REF C, ALT G.").waitFor();
         for (const [label, record, referenceRow, changedRow] of [
           ["Insertion", "POS 2, REF C, ALT CG", "AC-T", "ACGT"],
@@ -500,6 +521,20 @@ test("Learn allele and sequence-change diagrams respond to keyboard and touch-si
         await changes.evaluate((element) =>
           Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished))
         );
+        const durations = await alignmentDurations.jsonValue();
+        await alignmentDurations.dispose();
+        if (phone) {
+          assert.deepEqual(
+            durations.filter((duration) => duration > 0),
+            [],
+            "reduced motion must not run any positive-duration alignment animation"
+          );
+        } else {
+          assert.ok(
+            durations.some((duration) => duration > 0),
+            "without reduced motion, switching changes runs an alignment animation"
+          );
+        }
         await changes.screenshot({ path: `../../out/learn-diag/sequence-change-${width}.png` });
         assert.deepEqual(externalRequests, []);
       }

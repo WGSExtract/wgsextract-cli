@@ -31,7 +31,7 @@ export type IllustrativeAllele = "A" | "G";
 
 const alleleIndex = { A: 0, G: 1 } as const satisfies Record<IllustrativeAllele, number>;
 
-// GT lists allele indexes; unphased calls are written smallest first, so copy order is lost.
+// Unphased 0/1 and 1/0 are equivalent; this example displays 0/1 for either copy order.
 export function deriveAlleleGenotype(firstCopy: IllustrativeAllele, secondCopy: IllustrativeAllele) {
   const [low, high] = [alleleIndex[firstCopy], alleleIndex[secondCopy]].sort((left, right) => left - right);
   const genotype = `${low}/${high}` as Exclude<IllustrativeGenotype, "./.">;

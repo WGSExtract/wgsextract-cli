@@ -5837,7 +5837,7 @@
 "next.ui.jobs.statesPage.search-when-no-library-items-match" = "Rechercher, quand aucun élément de la bibliothèque ne correspond"  # i18n-source-hash:2203a943
 "next.ui.jobs.statesPage.try-a-different-name-or-part" = "Essayez un nom différent ou une partie du nom de fichier."  # i18n-source-hash:af85773d
 "next.ui.learn.alleles.alternate-option" = "G, alternatif (1)"  # i18n-source-hash:f921646b
-"next.ui.learn.alleles.caveat" = "Illustration uniquement. GT donne les numéros d’allèles, pas les bases, du plus petit au plus grand : A sur une copie et G sur l’autre donnent donc 0/1, quelle que soit la copie qui porte G. La barre oblique n’indique pas quel parent a transmis chaque allèle, et un génotype manquant (./.) n’est pas A/A."  # i18n-source-hash:97c5db3b
+"next.ui.learn.alleles.caveat" = "Illustration uniquement. GT utilise les numéros d’allèles, pas les bases. Pour un génotype non phasé, 0/1 et 1/0 signifient la même chose : un A et un G. Cet exemple affiche 0/1, quelle que soit la copie qui porte G. La barre oblique n’indique pas quel parent a transmis chaque allèle, et un génotype manquant (./.) n’est pas A/A."  # i18n-source-hash:0aaa8be2
 "next.ui.learn.alleles.copy-1" = "Copie 1"  # i18n-source-hash:39a952ae
 "next.ui.learn.alleles.copy-2" = "Copie 2"  # i18n-source-hash:1d3f373f
 "next.ui.learn.alleles.heterozygous" = "Hétérozygote (A/G) : une copie porte A et l’autre porte G."  # i18n-source-hash:2b41bf9c
@@ -5870,7 +5870,7 @@
 "next.ui.learn.genotype.result" = "Génotype illustratif :"  # i18n-source-hash:e09eddaa
 "next.ui.learn.genotype.support" = "A : %{reference} ; G : %{alternate} ; total : %{total}."  # i18n-source-hash:dbb61438
 "next.ui.learn.genotype.title" = "Support des lectures et génotype"  # i18n-source-hash:677dd242
-"next.ui.learn.sequence-change.caveat" = "Illustration uniquement, avec une séquence inventée qui commence à la position 1. Les tirets sont des trous d’alignement, pas une notation VCF : un enregistrement VCF d’insertion ou de délétion garde la base qui précède comme ancre, donc REF et ALT ne contiennent jamais de tiret."  # i18n-source-hash:61e53206
+"next.ui.learn.sequence-change.caveat" = "Illustration uniquement, avec une séquence inventée qui commence à la position 1. Les tirets sont des trous d’alignement, pas une notation VCF. Ici, REF et ALT incluent la base immédiatement avant le changement. REF et ALT ne contiennent jamais de tiret."  # i18n-source-hash:5ea59ff2
 "next.ui.learn.sequence-change.changed-row" = "Modifiée"  # i18n-source-hash:cb5424f6
 "next.ui.learn.sequence-change.deletion-description" = "Délétion : C est retiré. La séquence modifiée a une base de moins : sa ligne a un trou à la place de C."  # i18n-source-hash:d34b605e
 "next.ui.learn.sequence-change.deletion-label" = "Délétion"  # i18n-source-hash:e5760a88
