@@ -74,16 +74,72 @@ var complement = func() (c [256]byte) {
 type prediction struct {
 	position int // one based, zero means escape
 	reverse  bool
+	at       int // gapped only: guess index of the reference shift
+	shift    int // zero for an ungapped prediction
+}
+
+// cost compares predictions of one read in substitution units.
+func (p prediction) cost(seq, guess []byte) int {
+	n := differences(seq, guess)
+	if p.shift != 0 {
+		n += shiftCost
+	}
+	return n
+}
+
+// A shift event costs about as much as two substitutions in the stored
+// columns. The encoder looks for one shift of up to shiftRadius bases.
+const shiftCost = 2
+const shiftRadius = 16
+
+// window reads the reference around [pos, pos+n) with up to margin extra
+// bases each side, clamped to the contig that holds the whole interval.
+// It returns the bases and the index of pos in them.
+func (r *reference) window(pos, n, margin int) ([]byte, int, error) {
+	contig := sort.SearchInts(r.ends, pos+1)
+	if pos < 0 || contig == len(r.ends) || pos+n > r.ends[contig] {
+		return nil, 0, errCoordinate
+	}
+	low := 0
+	if contig > 0 {
+		low = r.ends[contig-1]
+	}
+	from, to := max(low, pos-margin), min(r.ends[contig], pos+n+margin)
+	r.windowBuf = slices.Grow(r.windowBuf[:0], to-from)[:to-from]
+	if err := readLayout(r.file, r.runs, r.windowBuf, from, &r.scratch); err != nil {
+		return nil, 0, err
+	}
+	return r.windowBuf, pos - from, nil
+}
+
+// mismatchesUpTo counts differences of read against ref, stopping above limit.
+func mismatchesUpTo(read, ref []byte, limit int) int {
+	n := 0
+	for k, b := range read {
+		if ref[k] != b {
+			if n++; n > limit {
+				break
+			}
+		}
+	}
+	return n
 }
 
 // Try both strands without materialising the reverse of every read. The
-// residual is always computed in read order, including case and ambiguity.
+// residual is always computed in read order, including case and ambiguity;
+// complementing both sides preserves which bases differ.
 func (r *reference) predict(seq, dst []byte) (prediction, error) {
-	if len(seq) < seedLength || len(seq) > maxPrediction {
+	n := len(seq)
+	if n < seedLength || n > maxPrediction {
 		return prediction{}, nil
 	}
+	r.reversedRead = append(r.reversedRead[:0], seq...)
+	reverseComplement(r.reversedRead)
+	oriented := [2][]byte{seq, r.reversedRead}
+	limit := n / 10
 	var fwd, rev uint64
 	valid, attempts := 0, 0
+	rejected := prediction{}
 	for i, c := range seq {
 		v := baseRank[c]
 		if v >= 4 {
@@ -104,36 +160,132 @@ func (r *reference) predict(seq, dst []byte) (prediction, error) {
 			}
 			offset := i + 1 - seedLength
 			if strand == 1 {
-				offset = len(seq) - i - 1
+				offset = n - i - 1
 			}
 			p := int(uint32(slot)) - offset
 			if p <= 0 {
 				continue
 			}
 			if attempts == 32 {
-				return prediction{}, nil
+				return r.predictGapped(seq, dst, rejected, limit)
 			}
 			attempts++
-			if err := r.copyAt(dst, p-1); err == errCoordinate {
+			win, base, err := r.window(p-1, n, shiftRadius)
+			if err == errCoordinate {
 				continue
 			} else if err != nil {
 				return prediction{}, err
 			}
-			if strand == 1 {
+			read := oriented[strand]
+			mismatches := mismatchesUpTo(read, win[base:base+n], limit)
+			if mismatches > limit {
+				if rejected.position == 0 {
+					rejected = prediction{position: p, reverse: strand == 1}
+				}
+				continue
+			}
+			found := prediction{position: p, reverse: strand == 1}
+			if mismatches > shiftCost {
+				if fit := fitShift(read, win, base); fit.mismatches+shiftCost < mismatches {
+					found = fit.prediction(p-base, found.reverse)
+					shiftedCopy(dst, win[fit.start:], fit.events())
+				} else {
+					copy(dst, win[base:base+n])
+				}
+			} else {
+				copy(dst, win[base:base+n])
+			}
+			if found.reverse {
 				reverseComplement(dst)
 			}
-			mismatches := 0
-			for k, b := range seq {
-				if dst[k] != b {
-					mismatches++
+			return found, nil
+		}
+	}
+	return r.predictGapped(seq, dst, rejected, limit)
+}
+
+// predictGapped retries the first rejected seed hit with one reference shift.
+func (r *reference) predictGapped(seq, dst []byte, hit prediction, limit int) (prediction, error) {
+	if hit.position == 0 {
+		return prediction{}, nil
+	}
+	n := len(seq)
+	win, base, err := r.window(hit.position-1, n, shiftRadius)
+	if err != nil {
+		return prediction{}, err
+	}
+	read := seq
+	if hit.reverse {
+		read = r.reversedRead
+	}
+	fit := fitShift(read, win, base)
+	if fit.shift == 0 || fit.mismatches+shiftCost > limit {
+		return prediction{}, nil
+	}
+	shiftedCopy(dst, win[fit.start:], fit.events())
+	if hit.reverse {
+		reverseComplement(dst)
+	}
+	return fit.prediction(hit.position-base, hit.reverse), nil
+}
+
+type shiftFit struct {
+	start, at, shift, mismatches int
+}
+
+func (f shiftFit) events() []shiftEvent { return []shiftEvent{{f.at, f.shift}} }
+
+// prediction converts a fit in a window whose index 0 is one-based origin.
+func (f shiftFit) prediction(origin int, reverse bool) prediction {
+	return prediction{origin + f.start, reverse, f.at, f.shift}
+}
+
+// fitShift finds the fewest mismatches of read (reference orientation) with
+// one shift of up to shiftRadius, where the prefix or the suffix stays on
+// the diagonal at base. Both diagonals must lie inside win. Ties keep the
+// smaller shift, then positive before negative, then the earlier position.
+func fitShift(read, win []byte, base int) shiftFit {
+	n := len(read)
+	best := shiftFit{mismatches: n + 1}
+	if base < 0 || base+n > len(win) {
+		return best
+	}
+	var onBase, onOther [maxPrediction + 1]int16
+	prefixMismatches(read, win[base:], onBase[:n+1])
+	for size := 1; size <= shiftRadius; size++ {
+		for _, s := range [2]int{size, -size} {
+			d := base + s
+			if d < 0 || d+n > len(win) {
+				continue
+			}
+			prefixMismatches(read, win[d:], onOther[:n+1])
+			// Prefix on base, suffix on d: shift s at k, needs k+s >= 0.
+			for k := max(1, -s); k < n; k++ {
+				if m := int(onBase[k] + onOther[n] - onOther[k]); m < best.mismatches {
+					best = shiftFit{base, k, s, m}
 				}
 			}
-			if mismatches <= len(seq)/10 {
-				return prediction{p, strand == 1}, nil
+			// Prefix on d, suffix on base: shift -s at k, needs k-s >= 0.
+			for k := max(1, s); k < n; k++ {
+				if m := int(onOther[k] + onBase[n] - onBase[k]); m < best.mismatches {
+					best = shiftFit{d, k, -s, m}
+				}
 			}
 		}
 	}
-	return prediction{}, nil
+	return best
+}
+
+// prefixMismatches sets counts[k] to the mismatches in read[:k] against ref.
+func prefixMismatches(read, ref []byte, counts []int16) {
+	counts[0] = 0
+	var m int16
+	for k, b := range read {
+		if ref[k] != b {
+			m++
+		}
+		counts[k+1] = m
+	}
 }
 
 // Mate rescue searches near the predicted mate when seeds missed a read,
@@ -293,12 +445,31 @@ func (r *reference) rescue(seq, dst []byte, anchor int) (prediction, error) {
 	if backwardMismatches < forwardMismatches {
 		start, mismatches, reverse = backward, backwardMismatches, true
 	}
-	if start < 0 || mismatches > n/4 {
+	if start < 0 {
+		return prediction{}, nil
+	}
+	if mismatches > shiftCost {
+		read := seq
+		if reverse {
+			read = x.reversed
+		}
+		if fit := fitShift(read, x.window, start); fit.mismatches+shiftCost < mismatches {
+			if fit.mismatches+shiftCost > n/4 {
+				return prediction{}, nil
+			}
+			shiftedCopy(dst, x.window[fit.start:], fit.events())
+			if reverse {
+				reverseComplement(dst)
+			}
+			return fit.prediction(from+1, reverse), nil
+		}
+	}
+	if mismatches > n/4 {
 		return prediction{}, nil
 	}
 	copy(dst, x.window[start:start+n])
 	if reverse {
 		reverseComplement(dst)
 	}
-	return prediction{from + start + 1, reverse}, nil
+	return prediction{position: from + start + 1, reverse: reverse}, nil
 }

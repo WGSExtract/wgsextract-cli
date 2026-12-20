@@ -34,7 +34,7 @@ func TestMappedPairs(t *testing.T) {
 	data := archive(t, ref, mate[0].String(), mate[1].String())
 	frame := data[len(magic)+2+32:]
 	payload := frame[8 : 8+le.Uint32(frame)]
-	b, _, _, err := parseBlock(payload, 2, ref)
+	b, _, _, err := parseBlock(payload, 2, ref, nCols)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestRescueMissedMate(t *testing.T) {
 	}
 	data := archive(t, ref, mates[0].String(), mates[1].String())
 	frame := data[len(magic)+2+32:]
-	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref)
+	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref, nCols)
 	if err != nil || b.opts&mappedBases == 0 || b.cols[bases].size != 0 {
 		t.Fatalf("mates escaped: opts %d, escaped bytes %d, %v", b.opts, b.cols[bases].size, err)
 	}
@@ -188,9 +188,148 @@ func TestRepeatHitMovesNextToMate(t *testing.T) {
 	right := fmt.Sprintf("@p/2\n%s\n+\n%s\n", r2, strings.Repeat("I", len(r2)))
 	data := archive(t, ref, left, right)
 	frame := data[len(magic)+2+32:]
-	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref)
+	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref, nCols)
 	if err != nil || b.opts&mappedBases == 0 || b.cols[edits].size != 0 {
 		t.Fatalf("second mate kept the repeat copy: opts %d, edit bytes %d, %v", b.opts, b.cols[edits].size, err)
 	}
 	roundTrip(t, data, ref, left, right)
+}
+
+// Positive shifts skip reference bases, negative shifts repeat them, and a
+// cursor must never move before the prediction start.
+func TestShiftedCopy(t *testing.T) {
+	span := []byte("ABCDEFGHIJ")
+	for _, tc := range []struct {
+		events []shiftEvent
+		want   string
+		span   int
+	}{
+		{[]shiftEvent{{3, 2}}, "ABCFGH", 8},
+		{[]shiftEvent{{3, -2}}, "ABCBCD", 4},
+		{[]shiftEvent{{2, 1}, {4, -3}}, "ABDECD", 5},
+		{[]shiftEvent{{5, -5}}, "ABCDEA", 5},
+	} {
+		n := shiftedSpan(len(tc.want), tc.events)
+		dst := make([]byte, len(tc.want))
+		shiftedCopy(dst, span[:n], tc.events)
+		if n != tc.span || string(dst) != tc.want {
+			t.Fatalf("%v: %q over %d bases, want %q over %d", tc.events, dst, n, tc.want, tc.span)
+		}
+	}
+	if n := shiftedSpan(6, []shiftEvent{{2, -3}}); n != -1 {
+		t.Fatalf("cursor before the start: span %d", n)
+	}
+}
+
+// A single insertion or deletion breaks the ungapped extension, so these
+// reads escaped before version 3. Both seed hits and mate rescue must now
+// predict them with one shift event, on both strands.
+func TestGappedPredictions(t *testing.T) {
+	rng := rand.New(rand.NewPCG(6, 11))
+	genome := make([]byte, 60000)
+	for i := range genome {
+		genome[i] = "ACGT"[rng.IntN(4)]
+	}
+	ref := testRef(t, ">ref\n"+string(genome)+"\n", true)
+	var mates [2]strings.Builder
+	indel := func(start, at, size int) []byte {
+		if size > 0 {
+			return append(bytes.Clone(genome[start:start+at]), genome[start+at+size:start+151+size]...)
+		}
+		read := append(bytes.Clone(genome[start:start+at]), bytes.Repeat([]byte("T"), -size)...)
+		return append(read, genome[start+at:start+151+size]...)
+	}
+	for i := range 120 {
+		start := 1000 + rng.IntN(50000)
+		size := []int{1, -1, 3, -4, 9, -12}[i%6]
+		at := 50 + rng.IntN(50)
+		r1 := indel(start, at, size)
+		r2 := bytes.Clone(genome[start+300 : start+451])
+		if i%4 >= 2 {
+			// Rescue: the first mate has no exact seed, only an indel and
+			// substitutions next to its exactly seeded mate.
+			r1, r2 = r2, indel(start, at, size)
+			for k := 10; k < len(r2); k += 25 {
+				r2[k] = complement[r2[k]]
+			}
+			r1, r2 = r2, r1
+		}
+		if i%2 == 1 {
+			reverseComplement(r1)
+		}
+		if i%4 < 2 {
+			guess := make([]byte, len(r1))
+			p, err := ref.predict(r1, guess)
+			// An insertion leaves its inserted bases as substitutions.
+			if err != nil || p.shift == 0 || differences(r1, guess) > max(0, -size) {
+				t.Fatalf("read %d: %+v %v", i, p, err)
+			}
+		}
+		for m, seq := range [][]byte{r1, r2} {
+			fmt.Fprintf(&mates[m], "@g%d/%d\n%s\n+\n%s\n", i, m+1, seq, strings.Repeat("I", len(seq)))
+		}
+	}
+	data := archive(t, ref, mates[0].String(), mates[1].String())
+	frame := data[len(magic)+2+32:]
+	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref, nCols)
+	if err != nil || b.opts&mappedBases == 0 || b.cols[bases].size != 0 || b.cols[shifts].size == 0 {
+		t.Fatalf("gapped reads escaped: opts %d, escaped bytes %d, shift bytes %d, %v", b.opts, b.cols[bases].size, b.cols[shifts].size, err)
+	}
+	roundTrip(t, data, ref, mates[0].String(), mates[1].String())
+}
+
+// Decode one gapped prediction from hand-built columns.
+func TestGappedDecodeBounds(t *testing.T) {
+	ref := testRef(t, ">a\nACGTACGTAC\n>b\nGGGGCCCCAATT\n", false)
+	decodeOne := func(op byte, position int, shiftData []byte, n int) (string, error) {
+		var cols [nCols]cursor
+		cols[flags].b = []byte{op}
+		cols[absolute].b = le.AppendUint32(nil, uint32(position))
+		cols[shifts].b = shiftData
+		cols[events].b = []byte{0}
+		var loc location
+		seq := make([]byte, n)
+		err := loc.decode(&cols, ref, seq, false)
+		return string(seq), err
+	}
+	event := func(count int, pairs ...int) []byte {
+		b := number(nil, count)
+		for k := 0; k < len(pairs); k += 2 {
+			b = delta(number(b, pairs[k]), pairs[k+1])
+		}
+		return b
+	}
+	// Contig b starts at one-based position 11. The event position is the
+	// coded gap plus one: delete two reference bases after "GGGG".
+	if s, err := decodeOne(5, 11, event(1, 3, 2), 6); err != nil || s != "GGGGCC" {
+		t.Fatalf("forward deletion %q %v", s, err)
+	}
+	if s, err := decodeOne(5, 11, event(1, 3, 2), 8); err != nil || s != "GGGGCCAA" {
+		t.Fatalf("forward deletion %q %v", s, err)
+	}
+	if s, err := decodeOne(6, 11, event(1, 4, -2), 6); err != nil || s != "CGCCCC" {
+		t.Fatalf("reverse insertion %q %v", s, err)
+	}
+	for _, tc := range []struct {
+		label string
+		data  []byte
+		n     int
+	}{
+		{"no events", event(0), 6},
+		{"too many events", event(5, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1), 12},
+		{"zero shift", event(1, 3, 0), 6},
+		{"long shift", event(1, 3, maxShiftLength+1), 6},
+		{"position past read", event(1, 5, 1), 6},
+		{"cursor before start", event(1, 1, -3), 6},
+		{"past contig", event(1, 3, 7), 6},
+		{"truncated", number(number(nil, 1), 3), 6},
+	} {
+		if _, err := decodeOne(5, 11, tc.data, tc.n); err == nil {
+			t.Fatalf("accepted %s", tc.label)
+		}
+	}
+	// Version 2 directories have no shift column, so gapped flags fail.
+	if _, err := decodeOne(5, 11, nil, 6); err == nil {
+		t.Fatal("accepted a gapped flag without shift data")
+	}
 }

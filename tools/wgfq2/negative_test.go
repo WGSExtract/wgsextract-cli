@@ -12,9 +12,13 @@ import (
 
 // Independently assembled literal columns, including duplicate /1 and /2
 // identifiers, opaque separators, IUPAC, mixed endings and an empty read.
-func golden(t testing.TB) []byte {
+// edge3.hex is the current version; edge.hex is the same block in version
+// 2, without the shift column, which restore still accepts.
+func golden(t testing.TB) []byte { return goldenFile(t, "testdata/edge3.hex") }
+
+func goldenFile(t testing.TB, path string) []byte {
 	t.Helper()
-	b, err := os.ReadFile("testdata/edge.hex")
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +29,18 @@ func golden(t testing.TB) []byte {
 	return data
 }
 
-func TestGoldenEdge(t *testing.T) { roundTrip(t, golden(t), nil, left, right) }
+func TestGoldenEdge(t *testing.T) {
+	roundTrip(t, golden(t), nil, left, right)
+	roundTrip(t, goldenFile(t, "testdata/edge.hex"), nil, left, right)
+}
 
 func TestCorruptedArchive(t *testing.T) {
-	data := golden(t)
+	for _, path := range []string{"testdata/edge3.hex", "testdata/edge.hex"} {
+		t.Run(path, func(t *testing.T) { corruptGolden(t, goldenFile(t, path)) })
+	}
+}
+
+func corruptGolden(t *testing.T, data []byte) {
 	reject := func(b []byte, label string, i int) {
 		t.Helper()
 		if err := decode(bytes.NewReader(b), []io.Writer{io.Discard, io.Discard}, nil); err == nil {
@@ -133,7 +145,7 @@ func FuzzBlock(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		var r restoration
-		if err := r.expand(payload, 2, nil); err == nil {
+		if err := r.expand(payload, 2, nil, nCols); err == nil {
 			_, _ = r.write([]io.Writer{io.Discard, io.Discard}, nil)
 		}
 	})

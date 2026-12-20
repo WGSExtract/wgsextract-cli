@@ -78,8 +78,9 @@ func run(args []string, refPath string) error {
 		defer ref.file.Close()
 	}
 	ready := time.Now()
+	columns := nCols
 	if !encoding {
-		if err := readHeader(inputs[0], len(dst), ref); err != nil {
+		if columns, err = readHeader(inputs[0], len(dst), ref); err != nil {
 			return err
 		}
 	}
@@ -87,7 +88,7 @@ func run(args []string, refPath string) error {
 		if encoding {
 			return encode(inputs, outputs[0], ref)
 		}
-		return restoreBlocks(inputs[0], outputs, ref)
+		return restoreBlocks(inputs[0], outputs, ref, columns)
 	})
 	if err == nil {
 		fmt.Fprintf(os.Stderr, "reference_seconds=%.6f codec_seconds=%.6f\n", ready.Sub(start).Seconds(), time.Since(ready).Seconds())

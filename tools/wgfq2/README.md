@@ -3,6 +3,9 @@
 This is a standalone research program, not a reader or writer for the shipped
 [`.wgfq` v1 format](../../docs/fastq-archive.md). Use disposable copies of
 trusted test fixtures. The bitstream can change. Keep the original files.
+It writes experimental version 3, which adds gapped predictions: a read can
+shift its reference cursor to model a short insertion or deletion. Restore
+still reads version 2 archives. There is no compatibility promise yet.
 
 Run from this directory with Go 1.27. The program uses only the standard
 library. No cgo, external aligner, network access or installation is required.

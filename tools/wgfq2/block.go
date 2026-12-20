@@ -21,10 +21,10 @@ type block struct {
 
 // Every block has the same column directory. Compare actual stored lengths
 // (including residuals) because none of these choices can save a header.
-func (b *block) choose(z *compressor, raw *[nCols][]byte, first, end, option int) {
+func (b *block) choose(z *compressor, raw *[nCols][]byte, ids []int, option int) {
 	candidate := *b
 	gain := 0
-	for id := first; id < end; id++ {
+	for _, id := range ids {
 		if id == bases {
 			candidate.cols[id] = z.baseColumn(raw[id])
 		} else {
@@ -101,7 +101,7 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 				if err != nil {
 					return nil, err
 				}
-				if p.position != 0 && differences(seqs[m], alternative) <= differences(seqs[m], guess[m]) {
+				if p.position != 0 && p.cost(seqs[m], alternative) <= predicted[m].cost(seqs[m], guess[m]) {
 					predicted[m] = p
 					copy(guess[m], alternative)
 				}
@@ -111,9 +111,9 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 		m := i % mates
 		loc.encode(&raw, seqs[m], guess[m], predicted[m], second)
 	}
-	b.choose(z, &raw, names, bases, tokenNames)
+	b.choose(z, &raw, []int{names, suffix, tile, xCoord, yCoord}, tokenNames)
 	if ref != nil {
-		b.choose(z, &raw, bases, qualities, mappedBases)
+		b.choose(z, &raw, []int{bases, flags, absolute, relative, events, gaps, edits, shifts}, mappedBases)
 	}
 	count := uint32(len(batch.lengths))
 	payload := le.AppendUint32(nil, count/uint32(mates))
@@ -129,7 +129,7 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 	return payload, nil
 }
 
-func parseBlock(payload []byte, mates int, ref *reference) (block, int, int, error) {
+func parseBlock(payload []byte, mates int, ref *reference, columns int) (block, int, int, error) {
 	var b block
 	src := cursor{b: payload}
 	records, size := src.u32(), src.u32()
@@ -139,7 +139,7 @@ func parseBlock(payload []byte, mates int, ref *reference) (block, int, int, err
 	}
 	count := records * mates
 	total := 0
-	for id := range b.cols {
+	for id := range b.cols[:columns] {
 		if src.u8() != byte(id) {
 			return b, 0, 0, corrupt
 		}
@@ -168,8 +168,8 @@ type restoration struct {
 	size    int
 }
 
-func (r *restoration) expand(payload []byte, mates int, ref *reference) error {
-	b, n, size, err := parseBlock(payload, mates, ref)
+func (r *restoration) expand(payload []byte, mates int, ref *reference, columns int) error {
+	b, n, size, err := parseBlock(payload, mates, ref, columns)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func (r *restoration) expand(payload []byte, mates int, ref *reference) error {
 	r.size = size
 	r.lengths = make([]int, n)
 	r.endings = make([]byte, n)
-	for id, c := range b.cols {
+	for id, c := range b.cols[:columns] {
 		data, err := c.decode(id, r.lengths)
 		if err != nil {
 			return err

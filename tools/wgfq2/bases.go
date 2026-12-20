@@ -2,7 +2,45 @@ package main
 
 // A relative coordinate predicts from the first mate when available,
 // otherwise from the most recent hit. Zero is reserved for escapes.
-type location struct{ previous, first int }
+type location struct {
+	previous, first int
+	span            []byte // decode only: reference bases under a gapped read
+	moves           [maxShiftEvents]shiftEvent
+}
+
+// A gapped prediction moves its reference cursor by shift bases from guess
+// index at onward, in reference orientation: positive skips reference bases
+// (a deletion in the read), negative repeats them (an insertion).
+type shiftEvent struct{ at, shift int }
+
+// Decoder bounds for one gapped read; the encoder searches a smaller radius.
+const maxShiftEvents = 4
+const maxShiftLength = 64
+
+// shiftedSpan returns how many reference bases from the prediction start a
+// guess of n bases reads through events, or -1 if a cursor precedes it.
+func shiftedSpan(n int, events []shiftEvent) int {
+	moved, end := 0, 0
+	for _, e := range events {
+		end = max(end, e.at+moved)
+		moved += e.shift
+		if e.at+moved < 0 {
+			return -1
+		}
+	}
+	return max(end, n+moved)
+}
+
+// shiftedCopy fills dst in reference orientation from span through events.
+func shiftedCopy(dst, span []byte, events []shiftEvent) {
+	from, moved := 0, 0
+	for _, e := range events {
+		copy(dst[from:e.at], span[from+moved:])
+		from = e.at
+		moved += e.shift
+	}
+	copy(dst[from:], span[from+moved:])
+}
 
 func (s *location) anchor(second bool) int {
 	if second && s.first != 0 {
@@ -38,6 +76,12 @@ func (s *location) encode(cols *[nCols][]byte, seq, guess []byte, p prediction, 
 	} else {
 		cols[absolute] = le.AppendUint32(cols[absolute], uint32(p.position))
 	}
+	if p.shift != 0 {
+		op += 4
+		cols[shifts] = number(cols[shifts], 1)
+		cols[shifts] = number(cols[shifts], p.at-1)
+		cols[shifts] = delta(cols[shifts], p.shift)
+	}
 	cols[flags] = append(cols[flags], op)
 	count, last := 0, -1
 	for k, b := range seq {
@@ -53,7 +97,7 @@ func (s *location) encode(cols *[nCols][]byte, seq, guess []byte, p prediction, 
 
 func (s *location) decode(cols *[nCols]cursor, ref *reference, seq []byte, second bool) error {
 	op := cols[flags].u8()
-	if cols[flags].bad || op > 4 {
+	if cols[flags].bad || op > 8 {
 		return corrupt
 	}
 	if op == 0 {
@@ -66,6 +110,24 @@ func (s *location) decode(cols *[nCols]cursor, ref *reference, seq []byte, secon
 	}
 	if len(seq) == 0 || len(seq) > maxPrediction {
 		return corrupt
+	}
+	// Version 2 has no shift column, so its empty cursor rejects ops 5-8.
+	moves := s.moves[:0]
+	if op > 4 {
+		op -= 4
+		count := cols[shifts].number()
+		if count < 1 || count > maxShiftEvents {
+			return corrupt
+		}
+		at := 0
+		for range count {
+			at += cols[shifts].number() + 1
+			shift := cols[shifts].delta()
+			if cols[shifts].bad || at >= len(seq) || shift == 0 || abs(shift) > maxShiftLength {
+				return corrupt
+			}
+			moves = append(moves, shiftEvent{at, shift})
+		}
 	}
 	var p int
 	if op >= 3 {
@@ -81,8 +143,22 @@ func (s *location) decode(cols *[nCols]cursor, ref *reference, seq []byte, secon
 		return corrupt
 	}
 	s.update(p, second)
-	if err := ref.copyAt(seq, p-1); err != nil {
-		return err
+	if len(moves) == 0 {
+		if err := ref.copyAt(seq, p-1); err != nil {
+			return err
+		}
+	} else {
+		n := shiftedSpan(len(seq), moves)
+		if n < 0 {
+			return corrupt
+		}
+		if cap(s.span) < n {
+			s.span = make([]byte, n)
+		}
+		if err := ref.copyAt(s.span[:n], p-1); err != nil {
+			return err
+		}
+		shiftedCopy(seq, s.span, moves)
 	}
 	if op%2 == 0 {
 		reverseComplement(seq)

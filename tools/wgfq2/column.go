@@ -96,8 +96,12 @@ const (
 	gaps
 	edits
 	qualities
+	shifts
 	nCols
 )
+
+// Version 2 archives have no shift column; their directories end at qualities.
+const v2Cols = shifts
 const (
 	literal = iota
 	deflated

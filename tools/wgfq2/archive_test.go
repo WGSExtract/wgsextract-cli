@@ -27,10 +27,11 @@ func archive(t testing.TB, ref *reference, inputs ...string) []byte {
 }
 
 func decode(src io.Reader, dst []io.Writer, ref *reference) error {
-	if err := readHeader(src, len(dst), ref); err != nil {
+	columns, err := readHeader(src, len(dst), ref)
+	if err != nil {
 		return err
 	}
-	return restoreBlocks(src, dst, ref)
+	return restoreBlocks(src, dst, ref, columns)
 }
 
 func roundTrip(t *testing.T, data []byte, ref *reference, want ...string) {

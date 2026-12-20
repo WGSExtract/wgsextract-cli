@@ -59,7 +59,7 @@ func TestPredict(t *testing.T) {
 		}
 		dst := make([]byte, len(seq))
 		p, err := r.predict(seq, dst)
-		if err != nil || p != (prediction{1, rev}) || !bytes.Equal(dst, seq) {
+		if err != nil || p != (prediction{position: 1, reverse: rev}) || !bytes.Equal(dst, seq) {
 			t.Fatalf("prediction %+v: %v", p, err)
 		}
 	}

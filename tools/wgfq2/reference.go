@@ -32,6 +32,8 @@ type reference struct {
 	// Reused (hash, slot value) pairs for one batch of sampled windows.
 	pendingSeeds []uint64
 	rescueIndex  rescueIndex
+	windowBuf    []byte
+	reversedRead []byte
 }
 
 func openReference(path string, index bool) (*reference, error) {
