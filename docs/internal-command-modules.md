@@ -192,10 +192,12 @@ verification and removal support stays in its existing modules. The remaining
 
 ## Reference-genome boundary audit and split (part 18)
 
-The remaining `commands/ref/` row is not closed: `library_commands.py` and
-`status.py` still mix reference-genome and data-resource work. This part splits
-one bounded implementation: catalog genome installation and removal now live in
-`commands/ref/genomes.py`. No dataset runner or parameter declaration moves.
+The remaining `commands/ref/` row is not closed: `status.py` still mixes
+reference-genome and data-resource work. Catalog genome installation and removal
+now live in `commands/ref/genomes.py`; `library_commands.py`'s concrete runners
+are dataset operations, with only genome compatibility imports and access to the
+shared `_library` resolver remaining. No dataset runner or parameter declaration
+moves.
 
 | Module | Ownership evidence | Decision |
 | --- | --- | --- |
