@@ -292,7 +292,7 @@ for line in sys.stdin:
             "certification": "verified",
         }]
     elif action == "describe_op":
-        data = {"version": version, "pid": os.getpid()}
+        data = {"op": version, "kind": "query", "summary": "", "certification": "Tested", "command": "", "params": {"pid": os.getpid()}}
     else:
         data = {}
     sys.stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
@@ -338,7 +338,7 @@ for line in sys.stdin:
 
 	// DescribeOperation reuses warm worker #1 (same PID).
 	desc1, err := eval.DescribeOperation(context.Background(), "v1", pctx)
-	if err != nil || desc1["version"] != "v1" || int(desc1["pid"].(float64)) != pid1 {
+	if err != nil || desc1.Op != "v1" || int(desc1.Params["pid"].(float64)) != pid1 {
 		t.Fatalf("DescribeOperation did not reuse warm worker pid1=%d: desc=%+v err=%v", pid1, desc1, err)
 	}
 

@@ -27,6 +27,10 @@ from typing import NamedTuple as NamedTuple
 
 import psutil as psutil
 
+# Keep explicit module imports for PEP 810 matching and facade compatibility.
+import wgsextract_cli.core.bwa_mem2 as bwa_mem2  # noqa: F401
+import wgsextract_cli.core.dense_suffix_array as dense_suffix_array  # noqa: F401
+import wgsextract_cli.core.ultima as ultima  # noqa: F401
 from wgsextract_cli.api._specs.reads import ALIGNERS as ALIGNERS
 from wgsextract_cli.api._specs.reads import PLATFORMS as PLATFORMS
 from wgsextract_cli.api._specs.reads import ReadsAlignParams as ReadsAlignParams
@@ -213,9 +217,6 @@ from wgsextract_cli.commands.alignment.short_reads import (
 from wgsextract_cli.commands.alignment.short_reads import (
     streaming_mapping_fits as streaming_mapping_fits,
 )
-from wgsextract_cli.core import bwa_mem2 as bwa_mem2
-from wgsextract_cli.core import dense_suffix_array as dense_suffix_array
-from wgsextract_cli.core import ultima as ultima
 from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads as check_primary_reads,
 )

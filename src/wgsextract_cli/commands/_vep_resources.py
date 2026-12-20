@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,7 @@ from wgsextract_cli.core.chromosomes import (
 )
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import redact_url
+from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.network_policy import require_download, require_network
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import PathInput
@@ -347,8 +349,17 @@ def run_vep_verify(params: DataCheckParams) -> None:
     logging.info(LOG_MESSAGES["vep_location"].format(path=version_dir))
 
     if not Path(version_dir).exists():
-        raise WGSExtractError(
+        destination = ""
+        if params.vep_cache is not None:
+            destination = f" --vep-cache {shlex.quote(str(params.vep_cache))}"
+        elif params.ref is not None:
+            destination = f" --ref {shlex.quote(str(params.ref))}"
+        raise CodedError(
+            "vep_cache_missing",
             LOG_MESSAGES["vep_cache_missing"].format(path=version_dir)
+            + "\nTo fix this, run: wgsextract data get vep --engine ensembl "
+            f"--vep-version {vep_version} --species {species} --assembly {assembly}"
+            f"{destination}",
         )
 
     # Check for basic files

@@ -537,7 +537,16 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/v1/ops", (route) =>
         route.fulfill({
           json: {
-            ops: [{ op: "qc/coverage", kind: "job", params: { properties: { input: { type: "string" } } } }],
+            ops: [
+              {
+                summary: "Fixture operation",
+                certification: "Tested",
+                command: "fixture",
+                op: "qc/coverage",
+                kind: "job",
+                params: { properties: { input: { type: "string" } } },
+              },
+            ],
           },
         })
       );
@@ -591,6 +600,9 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
 
       const unassignedHash = "aaaa1111222233334444555566667777";
       const recipes = ["call/all", "call/small"].map((op) => ({
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op,
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" } } },
@@ -728,6 +740,9 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       });
 
       const recipes = ["call/all", "call/small"].map((op) => ({
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op,
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" } } },

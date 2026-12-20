@@ -64,7 +64,7 @@
     r.add("GET", "/v1/ops/{op*}", "real", function (req) {
       var d = M.ops.describe(req.params.op);
       if (!d) M.fail(404, "unknown_op", "No operation " + JSON.stringify(req.params.op) + ".");
-      return Object.assign({}, d, { command: "wgsextract " + d.op.split("/").join(" "), params: schema(d.op) });
+      return Object.assign({}, d, { certification: "Tested", command: "wgsextract " + d.op.split("/").join(" "), params: schema(d.op) });
     });
 
     /* 202 with the job; 200 when it has already finished. ?wait=S is

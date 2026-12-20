@@ -168,6 +168,7 @@ def site_validation(paths: list[str]) -> bool:
     return any(
         path.startswith(("site_src/", "gui/site_src/"))
         or path in SITE_SOURCE_VALIDATORS
+        or path == "docs/installation.md"
         for path in paths
     )
 

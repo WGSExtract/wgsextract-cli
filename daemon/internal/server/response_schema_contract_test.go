@@ -233,9 +233,7 @@ func validateValue(defs map[string]map[string]any, schema map[string]any, val an
 			}
 			addl, hasAddl := schema["additionalProperties"]
 			if !hasAddl {
-				if len(props) > 0 {
-					return fmt.Errorf("%s: unexpected property %q not declared in schema", path, k)
-				}
+				// JSON Schema permits extra properties unless explicitly constrained.
 				continue
 			}
 			switch ap := addl.(type) {
@@ -402,17 +400,19 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 	}
 	libSel := library.LibrarySelection{Root: hex64, Path: "Alice/alice.bam", FileVersion: hex64b}
 	libReadiness := library.LibraryReadiness{
-		Index:               "present",
-		IndexBlocker:        "",
-		VariantProblem:      "",
-		VariantCheckPending: false,
-		PlainVCF:            false,
-		QuickCompress:       false,
-		QuickSort:           false,
-		FastqUncompressed:   false,
-		CoordinateSorted:    boolPtr(true),
-		Repairs:             []any{},
-		PossibleSources:     []string{"alice.bam"},
+		Index:                  "present",
+		IndexBlocker:           "blocked",
+		VariantProblem:         "problem",
+		VariantCheckPending:    true,
+		PlainVCF:               true,
+		QuickCompress:          true,
+		QuickSort:              true,
+		FastqUncompressed:      true,
+		CoordinateSorted:       boolPtr(true),
+		Repairs:                []any{map[string]any{"op": "reads/index", "path": "alice.bam", "params": map[string]any{"input": "alice.bam"}}},
+		PossibleSources:        []string{"alice.bam"},
+		CatalogReference:       func() *string { v := "missing"; return &v }(),
+		ReferenceDownloadBytes: i64(0),
 	}
 	libAvatar := library.LibraryAvatar{
 		Path:      "/genomes/Alice/person_photo.jpg",
@@ -422,33 +422,38 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		Removable: true,
 	}
 	libFile := library.LibraryFile{
-		ID:               hex64,
-		Name:             "alice.bam",
-		Kind:             library.KindBAM,
-		SizeBytes:        1024,
-		Status:           library.StatusReady,
-		Generation:       "gen-1",
-		Build:            "hg38",
-		Ref:              "hs38",
-		Depth:            f64(30.1),
-		DepthEstimated:   false,
-		Coverage:         &libCovSum,
-		Sex:              "Male",
-		SexEvidence:      &libSex,
-		ObservedSex:      &libSex,
-		Caller:           "deepvariant",
-		Kit:              "23andMe",
-		Location:         "/genomes/Alice/alice.bam",
-		Folder:           "Alice",
-		Readiness:        &libReadiness,
-		Selection:        &libSel,
-		CompressedCopyID: hex64b,
-		Job:              "11111111-1111-4111-8111-111111111111",
-		SourceIDs:        []string{hex64c},
-		ResultIDs:        []string{hex64d},
-		SourcesComplete:  true,
-		Origin:           library.OriginLab,
-		Primary:          true,
+		ID:                    hex64,
+		Name:                  "alice.bam",
+		Kind:                  library.KindBAM,
+		SizeBytes:             1024,
+		Status:                library.StatusReady,
+		Generation:            "gen-1",
+		Build:                 "hg38",
+		Ref:                   "hs38",
+		Depth:                 f64(30.1),
+		DepthEstimated:        true,
+		Coverage:              &libCovSum,
+		Sex:                   "Male",
+		SexEvidence:           &libSex,
+		ObservedSex:           &libSex,
+		YSexEvidence:          &libSex,
+		SexPending:            boolPtr(false),
+		SexRefreshing:         boolPtr(true),
+		PersonSourcesComplete: boolPtr(false),
+		ActiveJob:             func() *string { v := "active-job"; return &v }(),
+		Caller:                "deepvariant",
+		Kit:                   "23andMe",
+		Location:              "/genomes/Alice/alice.bam",
+		Folder:                "Alice",
+		Readiness:             &libReadiness,
+		Selection:             &libSel,
+		CompressedCopyID:      hex64b,
+		Job:                   "11111111-1111-4111-8111-111111111111",
+		SourceIDs:             []string{hex64c},
+		ResultIDs:             []string{hex64d},
+		SourcesComplete:       true,
+		Origin:                library.OriginLab,
+		Primary:               true,
 	}
 	libPerson := library.LibraryPerson{
 		ID:                "person-1",
@@ -473,6 +478,40 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 	}
 
 	structCases := []structContractCase{
+		// server package response DTOs, including generated envelopes
+		{name: "server.Health", defName: "Health", full: Health{OK: true, Version: "1.0.0"}, minimal: Health{}},
+		{
+			name:    "server.Jobs",
+			defName: "Jobs",
+			full:    Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}},
+			minimal: Jobs{Jobs: []jobs.JobSummary{}},
+		},
+		{
+			name:    "server.DetailedJobs",
+			defName: "DetailedJobs",
+			full:    DetailedJobs{Jobs: []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}},
+			minimal: DetailedJobs{Jobs: []jobs.JobDetail{}},
+		},
+		{
+			name:    "server.Operations",
+			defName: "Operations",
+			full:    Operations{Ops: []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}},
+			minimal: Operations{Ops: []jobs.OperationSummary{}},
+		},
+		{name: "server.JobHistoryRemoved", defName: "JobHistoryRemoved", full: JobHistoryRemoved{Removed: []string{"j1"}}, minimal: JobHistoryRemoved{Removed: []string{}}},
+		{
+			name:    "server.LibrarySuggestionEvidence",
+			defName: "LibrarySuggestionEvidence",
+			full:    LibrarySuggestionEvidence{PersonID: "p1", Confidence: "strong_similarity", SharedSites: 100, Chromosomes: 22, Relatedness: 0.5, OpposingGenotypes: 1},
+			minimal: LibrarySuggestionEvidence{Confidence: "strong_similarity"},
+		},
+		{
+			name:    "server.LibrarySuggestion",
+			defName: "LibrarySuggestion",
+			full:    LibrarySuggestion{Status: "insufficient_data", Reason: strPtr("panel_unavailable"), Compared: 1, Matches: []LibrarySuggestionEvidence{{PersonID: "p1", Confidence: "strong_similarity", SharedSites: 100, Chromosomes: 22, Relatedness: 0.5, OpposingGenotypes: 1}}, Incomplete: true},
+			minimal: LibrarySuggestion{Status: "no_match", Matches: []LibrarySuggestionEvidence{}},
+		},
+
 		// jobs package response DTOs
 		{name: "jobs.CoverageChromosome", defName: "CoverageChromosome", full: jobsCovChrom, minimal: jobs.CoverageChromosome{Name: "chr1"}},
 		{name: "jobs.CoverageSummary", defName: "CoverageSummary", full: jobsCovSum, minimal: jobs.CoverageSummary{JobID: "j1", Scope: "whole_file", Chromosomes: []jobs.CoverageChromosome{}}},
@@ -543,6 +582,12 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    jobs.OperationSummary{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect file", Certification: "Certified", Destructive: false},
 			minimal: jobs.OperationSummary{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect file", Certification: "Certified"},
 		},
+		{
+			name:    "jobs.OperationDescription",
+			defName: "OperationDescription",
+			full:    jobs.OperationDescription{Op: "inspect", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified", Command: "inspect", Params: map[string]any{"type": "object"}, Destructive: func() *bool { v := false; return &v }(), DestructiveAllowed: func() *bool { v := true; return &v }()},
+			minimal: jobs.OperationDescription{Kind: jobs.KindJob, Certification: "Experimental", Params: map[string]any{}},
+		},
 		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl, minimal: jobsRefDl},
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
 		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},
@@ -564,6 +609,8 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			minimal: library.Library{People: []library.LibraryPerson{}, Unassigned: []library.LibraryFile{}, Unlisted: []library.LibraryFile{}, Version: hex64},
 		},
 		{name: "library.LibraryAvatar", defName: "LibraryAvatar", full: libAvatar, minimal: libAvatar},
+		{name: "library.LibraryAvatarUpdate", defName: "LibraryAvatarUpdate", full: library.LibraryAvatarUpdate{Avatar: &libAvatar}, minimal: library.LibraryAvatarUpdate{Avatar: &library.LibraryAvatar{Path: "photo.jpg", MediaType: "image/jpeg", ETag: "etag-1"}}},
+		{name: "library.LibraryAvatarRemoval", defName: "LibraryAvatarRemoval", full: library.LibraryAvatarRemoval{Removed: true, Avatar: &libAvatar}, minimal: library.LibraryAvatarRemoval{Avatar: nil}},
 		{
 			name:    "library.LibraryBrowse",
 			defName: "LibraryBrowse",
@@ -583,22 +630,20 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			minimal: library.LibraryDisks{Disks: []library.LibraryDisk{}},
 		},
 		{
-			name:              "library.LibraryFile",
-			defName:           "LibraryFile",
-			full:              libFile,
-			minimal:           library.LibraryFile{ID: hex64, Name: "a.bam", Kind: library.KindBAM, SizeBytes: 10, Status: library.StatusReady},
-			allowedSchemaOnly: []string{"active_job", "person_sources_complete", "sex_pending", "sex_refreshing", "y_sex_evidence"},
+			name:    "library.LibraryFile",
+			defName: "LibraryFile",
+			full:    libFile,
+			minimal: library.LibraryFile{ID: hex64, Name: "a.bam", Kind: library.KindBAM, SizeBytes: 10, Status: library.StatusReady},
 		},
 		{name: "library.LibraryFileMoved", defName: "LibraryFileMoved", full: library.LibraryFileMoved{Version: hex64, PersonID: "p1"}, minimal: library.LibraryFileMoved{Version: hex64, PersonID: "p1"}},
 		{name: "library.LibraryPerson", defName: "LibraryPerson", full: libPerson, minimal: library.LibraryPerson{ID: "p1", Name: "Alice", Files: []library.LibraryFile{}}},
 		{name: "library.LibraryPersonCreated", defName: "LibraryPersonCreated", full: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}, minimal: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}},
 		{name: "library.LibraryPersonRemoved", defName: "LibraryPersonRemoved", full: library.LibraryPersonRemoved{Version: hex64, Deleted: []string{hex64b}}, minimal: library.LibraryPersonRemoved{Version: hex64}},
 		{
-			name:              "library.LibraryReadiness",
-			defName:           "LibraryReadiness",
-			full:              libReadiness,
-			minimal:           library.LibraryReadiness{},
-			allowedSchemaOnly: []string{"catalog_reference", "reference_download_bytes"},
+			name:    "library.LibraryReadiness",
+			defName: "LibraryReadiness",
+			full:    libReadiness,
+			minimal: library.LibraryReadiness{},
 		},
 		{name: "library.LibraryRegistration", defName: "LibraryRegistration", full: library.LibraryRegistration{PersonID: "p1", FileID: hex64, Version: hex64b}, minimal: library.LibraryRegistration{PersonID: "p1", FileID: hex64}},
 		{
@@ -719,14 +764,49 @@ func TestResponseSchemaValidatorCatchesDrift(t *testing.T) {
 	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": "yes", "version": "1.0"})); err == nil {
 		t.Fatal("expected string for boolean 'ok' to fail validation")
 	}
-	// Unknown extra field must fail.
-	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": true, "version": "1.0", "extra_drift": 1})); err == nil {
-		t.Fatal("expected unexpected extra property to fail validation")
+	// Unknown extra fields must fail for an explicitly closed definition.
+	if closed, ok := defs["LibraryReadiness"]["additionalProperties"].(bool); !ok || closed {
+		t.Fatal("LibraryReadiness must explicitly set additionalProperties=false")
+	}
+	readiness := map[string]any{"index": "missing"}
+	if err := validateAgainstSchemaDef(defs, "LibraryReadiness", decodeJSONUseNumber(t, readiness)); err != nil {
+		t.Fatalf("valid LibraryReadiness fixture failed: %v", err)
+	}
+	readiness["extra_drift"] = 1
+	if err := validateAgainstSchemaDef(defs, "LibraryReadiness", decodeJSONUseNumber(t, readiness)); err == nil || !strings.Contains(err.Error(), `additionalProperties=false forbids "extra_drift"`) {
+		t.Fatalf("expected unexpected extra property to fail validation, got %v", err)
 	}
 	// Invalid enum value must fail.
 	if err := validateAgainstSchemaDef(defs, "LibraryFile", decodeJSONUseNumber(t, map[string]any{
 		"id": "f1", "name": "a.bam", "kind": "NOT_A_REAL_KIND", "size_bytes": 10, "status": "ready",
 	})); err == nil {
 		t.Fatal("expected invalid LibraryFile.kind enum value to fail validation")
+	}
+}
+
+func TestValidateValueAdditionalProperties(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		additional any
+		value      any
+		valid      bool
+	}{
+		{"omitted", nil, map[string]any{"nested": nil}, true},
+		{"explicit_open", true, map[string]any{"nested": nil}, true},
+		{"closed", false, "extra", false},
+		{"typed_extra", map[string]any{"type": "string"}, "extra", true},
+		{"wrong_extra_type", map[string]any{"type": "string"}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := map[string]any{"type": "object", "properties": map[string]any{"known": map[string]any{"type": "string"}}}
+			if tc.additional != nil {
+				schema["additionalProperties"] = tc.additional
+			}
+			value := decodeJSONUseNumber(t, map[string]any{"known": "value", "extra": tc.value})
+			err := validateValue(nil, schema, value, "fixture")
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, error=%v", tc.valid, err)
+			}
+		})
 	}
 }

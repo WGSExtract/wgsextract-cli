@@ -105,6 +105,9 @@ const fixtureLibrary = {
 };
 
 const pgsOp = {
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op: "health/pgs",
   kind: "job",
   params: {
@@ -484,6 +487,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const mergeReadsOp = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "reads/merge",
       kind: "job",
       params: {

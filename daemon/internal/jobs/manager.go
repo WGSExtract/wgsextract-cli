@@ -167,16 +167,16 @@ type Manager struct {
 	history   *HistoryStore
 	hub       *EventHub
 
-	mu          sync.Mutex
-	cond        *sync.Cond
-	closing     bool
-	jobs        map[string]*managedJob
-	queue       []string
-	active      map[string]*activeWorker
-	cancelling  map[string]struct{}
-	submitting  map[string]struct{}
-	conversions *conversionGuard
-	removing    map[string]struct{}
+	mu                   sync.Mutex
+	cond                 *sync.Cond
+	closing              bool
+	jobs                 map[string]*managedJob
+	queue                []string
+	active               map[string]*activeWorker
+	cancelling           map[string]struct{}
+	submitting           map[string]struct{}
+	conversions          *conversionGuard
+	removing             map[string]struct{}
 	finishing            map[string]struct{}
 	saving               map[string]struct{}
 	unsaved              map[string]*JobRecord
@@ -274,20 +274,20 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	}
 
 	m := &Manager{
-		opts:        opts,
-		jobsDir:     jobsDir,
-		now:         opts.Now,
-		spawner:     opts.Spawner,
-		ownerLock:   lock,
-		history:     history,
-		hub:         hub,
-		allowed:     opts.Allowed,
-		jobs:        make(map[string]*managedJob),
-		active:      make(map[string]*activeWorker),
-		cancelling:  make(map[string]struct{}),
-		submitting:  make(map[string]struct{}),
-		conversions: convGuard,
-		removing:    make(map[string]struct{}),
+		opts:                 opts,
+		jobsDir:              jobsDir,
+		now:                  opts.Now,
+		spawner:              opts.Spawner,
+		ownerLock:            lock,
+		history:              history,
+		hub:                  hub,
+		allowed:              opts.Allowed,
+		jobs:                 make(map[string]*managedJob),
+		active:               make(map[string]*activeWorker),
+		cancelling:           make(map[string]struct{}),
+		submitting:           make(map[string]struct{}),
+		conversions:          convGuard,
+		removing:             make(map[string]struct{}),
 		finishing:            make(map[string]struct{}),
 		saving:               make(map[string]struct{}),
 		unsaved:              make(map[string]*JobRecord),

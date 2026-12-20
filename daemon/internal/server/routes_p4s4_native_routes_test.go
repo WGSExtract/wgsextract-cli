@@ -48,8 +48,8 @@ func (s *stubWorkflowPreflight) ListOperations(_ context.Context, _ jobs.Preflig
 	return []jobs.OperationSpec{}, nil
 }
 
-func (s *stubWorkflowPreflight) DescribeOperation(_ context.Context, op string, _ jobs.PreflightContext) (map[string]any, error) {
-	return map[string]any{"op": op}, nil
+func (s *stubWorkflowPreflight) DescribeOperation(_ context.Context, op string, _ jobs.PreflightContext) (*jobs.OperationDescription, error) {
+	return &jobs.OperationDescription{Op: op, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
 func (s *stubWorkflowPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {

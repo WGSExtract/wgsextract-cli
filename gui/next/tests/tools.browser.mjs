@@ -148,6 +148,9 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
   const operation = {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "reads/merge",
     kind: "job",
     params: {
@@ -174,6 +177,9 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
   const recipes = ["call/all", "call/small", "call/sv", "call/cnv"].map((op) => ({
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op,
     kind: "job",
     params: { properties: { input: { type: "string", format: "path" } } },
@@ -332,7 +338,15 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
   const describe = Object.fromEntries(
     cases.map(([, op, , , fields]) => [
       op,
-      { op, kind: "job", destructive: op === "vcf/unindex", params: { properties: { ...fields, outdir: path } } },
+      {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
+        op,
+        kind: "job",
+        destructive: op === "vcf/unindex",
+        params: { properties: { ...fields, outdir: path } },
+      },
     ])
   );
   const chunks = [cases.slice(0, 4), cases.slice(4)];
@@ -443,6 +457,9 @@ test(
         ? route.fulfill({ status: 202, json: { id: `relatedness-${++relatednessRuns}` } })
         : route.fulfill({
             json: {
+              summary: "Fixture operation",
+              certification: "Tested",
+              command: "fixture",
               op: "ancestry/relate",
               kind: "job",
               params: {
@@ -616,6 +633,10 @@ async function coverageFixture(page, { status = "ready" } = {}) {
   const describe = (op) =>
     op === coverage
       ? {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op,
           params: {
             required: [],
@@ -638,6 +659,10 @@ async function coverageFixture(page, { status = "ready" } = {}) {
           },
         }
       : {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op,
           params: {
             required: ["input"],
@@ -752,6 +777,9 @@ test(
     await page.route("**/v1/ops/reads/index", (route) =>
       route.fulfill({
         json: {
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "reads/index",
           kind: "job",
           params: {
@@ -1018,6 +1046,9 @@ test(
 );
 
 const microarrayOpFixture = {
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op: "microarray/make",
   kind: "job",
   params: {
@@ -1359,6 +1390,8 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   await page.clock.install();
   const samplePath = "/fixture/sample.bam";
   const bamUnindex = {
+    certification: "Tested",
+    command: "fixture",
     op: "reads/unindex",
     kind: "job",
     destructive: true,
@@ -1505,6 +1538,9 @@ test(
     const url = await startPreview(t);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "reads/align",
       kind: "job",
       params: {
@@ -1986,6 +2022,9 @@ test(
     await page.clock.install();
     const op = "annotate/chain";
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op,
       kind: "job",
       params: {
@@ -2097,6 +2136,9 @@ test(
     await page.clock.install();
     const op = "annotate/chain";
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op,
       kind: "job",
       params: {
@@ -2391,6 +2433,9 @@ test(
     await page.clock.install();
     const op = "annotate/chain";
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op,
       kind: "job",
       params: {
@@ -2622,6 +2667,9 @@ test(
         },
       ];
       const multiqcDesc = {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "qc/multiqc",
         kind: "job",
         params: {

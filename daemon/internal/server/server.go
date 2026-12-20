@@ -365,6 +365,7 @@ type Server struct {
 	onBeforeStateWriteWait  func()
 	onBeforeNativeSubmit    func()
 	onResultReaderWait      func(gen uint64)
+	onRestartAdmissionWait  func()
 	onSettingsDiskRead      func(kind, path string)
 
 	settingsCache settingsFileCache
@@ -387,8 +388,8 @@ type Server struct {
 	hasBaseNativeAllowed       bool
 	baseMCPAllowed             []string
 	hasBaseMCPAllowed          bool
-	rootsRestartFailed       bool
-	activeDestructiveAllowed *bool
+	rootsRestartFailed         bool
+	activeDestructiveAllowed   *bool
 
 	resultReadersMu   sync.Mutex
 	resultReadersCond *sync.Cond

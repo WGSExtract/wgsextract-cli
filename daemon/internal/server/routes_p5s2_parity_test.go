@@ -45,8 +45,8 @@ func (s *stubParityPreflight) ListOperations(_ context.Context, _ jobs.Preflight
 	return nil, nil
 }
 
-func (s *stubParityPreflight) DescribeOperation(_ context.Context, opName string, _ jobs.PreflightContext) (map[string]any, error) {
-	return map[string]any{"op": opName}, nil
+func (s *stubParityPreflight) DescribeOperation(_ context.Context, opName string, _ jobs.PreflightContext) (*jobs.OperationDescription, error) {
+	return &jobs.OperationDescription{Op: opName, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
 func (s *stubParityPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {
