@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../poll-visible.ts";
 import { JobRequestError, type Job, type JobsApi, type OnlineOnlyApproval } from "../jobs/api.ts";
 import type { SubmissionOrigin } from "../jobs/origin.ts";
 import { formatList, message } from "../locale.ts";
@@ -185,50 +186,6 @@ export function inlineRepairLabel(repair: RepairHint, code?: string): string {
   return message("next.shell.reviewFix");
 }
 
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    function onAbort() {
-      clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
-    }
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-function pauseOrFocus(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
-      return;
-    }
-    const target = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : undefined;
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      target?.removeEventListener("focus", onWake);
-    };
-    const onWake = () => {
-      cleanup();
-      resolve();
-    };
-    const onAbort = () => {
-      cleanup();
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    const timer = setTimeout(onWake, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-    target?.addEventListener("focus", onWake, { once: true });
-  });
-}
-
 export interface VerifyRepairOutcome {
   refreshed: true | false | "unknown";
   note?: string;
@@ -271,34 +228,59 @@ export async function waitForRepairJob(
     onRecovered?: () => void;
   }
 ): Promise<"succeeded" | "failed" | "cancelled"> {
+  signal.throwIfAborted();
   let hadTransientError = false;
-  while (true) {
-    signal.throwIfAborted();
-    try {
-      const job = api ? await api.get(id, signal) : await lookupJob(id, signal);
-      signal.throwIfAborted();
-      if (hadTransientError) {
-        hadTransientError = false;
-        options?.onRecovered?.();
-      }
-      options?.onStatus?.(job.status);
-      if (isTerminalDownloadStatus(job.status)) {
-        options?.onTerminal?.(job);
-        return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
-      }
-      await pause(pollMs, signal);
-    } catch (error) {
-      if (signal.aborted) throw error;
-      if (
-        (error instanceof ApiError || error instanceof JobRequestError) &&
-        error.status === 404 &&
-        error.code === "unknown_job"
-      ) {
-        throw error;
-      }
-      hadTransientError = true;
-      options?.onTransientError?.();
-      await pauseOrFocus(options?.retryMs ?? Math.max(pollMs, 2_000), signal);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: unknown, status?: "succeeded" | "failed" | "cancelled") => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      if (status) resolve(status);
+      else reject(error instanceof Error ? error : new Error(String(error)));
+    };
+    const onAbort = () => finish(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    const stop = pollWhileVisible(
+      async (pollSignal) => {
+        try {
+          const job = api ? await api.get(id, pollSignal) : await lookupJob(id, pollSignal);
+          signal.throwIfAborted();
+          if (hadTransientError) {
+            hadTransientError = false;
+            options?.onRecovered?.();
+          }
+          options?.onStatus?.(job.status);
+          if (isTerminalDownloadStatus(job.status)) {
+            options?.onTerminal?.(job);
+            finish(
+              undefined,
+              job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed"
+            );
+            return null;
+          }
+          return pollMs;
+        } catch (error) {
+          if (
+            signal.aborted ||
+            ((error instanceof ApiError || error instanceof JobRequestError) &&
+              error.status === 404 &&
+              error.code === "unknown_job")
+          ) {
+            finish(error);
+            return null;
+          }
+          hadTransientError = true;
+          options?.onTransientError?.();
+          return options?.retryMs ?? Math.max(pollMs, 2_000);
+        }
+      },
+      pollMs,
+      { signal, refreshOnFocus: () => hadTransientError }
+    );
+    if (signal.aborted) {
+      stop();
+      onAbort();
     }
-  }
+  });
 }

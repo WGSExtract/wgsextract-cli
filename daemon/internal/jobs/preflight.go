@@ -196,8 +196,8 @@ type QueryLookupEvaluator interface {
 // for host capability and working-copy cache routes (/v1/system, /v1/working-copies).
 type ServerQueryEvaluator interface {
 	Capabilities(ctx context.Context, pctx PreflightContext) (*Capabilities, error)
-	ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error)
-	RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error)
+	ListWorkingCopies(ctx context.Context, pctx PreflightContext) (*WorkingCopies, error)
+	RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (*WorkingCopyRemoved, error)
 }
 
 // PreparedBatchMember is one validated job inside a PreparedAnalysisBatch.
@@ -1401,7 +1401,7 @@ func (m *limitedQueryMixin) Capabilities(ctx context.Context, pctx PreflightCont
 	return m.queries.Capabilities(ctx, pctx)
 }
 
-func (m *limitedQueryMixin) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+func (m *limitedQueryMixin) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (*WorkingCopies, error) {
 	release, err := m.base.acquire()
 	if err != nil {
 		return nil, err
@@ -1410,7 +1410,7 @@ func (m *limitedQueryMixin) ListWorkingCopies(ctx context.Context, pctx Prefligh
 	return m.queries.ListWorkingCopies(ctx, pctx)
 }
 
-func (m *limitedQueryMixin) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+func (m *limitedQueryMixin) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (*WorkingCopyRemoved, error) {
 	release, err := m.base.acquire()
 	if err != nil {
 		return nil, err
@@ -1893,7 +1893,7 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 }
 
 // ListWorkingCopies delegates GET /v1/working-copies to Python working_copies.inventory().
-func (e *PythonPreflightEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (*WorkingCopies, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:  preflightActionListWorkingCopies,
 		Context: pctx,
@@ -1901,15 +1901,11 @@ func (e *PythonPreflightEvaluator) ListWorkingCopies(ctx context.Context, pctx P
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid working-copies response from preflight."}
-	}
-	return out, nil
+	return parseWorkingCopiesResponse(raw)
 }
 
 // RemoveWorkingCopy delegates DELETE /v1/working-copies/{id} to Python working_copies.remove().
-func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (*WorkingCopyRemoved, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:  preflightActionRemoveWorkingCopy,
 		ID:      id,
@@ -1918,11 +1914,7 @@ func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id str
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid working-copy removal response from preflight."}
-	}
-	return out, nil
+	return parseWorkingCopyRemovedResponse(raw)
 }
 
 // JobCoverage delegates GET /v1/jobs/{id}/coverage verification and band parsing to Python.

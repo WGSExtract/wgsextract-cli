@@ -1953,7 +1953,8 @@
         "bytes",
         "last_used",
         "in_use"
-      ]
+      ],
+      "additionalProperties": false
     },
     "WorkingCopies": {
       "type": "object",
@@ -1979,7 +1980,8 @@
         "idle_hours",
         "max_size_gib",
         "copies"
-      ]
+      ],
+      "additionalProperties": false
     },
     "WorkingCopyRemoved": {
       "type": "object",
@@ -1990,7 +1992,8 @@
       },
       "required": [
         "removed"
-      ]
+      ],
+      "additionalProperties": false
     },
     "WorkingCopyUsage": {
       "type": "object",

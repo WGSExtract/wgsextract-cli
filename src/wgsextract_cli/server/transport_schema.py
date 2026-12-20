@@ -51,6 +51,9 @@ def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, 
         "OperationDescription",
         "LibraryFile",
         "LibraryReadiness",
+        "WorkingCopyView",
+        "WorkingCopies",
+        "WorkingCopyRemoved",
     }
     models = {
         model: Shape(name, additional=name not in exact_requests | exact_responses)

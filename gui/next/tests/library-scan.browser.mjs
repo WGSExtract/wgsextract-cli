@@ -884,3 +884,38 @@ test("#2464: a large non-limited quick plan imports only the selected IDs", asyn
   assert.deepEqual(sent.decisions, [{ key: "s101", lab: [0], generated: [], name: "S101" }]);
   assert.ok(state.importBytes.every((bytes) => bytes < 512));
 });
+
+test("#2785: followDeep pauses hidden status reads and resumes without cancelling the scan", async (t) => {
+  const { previewUrl, state } = await startFixtureServer(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.addInitScript(() => {
+    globalThis.scanHidden = false;
+    Object.defineProperty(document, "hidden", { get: () => globalThis.scanHidden });
+  });
+  await page.goto(`${previewUrl}/next/add`);
+  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByLabel("Results folder").fill("/data/family");
+  await page.getByRole("button", { name: "Scan folder", exact: true }).click();
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+  await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1_000));
+  await page.evaluate(() => {
+    globalThis.scanHidden = true;
+    document.dispatchEvent(new globalThis.Event("visibilitychange"));
+  });
+  const before = state.progressChecks;
+  await page.clock.fastForward(5_000);
+  await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+  assert.equal(state.progressChecks, before);
+  state.finish = true;
+  const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === `/v1/library/scan/${scanId}`);
+  await page.evaluate(() => {
+    globalThis.scanHidden = false;
+    document.dispatchEvent(new globalThis.Event("visibilitychange"));
+  });
+  await response;
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+  assert.equal(state.cancelled, 0);
+});

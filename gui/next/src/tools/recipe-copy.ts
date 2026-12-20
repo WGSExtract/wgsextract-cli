@@ -61,6 +61,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   confidence_gq: ["next.data.field.confidence-gq", "next.data.field.confidence-gq-help"],
   confident_bed: ["next.data.field.confident-bed", "next.data.field.confident-bed-help"],
   contamination: ["next.data.recipe.check-for-contamination", "next.data.recipe.also-run-haplocheck-a-variant-file"],
+  closest: ["next.data.recipe.closest-published-mitogenomes", "next.data.recipe.closest-published-mitogenomes-help"],
   control_pool: ["next.data.field.control-pool", "next.data.field.control-pool-help"],
   cram: ["next.data.recipe.write-cram", "next.data.recipe.write-cram-instead-of-bam-keep"],
   cursor: ["next.data.field.cursor", "next.data.field.cursor-help"],

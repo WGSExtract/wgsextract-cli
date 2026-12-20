@@ -86,6 +86,20 @@ class LineageMtParams(DownloadParams):
         help="Check mtDNA contamination with haplocheck; keeps BAM/CRAM heteroplasmy calls for `report` (VCF needs FORMAT/AF).",
         action="store_true",
     )
+    closest: int | None = param(
+        None,
+        help="Also list the N (default 10) closest published mitogenomes in "
+        "mitoLEAF Table S4, with every tie at the Nth; needs --contamination "
+        "on a BAM/CRAM.",
+        metavar="N",
+        minimum=1,
+        bare_value=10,
+        doc="Rank the N closest mitoLEAF Table S4 records (the CLI's bare "
+        "--closest means 10); needs ``contamination`` on a BAM/CRAM and the "
+        "installed table (``data get mitoleaf`` or ``download``). Writes "
+        "``closest_mitogenomes.tsv`` and ``details.closest_mitogenomes``; "
+        "rules in docs/mitochondrial-comparison.md.",
+    )
     threads: int | None = threads_param()
     haplogrep_path: str | None = param(
         None,

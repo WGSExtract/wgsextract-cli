@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../poll-visible.ts";
 import { acceptsFastq, runFolder, type ConversionParameters } from "./convert.ts";
 import { request, RequestError, startOperation, type Parameters } from "./operations.ts";
 
@@ -70,32 +71,19 @@ export function watchConversion(
   fail: (missing: boolean) => void,
   retryTemporary = false
 ) {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
-  async function check() {
+  return pollWhileVisible(async (signal) => {
     try {
-      const snapshot = await readJob(id, controller.signal);
-      if (controller.signal.aborted) return;
+      const snapshot = await readJob(id, signal);
+      if (signal.aborted) return null;
       update(snapshot.status, snapshot);
-      if (isActive(snapshot.status))
-        timer = setTimeout(() => {
-          void check();
-        }, 2_000);
+      return isActive(snapshot.status) ? 2_000 : null;
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return null;
       const missing = error instanceof RequestError && error.status === 404;
       fail(missing);
-      if (retryTemporary && !missing)
-        timer = setTimeout(() => {
-          void check();
-        }, 5_000);
+      return retryTemporary && !missing ? 5_000 : null;
     }
-  }
-  void check();
-  return () => {
-    controller.abort();
-    clearTimeout(timer);
-  };
+  }, 2_000);
 }
 
 export function createConversionTracker(

@@ -378,3 +378,121 @@ def test_mitoleaf_default_library_ignores_configured_external_fasta(
         assert not path.exists()
         assert not (fasta.parent / "mitoleaf").exists()
         assert invoke("status")["mitoleaf"]["installed"] is False
+
+
+def _write_table_s4(path, rows, haplotype_header="Haplotype"):
+    """A minimal single-sheet xlsx with Table S4's title and header rows."""
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    texts = ["Table S4.", "NCBI Accesion Nr.", "Haplogroup", haplotype_header]
+    sheet_rows = ['<row><c r="A1" t="s"><v>0</v></c></row>']
+    sheet_rows.append(
+        '<row><c r="A2" t="s"><v>1</v></c><c r="B2" t="s"><v>2</v></c>'
+        '<c r="C2" t="s"><v>3</v></c></row>'
+    )
+    for number, row in enumerate(rows, 3):
+        cells = []
+        for column, text in zip("ABC", row, strict=True):
+            texts.append(text)
+            cells.append(f'<c r="{column}{number}" t="s"><v>{len(texts) - 1}</v></c>')
+        sheet_rows.append(f"<row>{''.join(cells)}</row>")
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "xl/sharedStrings.xml",
+            f"<sst {ns}>"
+            + "".join(f"<si><t>{escape(t)}</t></si>" for t in texts)
+            + "</sst>",
+        )
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            f"<worksheet {ns}><sheetData>{''.join(sheet_rows)}</sheetData></worksheet>",
+        )
+
+
+def test_read_records_keeps_uncalled_positions_and_reports_skips(tmp_path) -> None:
+    from wgsextract_cli.core.mt_variant_normalization import normalize_notation
+
+    table = tmp_path / "s4.xlsx"
+    _write_table_s4(
+        table,
+        [
+            ("AB000001.1", "H1", "73G 3107del 16519N 16520N 5752del"),
+            ("AB000002.1", "H2", "73G 16189Y 152r"),
+            ("AB000003.1", "H3", "303del 309del"),
+            ("AB000004.1", "H4", "309.1C 309.2N 3105.1M 3571.1CY"),
+        ],
+    )
+    result = mitoleaf.read_records(table)
+    first, iupac, unknown_insertion = result.records
+    assert first.accession == "AB000001.1"
+    assert first.haplogroup == "H1"
+    assert first.variants == normalize_notation(["73G", "5747del"])
+    assert first.uncalled_positions == {16519, 16520}
+    assert iupac.variants == normalize_notation(["73G"])
+    assert iupac.uncalled_positions == {16189, 152}
+    assert unknown_insertion.variants == ()
+    assert unknown_insertion.uncalled_positions == {309, 3105, 3571}
+    assert [(s.accession, s.reason) for s in result.skipped_records] == [
+        ("AB000003.1", "Overlapping mtDNA notation requires haplotype alignment"),
+    ]
+
+
+@pytest.mark.parametrize("haplotype", ["73G 309.1N 309.2C", "73G 309.1C 309.2N 309.3C"])
+def test_parse_record_drops_every_insertion_at_an_unknown_insertion_anchor(
+    haplotype: str,
+) -> None:
+    from wgsextract_cli.core.mt_variant_normalization import normalize_notation
+
+    parsed = mitoleaf.parse_record("AB000005.1", "H5", haplotype)
+    assert parsed.variants == normalize_notation(["73G"])
+    assert parsed.uncalled_positions == {309}
+
+
+def test_read_records_rejects_unexpected_columns(tmp_path) -> None:
+    table = tmp_path / "s4.xlsx"
+    _write_table_s4(table, [], haplotype_header="Sequence")
+    with pytest.raises(WGSExtractError, match="expected columns"):
+        mitoleaf.read_records(table)
+
+
+@pytest.mark.parametrize("tree_file", [False, True])
+def test_missing_analysis_data_names_unverified_mitoleaf_for_closest(
+    tmp_path, monkeypatch, synthetic_table, tree_file
+):
+    from wgsextract_cli.api._specs.lineage import LineageMtParams
+    from wgsextract_cli.core import haplogrep_trees
+    from wgsextract_cli.server import preflight_analysis_data as preflight
+
+    # HaploGrep trees (or the custom tree file) are installed; only the
+    # mitoLEAF table is in question. Preflight checks tree files by size.
+    monkeypatch.setattr(
+        haplogrep_trees, "reference_library_for", lambda ref: str(tmp_path)
+    )
+    monkeypatch.setattr(haplogrep_trees, "file_tree", lambda path: None)
+    for tid in haplogrep_trees.selected_tree_ids(None):
+        installed = haplogrep_trees.tree_location(tid, str(tmp_path))
+        files = haplogrep_trees.MANIFEST["trees"][installed.id]["files"]
+        for name, meta in files.items():
+            (installed.path.parent / name).parent.mkdir(parents=True, exist_ok=True)
+            with open(installed.path.parent / name, "wb") as handle:
+                handle.truncate(meta["size"])
+    tree = {"tree_file": tmp_path / "tree.yaml"} if tree_file else {}
+    params = LineageMtParams(input=tmp_path / "s.bam", closest=10, **tree)
+
+    without = LineageMtParams(input=tmp_path / "s.bam", **tree)
+    assert preflight.missing_analysis_data(without, None) == []
+    (missing,) = preflight.missing_analysis_data(params, None)
+    assert missing.urls == (mitoleaf.URL,)
+    assert missing.download_target() == {
+        "kind": "analysis",
+        "id": "lineage/mt",
+        "label": "mitoLEAF Table S4",
+    }
+    table = mitoleaf.table_path(tmp_path)
+    table.parent.mkdir(parents=True)
+    table.write_bytes(b"x" * len(synthetic_table))
+    assert len(preflight.missing_analysis_data(params, None)) == 1
+    table.write_bytes(synthetic_table)
+    assert preflight.missing_analysis_data(params, None) == []

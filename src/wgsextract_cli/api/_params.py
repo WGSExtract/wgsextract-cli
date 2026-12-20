@@ -99,6 +99,8 @@ class ParamSpec:
     url: bool = False
     former_names: tuple[str, ...] = ()
     sample_role: SampleRole | None = None
+    # The value a bare flag stores (``--closest`` alone means 10).
+    bare_value: Any = UNSET
 
     @property
     def description(self) -> str:
@@ -137,6 +139,7 @@ def param(
     url: bool = False,
     former_names: tuple[str, ...] = (),
     sample_role: SampleRole | None = None,
+    bare_value: Any = UNSET,
 ) -> Any:
     """Declare a Params field; omit ``default`` for a required one.
 
@@ -174,6 +177,7 @@ def param(
         url=url,
         former_names=former_names,
         sample_role=sample_role,
+        bare_value=bare_value,
     )
     return dataclasses.field(default=default, metadata={_SPEC: spec})
 

@@ -21,7 +21,7 @@ import (
 type stubServerQueryPreflight struct {
 	capsCalls int
 	caps      *jobs.Capabilities
-	wcList    map[string]any
+	wcList    *jobs.WorkingCopies
 	removedID string
 	prepareFn func(ctx context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error)
 }
@@ -55,21 +55,16 @@ func (s *stubServerQueryPreflight) Capabilities(_ context.Context, _ jobs.Prefli
 	return &jobs.Capabilities{Architecture: &architecture, LogicalCpus: &cpus, MemoryBytes: &memory}, nil
 }
 
-func (s *stubServerQueryPreflight) ListWorkingCopies(_ context.Context, _ jobs.PreflightContext) (map[string]any, error) {
+func (s *stubServerQueryPreflight) ListWorkingCopies(_ context.Context, _ jobs.PreflightContext) (*jobs.WorkingCopies, error) {
 	if s.wcList != nil {
 		return s.wcList, nil
 	}
-	return map[string]any{
-		"mode":         "auto",
-		"idle_hours":   24,
-		"max_size_gib": 250,
-		"copies":       []any{},
-	}, nil
+	return &jobs.WorkingCopies{Mode: "auto", IdleHours: 24, MaxSizeGib: 250, Copies: []jobs.WorkingCopyView{}}, nil
 }
 
-func (s *stubServerQueryPreflight) RemoveWorkingCopy(_ context.Context, id string, _ jobs.PreflightContext) (map[string]any, error) {
+func (s *stubServerQueryPreflight) RemoveWorkingCopy(_ context.Context, id string, _ jobs.PreflightContext) (*jobs.WorkingCopyRemoved, error) {
 	s.removedID = id
-	return map[string]any{"removed": true}, nil
+	return &jobs.WorkingCopyRemoved{Removed: true}, nil
 }
 
 type staticResultSpawner struct {
@@ -223,6 +218,9 @@ func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
 	resp, body = doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/v1/working-copies", nil, headers)
 	if resp.StatusCode != http.StatusOK || body["mode"] != "auto" {
 		t.Fatalf("GET /v1/working-copies failed: status=%d body=%v", resp.StatusCode, body)
+	}
+	if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "WorkingCopies", decodeJSONUseNumber(t, body)); err != nil {
+		t.Fatal(err)
 	}
 	wcID := strings.Repeat("a", 64)
 	resp, body = doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/v1/working-copies/"+wcID, nil, headers)

@@ -255,6 +255,8 @@ _RECOGNIZED_CALLER_SOURCE_RE = re.compile(
     r"lofreq|"
     r"sniffles\d*|"
     r"delly|"
+    r"cnvpytor|"
+    r"spectre|"
     r"manta|"
     r"pbsv|"
     r"cutesv|"

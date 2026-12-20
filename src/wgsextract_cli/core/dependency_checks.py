@@ -191,6 +191,8 @@ VERSION_ARGS = {
     "bwa-mem3": "version",
     "vep-cache-builder": "--help",
     "granite": "--help",
+    "cnvpytor": "--help",
+    "spectre": "version",
 }
 # samtools 1.10 added --write-index and the file##idx##index output name.
 MINIMUM_VERSIONS = {"bcftools": (1, 0), "samtools": (1, 10)}

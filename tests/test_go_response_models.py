@@ -629,3 +629,60 @@ def test_coverage_response_schema_rejects_invalid_shapes(
     from tests.server_contract_validation import _response_validator
 
     assert not _response_validator(name).is_valid(value)
+
+
+@pytest.mark.parametrize(
+    "name", ["WorkingCopyView", "WorkingCopies", "WorkingCopyRemoved"]
+)
+def test_working_copy_models_close_only_audited_definitions(name: str) -> None:
+    from scripts import gen_go_responses
+    from tests.server_contract_validation import _response_validator
+
+    definition = schema_defs()[name]
+    assert definition["additionalProperties"] is False
+    assert name in gen_go_responses.JOBS
+    valid = {
+        "WorkingCopyView": {
+            "id": "",
+            "source": "",
+            "bytes": 0,
+            "last_used": 1.25,
+            "in_use": False,
+        },
+        "WorkingCopies": {
+            "mode": "auto",
+            "idle_hours": 1.5,
+            "max_size_gib": 2.5,
+            "copies": [],
+        },
+        "WorkingCopyRemoved": {"removed": False},
+    }[name]
+    validator = _response_validator(name)
+    validator.validate(valid)
+    assert not validator.is_valid({**valid, "extra": "worker"})
+    for key in valid:
+        assert not validator.is_valid(
+            {field: value for field, value in valid.items() if field != key}
+        )
+        assert not validator.is_valid({**valid, key: None})
+    assert schema_defs()["WorkingCopyUsage"].get("additionalProperties") is not False
+
+
+def test_working_copy_generator_preserves_map_order_and_numeric_representation() -> (
+    None
+):
+    from scripts import gen_go_responses
+
+    rendered = gen_go_responses.render(schema_defs(), gen_go_responses.JOBS, "jobs")
+    row = rendered.split("type WorkingCopyView struct {", 1)[1].split("}", 1)[0]
+    assert 'Bytes    float64 `json:"bytes"`' in row
+    assert (
+        row.index('json:"bytes"')
+        < row.index('json:"id"')
+        < row.index('json:"in_use"')
+        < row.index('json:"last_used"')
+        < row.index('json:"source"')
+    )
+    envelope = rendered.split("type WorkingCopies struct {", 1)[1].split("}", 1)[0]
+    assert 'Copies     []WorkingCopyView `json:"copies"`' in envelope
+    assert "omitempty" not in row + envelope

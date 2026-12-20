@@ -267,15 +267,22 @@ is `<stem>_merged.vcf.gz`, from the first VCF, unless `--output` names it.
 
 ## Structural variants
 
-`call sv` defaults to Delly 2 (`delly sr`); `call cnv` uses `delly cnv`,
-which needs no mappability map (`--map` is accepted but ignored).
-On Linux and macOS, install Delly with `pixi install --locked -e delly`
-(or `wgsextract tools install delly`). WGS Extract finds it in that
-environment; Delly still requires htslib 1.24, while samtools and bcftools
-1.25 use htslib 1.25.
-ONT detection/`--ont` or `--long-read` selects Sniffles; `--pacbio` supports
-pbsv/Sniffles. Explicit `--caller` wins, but Delly with a long-read flag
-or pbsv with ONT is rejected. See [structural variants](ont.md#structural-variants).
+`call sv` defaults to Delly 2 (`delly sr`); `call cnv` defaults to `delly cnv`
+for short reads (no mappability map needed; `--map` is accepted but ignored),
+and also supports **CNVpytor** (`--caller cnvpytor`, short-read read-depth with
+optional `--vcf-input` BAF/LOH and `--bin-size`, default 10,000 bp) and
+**Spectre** (`--caller spectre`, long-read ONT/PacBio CNVs via `mosdepth` with
+optional `--vcf-input` SNVs for LOH).
+On Linux and macOS, install the optional caller environments with
+`pixi install --locked -e delly`, `-e cnvpytor` or `-e spectre` (or
+`wgsextract tools install delly|cnvpytor|spectre`). WGS Extract finds them in
+those environments; Delly still requires htslib 1.24, while samtools and
+bcftools 1.25 use htslib 1.25.
+ONT/PacBio detection or `--ont`, `--pacbio`, or `--long-read` selects Sniffles
+(or pbsv for PacBio) on `call sv`, and Spectre on `call cnv`. Explicit
+`--caller` wins, but combining a long-read flag with a short-read caller
+(Delly, CNVpytor) or pbsv with ONT is rejected. See
+[structural variants](ont.md#structural-variants).
 
 Delly (`call sv` and `call cnv`) and Sniffles accept a single region, a
 comma-separated list such as `chr1:1-10000,chr1:20000-40000`, or a BED file.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pollWhileVisible } from "./poll-visible.ts";
   import { onMount, tick, untrack } from "svelte";
   import BatchSheet from "./batch/BatchSheet.svelte";
   import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
@@ -489,17 +490,33 @@
     if (core) updates.retry();
   }
 
-  let sexRefresh: ReturnType<typeof setTimeout> | undefined;
+  let stopSexRefresh: (() => void) | undefined;
+  let metadataPending = false;
+  let libraryLoadSettled: Promise<void> | undefined;
 
   function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
     const previousDisks = disks;
     ({ people, unassigned, unlisted, version } = library);
     disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
     const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
-    if (!library.stale && (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork))) {
-      sexRefresh = setTimeout(() => {
-        if (!scope.signal.aborted) void load(false);
-      }, 3_000);
+    metadataPending = !library.stale && (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork));
+    if (metadataPending && !stopSexRefresh) {
+      stopSexRefresh = pollWhileVisible(
+        async () => {
+          if (!metadataPending) {
+            stopSexRefresh = undefined;
+            return null;
+          }
+          // Share an outstanding refresh instead of invalidating its caller's request ID.
+          if (libraryLoadSettled) await libraryLoadSettled;
+          else if (!scope.signal.aborted) await load(false);
+          if (metadataPending) return 3_000;
+          stopSexRefresh = undefined;
+          return null;
+        },
+        3_000,
+        { immediate: false, signal: scope.signal }
+      );
     }
     libraryReadStartedAt = startedAt;
     if (!library.stale) disksStale = false;
@@ -531,7 +548,11 @@
   }
 
   async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
-    clearTimeout(sexRefresh);
+    let settleLoad: (() => void) | undefined;
+    const currentLoadSettled = new Promise<void>((resolve) => {
+      settleLoad = resolve;
+    });
+    libraryLoadSettled = currentLoadSettled;
     const requestId = ++loadId;
     const startedAt = Date.now();
     const hadData = loadState === "ready";
@@ -570,6 +591,9 @@
           loadState = "error";
         }
       }
+    } finally {
+      settleLoad?.();
+      if (libraryLoadSettled === currentLoadSettled) libraryLoadSettled = undefined;
     }
   }
 
@@ -621,7 +645,9 @@
   }
 
   async function refreshDisks() {
-    if (remote || !parsed.isLibrary || loadState !== "ready" || document.hidden) return;
+    // A pending metadata refresh includes disks; its visible tick performs the shared read.
+    if (remote || !parsed.isLibrary || loadState !== "ready" || document.hidden || metadataPending || refreshing)
+      return;
     try {
       disks = await readDisks(AbortSignal.any([scope.signal, AbortSignal.timeout(3_000)]));
       disksStale = false;
@@ -711,10 +737,10 @@
       () => jobs.start(),
       scope.signal
     );
-    const diskTimer = setInterval(() => void refreshDisks(), 5_000);
+    const stopDiskPoll = pollWhileVisible(() => refreshDisks(), 5_000, { immediate: false, signal: scope.signal });
     return () => {
-      clearInterval(diskTimer);
-      clearTimeout(sexRefresh);
+      stopDiskPoll();
+      stopSexRefresh?.();
       scope.abort();
       jobs.dispose();
       updates.dispose();

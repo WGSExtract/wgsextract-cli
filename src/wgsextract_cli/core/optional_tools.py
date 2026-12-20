@@ -699,6 +699,57 @@ def _data_get_tools(args: argparse.Namespace) -> list[str]:
     return []
 
 
+def _effective_cnv_tools(
+    args: argparse.Namespace, *, caller_attr: str = "caller"
+) -> list[str]:
+    """Resolve the CNV caller tools (including mosdepth for Spectre) matching
+    ``_cnv_caller`` while respecting ``read_scope``."""
+    caller = getattr(args, caller_attr, None)
+    if caller == "spectre":
+        return ["spectre", "mosdepth"]
+    if caller in ("delly", "cnvpytor"):
+        return [caller]
+    if (
+        getattr(args, "ont", False)
+        or getattr(args, "pacbio", False)
+        or getattr(args, "long_read", False)
+    ):
+        return ["spectre", "mosdepth"]
+    raw_input = getattr(args, "input", None)
+    if raw_input:
+        from wgsextract_cli.core import read_scope
+        from wgsextract_cli.core.alignment.sequencing import input_platform
+
+        path = Path(os.path.expanduser(os.fspath(raw_input)))
+        if read_scope.may_follow(path) and path.is_file():
+            raw_ref = getattr(args, "ref", None)
+            ref_path = (
+                str(Path(os.path.expanduser(os.fspath(raw_ref))))
+                if raw_ref
+                and read_scope.may_follow(Path(os.path.expanduser(os.fspath(raw_ref))))
+                and Path(os.path.expanduser(os.fspath(raw_ref))).is_file()
+                else None
+            )
+            if input_platform(str(path), ref_path) in ("ont", "pacbio", "clr"):
+                return ["spectre", "mosdepth"]
+    return ["delly"]
+
+
+def _cnv_call_tools(args: argparse.Namespace) -> list[str]:
+    return _effective_cnv_tools(args, caller_attr="caller")
+
+
+def _call_all_tools(args: argparse.Namespace) -> list[str]:
+    raw_types = getattr(args, "types", None) or "snp,indel"
+    selected = {
+        part.strip().lower() for part in str(raw_types).split(",") if part.strip()
+    }
+    tools: list[str] = []
+    if "cnv" in selected:
+        tools.extend(_effective_cnv_tools(args, caller_attr="cnv_caller"))
+    return tools
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "ancestry admixture": _ancestry_admixture_tools,
@@ -708,6 +759,8 @@ _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "call small": _small_call_tools,
+    "call cnv": _cnv_call_tools,
+    "call all": _call_all_tools,
     "qc multiqc": _qc_multiqc_tools,
     "qc vcf": _qc_vcf_tools,
 }

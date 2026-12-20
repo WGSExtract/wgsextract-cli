@@ -19,6 +19,7 @@ from wgsextract_cli.api._specs.call_variants import (
 )
 from wgsextract_cli.commands.call.bcftools import run_small_variants
 from wgsextract_cli.commands.call.setup import record_variants
+from wgsextract_cli.commands.call.structural import _cnv_caller as cnv_caller
 from wgsextract_cli.commands.call.structural import _sv_caller as sv_caller
 from wgsextract_cli.commands.call.structural import (
     mixed_call_region,
@@ -74,7 +75,13 @@ def _step_params(
         )
         step = CallSvParams(**common)
     else:
-        common["ploidy"] = params.cnv_ploidy
+        common.update(
+            caller=params.cnv_caller,
+            pacbio=params.pacbio,
+            ont=params.ont,
+            long_read=params.long_read,
+            ploidy=params.cnv_ploidy,
+        )
         step = CallCnvParams(**common)
     return with_config_defaults(step, keep=common)
 
@@ -101,19 +108,27 @@ def _preflight(params: CallAllParams, types: list[str]) -> list[str]:
     """Refuse SV and CNV calling that can't run before any type is called,
     so a missing caller or a bad SV flag doesn't surface hours in. Returns
     the SV and CNV callers the run uses."""
-    tools: list[str] = []
+    callers: list[str] = []
+    extra_tools: list[str] = []
     if "sv" in types:
         sv = _step_params(params, "sv")
         assert isinstance(sv, CallSvParams)
         caller, _reason, _hifi = sv_caller(sv)
         if caller == "pbsv":
             validate_pbsv_region(sv.region)
-        tools.append(caller)
+        callers.append(caller)
     if "cnv" in types:
-        tools.append("delly")
-    if tools:
-        verify_dependencies([*dict.fromkeys(tools), "bcftools", "tabix", "samtools"])
-    return list(dict.fromkeys(tools))
+        cnv = _step_params(params, "cnv")
+        assert isinstance(cnv, CallCnvParams)
+        caller, _reason = cnv_caller(cnv)
+        callers.append(caller)
+        if caller == "spectre":
+            extra_tools.append("mosdepth")
+    if callers:
+        verify_dependencies(
+            [*dict.fromkeys([*callers, *extra_tools]), "bcftools", "tabix", "samtools"]
+        )
+    return list(dict.fromkeys(callers))
 
 
 def _merged_name(

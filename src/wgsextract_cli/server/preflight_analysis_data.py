@@ -84,6 +84,27 @@ def _cached(root: Path, files: dict[str, Any]) -> bool:
     return all(_present(root / name, meta["size"]) for name, meta in files.items())
 
 
+def _mitoleaf_missing(params: LineageMtParams, library: str) -> list[Asset]:
+    """The verified mitoLEAF table ``--closest`` reads, whatever tree is used."""
+    if params.closest is None:
+        return []
+    from wgsextract_cli.core import mitoleaf
+
+    path = mitoleaf.table_path(Path(library))
+    if _present(path, mitoleaf.SIZE) and mitoleaf.verified(path):
+        return []
+    return [
+        Asset(
+            "mitoLEAF Table S4",
+            (mitoleaf.URL,),
+            library,
+            "analysis",
+            "lineage/mt",
+            "mitoLEAF Table S4",
+        )
+    ]
+
+
 def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
     from wgsextract_cli.ydna.yleaf_native import custom_trees, data, trees
 
@@ -547,14 +568,14 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
     if isinstance(params, LineageMtParams):
         filled_mt = with_config_defaults(params)
+        library = haplogrep_trees.reference_library_for(filled_mt.ref)
+        missing_mt = _mitoleaf_missing(filled_mt, library)
         if filled_mt.tree_file is not None:
             try:
                 haplogrep_trees.file_tree(filled_mt.tree_file)
             except WGSExtractError as error:
                 return [Asset(str(error))]
-            return []
-        library = haplogrep_trees.reference_library_for(filled_mt.ref)
-        missing_mt: list[Asset] = []
+            return missing_mt
         try:
             for tid in haplogrep_trees.selected_tree_ids(filled_mt.tree):
                 if tid not in haplogrep_trees.MANIFEST["trees"]:
