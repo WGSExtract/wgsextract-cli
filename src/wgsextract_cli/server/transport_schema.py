@@ -43,7 +43,12 @@ def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, 
         "LibraryImportRequest",
         "LibraryImportDecision",
     }
-    exact_responses = {"Capabilities"}
+    exact_responses = {
+        "Capabilities",
+        "WorkingCopyView",
+        "WorkingCopies",
+        "WorkingCopyRemoved",
+    }
     models = {
         model: Shape(name, additional=name not in exact_requests | exact_responses)
         for module in (transport, transport_library_scan)

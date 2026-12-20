@@ -413,8 +413,16 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListWorkingCopies via plan_helper: %v", err)
 	}
-	if _, ok := wc["copies"]; !ok {
-		t.Fatalf("expected copies in ListWorkingCopies: %+v", wc)
+	wcJSON, err := json.Marshal(wc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wcFields map[string]json.RawMessage
+	if err := json.Unmarshal(wcJSON, &wcFields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wcFields["copies"]; !ok {
+		t.Fatalf("expected copies in ListWorkingCopies: %s", wcJSON)
 	}
 }
 

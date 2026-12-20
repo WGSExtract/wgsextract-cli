@@ -802,7 +802,14 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     let willBecomeBusy = true;
     await page.route("**/v1/working-copies**", (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { idle_hours: values.working_copy_idle_hours, copies } });
+        return route.fulfill({
+          json: {
+            mode: values.working_copies,
+            idle_hours: values.working_copy_idle_hours,
+            max_size_gib: values.working_copy_max_size,
+            copies,
+          },
+        });
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       removals.push(id);
       const index = copies.findIndex((copy) => copy.id === id);

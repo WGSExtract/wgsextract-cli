@@ -233,9 +233,6 @@ func validateValue(defs map[string]map[string]any, schema map[string]any, val an
 			}
 			addl, hasAddl := schema["additionalProperties"]
 			if !hasAddl {
-				if len(props) > 0 {
-					return fmt.Errorf("%s: unexpected property %q not declared in schema", path, k)
-				}
 				continue
 			}
 			switch ap := addl.(type) {
@@ -545,6 +542,9 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		},
 		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl, minimal: jobsRefDl},
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
+		{name: "jobs.WorkingCopyView", defName: "WorkingCopyView", full: jobs.WorkingCopyView{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}, minimal: jobs.WorkingCopyView{}},
+		{name: "jobs.WorkingCopies", defName: "WorkingCopies", full: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}, minimal: jobs.WorkingCopies{Copies: []jobs.WorkingCopyView{}}},
+		{name: "jobs.WorkingCopyRemoved", defName: "WorkingCopyRemoved", full: jobs.WorkingCopyRemoved{Removed: true}, minimal: jobs.WorkingCopyRemoved{}},
 		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},
 		{name: "jobs.SexEvidence", defName: "LibrarySex", full: jobsSex, minimal: jobsSex},
 
@@ -697,7 +697,9 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{defName: "JobHistoryRemoved", payload: JobHistoryRemoved{Removed: []string{"j1"}}},
 		{defName: "LibraryAvatarUpdate", payload: library.LibraryAvatarUpdate{Avatar: &libAvatar}},
 		{defName: "LibraryAvatarRemoval", payload: library.LibraryAvatarRemoval{Removed: true, Avatar: nil}},
-		{defName: "WorkingCopyRemoved", payload: map[string]any{"removed": true}},
+		{defName: "WorkingCopyRemoved", payload: jobs.WorkingCopyRemoved{Removed: true}},
+		{defName: "WorkingCopies", payload: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}},
+		{defName: "WorkingCopyView", payload: jobs.WorkingCopyView{}},
 	}
 	for _, ec := range envelopeCases {
 		t.Run("envelope."+ec.defName, func(t *testing.T) {
@@ -720,7 +722,7 @@ func TestResponseSchemaValidatorCatchesDrift(t *testing.T) {
 		t.Fatal("expected string for boolean 'ok' to fail validation")
 	}
 	// Unknown extra field must fail.
-	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": true, "version": "1.0", "extra_drift": 1})); err == nil {
+	if err := validateAgainstSchemaDef(defs, "WorkingCopyRemoved", decodeJSONUseNumber(t, map[string]any{"removed": true, "extra_drift": 1})); err == nil {
 		t.Fatal("expected unexpected extra property to fail validation")
 	}
 	// Invalid enum value must fail.
@@ -728,5 +730,33 @@ func TestResponseSchemaValidatorCatchesDrift(t *testing.T) {
 		"id": "f1", "name": "a.bam", "kind": "NOT_A_REAL_KIND", "size_bytes": 10, "status": "ready",
 	})); err == nil {
 		t.Fatal("expected invalid LibraryFile.kind enum value to fail validation")
+	}
+}
+
+func TestResponseSchemaValidatorRespectsAdditionalProperties(t *testing.T) {
+	defs := map[string]map[string]any{}
+	for _, tc := range []struct {
+		name       string
+		additional any
+		present    bool
+		valid      bool
+	}{
+		{"omitted", nil, false, true}, {"true", true, true, true}, {"false", false, true, false},
+		{"typed", map[string]any{"type": "string"}, true, true},
+		{"wrong typed", map[string]any{"type": "boolean"}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := map[string]any{"type": "object", "properties": map[string]any{"known": map[string]any{"type": "boolean"}}, "required": []any{"known"}}
+			if tc.present {
+				schema["additionalProperties"] = tc.additional
+			}
+			err := validateValue(defs, schema, map[string]any{"known": true, "extra": "value"}, "test")
+			if (err == nil) != tc.valid {
+				t.Fatalf("err=%v valid=%v", err, tc.valid)
+			}
+			if err := validateValue(defs, schema, map[string]any{"known": "wrong"}, "test"); err == nil {
+				t.Fatal("wrong known type accepted")
+			}
+		})
 	}
 }
