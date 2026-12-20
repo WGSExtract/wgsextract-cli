@@ -1068,3 +1068,160 @@ table.commands th {
   height: 14px;
   margin-right: var(--s1);
 }
+
+/* Brand colours for platform and Linux distribution marks. Apple stays currentColor.
+   On the dark page, Debian red and Tux's black outline are too dark, so every
+   coloured mark sits on a small light chip there. */
+.platform-icon-windows { color: #0078d4; }
+.platform-icon-ubuntu { color: #e95420; }
+.platform-icon-debian { color: #a81d33; }
+.platform-icon-fedora { color: #51a2da; }
+.platform-icon-arch { color: #1793d1; }
+.platform-icon + .platform-icon { margin-left: calc(-1 * var(--s1)); }
+@media (prefers-color-scheme: dark) {
+  .platform-icon:not(.platform-icon-apple) {
+    box-sizing: content-box;
+    padding: 2px;
+    margin-top: -2px;
+    margin-bottom: -2px;
+    border-radius: 4px;
+    background: #f3f5f7;
+    vertical-align: -0.2em;
+  }
+}
+
+/* History timeline: an ordered list per era along one line. Phones: line at the
+   left. Wide screens: line in the middle, milestones alternate sides. */
+.timeline {
+  position: relative;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding-left: var(--s6);
+}
+.timeline::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 7px;
+  width: 2px;
+  background: var(--rule);
+}
+.timeline .era {
+  position: relative;
+  margin: var(--s7) 0 var(--s5);
+  font-size: var(--step-1);
+}
+.timeline .era:first-child {
+  margin-top: 0;
+}
+.timeline .era::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--s6));
+  top: 0.15em;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+.timeline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s6);
+  max-width: none;
+}
+.timeline-list > li {
+  position: relative;
+  max-width: var(--measure);
+}
+.timeline-list > li::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--s6) + 3px);
+  top: 0.45em;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+}
+.timeline-list time {
+  display: block;
+  color: var(--muted);
+}
+.timeline-list h3 {
+  margin: var(--s1) 0 0;
+  font-size: var(--step-1);
+}
+.timeline-list p {
+  margin-top: var(--s2);
+}
+@media (min-width: 60rem) {
+  .timeline {
+    padding-left: 0;
+  }
+  .timeline::before {
+    left: calc(50% - 1px);
+  }
+  .timeline .era {
+    width: fit-content;
+    margin-left: auto;
+    margin-right: auto;
+    padding: var(--s1) var(--s4);
+    border: 1px solid var(--ink);
+    border-radius: var(--radius);
+    background: var(--bg);
+    text-align: center;
+  }
+  .timeline .era::before {
+    display: none;
+  }
+  .timeline-list > li {
+    width: calc(50% - var(--s6));
+  }
+  .timeline-list > li:nth-child(odd) {
+    justify-self: start;
+    text-align: right;
+  }
+  .timeline-list > li:nth-child(even) {
+    justify-self: end;
+  }
+  .timeline-list > li:nth-child(odd)::before {
+    left: auto;
+    right: calc(-1 * var(--s6) - 7px);
+  }
+  .timeline-list > li:nth-child(even)::before {
+    left: calc(-1 * var(--s6) - 7px);
+  }
+}
+
+/* Paper years of the main tools: a second, lighter list. */
+.tool-years {
+  max-width: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s3) var(--s5);
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+}
+.tool-years li {
+  padding-top: var(--s2);
+  border-top: 2px solid var(--rule);
+}
+.tool-year {
+  display: block;
+  font-weight: 700;
+  font-size: var(--step-1);
+}
+.sources p {
+  font-size: var(--step--1);
+  color: var(--muted);
+}
+.sources p + p {
+  margin-top: var(--s3);
+}
