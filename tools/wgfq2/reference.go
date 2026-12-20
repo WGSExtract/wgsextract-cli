@@ -37,6 +37,16 @@ type reference struct {
 	reversedRead []byte
 }
 
+// fork returns a view of r that shares the opened file, layout and seed
+// table, which are read only after the open, but has its own scratch
+// buffers, so that blocks can be predicted concurrently.
+func (r *reference) fork() *reference {
+	if r == nil {
+		return nil
+	}
+	return &reference{file: r.file, id: r.id, ends: r.ends, runs: r.runs, seeds: r.seeds}
+}
+
 func openReference(path string, index bool) (*reference, error) {
 	if path == "" {
 		return nil, nil

@@ -32,6 +32,9 @@ block buffers. Both commands parse the FASTA once while worker threads hash
 each completed contig by rereading it through the parsed layout. The contig
 names are reread at their recorded offsets for the identity, then predictions
 read spans from the same file. Neither program creates SAM or an on-disk reference index.
+Blocks are encoded and restored on `GOMAXPROCS` workers and written in order;
+the archive and restored bytes do not depend on the worker count. Restore
+keeps up to `GOMAXPROCS` + 2 restored blocks of up to 24 MiB each in memory.
 
 `archive.go` frames the stream, `block.go` selects and reassembles columns,
 and `reference.go` defines identity and coordinate lookup. `testdata/edge.hex`

@@ -110,8 +110,8 @@ func TestReferenceNamesBoundedMemory(t *testing.T) {
 	}
 }
 
-// Contig digests run on GOMAXPROCS workers. The reference ID and every
-// archive byte must not depend on that count.
+// Contig digests and blocks run on GOMAXPROCS workers. The reference ID
+// and every archive byte must not depend on that count.
 func TestDeterministicAcrossWorkers(t *testing.T) {
 	rng := rand.New(rand.NewPCG(14, 3))
 	var fa strings.Builder
@@ -137,9 +137,14 @@ func TestDeterministicAcrossWorkers(t *testing.T) {
 		}
 	}
 	path := fasta(t, fa.String())
+	// Blocks are encoded concurrently too: two blocks of short reads.
+	var short strings.Builder
+	for i := range maxRecords + 7 {
+		fmt.Fprintf(&short, "@s%d\n%s\n+\nI\n", i, "ACGT"[i%4:i%4+1])
+	}
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
 	var id [32]byte
-	var want []byte
+	var want, wantBlocks []byte
 	for _, procs := range []int{1, 2, 4} {
 		runtime.GOMAXPROCS(procs)
 		ref, err := openReference(path, true)
@@ -148,14 +153,16 @@ func TestDeterministicAcrossWorkers(t *testing.T) {
 		}
 		data := archive(t, ref, mates[0].String(), mates[1].String())
 		ref.file.Close()
+		blocks := archive(t, nil, short.String())
 		if want == nil {
-			id, want = ref.id, data
+			id, want, wantBlocks = ref.id, data, blocks
 			continue
 		}
-		if ref.id != id || !bytes.Equal(data, want) {
-			t.Fatalf("GOMAXPROCS=%d: reference ID %x, %d archive bytes; want %x, %d", procs, ref.id, len(data), id, len(want))
+		if ref.id != id || !bytes.Equal(data, want) || !bytes.Equal(blocks, wantBlocks) {
+			t.Fatalf("GOMAXPROCS=%d: reference ID %x, %d and %d archive bytes; want %x, %d and %d", procs, ref.id, len(data), len(blocks), id, len(want), len(wantBlocks))
 		}
 	}
+	roundTrip(t, wantBlocks, nil, short.String())
 	frame := want[len(magic)+2+32:]
 	if b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, testRef(t, fa.String(), false), nCols); err != nil || b.opts&mappedBases == 0 || b.cols[shifts].size == 0 {
 		t.Fatalf("fixture missed mapped or gapped reads: %v", err)
