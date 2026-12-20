@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import gzip
 import itertools
+import os
 import shutil
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,7 +25,13 @@ from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.api.vcf_specs.files import VcfSortParams
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.utils import UsageError, run_command
-from wgsextract_cli.core.vcf_repair import vcf_sort_memory, vcf_sort_memory_bytes
+from wgsextract_cli.core.vcf_repair import (
+    COPY_NAMES_TAKEN,
+    FOLDER_NOT_WRITABLE,
+    copy_conflict_repair,
+    vcf_sort_memory,
+    vcf_sort_memory_bytes,
+)
 from wgsextract_cli.main import main
 from wgsextract_cli.server.disk_reservations import estimate_job_disk
 from wgsextract_cli.server.operation_specs import find_spec as find_operation
@@ -672,3 +680,35 @@ def test_vcf_sort_estimate_reports_mocked_memory_caps_and_scratch_volume(
         assert same_vol["disk"][0]["paths"] == [str(folder), str(scratch)]
         assert same_vol["disk"][0]["estimated_bytes"] is None
         assert same_vol["disk"][0]["available_bytes"] == out_free
+
+
+def test_2888_copy_conflict_repair_offers_a_sorted_copy_only_when_it_can_be_written(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "calls.vcf"
+    source.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    (tmp_path / "calls.vcf.gz").write_bytes(b"other")
+    conflict, sortable = copy_conflict_repair(source, lambda _path: True)
+    assert sortable and conflict and "compressed file" in conflict
+
+    # A catalogued external file: its folder isn't authorized for new outputs.
+    blocker, sortable = copy_conflict_repair(source, lambda item: item == source)
+    assert not sortable and blocker
+
+    # Folder permissions only stop a POSIX user who isn't root.
+    if sys.platform != "win32" and os.geteuid() != 0:
+        tmp_path.chmod(0o555)
+        try:
+            assert copy_conflict_repair(source, lambda _path: True) == (
+                FOLDER_NOT_WRITABLE,
+                False,
+            )
+        finally:
+            tmp_path.chmod(0o755)
+
+    # Only orphan indexes hold both copy names.
+    (tmp_path / "calls.vcf.gz").unlink()
+    (tmp_path / "calls.vcf.gz.tbi").write_bytes(b"idx")
+    (tmp_path / "calls_sorted.vcf.gz.csi").write_bytes(b"idx")
+    assert copy_conflict_repair(source, lambda _path: True) == (COPY_NAMES_TAKEN, False)
+    assert "indexes" in COPY_NAMES_TAKEN

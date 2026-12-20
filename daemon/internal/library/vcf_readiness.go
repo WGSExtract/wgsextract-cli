@@ -883,6 +883,40 @@ func pathLexists(p string) bool {
 	return err == nil
 }
 
+// vcfCopyNamesTakenMessage matches core/vcf_repair.py:COPY_NAMES_TAKEN.
+const vcfCopyNamesTakenMessage = "Other files or indexes already use this file's compressed and sorted copy names, and none could be confirmed as a copy of it. Move or rename them to make a new copy."
+
+// folderNotWritableMessage matches core/vcf_repair.py:FOLDER_NOT_WRITABLE.
+const folderNotWritableMessage = "The file's folder isn't writable."
+
+// applyVCFCopyConflictReadiness handles a plain VCF whose compressed copy name is taken by a file
+// that isn't a confirmed copy. It reports true when a sorted copy (vcf/sort new_copy) can be written
+// under its own free name instead; otherwise it explains why no copy can be made, so the Library never
+// offers a fix whose preflight refuses (#2888). The writability check is the one vcf/sort's own
+// preflight makes (core/vcf_repair.py:sorted_copy_refusal).
+// Matches core/vcf_repair.py:copy_conflict_repair().
+func applyVCFCopyConflictReadiness(readiness *LibraryReadiness, filePath, conflict string, normAllowedRoots []string) bool {
+	readiness.IndexBlocker = conflict
+	dest := vcfSortDestination(filePath)
+	if !pathAllowedInRoots(dest, normAllowedRoots) {
+		return false
+	}
+	for _, comp := range vcfCopyCompanions(dest) {
+		if !pathAllowedInRoots(comp, normAllowedRoots) {
+			return false
+		}
+	}
+	if vcfSortConflict(dest) != "" {
+		readiness.IndexBlocker = vcfCopyNamesTakenMessage
+		return false
+	}
+	if !isDirWritable(filepath.Dir(dest)) {
+		readiness.IndexBlocker = folderNotWritableMessage
+		return false
+	}
+	return true
+}
+
 func vcfCopyConflict(destination string) string {
 	if pathLexists(destination) {
 		return "A compressed file with this name already exists. It won't be replaced."

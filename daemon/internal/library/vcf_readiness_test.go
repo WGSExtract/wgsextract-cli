@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -115,7 +116,7 @@ func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
 	if exist.CompressedCopyID != byName["existing.vcf.gz"].ID {
 		t.Fatalf("expected existing.vcf compressed_copy_id=%s, got %q", byName["existing.vcf.gz"].ID, exist.CompressedCopyID)
 	}
-	if exist.Readiness != nil && (exist.Readiness.QuickCompress || exist.Readiness.IndexBlocker != "") {
+	if exist.Readiness != nil && (exist.Readiness.QuickCompress || exist.Readiness.IndexBlocker != "" || len(exist.Readiness.Repairs) != 0) {
 		t.Fatalf("expected existing.vcf quick_compress and index_blocker cleared, got %+v", exist.Readiness)
 	}
 
@@ -344,4 +345,125 @@ func TestVariantVerdictsLookupMatches64BitAnd32BitWindowsDevAndBirthTime(t *test
 	if got, ok := snap32.Lookup(path, full); !ok || got != want {
 		t.Fatalf("32-bit Dev fallback lookup failed: got=%+v ok=%v", got, ok)
 	}
+}
+
+// #2888: a plain VCF whose copy names are taken must never be offered a fix whose preflight refuses.
+func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
+	root := t.TempDir()
+	sample := filepath.Join(root, "Alice")
+	if err := os.MkdirAll(sample, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	simpleVCF := "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t2\t.\tA\tG\t.\tPASS\t.\n"
+	otherVCF := strings.ReplaceAll(simpleVCF, "A\tG", "A\tT")
+	write := func(name string, data []byte) string {
+		p := filepath.Join(sample, name)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Unrelated compressed copy; the sorted copy name is free -> a sorted copy is the working fix.
+	sortable := write("sortable.vcf", []byte(simpleVCF))
+	write("sortable.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	// Both copy names taken by unrelated files -> an explanation and no fix.
+	write("taken.vcf", []byte(simpleVCF))
+	write("taken.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	write("taken_sorted.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	// Only orphan indexes hold both copy names -> the same explanation, which names indexes too.
+	write("orphan.vcf", []byte(simpleVCF))
+	write("orphan.vcf.gz.tbi", []byte("idx"))
+	write("orphan_sorted.vcf.gz.csi", []byte("idx"))
+	// A matching, indexed sorted sibling is not confirmed as a copy: only the byte-verified
+	// compressed copy covers a source.
+	write("matching.vcf", []byte(simpleVCF))
+	write("matching.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	write("matching_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))
+	write("matching_sorted.vcf.gz.tbi", []byte("idx"))
+
+	svc := NewService(Options{
+		AllowedRoots: []string{root},
+		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+	})
+	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	byName := make(map[string]LibraryFile)
+	for _, person := range snap.People {
+		for _, f := range person.Files {
+			byName[f.Name] = f
+		}
+	}
+
+	got := byName["sortable.vcf"]
+	if got.Readiness == nil || !strings.Contains(got.Readiness.IndexBlocker, "compressed file with this name already exists") {
+		t.Fatalf("expected sortable.vcf compressed-copy conflict, got %+v", got.Readiness)
+	}
+	want := makeRepairHint("vcf/sort", sortable, map[string]any{"input": sortable, "new_copy": true})
+	if len(got.Readiness.Repairs) != 1 || !jsonEqual(t, got.Readiness.Repairs[0], want) {
+		t.Fatalf("expected sortable.vcf vcf/sort new_copy repair, got %+v", got.Readiness.Repairs)
+	}
+
+	for _, name := range []string{"taken.vcf", "orphan.vcf", "matching.vcf"} {
+		got = byName[name]
+		if got.Readiness == nil || got.Readiness.IndexBlocker != vcfCopyNamesTakenMessage || len(got.Readiness.Repairs) != 0 || got.CompressedCopyID != "" {
+			t.Fatalf("expected %s names-taken guidance without repairs, got id=%q %+v", name, got.CompressedCopyID, got.Readiness)
+		}
+	}
+}
+
+// #2888: a read-only folder never gets a sorted-copy fix, because vcf/sort's preflight refuses it.
+func TestVCFReadinessCopyNameConflictInReadOnlyFolderOffersNoFix(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a POSIX folder this user can't write")
+	}
+	root := t.TempDir()
+	sample := filepath.Join(root, "Alice")
+	if err := os.MkdirAll(sample, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	simpleVCF := "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t2\t.\tA\tG\t.\tPASS\t.\n"
+	if err := os.WriteFile(filepath.Join(sample, "locked.vcf"), []byte(simpleVCF), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sample, "locked.vcf.gz"), makeBGZFBlock([]byte(strings.ReplaceAll(simpleVCF, "A\tG", "A\tT")), true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sample, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sample, 0o755) })
+
+	svc := NewService(Options{
+		AllowedRoots: []string{root},
+		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+	})
+	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	for _, f := range snap.People[0].Files {
+		if f.Name != "locked.vcf" {
+			continue
+		}
+		if f.Readiness == nil || f.Readiness.IndexBlocker != folderNotWritableMessage || len(f.Readiness.Repairs) != 0 {
+			t.Fatalf("expected locked.vcf folder-not-writable guidance without repairs, got %+v", f.Readiness)
+		}
+		return
+	}
+	t.Fatal("locked.vcf missing from the snapshot")
+}
+
+func jsonEqual(t *testing.T, a, b any) bool {
+	t.Helper()
+	ja, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jb, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Equal(ja, jb)
 }

@@ -5272,6 +5272,7 @@ func (s *Service) applyHeaderFactsAndReadiness(
 	var readiness LibraryReadiness
 	bgzfCopy := false
 	vcfSortCopy := false
+	sortedCopyInstead := false
 
 	if info.Indexable && !info.Unaligned {
 		if idxState := evaluateIndexReadiness(f.Name, lf.Kind, f.Stamp.MtimeNs, siblingIndexes); idxState != "" {
@@ -5348,7 +5349,7 @@ func (s *Service) applyHeaderFactsAndReadiness(
 					if !allAllowed {
 						readiness.IndexBlocker = "The compressed copy's location isn't allowed for writes by this app."
 					} else if conflict := vcfCopyConflict(dest); conflict != "" {
-						readiness.IndexBlocker = conflict
+						sortedCopyInstead = applyVCFCopyConflictReadiness(&readiness, f.Path, conflict, normAllowedRoots)
 					} else if !isDirWritable(filepath.Dir(dest)) {
 						readiness.IndexBlocker = "The file's folder isn't writable."
 					} else {
@@ -5389,6 +5390,8 @@ func (s *Service) applyHeaderFactsAndReadiness(
 				repairs = append(repairs, makeRepairHint("vcf/sort", f.Path, map[string]any{"input": f.Path, "new_copy": false}))
 			case readiness.QuickCompress:
 				repairs = append(repairs, makeRepairHint("vcf/compress", f.Path, map[string]any{"input": f.Path, "new_copy": true}))
+			case sortedCopyInstead:
+				repairs = append(repairs, makeRepairHint("vcf/sort", f.Path, map[string]any{"input": f.Path, "new_copy": true}))
 			case bgzfCopy:
 				repairs = append(repairs, makeRepairHint("vcf/compress", f.Path, map[string]any{"input": f.Path, "new_copy": false}))
 			case (readiness.Index == "missing" || readiness.Index == "stale") &&
@@ -5542,6 +5545,8 @@ func (s *Service) relateVCFCopies(
 			source.CompressedCopyID = copyFile.ID
 			source.Readiness.IndexBlocker = ""
 			source.Readiness.QuickCompress = false
+			source.Readiness.QuickSort = false
+			source.Readiness.Repairs = nil
 		}
 	}
 }
