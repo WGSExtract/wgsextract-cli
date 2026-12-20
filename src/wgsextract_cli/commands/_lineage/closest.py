@@ -30,8 +30,14 @@ SKIPPED_ROLE = "closest_mitogenomes_skipped"
 
 
 def _label(difference: MtDifference) -> str:
-    """``73:G/A``: rCRS position, sample allele / published allele."""
-    return f"{difference.position}:{difference.sample}/{difference.published}"
+    """``73:G/A``: rCRS position, sample allele / published allele. A gap
+    run after an inserted base names it as ``4.1:A/-``."""
+    position = (
+        f"{difference.position}.{difference.index}"
+        if difference.index
+        else f"{difference.position}"
+    )
+    return f"{position}:{difference.sample}/{difference.published}"
 
 
 def rank(

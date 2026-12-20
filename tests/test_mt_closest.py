@@ -436,6 +436,7 @@ def _brute_cost(a: str, b: str) -> int:
 
 
 def test_wfa_equals_brute_force_dp_on_short_random_sequences() -> None:
+    from wgsextract_cli.core import mt_closest as m
     from wgsextract_cli.core.mt_closest import wfa_align
 
     rng = random.Random(2167)
@@ -466,6 +467,20 @@ def test_wfa_equals_brute_force_dp_on_short_random_sequences() -> None:
                 path_cost += 1 if previous == kind else 2
             previous = kind
         assert path_cost == cost, (a, b_text, columns)
+        # One counted difference per mismatch column and per gap run.
+        runs = sum(
+            (i is None) != (j is None)
+            and (
+                k == 0
+                or (columns[k - 1][0] is None) != (i is None)
+                or None not in columns[k - 1]
+            )
+            for k, (i, j) in enumerate(columns)
+        )
+        mismatches = sum(
+            i is not None and j is not None and a[i] != b_text[j] for i, j in columns
+        )
+        assert len(m._differences(a, b_text, (), (), columns)) == runs + mismatches
         assert [i for i, _ in columns if i is not None] == list(range(len(a)))
         assert [j for _, j in columns if j is not None] == list(range(len(b_text)))
 
@@ -563,10 +578,28 @@ def test_parallel_ranking_equals_serial_ranking() -> None:
         )
         if _no_overlap(variants):
             records.append(MtPublishedMitogenome(f"R{case:03d}", "H", variants))
+    # Uncalled masks that remove an event from the sample, from the record,
+    # or from neither.
+    extra = normalize_notation(["1000G"])
+    records += [
+        MtPublishedMitogenome(
+            "M-sample", "H", base, frozenset({base[0].position} if base else ())
+        ),
+        MtPublishedMitogenome(
+            "M-record", "H", tuple(sorted({*base, *extra})), frozenset({1000})
+        ),
+        MtPublishedMitogenome(
+            "M-none", "H", tuple(sorted({*base, *extra})), frozenset({2})
+        ),
+    ]
     query = MtSampleHaplotype(base, ALL_POSITIONS)
-    serial = rank_closest(query, records, 5)
-    assert rank_closest(query, records, 5, workers=2) == serial
-    assert rank_closest(query, list(reversed(records)), 5, workers=2) == serial
+    everything = len(records)
+    serial = rank_closest(query, records, everything)
+    assert len(serial.matches) == everything
+    distances = {match.distance for match in serial.matches}
+    assert 0 in distances and len(distances) > 1
+    assert rank_closest(query, records, everything, workers=2) == serial
+    assert rank_closest(query, list(reversed(records)), everything, workers=2) == serial
 
 
 def _no_overlap(variants) -> bool:
@@ -627,3 +660,126 @@ def test_substitution_pair_next_to_excluded_positions_counts_two(
     events = normalize_notation(["4G", "5C"])
     sides = (events, ()) if sample_side else ((), events)
     assert len(compare_haplotypes(*sides, COMPARED - {3, 6})) == 2
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_callable_insertion_before_the_first_base_counts(sample_side: bool) -> None:
+    from wgsextract_cli.core.mt_variant_normalization import normalize_variant
+
+    event = (normalize_variant(1, "G", "AG"),)
+    assert event == (MtVariant(1, "G", "AG"),)
+    sides = (event, ()) if sample_side else ((), event)
+    (difference,) = compare_haplotypes(*sides, COMPARED)
+    assert (difference.position, difference.index) == (0, 0)
+    assert compare_haplotypes(*sides, COMPARED - {1}) == ()
+    records = [MtPublishedMitogenome("A1", "H", () if sample_side else event)]
+    query = MtSampleHaplotype(event if sample_side else (), ALL_POSITIONS)
+    assert rank_closest(query, records).matches[0].distance == 1
+
+
+def _apply_gap(sequence: str, events, difference) -> str:
+    """Insert a reported gap run's bases into the side that lacks them."""
+    from wgsextract_cli.core import mt_closest as m
+
+    target = (difference.position, difference.index)
+    bases = (
+        difference.sample if difference.kind == "insertion" else difference.published
+    )
+    if target == (0, 0):
+        return bases + sequence
+    (after,) = [i for i in range(len(sequence)) if m._origin_index(events, i) == target]
+    return sequence[: after + 1] + bases + sequence[after + 1 :]
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+@pytest.mark.parametrize("changed", ["4.1AGT", "4.1GAT"])
+def test_gap_label_is_unambiguous_next_to_inserted_bases(
+    changed: str, sample_side: bool
+) -> None:
+    from wgsextract_cli.core import mt_closest as m
+
+    shared = normalize_notation(["4.1GT"])
+    other = normalize_notation([changed])
+    sides = (other, shared) if sample_side else (shared, other)
+    (difference,) = compare_haplotypes(*sides, COMPARED)
+    lacking = shared
+    assert _apply_gap(m._rebuild(RCRS, lacking), lacking, difference) == m._rebuild(
+        RCRS, other
+    )
+    labels = {
+        (d.position, d.index)
+        for c in ("4.1AGT", "4.1GAT")
+        for d in compare_haplotypes(normalize_notation([c]), shared, COMPARED)
+    }
+    assert len(labels) == 2
+
+
+def test_pool_size_respects_budget_groups_and_windows_limit() -> None:
+    from wgsextract_cli.core.mt_closest import pool_size
+
+    assert pool_size(64, 10_000, "win32") == 61
+    assert pool_size(64, 10_000, "linux") == 64
+    assert pool_size(8, 10_000, "win32") == 8
+    assert pool_size(8, 3, "win32") == 3
+    assert pool_size(0, 5, "linux") == 1
+
+
+def test_cancelled_pool_stops_and_leaves_no_workers(monkeypatch) -> None:
+    import multiprocessing
+
+    from wgsextract_cli.core import mt_closest as m
+
+    calls = {"n": 0}
+
+    def cancel_on_third() -> None:
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            raise KeyboardInterrupt
+
+    keys = [((), normalize_notation([f"{p}del"])) for p in range(1000, 1400, 2)]
+    monkeypatch.setattr(m, "checkpoint", cancel_on_third)
+    with pytest.raises(KeyboardInterrupt):
+        m._align_groups(keys, 2)
+    assert multiprocessing.active_children() == []
+    # The serial path checks before each group too.
+    calls["n"] = 2
+    with pytest.raises(KeyboardInterrupt):
+        m._align_groups(keys, 1)
+    assert calls["n"] == 3
+
+
+def test_worker_error_propagates_after_cleanup() -> None:
+    import multiprocessing
+
+    from wgsextract_cli.core import mt_closest as m
+
+    # An ALT of None can't be rebuilt, so the worker raises TypeError.
+    broken = ((), (MtVariant(1000, "T", None),))  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        m._align_groups([broken] * 40, 2)
+    assert multiprocessing.active_children() == []
+
+
+def test_false_prune_counterexamples_keep_both_ties() -> None:
+    # Review 3: a shared deletion, or shared substitutions forming a repeat,
+    # once made a lower bound overcount; both A and B are distance 1.
+    b_bases = RCRS[4:22] + RCRS[73:310]
+    query = sample("23-73del")
+    records = [
+        record("A", "23-73del", "5G"),
+        record("B", "23-73del", f"4.1{b_bases}", "310.1G"),
+    ]
+    report = rank_closest(query, records, 1)
+    assert [(m.accession, m.distance) for m in report.matches] == [("A", 1), ("B", 1)]
+    word = RCRS[4:21] + "A" * 16 + RCRS[292:310]
+    periodic = word * 6
+    shared = [
+        f"{p}{periodic[p - 5]}" for p in range(5, 311) if periodic[p - 5] != RCRS[p - 1]
+    ]
+    query = sample(*shared)
+    records = [
+        record("A", *shared, "5G" if "5" not in {t[:-1] for t in shared} else "4G"),
+        record("B", *shared, f"4.1{word}", "310.1G"),
+    ]
+    report = rank_closest(query, records, 1)
+    assert [(m.accession, m.distance) for m in report.matches] == [("A", 1), ("B", 1)]

@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import math
 import multiprocessing
+import sys
 from collections.abc import Iterable, Sequence
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
@@ -40,6 +40,7 @@ from wgsextract_cli.core.mt_variant_normalization import (
     MtVariant,
     normalize_variant,
 )
+from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 
 MT_CLOSEST_DEFAULT_TOP = 10
@@ -105,6 +106,9 @@ class MtDifference:
     kind: Literal["substitution", "insertion", "deletion"]
     sample: str
     published: str
+    # A gap run follows the ``index``-th base inserted after ``position``
+    # on the other side (0: after the reference base itself).
+    index: int = 0
 
 
 @dataclass(frozen=True)
@@ -149,14 +153,15 @@ def _rebuild(reference: str, variants: Sequence[MtVariant]) -> str:
     return "".join(pieces)
 
 
-def _origin(variants: Sequence[MtVariant], index: int) -> int:
-    """rCRS position of haplotype base ``index`` (0-based); an inserted base
-    maps to the reference position before it."""
+def _origin_index(variants: Sequence[MtVariant], index: int) -> tuple[int, int]:
+    """rCRS origin of haplotype base ``index`` (0-based): ``(position, 0)``
+    for a reference-derived base, ``(position, k)`` for the k-th base
+    inserted after ``position`` (0 before the first base)."""
     position, start = 1, 0
     for variant in variants:
         first, last = _event_span(variant)
         if index < start + first - position:
-            return position + index - start
+            return position + index - start, 0
         start += first - position
         offset = index - start
         if offset < len(variant.alt):
@@ -167,19 +172,29 @@ def _origin(variants: Sequence[MtVariant], index: int) -> int:
                 and variant.alt[0] != variant.ref[0]
             ):
                 # A right-anchored insertion (``3108 T AT``) sits before
-                # ``first``; its inserted bases map to the position before.
-                return first - 1 if offset < extra else first + offset - extra
+                # ``first``; its inserted bases follow the position before.
+                if offset < extra:
+                    return first - 1, offset + 1
+                return first + offset - extra, 0
             # A right-anchored deletion (``1 GA A``) keeps its last REF base.
             if (
                 len(variant.alt) < len(variant.ref)
                 and variant.ref.endswith(variant.alt)
                 and variant.ref[0] != variant.alt[0]
             ):
-                return first + len(variant.ref) - len(variant.alt) + offset
-            return first + min(offset, len(variant.ref) - 1)
+                return first + len(variant.ref) - len(variant.alt) + offset, 0
+            if offset < len(variant.ref):
+                return first + offset, 0
+            return last, offset - len(variant.ref) + 1
         start += len(variant.alt)
         position = last + 1
-    return position + index - start
+    return position + index - start, 0
+
+
+def _origin(variants: Sequence[MtVariant], index: int) -> int:
+    """rCRS position of haplotype base ``index``; an inserted base maps to
+    the reference position before it."""
+    return _origin_index(variants, index)[0]
 
 
 # WFA costs, the approved ratios scaled to integers: a substitution 2, a gap
@@ -335,13 +350,17 @@ def _differences(
         if j is None:
             bases = "".join(sample[c[0]] for c in run if c[0] is not None)
             anchor = before[1] if before is not None else None
-            position = 0 if anchor is None else _origin(published_events, anchor)
-            found.append(MtDifference(position, "insertion", bases, "-"))
+            position, inserted = (
+                (0, 0) if anchor is None else _origin_index(published_events, anchor)
+            )
+            found.append(MtDifference(position, "insertion", bases, "-", inserted))
         else:
             bases = "".join(published[c[1]] for c in run if c[1] is not None)
             anchor = before[0] if before is not None else None
-            position = 0 if anchor is None else _origin(sample_events, anchor)
-            found.append(MtDifference(position, "deletion", "-", bases))
+            position, inserted = (
+                (0, 0) if anchor is None else _origin_index(sample_events, anchor)
+            )
+            found.append(MtDifference(position, "deletion", "-", bases, inserted))
         index = end
     return found
 
@@ -351,8 +370,9 @@ def _event_footprint(reference: str, variant: MtVariant) -> frozenset[int]:
 
     Substitutions: the changed positions. Deletions: the deleted positions
     of every placement sliding through a repeat. Insertions: every anchor,
-    the reference position just before the inserted bases. Anything else
-    (complex replacements, right-anchored deletions): its REF positions.
+    the reference position just before the inserted bases (position 1 for
+    an insertion before the first base). Anything else (complex
+    replacements): its REF positions.
     """
     position, ref, alt = variant
     if len(ref) == len(alt):
@@ -392,7 +412,9 @@ def _event_footprint(reference: str, variant: MtVariant) -> frozenset[int]:
         while anchor > 1 and reference[anchor - 1] == bases[-1]:
             anchor, bases = anchor - 1, bases[-1] + bases[:-1]
             anchors.add(anchor)
-        return frozenset(anchors)
+        # Before the first base there is no left anchor; callability is
+        # tested at its right anchor, position 1.
+        return frozenset(max(anchor, 1) for anchor in anchors)
     return frozenset(range(position, position + len(ref)))
 
 
@@ -538,6 +560,64 @@ def _align_group(
     )
 
 
+# concurrent.futures and multiprocessing wait on worker handles with
+# WaitForMultipleObjects on Windows, which caps a pool at 61 processes.
+_WINDOWS_MAX_WORKERS = 61
+# Groups per task: bounds the work between cancellation checks.
+_GROUPS_PER_TASK = 16
+
+
+def pool_size(workers: int, groups: int, platform: str = sys.platform) -> int:
+    """Processes to start: the resolved budget, no more than the groups and,
+    on Windows, no more than the executor limit."""
+    size = max(1, min(workers, groups))
+    return min(size, _WINDOWS_MAX_WORKERS) if platform == "win32" else size
+
+
+def _align_batch(
+    keys: list[tuple[tuple[MtVariant, ...], tuple[MtVariant, ...]]],
+) -> list[tuple[MtDifference, ...]]:
+    return [_align_group(key) for key in keys]
+
+
+def _align_groups(
+    keys: list[tuple[tuple[MtVariant, ...], tuple[MtVariant, ...]]],
+    workers: int,
+) -> list[tuple[MtDifference, ...]]:
+    """Exact differences for every group, in order, checking for a stop or
+    cancel request between groups (serial) or every 0.1 s (pool)."""
+    size = pool_size(workers, len(keys))
+    if size <= 1:
+        results = []
+        for key in keys:
+            checkpoint()
+            results.append(_align_group(key))
+        return results
+    batches = [
+        keys[start : start + _GROUPS_PER_TASK]
+        for start in range(0, len(keys), _GROUPS_PER_TASK)
+    ]
+    # spawn: the same start method on every platform, and no fork of a
+    # multi-threaded parent.
+    pool = multiprocessing.get_context("spawn").Pool(processes=size)
+    try:
+        pending = pool.map_async(_align_batch, batches, chunksize=1)
+        while not pending.ready():
+            checkpoint()
+            pending.wait(0.1)
+        checkpoint()
+        batch_results = pending.get()
+    except BaseException:
+        # A stop, a cancel or a worker error: drop queued work and end the
+        # running workers now rather than after their tasks.
+        pool.terminate()
+        pool.join()
+        raise
+    pool.close()
+    pool.join()
+    return [result for batch in batch_results for result in batch]
+
+
 def rank_closest(
     sample: MtSampleHaplotype,
     published: Iterable[MtPublishedMitogenome],
@@ -585,19 +665,7 @@ def rank_closest(
         )
         groups.setdefault(key, []).append(record)
     keys = list(groups)
-    if workers > 1 and len(keys) > 1:
-        # spawn: the same start method on every platform, and no fork of a
-        # multi-threaded parent.
-        with ProcessPoolExecutor(
-            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
-        ) as pool:
-            results = list(
-                pool.map(
-                    _align_group, keys, chunksize=max(1, len(keys) // (workers * 8))
-                )
-            )
-    else:
-        results = [_align_group(key) for key in keys]
+    results = _align_groups(keys, workers)
     matches = [
         MtClosestMatch(
             record.accession,
