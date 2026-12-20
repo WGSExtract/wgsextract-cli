@@ -1,12 +1,13 @@
 package jobs
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
 
 // parseCoverageOutcome validates the interactive Python reply, not the native
-// per-file enrichment hot path. Only the outcome and band definitions are closed.
+// per-file enrichment hot path. All six coverage response definitions are closed.
 func parseCoverageOutcome(raw []byte) (*CoverageOutcome, error) {
 	if err := validateCoverageObject(raw, "CoverageOutcome"); err != nil {
 		return nil, err
@@ -35,20 +36,40 @@ func validateCoverageObject(raw json.RawMessage, definition string) error {
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return fmt.Errorf("%s must be an object", definition)
 	}
+	// Keep the outcome's established last-summary-wins behavior, but reject
+	// duplicate nested keys rather than returning an ambiguously validated object.
+	if definition != "CoverageOutcome" {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		if _, err := decoder.Token(); err != nil {
+			return err
+		}
+		seen := make(map[string]bool, len(fields))
+		for decoder.More() {
+			token, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key := token.(string)
+			if seen[key] {
+				return fmt.Errorf("%s duplicate field %s", definition, key)
+			}
+			seen[key] = true
+			var value json.RawMessage
+			if err := decoder.Decode(&value); err != nil {
+				return err
+			}
+		}
+	}
 	var required []string
 	var properties map[string]string
-	closed := false
 	switch definition {
 	case "CoverageOutcome":
-		closed = true
 		required = []string{"summary"}
 		properties = map[string]string{"summary": "CoverageSummary", "bands": "CoverageBands", "bands_unavailable": "boolean"}
 	case "CoverageBands":
-		closed = true
 		required = []string{"n_gaps_excluded", "rows"}
 		properties = map[string]string{"n_gaps_excluded": "boolean", "rows": "[]CoverageBandRow"}
 	case "CoverageBandRow":
-		closed = true
 		required = []string{"name", "fractions"}
 		properties = map[string]string{"name": "string", "fractions": "[]number"}
 	case "CoverageSummary":
@@ -76,10 +97,7 @@ func validateCoverageObject(raw json.RawMessage, definition string) error {
 	for key, value := range fields {
 		typ, known := properties[key]
 		if !known {
-			if closed {
-				return fmt.Errorf("%s unknown field %s", definition, key)
-			}
-			continue
+			return fmt.Errorf("%s unknown field %s", definition, key)
 		}
 		if err := validateCoverageValue(value, typ); err != nil {
 			return fmt.Errorf("%s.%s: %w", definition, key, err)

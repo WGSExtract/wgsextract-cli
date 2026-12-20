@@ -382,8 +382,8 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                     raise ValueError("Expected LibraryReadiness repairs reference")
                 typ = "[]any"
             elif package == "jobs" and name == "CoverageOutcome" and key == "summary":
-                # Core coverage definitions stay open; retain their nested extras
-                # and the former map decoder's numeric/zero-value JSON bytes.
+                # Native core structs use receipt field order and omit empty region.
+                # Keep the outcome's alphabetical order and explicit empty values.
                 if prop != {"$ref": "#/$defs/CoverageSummary"}:
                     raise ValueError("Expected CoverageOutcome summary reference")
                 typ = "map[string]any"

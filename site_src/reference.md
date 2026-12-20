@@ -239,7 +239,7 @@ Troubleshooting is faster when you reduce the problem. Run a command on a tiny r
 ::: grid two
 ::: card
 ### Command not found
-Use the launcher that matches your install (see [Running the CLI](install.html#running){.inline-link}). Then run `wgsextract tools check`; it lists missing tools and exits 1 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
+Use the launcher that matches your install (see [Running the CLI](install.html#running){.inline-link}). Then run `wgsextract tools check`; it lists missing tools and exits 3 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
 :::
 
 ::: card

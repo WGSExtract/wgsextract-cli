@@ -536,8 +536,147 @@
         ],
         "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
       }
+    },
+    "DYS502": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS502",
+      "license": "MIT",
+      "core_start": 14578223,
+      "core_end": 14578261,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 67,
+      "interruption": {
+        "motif": "CAT",
+        "core_units": 13,
+        "interrupted_units": [
+          {
+            "unit_index": 1,
+            "sequence": "AAT"
+          },
+          {
+            "unit_index": 2,
+            "sequence": "AAT"
+          },
+          {
+            "unit_index": 3,
+            "sequence": "AAT"
+          },
+          {
+            "unit_index": 4,
+            "sequence": "AAT"
+          },
+          {
+            "unit_index": 5,
+            "sequence": "TGC"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS558": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS558",
+      "license": "MIT",
+      "core_start": 14611544,
+      "core_end": 14611591,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 76,
+      "interruption": {
+        "motif": "TTTA",
+        "core_units": 12,
+        "interrupted_units": [
+          {
+            "unit_index": 1,
+            "sequence": "TTTG"
+          },
+          {
+            "unit_index": 2,
+            "sequence": "TTTG"
+          },
+          {
+            "unit_index": 3,
+            "sequence": "TTTG"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS633": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS633",
+      "license": "MIT",
+      "core_start": 13940666,
+      "core_end": 13940733,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 96,
+      "interruption": {
+        "motif": "AAAT",
+        "core_units": 17,
+        "interrupted_units": [
+          {
+            "unit_index": 6,
+            "sequence": "AGAT"
+          },
+          {
+            "unit_index": 8,
+            "sequence": "AGAT"
+          },
+          {
+            "unit_index": 9,
+            "sequence": "AGAT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS637": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS637",
+      "license": "MIT",
+      "core_start": 20815640,
+      "core_end": 20815699,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 88,
+      "interruption": {
+        "motif": "ACAT",
+        "core_units": 15,
+        "interrupted_units": [
+          {
+            "unit_index": 1,
+            "sequence": "AAAT"
+          },
+          {
+            "unit_index": 2,
+            "sequence": "AAAT"
+          },
+          {
+            "unit_index": 3,
+            "sequence": "AAAT"
+          },
+          {
+            "unit_index": 4,
+            "sequence": "AAAT"
+          }
+        ],
+        "counting_rule": "Count each period-sized unit, including substitutions, as one; add the spanning tract length difference from hg38 divided by period. No interruption is trimmed."
+      }
+    },
+    "DYS526a": {
+      "source": "hipstr_hg38",
+      "source_locus": "DYS526a",
+      "license": "MIT",
+      "core_start": 3772643,
+      "core_end": 3772698,
+      "convention_status": "unverified",
+      "read_requirement": "short_read",
+      "minimum_reference_span_bp": 84
     }
   },
+  "dropped_loci": {},
   "references": {
     "hg38": {
       "chrY_sha256": "4dd2f55ccb22c2e3cb1f677774fd0296073dc7d6135831993a1a6cabdca23cdf"

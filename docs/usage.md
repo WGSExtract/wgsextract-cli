@@ -6,8 +6,8 @@ For every command and its outputs, use the generated [command reference](https:/
 ## Finding a command
 
 `wgsextract --help` orders core commands by workflow:
-`info` → `microarray` / `lineage` → `extract` → `reads realign` / `reads align` →
-`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `library examples`, `config`)
+`inspect` → `microarray` / `lineage` → `reads` → `call` →
+`consensus` → `annotate` → `vcf` → `report`. Setup (`ref`, `data`, `tools`, `library`, `config`)
 follows; advanced commands (optional or hard-to-install tools, format repair,
 benchmarks) are listed by name. The command reference starts from what you
 have: BAM/CRAM, FASTQ, VCF or a raw-data file.
@@ -81,8 +81,11 @@ The typed `wgsextract_cli.api` returns a `Result`; migration includes `info`,
 
 Outputs use the full input stem: `HG002.chr20.bam` produces
 `HG002.chr20_sorted.bam` and `HG002.chr20_coverage.tsv`.
-Use `--outdir`, configured `outdir`, or the `--genome` folder; see
-[configuration](https://wgse.bio/wgsextract-cli/configuration.html) for the default `WGSEv6/` output folder.
+Use `--outdir` to choose a folder for this run, or set `output_directory` in
+`config.toml`. With neither set, results go in `WGSEv6/` beside the primary
+input, including inputs selected with `--genome`. Inputs already in `WGSEv6/`
+or the older `wgse/` reuse that folder. See the
+[output location rules](standards/output-locations.md).
 Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
 Correct them with, for example, `wgsextract library facts set --genome ID --sex Female`.
@@ -198,6 +201,24 @@ five times deeper than across the genome is reported as `Sequencing Type: WES`
 with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference errors
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
+
+When inspecting BAM/CRAM alignments with `inspect` or `qc coverage`, `--ref`
+takes a FASTA, a library folder or a genome ID from `ref list`, such as
+`--ref hs37d5`. Other commands take a FASTA or a library folder. A genome ID
+names that genome in the library `ref list` shows, which is the library of
+your `reference_fasta` setting when one is set. It fails with exit code 3 when
+the genome isn't installed, or is installed without a readable `.fai` (and
+`.gzi` for a compressed FASTA) index. It fails with exit code 2 when it
+doesn't match the alignment, naming the matching genome when known. This
+also covers the masked and unmasked T2T CHM13 v2.0 (`T2Tv20` and `T2Tv20u`),
+told apart by the header's chrY checksum. A `--ref` value that is none of
+these fails with exit code 2. Each check runs before any cached metrics are
+shown. A FASTA that is only online is not read until you approve it, as with
+any reference. Genome IDs are for the command line only; the desktop app
+and server still take a FASTA path. Without `--ref`, these commands find a reference only through
+`reference_fasta` or `reference_library`; using installed references
+automatically is tracked in
+[#2886](https://github.com/WGSExtract/wgsextract-cli/issues/2886).
 
 `qc coverage --bins` replaces the normal summary with per-contig
 counts/fractions at depth **0 / 1–3 / 4–7 / 8+**, also written to

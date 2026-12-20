@@ -90,6 +90,22 @@ publishes only after preflight passes.
    (and the dated changelog entry for a GUI fragment) and delete it. A
    version bump that leaves fragments or has no dated desktop changelog
    entry fails the same way. Run assembly even for a release with no fragments.
+   Assembly rebases each fragment's relative links for the notes file and
+   desktop changelog destinations, leaving code examples unchanged.
+   Keep repository links relative in the notes files. GitHub release bodies
+   resolve them from the tag's repository root, not `docs/release-notes/`.
+   The workflow runs `github-body` before creating or reusing the draft to
+   publish absolute links pinned to that tag, leaving the source unchanged.
+   Publication fails if a repository-relative link target does not exist in
+   the checked-out release tree; fix the source link before retrying.
+   For manual publication, use the same conversion:
+
+   ```bash
+   mkdir -p out
+   python scripts/release_notes.py github-body vX.Y.Z --output out/release-body.md
+   gh release edit vX.Y.Z --notes-file out/release-body.md
+   ```
+
    The deprecated commands are also listed in
    `DEPRECATIONS` in
    `src/wgsextract_cli/commands/registry.py`. A command deprecated in one minor

@@ -205,17 +205,40 @@ def _record_info(data: dict[str, Any], input_file: str) -> None:
 
 
 def _catalog_code(md5_sig: str | None, fasta_name: str | None) -> str | None:
-    """The reference catalog's install code for the input's genome, if listed."""
+    """The reference catalog's install code for the input's genome, if listed.
+    Of the genomes sharing its signature (masked and unmasked CHM13 v2.0),
+    only the one ``fasta_name`` identifies, so none when it's ambiguous."""
     from wgsextract_cli.core.ref_library.catalog import get_available_genomes
 
     genomes = get_available_genomes()
-    for genome in genomes:
-        if md5_sig and genome.get("md5") == md5_sig:
-            return genome.get("code") or None
+    signed = [g for g in genomes if md5_sig and g.get("md5") == md5_sig.lower()]
+    if signed:
+        if len({g.get("final") for g in signed}) > 1:
+            signed = [g for g in signed if g.get("final") == fasta_name]
+        return (signed[0].get("code") or None) if signed else None
     for genome in genomes:
         if fasta_name and genome.get("final") == fasta_name:
             return genome.get("code") or None
     return None
+
+
+def missing_reference_advice(md5_sig: str | None, fasta_name: str | None) -> str:
+    """How to install the input's missing reference: the catalog genome ID to
+    get, and to pass as --ref only when its signature is the input's, so
+    ``check_genome_matches`` accepts it (#2859)."""
+    from wgsextract_cli.commands.inspect.reference_choice import UNKNOWN_SIGNATURE
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+
+    code = _catalog_code(md5_sig, fasta_name)
+    if not code:
+        return "Install it from Reference Data (wgsextract ref get) or"
+    signature = (md5_sig or "").lower()
+    accepted = signature in ("", UNKNOWN_SIGNATURE) or any(
+        g.get("code") == code and g.get("md5") == signature
+        for g in get_available_genomes()
+    )
+    then = f" and pass --ref {code}," if accepted else ""
+    return f"Install it from Reference Data (wgsextract ref get {code}){then} or"
 
 
 def _record_unread_reads(data: dict[str, Any]) -> None:
@@ -229,13 +252,13 @@ def _record_unread_reads(data: dict[str, Any]) -> None:
         model = reference_model_name(data.get("ref_model_str") or "")
         known = bool(model) and model != "Unknown"
         needed = f"the {model} reference" if known else "its reference genome"
-        code = _catalog_code(data.get("md5_signature"), data.get("suggested_ref_file"))
-        install = f"ref get {code}" if code else "ref get"
+        advice = missing_reference_advice(
+            data.get("md5_signature"), data.get("suggested_ref_file")
+        )
         warn(
             "cram_reference_missing",
             f"Could not read the reads in {name}: {needed} is not installed. "
-            f"Install it from Reference Data (wgsextract {install}) or pass "
-            "--ref with its FASTA. Read length, pairing, insert size, "
+            f"{advice} pass --ref with its FASTA. Read length, pairing, insert size, "
             "sequencer and duplicates are unknown until then.",
             reference_model=model if known else None,
         )

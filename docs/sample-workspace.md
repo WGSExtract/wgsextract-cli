@@ -32,8 +32,9 @@ Nested IDs use `/`, for example `test-1000genomes/na12878-lowcov-bam`;
 absolute IDs or `.`/`..` parts are forbidden. A genome folder may link to
 another disk, but its leading folders must remain inside the library.
 
-`--genome ID` recursively finds inputs and writes outputs there unless
-`--outdir` is given. It creates `genome-config.toml`; multiple matching
+`--genome ID` recursively finds inputs. By default, results go in `WGSEv6/`
+beside the selected primary input, not the genome folder itself. `--outdir`
+or the configured `output_directory` overrides that destination. It creates `genome-config.toml`; multiple matching
 BAM/CRAMs, VCFs or FASTQ sets fail instead of guessing. Select files there:
 
 ```toml

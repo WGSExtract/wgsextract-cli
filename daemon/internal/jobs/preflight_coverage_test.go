@@ -14,7 +14,7 @@ func TestCoverageOutcomePreservesMapJSONBytes(t *testing.T) {
 		`{"summary":{"chromosomes":[],"job_id":"","sampled":false,"scope":"targets"}}`,
 		`{"bands_unavailable":false,"summary":{"chromosomes":[],"job_id":"j","sampled":true,"scope":"region"}}`,
 		`{"bands":{"n_gaps_excluded":false,"rows":[]},"summary":{"chromosomes":[],"job_id":"j","sampled":false,"scope":"whole_file"}}`,
-		`{"bands":{"n_gaps_excluded":true,"rows":[{"fractions":[-0,9007199254740992,0.3,0.4],"name":"\u003cλ\u003e"}]},"bands_unavailable":true,"summary":{"breadth_method":"exact","chromosomes":[{"breadth_pct":0,"depth":-0,"extra":{"nested":null},"name":"chr1"}],"depth_method":"read_counts","extra":[false,-0,null],"job_id":"j","mapped_pct":0,"mean_depth":-0,"n_gaps_excluded":false,"paired":false,"read_length":9007199254740992,"region":"","sampled":false,"scope":"region","sex_evidence":{"confidence":"low","declared":false,"extra":null,"method":"","value":""}}}`,
+		`{"bands":{"n_gaps_excluded":true,"rows":[{"fractions":[-0,9007199254740992,0.3,0.4],"name":"\u003cλ\u003e"}]},"bands_unavailable":true,"summary":{"breadth_method":"exact","chromosomes":[{"breadth_pct":0,"depth":-0,"name":"chr1"}],"depth_method":"read_counts","job_id":"j","mapped_pct":0,"mean_depth":-0,"n_gaps_excluded":false,"paired":false,"read_length":9007199254740992,"region":"","sampled":false,"scope":"region","sex_evidence":{"confidence":"low","declared":false,"method":"","value":""}}}`,
 	} {
 		t.Run(snapshot, func(t *testing.T) {
 			var old map[string]any
@@ -146,8 +146,7 @@ func TestCoverageResponseDefinitionsRejectInvalidShapes(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = validateCoverageObject(encoded, definition)
-			closed := definition == "CoverageOutcome" || definition == "CoverageBands" || definition == "CoverageBandRow"
-			if (err != nil) != closed {
+			if err == nil {
 				t.Fatalf("extra property closure mismatch: %v", err)
 			}
 		})
@@ -165,5 +164,20 @@ print(json.dumps({"ok": True, "data": {"summary": {}}}))
 	var requestError *RequestError
 	if !errors.As(err, &requestError) || requestError.Status != http.StatusInternalServerError || requestError.Code != "internal" {
 		t.Fatalf("invalid bridge error=%v", err)
+	}
+}
+
+func TestCoverageOutcomeRejectsDuplicateNestedFields(t *testing.T) {
+	for _, raw := range []string{
+		`{"summary":{"job_id":"j","scope":"whole_file","sampled":false,"chromosomes":[],"region":42,"region":""}}`,
+		`{"summary":{"job_id":"j","scope":"whole_file","sampled":false,"chromosomes":[{"name":"chr1","name":"chr2"}]}}`,
+		`{"summary":{"job_id":"j","scope":"whole_file","sampled":false,"chromosomes":[],"sex_evidence":{"value":"Male","method":"","confidence":"low","confidence":"high","declared":false}}}`,
+		`{"summary":{"job_id":"j","scope":"whole_file","sampled":false,"chromosomes":[],"sex_evidence":{},"sex_evidence":{"value":"Male","method":"","confidence":"high","declared":false}}}`,
+		`{"summary":{"job_id":"j","scope":"whole_file","sampled":false,"chromosomes":[]},"bands":{"rows":[],"n_gaps_excluded":false,"n_gaps_excluded":true}}`,
+		`{"summary":{"job_id":"j","scope":"whole_file","sampled":false,"chromosomes":[]},"bands":{"rows":[{"name":"chr1","fractions":[],"fractions":[1]}],"n_gaps_excluded":false}}`,
+	} {
+		if _, err := parseCoverageOutcome([]byte(raw)); err == nil {
+			t.Fatalf("accepted duplicate nested field: %s", raw)
+		}
 	}
 }

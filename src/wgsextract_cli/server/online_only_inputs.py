@@ -38,6 +38,7 @@ from wgsextract_cli.core.ref_library.bounded import (
     realign_library_reference,
     resolve_bounded_realign_source,
 )
+from wgsextract_cli.core.ref_library.catalog import genome_id_fasta
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import (
@@ -96,6 +97,10 @@ _DFASTA_INPUT_FIELDS = {
 _DFASTA_LIBRARY_FIRST_OPERATIONS = frozenset(
     {"ancestry/relate", "reads/region", "lineage/y-private"}
 )
+
+
+# Commands whose explicit --ref may be a genome ID from `ref list` (#2859).
+_GENOME_ID_REF_OPERATIONS = frozenset({"inspect", "qc/coverage"})
 
 
 def _disclosed_reference(
@@ -435,6 +440,14 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
+                if (
+                    field.name == "ref"
+                    and op_name in _GENOME_ID_REF_OPERATIONS
+                    and params.explicitly_set("ref")
+                ):
+                    # The worker reads a genome ID's FASTA as an explicit one.
+                    named = genome_id_fasta(str(path))
+                    path = named.fasta if named else path
                 if (
                     field.name == "ref"
                     and params.COMMAND == "ref index"
