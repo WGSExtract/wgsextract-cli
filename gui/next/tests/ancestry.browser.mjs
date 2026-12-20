@@ -1006,7 +1006,8 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
           has: page.getByText("sample.bam", { exact: true }), // locator-guard: dynamic — fixture file name (#2887)
         });
         await expect(sexEvidence).toHaveText("sample.bam: Female (from chrX/chrY depth ; medium confidence).");
-        const correction = page.getByRole("link", { name: "Correct sample sex" });
+        await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).click();
+        const correction = page.getByRole("menuitem", { name: "Correct sample sex" });
         await correction.click();
         await page.getByRole("heading", { level: 1, name: "Sample sex and platform", exact: true }).waitFor();
         assert.equal(new URL(page.url()).searchParams.get("op"), "library/facts/set");

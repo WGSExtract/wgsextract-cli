@@ -6324,6 +6324,7 @@
 "next.ui.routes.personResults.result" = "Result"
 "next.ui.routes.personResults.what" = "What"
 "next.ui.routes.personResults.when" = "When"
+"next.ui.routes.personSex.adjust-sample-sex" = "Adjust sample sex…"
 "next.ui.routes.personSex.confidence" = "confidence"
 "next.ui.routes.personSex.correct-sample-sex" = "Correct sample sex"
 "next.ui.routes.personSex.declared" = "Declared"

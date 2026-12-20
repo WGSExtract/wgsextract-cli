@@ -1,3 +1,4 @@
 ## Changed
 
 - Grouped person photo actions under an Edit photo menu.
+- Grouped sample-sex redetermination and correction under an Adjust sample sex menu.

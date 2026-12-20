@@ -62,6 +62,8 @@
 
 <!-- Reuse the file-action dropdown layout and theme tokens. -->
 <details class="file-overflow action-menu" bind:this={details} ontoggle={toggle}>
+  <!-- Chromium needs an explicit role to expose this icon-bearing summary as a button. -->
+  <!-- svelte-ignore a11y_no_redundant_roles -->
   <summary
     bind:this={trigger}
     class="ui-button"

@@ -6324,6 +6324,7 @@
 "next.ui.routes.personResults.result" = "Resultado"  # i18n-source-hash:5faa59d4
 "next.ui.routes.personResults.what" = "O quê?"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Quando"  # i18n-source-hash:769bb19e
+"next.ui.routes.personSex.adjust-sample-sex" = "Ajustar sexo da amostra…"  # i18n-source-hash:d08656e4
 "next.ui.routes.personSex.confidence" = "confiança"  # i18n-source-hash:01656883
 "next.ui.routes.personSex.correct-sample-sex" = "Sexo da amostra correcta"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.declared" = "Declarado"  # i18n-source-hash:8df7435b

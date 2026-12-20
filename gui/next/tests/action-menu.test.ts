@@ -19,3 +19,9 @@ test("PersonPage photo menu keeps translated photo action labels", () => {
   assert.equal(message("next.personPhoto.adjust"), "Adjust photo");
   assert.equal(message("next.personPhoto.remove"), "Remove photo");
 });
+
+test("PersonSex menu keeps translated detection and correction action labels", () => {
+  assert.equal(message("next.ui.routes.personSex.adjust-sample-sex"), "Adjust sample sex…");
+  assert.equal(message("next.ui.routes.personSex.redetermine-sample-sex"), "Redetermine sample sex");
+  assert.equal(message("next.ui.routes.personSex.correct-sample-sex"), "Correct sample sex");
+});
