@@ -98,6 +98,26 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   a C after 315, or `5747del` versus `5752del`, give no difference.
   Positions map back to rCRS through each rebuilt base's origin; an inserted
   base reports its anchor, the reference position before it.
+- **Speed, without changing the result.** Records with the same events
+  after filtering are aligned once. They are taken in order of how many
+  events differ from the sample, and a record is not aligned when a lower
+  bound on its distance exceeds the current Nth distance, so it can't enter
+  the result. The bound: U, the cost of applying the differing events one
+  at a time, is at least the optimal cost. P is the longest stretch of rCRS
+  matching itself, with at most one mismatch, at any shift up to 1,024
+  bases (16 bases; a test recomputes it). Differing events closer than
+  U + 2R + 1 bases, with R = P + 1, form one cluster, and its window reaches
+  R bases beyond it, grown until no event crosses its edge. In a window
+  where the two haplotypes differ, the optimal alignment must count a
+  difference: staying on the diagonal at both edges would make the windows
+  equal; leaving it needs a gap within R bases or more than P bases of rCRS
+  aligned against a shifted copy, which must mismatch. One gap run can't
+  serve two windows, because a run that long costs more than U. A record
+  whose U exceeds 1,024 gets no bound and is always aligned. The bound is
+  the number of such windows. Tests check that pruned and unpruned rankings
+  are identical on 300 synthetic record sets and on 2,000 Table S4 records,
+  and that the bound never exceeds the true distance. Ranking one sample
+  against the 58,253 usable records takes 10–20 s.
 - **Distance.** One per substitution and one per indel run, whatever its length.
 - **Excluded positions.** The Marshall 2020 mask, 3107, every position the
   sample did not call, its mixed sites and the record's own uncalled

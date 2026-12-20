@@ -16,9 +16,11 @@ sides. An indel run is dropped only when its whole footprint is excluded.
 
 from __future__ import annotations
 
+import bisect
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import cache
 from itertools import pairwise
 from typing import Literal
 
@@ -407,7 +409,16 @@ def compare_haplotypes(
     reference = pinned_sequences()[0]
     sample_events = _comparable_events(reference, _check_events(sample), compared)
     published_events = _comparable_events(reference, _check_events(published), compared)
-    if sample_events == published_events:
+    return _compare_filtered(reference, sample_events, published_events)
+
+
+def _compare_filtered(
+    reference: str,
+    sample_events: Sequence[MtVariant],
+    published_events: Sequence[MtVariant],
+) -> tuple[MtDifference, ...]:
+    """Differences between two haplotypes whose events are already filtered."""
+    if tuple(sample_events) == tuple(published_events):
         return ()
     sample_sequence = _rebuild(reference, sample_events)
     published_sequence = _rebuild(reference, published_events)
@@ -444,16 +455,159 @@ def require_enough_evidence(sample: MtSampleHaplotype) -> float:
     return callable_positions / unmasked
 
 
+# Shifts up to this are checked for repeats; a record whose event-by-event
+# cost exceeds it gets no lower bound and is always aligned.
+_REPEAT_SHIFT_LIMIT = 1024
+
+
+@cache
+def repeat_span() -> int:
+    """P: the longest stretch of rCRS that matches itself, allowing one
+    mismatch, at any shift from 1 to _REPEAT_SHIFT_LIMIT bases."""
+    import numpy as np
+
+    bases = np.frombuffer(pinned_sequences()[0].encode("ascii"), dtype=np.uint8)
+    longest = 0
+    for shift in range(1, _REPEAT_SHIFT_LIMIT + 1):
+        mismatches = np.flatnonzero(bases[:-shift] != bases[shift:])
+        bounds = np.concatenate(([-1], mismatches, [len(bases) - shift]))
+        if len(bounds) > 2:
+            longest = max(longest, int((bounds[2:] - bounds[:-2] - 1).max()))
+        else:
+            longest = max(longest, len(bases) - shift)
+    return longest
+
+
+def _event_cost(variant: MtVariant) -> int:
+    """WFA cost of applying one event on its own (an upper bound)."""
+    ref, alt = variant.ref, variant.alt
+    common = min(len(ref), len(alt))
+    changed = sum(x != y for x, y in zip(ref[:common], alt[:common], strict=True))
+    gap = abs(len(ref) - len(alt))
+    return _WFA_MISMATCH * changed + (
+        _WFA_GAP_OPEN + _WFA_GAP_EXTEND * gap if gap else 0
+    )
+
+
+def _rebuild_range(
+    reference: str, variants: Sequence[MtVariant], start: int, end: int
+) -> str:
+    """rCRS positions start..end of a haplotype whose events there lie inside."""
+    pieces: list[str] = []
+    position = start
+    for variant in variants:
+        first, last = _event_span(variant)
+        if last < start or first > end:
+            continue
+        pieces.append(reference[position - 1 : first - 1])
+        pieces.append(variant.alt)
+        position = last + 1
+    pieces.append(reference[position - 1 : end])
+    return "".join(pieces)
+
+
+def distance_lower_bound(
+    sample_events: Sequence[MtVariant], published_events: Sequence[MtVariant]
+) -> int:
+    """A lower bound on the counted distance between two filtered haplotypes.
+
+    U, the cost of applying the differing events one by one, bounds the
+    optimal alignment cost. Differing events are clustered when closer than
+    U + 2R + 1 bases, with R = P + 1 and P from repeat_span(). Each cluster's
+    window reaches R bases beyond it, grown until no event straddles its
+    edge. Where the two haplotypes differ inside a window, an optimal
+    alignment has a counted difference there: on the diagonal at both edges
+    with none inside, the windows would be equal; off the diagonal at an
+    edge, the path has a gap within R bases or aligns more than P bases of
+    rCRS against a shifted copy, which must mismatch. A gap run long enough
+    to reach two windows would cost more than U. See
+    docs/mitochondrial-comparison.md.
+    """
+    sample_set, published_set = set(sample_events), set(published_events)
+    differing = sorted(sample_set ^ published_set)
+    if not differing:
+        return 0
+    upper = sum(map(_event_cost, differing))
+    if upper > _REPEAT_SHIFT_LIMIT:
+        return 0
+    reference = pinned_sequences()[0]
+    near = repeat_span() + 1
+    separation = upper + 2 * near + 1
+    spans = sorted(_event_span(v) for v in sample_set | published_set)
+    windows: list[list[int]] = []
+    for variant in differing:
+        first, last = _event_span(variant)
+        if windows and first - windows[-1][1] <= separation:
+            windows[-1][1] = max(windows[-1][1], last)
+        else:
+            windows.append([first, last])
+    for window in windows:
+        window[0] = max(1, window[0] - near)
+        window[1] = min(len(reference), window[1] + near)
+        changed = True
+        while changed:
+            changed = False
+            for first, last in spans:
+                if (
+                    first <= window[1]
+                    and last >= window[0]
+                    and (first < window[0] + near or last > window[1] - near)
+                ):
+                    start = max(1, min(window[0], first - near))
+                    end = min(len(reference), max(window[1], last + near))
+                    if [start, end] != window:
+                        window[0], window[1] = start, end
+                        changed = True
+    merged: list[list[int]] = []
+    for window in sorted(windows):
+        if merged and window[0] - merged[-1][1] <= upper + 1:
+            merged[-1][1] = max(merged[-1][1], window[1])
+        else:
+            merged.append(window)
+    sample_sorted = sorted(sample_set)
+    published_sorted = sorted(published_set)
+    return sum(
+        _rebuild_range(reference, sample_sorted, start, end)
+        != _rebuild_range(reference, published_sorted, start, end)
+        for start, end in merged
+    )
+
+
+def _filtered(
+    reference: str,
+    variants: Sequence[MtVariant],
+    compared: frozenset[int],
+    uncalled: frozenset[int],
+    footprints: dict[MtVariant, frozenset[int]],
+) -> tuple[MtVariant, ...]:
+    kept = []
+    for variant in variants:
+        footprint = footprints.get(variant)
+        if footprint is None:
+            footprint = footprints[variant] = _event_footprint(reference, variant)
+        if footprint <= compared and not footprint & uncalled:
+            kept.append(variant)
+    return tuple(kept)
+
+
 def rank_closest(
     sample: MtSampleHaplotype,
     published: Iterable[MtPublishedMitogenome],
     top: int = MT_CLOSEST_DEFAULT_TOP,
+    *,
+    prune: bool = True,
 ) -> MtClosestReport:
-    """Top ``top`` records by distance, keeping every tie at the cutoff."""
+    """Top ``top`` records by distance, keeping every tie at the cutoff.
+
+    Records with the same filtered events are aligned once. Groups are
+    taken in order of their number of differing events, and a group whose
+    lower bound exceeds the current Nth distance is not aligned: it can't
+    enter the result, so pruning never changes it.
+    """
     if top < 1:
         raise ValueError("--closest needs a positive number of records")
     fraction = require_enough_evidence(sample)
-    length = len(pinned_sequences()[0])
+    reference = pinned_sequences()[0]
     mixed = frozenset(
         p
         for site in sample.mixed_sites
@@ -461,26 +615,55 @@ def rank_closest(
     )
     compared = comparison_positions(
         sample.callable_positions,
-        range(1, length + 1),
+        range(1, len(reference) + 1),
         excluded=MT_COMPARISON_EXCLUDED_POSITIONS | mixed,
     )
-    matches = sorted(
-        (
-            MtClosestMatch(
-                record.accession,
-                record.haplogroup,
-                len(differences),
-                len(record_compared),
-                differences,
-            )
-            for record in published
-            for record_compared in [compared - record.uncalled_positions]
-            for differences in [
-                compare_haplotypes(sample.variants, record.variants, record_compared)
-            ]
-        ),
-        key=lambda match: (match.distance, match.accession),
+    sample_events = _check_events(sample.variants)
+    footprints: dict[MtVariant, frozenset[int]] = {}
+    groups: dict[
+        tuple[tuple[MtVariant, ...], tuple[MtVariant, ...]],
+        list[MtPublishedMitogenome],
+    ] = {}
+    for record in published:
+        uncalled = record.uncalled_positions
+        key = (
+            _filtered(reference, sample_events, compared, uncalled, footprints),
+            _filtered(
+                reference,
+                _check_events(record.variants),
+                compared,
+                uncalled,
+                footprints,
+            ),
+        )
+        groups.setdefault(key, []).append(record)
+    ordered = sorted(
+        groups.items(),
+        key=lambda item: (len(set(item[0][0]) ^ set(item[0][1])), item[0]),
     )
+    best: list[int] = []  # the `top` smallest distances found, with repeats
+    matches: list[MtClosestMatch] = []
+    for (sample_kept, published_kept), records in ordered:
+        if (
+            prune
+            and len(best) >= top
+            and distance_lower_bound(sample_kept, published_kept) > best[top - 1]
+        ):
+            continue
+        differences = _compare_filtered(reference, sample_kept, published_kept)
+        for record in records:
+            matches.append(
+                MtClosestMatch(
+                    record.accession,
+                    record.haplogroup,
+                    len(differences),
+                    len(compared) - len(compared & record.uncalled_positions),
+                    differences,
+                )
+            )
+            bisect.insort(best, len(differences))
+        del best[top:]
+    matches.sort(key=lambda match: (match.distance, match.accession))
     if len(matches) > top:
         cutoff = matches[top - 1].distance
         matches = [match for match in matches if match.distance <= cutoff]

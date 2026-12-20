@@ -522,3 +522,78 @@ def test_events_at_excluded_positions_never_change_a_distance() -> None:
                 continue
             assert len(after_sample) == len(before)
             assert len(after_published) == len(before)
+
+
+def test_repeat_span_matches_an_independent_scan_of_rcrs() -> None:
+    from wgsextract_cli.core import mt_closest as m
+
+    longest = 0
+    for shift in range(1, m._REPEAT_SHIFT_LIMIT + 1):
+        mismatches = [
+            i
+            for i, (x, y) in enumerate(zip(RCRS[:-shift], RCRS[shift:], strict=True))
+            if x != y
+        ]
+        bounds = [-1, *mismatches, len(RCRS) - shift]
+        longest = max(
+            longest, *(bounds[i + 2] - bounds[i] - 1 for i in range(len(bounds) - 2))
+        )
+    assert m.repeat_span() == longest
+    # The proof needs windows of more than P bases; P stays small for rCRS.
+    assert longest < 40
+
+
+def test_pruned_ranking_equals_unpruned_and_bound_holds() -> None:
+    from wgsextract_cli.core import mt_closest as m
+
+    rng = random.Random(21674)
+    sites = list(range(60, 16500, 37))
+    for case in range(300):
+
+        def haplotype():
+            tokens = set()
+            for p in rng.sample(sites, rng.randrange(0, 6)):
+                kind = rng.choice("ssssdi")
+                if kind == "s":
+                    tokens.add(f"{p}{'G' if RCRS[p - 1] != 'G' else 'A'}")
+                elif kind == "d":
+                    tokens.add(f"{p}del")
+                else:
+                    tokens.add(f"{p}.1{rng.choice('ACGT')}")
+            try:
+                return normalize_notation(tokens)
+            except ValueError:
+                return ()
+
+        base = haplotype()
+        records = [
+            MtPublishedMitogenome(
+                f"R{case}-{i:03d}",
+                "H",
+                tuple(
+                    sorted(
+                        {v for v in base if rng.random() < 0.8} | set(haplotype()[:3])
+                    )
+                ),
+            )
+            for i in range(rng.randrange(5, 15))
+        ]
+        records = [r for r in records if _no_overlap(r.variants)]
+        query = MtSampleHaplotype(base, ALL_POSITIONS)
+        top = rng.randrange(1, 6)
+        assert rank_closest(query, records, top) == rank_closest(
+            query, records, top, prune=False
+        )
+        for record in records:
+            truth = len(m._compare_filtered(RCRS, base, record.variants))
+            assert m.distance_lower_bound(base, record.variants) <= truth
+
+
+def _no_overlap(variants) -> bool:
+    from wgsextract_cli.core import mt_closest as m
+
+    try:
+        m._check_events(variants)
+    except ValueError:
+        return False
+    return True
