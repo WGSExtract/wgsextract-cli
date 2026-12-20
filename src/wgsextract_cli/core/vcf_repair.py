@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
+from .alignment.splice import BGZF_EOF
 from .artifact_facts import HeaderLimit, _gzip_reader, _text_header
 from .paths import dataless_read_refused, file_generation
 from .variant_integrity import VariantProblem
@@ -285,7 +286,9 @@ def verified_compressed_copy(path: Path, allows: Callable[[Path], bool]) -> Path
 
     ``allows`` says whether this app may read a path. Both must be regular files, not
     symlinks, within the same limits as
-    daemon/internal/library/scanner.go:compareLocalVCFCopy (#2888).
+    daemon/internal/library/scanner.go:compareLocalVCFCopy (#2888). As in the native
+    relateVCFCopies, the copy also needs the BGZF end marker and an index state of
+    present or missing, never stale.
     """
     from ._bgzf_magic import is_bgzf_stream
     from .paths import is_cloud_offline_path
@@ -304,6 +307,8 @@ def verified_compressed_copy(path: Path, allows: Callable[[Path], bool]) -> Path
             return None
         if is_cloud_offline_path(path) or is_cloud_offline_path(copy):
             return None
+        if _copy_index_stale(copy, copy_info.st_mtime_ns, allows):
+            return None
         before = file_generation(path), file_generation(copy)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         with (
@@ -314,6 +319,9 @@ def verified_compressed_copy(path: Path, allows: Callable[[Path], bool]) -> Path
             if [(info.st_dev, info.st_ino) for info in opened] != [
                 (info.st_dev, info.st_ino) for info in (source_info, copy_info)
             ] or not is_bgzf_stream(packed):
+                return None
+            packed.seek(-len(BGZF_EOF), os.SEEK_END)
+            if packed.read(len(BGZF_EOF)) != BGZF_EOF:
                 return None
             packed.seek(0)
             with _gzip_reader(packed, COPY_BYTES) as stream:
@@ -332,6 +340,25 @@ def verified_compressed_copy(path: Path, allows: Callable[[Path], bool]) -> Path
     except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
         return None
     return copy
+
+
+def _copy_index_stale(
+    copy: Path, copy_mtime_ns: int, allows: Callable[[Path], bool]
+) -> bool:
+    """daemon/internal/library/hts_inspect.go:evaluateIndexReadiness: among the
+    regular, non-link indexes beside the copy, none is as new as the copy."""
+    found = fresh = False
+    for index in copy_companions(copy):
+        if not allows(index):
+            continue
+        try:
+            info = os.lstat(index)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            found = True
+            fresh = fresh or info.st_mtime_ns >= copy_mtime_ns
+    return found and not fresh
 
 
 def compressed_copy_in_use(copy: Path) -> str:

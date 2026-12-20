@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -311,6 +312,9 @@ def test_2888_verified_compressed_copy_needs_identical_bgzf_bytes_it_may_read(
     assert verified_compressed_copy(source, lambda _path: True) is None
     copy.write_bytes(bgzf[:-28] + gzip.compress(b"1\t3\t.\tA\tC\t.\tPASS\t.\n"))
     assert verified_compressed_copy(source, lambda _path: True) is None
+    # Same bytes without the BGZF end marker.
+    copy.write_bytes(bgzf[:-28])
+    assert verified_compressed_copy(source, lambda _path: True) is None
 
     # Over the 16 MiB limit the native Library uses, even an identical copy
     # isn't read.
@@ -327,6 +331,108 @@ def test_2888_verified_compressed_copy_needs_identical_bgzf_bytes_it_may_read(
         copy.unlink()
         copy.symlink_to(elsewhere)
         assert verified_compressed_copy(source, lambda _path: True) is None
+
+
+@needs_htslib
+def test_2888_library_and_estimate_agree_on_compressed_copy_coverage(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "Sample"
+    folder.mkdir()
+    outside = tmp_path / "Outside"
+    outside.mkdir()
+    large = "".join(f"1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in range(2, 720_000))
+    large = _SIMPLE_VCF.replace("length=1000", "length=1000000") + large
+    assert len(large) > COPY_BYTES
+
+    def bgzf(text: str) -> bytes:
+        plain = tmp_path / "plain.vcf"
+        plain.write_text(text, encoding="utf-8")
+        packed = tmp_path / "packed.vcf.gz"
+        _bgzip_file(plain, packed)
+        return packed.read_bytes()
+
+    simple = bgzf(_SIMPLE_VCF)
+    other = bgzf(_SIMPLE_VCF.replace("A\tG", "A\tT"))
+    # Sibling states, and whether native Library readiness counts the copy.
+    cases: dict[str, tuple[str, bytes | None, bool]] = {
+        "indexed": (_SIMPLE_VCF, simple, True),
+        "unindexed": (_SIMPLE_VCF, simple, True),
+        "stale": (_SIMPLE_VCF, simple, False),
+        "no_eof": (_SIMPLE_VCF, simple[:-28], False),
+        "mismatch": (_SIMPLE_VCF, other, False),
+        "oversize": (large, bgzf(large), False),
+        "linked": (_SIMPLE_VCF, None, False),
+    }
+    sources = {}
+    for name, (text, packed, _covered) in cases.items():
+        source = folder / f"{name}.vcf"
+        source.write_text(text, encoding="utf-8")
+        copy = folder / f"{name}.vcf.gz"
+        if packed is not None:
+            copy.write_bytes(packed)
+        sources[name] = source
+    for name in ("indexed", "stale"):
+        run_command(["tabix", "-p", "vcf", folder / f"{name}.vcf.gz"])
+    # Same bytes, but the copy is newer than its index.
+    stale = folder / "stale.vcf.gz"
+    index_ns = (folder / "stale.vcf.gz.tbi").stat().st_mtime_ns
+    os.utime(stale, ns=(index_ns + 10**9, index_ns + 10**9))
+    if sys.platform == "win32":
+        del cases["linked"]
+    else:
+        # A link to an identical copy elsewhere isn't a copy beside the file.
+        (outside / "elsewhere.vcf.gz").write_bytes(simple)
+        (folder / "linked.vcf.gz").symlink_to(outside / "elsewhere.vcf.gz")
+    # A catalogued file outside the roots: the identical copy beside it isn't.
+    scoped = outside / "scoped.vcf"
+    scoped.write_text(_SIMPLE_VCF, encoding="utf-8")
+    (outside / "scoped.vcf.gz").write_bytes(simple)
+    cases["scoped"] = (_SIMPLE_VCF, simple, False)
+    sources["scoped"] = scoped
+
+    with _serve(tmp_path, [folder], browse_roots=[outside]) as client:
+        status, listing = client.request("GET", "/browse")
+        assert status == 200, listing
+        root = listing["entries"][0]["root"]
+        _, listing = client.request("GET", f"/browse?root={quote(root, safe='')}")
+        entry = next(e for e in listing["entries"] if e["name"] == scoped.name)
+        _, library = client.request("GET", "/library?include_unlisted=1")
+        status, registered = client.request(
+            "POST",
+            "/library/register",
+            {
+                "root": root,
+                "path": entry["path"],
+                "file_version": entry["file_version"],
+                "name": "Scoped",
+                "version": library["version"],
+            },
+        )
+        assert status == 200, registered
+        status, library = client.request("GET", "/library?include_unlisted=1")
+        assert status == 200
+        files = {file["name"]: file for p in library["people"] for file in p["files"]}
+        decisions = {}
+        for name in cases:
+            source = sources[name]
+            native = "compressed_copy_id" in files[source.name]
+            status, report = client.request(
+                "POST",
+                "/estimate",
+                {"op": "vcf/index", "params": {"input": str(source)}},
+            )
+            # /estimate refuses the catalogued file outside its roots outright.
+            assert status == (403 if name == "scoped" else 200), report
+            copy = source.with_name(f"{source.name}.gz")
+            estimate = any(
+                item["message"] == compressed_copy_in_use(copy)
+                for item in report.get("diagnostics", ())
+            )
+            decisions[name] = (native, estimate)
+        assert decisions == {
+            name: (covered, covered) for name, (_t, _p, covered) in cases.items()
+        }
 
 
 @needs_htslib
