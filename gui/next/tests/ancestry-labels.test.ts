@@ -52,6 +52,25 @@ test("#2891: known component names use the active locale catalogue", () => {
   }
 });
 
+test("#2891: German component names preserve adjective casing and hyphenation", () => {
+  const germanNames = {
+    ancestry_k7_indigenous_american: "Indigen-amerikanisch",
+    ancestry_k12_indigenous_american_amazonian: "Indigen-amerikanisch (Amazonien)",
+    ancestry_k12_indigenous_american_north_and_central: "Indigen-amerikanisch (Nord- und Mittelamerika)",
+    ancestry_k12_west_central_and_east_african: "Westzentral- und ostafrikanisch",
+    ancestry_k7_central_and_south_asian: "Zentral- und südasiatisch",
+    ancestry_k7_sub_saharan_african: "Subsahara-afrikanisch",
+  };
+  try {
+    setLocale("de");
+    for (const [key, name] of Object.entries(germanNames)) {
+      assert.equal(ancestryRows({ [key]: 1 }, key.startsWith("ancestry_k7_") ? 7 : 12)[0]?.label, name, key);
+    }
+  } finally {
+    setLocale("en");
+  }
+});
+
 test("#2891: unknown component fallback capitalises names but not internal minor words", () => {
   assert.equal(
     ancestryRows({ ancestry_k7_north_and_south_of_the_mountains: 1 }, 7)[0]?.label,
