@@ -14,7 +14,7 @@ from itertools import pairwise
 from pathlib import Path
 
 from scripts.build_ystr_panel import SOURCES, Core, chrom_seq, fetch, widen, y_contig
-from wgsextract_cli.ydna.ystr.locations import KMER, locate
+from wgsextract_cli.ydna.ystr.locations import KMER, locate, locate_all
 from wgsextract_cli.ydna.ystr.panel import DATA
 
 # Unsplit single-copy cores only, including the substitution-interrupted cores
@@ -107,7 +107,8 @@ def qualify_parts(
 
     Every part needs an integer HipSTR count, all parts share one period, each
     widened part is at most MAX_WIDENED_BP and widened parts do not overlap.
-    Each part must place exactly once on every build; otherwise LocusDropped.
+    Each part must place exactly once on every build, counting every homologous
+    placement across all anchor lengths and strands; otherwise LocusDropped.
     """
     periods = sorted({period for _, period in parts})
     if len(periods) != 1:
@@ -130,9 +131,11 @@ def qualify_parts(
         placements[build] = []
         for index, (s, e) in enumerate(widened, 1):
             placement = locate(ref38, s, e, ref)
-            if placement is None:
+            homologous = locate_all(ref38, s, e, ref)
+            if placement is None or homologous != [placement]:
                 raise LocusDropped(
-                    f"{name}: part {index} has no unique placement in {build}"
+                    f"{name}: part {index} has {len(homologous)} homologous"
+                    f" placements in {build}, not one unique placement"
                 )
             placements[build].append(placement)
     return widened, placements
@@ -235,6 +238,10 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
                     "strand": strand,
                 }
             )
+    if not marker_rows:
+        # Refuse before opening any output so an existing panel stays intact.
+        reasons = "; ".join(dropped.values())
+        raise ValueError(f"every candidate locus was dropped: {reasons}")
     output.mkdir(parents=True, exist_ok=True)
     for filename, rows in (("markers.tsv", marker_rows), ("loci.tsv", locus_rows)):
         with (output / filename).open("w", encoding="utf-8", newline="") as handle:

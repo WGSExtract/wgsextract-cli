@@ -290,6 +290,34 @@ def test_ystr_extended_c1_cores_call_hg38_anchor_on_every_build(name, build, del
     assert ("interrupted core" in marker.value_source) == (name != "DYS526a")
 
 
+# T2T CHM13v2.0 chrY reference tracts at the generated t2t placements.
+C1_T2T_REFERENCE_ALLELES = {
+    "DYS502": ("AAT" * 4 + "TGC" + "CAT" * 8, 13),
+    "DYS558": ("TTTG" * 3 + "TTTA" * 9, 12),
+    "DYS633": ("AAAT" * 5 + "AGAT" + "AAAT" + "AGAT" * 2 + "AAAT" * 8, 17),
+    "DYS637": ("AAAT" * 4 + "ACAT" * 13, 17),
+    "DYS526a": ("CCTT" * 12, 12),
+}
+
+
+@pytest.mark.parametrize("name", sorted(C1_T2T_REFERENCE_ALLELES))
+def test_ystr_extended_c1_calls_t2t_reference_allele(name):
+    marker = next(m for m in select("extended") if m.name == name)
+    reference, expected = C1_T2T_REFERENCE_ALLELES[name]
+    (tract,) = tracts("t2t", True)[name]
+    assert tract.end - tract.start + 1 == len(reference)
+    (call,) = call_markers(
+        [("chrY", tract.start - 14, tract.left + reference + tract.right, 60)] * 4,
+        "chrY",
+        "t2t",
+        (marker,),
+        min_reads=2,
+        min_fraction=0.6,
+        min_mapq=20,
+    )
+    assert (call.status, call.value) == ("called", str(expected))
+
+
 def test_ystr_extended_c1_records_no_dropped_loci():
     meta = provenance(True)["extended"]
     assert meta["dropped_loci"] == {}
@@ -373,10 +401,48 @@ def test_ystr_extended_builder_drops_locus_without_unique_placement(
     meta = json.loads((tmp_path / "panel/provenance.json").read_text())
     assert list(meta["loci"]) == ["DYS453"]
     assert meta["dropped_loci"] == {
-        "DYS502": "DYS502: part 1 has no unique placement in hg19"
+        "DYS502": "DYS502: part 1 has 2 homologous placements in hg19,"
+        " not one unique placement"
     }
     rows = (tmp_path / "panel/markers.tsv").read_text().splitlines()
     assert [row.split("\t")[0] for row in rows[1:]] == ["DYS453"]
+
+
+def test_ystr_extended_builder_counts_every_homologous_placement():
+    ref38 = _with_repeat(_random_chry(6, 4000), 2501, "CAT" * 12)
+    # hg19 adds a partial copy sharing only the shortest 36-bp anchors, which the
+    # strongest unique 54-bp anchor pair alone would not see.
+    partial = _random_chry(7, 30) + ref38[2464:2572] + _random_chry(8, 30)
+    hg19 = ref38 + _random_chry(9, 200) + partial + _random_chry(10, 200)
+    with pytest.raises(LocusDropped, match="DYS502: part 1 has 2 homologous"):
+        qualify_parts(
+            "DYS502",
+            [(Core(2501, 2536, "HipSTR-references", 12.0), 3)],
+            {"hg38": ref38, "hg19": hg19},
+        )
+
+
+def test_ystr_extended_builder_keeps_existing_panel_when_all_dropped(
+    tmp_path, monkeypatch
+):
+    ref38 = _with_repeat(_random_chry(3, 4000), 2501, "CAT" * 12)
+    hg19 = ref38 + _random_chry(4, 200) + ref38[2300:2750] + _random_chry(5, 200)
+    table = tmp_path / "hipstr.bed"
+    table.write_text("chrY\t2501\t2536\t3\t12\tDYS502\n")
+    digest = hashlib.sha256(table.read_bytes()).hexdigest()
+    monkeypatch.setitem(extended_builder.SOURCES["hipstr_hg38"], "sha256", digest)
+    monkeypatch.setattr(extended_builder, "SUBSET", ("DYS502",))
+    panel = tmp_path / "panel"
+    panel.mkdir()
+    existing = {
+        name: (DATA / "extended" / name).read_bytes()
+        for name in ("markers.tsv", "loci.tsv", "provenance.json")
+    }
+    for name, content in existing.items():
+        (panel / name).write_bytes(content)
+    with pytest.raises(ValueError, match="every candidate locus was dropped: DYS502"):
+        build_panel(table, {"hg38": ref38, "hg19": hg19}, panel)
+    assert {name: (panel / name).read_bytes() for name in existing} == existing
 
 
 def test_ystr_extended_builder_rejects_unpinned_table(tmp_path):

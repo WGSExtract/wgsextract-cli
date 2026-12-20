@@ -232,8 +232,10 @@ The indexed FASTAs must already exist. The builder is offline unless explicitly
 passed `--download` to fetch the public HipSTR table. It rejects a table whose
 SHA-256 differs from the pin, mixed repeat periods, non-integer HipSTR counts,
 overlapping widened parts and reference tracts over 95 bases. A locus without
-exactly one placement on every build is dropped and recorded with its reason
+exactly one homologous placement on every build, counted across all anchor
+lengths and both strands, is dropped and recorded with its reason
 in `provenance.json` under `dropped_loci`. `minimum_reference_span_bp` includes both 14-base flanks;
 expanded alleles can need longer reads. This is a geometric read requirement,
 not a measured accuracy or mapping-uniqueness claim. Full-data qualification,
-the other 58 rights-cleared families and paired vendor calibration remain undone.
+the remaining compound and multicopy loci and paired vendor calibration remain undone.
+The builder refuses to write anything when every candidate is dropped.

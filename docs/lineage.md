@@ -529,9 +529,9 @@ coverage can prevent calls. The reference spans and per-locus MIT licence and
 source are recorded in bundled provenance and in `run.json` for extended runs.
 No extra download or external caller is needed.
 
-This subset covers 47 of the 105 additional rights-cleared families
-identified in the research for [#2186 (extended Y-STRs)](https://github.com/WGSExtract/wgsextract-cli/issues/2186).
-The other 58, compound and multicopy qualification, population accuracy and
+This subset covers 47 rights-cleared loci from the research for
+[#2186 (extended Y-STRs)](https://github.com/WGSExtract/wgsextract-cli/issues/2186).
+The remaining compound and multicopy loci, population accuracy and
 vendor-numbering calibration remain future work. YSEQ indel-analyzer and
 YBrowse definitions remain excluded pending their licence review in
 [#2172 (source licences)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
