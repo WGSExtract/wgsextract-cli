@@ -312,9 +312,105 @@ func TestGappedPredictions(t *testing.T) {
 	roundTrip(t, data, ref, mates[0].String(), mates[1].String())
 }
 
+// Cross strand, shift direction and the encoder's largest shift with event
+// positions from the first to the last read base, in the middle of a contig
+// and touching both ends of one. Every read must round trip. Away from the
+// contig ends, an event an anchor length from either read end must give an
+// exact gapped guess. At the read ends or against a contig end, the encoder
+// may fall back to substitutions or an escape instead.
+func TestGappedRoundTripTable(t *testing.T) {
+	rng := rand.New(rand.NewPCG(31, 4))
+	// One contig per case, so DEFLATE cannot share bases between reads and
+	// the mapped columns win. A shift of -16 at position 1 or 10 would read
+	// before the prediction start, leaving 84 of the 96 combinations.
+	const contigs, contigLength, n = 84, 400, 100
+	genome := make([]byte, contigs*contigLength)
+	var fa strings.Builder
+	for i := range genome {
+		genome[i] = "ACGT"[rng.IntN(4)]
+	}
+	for c := range contigs {
+		fmt.Fprintf(&fa, ">c%d\n%s\n", c, genome[c*contigLength:(c+1)*contigLength])
+	}
+	ref := testRef(t, fa.String(), true)
+	var reads strings.Builder
+	contig := 0
+	var gapped, escaped, fallback, startGapped, endGapped int
+	for _, place := range []string{"contig start", "middle", "contig end"} {
+		for _, shift := range []int{shiftRadius, -shiftRadius, 1, -1} {
+			for _, at := range []int{1, shiftAnchor, n - shiftAnchor, n - 1} {
+				events := []shiftEvent{{at, shift}}
+				span := shiftedSpan(n, events)
+				if span < 0 {
+					continue
+				}
+				for _, reverse := range []bool{false, true} {
+					low := contig * contigLength
+					contig++
+					q := map[string]int{"contig start": low, "middle": low + 150, "contig end": low + contigLength - span}[place]
+					read := make([]byte, n)
+					shiftedCopy(read, genome[q:q+span], events)
+					if reverse {
+						reverseComplement(read)
+					}
+					guess := make([]byte, n)
+					p, err := ref.predict(read, guess)
+					if err != nil {
+						t.Fatal(err)
+					}
+					label := fmt.Sprintf("%s, shift %d at %d, reverse %v: %+v", place, shift, at, reverse, p)
+					exact := p.position == q+1 && p.reverse == reverse && abs(p.shift) == abs(shift) && differences(read, guess) == 0
+					switch {
+					case exact:
+						gapped++
+						startGapped += btoi(place == "contig start")
+						endGapped += btoi(place == "contig end")
+					case place == "middle" && (at == shiftAnchor || at == n-shiftAnchor):
+						t.Fatalf("%s: want an exact gapped guess", label)
+					case p.position == 0:
+						escaped++
+					case p.shift != 0:
+						t.Fatalf("%s: inexact gapped guess", label)
+					default:
+						fallback++
+					}
+					fmt.Fprintf(&reads, "@%d\n%s\n+\n%s\n", gapped+escaped+fallback, read, strings.Repeat("I", n))
+				}
+			}
+		}
+	}
+	t.Logf("gapped %d (start %d, end %d), escaped %d, substitutions %d", gapped, startGapped, endGapped, escaped, fallback)
+	if contig != contigs {
+		t.Fatalf("%d cases for %d contigs", contig, contigs)
+	}
+	if startGapped == 0 || endGapped == 0 || escaped == 0 || fallback == 0 {
+		t.Fatalf("table missed a case: gapped %d (start %d, end %d), escaped %d, substitutions %d", gapped, startGapped, endGapped, escaped, fallback)
+	}
+	data := archive(t, ref, reads.String())
+	frame := data[len(magic)+2+32:]
+	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 1, ref, nCols)
+	if err != nil || b.cols[shifts].size == 0 || b.cols[bases].size == 0 {
+		t.Fatalf("shift bytes %d, escaped bytes %d, %v", b.cols[shifts].size, b.cols[bases].size, err)
+	}
+	roundTrip(t, data, ref, reads.String())
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // Decode one gapped prediction from hand-built columns.
 func TestGappedDecodeBounds(t *testing.T) {
-	ref := testRef(t, ">a\nACGTACGTAC\n>b\nGGGGCCCCAATT\n", false)
+	rng := rand.New(rand.NewPCG(9, 2))
+	long := make([]byte, 400)
+	for i := range long {
+		long[i] = "ACGT"[rng.IntN(4)]
+	}
+	// Contig c starts at one-based position 23.
+	ref := testRef(t, ">a\nACGTACGTAC\n>b\nGGGGCCCCAATT\n>c\n"+string(long)+"\n", false)
 	decodeOne := func(op byte, position int, shiftData []byte, n int) (string, error) {
 		var cols [nCols]cursor
 		cols[flags].b = []byte{op}
@@ -343,6 +439,47 @@ func TestGappedDecodeBounds(t *testing.T) {
 	}
 	if s, err := decodeOne(6, 11, event(1, 4, -2), 6); err != nil || s != "CGCCCC" {
 		t.Fatalf("reverse insertion %q %v", s, err)
+	}
+	// Largest accepted shifts, four events, and events at the first and last
+	// read bases, against a cursor that walks the contig base by base.
+	for _, tc := range []struct {
+		events  []shiftEvent
+		n       int
+		reverse bool
+	}{
+		{[]shiftEvent{{70, maxShiftLength}}, 100, false},
+		{[]shiftEvent{{70, maxShiftLength}}, 100, true},
+		{[]shiftEvent{{70, -maxShiftLength}}, 100, false},
+		{[]shiftEvent{{70, -maxShiftLength}}, 100, true},
+		{[]shiftEvent{{1, 5}, {80, -64}, {100, 64}, {149, -3}}, 150, false},
+		{[]shiftEvent{{1, -1}, {64, 64}, {65, -64}, {149, 64}}, 150, true},
+	} {
+		var data []byte
+		previous := 0
+		for _, e := range tc.events {
+			data = append(data, event(0, e.at-previous-1, e.shift)[1:]...)
+			previous = e.at
+		}
+		data = append(number(nil, len(tc.events)), data...)
+		want := make([]byte, tc.n)
+		cursor := 0
+		for k := range want {
+			for _, e := range tc.events {
+				if e.at == k {
+					cursor += e.shift
+				}
+			}
+			want[k] = long[cursor]
+			cursor++
+		}
+		op := byte(5)
+		if tc.reverse {
+			op = 6
+			reverseComplement(want)
+		}
+		if s, err := decodeOne(op, 23, data, tc.n); err != nil || s != string(want) {
+			t.Fatalf("%v reverse %v: %q %v, want %q", tc.events, tc.reverse, s, err, want)
+		}
 	}
 	for _, tc := range []struct {
 		label string
