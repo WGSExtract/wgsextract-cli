@@ -11,7 +11,7 @@ from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.utils import UsageError
 
-_UNKNOWN_SIGNATURE = "0" * 32
+UNKNOWN_SIGNATURE = "0" * 32
 
 
 def chosen_reference(ref: str) -> tuple[str, str | None]:
@@ -68,6 +68,21 @@ def _header_variant(header: str, fasta: str) -> dict[str, Any] | None:
     return next((g for g in get_available_genomes() if g["code"] == code), None)
 
 
+def _signature_genome(header: str, signature: str) -> dict[str, Any] | None:
+    """The catalog genome whose signature is ``signature``; of the masked and
+    unmasked CHM13 v2.0, which share one, the one the header's chrY M5 or
+    reference names pick, else none. Unlike ``catalog_genome_for``, never one
+    a contig count suggests, which this check would refuse."""
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+    from wgsextract_cli.core.ref_library.models import _disambiguate_chm13_v2
+
+    genomes = [g for g in get_available_genomes() if g["md5"] == signature]
+    if len({g["final"] for g in genomes}) > 1:
+        _code, final = _disambiguate_chm13_v2(header, None)
+        genomes = [g for g in genomes if g["final"] == final]
+    return genomes[0] if genomes else None
+
+
 def check_genome_matches(
     genome_id: str, fasta: str, signature: str | None, header: str, input_name: str
 ) -> None:
@@ -77,7 +92,6 @@ def check_genome_matches(
     online-only index asks for approval instead of reading as a mismatch,
     and an unreadable .fai is a missing reference whatever the input."""
     from wgsextract_cli.core.ref_library.assets import fasta_signature
-    from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
     from wgsextract_cli.core.ref_library.resolver import verify_reference_fasta
 
     verify_reference_fasta(Path(fasta))
@@ -88,7 +102,7 @@ def check_genome_matches(
             f"--ref {genome_id}: the index {fasta}.fai is empty or can't be "
             f"read. Index it again with 'wgsextract ref index --ref {fasta}'.",
         )
-    if not signature or signature == _UNKNOWN_SIGNATURE:
+    if not signature or signature == UNKNOWN_SIGNATURE:
         return
     # An MD5 embedded in @CO or @RG keeps its case; FASTA signatures are lower.
     signature = signature.lower()
@@ -97,7 +111,7 @@ def check_genome_matches(
         if aligned_to is None:
             return
     else:
-        aligned_to = catalog_genome_for(header, signature)
+        aligned_to = _signature_genome(header, signature)
     if aligned_to is None:
         raise UsageError(
             f"--ref {genome_id} doesn't match {input_name}, which was aligned to "

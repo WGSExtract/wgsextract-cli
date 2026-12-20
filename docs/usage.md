@@ -211,7 +211,8 @@ also covers the masked and unmasked T2T CHM13 v2.0 (`T2Tv20` and `T2Tv20u`),
 told apart by the header's chrY checksum. A `--ref` value that is none of
 these fails with exit code 2. Each check runs before any cached metrics are
 shown. A FASTA that is only online is not read until you approve it, as with
-any reference. Without `--ref`, these commands find a reference only through
+any reference. Genome IDs are for the command line only; the desktop app
+and server still take a FASTA path. Without `--ref`, these commands find a reference only through
 `reference_fasta` or `reference_library`; using installed references
 automatically is tracked in
 [#2886](https://github.com/WGSExtract/wgsextract-cli/issues/2886).

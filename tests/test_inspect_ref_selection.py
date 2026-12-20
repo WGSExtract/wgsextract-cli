@@ -16,6 +16,7 @@ from wgsextract_cli.core import runtime
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.ref_library import catalog
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.main import main
 
@@ -68,16 +69,19 @@ def hs37_cram(tmp_path, monkeypatch):
     hs37 = _fasta(writer / "hs37.fa.gz", _CONTIGS)
     _fasta(genomes / "hs37d5.fa.gz", {**_CONTIGS, **_DECOY})
     # The catalog's hs37 and hs37d5, by these contigs' signatures.
-    monkeypatch.setitem(
-        REFERENCE_MODELS,
-        sequence_signature(_CONTIGS),
-        ["hs37", "rCRS", "hs37.fa.gz"],
-    )
-    monkeypatch.setitem(
-        REFERENCE_MODELS,
-        sequence_signature({**_CONTIGS, **_DECOY}),
-        ["hs37d5", "rCRS", "hs37d5.fa.gz"],
-    )
+    signatures = {
+        "hs37": sequence_signature(_CONTIGS),
+        "hs37d5": sequence_signature({**_CONTIGS, **_DECOY}),
+    }
+    for code, signature in signatures.items():
+        monkeypatch.setitem(
+            REFERENCE_MODELS, signature, [code, "rCRS", f"{code}.fa.gz"]
+        )
+    catalog_genomes = [
+        {**g, "md5": signatures.get(g["code"], g["md5"])}
+        for g in catalog.get_available_genomes()
+    ]
+    monkeypatch.setattr(catalog, "get_available_genomes", lambda: catalog_genomes)
 
     sample_dir = tmp_path / "sample"
     sample_dir.mkdir()
@@ -250,24 +254,46 @@ def test_online_only_genome_id_fasta_is_not_read_offline(
 def test_admission_discloses_the_online_only_fasta_of_a_genome_id(
     hs37_cram, monkeypatch, operation
 ):
+    """The CLI's admission names the genome ID's FASTA, and only that one."""
+    from wgsextract_cli.api._online_only import check_reference_inputs
     from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.server.job_paths import online_only_input_entries
+    from wgsextract_cli.core.online_only import OnlineOnlyError
     from wgsextract_cli.server.operation_specs import spec_operations
     from wgsextract_cli.server.path_guard import params_from_json
 
     genomes = hs37_cram.parent.parent / "app" / "genomes"
     hs37, hs37d5 = genomes / "hs37.fa.gz", genomes / "hs37d5.fa.gz"
     _offline(monkeypatch, hs37, hs37d5)
-    values = {"input": str(hs37_cram), "ref": "hs37"}
     params = with_config_defaults(
-        params_from_json(spec_operations()[operation], values)
+        params_from_json(
+            spec_operations()[operation], {"input": str(hs37_cram), "ref": "hs37"}
+        )
     )
 
-    admission = online_only_input_entries(operation, params, values, None)
+    with pytest.raises(OnlineOnlyError) as refused:
+        check_reference_inputs(params)
 
-    disclosed = {path for _, path in admission.entries}
-    assert hs37 in disclosed
-    assert hs37d5 not in disclosed
+    assert str(hs37) in str(refused.value)
+    assert str(hs37d5) not in str(refused.value)
+
+
+@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
+def test_server_submission_refuses_a_genome_id_ref(hs37_cram, operation):
+    """Genome IDs are for the command line: a guarded server submission
+    still needs an absolute --ref path, so the path guard sees the file."""
+    from tests.server_preflight_helpers import estimate_adapter
+    from wgsextract_cli.server.operation_specs import find_spec
+    from wgsextract_cli.server.path_guard import PathGuard, RequestError
+
+    root = hs37_cram.parent.parent
+    manager = estimate_adapter(config_path=root / "config.toml")
+
+    with pytest.raises(RequestError, match="'ref' must be an absolute path"):
+        manager.prepare_submission(
+            find_spec(operation),
+            {"input": str(hs37_cram), "ref": "hs37", "outdir": str(root / "out")},
+            PathGuard([root]),
+        )
 
 
 def _coverage(capsys, cram: Path, *options: str) -> tuple[int, dict]:
@@ -455,3 +481,112 @@ def test_ref_genome_id_with_an_empty_fai_is_missing_for_an_unaligned_bam(
     assert code == 3, result
     assert result["error"]["code"] == "reference_missing"
     assert str(fai) in result["error"]["message"]
+
+
+def _cram(folder: Path, contigs: dict[str, int], writer_name: str) -> Path:
+    """An indexed CRAM of reads on the first of ``contigs``, written against a
+    FASTA named ``writer_name`` that is then removed."""
+    folder.mkdir()
+    writer = _fasta(folder / writer_name, contigs)
+    first = next(iter(contigs))
+    reads = [
+        f"r{i}\t0\t{first}\t{1 + 20 * i}\t60\t50M\t*\t0\t0\t"
+        f"{_sequence(contigs[first], 0)[20 * i : 20 * i + 50]}\t{'I' * 50}"
+        for i in range(40)
+    ]
+    sam = folder / "in.sam"
+    sam.write_text(
+        "\n".join(
+            ["@HD\tVN:1.6\tSO:coordinate"]
+            + [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs.items()]
+            + reads
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    cram = folder / "sample.cram"
+    samtools = get_tool_path("samtools")
+    subprocess.run(
+        [samtools, "view", "-C", "-T", str(writer), "-o", str(cram), str(sam)],
+        check=True,
+    )
+    subprocess.run([samtools, "index", str(cram)], check=True)
+    sam.unlink()
+    for suffix in ("", ".fai", ".gzi"):
+        Path(f"{writer}{suffix}").unlink()
+    return cram
+
+
+@pytest.fixture
+def chm13_cram(hs37_cram, tmp_path, monkeypatch):
+    """A CRAM whose dictionary is the CHM13 v2.0 one T2Tv20 and T2Tv20u share,
+    with neither installed and no reference file name in its header."""
+    from wgsextract_cli.core.ref_library import models
+
+    contigs = {"chrY": 3000}
+    cram = _cram(tmp_path / "chm13", contigs, "writer.fa.gz")
+    signature = sequence_signature(contigs)
+    shared = models._CHM13_V2_SIGNATURE
+    monkeypatch.setattr(models, "_CHM13_V2_SIGNATURE", signature)
+    monkeypatch.setitem(REFERENCE_MODELS, signature, REFERENCE_MODELS[shared])
+    genomes = [
+        {**g, "md5": signature} if g["md5"] == shared else g
+        for g in catalog.get_available_genomes()
+    ]
+    monkeypatch.setattr(catalog, "get_available_genomes", lambda: genomes)
+    return cram
+
+
+def _missing_reference_messages(capsys, cram: Path) -> tuple[str, str]:
+    """The warning without --detailed, and the error with it."""
+    code, result = _inspect(capsys, cram)
+    assert code == 0, result
+    warning = next(
+        w for w in result["warnings"] if w["code"] == "cram_reference_missing"
+    )
+    code, detailed = _inspect(capsys, cram, "--detailed")
+    assert code == 2, detailed
+    return warning["message"], detailed["error"]["message"]
+
+
+def test_missing_reference_advice_names_the_unmasked_chm13_its_chry_identifies(
+    chm13_cram, capsys, monkeypatch
+):
+    """T2Tv20 comes first in the catalog; chrY's M5 says T2Tv20u, the only
+    one `--ref` accepts."""
+    import hashlib
+
+    from wgsextract_cli.core.ref_library import models
+
+    chry = hashlib.md5(_sequence(3000, 0).encode()).hexdigest()
+    monkeypatch.setattr(models, "CHM13_CHRY_UNMASKED_MD5", chry)
+
+    for message in _missing_reference_messages(capsys, chm13_cram):
+        assert "ref get T2Tv20u) and pass --ref T2Tv20u," in message
+        assert "T2Tv20)" not in message
+        assert "--ref T2Tv20," not in message
+
+
+def test_missing_reference_advice_names_no_chm13_variant_when_ambiguous(
+    chm13_cram, capsys
+):
+    for message in _missing_reference_messages(capsys, chm13_cram):
+        assert "(wgsextract ref get) or pass --ref with its FASTA" in message
+        assert "T2Tv20" not in message
+
+
+def test_mismatch_never_recommends_a_genome_id_from_the_contig_count(
+    hs37_cram, capsys, tmp_path
+):
+    """86 contigs is hs37d5's count, but this unknown dictionary's signature
+    isn't hs37d5's: the message mustn't recommend the ID it just refused."""
+    contigs = {"c0": 3000, **{f"c{i}": 100 for i in range(1, 86)}}
+    cram = _cram(tmp_path / "unknown", contigs, "writer.fa.gz")
+
+    code, result = _inspect(capsys, cram, "--ref", "hs37d5", "--detailed")
+
+    assert code == 2, result
+    message = result["error"]["message"]
+    assert "--ref hs37d5 doesn't match" in message
+    assert "aligned to another reference genome" in message
+    assert "Pass --ref hs37d5" not in message

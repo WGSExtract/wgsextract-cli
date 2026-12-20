@@ -151,20 +151,16 @@ def _missing_cram_ref_error(
 ) -> UsageError:
     """Build a UsageError naming the missing CRAM reference when identifiable."""
     from wgsextract_cli.commands.inspect._reporting import (
-        _catalog_code,
+        missing_reference_advice,
         reference_model_name,
     )
 
     model = reference_model_name(ref_model[0])
     if model and model != "Unknown":
-        code = _catalog_code(md5_sig, ref_model[1])
-        install = f"ref get {code}" if code else "ref get"
-        # A genome ID names the installed genome (#2859).
-        then = f" and pass --ref {code}," if code else ""
+        advice = missing_reference_advice(md5_sig, ref_model[1])
         return UsageError(
             f"--ref required for {mode_label} with CRAM: the {model} reference "
-            f"is not installed. Install it from Reference Data "
-            f"(wgsextract {install}){then} or pass --ref with its FASTA."
+            f"is not installed. {advice} pass --ref with its FASTA."
         )
     return UsageError(f"--ref required for {mode_label} with CRAM.")
 
