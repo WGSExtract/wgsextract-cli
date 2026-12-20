@@ -1,5 +1,6 @@
 """The container runner against fake Docker executables."""
 
+import logging
 import subprocess
 import sys
 import threading
@@ -18,7 +19,8 @@ from .fake_tools import FakeDocker, require_bare_name_fakes
 
 # `run` blocks like a container whose worker pool waits on a killed worker;
 # `events` reports an OOM kill once it is running; `kill` stops it. With
-# exit-on-oom, `run` ends on its own after the OOM and `kill` is slow.
+# exit-on-oom, `run` ends on its own after the OOM; kill-delay holds the
+# seconds `kill` takes, and kill-calls lists the containers it was asked for.
 FAKE_DOCKER = """#!/bin/sh
 state="$(dirname "$0")"
 check_pid() {
@@ -53,7 +55,8 @@ case "$1" in
     touch "$state/oom-reported"
     exec sleep 60 ;;
   kill)
-    [ -e "$state/exit-on-oom" ] && sleep 2
+    printf '%s\\n' "$2" >> "$state/kill-calls"
+    [ -e "$state/kill-delay" ] && sleep "$(cat "$state/kill-delay")"
     [ -e "$state/running" ] || exit 1
     [ "$2" = "$(cat "$state/running")" ] || exit 1
     mv "$state/running" "$state/killed"
@@ -102,11 +105,98 @@ def test_oom_error_waits_for_a_kill_slower_than_the_event_grace(docker, monkeypa
     # so the OOM was logged but the plain exit status was raised.
     monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.5)
     (docker / "exit-on-oom").touch()
+    (docker / "kill-delay").write_text("2", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="^out of memory$"):
         containers.run_container(
             "image", ["tool"], [str(docker)], oom_error="out of memory"
         )
     assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_oom_error_follows_a_log_handler_that_raises(docker, monkeypatch):
+    # #796: the watcher logged the OOM before the block that marks it
+    # handled, so a failing handler left the caller waiting forever.
+    class RaisingHandler(logging.Handler):
+        def emit(self, record):
+            if "ran out of memory" in record.getMessage():
+                raise RuntimeError("handler failed")
+
+    thread_errors = []
+    monkeypatch.setattr(
+        threading, "excepthook", lambda args: thread_errors.append(args.exc_value)
+    )
+    (docker / "exit-on-oom").touch()
+    handler = RaisingHandler()
+    logging.getLogger().addHandler(handler)
+    raised = []
+
+    def run():
+        try:
+            containers.run_container(
+                "image", ["tool"], [str(docker)], oom_error="out of memory"
+            )
+        except Exception as error:
+            raised.append(error)
+
+    caller = threading.Thread(target=run, daemon=True)
+    try:
+        caller.start()
+        caller.join(timeout=containers.OOM_KILL_WAIT)
+    finally:
+        logging.getLogger().removeHandler(handler)
+    assert not caller.is_alive()
+    assert [str(error) for error in raised] == ["out of memory"]
+    assert [str(error) for error in thread_errors] == ["handler failed"]
+    assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_oom_error_is_raised_when_the_kill_outlasts_its_wait(
+    docker, monkeypatch, caplog
+):
+    monkeypatch.setattr(containers, "OOM_KILL_WAIT", 0.2)
+    (docker / "exit-on-oom").touch()
+    (docker / "kill-delay").write_text("2", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="^out of memory$"):
+        containers.run_container(
+            "image", ["tool"], [str(docker)], oom_error="out of memory"
+        )
+    assert "wasn't confirmed within 0.2 seconds" in caplog.text
+    wait_for_file(docker / "killed")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_cancel_during_a_slow_oom_kill_does_not_repeat_it(docker):
+    # #796: cancelling while the caller waited for the watcher's kill ran a
+    # second cleanup after it, doubling the time cancellation took.
+    (docker / "exit-on-oom").touch()
+    (docker / "kill-delay").write_text("5", encoding="utf-8")
+    token = CancelToken()
+    scope = object()
+    token.on_cancel(lambda: proc_registry.cancel(scope))
+
+    def cancel_during_kill():
+        wait_for_file(docker / "kill-calls")
+        token.cancel()
+
+    worker = threading.Thread(target=cancel_during_kill, daemon=True)
+    worker.start()
+    try:
+        with (
+            bound(cancel=token, process_scope=scope),
+            pytest.raises(subprocess.CalledProcessError),
+        ):
+            containers.run_container(
+                "image", ["tool"], [str(docker)], oom_error="out of memory"
+            )
+        # The wait gave up on cancellation instead of outlasting the kill.
+        assert not (docker / "killed").exists()
+    finally:
+        worker.join()
+        proc_registry.accept_new(scope)
+    wait_for_file(docker / "killed")
+    assert len((docker / "kill-calls").read_text(encoding="utf-8").splitlines()) == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")

@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -39,6 +40,13 @@ from wgsextract_cli.core.utils import (
 
 # Seconds a failed container's OOM event may trail its exit.
 OOM_EVENT_GRACE = 5.0
+# Seconds each `docker kill` or `docker rm -f` of a cleanup may take.
+CLEANUP_CALL_TIMEOUT = 10
+# Seconds to wait for the OOM watcher's cleanup (both calls, plus a margin)
+# before reporting the OOM without it, and how often that wait checks for
+# cancellation.
+OOM_KILL_WAIT = 2 * CLEANUP_CALL_TIMEOUT + 5.0
+OOM_KILL_POLL = 0.1
 # Labels each container with the step run (RUN_TAG) that started it.
 STEP_LABEL = "wgsextract.step"
 # A local REF_PATH avoids older HTSlib's default EBI lookup.
@@ -219,6 +227,7 @@ def run_container(
     cmd += [*(["-w", cwd] if cwd else []), image, *command]
     token = current().cancel
     interrupted = False
+    oom: _OomEvents | None = None
     try:
         if oom_error is None:
             return run_command(cmd, capture_output=capture_output)
@@ -229,16 +238,36 @@ def run_container(
                 if not (token and token.cancelled) and oom.seen.wait(OOM_EVENT_GRACE):
                     # The grace covers the event's delivery, not the kill:
                     # a slow `docker kill` must not hide the OOM (#796).
-                    oom.handled.wait()
-                    raise WGSExtractError(oom_error) from error
+                    if _wait_for_oom_kill(oom, name):
+                        raise WGSExtractError(oom_error) from error
                 raise
     except (KeyboardInterrupt, SystemExit):
         interrupted = True
         raise
     finally:
-        if interrupted or (token and token.cancelled):
-            # The engine, not the `docker run` process, owns the container.
+        # The engine, not the `docker run` process, owns the container. The
+        # OOM watcher's cleanup isn't repeated: that would double its time.
+        if (interrupted or (token and token.cancelled)) and not (
+            oom and oom.kill_started.is_set()
+        ):
             _kill_container(cmd[0], name)
+
+
+def _wait_for_oom_kill(oom: "_OomEvents", name: str) -> bool:
+    """Wait up to OOM_KILL_WAIT for the OOM watcher's cleanup of container
+    ``name``; False if the run is cancelled meanwhile."""
+    token = current().cancel
+    deadline = time.monotonic() + OOM_KILL_WAIT
+    while not oom.handled.wait(OOM_KILL_POLL):
+        if token and token.cancelled:
+            return False
+        if time.monotonic() >= deadline:
+            logging.warning(
+                f"Stopping container {name} after it ran out of memory wasn't "
+                f"confirmed within {OOM_KILL_WAIT:g} seconds."
+            )
+            break
+    return True
 
 
 def _kill_container(docker_path: str, name: str) -> None:
@@ -248,7 +277,9 @@ def _kill_container(docker_path: str, name: str) -> None:
     for args in (["kill"], ["rm", "-f"]):
         try:
             result = run_captured(
-                [docker_path, *args, name], timeout=10, during_cleanup=True
+                [docker_path, *args, name],
+                timeout=CLEANUP_CALL_TIMEOUT,
+                during_cleanup=True,
             )
         except (OSError, subprocess.SubprocessError) as error:
             failures.append(f"{args[0]}: {error}")
@@ -298,10 +329,12 @@ def tagged_containers(tags: Iterable[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class _OomEvents:
-    """``seen`` is set on a container's first OOM event, ``handled`` once
-    the container has been killed after it."""
+    """``seen`` is set on a container's first OOM event, ``kill_started``
+    when the watcher starts cleaning the container up after it, and
+    ``handled`` once that cleanup has ended, whether or not it worked."""
 
     seen: threading.Event = field(default_factory=threading.Event)
+    kill_started: threading.Event = field(default_factory=threading.Event)
     handled: threading.Event = field(default_factory=threading.Event)
 
 
@@ -328,16 +361,21 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[_OomEvents]:
 
     def watch() -> None:
         assert events.stdout is not None
-        for _line in events.stdout:
-            if oom.seen.is_set():
-                continue
-            oom.seen.set()
-            logging.error(f"A process in container {name} ran out of memory.")
+        # Only the first event matters. Reading on could outlast the caller,
+        # who may stop waiting and close the pipe during a slow kill.
+        if not events.stdout.readline():
+            return
+        oom.seen.set()
+        # The caller waits for `handled`, so nothing here, not even a
+        # failing log handler, may skip setting it.
+        try:
+            oom.kill_started.set()
             try:
-                _kill_container(docker_path, name)
+                logging.error(f"A process in container {name} ran out of memory.")
             finally:
-                # Only now: the caller reports the OOM once this is set.
-                oom.handled.set()
+                _kill_container(docker_path, name)
+        finally:
+            oom.handled.set()
 
     watcher = context_thread(target=watch, daemon=True)
     watcher.start()
