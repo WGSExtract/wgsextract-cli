@@ -41,6 +41,9 @@ JOBS = {
         "Capabilities",
         "CoverageChromosome",
         "CoverageSummary",
+        "CoverageBandRow",
+        "CoverageBands",
+        "CoverageOutcome",
     )
 } | {"Job": "JobView", "LibrarySex": "SexEvidence"}
 
@@ -87,6 +90,9 @@ SERVER = {
 
 # Map-backed response writers used encoding/json's alphabetical key order.
 ALPHABETICAL_MODELS = {
+    ("jobs", "CoverageBandRow"),
+    ("jobs", "CoverageBands"),
+    ("jobs", "CoverageOutcome"),
     ("jobs", "OperationDescription"),
     ("jobs", "Capabilities"),
     ("library", "LibraryAvatarRemoval"),
@@ -131,6 +137,7 @@ INT64_FIELDS = {
 }
 # Pointer representation preserves explicit null or optional zero/false values.
 POINTER_FIELDS = {
+    ("CoverageOutcome", "bands_unavailable"),
     ("OperationDescription", "destructive"),
     ("OperationDescription", "destructive_allowed"),
     ("BrowseEntry", "size_bytes"),
@@ -366,6 +373,12 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if prop != {"type": "array", "items": {"$ref": "#/$defs/RepairHint"}}:
                     raise ValueError("Expected LibraryReadiness repairs reference")
                 typ = "[]any"
+            elif package == "jobs" and name == "CoverageOutcome" and key == "summary":
+                # Core coverage definitions stay open; retain their nested extras
+                # and the former map decoder's numeric/zero-value JSON bytes.
+                if prop != {"$ref": "#/$defs/CoverageSummary"}:
+                    raise ValueError("Expected CoverageOutcome summary reference")
+                typ = "map[string]any"
             else:
                 typ = go_type(prop, references)
             if key in INT64_FIELDS and typ in {"int", "*int"}:

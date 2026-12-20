@@ -44,6 +44,9 @@ def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, 
         "LibraryImportDecision",
     }
     exact_responses = {
+        "CoverageOutcome",
+        "CoverageBands",
+        "CoverageBandRow",
         "Capabilities",
         "OperationDescription",
         "LibraryFile",

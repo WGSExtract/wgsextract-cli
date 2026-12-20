@@ -135,7 +135,13 @@ async function setupInstalledFixtures(page, { getPersonName, stateSaves }) {
   await page.route(`**/api/next/jobs/${jobUuid}*`, (route) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
-    if (pathname.endsWith("/coverage")) return route.fulfill({ json: { status: "unavailable" } });
+    if (pathname.endsWith("/coverage"))
+      return route.fulfill({
+        json: {
+          summary: { job_id: jobUuid, scope: "whole_file", sampled: false, chromosomes: [] },
+          bands_unavailable: true,
+        },
+      });
     return route.fulfill({ json: job });
   });
   await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
@@ -407,7 +413,13 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/api/next/jobs/*", (route) => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
-        if (pathname.endsWith("/coverage")) return route.fulfill({ json: { status: "unavailable" } });
+        if (pathname.endsWith("/coverage"))
+          return route.fulfill({
+            json: {
+              summary: { job_id: jobUuid, scope: "whole_file", sampled: false, chromosomes: [] },
+              bands_unavailable: true,
+            },
+          });
         const id = pathname.split("/").pop();
         requestedJobIds.push(id);
         const found = jobs.find((item) => item.id === id);
@@ -554,7 +566,13 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/api/next/jobs/*", (route) => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
-        if (pathname.endsWith("/coverage")) return route.fulfill({ json: { status: "unavailable" } });
+        if (pathname.endsWith("/coverage"))
+          return route.fulfill({
+            json: {
+              summary: { job_id: jobUuid, scope: "whole_file", sampled: false, chromosomes: [] },
+              bands_unavailable: true,
+            },
+          });
         const id = pathname.split("/").pop();
         requestedJobIds.push(id);
         const found = allJobs.get(id);
