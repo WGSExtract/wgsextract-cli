@@ -270,9 +270,6 @@ func (s *Server) dispatchServerOperation(
 		return runner.ActionRunResult{}, true, &jobStatusUnknownError{jobID: clientJobID}
 	}
 
-	releaseReader := s.acquireResultReader(ws.generation)
-	defer releaseReader()
-
 	startedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	paramsJSON, _ := json.Marshal(params)
 	cmdSummary := operation + " " + string(paramsJSON)

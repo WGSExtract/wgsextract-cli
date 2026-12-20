@@ -2016,7 +2016,7 @@ func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testi
 //  3. A native job submission queued behind ws.admissionGate during restart wakes up to
 //     409 workspace_changed and never admits against the old generation.
 func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmission(t *testing.T) {
-	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error, resultHandler http.HandlerFunc) (*Server, *jobs.Manager, string, *httptest.Server) {
+	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error, resultHandler http.HandlerFunc, nativeWorker ...func(jobs.WorkerRequest, io.Reader, io.Writer, <-chan struct{}) int) (*Server, *jobs.Manager, string, *httptest.Server) {
 		t.Helper()
 		tmp := t.TempDir()
 		cfgPath := filepath.Join(tmp, "config.toml")
@@ -2042,6 +2042,9 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			StateDir: filepath.Join(tmp, "jobs"),
 			Allowed:  []string{},
 			Spawner: &serverFakeSpawner{handler: func(jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+				if len(nativeWorker) != 0 {
+					return newServerFakeWorker(nativeWorker[0])
+				}
 				return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
 					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
 					return 0
@@ -2061,7 +2064,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		}
 
 		nativeMgr := mgr
-		if resultHandler != nil {
+		if resultHandler != nil && len(nativeWorker) == 0 {
 			nativeMgr = nil // Exercise the upstream terminal read while that listener is still live.
 		}
 		srv, err := New(Config{
@@ -2085,12 +2088,13 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 	}
 
 	t.Run("drains-result-reader-before-restart", func(t *testing.T) {
-		// #2294 / #2232.9: exercise each upstream route's reader lease, not just the drain helper.
+		// #2294 / #2232.9: exercise real reader leases, including native tools with an upstream attached.
 		for _, tc := range []struct {
 			name, method, path, body string
 			wantStatus               int
 			wantBody                 string
 		}{
+			{"mixed-mode-native-tools", "", "", "", http.StatusOK, `"status":"ok"`},
 			{"saved-artifact", http.MethodGet, "/api/next/jobs/job-1/report", "", http.StatusNotFound, `"code":"not_found"`},
 			{"reference-check", http.MethodPost, "/api/next/references/check", `{"action":"verify","file":"x.fa"}`, http.StatusConflict, "reference is unavailable"},
 			{"job-file", http.MethodGet, "/api/next/files/jobs/job-1/" + strings.Repeat("a", 43) + "/view", "", http.StatusNotFound, `"code":"not_found"`},
@@ -2102,7 +2106,21 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
 				defer releaseReader()
 				var stopCalled atomic.Bool
-				srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+				var nativeWorker []func(jobs.WorkerRequest, io.Reader, io.Writer, <-chan struct{}) int
+				emitProgress := make(chan struct{})
+				if tc.name == "mixed-mode-native-tools" {
+					nativeWorker = append(nativeWorker, func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+						select {
+						case <-emitProgress:
+						case <-releaseResult:
+							return 1
+						}
+						fmt.Fprintln(stdout, `{"event":"progress","stage":"probe","step":"mandatory","message":"Checking mandatory tools (1/1)"}`)
+						fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0,"details":{"mandatory":[{"name":"samtools","path":"/tools/samtools","version":"1.24"}]}}}`)
+						return 0
+					})
+				}
+				srv, mgr, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
 					stopCalled.Store(true)
 					return nil
 				}, func(w http.ResponseWriter, r *http.Request) {
@@ -2112,7 +2130,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 						_, _ = w.Write([]byte(`{"id":"job-1","op":"report/make","status":"succeeded","result":{"outputs":[],"details":{}}}`))
 					case <-r.Context().Done():
 					}
-				})
+				}, nativeWorker...)
 
 				ws := srv.snapshotWorkspace()
 				resultRec := httptest.NewRecorder()
@@ -2123,12 +2141,57 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				}
 				go func() {
 					defer close(resultDone)
+					if tc.name == "mixed-mode-native-tools" {
+						// Progress is delivered only after checkNextToolsNative acquired its reader lease.
+						inventory := srv.checkNextToolsWithProgress(context.Background(), false, func(toolCheckProgress) {
+							close(resultStarted)
+							<-releaseResult
+						})
+						writeJSON(resultRec, http.StatusOK, inventory)
+						return
+					}
 					srv.Handler().ServeHTTP(resultRec, desktopJSONRequest(context.Background(), tc.method, tc.path, reqBody, nil))
 				}()
+				defer func() {
+					releaseReader()
+					<-resultDone
+				}()
+				if tc.name == "mixed-mode-native-tools" {
+					// Tools consumes live events, not replay: wait for its subscriber before emitting progress.
+					deadline := time.Now().Add(5 * time.Second)
+					for {
+						summaries := mgr.Summaries("")
+						if len(summaries) == 1 && mgr.Events().JobSubscriberCount(summaries[0].ID) > 0 {
+							break
+						}
+						if time.Now().After(deadline) {
+							releaseReader()
+							t.Fatal("timed out waiting for tools subscriber")
+						}
+						select {
+						case <-resultDone:
+							t.Fatalf("tools probe returned before subscribing: %d %s", resultRec.Code, resultRec.Body.String())
+						default:
+							runtime.Gosched()
+						}
+					}
+					close(emitProgress)
+				}
 				select {
 				case <-resultStarted:
 				case <-resultDone:
 					t.Fatalf("result route returned before reaching upstream: %d %s", resultRec.Code, resultRec.Body.String())
+				}
+
+				if tc.name == "mixed-mode-native-tools" {
+					// A running native job independently defers restart; settle it so only the reader lease protects the pending probe.
+					summaries := mgr.Summaries("")
+					if len(summaries) != 1 {
+						t.Fatalf("tools jobs = %d, want 1", len(summaries))
+					}
+					if _, err := mgr.Wait(context.Background(), summaries[0].ID, nextToolsCheckTimeout); err != nil {
+						t.Fatal(err)
+					}
 				}
 
 				waitingOnReader := make(chan uint64, 1)
@@ -2137,8 +2200,14 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				}
 
 				outcomeCh := make(chan string, 1)
+				restartJoined := make(chan struct{})
 				go func() {
+					defer close(restartJoined)
 					outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+				}()
+				defer func() {
+					releaseReader()
+					<-restartJoined
 				}()
 
 				// Synchronize directly on waitForResultReaders observing active reader count > 0.

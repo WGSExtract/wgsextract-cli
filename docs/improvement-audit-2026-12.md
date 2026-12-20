@@ -242,7 +242,7 @@ Engineering and performance, M, read.
 - Sites include `core/alignment/metrics.py:629`, `core/output_checks.py:58`,
   `core/chunked_alignment.py:110`, `core/warnings.py:99`,
   `core/variant_files.py:718`, `core/y_contigs.py:223`,
-  `commands/vcf/contig_calling.py:91`. Only `core/warnings.py` uses the
+  `commands/call/contig_calling.py:91`. Only `core/warnings.py` uses the
   CRAM container-header shortcut and the thread cap.
 - `core/chunked_alignment.py:110-116` reads a whole CRAM on every resume.
 - Change: one helper, with the count cached in the chunk state file.

@@ -559,7 +559,7 @@ without importing the realign facade.
 ### DeepVariant pipeline
 
 The `call small` DeepVariant backend keeps orchestration and helper imports
-in its VCF runner. Its `deepvariant_pipeline/` package separates model/image
+in `commands/call/deepvariant.py`. Its `commands/call/deepvariant_pipeline/` package separates model/image
 selection (`models.py`), host/postprocess resource planning (`resources.py`) and
 resumable stage execution (`stages.py`).
 

@@ -322,7 +322,7 @@ def call_partitioned(
 
     default_contigs = None
     if name == "clair3":
-        from .clair3 import _MAJOR_CONTIGS
+        from wgsextract_cli.commands.call.clair3 import _MAJOR_CONTIGS
 
         default_contigs = _MAJOR_CONTIGS
     intervals = calling_ploidy(

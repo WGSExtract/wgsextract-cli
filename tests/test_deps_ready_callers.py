@@ -53,7 +53,7 @@ from tests.test_deps_ready import item, ready
 from tests.test_deps_ready import offline as offline
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.commands.vcf import clair3, clair3_readiness, deepvariant
+from wgsextract_cli.commands.call import clair3, clair3_readiness, deepvariant
 from wgsextract_cli.core import (
     dependency_checks,
     pixi_lock,

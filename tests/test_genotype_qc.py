@@ -26,7 +26,7 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.commands.vcf import contig_calling
+from wgsextract_cli.commands.call import contig_calling
 from wgsextract_cli.core import config, genotype_qc, process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path

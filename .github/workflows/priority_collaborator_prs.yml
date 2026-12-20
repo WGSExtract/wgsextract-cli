@@ -1,7 +1,7 @@
 name: Label priority collaborator PRs
 
 on:
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] -- API-only label update after checking collaborator permission; never executes PR code.
     types: [opened, reopened, ready_for_review, converted_to_draft]
 
 permissions: {}

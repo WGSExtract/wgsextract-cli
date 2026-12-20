@@ -31,7 +31,6 @@ on:
 permissions:
   actions: read
   contents: read
-  security-events: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
@@ -68,6 +67,10 @@ jobs:
           fi
 
   analyze:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
     needs: scope
     if: ${{ github.event.pull_request.draft != true }}
     name: Analyze (${{ matrix.language }})

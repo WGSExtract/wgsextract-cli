@@ -1609,6 +1609,21 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
             assert isinstance(body, dict)
             assert status == 200 and body["ready"] and body["steps"], body
             validate(body, "Estimate")
+            from wgsextract_cli.server.plan_helper import handle_request
+
+            reply = handle_request(
+                {
+                    "action": "estimate",
+                    "op": name,
+                    "params": params,
+                    "context": {"allowed": [str(case_dir)], "network": "off"},
+                }
+            )
+            assert reply["ok"], reply
+            validate(reply["data"], "Estimate")
+            for result in (body, reply["data"]):
+                for disk in result["disk"] or []:
+                    validate(disk, "DiskEstimate")
             return body
 
         reads = {"input": str(bam), "ref": str(ref), "outdir": str(out), "threads": 2}
@@ -2123,3 +2138,52 @@ def test_coverage_core_python_producers_match_closed_schema() -> None:
     apply_coverage_enrichment([person], [], {"f": summary})
     assert file["coverage"] is summary
     validate(file["coverage"], "CoverageSummary")
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_disk_estimate_python_publish_and_partial_producers(
+    tmp_path: Path, unknown: bool
+) -> None:
+    from wgsextract_cli.core.resource_estimates import (
+        PreflightEstimate,
+        ResourceEstimate,
+    )
+    from wgsextract_cli.server.path_guard import PathGuard
+    from wgsextract_cli.server.preflight_resources import _partial_disk, _publish
+
+    result = {"uncertainty": [], "diagnostics": [], "disk": None}
+    plans = [
+        PreflightEstimate(
+            "sort",
+            (
+                ResourceEstimate("memory", 16, None, {}),
+                ResourceEstimate(
+                    "disk", 3, 1, {"output": 2, "future": 1}, (str(tmp_path),)
+                ),
+            ),
+            ("modeled",),
+        ),
+        PreflightEstimate(
+            "index",
+            (
+                ResourceEstimate(
+                    "disk",
+                    None if unknown else 4,
+                    None,
+                    {"indexes": 4},
+                    (str(tmp_path),),
+                ),
+            ),
+            (),
+        ),
+    ]
+    _publish(result, plans, PathGuard([tmp_path]))
+    [disk] = result["disk"]
+    assert disk["components"] == {"output": 2, "future": 1, "indexes": 4}
+    assert disk["paths"] == [str(tmp_path)]
+    assert disk["estimated_bytes"] == (None if unknown else 7)
+    assert disk["available_bytes"] == 1
+    validate(disk, "DiskEstimate")
+    _partial_disk(result)
+    assert disk["estimated_bytes"] is None and result["temp_bytes"] is None
+    validate(disk, "DiskEstimate")

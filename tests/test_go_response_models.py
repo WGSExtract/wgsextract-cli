@@ -724,3 +724,52 @@ def test_coverage_core_schema_rejects_unknown_properties(
     from tests.server_contract_validation import _response_validator
 
     assert not _response_validator(name).is_valid(value)
+
+
+def test_disk_estimate_closure_and_dynamic_components() -> None:
+    from scripts import gen_go_responses
+    from tests.server_contract_validation import _response_validator
+
+    defs = schema_defs()
+    assert defs["DiskEstimate"]["additionalProperties"] is False
+    for name in (
+        "Estimate",
+        "Diagnostic",
+        "PublicDownloadTarget",
+        "DownloadRerun",
+        "OfflineRerun",
+    ):
+        assert defs[name].get("additionalProperties") is not False
+    valid = {
+        "paths": [],
+        "estimated_bytes": None,
+        "available_bytes": None,
+        "components": {"future": -1},
+    }
+    validator = _response_validator("DiskEstimate")
+    validator.validate(valid)
+    assert not validator.is_valid({**valid, "extra": True})
+    for key in valid:
+        assert not validator.is_valid(
+            {field: value for field, value in valid.items() if field != key}
+        )
+    for bad in (None, True, "1", 1.5):
+        assert not validator.is_valid({**valid, "components": {"future": bad}})
+    rendered = gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+    model = rendered.split("type DiskEstimate struct {", 1)[1].split("}", 1)[0]
+    assert "AvailableBytes *float64" in model
+    assert "EstimatedBytes *float64" in model
+    assert "Components     map[string]float64" in model
+    assert "omitempty" not in model
+    assert (
+        model.index('json:"available_bytes"')
+        < model.index('json:"components"')
+        < model.index('json:"estimated_bytes"')
+        < model.index('json:"paths"')
+    )
+    defs["DiskEstimate"]["properties"]["components"] = {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    with pytest.raises(ValueError, match="integer components"):
+        gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")

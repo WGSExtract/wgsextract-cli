@@ -59,7 +59,7 @@ def get(
     """Download ``params.genome`` into the library (output roles ``reference``
     and ``reference_sidecar``), or fetch ``params.url`` to ``params.out``
     (CLI/local only; output role ``download``)."""
-    from wgsextract_cli.commands.ref.library_commands import run_get
+    from wgsextract_cli.commands.ref.genomes import run_get
 
     return execute(params, run_get, progress=progress, cancel=cancel, check=check)
 
@@ -103,7 +103,7 @@ def remove(
     """Delete ``params.genome``; nothing installed is no error. ``details``
     has ``library``, ``genomes_dir``, the genome's ``code`` and ``file``,
     ``deleted`` (the paths deleted, the FASTA first) and ``bytes_freed``."""
-    from wgsextract_cli.commands.ref.library_commands import run_remove
+    from wgsextract_cli.commands.ref.genomes import run_remove
 
     return execute(params, run_remove, progress=progress, cancel=cancel, check=check)
 

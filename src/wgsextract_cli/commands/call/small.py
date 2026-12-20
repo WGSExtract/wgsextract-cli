@@ -8,10 +8,10 @@ from wgsextract_cli.api._specs.call_variants import (
     VcfGatkParams,
 )
 from wgsextract_cli.commands.call.bcftools import run_small_variants
+from wgsextract_cli.commands.call.clair3 import run_clair3
+from wgsextract_cli.commands.call.deepvariant import run_deepvariant
 from wgsextract_cli.commands.call.freebayes import run_freebayes
 from wgsextract_cli.commands.call.gatk import run_gatk
-from wgsextract_cli.commands.vcf.clair3 import run_clair3
-from wgsextract_cli.commands.vcf.deepvariant import run_deepvariant
 
 
 def run_small(params: CallSmallParams) -> None:

@@ -27,13 +27,14 @@ public data (`public_data_missing`). This includes missing data for
 `annotate clinvar`, `annotate revel`, `annotate cadd`, `annotate gerp`,
 `annotate phylop`, `annotate gnomad`, `annotate spliceai`,
 `annotate alphamissense` and `annotate pharmgkb`, missing gnomAD SV tables
-during `annotate gnomad-sv`, and a missing cache for either VEP engine
-(`vep_cache_missing`) during `data check vep`.
+during `annotate gnomad-sv` or `data check gnomad-sv`, and a missing cache
+for either VEP engine (`vep_cache_missing`) during `data check vep`.
 Some missing data still cause exit 1, including missing tracks during
-`annotate regulatory` or `annotate gtex`, and a missing table during
-`data check gnomad-sv`. An unreadable or damaged VEP cache, or an installed
-gnomAD SV table that changed or became unreadable since install, also
-causes exit 1.
+`annotate regulatory` or `annotate gtex`. An unreadable or damaged VEP cache,
+an incomplete gnomAD SV install (including saved download parts or a partial
+table) during `data check gnomad-sv` or `annotate gnomad-sv`, or an installed
+gnomAD SV table that changed or became unreadable since install during
+`annotate gnomad-sv`, also causes exit 1.
 Follow the installation instructions in the error or run
 `wgsextract tools needs --check -- ...` to check the command’s requirements. In the app, open
 [Tools](../gui/docs/tools.md) for programs or

@@ -1,7 +1,7 @@
 name: Publish daily Linux selector misses
 
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- Trusted default-branch publisher validates downloaded receipts as data, never executes them.
     workflows: ["CI Ubuntu"]
     branches: [main]
     types: [completed]

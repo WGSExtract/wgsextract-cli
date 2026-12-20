@@ -140,7 +140,7 @@ def _deepvariant_image() -> bool:
     (#665)."""
     import subprocess
 
-    from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import (
+    from wgsextract_cli.commands.call.deepvariant_pipeline.models import (
         deepvariant_image,
     )
 

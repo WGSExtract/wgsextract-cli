@@ -906,3 +906,58 @@ def test_consensus_hfasta_multisample_alignment_isolates_mpileup_from_high_depth
             res_cohort.metrics["called_del_bases"]
             == res_solo.metrics["called_del_bases"]
         )
+
+
+@pytest.mark.parametrize("compress", [False, True], ids=["plain", "gzip"])
+@pytest.mark.parametrize(
+    ("insertion", "expected_invalid_count"),
+    [("RY", 2), ("BD", 2), ("AN", 1), ("A-", 1), ("ac", 2), ("A?", 1), ("AC", 0)],
+)
+def test_hfasta_inspect_checks_strict_insertion_alphabet(
+    tmp_path: Path, compress: bool, insertion: str, expected_invalid_count: int
+) -> None:
+    text = (
+        f">chrM [LN=4] [format={HAPLOID_FASTA_FORMAT_VERSION}] [assembly_type=haploid]\n"
+        "AcGT\n"
+        f">chrM_2 [LN=2] [anchor=chrM:2]\n{insertion[0]}\n{insertion[1]}\n"
+    )
+    hfna = tmp_path / ("sample.hfna.gz" if compress else "sample.hfna")
+    if compress:
+        hfna.write_bytes(gzip.compress(text.encode("ascii"), mtime=0))
+    else:
+        hfna.write_text(text, encoding="ascii")
+
+    result = api.inspect.inspect(InspectParams(input=hfna, detailed=True, html=False))
+
+    assert result.exit_code == 0
+    assert result.details is not None
+    issues = result.details["integrity_issues"]
+    if expected_invalid_count == 0:
+        assert issues == []
+    else:
+        assert issues == [
+            f"Insertion contig 'chrM_2' has {expected_invalid_count:,} character(s) "
+            f"other than uppercase ACGT in a {HAPLOID_FASTA_FORMAT_VERSION} file."
+        ]
+    assert result.details["insertion_contig_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("suffix", "assembly_type"), [("dfna", "diploid"), ("hfna", "haploid")]
+)
+def test_hfasta_inspect_preserves_legacy_diploid_insertion_encoding(
+    tmp_path: Path, suffix: str, assembly_type: str
+) -> None:
+    fasta = tmp_path / f"sample.{suffix}"
+    fasta.write_text(
+        ">chrM [LN=4] [format=wgse-diploid-fasta/1] "
+        f"[assembly_type={assembly_type}]\nAcGT\n"
+        ">chrM_2 [LN=2] [anchor=chrM:2]\nRY\n",
+        encoding="ascii",
+    )
+
+    result = api.inspect.inspect(InspectParams(input=fasta, detailed=True, html=False))
+
+    assert result.exit_code == 0
+    assert result.details is not None
+    assert result.details["integrity_issues"] == []

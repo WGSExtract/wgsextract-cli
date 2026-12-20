@@ -108,7 +108,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations | Separate remaining reference genomes from data resources; retain shared dataset support. VEP, ACMG, cytoband, GTEx and regulatory resources are split. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
@@ -189,3 +189,72 @@ use the data-resource implementations; parameter declarations and runtime
 annotation bindings are unchanged. Shared reference-library inventory,
 verification and removal support stays in its existing modules. The remaining
 `commands/ref/` work above excludes these four completed dataset moves.
+## Reference-genome boundary audit and split (part 18)
+
+The remaining `commands/ref/` row is not closed: `status.py` still mixes
+reference-genome and data-resource work. Catalog genome installation and removal
+now live in `commands/ref/genomes.py`; `library_commands.py`'s concrete runners
+are dataset operations, with only genome compatibility imports and access to the
+shared `_library` resolver remaining. No dataset runner or parameter declaration
+moves.
+
+| Module | Ownership evidence | Decision |
+| --- | --- | --- |
+| [`genomes.py`](../src/wgsextract_cli/commands/ref/genomes.py) | `run_get` and `run_remove` accept `RefGetParams` and `RefRemoveParams`; their helpers select catalog entries, try mirrors, record FASTA/sidecar outputs and remove a genome's files. | Own `ref get` and `ref remove`, extracted from `library_commands.py`. API calls and lazy CLI registration use this module. |
+| [`core_commands.py`](../src/wgsextract_cli/commands/ref/core_commands.py), [`dense_sa.py`](../src/wgsextract_cli/commands/ref/dense_sa.py) | Own reference FASTA index/check/list operations and optional dense suffix-array indexing. Listing also reports related annotation availability. | Retain reference task runners and their reference-processing helpers; no duplicate indexing or download implementation. |
+| [`library_commands.py`](../src/wgsextract_cli/commands/ref/library_commands.py) | Remaining concrete runners accept data get/check/remove parameters for AADR, ancestry, Somalier, lineage trees, imputation, yBrowse, gene maps, annotation resources, bootstrap and microarray targets. `_delete` and `_run_downloader` support those dataset operations. | Dataset implementations remain a later split into `commands/data_resources/`. Former genome functions and CLI handlers are import-only pickle lookups from `genomes.py`; they are not active dispatch targets. The shared `_library` resolver also has one definition in `genomes.py`, reused by dataset runners. |
+| [`managed_resources.py`](../src/wgsextract_cli/commands/ref/managed_resources.py), [`status.py`](../src/wgsextract_cli/commands/ref/status.py) | Inventory, byte accounting, bootstrap/annotation verification and status building report the shared reference library. `status.py` exposes both reference and data status builders. | Retain shared support for this slice. A later data-status split must keep the shared library reporting and verification mechanics rather than copy them. |
+| `mini_genome.py`, `needs.py`, `recheck.py` | Their parameter types and runners implement `library examples --test-genome`, `tools needs` and `data recheck`, respectively. | Task-owned runners remain later moves to library, tools and data-resource modules; their core download/readiness/release helpers are shared support, not reference-genome runners. |
+| `acmg_data.py`, `cytobands.py`, `gtex.py`, `regulatory.py` | Contain only former-definition imports from `commands/data_resources/`, completed in part 16. | Retain pickle compatibility lookups, not dataset implementations. |
+| [`__init__.py`](../src/wgsextract_cli/commands/ref/__init__.py) | Empty initializer, with no runtime imports or registration. | Retain the lightweight task package; this slice adds no package initializer. |
+
+The moved functions retain runtime annotations and former-module pickle
+resolution, covered by `test_task_parameter_pickle_compatibility`. No classes
+or module-level TypeVars were defined in the extracted block. The command tests
+and online-only checksum/planning tests patch the task-owned catalog bindings;
+`test_ci_selection` verifies those consumers follow the new literal source path.
+`test_command_renames` checks former-definition exports and scans Python and
+non-Python consumers while allowing the dataset implementations to remain.
+Public invocations, generated references, the Ruff ratchet, the phase guard and
+the one-time saved-name migration are unchanged.
+
+
+## Clair3 calling (part 19)
+
+`commands/call/clair3.py` owns the Clair3 small-variant runner, with
+`clair3_models.py`, `clair3_runtime.py` and `clair3_readiness.py` beside it.
+The four former VCF modules contain only import-only compatibility exports;
+all moved functions and classes retain their former pickle lookups. Calling,
+model export, readiness, server preflight and reference-checksum consumers use
+the task-owned modules. The relative model-manifest lookup retains the same
+package depth, runtime parameter annotations remain bound, and ARM64 selection
+follows the new paths. CLI registration and public parameter declarations are
+unchanged. DeepVariant and the bcftools contig-calling and cleanup helpers are
+also split (parts 20–21); other remaining mixed VCF runners still need auditing.
+
+
+## DeepVariant calling (part 20)
+
+`commands/call/deepvariant.py` owns the DeepVariant small-variant runner, with
+`deepvariant_readiness.py` and the `deepvariant_pipeline/` model, resource and
+stage helpers beside it. The five former VCF implementation modules retain
+only import-only compatibility exports for moved definitions, constants and
+existing explicit helper aliases. Calling dispatch, readiness, server preflight,
+reference-checksum consumers and behavior tests use the task-owned modules.
+VCF naming, ploidy and reference-evidence helpers stay under `commands/vcf/`,
+including function-local imports. Runtime parameter annotations remain bound,
+ARM64 selection follows the moved paths, and CLI and public parameter declarations
+are unchanged.
+
+
+## bcftools calling helpers (part 21)
+
+`commands/call/contig_calling.py` owns bcftools worker allocation, calling
+pipelines and deep-site replay, beside the existing bcftools task runner.
+`commands/call/call_cleanup.py` owns shared indel-call cleanup. The two former
+VCF modules retain only import-only compatibility exports for all moved
+functions and classes and their own constants.
+Calling, read-region extraction, annotation and reference-evidence consumers
+use the task-owned implementations; direct tests patch those real bindings.
+VCF naming, ploidy and reference-evidence orchestration remain format-owned.
+No algorithms, runtime annotations, CLI registration or public parameters change.

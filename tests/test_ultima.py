@@ -13,10 +13,10 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.commands.alignment import backends
+from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.commands.reads import align
 from wgsextract_cli.commands.reads._ubam import read_group_from_name
 from wgsextract_cli.commands.reads.align import AlignJob
-from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import native_support, paths, ultima
 from wgsextract_cli.core.utils import WGSExtractError
 

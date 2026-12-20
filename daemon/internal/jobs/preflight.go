@@ -1769,6 +1769,9 @@ func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateReq
 	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid estimate response from preflight."}
 	}
+	if err := decodeEstimateDisks(raw, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -2028,9 +2031,26 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 	if err != nil {
 		return nil, err
 	}
+	return parseAlternateOutputResponse(raw)
+}
+
+func parseAlternateOutputResponse(raw []byte) (*AlternateOutputResult, error) {
 	var out AlternateOutputResult
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid alternate-output response from preflight."}
+	}
+	if out.Estimate != nil {
+		// Mirror the wrapper's case-insensitive field matching and map merging
+		// so validation sees exactly the disk array retained in out.Estimate.
+		var fields struct {
+			Estimate map[string]json.RawMessage `json:"estimate"`
+		}
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, err
+		}
+		if err := decodeEstimateDiskValue(fields.Estimate["disk"], out.Estimate); err != nil {
+			return nil, err
+		}
 	}
 	if out.Submission != nil && out.Submission.Params == nil {
 		out.Submission.Params = map[string]any{}

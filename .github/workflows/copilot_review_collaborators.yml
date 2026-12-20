@@ -12,7 +12,7 @@
 name: Copilot review for collaborators
 
 on:
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] -- API-only review request; never checks out or executes PR code.
     types: [opened, ready_for_review]
     branches: [main]
 

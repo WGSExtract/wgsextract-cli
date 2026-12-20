@@ -17,7 +17,7 @@ from tests.online_only_helpers import (
 )
 from tests.server_helpers import _serve, review_download_plan
 from tests.test_library_online_only_macos import _SF_DATALESS, _patch_macos_stat_flags
-from wgsextract_cli.commands.ref import library_commands
+from wgsextract_cli.commands.ref import genomes
 from wgsextract_cli.core import ancestry_reference, gtex_data, pgs_reference
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.microarray import raw_liftover_chains, targets, templates
@@ -66,7 +66,7 @@ def test_online_only_catalog_size_is_unknown_in_estimate_and_download_review(
 ) -> None:
     _library(tmp_path)
     source = "https://example.invalid/genome.fa.gz"
-    for module in (library_commands, ref_catalog):
+    for module in (genomes, ref_catalog):
         monkeypatch.setattr(
             module,
             "get_available_genomes",

@@ -24,7 +24,7 @@ from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.cli.registration.call import cmd_small
 from wgsextract_cli.commands.alignment import common, preparation
-from wgsextract_cli.commands.call import bcftools, gatk
+from wgsextract_cli.commands.call import bcftools, contig_calling, gatk
 from wgsextract_cli.commands.call.setup import CallerSetup
 from wgsextract_cli.commands.reads import align, realign
 from wgsextract_cli.commands.reads import files as bam
@@ -33,7 +33,6 @@ from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
-from wgsextract_cli.commands.vcf import contig_calling
 from wgsextract_cli.core import _resource_pipeline as pipeline
 from wgsextract_cli.core import resource_estimates as resources
 from wgsextract_cli.core.alignment import memory as alignment_memory
