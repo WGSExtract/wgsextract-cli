@@ -3947,12 +3947,18 @@ def test_2836_reference_genome_consumers_use_task_module() -> None:
                             isinstance(node.args[0], ast.Constant)
                             and node.args[0].value == former
                         ), path
-                elif isinstance(node, ast.Attribute) and isinstance(
-                    node.value, ast.Name
-                ):
-                    assert not (
-                        node.value.id in module_aliases and node.attr in genome_names
-                    ), path
+                elif isinstance(node, ast.Attribute):
+                    receiver = node.value
+                    parts = []
+                    while isinstance(receiver, ast.Attribute):
+                        parts.append(receiver.attr)
+                        receiver = receiver.value
+                    if isinstance(receiver, ast.Name):
+                        receiver_name = ".".join([receiver.id, *reversed(parts)])
+                        assert not (
+                            (receiver_name == former or receiver_name in module_aliases)
+                            and node.attr in genome_names
+                        ), path
         elif not _is_allowed(relative):
             assert not any(
                 (former + "." + symbol).encode() in text
@@ -3987,6 +3993,11 @@ def test_2836_reference_genome_consumers_use_task_module() -> None:
             "src/wgsextract_cli/commands/ref/consumer.py",
             "from . import library_commands as old\nold.run_get(params)\n",
         ),
+        (
+            "src/consumer.py",
+            "import wgsextract_cli.commands.ref.library_commands\n"
+            "wgsextract_cli.commands.ref.library_commands.run_get(params)\n",
+        ),
         ("paths.lock", "wgsextract_cli.commands.ref.library_commands:cmd_get\n"),
     ],
 )
@@ -4012,6 +4023,11 @@ def test_2836_reference_genome_guard_rejects_former_consumers(
             "src/consumer.py",
             "from wgsextract_cli.commands.ref import library_commands as datasets\n"
             "datasets.run_aadr(params)\n",
+        ),
+        (
+            "src/consumer.py",
+            "import wgsextract_cli.commands.ref.library_commands\n"
+            "wgsextract_cli.commands.ref.library_commands.run_aadr(params)\n",
         ),
         (
             "src/wgsextract_cli/commands/ref/consumer.py",
