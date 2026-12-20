@@ -455,3 +455,44 @@ def test_read_records_rejects_unexpected_columns(tmp_path) -> None:
     _write_table_s4(table, [], haplotype_header="Sequence")
     with pytest.raises(WGSExtractError, match="expected columns"):
         mitoleaf.read_records(table)
+
+
+@pytest.mark.parametrize("tree_file", [False, True])
+def test_missing_analysis_data_names_unverified_mitoleaf_for_closest(
+    tmp_path, monkeypatch, synthetic_table, tree_file
+):
+    from wgsextract_cli.api._specs.lineage import LineageMtParams
+    from wgsextract_cli.core import haplogrep_trees
+    from wgsextract_cli.server import preflight_analysis_data as preflight
+
+    # HaploGrep trees (or the custom tree file) are installed; only the
+    # mitoLEAF table is in question. Preflight checks tree files by size.
+    monkeypatch.setattr(
+        haplogrep_trees, "reference_library_for", lambda ref: str(tmp_path)
+    )
+    monkeypatch.setattr(haplogrep_trees, "file_tree", lambda path: None)
+    for tid in haplogrep_trees.selected_tree_ids(None):
+        installed = haplogrep_trees.tree_location(tid, str(tmp_path))
+        files = haplogrep_trees.MANIFEST["trees"][installed.id]["files"]
+        for name, meta in files.items():
+            (installed.path.parent / name).parent.mkdir(parents=True, exist_ok=True)
+            with open(installed.path.parent / name, "wb") as handle:
+                handle.truncate(meta["size"])
+    tree = {"tree_file": tmp_path / "tree.yaml"} if tree_file else {}
+    params = LineageMtParams(input=tmp_path / "s.bam", closest=10, **tree)
+
+    without = LineageMtParams(input=tmp_path / "s.bam", **tree)
+    assert preflight.missing_analysis_data(without, None) == []
+    (missing,) = preflight.missing_analysis_data(params, None)
+    assert missing.urls == (mitoleaf.URL,)
+    assert missing.download_target() == {
+        "kind": "analysis",
+        "id": "lineage/mt",
+        "label": "mitoLEAF Table S4",
+    }
+    table = mitoleaf.table_path(tmp_path)
+    table.parent.mkdir(parents=True)
+    table.write_bytes(b"x" * len(synthetic_table))
+    assert len(preflight.missing_analysis_data(params, None)) == 1
+    table.write_bytes(synthetic_table)
+    assert preflight.missing_analysis_data(params, None) == []
