@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "../poll-visible.ts";
 import { JobRequestError, type JobsApi } from "../jobs/api.ts";
 import type { DownloadSelection } from "../references/api.ts";
 import { ApiError, lookupJob, type Diagnostic, type PublicDownloadTarget } from "./api.ts";
@@ -88,24 +89,6 @@ export function forgetUnresolvedDownload(key: string, id: string): void {
   if (unresolvedDownloads.get(key) === id) unresolvedDownloads.delete(key);
 }
 
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException("Aborted", "AbortError"));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    function onAbort() {
-      clearTimeout(timer);
-      reject(new DOMException("Aborted", "AbortError"));
-    }
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export type PendingDownloadCheck =
   { kind: "found"; job: { id: string; status: string } } | { kind: "missing" } | { kind: "uncertain" };
 
@@ -140,13 +123,42 @@ export async function waitForDownload(
   signal: AbortSignal,
   pollMs = 600
 ): Promise<"succeeded" | "failed" | "cancelled"> {
-  while (true) {
-    signal.throwIfAborted();
-    const job = await api.get(id, signal);
-    signal.throwIfAborted();
-    if (terminalStatuses.has(job.status)) {
-      return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: unknown, status?: "succeeded" | "failed" | "cancelled") => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      if (status) resolve(status);
+      else reject(error instanceof Error ? error : new Error(String(error)));
+    };
+    const onAbort = () => finish(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    const stop = pollWhileVisible(
+      async (pollSignal) => {
+        try {
+          const job = await api.get(id, pollSignal);
+          signal.throwIfAborted();
+          if (terminalStatuses.has(job.status)) {
+            finish(
+              undefined,
+              job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed"
+            );
+            return null;
+          }
+          return pollMs;
+        } catch (error) {
+          finish(error);
+          return null;
+        }
+      },
+      pollMs,
+      { signal }
+    );
+    if (signal.aborted) {
+      stop();
+      onAbort();
     }
-    await pause(pollMs, signal);
-  }
+  });
 }

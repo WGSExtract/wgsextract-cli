@@ -3,6 +3,8 @@ export interface PollWhileVisibleOptions {
   signal?: AbortSignal;
   /** Run immediately when started while visible (default: true). */
   immediate?: boolean;
+  /** Also refresh on window focus when this predicate permits (e.g. a transient failure). */
+  refreshOnFocus?: () => boolean;
 }
 
 /** Return true when running in a browser document that is currently hidden. */
@@ -53,6 +55,7 @@ export function pollWhileVisible(
     scope.abort();
     documentEvents()?.removeEventListener("visibilitychange", onVisibilityChange);
     options.signal?.removeEventListener("abort", stop);
+    if (typeof window !== "undefined") window.removeEventListener?.("focus", onFocus);
   };
 
   const schedule = (delayMs: number) => {
@@ -107,12 +110,17 @@ export function pollWhileVisible(
     void tick();
   };
 
+  const onFocus = () => {
+    if (options.refreshOnFocus?.()) onVisibilityChange();
+  };
+
   if (options.signal?.aborted) {
     stop();
     return stop;
   }
   options.signal?.addEventListener("abort", stop, { once: true });
   documentEvents()?.addEventListener("visibilitychange", onVisibilityChange);
+  if (options.refreshOnFocus && typeof window !== "undefined") window.addEventListener?.("focus", onFocus);
 
   if (!isDocumentHidden()) {
     if (immediate) void tick();

@@ -46,3 +46,136 @@ test("#2785: App disk polling refreshes immediately when the window becomes visi
   await page.clock.fastForward(10_000);
   assert.equal(reads, initialReads + 1);
 });
+
+async function pendingLibrary(t, { holdRefresh = false } = {}) {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+    globalThis.testHidden = false;
+    Object.defineProperty(document, "hidden", { get: () => globalThis.testHidden });
+  });
+  let disks = 0;
+  let libraries = 0;
+  const held = Promise.withResolvers();
+  t.after(() => held.resolve());
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+  );
+  await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.route("**/v1/library*", async (route) => {
+    libraries += 1;
+    if (holdRefresh && libraries === 2) await held.promise;
+    await route.fulfill({
+      json: {
+        version: "pending",
+        people: [],
+        unassigned: [
+          { id: "a".repeat(64), name: "pending.bam", tag: "BAM", status: "ready", size_gb: 1, sex_pending: true },
+        ],
+        unlisted: [],
+        truncated: false,
+      },
+    });
+  });
+  await page.route("**/v1/disks", (route) => {
+    disks += 1;
+    return route.fulfill({ json: { disks: [] } });
+  });
+  await page.goto(`${url}/next/`);
+  await page.getByText("pending.bam", { exact: true }).first().waitFor(); // locator-guard: dynamic — fixture filename
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 100));
+  const visibility = (hidden) =>
+    page.evaluate((value) => {
+      globalThis.testHidden = value;
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+    }, hidden);
+  return { page, visibility, held, disks: () => disks, libraries: () => libraries };
+}
+
+test("#2785: pending metadata and disk refresh coalesce on visibility return", async (t) => {
+  const flow = await pendingLibrary(t);
+  await flow.visibility(true);
+  const before = flow.disks();
+  const library = flow.page.waitForResponse("**/v1/library*");
+  const disk = flow.page.waitForResponse("**/v1/disks");
+  await flow.visibility(false);
+  await (await library).finished();
+  await (await disk).finished();
+  await flow.page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+  assert.equal(flow.disks(), before + 1);
+});
+
+test("#2785: metadata refresh retains visibility return during an outstanding read", async (t) => {
+  const flow = await pendingLibrary(t, { holdRefresh: true });
+  await flow.visibility(true);
+  const second = flow.page.waitForRequest("**/v1/library*");
+  await flow.visibility(false);
+  await second;
+  await flow.visibility(true);
+  await flow.visibility(false);
+  const resumed = flow.page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/v1/library" && flow.libraries() >= 3,
+    { timeout: 5_000 }
+  );
+  flow.held.resolve();
+  await resumed;
+  assert.equal(flow.libraries(), 3);
+});
+
+test("#2785: JobResult retains visibility return during an outstanding read", async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+    globalThis.testHidden = false;
+    Object.defineProperty(document, "hidden", { get: () => globalThis.testHidden });
+  });
+  const held = Promise.withResolvers();
+  t.after(() => held.resolve());
+  let reads = 0;
+  const job = {
+    id: "visibility-job",
+    op: "qc/coverage",
+    kind: "job",
+    status: "running",
+    created: "2026-12-16T00:00:00Z",
+  };
+  await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [job], complete: true } }));
+  await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+  await page.route("**/api/next/jobs/visibility-job?connect=1", async (route) => {
+    reads += 1;
+    if (reads === 2) await held.promise;
+    await route.fulfill({ json: { ...job, status: reads >= 3 ? "succeeded" : "running" } });
+  });
+  await page.route("**/api/next/jobs/visibility-job/outputs", (route) => route.fulfill({ json: { files: [] } }));
+  await page.route("**/api/next/jobs/visibility-job/provenance", (route) =>
+    route.fulfill({ json: { provenance: null } })
+  );
+  const initial = page.waitForResponse("**/api/next/jobs/visibility-job?connect=1");
+  await page.goto(`${url}/next/jobs/visibility-job`);
+  await (await initial).finished();
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 100));
+  const visibility = (hidden) =>
+    page.evaluate((value) => {
+      globalThis.testHidden = value;
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+    }, hidden);
+  await visibility(true);
+  const second = page.waitForRequest("**/api/next/jobs/visibility-job?connect=1");
+  await visibility(false);
+  await second;
+  await visibility(true);
+  await visibility(false);
+  const third = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/next/jobs/visibility-job" && reads >= 3,
+    { timeout: 5_000 }
+  );
+  held.resolve();
+  await third;
+  assert.equal(reads, 3);
+});

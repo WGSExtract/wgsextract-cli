@@ -90,7 +90,8 @@
   let error = $state<"missing" | "other">();
   let pollError = $state(false);
   let pollFailures = $state(0);
-  let pollTick = $state(0);
+  let refreshJob = $state(0);
+  let resetOnRefresh = true;
   let request: AbortController | undefined;
   let source = $state<SavedSource>();
   const sourceFile = $derived(inventory.find((file) => file.id === source?.id));
@@ -179,7 +180,7 @@
       pollFailures = 0;
       job = undefined;
     }
-    void api
+    return api
       .get(target, activeRequest.signal)
       .then((value) => {
         if (!activeRequest.signal.aborted) {
@@ -187,7 +188,6 @@
           error = undefined;
           pollError = false;
           pollFailures = 0;
-          pollTick += 1;
         }
       })
       .catch((failure: unknown) => {
@@ -197,7 +197,6 @@
           // Keep the last known running job snapshot and <JobLog> mounted across transient poll failures.
           pollError = true;
           pollFailures += 1;
-          pollTick += 1;
           return;
         }
         pollError = false;
@@ -207,25 +206,30 @@
   }
 
   const targetId = $derived(id);
+  let loadedJobId: string | undefined;
 
   $effect(() => {
-    load(targetId);
-    return () => request?.abort();
+    const jobId = targetId;
+    void refreshJob;
+    let first = true;
+    const reset = jobId !== loadedJobId || resetOnRefresh;
+    loadedJobId = jobId;
+    const stop = pollWhileVisible(async () => {
+      await load(jobId, first && reset);
+      first = false;
+      if (!job || !active(job) || error) return null;
+      return pollFailures > 0 ? Math.min(30_000, 5_000 * 2 ** (pollFailures - 1)) : 3_000;
+    }, 3_000);
+    return () => {
+      stop();
+      request?.abort();
+    };
   });
 
-  $effect(() => {
-    void pollTick;
-    if (!job || !active(job) || error) return;
-    const delay = pollFailures > 0 ? Math.min(30_000, 5_000 * 2 ** (pollFailures - 1)) : 3_000;
-    return pollWhileVisible(
-      () => {
-        load(targetId, false);
-        return null;
-      },
-      delay,
-      { immediate: false }
-    );
-  });
+  function retryLoad(reset = true) {
+    resetOnRefresh = reset;
+    refreshJob += 1;
+  }
 
   $effect(() => {
     if (!openLogRequested || !job || scrolledToLogForId === job.id) return;
@@ -419,7 +423,7 @@
       </StateEmpty>
     {:else if error}
       <StateNotice kind="failed" title={text.resultError} announce="status">
-        {#snippet actions()}<button type="button" class="job-button" onclick={() => load(id)}>
+        {#snippet actions()}<button type="button" class="job-button" onclick={() => retryLoad()}>
             {text.retry}
           </button>{/snippet}
       </StateNotice>
@@ -445,7 +449,7 @@
         >
           {#snippet actions()}
             {#if pollError}
-              <button type="button" class="job-button" onclick={() => load(id, false)}>
+              <button type="button" class="job-button" onclick={() => retryLoad(false)}>
                 {text.retry}
               </button>
             {/if}
