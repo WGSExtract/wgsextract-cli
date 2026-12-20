@@ -199,6 +199,24 @@ with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference 
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 
+When inspecting BAM/CRAM alignments with `inspect` or `qc coverage`, `--ref`
+takes a FASTA, a library folder or a genome ID from `ref list`, such as
+`--ref hs37d5`. Other commands take a FASTA or a library folder. A genome ID
+names that genome in the library `ref list` shows, which is the library of
+your `reference_fasta` setting when one is set. It fails with exit code 3 when
+the genome isn't installed, or is installed without a readable `.fai` (and
+`.gzi` for a compressed FASTA) index. It fails with exit code 2 when it
+doesn't match the alignment, naming the matching genome when known. This
+also covers the masked and unmasked T2T CHM13 v2.0 (`T2Tv20` and `T2Tv20u`),
+told apart by the header's chrY checksum. A `--ref` value that is none of
+these fails with exit code 2. Each check runs before any cached metrics are
+shown. A FASTA that is only online is not read until you approve it, as with
+any reference. Genome IDs are for the command line only; the desktop app
+and server still take a FASTA path. Without `--ref`, these commands find a reference only through
+`reference_fasta` or `reference_library`; using installed references
+automatically is tracked in
+[#2886](https://github.com/WGSExtract/wgsextract-cli/issues/2886).
+
 `qc coverage --bins` replaces the normal summary with per-contig
 counts/fractions at depth **0 / 1–3 / 4–7 / 8+**, also written to
 `<input>_coverage_bins.tsv`. It includes unread contigs; `--region` makes
