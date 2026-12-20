@@ -368,13 +368,15 @@
     flex: none;
     color: var(--c-text-3);
   }
-  .source-picker-search input[type="search"] {
+  .source-picker-search input {
     flex: 1;
     min-width: 0;
-    border: 0;
-    background: transparent;
     color: var(--c-text);
     font: inherit;
+  }
+  .source-picker-search input[type="search"] {
+    border: 0;
+    background: transparent;
     padding: var(--sp-1) 0;
   }
   .source-picker-search input[type="search"]:focus {

@@ -148,6 +148,7 @@ test(
           const bounds = box.getBoundingClientRect();
           return {
             inputBorder: field.borderTopWidth,
+            fontSize: Number.parseFloat(field.fontSize),
             inputBackground: field.backgroundColor,
             inputOutline: field.outlineStyle,
             inputShadow: field.boxShadow,
@@ -159,6 +160,11 @@ test(
             iconInside: icon.left >= bounds.left && icon.right <= bounds.right,
           };
         });
+        if (width === 390)
+          assert.ok(
+            styles.fontSize >= 16,
+            `${theme}/${width}: search font keeps the 16px touch minimum (got ${styles.fontSize}px)`
+          );
         assert.equal(styles.inputBorder, "0px", `${theme}/${width}: no inner border`);
         assert.equal(styles.inputBackground, "rgba(0, 0, 0, 0)");
         assert.equal(styles.inputOutline, "none", "Only the wrapper draws the focus indicator");
