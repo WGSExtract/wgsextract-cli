@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -50,6 +51,12 @@ func openReference(path string, index bool) (*reference, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// Where one contig name lies in the opened file.
+type nameSpan struct {
+	offset int64
+	length int
 }
 
 // One contig's digest job. Its layout runs are a private copy, because the
@@ -113,7 +120,9 @@ func (r *reference) scan(index bool) error {
 		r.seeds = make([]uint64, n)
 	}
 	in := bufio.NewReaderSize(r.file, maxLine)
-	var names [][]byte
+	// Names can each be nearly maxLine long, so keep only where they are
+	// and reread them for the identity, as the workers reread sequences.
+	var names []nameSpan
 	jobs := make(chan contigSpan, 64)
 	digests := make(chan [][32]byte, 1)
 	hashed := make(chan error, 1)
@@ -175,7 +184,7 @@ func (r *reference) scan(index bool) error {
 			if len(name) == 0 || len(r.ends) >= 1<<20 {
 				return stop(invalid)
 			}
-			names = append(names, bytes.Clone(name))
+			names = append(names, nameSpan{offset + 1, len(name)})
 		} else {
 			if offset == 0 || total+len(line) > 1<<32-1 {
 				return stop(invalid)
@@ -206,7 +215,12 @@ func (r *reference) scan(index bool) error {
 	identity := sha256.New()
 	identity.Write([]byte("WGFQ2-FASTA\x01"))
 	previous := 0
-	for i, name := range names {
+	var name []byte
+	for i, span := range names {
+		name = slices.Grow(name[:0], span.length)[:span.length]
+		if _, err := r.file.ReadAt(name, span.offset); err != nil {
+			return err
+		}
 		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(name))))
 		identity.Write(name)
 		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(r.ends[i]-previous)))
