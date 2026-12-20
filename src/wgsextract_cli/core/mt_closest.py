@@ -16,10 +16,14 @@ Method: filter, then exact WFA on every distinct record, then parallel.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import multiprocessing
+import signal
 import sys
 from collections.abc import Iterable, Sequence
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
@@ -41,7 +45,9 @@ from wgsextract_cli.core.mt_variant_normalization import (
     normalize_variant,
 )
 from wgsextract_cli.core.operation_signals import checkpoint
+from wgsextract_cli.core.process_registry import safe_kill_pid
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
+from wgsextract_cli.core.utils import WGSExtractError
 
 MT_CLOSEST_DEFAULT_TOP = 10
 MT_CLOSEST_MIN_CALLABLE_FRACTION = 0.95
@@ -599,23 +605,50 @@ def _align_groups(
     ]
     # spawn: the same start method on every platform, and no fork of a
     # multi-threaded parent.
-    pool = multiprocessing.get_context("spawn").Pool(processes=size)
+    executor = ProcessPoolExecutor(
+        max_workers=size,
+        mp_context=multiprocessing.get_context("spawn"),
+        max_tasks_per_child=None,
+    )
+    finished: dict[int, list[tuple[MtDifference, ...]]] = {}
     try:
-        pending = pool.map_async(_align_batch, batches, chunksize=1)
-        while not pending.ready():
+        futures = {
+            executor.submit(_align_batch, batch): index
+            for index, batch in enumerate(batches)
+        }
+        pending = set(futures)
+        while pending:
             checkpoint()
-            pending.wait(0.1)
+            done, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+            for future in done:
+                # The first worker error re-raises here, before the rest.
+                finished[futures[future]] = future.result()
         checkpoint()
-        batch_results = pending.get()
+    except BrokenProcessPool as error:
+        _stop_workers(executor)
+        raise WGSExtractError(
+            "A --closest worker process ended unexpectedly; no ranking was made."
+        ) from error
     except BaseException:
         # A stop, a cancel or a worker error: drop queued work and end the
         # running workers now rather than after their tasks.
-        pool.terminate()
-        pool.join()
+        _stop_workers(executor)
         raise
-    pool.close()
-    pool.join()
-    return [result for batch in batch_results for result in batch]
+    executor.shutdown(wait=True)
+    return [result for index in sorted(finished) for result in finished[index]]
+
+
+def _stop_workers(executor: ProcessPoolExecutor) -> None:
+    """Cancel queued work, end running workers and reap them."""
+    # The executor keeps its worker processes only in this private mapping.
+    processes = list((getattr(executor, "_processes", None) or {}).values())
+    executor.shutdown(wait=False, cancel_futures=True)
+    for process in processes:
+        if process.is_alive() and process.pid is not None:
+            with contextlib.suppress(ProcessLookupError, ValueError):
+                safe_kill_pid(process.pid, signal.SIGTERM)
+    for process in processes:
+        process.join(timeout=5)
 
 
 def rank_closest(

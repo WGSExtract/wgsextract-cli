@@ -1,5 +1,6 @@
 """Closest published mitogenome ranking on rebuilt, aligned haplotypes."""
 
+import os
 import random
 
 import pytest
@@ -724,9 +725,64 @@ def test_pool_size_respects_budget_groups_and_windows_limit() -> None:
     assert pool_size(0, 5, "linux") == 1
 
 
-def test_cancelled_pool_stops_and_leaves_no_workers(monkeypatch) -> None:
-    import multiprocessing
+def _worker_children() -> list:
+    """Live child processes of this test, except multiprocessing's resource
+    tracker, which lives as long as the parent by design."""
+    import psutil
 
+    return [
+        child
+        for child in psutil.Process().children(recursive=True)
+        if child.is_running()
+        and child.status() != psutil.STATUS_ZOMBIE
+        and "resource_tracker" not in " ".join(child.cmdline())
+    ]
+
+
+class _ExitOnUnpickle:
+    """Unpickling this in a worker ends that process abruptly."""
+
+    def __reduce__(self):
+        return (os._exit, (1,))
+
+
+def _slow_keys(count: int) -> list:
+    """Groups that take a noticeable time each: many scattered differences."""
+    rng = random.Random(2167)
+    keys = []
+    for _ in range(count):
+        tokens = {
+            f"{p}{'G' if RCRS[p - 1] != 'G' else 'A'}"
+            for p in rng.sample(range(100, 16400, 7), 60)
+            if p not in (3107,)
+        }
+        keys.append(((), normalize_notation(tokens)))
+    return keys
+
+
+def _within(seconds: float, function, *args):
+    """Run ``function`` and fail instead of hanging past ``seconds``."""
+    import threading
+
+    outcome: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            outcome["value"] = function(*args)
+        except BaseException as error:  # re-raised in the test thread
+            outcome["error"] = error
+
+    # A daemon thread, so a hang fails this test instead of blocking exit.
+    runner = threading.Thread(target=run, daemon=True)
+    runner.start()
+    runner.join(seconds)
+    assert not runner.is_alive(), f"still running after {seconds} s"
+    if "error" in outcome:
+        raise outcome["error"]  # type: ignore[misc]
+    return outcome.get("value")
+
+
+def test_cancelled_pool_stops_and_leaves_no_workers(monkeypatch) -> None:
     from wgsextract_cli.core import mt_closest as m
 
     calls = {"n": 0}
@@ -736,11 +792,11 @@ def test_cancelled_pool_stops_and_leaves_no_workers(monkeypatch) -> None:
         if calls["n"] >= 3:
             raise KeyboardInterrupt
 
-    keys = [((), normalize_notation([f"{p}del"])) for p in range(1000, 1400, 2)]
+    keys = _slow_keys(64)
     monkeypatch.setattr(m, "checkpoint", cancel_on_third)
     with pytest.raises(KeyboardInterrupt):
         m._align_groups(keys, 2)
-    assert multiprocessing.active_children() == []
+    assert _worker_children() == []
     # The serial path checks before each group too.
     calls["n"] = 2
     with pytest.raises(KeyboardInterrupt):
@@ -748,16 +804,37 @@ def test_cancelled_pool_stops_and_leaves_no_workers(monkeypatch) -> None:
     assert calls["n"] == 3
 
 
-def test_worker_error_propagates_after_cleanup() -> None:
-    import multiprocessing
+def test_worker_that_exits_abruptly_fails_promptly() -> None:
+    from wgsextract_cli.core import mt_closest as m
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    poison = ((), (MtVariant(1000, "T", _ExitOnUnpickle()),))  # type: ignore[arg-type]
+    keys = _slow_keys(8) + [poison] + _slow_keys(8)
+    with pytest.raises(WGSExtractError, match="ended unexpectedly"):
+        _within(60, m._align_groups, keys, 2)
+    assert _worker_children() == []
+
+
+def test_worker_error_surfaces_before_other_chunks_finish() -> None:
+    import time
 
     from wgsextract_cli.core import mt_closest as m
 
-    # An ALT of None can't be rebuilt, so the worker raises TypeError.
+    # An ALT of None can't be rebuilt, so the first chunk raises TypeError
+    # while the slow chunks behind it would take far longer to finish.
     broken = ((), (MtVariant(1000, "T", None),))  # type: ignore[arg-type]
+    slow = _slow_keys(16 * 12)
+    start = time.monotonic()
+    serial_chunk = time.monotonic()
+    m._align_batch(slow[:16])
+    one_chunk = time.monotonic() - serial_chunk
+    start = time.monotonic()
     with pytest.raises(TypeError):
-        m._align_groups([broken] * 40, 2)
-    assert multiprocessing.active_children() == []
+        _within(120, m._align_groups, [broken] * 16 + slow, 2)
+    elapsed = time.monotonic() - start
+    # 12 slow chunks on 2 workers would need about 6 chunk-times.
+    assert elapsed < 2 * one_chunk + 2
+    assert _worker_children() == []
 
 
 def test_false_prune_counterexamples_keep_both_ties() -> None:
