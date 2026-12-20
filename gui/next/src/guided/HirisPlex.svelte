@@ -3,6 +3,7 @@
   import { findLibrarySourceByPath } from "../components/library-source-picker.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { watchJob, type GenomeFile, type Person } from "../library.ts";
+  import { sharedJobsStore } from "../jobs/store.svelte.ts";
   import { useLibraryCatalog } from "../library-catalog-context.ts";
   import { message } from "../locale.ts";
   import { navigate } from "../router.ts";
@@ -36,6 +37,8 @@
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import SourceField from "./SourceField.svelte";
   import "./guided.css";
+
+  const jobsStore = sharedJobsStore();
 
   let {
     header,
@@ -158,7 +161,7 @@
     const key = submissionKey;
     const run = submission;
     if (!(run?.state === "submitted" && !run.terminal) && run?.state !== "uncertain") return;
-    return watchJob(
+    return (jobsStore?.watchJob ?? watchJob)(
       run.id,
       () => {},
       (terminal) => {

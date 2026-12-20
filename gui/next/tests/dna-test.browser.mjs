@@ -430,8 +430,20 @@ test(
         },
       });
     });
-    await page.route("**/v1/jobs/aadr-install-job/events", (route) =>
-      route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"succeeded"}\n\n' })
+    let perJobStreams = 0;
+    await page.route("**/v1/jobs/*/events", (route) => {
+      perJobStreams += 1;
+      return route.abort();
+    });
+    await page.route("**/api/next/jobs?detail=1*", (route) =>
+      route.fulfill({
+        json: {
+          complete: true,
+          jobs: approvals.length
+            ? [{ id: "aadr-install-job", op: "data/get", lane: "download", status: "succeeded", created: "2026-01-01" }]
+            : [],
+        },
+      })
     );
     await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
     const submittedBodies = [];
@@ -492,6 +504,7 @@ test(
     assert.equal(await aadr2m.isDisabled(), true);
     assert.equal(await aadr2m.isChecked(), true);
     assert.equal(submittedBodies.length, 1);
+    assert.equal(perJobStreams, 0, "AADR installs must subscribe to the shared jobs store");
     assert.equal(submittedBodies[0].formats, "aadr_2m");
     assert.equal("download" in submittedBodies[0], false); // #2609: no microarray download
   }
@@ -512,6 +525,10 @@ test(
       { terminal: "interrupted", jobId: "aadr-interrupt-3", text: /installation was interrupted/i, role: "alert" },
     ];
     let index = 0;
+    const installedJobs = [];
+    await page.route("**/api/next/jobs?detail=1*", (route) =>
+      route.fulfill({ json: { jobs: installedJobs, complete: true } })
+    );
     await page.route("**/api/next/references", (route) =>
       route.fulfill({
         json: {
@@ -537,6 +554,13 @@ test(
       const payload = route.request().postDataJSON();
       const current = cases[index];
       if (payload.approval) {
+        installedJobs.push({
+          id: current.jobId,
+          op: "data/get",
+          lane: "download",
+          status: current.terminal,
+          created: "2026-01-01",
+        });
         return route.fulfill({ json: { job: { id: current.jobId } } });
       }
       return route.fulfill({
@@ -862,9 +886,18 @@ test(
       release = resolve;
     });
     t.after(() => release());
-    await page.route("**/v1/jobs/*/events", async (route) => {
+    let exportedId;
+    let perJobStreams = 0;
+    await page.route("**/v1/jobs/*/events", (route) => {
+      perJobStreams += 1;
+      return route.abort();
+    });
+    await page.route("**/v1/jobs/events", async (route) => {
       await finish;
-      await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"failed"}\n\n' });
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: status\ndata: ${JSON.stringify({ job_id: exportedId, status: "failed" })}\n\n`,
+      });
     });
 
     await page.goto(`${url}/next/task/microarray`);
@@ -879,8 +912,10 @@ test(
     await page.goBack();
     await job.waitFor();
     assert.equal(await input.inputValue(), "/data/manual.vcf.bgz");
+    exportedId = (await job.getAttribute("href")).split("/").at(-1);
     release();
     await restart.click();
+    assert.equal(perJobStreams, 0, "Microarray exports must use the global stream");
     await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).waitFor();
   }
 );

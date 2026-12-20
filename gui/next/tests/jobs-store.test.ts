@@ -325,3 +325,57 @@ test("#2785: disposing the jobs store aborts and settles all pending waitForJob 
   // Calling waitForJob after disposal rejects immediately instead of hanging.
   await assert.rejects(store.waitForJob("j-running", new AbortController().signal), { name: "AbortError" });
 });
+
+test("#2785: shared watchers receive global progress and completion without per-job streams", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  const listed: Job[] = ["first", "second"].map((id) => ({
+    id,
+    op: "reads/align",
+    status: "running",
+    created: "2026-01-01T00:00:00Z",
+  }));
+  let push: ((event: GlobalStreamUpdate) => void) | undefined;
+  let perJobStreams = 0;
+  const store = createJobsStore(
+    makeFakeApi({
+      list: () => Promise.resolve(listed),
+      followGlobal(_signal, update, onOpen) {
+        push = update;
+        onOpen?.();
+        return new Promise(() => {});
+      },
+      follow() {
+        perJobStreams += 1;
+        return Promise.resolve();
+      },
+    })
+  );
+  t.after(() => store.dispose());
+  store.start();
+  await timers.flushMicrotasks();
+  const progress: number[] = [];
+  const completed: string[] = [];
+  const stopFirst = store.watchJob(
+    "first",
+    (value) => progress.push(value.fraction ?? -1),
+    (status) => completed.push(`first:${status}`)
+  );
+  store.watchJob(
+    "second",
+    () => {},
+    (status) => completed.push(`second:${status}`)
+  );
+  store.setTracking(true);
+  assert.ok(push);
+  push({ type: "progress", jobId: "first", progress: { fraction: 0.5, seq: 1 } });
+  push({ type: "status", jobId: "second", status: "failed" });
+  stopFirst();
+  push({ type: "status", jobId: "first", status: "succeeded" });
+  push({ type: "status", jobId: "second", status: "failed" });
+  await timers.flushMicrotasks();
+  assert.deepEqual(progress, [0.5]);
+  assert.deepEqual(completed, ["second:failed"]);
+  assert.equal(perJobStreams, 0);
+  assert.equal(store.globalStreamHealthy, true);
+});

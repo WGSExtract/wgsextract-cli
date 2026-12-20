@@ -106,7 +106,7 @@ test(
     const source = "/data/fixture.gvcf.gz";
     const id = randomUUID();
     const created = "2026-01-01T00:00:00Z";
-    const summary = { id, op, created, finished: created, status: "succeeded" };
+    const summary = { id, op, created, finished: created, status: "succeeded", inputs: { paths: [source] } };
     const file = { id: "trait-input", tag: "gVCF", name: "fixture.gvcf.gz", path: source, status: "ready", size_gb: 1 };
     const person = { id: "traits-fixture", name: "Avery", files: [file] };
     const library = await (await fetch(`${url}/v1/library`)).json();
@@ -135,11 +135,13 @@ test(
         },
       })
     );
-    await page.route(`${url}/v1/jobs/${id}/events`, (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: 'event: status\ndata: {"status":"succeeded"}\n\n',
-      })
+    let perJobStreams = 0;
+    await page.route(`${url}/v1/jobs/*/events`, (route) => {
+      perJobStreams += 1;
+      return route.abort();
+    });
+    await page.route(`${url}/v1/jobs?detail=1`, (route) =>
+      route.fulfill({ json: { jobs: saved ? [summary] : [], complete: true } })
     );
 
     const estimates = [];
@@ -202,6 +204,7 @@ test(
     await page.reload();
     await result.getByRole("link", { name: "View saved result" }).waitFor();
     await result.getByText("fixture_hirisplex-s.csv", { exact: true }).waitFor(); // locator-guard: dynamic — generated filename
+    assert.equal(perJobStreams, 0, "HIrisPlex-S must subscribe to the shared jobs store");
     assert.deepEqual(external, []);
     assert.deepEqual(outbound, []);
 
