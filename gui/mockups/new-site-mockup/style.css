@@ -493,6 +493,25 @@ li code {
   color: var(--muted);
 }
 
+/* The real app supports the opening copy; the development notice stays with it. */
+.home-hero > .wrap {
+  display: grid;
+  gap: var(--s6);
+}
+.hero-copy,
+.hero-preview {
+  min-width: 0;
+}
+.hero-preview {
+  align-self: center;
+}
+@media (min-width: 60rem) {
+  .home-hero > .wrap {
+    grid-template-columns: 1fr 1fr;
+    gap: var(--s7);
+  }
+}
+
 /* Release list */
 .release + .release {
   margin-top: var(--s7);
@@ -615,8 +634,18 @@ th {
 }
 .choice-label {
   flex-basis: 100%;
+  max-width: none;
   font-weight: 700;
   margin: 0;
+}
+.download-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+.download-options .button {
+  padding-right: var(--s4);
+  padding-left: var(--s4);
 }
 .hint {
   margin-top: var(--s4);

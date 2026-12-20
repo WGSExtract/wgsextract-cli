@@ -207,8 +207,9 @@
           } else {
             holder.innerHTML =
               '<p class="choice-label">Download the desktop app for Mac</p>' +
-              '<a class="button button-secondary" href="' + href("mac-arm") + '">Apple silicon (.dmg)</a>' +
-              '<a class="button button-secondary" href="' + href("mac-intel") + '">Intel (.dmg)</a>' + cliLink;
+              '<div class="download-options">' +
+              '<a class="button button-secondary" aria-label="Download for Apple silicon Mac (.dmg)" href="' + href("mac-arm") + '">Apple silicon (.dmg)</a>' +
+              '<a class="button button-secondary" aria-label="Download for Intel Mac (.dmg)" href="' + href("mac-intel") + '">Intel (.dmg)</a></div>' + cliLink;
             hint.textContent = "Not sure? Open the Apple menu and choose About This Mac. Look for Chip or Processor.";
             table.open = false;
             openOs("mac");
