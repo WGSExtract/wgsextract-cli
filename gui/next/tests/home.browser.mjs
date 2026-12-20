@@ -4434,11 +4434,12 @@ test(
           const encoder = new globalThis.TextEncoder();
           const body = new globalThis.ReadableStream({
             start(controller) {
-              controller.enqueue(
-                encoder.encode(
-                  'id: 1\nevent: progress\ndata: {"job_id":"job-gordon-realign","stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
-                )
-              );
+              globalThis.sendLibraryProgress = () =>
+                controller.enqueue(
+                  encoder.encode(
+                    'id: 1\nevent: progress\ndata: {"job_id":"job-gordon-realign","stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
+                  )
+                );
               init?.signal?.addEventListener("abort", () => {
                 try {
                   controller.close();
@@ -4553,9 +4554,8 @@ test(
 
     // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
     const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
-    await page.waitForFunction(
-      () => !document.querySelector('table progress[aria-label="Job progress"]')?.hasAttribute("value")
-    );
+    await page.evaluate(() => globalThis.sendLibraryProgress());
+    await page.waitForFunction((element) => !element.hasAttribute("value"), await progressBar.elementHandle());
     assert.equal(await progressBar.getAttribute("value"), null);
     const gordonText = await gordonRow.textContent();
     assert.doesNotMatch(gordonText ?? "", /90%/);
