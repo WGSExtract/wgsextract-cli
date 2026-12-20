@@ -192,7 +192,6 @@ test(
       await page.screenshot({ path: `${output}/convert-${theme}.png`, animations: "disabled" });
     }
 
-    await page.getByText("Change source", { exact: true }).click();
     await page.getByRole("link", { name: "Use a different file" }).click();
     await source.fill("/data/fixture.bam");
     await page.getByText("All options", { exact: true }).click();

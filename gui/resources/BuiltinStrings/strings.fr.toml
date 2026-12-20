@@ -5783,7 +5783,6 @@
 "next.ui.guided.recoveryReceipt.recovery-path" = "Voie de récupération"  # i18n-source-hash:cced0cdb
 "next.ui.guided.sourceField.assigned-files" = "Fichiers attribués"  # i18n-source-hash:746b9b9d
 "next.ui.guided.sourceField.change-person-or-file" = "Changer de personne ou de fichier…"  # i18n-source-hash:6b2e497d
-"next.ui.guided.sourceField.change-source" = "Modifier la source"  # i18n-source-hash:6ea1a7ee
 "next.ui.guided.sourceField.choose-from-library" = "Choisir dans la bibliothèque…"  # i18n-source-hash:da76ffdf
 "next.ui.guided.sourceField.use-a-different-file" = "Utiliser un fichier différent"  # i18n-source-hash:54a39f47
 "next.ui.jobs.alternateOutput.check-a-different-folder-before-starting" = "Vérifiez un autre dossier avant de lancer un nouveau travail. Le travail et les fichiers d’origine restent en place."  # i18n-source-hash:3b46d901

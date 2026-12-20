@@ -71,3 +71,53 @@ test(
       .waitFor();
   }
 );
+
+test(
+  "guided source keeps its manual link and uses direct radios only without the library picker",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    const library = {
+      people: [
+        {
+          ...person,
+          files: [...person.files, { ...person.files[0], id: "second", name: "second.bam", path: "/data/second.bam" }],
+        },
+      ],
+      unassigned: [],
+    };
+    await page.route(`${url}/v1/library*`, (route) => route.fulfill({ json: library }));
+    await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}/${slugFor("source")}`);
+    const source = page.getByRole("region", { name: "Source file" });
+    await source.getByRole("button", { name: "Change person or file…" }).waitFor();
+    assert.equal(await source.locator("details.guided-source-change").count(), 0);
+    assert.equal(await source.getByRole("radio").count(), 0);
+    const manual = source.getByRole("link", { name: "Use a different file" });
+    assert.equal(await manual.getAttribute("href"), "/next/task/microarray");
+    await mkdir(output, { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+      await page.setViewportSize({ width: 390, height: 900 });
+      await assertMainFits(page);
+      await page.screenshot({ path: `${output}/source-actions-${theme}-390.png`, animations: "disabled" });
+    }
+    await manual.click();
+    await page.waitForURL(`${url}/next/task/microarray`);
+    await page.getByRole("textbox", { name: "Made from" }).waitFor();
+
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    await page.route(`${url}/api/next/settings*`, (route) => route.fulfill({ json: { remote: true, values: {} } }));
+    await page.route(`${url}/api/next/library*`, (route) => route.fulfill({ json: library }));
+    await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}/${slugFor("source")}`);
+    await source.getByRole("radio", { name: /second.bam/ }).waitFor();
+    assert.equal(await source.getByRole("button", { name: "Change person or file…" }).count(), 0);
+    assert.equal(await source.locator("details").count(), 0);
+    await source.getByRole("radio", { name: /second.bam/ }).check();
+    assert.equal(await source.getByRole("radio", { name: /second.bam/ }).isChecked(), true);
+    await source.getByRole("link", { name: "Use a different file" }).waitFor();
+  }
+);

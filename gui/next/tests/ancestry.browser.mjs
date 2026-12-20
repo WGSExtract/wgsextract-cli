@@ -558,7 +558,6 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.goto(`${url}/next/task/haplogroups/${slugFor(assigned.id)}`);
   await page.getByRole("heading", { name: `Ancestry and lineage for ${assigned.name}` }).waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
-  await page.getByText("Change source", { exact: true }).click();
   await page.getByRole("link", { name: "Use a different file" }).click();
   await page.getByRole("heading", { name: "Ancestry and lineage", exact: true }).waitFor();
   await page.goto(`${url}/next/task/haplogroups/not-in-library`);

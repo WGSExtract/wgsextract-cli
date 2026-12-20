@@ -5783,7 +5783,6 @@
 "next.ui.guided.recoveryReceipt.recovery-path" = "Recovery path"
 "next.ui.guided.sourceField.assigned-files" = "Assigned files"
 "next.ui.guided.sourceField.change-person-or-file" = "Change person or file…"
-"next.ui.guided.sourceField.change-source" = "Change source"
 "next.ui.guided.sourceField.choose-from-library" = "Choose from Library…"
 "next.ui.guided.sourceField.use-a-different-file" = "Use a different file"
 "next.ui.jobs.alternateOutput.check-a-different-folder-before-starting" = "Check a different folder before starting a new job. The original job and files stay where they are."
