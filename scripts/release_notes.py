@@ -8,6 +8,7 @@ sections, each a `## Section` heading followed by a `- ` list of entries.
 
   python scripts/release_notes.py check [--base REF]
   python scripts/release_notes.py assemble X.Y.Z
+  python scripts/release_notes.py github-body vX.Y.Z --output out/release-body.md
 
 `assemble` writes docs/release-notes/vX.Y.Z.md and adds a dated release to
 gui/docs/CHANGELOG.md, then deletes the fragments. The release PR adds a
@@ -18,6 +19,7 @@ the change since REF is a release but fragments remain.
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import subprocess
 import sys
@@ -25,6 +27,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 if TYPE_CHECKING or __package__:
     from scripts.maintainer_git import git_text
@@ -190,13 +196,15 @@ def previous(notes: Path, version: tuple[int, ...]) -> str | None:
     return ".".join(map(str, max(older))) if older else None
 
 
-def grouped(fragments: list[Fragment], sections: tuple[str, ...]) -> dict[str, str]:
+def grouped(
+    fragments: list[Fragment], sections: tuple[str, ...], destination: Path
+) -> dict[str, str]:
     return {
         section: "\n".join(bodies)
         for section in sections
         if (
             bodies := [
-                fragment.sections[section]
+                rebase_links(fragment.sections[section], fragment.path, destination)
                 for fragment in fragments
                 if section in fragment.sections
             ]
@@ -209,9 +217,10 @@ def render(
     fragments: list[Fragment],
     before: str | None,
     desktop: dict[str, str],
+    output: Path,
 ) -> str:
     parts = [f"# WGS Extract {version}"]
-    sections = grouped(fragments, SECTIONS)
+    sections = grouped(fragments, SECTIONS, output)
     if desktop:
         sections["Desktop app"] = "\n\n".join(
             f"### {section}\n\n{body}" for section, body in desktop.items()
@@ -316,15 +325,135 @@ def assemble(notes: Path, requested: str, changelog: Path | None) -> Path:
     if not fragments and changelog is None:
         raise ValueError("no release-note fragments in unreleased/")
     before = previous(notes, tuple(int(part) for part in version.split(".")))
-    desktop = grouped(app_fragments, GUI_SECTIONS)
+    desktop = grouped(app_fragments, GUI_SECTIONS, output)
     if changelog is not None:
-        history = render_gui(history, version, desktop)
+        history = render_gui(
+            history, version, grouped(app_fragments, GUI_SECTIONS, changelog)
+        )
     write_release(
-        output, render(version, fragments, before, desktop), changelog, history
+        output, render(version, fragments, before, desktop, output), changelog, history
     )
     for fragment in fragments + app_fragments:
         fragment.path.unlink()
     return output
+
+
+def markdown_destination_end(body: str, start: int) -> int | None:
+    """Find a CommonMark destination's end, excluding angle delimiters or titles."""
+    angle = body[start : start + 1] == "<"
+    depth = 0
+    index = start + int(angle)
+    while index < len(body):
+        character = body[index]
+        if character == "\\" and index + 1 < len(body):
+            index += 2
+            continue
+        if angle:
+            if character == ">":
+                return index
+            if character in "<\n\r":
+                return None
+        else:
+            if character.isspace() or ord(character) < 32:
+                break
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                if not depth:
+                    break
+                depth -= 1
+        index += 1
+    return None if angle or depth else index
+
+
+def map_relative_links(body: str, transform: Callable[[str], str]) -> str:
+    """Transform link destinations outside code, preserving other Markdown text."""
+    destination = re.compile(
+        r"(?P<html_prefix>\b(?:href|src)\s*=\s*(?P<quote>[\"']))"
+        r"(?P<html_target>[\s\S]*?)(?P=quote)"
+        r"|(?P<markdown_prefix>\]\(\s*|^[ \t]*\[[^\]\n]+\]:\s*)",
+        re.MULTILINE,
+    )
+
+    def map_text(text: str) -> str:
+        parts: list[str] = []
+        end = 0
+        for match in destination.finditer(text):
+            if match.start() < end:
+                continue
+            if match["html_prefix"] is not None:
+                start, target_end = match.span("html_target")
+            else:
+                start = match.end()
+                markdown_end = markdown_destination_end(text, start)
+                if markdown_end is None:
+                    continue
+                target_end = markdown_end
+                start += text[start : start + 1] == "<"
+            target = text[start:target_end]
+            mapped = (
+                target
+                if not target
+                or target.startswith(("#", "//"))
+                or urlsplit(target).scheme
+                else transform(target)
+            )
+            parts.extend((text[end:start], mapped))
+            end = target_end
+        parts.append(text[end:])
+        return "".join(parts)
+
+    # CommonMark closers use the opener's marker, at least its length, and only
+    # trailing whitespace. An unclosed fence extends to the end of the document.
+    # Allow list-continuation indentation as well as top-level fences.
+    code = re.compile(
+        r"(^[ \t]*(?P<backticks>`{3,})[^`\n]*\n.*?"
+        r"(?:^[ \t]*(?P=backticks)`*[ \t]*(?:\n|$)|\Z)"
+        r"|^[ \t]*(?P<tildes>~{3,})[^\n]*\n.*?"
+        r"(?:^[ \t]*(?P=tildes)~*[ \t]*(?:\n|$)|\Z)"
+        r"|(?<!`)(?P<inline>`+)(?!`).*?(?<!`)(?P=inline)(?!`))",
+        re.MULTILINE | re.DOTALL,
+    )
+    parts: list[str] = []
+    end = 0
+    for match in code.finditer(body):
+        parts.extend((map_text(body[end : match.start()]), match[0]))
+        end = match.end()
+    parts.append(map_text(body[end:]))
+    return "".join(parts)
+
+
+def rebase_links(body: str, source: Path, destination: Path) -> str:
+    """Keep fragment links pointing at the same files after assembly."""
+    source_url = source.resolve().as_uri()
+    directory = urlsplit(destination.parent.resolve().as_uri()).path
+
+    def rebase(target: str) -> str:
+        if target.startswith("/"):
+            return target
+        resolved = urlsplit(urljoin(source_url, target))
+        relative = posixpath.relpath(resolved.path, directory)
+        return urlunsplit(("", "", relative, resolved.query, resolved.fragment))
+
+    return map_relative_links(body, rebase)
+
+
+def github_body(body: str, tag: str, *, notes: Path | None = None) -> str:
+    """Pin links to the release tree; publication also checks local targets."""
+    base = REPOSITORY_URL + "/blob/" + tag + "/"
+
+    def publish(target: str) -> str:
+        relative = urljoin("docs/release-notes/", target).lstrip("/")
+        if notes is not None:
+            path = notes.parents[1] / unquote(urlsplit(relative).path)
+            if not path.exists():
+                raise ValueError(
+                    f"{notes / (tag + '.md')}: link target {target!r} "
+                    f"does not exist in the checked-out tree: {path}"
+                )
+        return base + quote(relative, safe="/%#?=&:+,@!~*'()")
+
+    return map_relative_links(body, publish)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -342,7 +471,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     build = commands.add_parser("assemble", help="Write vX.Y.Z.md from fragments.")
     build.add_argument("version", help="Release version, X.Y.Z")
+    publish = commands.add_parser(
+        "github-body", help="Write tag-pinned absolute links for GitHub publication."
+    )
+    publish.add_argument("tag", help="Release tag, vX.Y.Z")
+    publish.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "github-body":
+        if not args.tag.startswith("v") or VERSION.fullmatch(args.tag) is None:
+            parser.error("github-body requires a vX.Y.Z release tag")
+        source = args.notes_dir / (args.tag + ".md")
+        try:
+            if args.output.resolve() == source.resolve():
+                raise ValueError(
+                    "GitHub body output must not overwrite the notes source"
+                )
+            args.output.write_text(
+                github_body(
+                    source.read_text(encoding="utf-8"), args.tag, notes=args.notes_dir
+                ),
+                encoding="utf-8",
+            )
+        except (OSError, ValueError) as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
     changelog = args.gui_changelog
     if changelog is None and args.notes_dir == NOTES:
         changelog = GUI_CHANGELOG

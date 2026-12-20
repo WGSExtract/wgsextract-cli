@@ -1,5 +1,6 @@
 """scripts/release_notes.py: per-change fragments replace the shared notes file (#1281)."""
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -372,3 +373,269 @@ def test_1281_version_bump_is_read_from_toml_not_one_line_layout(
 
     assert run(notes, "check", "--base", "main") == 1
     assert "version becomes 0.9.0" in capsys.readouterr().err
+
+
+def test_github_body_pins_relative_links_without_changing_source(
+    tmp_path: Path,
+) -> None:
+    notes = notes_dir(tmp_path / "docs" / "release-notes", {})
+    for relative in (
+        "docs/release-notes/v0.17.0.md",
+        "docs/api.md",
+        "docs/configuration.md",
+        "native/deepvariant/README.md",
+    ):
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# Guide\n", encoding="utf-8")
+    source = notes / "v0.17.2.md"
+    body = (
+        "# WGS Extract 0.17.2\n\n"
+        "[Earlier](v0.17.0.md) and [API](../api.md#commands).\n"
+        "[Native](../../native/deepvariant/README.md).\n"
+        '[Reference][guide]\n\n[guide]: ../configuration.md "Settings"\n'
+        "[Web](https://wgse.bio/) [Section](#fixes) <https://wgse.bio/>\n"
+        "`[Example](../example.md)`\n"
+        "```markdown\n[Example](../example.md)\n```\n"
+    )
+    source.write_text(body, encoding="utf-8")
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "github-body", "v0.17.2", "--output", str(output)) == 0
+
+    expected = (
+        "# WGS Extract 0.17.2\n\n"
+        "[Earlier](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/release-notes/v0.17.0.md) and "
+        "[API](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/api.md#commands).\n"
+        "[Native](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/native/deepvariant/README.md).\n"
+        '[Reference][guide]\n\n[guide]: https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/configuration.md "Settings"\n'
+        "[Web](https://wgse.bio/) [Section](#fixes) <https://wgse.bio/>\n"
+        "`[Example](../example.md)`\n"
+        "```markdown\n[Example](../example.md)\n```\n"
+    )
+    assert output.read_text(encoding="utf-8") == expected
+    assert source.read_text(encoding="utf-8") == body
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            '[Space](<../a guide.md#section> "Title")',
+            '[Space](<https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/a%20guide.md#section> "Title")',
+        ),
+        (
+            "[Brackets](../guide_(old).md)",
+            "[Brackets](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/guide_(old).md)",
+        ),
+        (
+            '[Nested](../guide_(older_(draft)).md "Title")',
+            '[Nested](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/guide_(older_(draft)).md "Title")',
+        ),
+        (
+            "<a href=\"../a 'guide'.md\">Guide</a> <img src='../a \"guide\".png'>",
+            "<a href=\"https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/a%20'guide'.md\">Guide</a> "
+            "<img src='https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/a%20%22guide%22.png'>",
+        ),
+        (
+            "``[Example](../example.md) ` still code\\n[Example](../example.md)``",
+            "``[Example](../example.md) ` still code\\n[Example](../example.md)``",
+        ),
+        (
+            '<a href="/docs/api.md">API</a> ![Image](../image.png)',
+            '<a href="https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/api.md">API</a> '
+            "![Image](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/image.png)",
+        ),
+        (
+            "[Mail](mailto:help@example.com) [Site](//wgse.bio/)\n"
+            "~~~markdown\n[Example](../example.md)\n~~~\n",
+            "[Mail](mailto:help@example.com) [Site](//wgse.bio/)\n"
+            "~~~markdown\n[Example](../example.md)\n~~~\n",
+        ),
+    ],
+)
+def test_github_body_preserves_markdown_link_syntax(body: str, expected: str) -> None:
+    from scripts.release_notes import github_body
+
+    assert github_body(body, "v0.17.2") == expected
+
+
+def test_github_body_refuses_to_overwrite_relative_source(tmp_path: Path) -> None:
+    notes = notes_dir(tmp_path, {})
+    source = notes / "v0.17.2.md"
+    body = "[Earlier](v0.17.0.md)\n"
+    source.write_text(body, encoding="utf-8")
+
+    assert run(notes, "github-body", "v0.17.2", "--output", str(source)) == 1
+    assert source.read_text(encoding="utf-8") == body
+
+
+def test_2885_assembly_rebases_fragment_links_before_publication(
+    tmp_path: Path,
+) -> None:
+    notes = notes_dir(
+        tmp_path / "docs" / "release-notes",
+        {
+            "2836-command-name-crosswalk.md": (
+                "## Changed\n\n"
+                "- [Crosswalk](../../command-name-changes.md#commands).\n"
+                '  [Guide]: <../../a%20guide.md?view=full#commands> "Title"\n'
+                '  <a href="/docs/command-name-changes.md">Crosswalk</a>\n'
+                '  <a href="../../a guide.md">Guide</a>\n'
+                "  <a href='../../a guide.md'>Guide</a>\n"
+                "  ![Image](../../image.png) [Section](#changed)\n"
+                "  [Web](https://wgse.bio/)\n"
+            )
+        },
+    )
+    for name in ("command-name-changes.md", "a guide.md", "image.png"):
+        (tmp_path / "docs" / name).write_text("guide", encoding="utf-8")
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "assemble", "0.9.0") == 0
+    assembled = (notes / "v0.9.0.md").read_text(encoding="utf-8")
+    assert "[Crosswalk](../command-name-changes.md#commands)" in assembled
+    assert '[Guide]: <../a%20guide.md?view=full#commands> "Title"' in assembled
+    assert "![Image](../image.png)" in assembled
+    assert '<a href="../a guide.md">Guide</a>' in assembled
+    assert "<a href='../a guide.md'>Guide</a>" in assembled
+    assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
+    published = output.read_text(encoding="utf-8")
+    assert "/blob/v0.9.0/docs/command-name-changes.md#commands" in published
+    assert "/blob/v0.9.0/docs/a%20guide.md?view=full#commands" in published
+    assert (
+        '<a href="https://github.com/WGSExtract/wgsextract-cli/blob/v0.9.0/docs/a%20guide.md">Guide</a>'
+        in published
+    )
+    assert (
+        "<a href='https://github.com/WGSExtract/wgsextract-cli/blob/v0.9.0/docs/a%20guide.md'>Guide</a>"
+        in published
+    )
+    assert "/blob/v0.9.0/docs/image.png" in published
+    assert "[Section](#changed)" in published
+    assert "[Web](https://wgse.bio/)" in published
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "[Missing](../../missing.md#commands)",
+        '[Missing]: ../../missing.md "Title"',
+        "![Missing](../../missing.md)",
+        '<a href="/missing.md">Missing</a>',
+    ],
+)
+def test_2885_publication_rejects_missing_assembled_targets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], entry: str
+) -> None:
+    notes = notes_dir(
+        tmp_path / "docs" / "release-notes",
+        {"2885-missing.md": f"## Fixes\n\n- Missing target.\n  {entry}\n"},
+    )
+    output = tmp_path / "github-body.md"
+    output.write_text("previous body", encoding="utf-8")
+
+    assert run(notes, "assemble", "0.9.0") == 0
+    assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 1
+    error = capsys.readouterr().err
+    assert "missing.md" in error
+    assert "does not exist" in error
+    assert output.read_text(encoding="utf-8") == "previous body"
+
+
+@pytest.mark.parametrize("indent", ["  ", "    ", "\t"])
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+def test_2885_indented_fences_are_not_rebased_checked_or_published(
+    tmp_path: Path, indent: str, fence: str
+) -> None:
+    example = (
+        f"{indent}{fence}markdown\n"
+        f"{indent}[Example](../../missing.md)\n"
+        f'{indent}<a href="../../missing.md">Example</a>\n'
+        f"{indent}{fence}\n"
+    )
+    notes = notes_dir(
+        tmp_path / "docs" / "release-notes",
+        {
+            "2885-examples.md": "## Fixes\n\n- Examples:\n"
+            + example
+            + "- [Guide](../../guide.md).\n"
+        },
+    )
+    (tmp_path / "docs" / "guide.md").write_text("guide", encoding="utf-8")
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "assemble", "0.9.0") == 0
+    assembled = (notes / "v0.9.0.md").read_text(encoding="utf-8")
+    assert example in assembled
+    assert "[Guide](../guide.md)" in assembled
+    assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
+    published = output.read_text(encoding="utf-8")
+    assert example in published
+    assert "/blob/v0.9.0/docs/guide.md" in published
+
+
+@pytest.mark.parametrize(
+    ("opener", "inner", "closer"),
+    [
+        ("````markdown", "```text", "````"),
+        ("~~~~markdown", "~~~text", "~~~~"),
+        ("```markdown", "```text", "````"),
+        ("~~~markdown", "~~~text", "~~~~"),
+        ("```markdown", "~~~", "```"),
+        ("~~~markdown", "```", "~~~"),
+        ("````markdown", "```", ""),
+    ],
+)
+def test_2885_fences_require_matching_marker_length_and_whitespace(
+    tmp_path: Path, opener: str, inner: str, closer: str
+) -> None:
+    example = (
+        f"  {opener}\n  {inner}\n  [Example](../../missing.md)\n  ```\n  {closer}\n"
+    )
+    notes = notes_dir(
+        tmp_path / "docs" / "release-notes",
+        {"2885-examples.md": "## Fixes\n\n- Example:\n" + example},
+    )
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "assemble", "0.9.0") == 0
+    assert example.rstrip() in (notes / "v0.9.0.md").read_text(encoding="utf-8")
+    assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
+    assert example.rstrip() in output.read_text(encoding="utf-8")
+
+
+def test_2885_current_unreleased_fragment_links_resolve_after_assembly(
+    tmp_path: Path,
+) -> None:
+    from scripts.release_notes import GUI_CHANGELOG, NOTES, github_body
+
+    notes = tmp_path / "docs" / "release-notes"
+    shutil.copytree(NOTES, notes)
+    changelog = tmp_path / "gui" / "docs" / "CHANGELOG.md"
+    shutil.copytree(GUI_CHANGELOG.parent / "changelog", changelog.parent / "changelog")
+    shutil.copyfile(GUI_CHANGELOG, changelog)
+
+    assert run(notes, "assemble", "99.0.0", changelog=changelog) == 0
+    assembled = (notes / "v99.0.0.md").read_text(encoding="utf-8")
+    # Validate against the checked-out tree, not the copied fragments alone.
+    github_body(assembled, "v99.0.0", notes=NOTES)
+
+
+def test_2885_assembly_rebases_desktop_links_for_each_destination(
+    tmp_path: Path,
+) -> None:
+    notes = notes_dir(tmp_path / "docs" / "release-notes", {})
+    changelog = desktop_notes(
+        tmp_path,
+        {"2885-guide.md": "## Added\n\n- [Guide](../../guide.md).\n"},
+    )
+    (changelog.parent / "guide.md").write_text("guide", encoding="utf-8")
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "assemble", "0.9.0", changelog=changelog) == 0
+    assembled = (notes / "v0.9.0.md").read_text(encoding="utf-8")
+    assert "[Guide](../../gui/docs/guide.md)" in assembled
+    assert "[Guide](guide.md)" in changelog.read_text(encoding="utf-8")
+    assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
+    assert "/blob/v0.9.0/gui/docs/guide.md" in output.read_text(encoding="utf-8")

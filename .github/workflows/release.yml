@@ -242,6 +242,8 @@ jobs:
             scripts/ci_release_latest.py
             scripts/ci_release_gate.py
             scripts/ci_certifications.py
+            scripts/release_notes.py
+            scripts/maintainer_git.py
           sparse-checkout-cone-mode: false
       - name: Download the validated distribution's immutable artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -267,14 +269,17 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           test -s release-assets/latest.json
+          notes=(--generate-notes)
+          if [ -f "docs/release-notes/$TAG.md" ]; then
+            mkdir -p out
+            python3 run-helpers/scripts/release_notes.py --notes-dir docs/release-notes \
+              github-body "$TAG" --output out/release-body.md
+            notes=(--notes-file out/release-body.md)
+          fi
           case "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" in
             false) echo "::error::$TAG is already published."; exit 1 ;;
             true) echo "Reusing the $TAG draft." ;;
             *)
-              notes=(--generate-notes)
-              if [ -f "docs/release-notes/$TAG.md" ]; then
-                notes=(--notes-file "docs/release-notes/$TAG.md")
-              fi
               gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
                 --draft --title "WGS Extract $TAG" "${notes[@]}"
               ;;
@@ -303,7 +308,8 @@ jobs:
             echo "::notice::Preflight passed. Edit the generated notes before publishing the draft."
             exit 0
           fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$make_latest"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file out/release-body.md \
+            --draft=false --latest="$make_latest"
 
   # Don't wait for the hourly watcher: start it now, so the published app gets
   # its Install Lab run and https://wgsextract.github.io/'s v6 row moves to
