@@ -1,9 +1,10 @@
 """Spec-only server operation discovery (schemas, params, deletion checks).
 
-Loads only ``api._specs.*``, ``api.vcf_specs.*`` and ``api._ref_*`` parameter
-modules — never API runner facades or ``commands.*`` implementations — so
-OpenAPI generation, preflight, job planning and path checks stay decoupled from
-command execution.
+Loads only ``api._specs.*`` and ``api.vcf_specs.*`` parameter modules, including
+reference declarations in ``api/_specs/ref.py`` and shared library mechanics in
+``api/_specs/_ref_library.py`` — never the former ``api._ref_*`` compatibility
+shims, API runner facades or ``commands.*`` implementations. OpenAPI generation,
+preflight, job planning and path checks stay decoupled from command execution.
 """
 
 from __future__ import annotations
@@ -58,7 +59,7 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
         lambda: import_module("wgsextract_cli.api._specs.reads.region"),
         lambda: import_module("wgsextract_cli.api._specs.reads.extract"),
     ),
-    "ref": (lambda: import_module("wgsextract_cli.api._ref_genomes"),),
+    "ref": (lambda: import_module("wgsextract_cli.api._specs.ref"),),
     "report": (lambda: import_module("wgsextract_cli.api._specs.report"),),
     "sign": (lambda: import_module("wgsextract_cli.api._specs.sign"),),
     "tools": (lambda: import_module("wgsextract_cli.api._specs.tools"),),

@@ -3,14 +3,14 @@
 from collections.abc import Mapping
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._ref_genomes import mygenomes_library_for
-from wgsextract_cli.api._ref_library import _InLibrary
+from wgsextract_cli.api._specs._ref_library import _InLibrary
 from wgsextract_cli.api._specs.data import (
     DataCheckParams,
     DataGetParams,
     DataRemoveParams,
 )
 from wgsextract_cli.api._specs.library import LibraryExamplesParams
+from wgsextract_cli.api._specs.ref import mygenomes_library_for
 
 _INSTALLERS = frozenset({"ref/get"})
 

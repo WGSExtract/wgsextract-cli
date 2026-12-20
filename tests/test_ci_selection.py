@@ -950,6 +950,26 @@ def test_914_conftest_source_dependency_selects_fixture_users(tmp_path: Path) ->
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/api/_specs/ref.py",
+        "src/wgsextract_cli/api/_specs/_ref_library.py",
+    ],
+)
+def test_2836_reference_specs_select_reference_commands_and_pickle_guard(
+    path: str,
+) -> None:
+    assert (ROOT / path).is_file()
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_ref_commands.py",
+        "tests/test_offline_download_sizes.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    } <= set(selected)
+
+
 def test_914_assets_do_not_hide_indirect_runtime_consumers() -> None:
     assert select_tests(["src/wgsextract_cli/assets/reference/poz/t2t.bed"]) == "all"
     # Mapped assets narrow from 'all' while keeping indirect runtime consumers (#2292).
