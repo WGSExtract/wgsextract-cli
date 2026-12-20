@@ -471,12 +471,15 @@ def publish_gathered_gvcf(
     stream without a gathered copy. A record starting before the selection
     may reach into two partitions, so each copy after the first (same POS,
     REF and ALT) is dropped. The header is bcftools concat's merge of every
-    part's header, the one the gathered stream carries."""
+    part's header, the one the gathered stream carries: each part's header
+    is read by bcftools, which declares contigs only its index names.
+    Every stage must stream the whole gVCF, so any stage's failure,
+    SIGPIPE included, stops the rest and fails the publication."""
     headers = []
     for index, part in enumerate(parts):
-        header = Path(work, f"{index:06d}.header.vcf")
-        header.write_text(_read_header(part), encoding="utf-8", newline="\n")
-        headers.append(str(header))
+        header = str(Path(work, f"{index:06d}.header.vcf"))
+        run_command(["bcftools", "view", "-h", "--no-version", "-o", header, part])
+        headers.append(header)
     merged = run_command(
         ["bcftools", "concat", "--no-version", "-Ov", *headers], capture_output=True
     ).stdout
@@ -495,6 +498,8 @@ def publish_gathered_gvcf(
             ["bcftools", "norm", "--no-version", "-d", "exact", "-Ov"],
             ["bcftools", "reheader", "-h", str(text), "-"],
         ),
+        fail_fast=True,
+        require_full_stream=True,
     )
 
 

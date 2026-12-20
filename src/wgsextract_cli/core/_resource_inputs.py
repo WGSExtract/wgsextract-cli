@@ -364,5 +364,7 @@ def bcftools_batches(contigs: dict[str, int], workers: int) -> list[dict[str, in
     return batches + ([batch] if batch else [])
 
 
-# The partition outputs, their gathered copy and the published gVCF can coexist.
+# The partition outputs and the published gVCF can coexist. The partition
+# gather now streams into the publication without a gathered copy (#1125),
+# but the third copy stays budgeted until a measured peak supports less.
 GVCF_COPIES = 3

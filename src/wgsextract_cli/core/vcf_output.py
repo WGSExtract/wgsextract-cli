@@ -22,10 +22,13 @@ def publish_called_vcf(
     source: str | None = None,
     stages: Sequence[list[str]] = (),
     use_compression_budget: bool = False,
+    fail_fast: bool = False,
+    require_full_stream: bool = False,
 ) -> None:
     """Publish a caller's text VCF (from a file or pipeline) with a fresh index.
 
     Only callers outside shard workers should opt into the full budget.
+    ``fail_fast`` and ``require_full_stream`` are passed to ``run_pipeline``.
     """
     uppercase = [*_UPPERCASE, *([source] if source is not None else [])]
     compress = bgzip_command("-c") if use_compression_budget else ["bgzip", "-c"]
@@ -38,6 +41,8 @@ def publish_called_vcf(
                 stdin=subprocess.DEVNULL,
                 stdout=stream,
                 description="Normalize caller VCF allele case",
+                fail_fast=fail_fast,
+                require_full_stream=require_full_stream,
             )
         publish_indexed_vcf(staged, final)
 

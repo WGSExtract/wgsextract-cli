@@ -189,8 +189,13 @@ def check_pipeline(
     commands: Sequence[Sequence[str]],
     streams: Sequence[IO[bytes]],
     description: str,
+    *,
+    require_full_stream: bool = False,
 ) -> None:
-    """Keep distinct failures, putting likely closed-pipe consequences last."""
+    """Keep distinct failures, putting likely closed-pipe consequences last.
+
+    With ``require_full_stream`` no stage stops reading early, so a closed
+    pipe ahead of stages that all succeeded is still a failure."""
     codes = status.codes
     tails = [
         _stderr_tail(stream) if code is not None else ""
@@ -230,7 +235,7 @@ def check_pipeline(
             is_sigpipe(code)
             and later
             and (
-                all(other == 0 for other in later)
+                (not require_full_stream and all(other == 0 for other in later))
                 or any(
                     other not in (0, None) and not is_sigpipe(other) for other in later
                 )

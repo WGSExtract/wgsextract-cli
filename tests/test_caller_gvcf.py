@@ -511,6 +511,14 @@ def _install_failing_bcftools(
             "bcftools",
             "import os, subprocess, sys\n"
             "args = sys.argv[1:]\n"
+            f"if {stage == 'norm'!r} and args[0] == 'norm' and 'exact' in args and '-Ov' in args:\n"
+            f"    out = subprocess.run([{bcftools!r}, *args], stdin=sys.stdin, capture_output=True, check=True).stdout\n"
+            "    lines = out.splitlines(keepends=True)\n"
+            "    body = [line for line in lines if not line.startswith(b'#')]\n"
+            "    sys.stdout.buffer.write(b''.join([line for line in lines if line.startswith(b'#')] + body[:1]))\n"
+            "    sys.stdout.flush()\n"
+            "    sys.stderr.write('controlled gather failure after writing\\n')\n"
+            "    sys.exit(141)\n"
             f"if args[0] == {stage!r} and (\n"
             "    True if args[0] == 'reheader'\n"
             "    else any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
@@ -524,6 +532,29 @@ def _install_failing_bcftools(
     bindir.mkdir(parents=True, exist_ok=True)
     wrapper = bindir / "bcftools"
     quoted = shlex.quote(bcftools)
+    if stage == "norm":
+        # The streamed gather's norm writes its header and first record,
+        # then exits with SIGPIPE's status.
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "norm" ]; then\n'
+            "  ov=0; exact=0\n"
+            '  for a in "$@"; do\n'
+            '    if [ "$a" = "-Ov" ]; then ov=1; fi\n'
+            '    if [ "$a" = "exact" ]; then exact=1; fi\n'
+            "  done\n"
+            '  if [ "$ov" = "1" ] && [ "$exact" = "1" ]; then\n'
+            f"    {quoted} \"$@\" | awk '/^#/ {{print; next}} !n++ {{print}}'\n"
+            "    printf '%s\\n' 'controlled gather failure after writing' >&2\n"
+            "    exit 141\n"
+            "  fi\n"
+            "fi\n"
+            f'exec {quoted} "$@"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        wrapper.chmod(0o755)
+        return
     if stage == "reheader":
         match_block = 'if [ "$1" = "reheader" ]; then fail=1; fi\n'
     elif stage == "concat":
@@ -569,7 +600,13 @@ def _install_failing_bcftools(
 
 @pytest.mark.parametrize(
     ("stage", "evidence"),
-    [("concat", True), ("sort", True), ("reheader", True), ("sort", False)],
+    [
+        ("concat", True),
+        ("sort", True),
+        ("norm", True),
+        ("reheader", True),
+        ("sort", False),
+    ],
 )
 def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
     sample, gatk, monkeypatch, _caller_1125_cache_dir, stage, evidence
@@ -845,9 +882,10 @@ def test_1125_fused_gvcf_gather_matches_gathered_copy_publication(tmp_path):
     """#1125: the partition gVCF gather streams into publication instead of
     writing a gathered copy first. Its output, header included, must match
     publishing that copy: concat merges every part's header (differing
-    INFO/FORMAT/FILTER/contig lines), not just the first part's, an old
-    provenance line is replaced, a record reaching into two partitions is
-    kept once and allele case is fixed."""
+    INFO/FORMAT/FILTER/ALT/contig lines), not just the first part's, a
+    contig only a part's index names is declared, an old provenance line is
+    replaced, a record reaching into two partitions is kept once and allele
+    case is fixed."""
     end = '##INFO=<ID=END,Number=1,Type=Integer,Description="End">'
     gt = '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">'
     first = _1125_part(
@@ -862,13 +900,19 @@ def test_1125_fused_gvcf_gather_matches_gathered_copy_publication(tmp_path):
         ["##contig=<ID=chr1,length=1000>", "##contig=<ID=chrX,length=500>", end,
          '##INFO=<ID=XX,Number=1,Type=Integer,Description="Extra">', gt,
          '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="AD">',
-         '##FILTER=<ID=LowQ,Description="Low">', "##source=second"],
+         '##FILTER=<ID=LowQ,Description="Low">', "##source=second",
+         '##ALT=<ID=NON_REF,Description="Second part only">'],
         ["chr1\t30\t.\tg\tt,<NON_REF>\t40\tPASS\t.\tGT\t1",
          "chr1\t31\t.\tC\t<NON_REF>\t.\t.\tEND=90\tGT:AD\t0/0:4",
          "chrX\t3\t.\tG\tT,<NON_REF>\t9\tLowQ\tXX=2\tGT:AD\t0/1:1,3,0"],
     )  # fmt: skip
     empty = _1125_part(tmp_path / "empty.vcf", ["##contig=<ID=chrY,length=500>", end, gt], [])  # fmt: skip
-    parts = [first, second, empty]
+    # No ##contig line: bcftools declares chrM from the part's index.
+    indexed_only = _1125_part(
+        tmp_path / "indexed_only.vcf", [end, gt],
+        ["chrM\t7\t.\tA\t<NON_REF>\t.\t.\tEND=9\tGT\t0"],
+    )  # fmt: skip
+    parts = [first, second, empty, indexed_only]
     provenance = Provenance(engine="test", version="1", quality_model="gq")
     baseline_work = tmp_path / "baseline"
     baseline_work.mkdir()
@@ -893,18 +937,125 @@ def test_1125_fused_gvcf_gather_matches_gathered_copy_publication(tmp_path):
     with gzip.open(fused, "rb") as stream:
         assert stream.read() == expected
     text = expected.decode()
-    for line in ("##contig=<ID=chrX", "##contig=<ID=chrY", "ID=XX", "ID=AD", "ID=LowQ"):  # fmt: skip
+    for line in ("##contig=<ID=chrX", "##contig=<ID=chrY", "##contig=<ID=chrM",
+                 "ID=XX", "ID=AD", "ID=LowQ", "Second part only"):  # fmt: skip
         assert line in text
     assert "stale" not in text
-    assert [f[1] for f in records(fused)] == ["5", "30", "31", "3"]
+    assert [f[1] for f in records(fused)] == ["5", "30", "31", "3", "7"]
     assert records(fused)[1][3:5] == ["G", "T,<NON_REF>"]
     assert not any(path.name.startswith("gathered") for path in work.iterdir())
-    for region in ("chr1:50", "chrX:3"):
+    for region in ("chr1:50", "chrX:3", "chrM:8"):
         indexed = [
             run_command(["tabix", str(path), region], capture_output=True).stdout
             for path in (baseline, fused)
         ]
         assert indexed[0] and indexed[0] == indexed[1]
+
+
+def _1125_published_gather(tmp_path: Path) -> tuple[list[str], Path, Provenance]:
+    """Two indexed gVCF parts and their gather published as ``output``."""
+    end = '##INFO=<ID=END,Number=1,Type=Integer,Description="End">'
+    gt = '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">'
+    contig = "##contig=<ID=chr1,length=1000>"
+    parts = [
+        _1125_part(
+            tmp_path / f"part{index}.vcf", [contig, end, gt],
+            [f"chr1\t{pos}\t.\tA\t<NON_REF>\t.\t.\tEND={pos + 9}\tGT\t0"
+             for pos in range(1 + index * 100, 100 + index * 100, 10)],
+        )
+        for index in range(2)
+    ]  # fmt: skip
+    provenance = Provenance(engine="test", version="1", quality_model="gq")
+    output = tmp_path / "published.g.vcf.gz"
+    work = tmp_path / "work"
+    work.mkdir()
+    publish_gathered_gvcf(parts, str(work), str(output), provenance)
+    return parts, output, provenance
+
+
+@pytest.mark.parametrize("code", [141, 1])
+def test_1125_norm_failing_mid_stream_keeps_previous_gvcf(tmp_path, monkeypatch, code):
+    """#1125: norm is no longer the gather's last stage. Exiting after
+    writing the header and one record, even with SIGPIPE's status (141),
+    must fail the publication and keep the previous gVCF and index: no
+    stage of this stream stops reading early."""
+    parts, output, provenance = _1125_published_gather(tmp_path)
+    old = {path: path.read_bytes() for path in (output, Path(f"{output}.tbi"))}
+    bcftools = shutil.which("bcftools")
+    assert bcftools is not None
+    bindir = tmp_path / "bin"
+    python_tool(
+        bindir,
+        "bcftools",
+        "import os, subprocess, sys\n"
+        "args = sys.argv[1:]\n"
+        "if args[:1] == ['norm']:\n"
+        f"    out = subprocess.run([{bcftools!r}, *args], stdin=sys.stdin, capture_output=True, check=True).stdout\n"
+        "    lines = out.splitlines(keepends=True)\n"
+        "    head = [line for line in lines if line.startswith(b'#')]\n"
+        "    body = [line for line in lines if not line.startswith(b'#')]\n"
+        "    assert len(body) > 1\n"
+        "    sys.stdout.buffer.write(b''.join(head + body[:1]))\n"
+        "    sys.stdout.flush()\n"
+        f"    sys.exit({code})\n"
+        f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
+    )
+    expose_tool_fakes(monkeypatch, bindir, "bcftools")
+    clear_tool_caches()
+    work = tmp_path / "rerun"
+    work.mkdir()
+
+    with pytest.raises(WGSExtractError, match="norm"):
+        publish_gathered_gvcf(parts, str(work), str(output), provenance)
+
+    for path, data in old.items():
+        assert path.read_bytes() == data
+
+
+def test_1125_gather_failure_stops_a_stalled_producer(tmp_path, monkeypatch):
+    """#1125: when a stage of the streamed gather fails while concat is
+    still running without writing, the gather stops at once, reaps the
+    stalled producer and keeps the previous gVCF and index."""
+    import psutil
+
+    parts, output, provenance = _1125_published_gather(tmp_path)
+    old = {path: path.read_bytes() for path in (output, Path(f"{output}.tbi"))}
+    bcftools = shutil.which("bcftools")
+    assert bcftools is not None
+    pidfile = tmp_path / "concat.pid"
+    bindir = tmp_path / "bin"
+    python_tool(
+        bindir,
+        "bcftools",
+        "import os, sys, time\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        f"pidfile = Path({str(pidfile)!r})\n"
+        "if args[:1] == ['concat'] and '-a' in args:\n"
+        "    pidfile.write_text(str(os.getpid()))\n"
+        "    time.sleep(60)\n"
+        "    Path(str(pidfile) + '.done').touch()\n"
+        "    sys.exit(0)\n"
+        "if args[:1] == ['reheader']:\n"
+        "    deadline = time.monotonic() + 20\n"
+        "    while not pidfile.exists() and time.monotonic() < deadline:\n"
+        "        time.sleep(0.05)\n"
+        "    sys.exit('controlled reheader failure')\n"
+        f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
+    )
+    expose_tool_fakes(monkeypatch, bindir, "bcftools")
+    clear_tool_caches()
+    work = tmp_path / "rerun"
+    work.mkdir()
+
+    with pytest.raises(WGSExtractError, match="controlled reheader failure"):
+        publish_gathered_gvcf(parts, str(work), str(output), provenance)
+
+    pid = int(pidfile.read_text())
+    assert not psutil.pid_exists(pid)
+    assert not Path(f"{pidfile}.done").exists()
+    for path, data in old.items():
+        assert path.read_bytes() == data
 
 
 def test_clair3_missed_deletion_bases_arent_callable_reference_1028(tmp_path, request):

@@ -496,8 +496,9 @@ CLAIR3_CPU_BYTES_PER_BASE = 2.0
 # --reference-evidence gvcf (#863), HG002 ONT R10.4.1 chr20:10-15 Mb on 4
 # threads and an RTX 3090: the gVCF pileup took the CPU from 75 s to 179 s
 # (2.4x) and --gpu from 106 s to 452 s (4.3x), so with the gVCF the CPU was
-# faster. Its gVCF was 1.6 MB (0.32 bytes per base). The partitions' parts,
-# their gathered copy and the published gVCF can coexist: three copies.
+# faster. Its gVCF was 1.6 MB (0.32 bytes per base). The partitions' parts
+# and the published gVCF can coexist; GVCF_COPIES still budgets the
+# gathered copy the stream no longer writes (#1125) until it is measured.
 CLAIR3_GVCF_TIME_FACTOR = {"clair3": 2.4, "clair3-gpu": 4.3}
 CLAIR3_GVCF_BYTES_PER_BASE = 0.35
 

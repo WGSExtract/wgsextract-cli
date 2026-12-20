@@ -554,6 +554,7 @@ def run_pipeline(
     estimate: Callable[[], tuple[float, float]] | None = None,
     keep_stderr: Mapping[int, PathInput] | None = None,
     fail_fast: bool = False,
+    require_full_stream: bool = False,
 ) -> None:
     """
     Run commands connected stdout-to-stdin, wait for every stage, and raise
@@ -566,6 +567,8 @@ def run_pipeline(
     Cancellation kills and reaps every started stage before closing its files.
     ``fail_fast`` also stops waiting for live stages on a real stage failure,
     for streams whose upstream may otherwise wait indefinitely for input.
+    ``require_full_stream`` fails on any stage's SIGPIPE, for outputs that
+    every stage must have streamed whole.
     ``estimate`` returns the shares of the input read and output written,
     which the heartbeat shows until a stage reports its read count.
     ``keep_stderr`` maps a stage's index to a file that receives its whole
@@ -718,7 +721,11 @@ def run_pipeline(
             monitor.__exit__()
             monitor = None
         check_pipeline(
-            status, [_caller_args(stage) for stage in stages], stderr_files, description
+            status,
+            [_caller_args(stage) for stage in stages],
+            stderr_files,
+            description,
+            require_full_stream=require_full_stream,
         )
         failed = False
     finally:
