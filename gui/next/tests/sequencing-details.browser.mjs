@@ -121,7 +121,7 @@ for (const surface of ["job", "person", "file"]) {
       await page.goto(`${url}${path}`);
       const panel = page.getByRole("region", { name: "Sequencing details", exact: true });
       await panel
-        .getByText("Illumina NovaSeq", { exact: true })
+        .getByText("Illumina NovaSeq", { exact: true }) // locator-guard: dynamic — fixture sequencer estimate
         .waitFor({ timeout: 10000 })
         .catch(async (error) => {
           console.error(await page.locator("body").innerText());
