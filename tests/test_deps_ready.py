@@ -30,7 +30,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import tools
-from wgsextract_cli.commands.vcf import deepvariant_readiness
+from wgsextract_cli.commands.call import deepvariant_readiness
 from wgsextract_cli.core import dependency_checks, pixi_lock
 from wgsextract_cli.core.dependencies import tool_versions
 from wgsextract_cli.core.file_lock import build_lock

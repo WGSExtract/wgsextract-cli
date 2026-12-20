@@ -150,7 +150,7 @@ def caller_diagnostics(
                 )
             )
         elif isinstance(params, VcfDeepvariantParams):
-            from wgsextract_cli.commands.vcf.deepvariant_readiness import (
+            from wgsextract_cli.commands.call.deepvariant_readiness import (
                 deepvariant_items,
             )
 

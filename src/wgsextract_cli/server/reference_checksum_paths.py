@@ -1488,7 +1488,7 @@ def _call_small_checksum_paths(
         )
         return
     if params_cls == "VcfDeepvariantParams" and not getattr(params, "checkpoint", None):
-        from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import (
+        from wgsextract_cli.commands.call.deepvariant_pipeline.models import (
             explicit_model_type,
         )
         from wgsextract_cli.core import native_deepvariant

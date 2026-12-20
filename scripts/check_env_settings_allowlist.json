@@ -34,7 +34,7 @@
   "src/wgsextract_cli/commands/vcf/contig_calling.py": {
     "environ": 1
   },
-  "src/wgsextract_cli/commands/vcf/deepvariant_pipeline/models.py": {
+  "src/wgsextract_cli/commands/call/deepvariant_pipeline/models.py": {
     "environ": 1
   },
   "src/wgsextract_cli/commands/vcf/reference_evidence.py": {

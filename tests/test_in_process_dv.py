@@ -44,7 +44,7 @@ from tests.test_deepvariant import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.core import (
     containers,
     dependency_checks,

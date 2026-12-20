@@ -201,3 +201,17 @@ the task-owned modules. The relative model-manifest lookup retains the same
 package depth, runtime parameter annotations remain bound, and ARM64 selection
 follows the new paths. CLI registration and public parameter declarations are
 unchanged. DeepVariant and other remaining mixed VCF runners still need auditing.
+
+
+## DeepVariant calling (part 20)
+
+`commands/call/deepvariant.py` owns the DeepVariant small-variant runner, with
+`deepvariant_readiness.py` and the `deepvariant_pipeline/` model, resource and
+stage helpers beside it. The five former VCF implementation modules retain
+only import-only compatibility exports for moved definitions, constants and
+existing explicit helper aliases. Calling dispatch, readiness, server preflight,
+reference-checksum consumers and behavior tests use the task-owned modules.
+VCF naming, ploidy and reference-evidence helpers stay under `commands/vcf/`,
+including function-local imports. Runtime parameter annotations remain bound,
+ARM64 selection follows the moved paths, and CLI and public parameter declarations
+are unchanged.
