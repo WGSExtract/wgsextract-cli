@@ -99,7 +99,7 @@ For Windows and custom locations, see the [uninstall guide](docs/installation.md
 Use your own BAM/CRAM in place of `sample.cram`. For a CRAM, you need the
 exact reference FASTA used to create it. Start by identifying that reference;
 references from the same major build are not interchangeable. The `hs38`
-below is only an example: replace it with the matching catalog code.
+below is only an example: replace it with the matching genome ID.
 
 ```bash
 # 1. Identify the reference used for your file (writes no files)
@@ -110,17 +110,19 @@ wgsextract ref list
 wgsextract ref get hs38
 
 # 3. Inspect the alignment using the installed matching reference
-wgsextract inspect --input sample.cram --detailed
+wgsextract inspect --input sample.cram --detailed --ref hs38
 ```
+
+Use the genome ID from `ref list` that matches step 1's `inspect build` output.
 
 By default, `ref get` uses `reference/` for library data and the sibling
 `genomes/` folder for FASTAs, under the app data folder (the standalone
 installer's `app/` folder, or the source checkout root). Persistent settings
 can override these locations; see [reference configuration](docs/data/configuration-guide.md).
 
-On v0.17.2, unless `config.toml` sets `reference_library`, CRAM commands need
-`--ref` with that library folder or the installed matching FASTA. If the
-reference isn't found, pass its FASTA path:
+On v0.17.2, `--ref` needs the matching FASTA path or the reference library
+folder, not a genome ID. Unless `config.toml` sets `reference_library`, pass
+one of those explicitly for CRAM commands:
 
 ```bash
 wgsextract inspect --input sample.cram --detailed --ref /path/to/matching.fa

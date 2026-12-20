@@ -184,8 +184,8 @@ command above; `--qc-min-depth 0` turns the depth check off.
 ## What to do about a warning
 
 - Run `wgsextract inspect --detailed` for per-chromosome depth and breadth.
-  For a CRAM, first install the exact reference used to create it, or supply
-  its FASTA path with `--ref`.
+  For a CRAM, supply the exact reference used to create it with `--ref`:
+  its FASTA path, library folder or installed genome ID from `ref list`.
 - For a low-pass file, use the provider's imputed VCF knowingly: imputed
   genotypes are population guesses, so rare variants and close-relative
   matching are unreliable, and uploads may be rejected.

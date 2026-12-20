@@ -43,7 +43,7 @@ wgsextract \
 ::: wrap
 ::: section-head
 ## Common CLI recipes
-For CRAM examples, `/path/to/matching.fa` must be the exact reference FASTA used to create your file, or that reference must already be installed. These examples are intentionally small and explicit. Replace paths and references with your own. Output names keep the full input stem, so `HG002.chr20.bam` produces `HG002.chr20_sorted.bam`.
+For CRAM examples, pass the exact reference FASTA used to create your file as `--ref /path/to/matching.fa`. These examples are intentionally small and explicit. Replace paths and references with your own. Output names keep the full input stem, so `HG002.chr20.bam` produces `HG002.chr20_sorted.bam`.
 :::
 
 ::: code-panel title=recipes.sh subtitle="copy, edit, run"

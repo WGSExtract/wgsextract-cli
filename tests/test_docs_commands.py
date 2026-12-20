@@ -172,6 +172,8 @@ def test_user_docs_command_examples(parser: argparse.ArgumentParser) -> None:
         "ref list",
         "ref get hs38",
         "inspect --input sample.cram --detailed --ref matching.fa",
+        "inspect --input sample.cram --detailed --ref hs38",
+        "qc coverage --input sample.cram --ref hs38",
         "--input sample.bam call small --caller bcftools",
         "tools needs -- microarray make --input sample.cram --formats 23andme_v5",
     ],
