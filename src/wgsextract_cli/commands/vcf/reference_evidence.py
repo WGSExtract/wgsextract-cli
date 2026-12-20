@@ -463,21 +463,50 @@ def _cut_record(
     return "".join(pieces)
 
 
-def gather_gvcf(parts: Sequence[str], work: str, output: str) -> None:
-    """Gather partition gVCFs cut by ``clip_gvcf`` into ``output`` in
-    reference order. A record starting before the selection may reach into
-    two partitions, so each copy after the first (same POS, REF and ALT) is
-    dropped."""
-    run_pipeline(
-        [
+def publish_gathered_gvcf(
+    parts: Sequence[str], work: str, output: str, provenance: evidence.Provenance
+) -> None:
+    """Gather partition gVCFs cut by ``clip_gvcf`` in reference order and
+    publish them as ``output`` (+ .tbi) with the provenance header, in one
+    stream without a gathered copy. A record starting before the selection
+    may reach into two partitions, so each copy after the first (same POS,
+    REF and ALT) is dropped. The header is bcftools concat's merge of every
+    part's header, the one the gathered stream carries."""
+    headers = []
+    for index, part in enumerate(parts):
+        header = Path(work, f"{index:06d}.header.vcf")
+        header.write_text(_read_header(part), encoding="utf-8", newline="\n")
+        headers.append(str(header))
+    merged = run_command(
+        ["bcftools", "concat", "--no-version", "-Ov", *headers], capture_output=True
+    ).stdout
+    text = Path(work, "gvcf-header.txt")
+    text.write_text(
+        _provenance_header(merged, provenance, evidence.HEADER_KEY),
+        encoding="utf-8",
+        newline="\n",
+    )
+    publish_called_vcf(
+        output,
+        use_compression_budget=True,
+        stages=(
             ["bcftools", "concat", "--no-version", "-a", "-Ou", *parts],
             ["bcftools", "sort", "-T", work, "-Ou", "-"],
-            ["bcftools", "norm", "--no-version", "-d", "exact", "-Oz", "-o", output],
-        ],
-        description="Reference evidence (gVCF) gather",
-        stderr_dir=work,
-        fail_fast=True,
+            ["bcftools", "norm", "--no-version", "-d", "exact", "-Ov"],
+            ["bcftools", "reheader", "-h", str(text), "-"],
+        ),
     )
+
+
+def _provenance_header(
+    header_text: str, provenance: evidence.Provenance, header_key: str
+) -> str:
+    """``header_text`` with ``provenance`` as its only ``header_key`` line,
+    last before #CHROM."""
+    prefix = f"##{header_key}="
+    lines = [line for line in header_text.splitlines() if not line.startswith(prefix)]  # fmt: skip
+    lines.insert(len(lines) - 1, provenance.header(key=header_key))
+    return "\n".join(lines) + "\n"
 
 
 def publish_gvcf(
@@ -491,15 +520,12 @@ def publish_gvcf(
     provenance header (or ``header_key`` for a variant-only policy).
     Apart from allele case, the records (including reference blocks)
     are kept as the caller wrote them."""
-    header_text = _read_header(source)
-    prefix = f"##{header_key}="
-    lines = [line for line in header_text.splitlines() if not line.startswith(prefix)]  # fmt: skip
-    lines.insert(len(lines) - 1, provenance.header(key=header_key))
+    header = _provenance_header(_read_header(source), provenance, header_key)
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(Path(output).parent), prefix=".wgse_gvcf_"
     ) as work:
         text = Path(work, "header.txt")
-        text.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        text.write_text(header, encoding="utf-8", newline="\n")
         publish_called_vcf(
             output,
             use_compression_budget=True,

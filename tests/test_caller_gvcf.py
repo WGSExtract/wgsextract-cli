@@ -26,6 +26,7 @@ from tests.fakes.in_process_callers import (
 )
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
+    caller_output_names,
     needs_htslib,
     sam_to_bam,
     soft_mask_reference,
@@ -52,7 +53,11 @@ from tests.vcf_pipeline_helpers import (
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
-from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf
+from wgsextract_cli.commands.vcf.reference_evidence import (
+    clip_gvcf,
+    publish_gathered_gvcf,
+    publish_gvcf,
+)
 from wgsextract_cli.core import _managed_popen, process_registry, utils
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -507,7 +512,8 @@ def _install_failing_bcftools(
             "import os, subprocess, sys\n"
             "args = sys.argv[1:]\n"
             f"if args[0] == {stage!r} and (\n"
-            "    any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
+            "    True if args[0] == 'reheader'\n"
+            "    else any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
             f"    else '-T' in args and '.ploidy_' in args[args.index('-T') + 1] and ('-Ou' in args) == {evidence!r}\n"
             "):\n"
             f"    subprocess.run([{bcftools!r}, *args], check=True)\n"
@@ -518,7 +524,9 @@ def _install_failing_bcftools(
     bindir.mkdir(parents=True, exist_ok=True)
     wrapper = bindir / "bcftools"
     quoted = shlex.quote(bcftools)
-    if stage == "concat":
+    if stage == "reheader":
+        match_block = 'if [ "$1" = "reheader" ]; then fail=1; fi\n'
+    elif stage == "concat":
         match_block = (
             'if [ "$1" = "concat" ]; then\n'
             '  for a in "$@"; do\n'
@@ -560,11 +568,15 @@ def _install_failing_bcftools(
 
 
 @pytest.mark.parametrize(
-    ("stage", "evidence"), [("concat", True), ("sort", True), ("sort", False)]
+    ("stage", "evidence"),
+    [("concat", True), ("sort", True), ("reheader", True), ("sort", False)],
 )
 def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
     sample, gatk, monkeypatch, _caller_1125_cache_dir, stage, evidence
 ):
+    """#1125: a stage of the partition gather failing, including the gVCF
+    gather streamed into its publication, keeps the previous indexed calls
+    and gVCF, and a rerun publishes them again."""
     run_wgsextract(
         "library", "facts", "set", "--input", str(sample.bam), "--sex", "Male"
     )
@@ -629,6 +641,19 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
             capture_output=True,
         ).stdout
         assert indexed.startswith("chrX\t10000\t")
+
+    shutil.rmtree(bindir)
+    clear_tool_caches()
+    rerun = api.call.small(params, check=False)
+
+    assert rerun.status == "ok", rerun.error
+    for name in names:
+        # Headers name each run's scratch paths; compare the records.
+        before = gzip.decompress(old[out / name]).splitlines(keepends=True)
+        assert vcf_body(out / name) == b"".join(
+            line for line in before if not line.startswith(b"#")
+        )
+    assert not [name for name in caller_output_names(out) if name.startswith(".")]
 
 
 @pytest.mark.parametrize(("gpu", "factor"), [(False, 2.4), (True, 4.3)])
@@ -768,7 +793,7 @@ def test_a_deletion_starting_before_a_partition_covers_its_bases_1009(
     read as uncovered; it must be kept, once, however many partitions it
     reaches into. Starting in a called partition, that partition keeps it."""
     from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
-    from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, gather_gvcf
+    from wgsextract_cli.commands.vcf.reference_evidence import caller_provenance
 
     seq = sample.sequences["chr20"]
     deletion = f"chr20\t99\t.\t{seq[98:101]}\t{seq[98]},<NON_REF>\t30\tPASS\t.\tGT:GQ\t0/1:30"  # fmt: skip
@@ -793,10 +818,8 @@ def test_a_deletion_starting_before_a_partition_covers_its_bases_1009(
         parts.append(str(tmp_path / f"part{index}.g.vcf.gz"))
         clip_gvcf(str(source), partition, sample.ref, parts[-1], sum(partitions, []))
     gathered = tmp_path / "gathered.g.vcf.gz"
-    gather_gvcf(parts, str(tmp_path), str(gathered))
-    from wgsextract_cli.core.variant_files import ensure_vcf_indexed
-
-    ensure_vcf_indexed(str(gathered))
+    provenance = caller_provenance("gatk", "4", sum(partitions, []), False)
+    publish_gathered_gvcf(parts, str(tmp_path), str(gathered), provenance)
 
     linear = records(gathered)
     assert [f[1] for f in linear] == ["99", "102"]
@@ -809,6 +832,79 @@ def test_a_deletion_starting_before_a_partition_covers_its_bases_1009(
     assert state(gathered, "chr20", 100) is State.VARIANT
     assert state(gathered, "chr20", 101) is State.VARIANT
     assert state(gathered, "chr20", 200) is State.CALLABLE_REFERENCE
+
+
+def _1125_part(path: Path, header: list[str], rows: list[str]) -> str:
+    columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts"
+    text = "\n".join(["##fileformat=VCFv4.2", *header, columns, *rows]) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return bgzip_index(path)
+
+
+def test_1125_fused_gvcf_gather_matches_gathered_copy_publication(tmp_path):
+    """#1125: the partition gVCF gather streams into publication instead of
+    writing a gathered copy first. Its output, header included, must match
+    publishing that copy: concat merges every part's header (differing
+    INFO/FORMAT/FILTER/contig lines), not just the first part's, an old
+    provenance line is replaced, a record reaching into two partitions is
+    kept once and allele case is fixed."""
+    end = '##INFO=<ID=END,Number=1,Type=Integer,Description="End">'
+    gt = '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">'
+    first = _1125_part(
+        tmp_path / "first.vcf",
+        ["##contig=<ID=chr1,length=1000>", end, gt, "##source=first",
+         "##wgseReferenceEvidence=stale"],
+        ["chr1\t5\t.\tA\t<NON_REF>\t.\t.\tEND=20\tGT\t0",
+         "chr1\t30\t.\tg\tt,<NON_REF>\t40\tPASS\t.\tGT\t1"],
+    )  # fmt: skip
+    second = _1125_part(
+        tmp_path / "second.vcf",
+        ["##contig=<ID=chr1,length=1000>", "##contig=<ID=chrX,length=500>", end,
+         '##INFO=<ID=XX,Number=1,Type=Integer,Description="Extra">', gt,
+         '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="AD">',
+         '##FILTER=<ID=LowQ,Description="Low">', "##source=second"],
+        ["chr1\t30\t.\tg\tt,<NON_REF>\t40\tPASS\t.\tGT\t1",
+         "chr1\t31\t.\tC\t<NON_REF>\t.\t.\tEND=90\tGT:AD\t0/0:4",
+         "chrX\t3\t.\tG\tT,<NON_REF>\t9\tLowQ\tXX=2\tGT:AD\t0/1:1,3,0"],
+    )  # fmt: skip
+    empty = _1125_part(tmp_path / "empty.vcf", ["##contig=<ID=chrY,length=500>", end, gt], [])  # fmt: skip
+    parts = [first, second, empty]
+    provenance = Provenance(engine="test", version="1", quality_model="gq")
+    baseline_work = tmp_path / "baseline"
+    baseline_work.mkdir()
+    gathered = str(baseline_work / "gathered.g.vcf.gz")
+    utils.run_pipeline(
+        [
+            ["bcftools", "concat", "--no-version", "-a", "-Ou", *parts],
+            ["bcftools", "sort", "-T", str(baseline_work), "-Ou", "-"],
+            ["bcftools", "norm", "--no-version", "-d", "exact", "-Oz", "-o", gathered],
+        ]
+    )
+    baseline = tmp_path / "baseline.g.vcf.gz"
+    publish_gvcf(gathered, str(baseline), provenance)
+    work = tmp_path / "work"
+    work.mkdir()
+    fused = tmp_path / "fused.g.vcf.gz"
+
+    publish_gathered_gvcf(parts, str(work), str(fused), provenance)
+
+    with gzip.open(baseline, "rb") as stream:
+        expected = stream.read()
+    with gzip.open(fused, "rb") as stream:
+        assert stream.read() == expected
+    text = expected.decode()
+    for line in ("##contig=<ID=chrX", "##contig=<ID=chrY", "ID=XX", "ID=AD", "ID=LowQ"):  # fmt: skip
+        assert line in text
+    assert "stale" not in text
+    assert [f[1] for f in records(fused)] == ["5", "30", "31", "3"]
+    assert records(fused)[1][3:5] == ["G", "T,<NON_REF>"]
+    assert not any(path.name.startswith("gathered") for path in work.iterdir())
+    for region in ("chr1:50", "chrX:3"):
+        indexed = [
+            run_command(["tabix", str(path), region], capture_output=True).stdout
+            for path in (baseline, fused)
+        ]
+        assert indexed[0] and indexed[0] == indexed[1]
 
 
 def test_clair3_missed_deletion_bases_arent_callable_reference_1028(tmp_path, request):

@@ -314,8 +314,8 @@ def call_partitioned(
     from .reference_evidence import (
         caller_provenance,
         clip_gvcf,
-        gather_gvcf,
         publish_callset,
+        publish_gathered_gvcf,
         publish_gvcf,
         record_gvcf,
     )
@@ -468,12 +468,10 @@ def call_partitioned(
             if provenance is None:
                 publish_indexed_vcf(staged_vcf, output)
             else:
-                gathered = str(Path(work, "gathered.g.vcf.gz"))
-                gather_gvcf(evidence, work, gathered)
                 ensure_vcf_indexed(staged_vcf)
                 with output_publication_scope():
-                    publish_gvcf(
-                        gathered, str(Path(publish, out_gvcf.name)), provenance
+                    publish_gathered_gvcf(
+                        evidence, work, str(Path(publish, out_gvcf.name)), provenance
                     )
                 publish_callset(Path(publish), output, out_gvcf)
     record_variants(
