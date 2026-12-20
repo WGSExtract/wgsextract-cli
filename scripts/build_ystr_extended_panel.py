@@ -10,6 +10,7 @@ import argparse
 import csv
 import hashlib
 import json
+from itertools import pairwise
 from pathlib import Path
 
 from scripts.build_ystr_panel import SOURCES, Core, chrom_seq, fetch, widen, y_contig
@@ -17,7 +18,7 @@ from wgsextract_cli.ydna.ystr.locations import KMER, locate
 from wgsextract_cli.ydna.ystr.panel import DATA
 
 # Unsplit single-copy cores only, including the substitution-interrupted cores
-# below. Compound and multicopy families wait for separate qualification;
+# below. Split compound and multicopy families wait for separate qualification;
 # these counts are not vendor-calibrated alleles.
 SUBSET = (
     "DYS453",
@@ -64,6 +65,13 @@ SUBSET = (
     "DYS475",
     "DYS588",
     "DYS585",
+    # Fourth batch (design tranche C1): single-row cores with motif blocks,
+    # counted like the interrupted cores, plus the pure DYS526a core.
+    "DYS502",
+    "DYS558",
+    "DYS633",
+    "DYS637",
+    "DYS526a",
 )
 
 # Count every period-sized unit, including substituted units, as one HipSTR
@@ -78,7 +86,56 @@ INTERRUPTED_MOTIFS = {
     "DYS475": "TAA",
     "DYS588": "GCATT",
     "DYS585": "TTATG",
+    "DYS502": "CAT",
+    "DYS558": "TTTA",
+    "DYS633": "AAAT",
+    "DYS637": "ACAT",
 }
+
+# Ceiling for widened tracts, leaving room for expanded alleles in 150-bp reads.
+MAX_WIDENED_BP = 95
+
+
+class LocusDropped(ValueError):
+    """A candidate part lacks exactly one placement on a build; drop the locus."""
+
+
+def qualify_parts(
+    name: str, parts: list[tuple[Core, int]], refs: dict[str, str]
+) -> tuple[list[tuple[int, int]], dict[str, list[tuple[int, int, str]]]]:
+    """Apply the selection rule and return widened hg38 tracts and placements.
+
+    Every part needs an integer HipSTR count, all parts share one period, each
+    widened part is at most MAX_WIDENED_BP and widened parts do not overlap.
+    Each part must place exactly once on every build; otherwise LocusDropped.
+    """
+    periods = sorted({period for _, period in parts})
+    if len(periods) != 1:
+        raise ValueError(f"{name}: parts have mixed periods {periods}")
+    for core, _ in parts:
+        if not float(core.copies or 0).is_integer():
+            raise ValueError(f"{name}: non-integer HipSTR count {core.copies}")
+    ref38 = refs["hg38"]
+    widened = [widen(ref38, core, period) for core, period in parts]
+    for s, e in widened:
+        if e - s > MAX_WIDENED_BP:
+            raise ValueError(
+                f"{name}: widened tract of {e - s} bp exceeds {MAX_WIDENED_BP} bp"
+            )
+    for (_, previous_end), (start, _) in pairwise(sorted(widened)):
+        if start < previous_end:
+            raise ValueError(f"{name}: widened parts overlap")
+    placements: dict[str, list[tuple[int, int, str]]] = {}
+    for build, ref in refs.items():
+        placements[build] = []
+        for index, (s, e) in enumerate(widened, 1):
+            placement = locate(ref38, s, e, ref)
+            if placement is None:
+                raise LocusDropped(
+                    f"{name}: part {index} has no unique placement in {build}"
+                )
+            placements[build].append(placement)
+    return widened, placements
 
 
 def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
@@ -89,8 +146,8 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
     for line in table.read_text(encoding="utf-8").splitlines():
         chrom, start, end, period_text, count, name = line.split("\t")[:6]
         if chrom == "chrY" and name in SUBSET:
-            if name in cores or not float(count).is_integer():
-                raise ValueError(f"{name}: expected one integer-count core")
+            if name in cores:
+                raise ValueError(f"{name}: expected one HipSTR core row")
             # Unlike ordinary BED, this annotated fixed table is 1-based inclusive.
             cores[name] = (
                 Core(int(start), int(end), "HipSTR-references", float(count)),
@@ -98,14 +155,15 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
             )
     marker_rows, locus_rows = [], []
     per_locus: dict[str, dict[str, object]] = {}
+    dropped: dict[str, str] = {}
     ref38 = refs["hg38"]
     for name in SUBSET:
         core, period = cores[name]
-        s, e = widen(ref38, core, period)
-        if e - s > 95:
-            raise ValueError(
-                f"{name}: widened tract exceeds initial subset's 95 bp limit"
-            )
+        try:
+            ((s, e),), placements = qualify_parts(name, [(core, period)], refs)
+        except LocusDropped as error:
+            dropped[name] = str(error)
+            continue
         interruption = {}
         if name in INTERRUPTED_MOTIFS:
             motif = INTERRUPTED_MOTIFS[name]
@@ -159,10 +217,7 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
         if interruption:
             per_locus[name]["interruption"] = interruption
         for build, ref in refs.items():
-            placement = locate(ref38, s, e, ref)
-            if placement is None:
-                raise ValueError(f"{name}: no unique placement in {build}")
-            bs, be, strand = placement
+            ((bs, be, strand),) = placements[build]
             locus_rows.append(
                 {
                     "group": name,
@@ -193,6 +248,7 @@ def build_panel(table: Path, refs: dict[str, str], output: Path) -> None:
         "kmer": KMER,
         "sources": {"hipstr_hg38": source},
         "loci": per_locus,
+        "dropped_loci": dropped,
         "references": {
             build: {"chrY_sha256": hashlib.sha256(ref.encode()).hexdigest()}
             for build, ref in refs.items()

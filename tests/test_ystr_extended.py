@@ -1,12 +1,22 @@
 """Issue 2186: opt-in, rights-cleared HipSTR subset and unchanged Y-111 output."""
 
 import csv
+import hashlib
 import json
+import random
 from pathlib import Path
 
 import pytest
 
-from scripts.build_ystr_extended_panel import INTERRUPTED_MOTIFS, SUBSET, build_panel
+import scripts.build_ystr_extended_panel as extended_builder
+from scripts.build_ystr_extended_panel import (
+    INTERRUPTED_MOTIFS,
+    SUBSET,
+    LocusDropped,
+    build_panel,
+    qualify_parts,
+)
+from scripts.build_ystr_panel import Core
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_resource_licences import load_register
@@ -66,7 +76,7 @@ def test_ystr_extended_keeps_existing_chry_fixture_calls(build):
     extended = call_markers(reads, "chrY", build, select("extended"), **options)
     assert extended[: len(legacy)] == legacy
     assert all(c.status == "no_reads" for c in extended[len(legacy) :])
-    assert len(extended) == 156
+    assert len(extended) == 161
 
 
 @pytest.mark.parametrize(
@@ -175,7 +185,7 @@ def test_ystr_extended_second_batch_loads_with_single_placements(build):
     }
     loaded = {m.name: m for m in select("extended") if m.is_extended}
     assert second_batch <= loaded.keys()
-    assert len(loaded) == 42
+    assert len(loaded) == 47
     placements = tracts(build, True)
     for name in second_batch:
         marker = loaded[name]
@@ -201,6 +211,11 @@ def test_ystr_extended_second_batch_loads_with_single_placements(build):
         ("DYS475", "TAA", 12, {9: "CAA"}, ""),
         ("DYS588", "GCATT", 15, {13: "GTATT", 14: "GTATT"}, "CATT"),
         ("DYS585", "TTATG", 13, {3: "ATATA"}, ""),
+        # Tranche C1: motif blocks counted like substitutions, unit by unit.
+        ("DYS502", "CAT", 13, {1: "AAT", 2: "AAT", 3: "AAT", 4: "AAT", 5: "TGC"}, ""),
+        ("DYS558", "TTTA", 12, {1: "TTTG", 2: "TTTG", 3: "TTTG"}, ""),
+        ("DYS633", "AAAT", 17, {6: "AGAT", 8: "AGAT", 9: "AGAT"}, ""),
+        ("DYS637", "ACAT", 15, {1: "AAAT", 2: "AAAT", 3: "AAAT", 4: "AAAT"}, ""),
     ],
 )
 def test_ystr_extended_interrupted_core_counts_include_substituted_units(
@@ -233,6 +248,135 @@ def test_ystr_extended_interrupted_core_counts_include_substituted_units(
         {"unit_index": i, "sequence": sequence} for i, sequence in interruptions.items()
     ]
     assert tract.hg38_length == len(prefix) + units * len(motif)
+
+
+C1_CORES = {
+    "DYS502": "AAT" * 4 + "TGC" + "CAT" * 8,
+    "DYS558": "TTTG" * 3 + "TTTA" * 9,
+    "DYS633": "AAAT" * 5 + "AGAT" + "AAAT" + "AGAT" * 2 + "AAAT" * 8,
+    "DYS637": "AAAT" * 4 + "ACAT" * 11,
+    "DYS526a": "CCTT" * 14,
+}
+
+
+@pytest.mark.parametrize("delta", [-1, 0, 1])
+@pytest.mark.parametrize("build", BUILDS)
+@pytest.mark.parametrize("name", sorted(C1_CORES))
+def test_ystr_extended_c1_cores_call_hg38_anchor_on_every_build(name, build, delta):
+    marker = next(m for m in select("extended") if m.name == name)
+    core = C1_CORES[name]
+    assert len(core) == marker.hg38_value * marker.period
+    unit = core[-marker.period :]
+    core = core + unit * delta if delta >= 0 else core[: delta * marker.period]
+    (tract,) = tracts(build, True)[name]
+    assert tract.hg38_length == len(C1_CORES[name])
+    sequence = tract.left + core + tract.right
+    (call,) = call_markers(
+        [("chrY", tract.start - 14, sequence, 60) for _ in range(4)],
+        "chrY",
+        build,
+        (marker,),
+        min_reads=2,
+        min_fraction=0.6,
+        min_mapq=20,
+    )
+    assert (call.status, call.value) == ("called", str(marker.hg38_value + delta))
+    locus = provenance(True)["extended"]["loci"][name]
+    if build == "hg38":
+        assert (locus["core_start"], locus["core_end"]) == (tract.start, tract.end)
+    assert locus["convention_status"] == "unverified"
+    assert locus["read_requirement"] == "short_read"
+    assert ("interruption" in locus) == (name != "DYS526a")
+    assert ("interrupted core" in marker.value_source) == (name != "DYS526a")
+
+
+def test_ystr_extended_c1_records_no_dropped_loci():
+    meta = provenance(True)["extended"]
+    assert meta["dropped_loci"] == {}
+    assert set(C1_CORES) <= set(meta["loci"])
+    assert meta["sources"]["hipstr_hg38"]["sha256"] == (
+        "d5b91757c7de756ada8a940cb5588e6f51aa79513ae6ce8cb4f1b9df63df9e61"
+    )
+
+
+def _random_chry(seed: int, length: int = 3000) -> str:
+    rng = random.Random(seed)
+    return "".join(rng.choice("ACGT") for _ in range(length))
+
+
+def _with_repeat(ref: str, start: int, repeat: str) -> str:
+    """Overwrite ref at 1-based start with repeat."""
+    return ref[: start - 1] + repeat + ref[start - 1 + len(repeat) :]
+
+
+@pytest.mark.parametrize(
+    "parts,message",
+    [
+        # DYS571: a 5-bp part next to a 4-bp part.
+        (
+            [
+                (Core(1001, 1020, "HipSTR-references", 4.0), 5),
+                (Core(1032, 1071, "HipSTR-references", 10.0), 4),
+            ],
+            "mixed periods",
+        ),
+        # DYS624.2: HipSTR count 8.5.
+        ([(Core(1001, 1034, "HipSTR-references", 8.5), 4)], "DYS624: non-integer"),
+    ],
+)
+def test_ystr_extended_builder_rejects_period_and_count_rule(parts, message):
+    with pytest.raises(ValueError, match=message):
+        qualify_parts(message.split(":")[0], parts, {})
+
+
+def test_ystr_extended_builder_rejects_tract_over_ceiling():
+    # DYS469.2-like: a 102-bp CTT core widens past the 95-bp ceiling.
+    ref = _with_repeat(_random_chry(1), 1001, "CTT" * 34)
+    core = Core(1001, 1102, "HipSTR-references", 34.0)
+    with pytest.raises(ValueError, match="DYS469: widened tract of .* exceeds 95"):
+        qualify_parts("DYS469", [(core, 3)], {"hg38": ref})
+
+
+def test_ystr_extended_builder_rejects_overlapping_widened_parts():
+    # DYS546 .1/.2-like: two TTCC parts whose widened tracts share bases.
+    ref = _with_repeat(_random_chry(2), 1001, "TTCC" * 5)
+    parts = [
+        (Core(1001, 1012, "HipSTR-references", 3.0), 4),
+        (Core(1009, 1020, "HipSTR-references", 3.0), 4),
+    ]
+    with pytest.raises(ValueError, match="DYS546: widened parts overlap"):
+        qualify_parts("DYS546", parts, {"hg38": ref})
+
+
+def test_ystr_extended_builder_drops_locus_without_unique_placement(
+    tmp_path, monkeypatch
+):
+    ref38 = _with_repeat(
+        _with_repeat(_random_chry(3, 4000), 1001, "AGAT" * 10), 2501, "CAT" * 12
+    )
+    # hg19 carries a second copy of the CAT locus, so it has two placements.
+    hg19 = ref38 + _random_chry(4, 200) + ref38[2300:2750] + _random_chry(5, 200)
+    with pytest.raises(LocusDropped, match="DYS502: part 1 .* in hg19"):
+        qualify_parts(
+            "DYS502",
+            [(Core(2501, 2536, "HipSTR-references", 12.0), 3)],
+            {"hg38": ref38, "hg19": hg19},
+        )
+    table = tmp_path / "hipstr.bed"
+    table.write_text(
+        "chrY\t1001\t1040\t4\t10\tDYS453\nchrY\t2501\t2536\t3\t12\tDYS502\n"
+    )
+    digest = hashlib.sha256(table.read_bytes()).hexdigest()
+    monkeypatch.setitem(extended_builder.SOURCES["hipstr_hg38"], "sha256", digest)
+    monkeypatch.setattr(extended_builder, "SUBSET", ("DYS453", "DYS502"))
+    build_panel(table, {"hg38": ref38, "hg19": hg19}, tmp_path / "panel")
+    meta = json.loads((tmp_path / "panel/provenance.json").read_text())
+    assert list(meta["loci"]) == ["DYS453"]
+    assert meta["dropped_loci"] == {
+        "DYS502": "DYS502: part 1 has no unique placement in hg19"
+    }
+    rows = (tmp_path / "panel/markers.tsv").read_text().splitlines()
+    assert [row.split("\t")[0] for row in rows[1:]] == ["DYS453"]
 
 
 def test_ystr_extended_builder_rejects_unpinned_table(tmp_path):

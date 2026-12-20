@@ -483,9 +483,9 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).
 
-### Extended Y-STR panel (42-locus subset)
+### Extended Y-STR panel (47-locus subset)
 
-`--panel extended` adds 42 named HipSTR loci to the bundled Y-111 and
+`--panel extended` adds 47 named HipSTR loci to the bundled Y-111 and
 Yfiler Plus markers. The first ten are DYS453, DYS579, DYS536, DYS554,
 DYS478, DYS629, DYS488, DYS569, DYS545 and DYS480. The next 23 are DYS530,
 DYS581, DYS621, DYS559, DYS583, DYS567, DYS595, DYS574, DYS491, DYS499,
@@ -501,6 +501,15 @@ from hg38 divided by the repeat period. These nine are labelled
 Their provenance records the motif, the 1-based position and sequence of each
 substituted unit, and the counting rule. This is length-based counting, not a
 check that a sample has the reference interruption pattern.
+Four single-row cores made of motif blocks follow the same rule and label:
+DYS502, DYS558, DYS633 and DYS637. For example, DYS558 is `[TTTG]3 [TTTA]9`
+in hg38 and counts as 12. DYS526a, a pure `[CCTT]14` core, has the plain core
+label. The builder accepts a locus only if it is single copy, has one repeat
+period, an integer HipSTR count, a widened tract of at most 95 bases and
+exactly one placement on hg38, hg19 and T2T. A locus without a unique
+placement is dropped and listed with the reason under `dropped_loci` in the
+bundled provenance. Split compound loci that need a sum of several blocks are
+not included.
 `--panel all` includes these additions too. The default remains Y-111; it does
 not include or change these loci.
 
@@ -520,9 +529,9 @@ coverage can prevent calls. The reference spans and per-locus MIT licence and
 source are recorded in bundled provenance and in `run.json` for extended runs.
 No extra download or external caller is needed.
 
-This subset covers 42 of the 105 additional rights-cleared families
+This subset covers 47 of the 105 additional rights-cleared families
 identified in the research for [#2186 (extended Y-STRs)](https://github.com/WGSExtract/wgsextract-cli/issues/2186).
-The other 63, compound and multicopy qualification, population accuracy and
+The other 58, compound and multicopy qualification, population accuracy and
 vendor-numbering calibration remain future work. YSEQ indel-analyzer and
 YBrowse definitions remain excluded pending their licence review in
 [#2172 (source licences)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
