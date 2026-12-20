@@ -93,11 +93,11 @@
   color: var(--c-text-2);
   font-size: 12px;
 }
-.guided-more {
+.guided-disclosure {
   border-block-start: 1px solid var(--c-border);
   padding: 8px 0 0;
 }
-.guided-more summary,
+.guided-disclosure summary,
 .lineage-run summary {
   cursor: pointer;
   font-size: 13px;

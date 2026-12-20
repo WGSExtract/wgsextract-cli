@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpButton from "../components/HelpButton.svelte";
   import { message, plural } from "../locale.ts";
   import { text } from "../strings.ts";
   import { untrack } from "svelte";
@@ -328,8 +329,7 @@
     caveat={message("next.coverage.markerCaveat")}
   />
 
-  <details class="guided-more">
-    <summary>{message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}</summary>
+  <HelpButton label={message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}>
     <p>
       {message("next.ui.guided.dnaTest.testing-companies-such-as-andme-ancestrydna")}
     </p>
@@ -337,7 +337,7 @@
       {message("next.ui.guided.dnaTest.wgs-extract-builds-marker-tables-from")}
     </p>
     <p>{message("next.ui.guided.dnaTest.uploading-shares-the-person-s-genotypes")}</p>
-  </details>
+  </HelpButton>
 
   <form onsubmit={run}>
     <fieldset>

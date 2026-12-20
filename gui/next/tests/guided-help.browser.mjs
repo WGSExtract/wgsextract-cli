@@ -65,6 +65,15 @@ test(
     }
     await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).waitFor();
+    const manualSource = page.getByRole("region", { name: "Source file" });
+    await manualSource.getByRole("button", { name: "Mean depth", exact: true }).waitFor();
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/source.bam");
+    await manualSource.getByText(person.name, { exact: true }).waitFor();
+    assert.equal(await manualSource.getByRole("button", { name: "Mean depth", exact: true }).count(), 1);
+    await page.route(`${url}/v1/library*`, (route) =>
+      route.fulfill({ json: { people: [{ ...person, files: [] }], unassigned: [] } })
+    );
+    await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}`);
     await page
       .getByRole("region", { name: "Source file" })
       .getByRole("button", { name: "Mean depth", exact: true })

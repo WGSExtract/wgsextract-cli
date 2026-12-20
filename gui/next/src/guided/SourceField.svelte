@@ -182,7 +182,7 @@
     {/if}
     <div class="guided-source">
       <label for={`${labelId}-path`}>{label}</label>
-      {#if caveat}
+      {#if caveat && !matchedLibrarySource}
         <TermLink mode="tooltip" term="depth" definition={caveat}>
           <Info size={16} aria-hidden="true" />
           <span class="visually-hidden">{message("next.coverage.meanDepth")}</span>

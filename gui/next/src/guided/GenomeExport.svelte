@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpButton from "../components/HelpButton.svelte";
   import { untrack } from "svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { message } from "../locale.ts";
@@ -161,7 +162,7 @@
   </AllOptions>
 
   {#if path}
-    <details class="guided-more" open={Boolean(saved)}>
+    <details class="guided-disclosure" open={Boolean(saved)}>
       <summary>{message("next.ui.guided.genomeExport.saved-results")}</summary>
       {#if saved}
         <p>
@@ -186,8 +187,7 @@
   {/if}
 
   {#if !yfull}
-    <details class="guided-more">
-      <summary>{message("next.ui.guided.genomeExport.related-tools")}</summary>
+    <HelpButton label={message("next.ui.guided.genomeExport.related-tools")}>
       <ul>
         <li>
           <a href={relatedTool("diploid-consensus", "consensus/to-gvcf")}>{message("next.personTasks.dfastaToGvcf")}</a>
@@ -196,7 +196,7 @@
         <li><a href={relatedTool("dfasta-compare")}>{message("next.data.catalog.compare-dfasta")}</a></li>
         <li><a href={relatedTool("dfasta-phase")}>{message("next.data.catalog.trio-phase-dfasta")}</a></li>
       </ul>
-    </details>
+    </HelpButton>
   {/if}
 
   <GuidedRun {op} {params} {runs} {output} folderPrefix={kind} label={yfull ? message("next.yfull.action") : title} />
