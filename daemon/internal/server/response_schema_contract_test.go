@@ -478,6 +478,40 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 	}
 
 	structCases := []structContractCase{
+		// server package response DTOs, including generated envelopes
+		{name: "server.Health", defName: "Health", full: Health{OK: true, Version: "1.0.0"}, minimal: Health{}},
+		{
+			name:    "server.Jobs",
+			defName: "Jobs",
+			full:    Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}},
+			minimal: Jobs{Jobs: []jobs.JobSummary{}},
+		},
+		{
+			name:    "server.DetailedJobs",
+			defName: "DetailedJobs",
+			full:    DetailedJobs{Jobs: []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}},
+			minimal: DetailedJobs{Jobs: []jobs.JobDetail{}},
+		},
+		{
+			name:    "server.Operations",
+			defName: "Operations",
+			full:    Operations{Ops: []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}},
+			minimal: Operations{Ops: []jobs.OperationSummary{}},
+		},
+		{name: "server.JobHistoryRemoved", defName: "JobHistoryRemoved", full: JobHistoryRemoved{Removed: []string{"j1"}}, minimal: JobHistoryRemoved{Removed: []string{}}},
+		{
+			name:    "server.LibrarySuggestionEvidence",
+			defName: "LibrarySuggestionEvidence",
+			full:    LibrarySuggestionEvidence{PersonID: "p1", Confidence: "strong_similarity", SharedSites: 100, Chromosomes: 22, Relatedness: 0.5, OpposingGenotypes: 1},
+			minimal: LibrarySuggestionEvidence{Confidence: "strong_similarity"},
+		},
+		{
+			name:    "server.LibrarySuggestion",
+			defName: "LibrarySuggestion",
+			full:    LibrarySuggestion{Status: "insufficient_data", Reason: strPtr("panel_unavailable"), Compared: 1, Matches: []LibrarySuggestionEvidence{{PersonID: "p1", Confidence: "strong_similarity", SharedSites: 100, Chromosomes: 22, Relatedness: 0.5, OpposingGenotypes: 1}}, Incomplete: true},
+			minimal: LibrarySuggestion{Status: "no_match", Matches: []LibrarySuggestionEvidence{}},
+		},
+
 		// jobs package response DTOs
 		{name: "jobs.CoverageChromosome", defName: "CoverageChromosome", full: jobsCovChrom, minimal: jobs.CoverageChromosome{Name: "chr1"}},
 		{name: "jobs.CoverageSummary", defName: "CoverageSummary", full: jobsCovSum, minimal: jobs.CoverageSummary{JobID: "j1", Scope: "whole_file", Chromosomes: []jobs.CoverageChromosome{}}},
@@ -575,6 +609,8 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			minimal: library.Library{People: []library.LibraryPerson{}, Unassigned: []library.LibraryFile{}, Unlisted: []library.LibraryFile{}, Version: hex64},
 		},
 		{name: "library.LibraryAvatar", defName: "LibraryAvatar", full: libAvatar, minimal: libAvatar},
+		{name: "library.LibraryAvatarUpdate", defName: "LibraryAvatarUpdate", full: library.LibraryAvatarUpdate{Avatar: &libAvatar}, minimal: library.LibraryAvatarUpdate{Avatar: &library.LibraryAvatar{Path: "photo.jpg", MediaType: "image/jpeg", ETag: "etag-1"}}},
+		{name: "library.LibraryAvatarRemoval", defName: "LibraryAvatarRemoval", full: library.LibraryAvatarRemoval{Removed: true, Avatar: &libAvatar}, minimal: library.LibraryAvatarRemoval{Avatar: nil}},
 		{
 			name:    "library.LibraryBrowse",
 			defName: "LibraryBrowse",
@@ -729,8 +765,16 @@ func TestResponseSchemaValidatorCatchesDrift(t *testing.T) {
 		t.Fatal("expected string for boolean 'ok' to fail validation")
 	}
 	// Unknown extra fields must fail for an explicitly closed definition.
-	if err := validateAgainstSchemaDef(defs, "LibraryReadiness", decodeJSONUseNumber(t, map[string]any{"index": "missing", "extra_drift": 1})); err == nil {
-		t.Fatal("expected unexpected extra property to fail validation")
+	if closed, ok := defs["LibraryReadiness"]["additionalProperties"].(bool); !ok || closed {
+		t.Fatal("LibraryReadiness must explicitly set additionalProperties=false")
+	}
+	readiness := map[string]any{"index": "missing"}
+	if err := validateAgainstSchemaDef(defs, "LibraryReadiness", decodeJSONUseNumber(t, readiness)); err != nil {
+		t.Fatalf("valid LibraryReadiness fixture failed: %v", err)
+	}
+	readiness["extra_drift"] = 1
+	if err := validateAgainstSchemaDef(defs, "LibraryReadiness", decodeJSONUseNumber(t, readiness)); err == nil || !strings.Contains(err.Error(), `additionalProperties=false forbids "extra_drift"`) {
+		t.Fatalf("expected unexpected extra property to fail validation, got %v", err)
 	}
 	// Invalid enum value must fail.
 	if err := validateAgainstSchemaDef(defs, "LibraryFile", decodeJSONUseNumber(t, map[string]any{

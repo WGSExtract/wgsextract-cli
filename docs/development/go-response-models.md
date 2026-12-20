@@ -9,10 +9,14 @@ to check its outputs without writing. Generation uses only Python's standard
 library, not a Go schema tool or runtime validator.
 
 `tests/test_go_response_models.py` checks freshness, repeat generation, stale
-output detection and schema drift. The existing Go response contract fixtures
-in `daemon/internal/server/response_schema_contract_test.go` still validate full
-and minimal JSON values against the schema. Generated files include a digest of
-their selected definitions so constraint-only changes also require regeneration.
+output detection and schema drift. The Go response contract tests in
+`daemon/internal/server/response_schema_contract_test.go` compare struct JSON
+fields with schema properties, including generated envelopes, to catch Go-only
+fields even for open definitions. Full and minimal JSON fixtures also validate
+against the schema: unknown fields are rejected only where
+`additionalProperties: false` explicitly closes the definition; omitted
+`additionalProperties` permits them. Generated files include a digest of their
+selected definitions so constraint-only changes also require regeneration.
 
 ## Generated inventory
 
