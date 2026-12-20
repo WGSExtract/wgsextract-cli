@@ -1189,6 +1189,8 @@
 "next.data.field.before" = "Fichier de résultat antérieur (*.manifest.json)"  # i18n-source-hash:dea973ef
 "next.data.field.before-help" = "Choisissez le fichier .manifest.json de l’exécution antérieure, par exemple celui d’un rapport personnel précédent."  # i18n-source-hash:96f4a6a5
 "next.data.field.bin-size" = "Taille des intervalles (bases)"  # i18n-source-hash:e569352f
+"next.data.field.binary" = "Écrire un fichier cFASTA binaire (.bfa)"  # i18n-source-hash:09e1a177
+"next.data.field.binary-help" = "Écrire un fichier cFASTA binaire 8 bits compact (.bfa/.bfa.gz) au lieu de texte (.cfa/.cfa.gz) pour des comparaisons plus rapides."  # i18n-source-hash:3afb33b7
 "next.data.field.bins" = "Rapport par tranches de profondeur"  # i18n-source-hash:494ee40b
 "next.data.field.calibration-sex" = "Sexe de l’échantillon pour la calibration de chrX"  # i18n-source-hash:cb906393
 "next.data.field.calibration-sex-help" = "Remplace le sexe de l’échantillon utilisé pour calibrer chrX."  # i18n-source-hash:ff885634
@@ -1360,6 +1362,8 @@
 "next.data.field.mimalloc-help" = "Utilisé uniquement pour l’encodage CRAM 3.1 natif sous Windows avec une référence installée. Ailleurs, samtools fonctionne normalement."  # i18n-source-hash:7c613653
 "next.data.field.min-af" = "Fraction allélique minimale"  # i18n-source-hash:aa51a451
 "next.data.field.min-alt-reads" = "Lectures alternatives minimales"  # i18n-source-hash:36b12a42
+"next.data.field.min-cm" = "Longueur minimale de segment (cM)"  # i18n-source-hash:c0aff613
+"next.data.field.min-cm-help" = "Longueur minimale de segment partagé en centiMorgans à signaler lors de la comparaison de deux fichiers cFASTA."  # i18n-source-hash:d4b910a7
 "next.data.field.min-cpgs" = "CpG minimums par région"  # i18n-source-hash:c6adf577
 "next.data.field.min-cpgs-help" = "Nombre minimal de sites CpG valides requis pour résumer une région."  # i18n-source-hash:7a000821
 "next.data.field.min-mapq" = "Qualité d’alignement minimale"  # i18n-source-hash:3d690987

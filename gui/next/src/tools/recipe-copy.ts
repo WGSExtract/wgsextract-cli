@@ -38,6 +38,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   base_majority: ["next.data.field.base-majority", "next.data.field.base-majority-help"],
   batch_size: ["next.data.field.batch-size", "next.data.field.batch-size-help"],
   before: ["next.data.field.before", "next.data.field.before-help"],
+  binary: ["next.data.field.binary", "next.data.field.binary-help"],
   bootstrap: ["next.data.recipe.resampling-runs", "next.data.recipe.used-to-estimate-intervals-enter-zero"],
   by: ["next.data.recipe.target-regions-bed", "next.data.recipe.measure-coverage-per-bed-interval-instead"],
   cache: ["next.data.recipe.save-inspection-metrics", "next.data.recipe.save-these-metrics-so-later-inspections"],
@@ -136,6 +137,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
     "next.data.recipe.also-write-variants-rarer-than-this",
   ],
   max_distance: ["next.data.recipe.maximum-breakpoint-distance", "next.data.recipe.an-insertion-must-be-within-this"],
+  min_cm: ["next.data.field.min-cm", "next.data.field.min-cm-help"],
   min_cpgs: ["next.data.field.min-cpgs", "next.data.field.min-cpgs-help"],
   min_fraction: [
     "next.data.recipe.minimum-supporting-read-fraction",
