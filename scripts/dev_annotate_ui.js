@@ -18,6 +18,31 @@
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.textContent = `
+      .wgse-ann-layer {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        overflow: visible;
+        pointer-events: none;
+        z-index: 2147483647;
+      }
+      .wgse-ann-layer::backdrop { pointer-events: none; }
+      .wgse-ann-layer .wgse-ann-panel,
+      .wgse-ann-layer .wgse-ann-pick-banner,
+      .wgse-ann-layer .wgse-ann-bar-controls { pointer-events: auto; }
+      .wgse-ann-layer > .wgse-ann-bar-controls {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        margin: 0;
+        padding: 3px 8px;
+        background: #facc15;
+      }
       .wgse-ann-bar-controls {
         display: inline-flex;
         align-items: center;
@@ -285,7 +310,31 @@
     document.head.appendChild(style);
   }
 
+  let layerEl;
   let highlightEl, hoverTagEl, pickBannerEl, composerEl, queueEl, toastEl, toastTimer;
+
+  // A popover escapes stacking contexts, but must be inside a modal to escape inertness.
+  function syncOverlayLayer(promote = false) {
+    if (!layerEl) return;
+    const modal = document.activeElement?.closest("dialog:modal") ||
+      [...document.querySelectorAll("dialog:modal")].at(-1);
+    const parent = modal || document.body;
+    if (layerEl.parentElement !== parent) {
+      parent.appendChild(layerEl);
+    }
+    if (typeof layerEl.showPopover === "function") {
+      if (promote && layerEl.matches(":popover-open")) layerEl.hidePopover();
+      if (!layerEl.matches(":popover-open")) layerEl.showPopover();
+    }
+    const controls = document.querySelector(".wgse-ann-bar-controls");
+    const bar = document.querySelector('[data-testid="dev-build-bar"]');
+    // The app may already promote its bar into the modal; otherwise promote just our controls.
+    const controlsParent = modal && !modal.contains(bar) ? layerEl : bar;
+    if (controls && controlsParent && controls.parentElement !== controlsParent) {
+      const right = controlsParent.querySelector(".dev-build-bar-right");
+      controlsParent.insertBefore(controls, right);
+    }
+  }
   function ensureOverlay() {
     if (highlightEl) return;
     ensureStyles();
@@ -326,7 +375,12 @@
     toastEl.setAttribute("data-wgse-annotate-ui", "1");
     toastEl.setAttribute("role", "status");
 
-    document.body.append(highlightEl, hoverTagEl, pickBannerEl, composerEl, queueEl, toastEl);
+    layerEl = document.createElement("div");
+    layerEl.className = "wgse-ann-layer";
+    layerEl.setAttribute("popover", "manual");
+    layerEl.setAttribute("data-wgse-annotate-ui", "1");
+    layerEl.append(highlightEl, hoverTagEl, pickBannerEl, composerEl, queueEl, toastEl);
+    syncOverlayLayer();
   }
 
   function showToast(msg) {
@@ -483,8 +537,28 @@
     void openComposer(el);
   }
 
+  function onOwnUiEvent(e) {
+    if (!isOwnUi(e.target)) {
+      if (picking && e.type === "pointerdown") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+    // App outside-click handlers must not see annotation interactions, even in capture.
+    e.stopImmediatePropagation();
+    if (e.type === "click") {
+      const button = e.target.closest("button");
+      if (button && !button.disabled && button.closest('[data-wgse-annotate-ui="1"]')) {
+        e.preventDefault();
+        button.onclick?.call(button, e);
+      }
+    }
+  }
+
   function onGlobalKeyDown(e) {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && (picking || composerOpen || queueOpen)) {
+      e.stopImmediatePropagation();
       if (picking) {
         e.preventDefault();
         stopPicking();
@@ -497,6 +571,7 @@
       }
     } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "a") {
       e.preventDefault();
+      e.stopImmediatePropagation();
       if (picking) stopPicking();
       else startPicking();
     }
@@ -519,6 +594,7 @@
 
   function startPicking() {
     ensureOverlay();
+    syncOverlayLayer(true);
     closeComposer();
     closeQueue();
     picking = true;
@@ -757,6 +833,7 @@
 
   async function openQueue() {
     ensureOverlay();
+    syncOverlayLayer(true);
     closeComposer();
     stopPicking();
     const gen = ++panelGeneration;
@@ -876,8 +953,8 @@
   function mountBarButtons() {
     const bar = document.querySelector('[data-testid="dev-build-bar"]');
     if (!bar) return;
-    if (bar.querySelector(".wgse-ann-bar-controls")) return;
-    ensureStyles();
+    if (document.querySelector(".wgse-ann-bar-controls")) return;
+    ensureOverlay();
 
     const controls = document.createElement("span");
     controls.className = "wgse-ann-bar-controls";
@@ -920,12 +997,23 @@
     if (right) bar.insertBefore(controls, right);
     else bar.appendChild(controls);
 
+    syncOverlayLayer();
     updateBarButtons();
   }
 
   window.addEventListener("keydown", onGlobalKeyDown, true);
-  const observer = new MutationObserver(() => mountBarButtons());
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener("pointerdown", onOwnUiEvent, true);
+  window.addEventListener("click", onOwnUiEvent, true);
+  const observer = new MutationObserver(() => {
+    mountBarButtons();
+    syncOverlayLayer();
+  });
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["open"],
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
