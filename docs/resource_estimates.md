@@ -556,9 +556,11 @@ index (#2870). A BAI's linear index holds 8 bytes for every 16 kb window up to
 the last read on each contig, however few reads the BAM holds. The allowance
 is therefore never less than a BAI that reaches the end of every contig in the
 reference's `.fai`, with one bin per window, and never less than 64 KiB. For
-GRCh38's primary chromosomes that floor is about 6.7 MB. Without the `.fai`,
-CRAM output, the `sr` preset, short reads and other commands keep the shared
-1/100 allowance.
+GRCh38's primary chromosomes that floor is about 6.7 MB. #2870's HG003 ONT
+slice shows why: its 195,452,225 B BAM wrote a 1,513,680 B BAI, about 1/129,
+which 1/500 (524,817 B) under-reserved; the floor reserves about 4.4 times it.
+Without the `.fai`, CRAM output, the `sr` preset, short reads and other
+commands keep the shared 1/100 allowance.
 
 Chunked long-read realignment streams its sorted BAM into one reference group
 at a time when pysam 0.24.1 or newer is installed. It no longer writes a
@@ -575,7 +577,18 @@ sort while assembling. Each sort gets the spill estimate above for its own
 share of the input, merge allowance included (#2898). #2838's largest group
 spilled a measured 547 MB peak. Scaling the whole input's spill by the group's
 share would have reserved about 0.44–0.45 GB, a figure reconstructed from the
-saved group sizes because that run's `plan.contigs` wasn't kept.
+saved group sizes because that run's `plan.contigs` wasn't kept. The two forms
+differ only when the whole input's spill exceeds the merge allowance: #2870's
+smaller HG003 ONT slice stayed below it, so both reserved 132 MB for its
+largest group (3.1–3.4 times its groups' measured 20–39 MB spills). There,
+each group's input share stayed within 6% of its share of the measured
+spills. For #2838's estimate to have covered its group, that group's input
+share would have needed to exceed its share of the group bytes by 21–24%.
+
+Measured against these two slices, the estimates are 1.06–1.45 times the
+groups and final alignment, 1.18–2.98 times the largest chunk's mapping spill,
+1.39–3.37 times the assembly spill and 3.2–4.5 times the final BAI. The
+regressions cap them just above the larger ratio.
 
 `reads realign --tmp-dir` on another volume needs the spills there, and the output and
 FASTQ in the output directory. For the 103.7 GB HG002 ONT CRAM at `--threads 5

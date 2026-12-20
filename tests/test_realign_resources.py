@@ -1103,6 +1103,11 @@ def test_dry_run_index_allowance_matches_the_estimator_2870(
     assert (lengths is not None) == (preset != "sr" and output_format == "BAM")
 
 
+# Upper margins over measured assembly and mapping spills: the larger observed
+# estimate/measured ratio of #2838's HG002 slice (assembly 1.41x) and #2870's
+# HG003 slice (assembly 3.37x, mapping 2.98x), plus about 1% slack.
+_ASSEMBLY_SPILL_MARGIN = 3.4
+_MAPPING_SPILL_MARGIN = 3.0
 # #2838's largest level-1 group held 369,774,049 of 3,188,073,744 group bytes
 # (saved group sizes; its plan.contigs wasn't archived, so the input share is
 # approximated by the group share). Each contig here is a group of its own.
@@ -1140,4 +1145,51 @@ def test_2898_assembly_reserves_the_measured_largest_group_spill(
         sequences=[(f"c{n}", 100) for n in range(10)],
     ).chunk_phases
     measured = 547_480_474
-    assert measured <= assembly_spill <= measured * 3 // 2
+    assert measured <= assembly_spill <= measured * _ASSEMBLY_SPILL_MARGIN
+
+
+# #2870's HG003 ONT verification: ten 500 kb windows on chr2, chr6, chr11,
+# chr17 and chrX streamed into a 167,941,209 B BAM; plan.contigs as planned.
+_HG003_PLAN = ChunkPlan(
+    [],
+    [56_338_162, 59_888_940, 51_703_646],
+    {
+        "chr2": 38_771_901,
+        "chr6": 35_119_201,
+        "chr11": 37_649_441,
+        "chr17": 37_254_529,
+        "chrX": 19_135_676,
+    },
+)
+_GRCH38_PRIMARY = (
+    ("chr1", 248_956_422), ("chr2", 242_193_529), ("chr3", 198_295_559),
+    ("chr4", 190_214_555), ("chr5", 181_538_259), ("chr6", 170_805_979),
+    ("chr7", 159_345_973), ("chr8", 145_138_636), ("chr9", 138_394_717),
+    ("chr10", 133_797_422), ("chr11", 135_086_622), ("chr12", 133_275_309),
+    ("chr13", 114_364_328), ("chr14", 107_043_718), ("chr15", 101_991_189),
+    ("chr16", 90_338_345), ("chr17", 83_257_441), ("chr18", 80_373_285),
+    ("chr19", 58_617_616), ("chr20", 64_444_167), ("chr21", 46_709_983),
+    ("chr22", 50_818_468), ("chrX", 156_040_895), ("chrY", 57_227_415),
+)  # fmt: skip
+
+
+def test_2898_assembly_and_mapping_spills_bound_the_hg003_slice(tmp_path, monkeypatch):
+    # #2870 source: out/2870/verify-hg003/{plan.json,peaks.json,comparison.json}
+    # (50 ms samples, samtools sort -@1 -m16M, at 59c3ae91c). The largest
+    # group, chr2's (input share 0.23088), spilled 39,253,510 B; the largest
+    # group spill was chr11's 39,283,545 B; chunk 1 spilled 68,558,392 B.
+    # The whole input's spill is below the merge cap here, so the per-group
+    # reservation equals the pre-#2898 share-scaled one.
+    source = tmp_path / "slice.bam"
+    source.touch()
+    Volumes(monkeypatch).sizes[source] = 167_941_209
+    (_, mapping_spill), (_, assembly_spill) = realign_resources._long_read_disk(
+        str(source),
+        output_format="BAM",
+        threads="1",
+        memory="16M",
+        plan=_HG003_PLAN,
+        sequences=list(_GRCH38_PRIMARY),
+    ).chunk_phases
+    assert 39_283_545 <= assembly_spill <= 39_253_510 * _ASSEMBLY_SPILL_MARGIN
+    assert 68_558_392 <= mapping_spill <= 68_558_392 * _MAPPING_SPILL_MARGIN

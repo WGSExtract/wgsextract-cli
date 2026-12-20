@@ -1127,14 +1127,29 @@ def test_long_read_disk_bounds_measured_ont_slice_outputs_2870(
     # Keep both input normalizations; BAM-normalized groups are 1.18017x,
     # CRAM-normalized groups 1.14876x; final BAM is 1.09000x/1.06099x.
     # Actual-CRAM-normalized CRAM is 1.05821x; also check BAM normalization.
-    # 1.25x covers this observed variation without allowing the withdrawn
-    # two-window output calibration to return unnoticed.
     disk = resources.long_read_disk(
         input_name, input_bytes, output_format, 16 * 1024**2
     )
     measured_groups = 3_188_087_060
-    assert measured_groups <= disk.chunk_groups <= measured_groups * 5 // 4
-    assert measured_output <= disk.output <= measured_output * 5 // 4
+    assert measured_groups <= disk.chunk_groups <= measured_groups * _GROUPS_MARGIN
+    assert measured_output <= disk.output <= measured_output * _OUTPUT_MARGIN
+
+
+# Upper margins over the measured ONT slices' groups and final alignment: the
+# larger estimate/measured ratio of #2838's HG002 slice (groups 1.18x, BAM
+# 1.09x, CRAM 1.06x) and #2870's HG003 slice (groups 1.45x, BAM 1.34x), plus
+# about 4% slack. Both reject the withdrawn two-window output calibration.
+_GROUPS_MARGIN = 1.5
+_OUTPUT_MARGIN = 1.4
+
+
+def test_long_read_disk_bounds_measured_hg003_ont_slice_outputs_2870():
+    # #2870 source: out/2870/verify-hg003/{plan.json,peaks.json,comparison.json}:
+    # ten HG003 ONT windows streamed into a 167,941,209 B BAM, realigned to
+    # hs38 as BAM at 59c3ae91c.
+    disk = resources.long_read_disk("slice.bam", 167_941_209, "BAM", 16 * 1024**2)
+    assert 208_745_149 <= disk.chunk_groups <= 208_745_149 * _GROUPS_MARGIN
+    assert 195_452_225 <= disk.output <= 195_452_225 * _OUTPUT_MARGIN
 
 
 @pytest.mark.parametrize(
@@ -1194,12 +1209,29 @@ def test_long_read_index_bounds_measured_ont_slice_bam_index_2870(
 ):
     # #2838 source: wt-2838-final/out/2838/representative/measurements.json.
     # The final BAM's BAI was 2,133,848 B for 2,982,388,216 B of BAM (1/1398)
-    # on hs38. output/500 or the GRCh38 floor reserves about 3x that; 4x
-    # rejects the shared 1/100 (15x).
+    # on hs38. The GRCh38 floor reserves about 3.1x that.
     disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
     index = resources.long_read_index_bytes(disk.output, _GRCH38_PRIMARY_LENGTHS)
     measured = 2_133_848
-    assert measured <= index <= measured * 4
+    assert measured <= index <= measured * _INDEX_MARGIN
+
+
+def test_long_read_index_bounds_measured_hg003_ont_slice_bam_index_2870():
+    # #2870 source: out/2870/verify-hg003/{peaks.json,comparison.json}. The
+    # final BAI was 1,513,680 B for 195,452,225 B of BAM, 1/129: output/500
+    # (524,817 B) under-reserved it. The 50 ms samples saw 1,858,952 B while
+    # it was written. The GRCh38 floor reserves 4.41x the final BAI (4.45x
+    # with all 195 hs38 contigs).
+    disk = resources.long_read_disk("slice.bam", 167_941_209, "BAM", 16 * 1024**2)
+    index = resources.long_read_index_bytes(disk.output, _GRCH38_PRIMARY_LENGTHS)
+    assert math.ceil(disk.output / 500) < 1_513_680
+    assert 1_858_952 <= index <= 1_513_680 * _INDEX_MARGIN
+
+
+# Upper margin over measured long-read BAIs: the larger estimate/measured ratio
+# of #2838's HG002 slice (3.16x) and #2870's HG003 slice (4.45x with hs38's
+# 195 contigs), plus about 1% slack; it rejects the shared 1/100 (15x HG002).
+_INDEX_MARGIN = 4.5
 
 
 # GRCh38 chr1-22, X and Y.
