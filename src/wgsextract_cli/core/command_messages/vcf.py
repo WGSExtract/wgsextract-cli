@@ -24,7 +24,7 @@ LOG_MESSAGES = {
     "vcf_filtering": "Filtering {input} to {output}",
     "vcf_trio_analysis": "Performing Trio Analysis ({mode}) to {output}",
     "vcf_trio_complete": "Trio analysis complete. Results: {output}",
-    "vcf_calling_cnv": "Calling CNVs using delly to {output}",
+    "vcf_calling_cnv": "Calling CNVs using {caller} to {output}",
     "vcf_calling_sv": "Calling SVs using {caller} to {output}",
     "vcf_calling_freebayes": "Calling variants using freebayes to {output}",
     "vcf_generating_dict": "GATK .dict file not found. Generating...",

@@ -131,6 +131,7 @@ DEEPVARIANT_MODELS = (
 
 
 SV_CALLERS = ("delly", "pbsv", "sniffles")
+CNV_CALLERS = ("delly", "cnvpytor", "spectre")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -144,19 +145,60 @@ class _CallerParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class CallCnvParams(_CallerParams):
-    """Call copy-number variants with delly into ``cnv.vcf.gz``."""
+    """Call copy-number variants into ``cnv.vcf.gz`` (delly),
+    ``cnv.cnvpytor.vcf.gz`` (CNVpytor) or ``cnv.spectre.vcf.gz`` (Spectre).
+
+    ``caller`` picks the tool; otherwise Spectre for ONT/PacBio input (detected
+    or flagged) and long reads, else delly. The ``caller_reason`` metric says
+    why.
+    """
 
     COMMAND = "call cnv"
 
     region: str | None = _structural_region_param(
         "One region, a comma-separated list, or a BED file."
     )
+    caller: str | None = param(
+        None,
+        help="CNV caller to use (default: spectre for ONT, PacBio or "
+        "--long-read, detected or flagged; else delly).",
+        choices=CNV_CALLERS,
+    )
+    pacbio: bool = param(
+        False,
+        help="PacBio long-read data: use Spectre (detected PacBio selects it "
+        "automatically).",
+        action="store_true",
+    )
+    ont: bool = param(
+        False,
+        help="Oxford Nanopore data: use Spectre (detected ONT selects it "
+        "automatically).",
+        action="store_true",
+    )
+    long_read: bool = param(
+        False,
+        help="Long-read data from any platform: use Spectre.",
+        action="store_true",
+    )
+    vcf_input: Path | None = param(
+        None,
+        help="Optional SNV VCF for B-allele frequency / LOH analysis "
+        "(CNVpytor, Spectre).",
+        path="file",
+    )
+    bin_size: int | None = param(
+        None,
+        help="Bin size in bp for CNVpytor (default: 10000; multiple of 100).",
+    )
     map: str | None = param(
         None,
         help="Deprecated and ignored: Delly 2 no longer uses mappability maps.",
         flags=("-M", "--map"),
     )
-    ploidy: int | None = param(None, help="Baseline ploidy for delly cnv (default: 2)")
+    ploidy: int | None = param(
+        None, help="Baseline ploidy for delly or Spectre (default: 2)"
+    )
     qc_min_depth: float | None = depth_param()
 
 
@@ -254,7 +296,8 @@ class CallAllParams(_CallerParams):
     types: str = param(
         "snp,indel",
         help="Comma-separated variant types to call: snp and indel (bcftools), "
-        "sv (as call sv picks the caller) and cnv (Delly). Default: snp,indel.",
+        "sv (as call sv picks the caller) and cnv (as call cnv picks the "
+        "caller). Default: snp,indel.",
         metavar="LIST",
         cli_type=_call_types_arg,
     )
@@ -285,6 +328,12 @@ class CallAllParams(_CallerParams):
         help="SV caller (default: as call sv picks: sniffles for ONT or long "
         "reads, pbsv/sniffles for PacBio, else delly).",
         choices=SV_CALLERS,
+    )
+    cnv_caller: str | None = param(
+        None,
+        help="CNV caller (default: as call cnv picks: spectre for ONT, PacBio "
+        "or long reads, else delly).",
+        choices=CNV_CALLERS,
     )
     pacbio: bool = param(
         False, help="PacBio HiFi/CCS data, as for call sv.", action="store_true"

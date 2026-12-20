@@ -195,6 +195,7 @@ __all__ = [
 
 # The stages of a CPU DeepVariant run, and of its step journal.
 from wgsextract_cli.api._specs.call_variants import CALL_TYPES as CALL_TYPES
+from wgsextract_cli.api._specs.call_variants import CNV_CALLERS as CNV_CALLERS
 from wgsextract_cli.api._specs.call_variants import (
     DEEPVARIANT_MODELS as DEEPVARIANT_MODELS,
 )
