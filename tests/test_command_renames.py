@@ -3732,11 +3732,12 @@ def test_2836_reference_dataset_imports_use_current_implementations() -> None:
             f"{former_package.replace('.', '/')}/{module}.py",
         )
     )
+    # Literal paths: an f-string here reads as the move-blocking input src/*/*.py.
     compatibility_paths = {
-        *(
-            f"src/{former_package.replace('.', '/')}/{module}.py"
-            for module in moved_modules
-        ),
+        "src/wgsextract_cli/commands/ref/acmg_data.py",
+        "src/wgsextract_cli/commands/ref/cytobands.py",
+        "src/wgsextract_cli/commands/ref/gtex.py",
+        "src/wgsextract_cli/commands/ref/regulatory.py",
         "tests/test_task_parameter_pickle_compatibility.py",
     }
     for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
