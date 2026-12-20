@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -165,6 +166,39 @@ func TestRescueMissedMate(t *testing.T) {
 		t.Fatalf("mates escaped: opts %d, escaped bytes %d, %v", b.opts, b.cols[bases].size, err)
 	}
 	roundTrip(t, data, ref, mates[0].String(), mates[1].String())
+}
+
+// After 2^32 index builds the generation wraps. Buckets filled from a long
+// window in an earlier cycle must not look live in a shorter window, where
+// their chain offsets would point past the indexed bases.
+func TestRescueGenerationWrap(t *testing.T) {
+	rng := rand.New(rand.NewPCG(12, 5))
+	random := func(n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = "ACGT"[rng.IntN(4)]
+		}
+		return b
+	}
+	var x rescueIndex
+	x.window = random(2*rescueWindow + 151)
+	x.build()
+	read := bytes.Clone(x.window[1800:1951])
+	if d, m := x.best(read); d != 1800 || m != 0 {
+		t.Fatalf("fixture: diagonal %d with %d mismatches", d, m)
+	}
+	x.generation = math.MaxUint32
+	short := random(200)
+	for range 2 {
+		x.window = short
+		x.build()
+	}
+	if d, _ := x.best(read); d >= 0 {
+		t.Fatalf("matched a bucket from the earlier window at %d", d)
+	}
+	if x.generation != 2 {
+		t.Fatalf("generation %d after wrap, want 2", x.generation)
+	}
 }
 
 // A later repeat copy wins the sampled seed slots, so the seed hit for the

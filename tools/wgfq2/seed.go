@@ -326,6 +326,41 @@ type rescueIndex struct {
 
 func rescueBucket(code uint32) int { return int(code * 0x9e3779b1 >> 20) }
 
+// Index the 12-mers of x.window. A bucket is live only when its stamp
+// equals the current generation, so the generation must never repeat while
+// a stale stamp could still match: on wrap, clear every stamp.
+func (x *rescueIndex) build() {
+	if x.generation++; x.generation == 0 {
+		clear(x.stamp[:])
+		x.generation = 1
+	}
+	x.next = slices.Grow(x.next[:0], len(x.window))[:len(x.window)]
+	x.codes = slices.Grow(x.codes[:0], len(x.window))[:len(x.window)]
+	var code uint32
+	valid := 0
+	for k, c := range x.window {
+		v := baseRank[c]
+		x.next[k] = -1
+		if v >= 4 {
+			valid = 0
+			continue
+		}
+		code = (code<<2 | uint32(v)) & (1<<(2*rescueK) - 1)
+		if valid++; valid < rescueK {
+			continue
+		}
+		at := k + 1 - rescueK
+		x.codes[at] = code
+		b := rescueBucket(code)
+		if x.stamp[b] != x.generation {
+			x.stamp[b] = x.generation
+			x.head[b] = -1
+		}
+		x.next[at] = x.head[b]
+		x.head[b] = int32(at)
+	}
+}
+
 // Find the best diagonal of seq against the indexed window by 12-mer votes,
 // keeping the few most supported diagonals for an exact mismatch count.
 func (x *rescueIndex) best(seq []byte) (int, int) {
@@ -427,32 +462,7 @@ func (r *reference) rescue(seq, dst []byte, anchor int) (prediction, error) {
 	if err := r.copyAt(x.window, from); err != nil {
 		return prediction{}, err
 	}
-	x.generation++
-	x.next = slices.Grow(x.next[:0], len(x.window))[:len(x.window)]
-	x.codes = slices.Grow(x.codes[:0], len(x.window))[:len(x.window)]
-	var code uint32
-	valid := 0
-	for k, c := range x.window {
-		v := baseRank[c]
-		x.next[k] = -1
-		if v >= 4 {
-			valid = 0
-			continue
-		}
-		code = (code<<2 | uint32(v)) & (1<<(2*rescueK) - 1)
-		if valid++; valid < rescueK {
-			continue
-		}
-		at := k + 1 - rescueK
-		x.codes[at] = code
-		b := rescueBucket(code)
-		if x.stamp[b] != x.generation {
-			x.stamp[b] = x.generation
-			x.head[b] = -1
-		}
-		x.next[at] = x.head[b]
-		x.head[b] = int32(at)
-	}
+	x.build()
 	forward, forwardMismatches := x.best(seq)
 	x.reversed = append(x.reversed[:0], seq...)
 	reverseComplement(x.reversed)
