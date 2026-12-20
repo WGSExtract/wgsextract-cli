@@ -80,6 +80,11 @@ repos:
         entry: pixi run ruff format
         language: system
         types_or: [python, pyi]
+      - id: gofmt
+        name: gofmt check (via pixi)
+        entry: pixi run -e dev -x python scripts/ci_gofmt.py
+        language: system
+        files: ^daemon/.*\.go$
       - id: actionlint
         name: actionlint
         entry: python scripts/run_actionlint.py
