@@ -372,3 +372,76 @@ def test_1281_version_bump_is_read_from_toml_not_one_line_layout(
 
     assert run(notes, "check", "--base", "main") == 1
     assert "version becomes 0.9.0" in capsys.readouterr().err
+
+
+def test_github_body_pins_relative_links_without_changing_source(
+    tmp_path: Path,
+) -> None:
+    notes = notes_dir(tmp_path, {})
+    source = notes / "v0.17.2.md"
+    body = (
+        "# WGS Extract 0.17.2\n\n"
+        "[Earlier](v0.17.0.md) and [API](../api.md#commands).\n"
+        "[Native](../../native/deepvariant/README.md).\n"
+        '[Reference][guide]\n\n[guide]: ../configuration.md "Settings"\n'
+        "[Web](https://wgse.bio/) [Section](#fixes) <https://wgse.bio/>\n"
+        "`[Example](../example.md)`\n"
+        "```markdown\n[Example](../example.md)\n```\n"
+    )
+    source.write_text(body, encoding="utf-8")
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "github-body", "v0.17.2", "--output", str(output)) == 0
+
+    expected = (
+        "# WGS Extract 0.17.2\n\n"
+        "[Earlier](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/release-notes/v0.17.0.md) and "
+        "[API](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/api.md#commands).\n"
+        "[Native](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/native/deepvariant/README.md).\n"
+        '[Reference][guide]\n\n[guide]: https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/configuration.md "Settings"\n'
+        "[Web](https://wgse.bio/) [Section](#fixes) <https://wgse.bio/>\n"
+        "`[Example](../example.md)`\n"
+        "```markdown\n[Example](../example.md)\n```\n"
+    )
+    assert output.read_text(encoding="utf-8") == expected
+    assert source.read_text(encoding="utf-8") == body
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            '[Space](<../a guide.md#section> "Title")',
+            '[Space](<https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/a%20guide.md#section> "Title")',
+        ),
+        (
+            "[Brackets](../guide_(old).md)",
+            "[Brackets](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/guide_(old).md)",
+        ),
+        (
+            '<a href="/docs/api.md">API</a> ![Image](../image.png)',
+            '<a href="https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/api.md">API</a> '
+            "![Image](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/image.png)",
+        ),
+        (
+            "[Mail](mailto:help@example.com) [Site](//wgse.bio/)\n"
+            "~~~markdown\n[Example](../example.md)\n~~~\n",
+            "[Mail](mailto:help@example.com) [Site](//wgse.bio/)\n"
+            "~~~markdown\n[Example](../example.md)\n~~~\n",
+        ),
+    ],
+)
+def test_github_body_preserves_markdown_link_syntax(body: str, expected: str) -> None:
+    from scripts.release_notes import github_body
+
+    assert github_body(body, "v0.17.2") == expected
+
+
+def test_github_body_refuses_to_overwrite_relative_source(tmp_path: Path) -> None:
+    notes = notes_dir(tmp_path, {})
+    source = notes / "v0.17.2.md"
+    body = "[Earlier](v0.17.0.md)\n"
+    source.write_text(body, encoding="utf-8")
+
+    assert run(notes, "github-body", "v0.17.2", "--output", str(source)) == 1
+    assert source.read_text(encoding="utf-8") == body

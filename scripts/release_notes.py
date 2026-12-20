@@ -8,6 +8,7 @@ sections, each a `## Section` heading followed by a `- ` list of entries.
 
   python scripts/release_notes.py check [--base REF]
   python scripts/release_notes.py assemble X.Y.Z
+  python scripts/release_notes.py github-body vX.Y.Z --output out/release-body.md
 
 `assemble` writes docs/release-notes/vX.Y.Z.md and adds a dated release to
 gui/docs/CHANGELOG.md, then deletes the fragments. The release PR adds a
@@ -25,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import quote, urljoin, urlsplit
 
 if TYPE_CHECKING or __package__:
     from scripts.maintainer_git import git_text
@@ -327,6 +329,36 @@ def assemble(notes: Path, requested: str, changelog: Path | None) -> Path:
     return output
 
 
+def github_body(body: str, tag: str) -> str:
+    """Pin note links to the release tree, without altering Markdown sources."""
+    base = REPOSITORY_URL + "/blob/" + tag + "/"
+    destination = re.compile(
+        r"(?P<prefix>\]\(\s*<?|^\s*\[[^\]\n]+\]:\s*<?|(?:href|src)=[\"'])"
+        r"(?P<target>(?<=<)[^>\n]+|(?:[^\s)>\"'(]|\([^()\n]*\))+)",
+        re.MULTILINE,
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        target = match["target"]
+        if target.startswith(("#", "//")) or urlsplit(target).scheme:
+            return match[0]
+        relative = urljoin("docs/release-notes/", target)
+        absolute = base + quote(relative.lstrip("/"), safe="/%#?=&:+,@!~*'()")
+        return match["prefix"] + absolute
+
+    # Code examples are text, not links. Preserve fenced and inline code verbatim.
+    code = re.compile(
+        r"(^`{3,}[^\n]*\n.*?^`{3,}[^\n]*(?:\n|$)"
+        r"|^~{3,}[^\n]*\n.*?^~{3,}[^\n]*(?:\n|$)|`+[^`\n]*`+)",
+        re.MULTILINE | re.DOTALL,
+    )
+    parts = code.split(body)
+    return "".join(
+        part if index % 2 else destination.sub(replace, part)
+        for index, part in enumerate(parts)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -342,7 +374,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     build = commands.add_parser("assemble", help="Write vX.Y.Z.md from fragments.")
     build.add_argument("version", help="Release version, X.Y.Z")
+    publish = commands.add_parser(
+        "github-body", help="Write tag-pinned absolute links for GitHub publication."
+    )
+    publish.add_argument("tag", help="Release tag, vX.Y.Z")
+    publish.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "github-body":
+        if not args.tag.startswith("v") or VERSION.fullmatch(args.tag) is None:
+            parser.error("github-body requires a vX.Y.Z release tag")
+        source = args.notes_dir / (args.tag + ".md")
+        try:
+            if args.output.resolve() == source.resolve():
+                raise ValueError(
+                    "GitHub body output must not overwrite the notes source"
+                )
+            args.output.write_text(
+                github_body(source.read_text(encoding="utf-8"), args.tag),
+                encoding="utf-8",
+            )
+        except (OSError, ValueError) as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
     changelog = args.gui_changelog
     if changelog is None and args.notes_dir == NOTES:
         changelog = GUI_CHANGELOG
