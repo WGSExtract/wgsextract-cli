@@ -38,13 +38,11 @@ from wgsextract_cli.core.ref_library.bounded import (
     realign_library_reference,
     resolve_bounded_realign_source,
 )
+from wgsextract_cli.core.ref_library.catalog import genome_id_fasta
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import (
-    DEFAULT_LIBRARY_OPERATIONS,
     ReferenceSelection,
-    default_library_root,
-    default_library_signature,
     library_roots,
     reference_search_dirs,
     resolve_metadata_reference,
@@ -101,20 +99,15 @@ _DFASTA_LIBRARY_FIRST_OPERATIONS = frozenset(
 )
 
 
+# Commands whose explicit --ref may be a genome ID from `ref list` (#2859).
+_GENOME_ID_REF_OPERATIONS = frozenset({"inspect", "qc/coverage"})
+
+
 def _disclosed_reference(
-    specified: Path | None,
-    md5_sig: str | None,
-    header: str,
-    input_path: Path | None,
-    *,
-    matching_only: bool = False,
+    specified: Path | None, md5_sig: str | None, header: str, input_path: Path | None
 ) -> ReferenceSelection:
     selection = resolve_metadata_reference(
-        specified,
-        md5_sig=md5_sig,
-        header=header,
-        input_path=input_path,
-        matching_only=matching_only,
+        specified, md5_sig=md5_sig, header=header, input_path=input_path
     )
     if selection.unconfirmed is None:
         return selection
@@ -124,7 +117,6 @@ def _disclosed_reference(
         header=header,
         input_path=input_path,
         probe=DISCLOSURE_PROBE,
-        matching_only=matching_only,
     )
 
 
@@ -171,7 +163,7 @@ def _online_only_reference_files(
 
 
 def _reference_folders(
-    op_name: str, specified: Path | None, input_path: Path | None
+    op_name: str, specified: Path | None, input_path: Path
 ) -> tuple[list[str], Path | None]:
     """The folders the worker selects its FASTA from, and the input whose
     manifest may name one: ``reads realign`` decodes a CRAM with a FASTA
@@ -190,15 +182,12 @@ def _worker_references(
     params: Params,
     specified: Path | None,
     header: str,
-    input_path: Path | None,
+    input_path: Path,
     *,
     alignment: bool,
-    matching_only: bool = False,
 ) -> list[ReferenceSelection]:
-    """Each FASTA the worker may select for the input, or the bound that
-    left it unconfirmed; ``input_path`` is None for a worker that searches
-    nothing beside its input, and ``matching_only`` for one that takes only
-    a FASTA matching the input's signature."""
+    """Each FASTA the worker may select for ``input_path``, or the bound that
+    left it unconfirmed."""
     if op_name == "reads/realign":
         # --ref, disclosed as given, when it encodes the CRAM; else the
         # library's FASTA. --input-ref is a FASTA, or the job fails.
@@ -213,18 +202,13 @@ def _worker_references(
         return selections
     # The worker's ReferenceLibrary, with and without the input (base_args()
     # passes none); a VCF's worker may pass its signature or none.
-    signature: str | None = calculate_bam_md5("", header=header)
-    if alignment and op_name in DEFAULT_LIBRARY_OPERATIONS:
-        signature = default_library_signature(signature)
-    signatures = {signature}
+    signatures: set[str | None] = {calculate_bam_md5("", header=header)}
     if not alignment:
         signatures.add(None)
     return [
-        _disclosed_reference(
-            specified, md5_sig, header, candidate_input, matching_only=matching_only
-        )
+        _disclosed_reference(specified, md5_sig, header, candidate_input)
         for md5_sig in signatures
-        for candidate_input in dict.fromkeys((None, input_path))
+        for candidate_input in (None, input_path)
     ]
 
 
@@ -289,28 +273,6 @@ def _has_local_dfasta_header(path: Path) -> bool:
             path
         )  # Only the bounded first-header probe.
     return False
-
-
-def _run_info_alignment_kind(path: Path) -> str | None:
-    """The kind an ``inspect`` or ``qc coverage`` input without a BAM, CRAM
-    or other known suffix has as an alignment: ``bam`` or ``cram`` by its
-    first bytes, read only from a local file inside read scope
-    (``detect_input_kind``), or ``alignment`` when admission can't read its
-    header: a SAM, or an online-only file of unknown kind. None for any
-    other input."""
-    from wgsextract_cli.core.alignment._index_sidecars import alignment_format
-    from wgsextract_cli.core.input_kinds import detect_input_kind, input_kind_by_suffix
-
-    if path.suffix.casefold() in {".bam", ".cram"}:
-        return None  # Handled by suffix.
-    by_suffix = input_kind_by_suffix(path)
-    if by_suffix not in (None, "alignment") or not read_scope.may_follow(path):
-        return None
-    if is_cloud_offline_path(path):
-        return "alignment" if path.is_file() else None
-    if detect_input_kind(path) != "alignment":
-        return None
-    return alignment_format(path) or "alignment"
 
 
 def _genomic_header(path: Path, kind: str) -> str:
@@ -480,6 +442,14 @@ def online_only_input_entries(
                     path = Path(expand_path(path))
                 if (
                     field.name == "ref"
+                    and op_name in _GENOME_ID_REF_OPERATIONS
+                    and params.explicitly_set("ref")
+                ):
+                    # The worker reads a genome ID's FASTA as an explicit one.
+                    named = genome_id_fasta(str(path))
+                    path = named.fasta if named else path
+                if (
+                    field.name == "ref"
                     and params.COMMAND == "ref index"
                     and getattr(params, "dense_sa", False)
                 ):
@@ -618,24 +588,13 @@ def online_only_input_entries(
                             record("ref", candidate)
                         for bound in unlisted:
                             unconfirmed_references.setdefault(bound)
-                # inspect and qc coverage read an alignment of any name.
-                run_info_kind = (
-                    _run_info_alignment_kind(path)
-                    if not dfasta
-                    and field.name == "input"
-                    and op_name in DEFAULT_LIBRARY_OPERATIONS
-                    else None
-                )
                 if dfasta or (
-                    run_info_kind is None
-                    and check_dfasta
+                    check_dfasta
                     and op_name in {"inspect", "consensus/compare", "consensus/hfasta"}
                 ):
                     continue
                 suffix = path.suffix.casefold()
-                if run_info_kind is not None:
-                    kind = run_info_kind
-                elif suffix in {".bam", ".cram", ".bcf"}:
+                if suffix in {".bam", ".cram", ".bcf"}:
                     kind = suffix[1:]
                 elif is_vcf_path(path) or path.name.casefold().endswith(
                     (".gvcf", ".gvcf.gz", ".gvcf.bgz")
@@ -644,15 +603,13 @@ def online_only_input_entries(
                 else:
                     kind = None
                 if kind is not None:
-                    if (
-                        not references_only or reference_argument
-                    ) and kind != "alignment":
+                    if not references_only or reference_argument:
                         for idx in index_paths(path, kind):
                             record(field.name, Path(idx))
                     if read_scope.may_follow(path) and path.is_file():
                         (
                             online_only_genomic
-                            if is_cloud_offline_path(path) or kind == "alignment"
+                            if is_cloud_offline_path(path)
                             else genomic_inputs
                         ).append((path, kind))
                 elif (not references_only or reference_argument) and is_fasta_path(
@@ -732,21 +689,8 @@ def online_only_input_entries(
                     and getattr(params, "engine", None) == "variantqc"
                 ):
                     specified = Path(resolve_reference_library())
-                # Each input's reference root, and the input whose folder
-                # the worker also searches.
-                input_roots: dict[Path, tuple[Path | None, Path | None]] = {}
                 for input_path, kind in (*genomic_inputs, *online_only_genomic):
-                    alignment = kind in {"bam", "cram", "alignment"}
-                    root = specified
-                    beside: Path | None = input_path
-                    matching_only = False
-                    if alignment and op_name in DEFAULT_LIBRARY_OPERATIONS:
-                        # As run_info_reference: nothing beside the input,
-                        # and only a matching FASTA from the default library.
-                        library, matching_only = default_library_root(specified)
-                        root = Path(library) if library is not None else None
-                        beside = None
-                    input_roots[input_path] = (root, beside)
+                    alignment = kind in {"bam", "cram"}
                     if (
                         (
                             kind == "bam"
@@ -761,10 +705,8 @@ def online_only_input_entries(
                     ):
                         continue
                     if (input_path, kind) in online_only_genomic:
-                        # Reading its header would download it, or admission
-                        # can't read this kind's header (a SAM, or an
-                        # online-only file of unknown kind), so the worker's
-                        # FASTA is unknown.
+                        # Reading its header would download it, so the
+                        # worker's FASTA is unknown.
                         unconfirmed_inputs.setdefault(input_path, input_path)
                         continue
                     header = _genomic_header(input_path, kind)
@@ -773,11 +715,10 @@ def online_only_input_entries(
                     for selection in _worker_references(
                         op_name,
                         params,
-                        root,
+                        specified,
                         header,
-                        beside,
+                        input_path,
                         alignment=alignment,
-                        matching_only=matching_only,
                     ):
                         if selection.fasta is not None:
                             for candidate in online_only_fasta_candidates(
@@ -792,10 +733,7 @@ def online_only_input_entries(
                 # The worker's FASTA is unknown: name every one it may use.
                 for input_path in unconfirmed_inputs:
                     files, unlisted = _online_only_reference_files(
-                        *_reference_folders(
-                            op_name,
-                            *input_roots.get(input_path, (specified, input_path)),
-                        )
+                        *_reference_folders(op_name, specified, input_path)
                     )
                     if unlisted:
                         # Keep marker-only disclosure for the non-dFASTA path.

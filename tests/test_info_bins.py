@@ -271,12 +271,7 @@ def test_cram_bins_require_a_usable_explicit_reference(
     tmp_path, monkeypatch, directory_ref
 ):
     from wgsextract_cli.commands.qc import bins
-    from wgsextract_cli.core import runtime
 
-    # An empty default library, so no installed genome can decode the CRAM.
-    empty_default = tmp_path / "empty-default-library"
-    empty_default.mkdir()
-    monkeypatch.setattr(runtime, "shared_data_root", lambda: empty_default)
     reference = _write_fasta_and_fai(tmp_path / "reference.fa", {"chrY": "AAAA"})
     cram = _write_alignment(
         ["@SQ\tSN:chrY\tLN:4", "read\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"],

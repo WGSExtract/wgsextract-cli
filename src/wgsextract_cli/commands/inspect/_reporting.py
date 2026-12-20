@@ -231,11 +231,13 @@ def _record_unread_reads(data: dict[str, Any]) -> None:
         needed = f"the {model} reference" if known else "its reference genome"
         code = _catalog_code(data.get("md5_signature"), data.get("suggested_ref_file"))
         install = f"ref get {code}" if code else "ref get"
+        # A genome ID names the installed genome (#2859).
+        then = f" and pass --ref {code}," if code else ""
         warn(
             "cram_reference_missing",
             f"Could not read the reads in {name}: {needed} is not installed. "
-            f"Install it from Reference Data (wgsextract {install}) or pass "
-            "--ref with its FASTA. Read length, pairing, insert size, "
+            f"Install it from Reference Data (wgsextract {install}){then} or "
+            "pass --ref with its FASTA. Read length, pairing, insert size, "
             "sequencer and duplicates are unknown until then.",
             reference_model=model if known else None,
         )

@@ -1,7 +1,7 @@
-"""`inspect --input sample.cram` with the CRAM's reference genome in the library
-(#2859: an hs37 CRAM said "the hs37 reference is not installed" after
-`ref get hs37`; `--ref hs37d5` was ignored; `--ref bla-bla-bla` was accepted
-once a metrics cache existed)."""
+"""`inspect --input sample.cram --ref <genome id>` (#2859: an hs37 CRAM said
+"the hs37 reference is not installed" after `ref get hs37`; `--ref hs37d5` was
+ignored; `--ref bla-bla-bla` was accepted once a metrics cache existed).
+Automatic use of installed references with no `--ref` is #2886."""
 
 import json
 import random
@@ -129,23 +129,19 @@ def _inspect(capsys, cram: Path, *options: str) -> tuple[int, dict]:
     return _run(capsys, "inspect", "--input", str(cram), *options)
 
 
-def _warnings(result: dict) -> str:
-    return " ".join(w["message"] for w in result.get("warnings", []))
-
-
-def test_installed_library_genome_decodes_a_cram_without_ref(hs37_cram, capsys):
+def test_no_ref_keeps_the_not_installed_warning_naming_the_genome_id(hs37_cram, capsys):
+    """With no --ref and no reference_library, inspect searches no library,
+    as before #2859; the warning names the genome ID to pass as --ref."""
     code, result = _inspect(capsys, hs37_cram)
 
     assert code == 0, result
-    assert "not installed" not in _warnings(result)
-    assert result["metrics"]["avg_read_len"] == 50
-
-
-def test_installed_library_genome_serves_detailed_mode(hs37_cram, capsys):
-    code, result = _inspect(capsys, hs37_cram, "--detailed")
-
-    assert code == 0, result
-    assert "not installed" not in json.dumps(result)
+    assert not result["metrics"].get("avg_read_len")
+    assert result["provenance"]["reference"] is None
+    warning = next(
+        w for w in result["warnings"] if w["code"] == "cram_reference_missing"
+    )
+    assert "the hs37 reference is not installed" in warning["message"]
+    assert "ref get hs37) and pass --ref hs37," in warning["message"]
 
 
 def test_ref_genome_id_selects_the_installed_genome(hs37_cram, capsys):
@@ -234,35 +230,52 @@ def test_ref_genome_id_resolves_in_reference_fasta_library(hs37_cram, capsys, tm
     assert result["metrics"]["avg_read_len"] == 50
 
 
-def test_online_only_library_fasta_is_not_read_offline(hs37_cram, capsys, monkeypatch):
-    """The default library's FASTA goes through the resolver's online-only
-    check: a local .fai doesn't let inspect read an online-only body."""
-    from types import SimpleNamespace
-
-    from wgsextract_cli.core import paths as core_paths
-
+@pytest.mark.parametrize("command", [("inspect", "--detailed"), ("qc", "coverage")])
+def test_online_only_genome_id_fasta_is_not_read_offline(
+    hs37_cram, capsys, monkeypatch, command
+):
+    """A genome ID's FASTA goes through online-only admission as a FASTA path
+    does: a local .fai doesn't let the run read an online-only body."""
     fasta = hs37_cram.parent.parent / "app" / "genomes" / "hs37.fa.gz"
-    offline = {(fasta.stat().st_dev, fasta.stat().st_ino)}
-    monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(
-        core_paths,
-        "is_cloud_offline",
-        lambda info: (info.st_dev, info.st_ino) in offline,
-    )
+    _offline(monkeypatch, fasta)
 
-    code, result = _inspect(capsys, hs37_cram, "--detailed")
+    code, result = _run(capsys, *command, "--input", str(hs37_cram), "--ref", "hs37")
 
     assert code == 2, result
     assert str(fasta) in result["error"]["message"]
     assert not result.get("metrics")
 
 
+@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
+def test_admission_discloses_the_online_only_fasta_of_a_genome_id(
+    hs37_cram, monkeypatch, operation
+):
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.server.job_paths import online_only_input_entries
+    from wgsextract_cli.server.operation_specs import spec_operations
+    from wgsextract_cli.server.path_guard import params_from_json
+
+    genomes = hs37_cram.parent.parent / "app" / "genomes"
+    hs37, hs37d5 = genomes / "hs37.fa.gz", genomes / "hs37d5.fa.gz"
+    _offline(monkeypatch, hs37, hs37d5)
+    values = {"input": str(hs37_cram), "ref": "hs37"}
+    params = with_config_defaults(
+        params_from_json(spec_operations()[operation], values)
+    )
+
+    admission = online_only_input_entries(operation, params, values, None)
+
+    disclosed = {path for _, path in admission.entries}
+    assert hs37 in disclosed
+    assert hs37d5 not in disclosed
+
+
 def _coverage(capsys, cram: Path, *options: str) -> tuple[int, dict]:
     return _run(capsys, "qc", "coverage", "--input", str(cram), *options)
 
 
-def test_qc_coverage_finds_the_installed_library_genome(hs37_cram, capsys):
-    code, result = _coverage(capsys, hs37_cram)
+def test_qc_coverage_ref_genome_id_selects_the_installed_genome(hs37_cram, capsys):
+    code, result = _coverage(capsys, hs37_cram, "--ref", "hs37")
 
     assert code == 0, result
     assert "not installed" not in json.dumps(result)
@@ -348,85 +361,6 @@ def _offline(monkeypatch, *paths: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
-def test_admission_does_not_disclose_a_fasta_beside_the_input(
-    hs37_cram, monkeypatch, operation
-):
-    """inspect and qc coverage search the default library, never the input's
-    folder: job admission asks for no approval of a FASTA there, as
-    readiness and the worker don't use it."""
-    from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.commands.inspect.reference_choice import run_info_reference
-    from wgsextract_cli.core.alignment.metadata import get_bam_header
-    from wgsextract_cli.core.variant_files import calculate_bam_md5
-    from wgsextract_cli.server.job_paths import online_only_input_entries
-    from wgsextract_cli.server.operation_specs import spec_operations
-    from wgsextract_cli.server.path_guard import PathGuard, params_from_json
-    from wgsextract_cli.server.reference_probe import local_reference
-
-    root = hs37_cram.parent.parent
-    for genome in (root / "app" / "genomes").iterdir():
-        genome.unlink()  # An empty default library.
-    beside = hs37_cram.parent / "hs37.fa.gz"
-    for suffix in ("", ".fai", ".gzi"):
-        shutil.copy2(root / "data" / f"hs37.fa.gz{suffix}", f"{beside}{suffix}")
-    _offline(monkeypatch, beside)
-    header = get_bam_header(hs37_cram)
-    guard = PathGuard([root])
-
-    assert (
-        run_info_reference(None, calculate_bam_md5("", header=header), header) is None
-    )
-    probed = local_reference(None, hs37_cram, header, guard, operation=operation)
-    assert probed.fasta is None and probed.unconfirmed is None
-    values = {"input": str(hs37_cram)}
-    params = with_config_defaults(
-        params_from_json(spec_operations()[operation], values)
-    )
-    admission = online_only_input_entries(operation, params, values, guard)
-
-    assert beside not in {path for _, path in admission.entries}
-    assert not admission.unconfirmed_references
-
-
-def test_uppercase_embedded_signature_selects_the_chry_m5_variant(
-    tmp_path, monkeypatch
-):
-    """Automatic selection lowercases an embedded @CO MD5 before matching, so
-    the masked and unmasked CHM13 v2.0 are told apart by chrY's M5 instead
-    of the first installed one being guessed."""
-    from wgsextract_cli.commands.inspect.reference_choice import run_info_reference
-    from wgsextract_cli.core.ref_library import assets, models
-    from wgsextract_cli.server.path_guard import PathGuard
-    from wgsextract_cli.server.reference_probe import local_reference
-
-    genomes = tmp_path / "app" / "genomes"
-    genomes.mkdir(parents=True)
-    monkeypatch.setattr(runtime, "shared_data_root", lambda: tmp_path / "app")
-    for key in ("reference_library", "reference_genome_library", "reference_fasta"):
-        monkeypatch.delitem(settings, key, raising=False)
-    chm13 = "ed9f80c8e04c461cba35dd1b85a2e2e8"
-    for name in ("chm13v2.0_maskedY.fa.gz", "chm13v2.0.fa.gz"):
-        _fasta(genomes / name, {"chrY": 600})
-    # Both carry the shared CHM13 v2.0 signature.
-    monkeypatch.setattr(assets, "fasta_signature", lambda fasta, *, probe=None: chm13)
-    header = (
-        "@HD\tVN:1.6\n"
-        f"@SQ\tSN:chrY\tLN:600\tM5:{models.CHM13_CHRY_UNMASKED_MD5}\n"
-        f"@CO\tMD5:{chm13.upper()}\n"
-    )
-    cram = tmp_path / "sample.cram"
-    cram.touch()
-
-    resolved = run_info_reference(None, chm13.upper(), header)
-    probed = local_reference(
-        None, cram, header, PathGuard([tmp_path]), operation="inspect"
-    )
-
-    assert resolved is not None and Path(resolved).name == "chm13v2.0.fa.gz"
-    assert probed.fasta is not None and probed.fasta.name == "chm13v2.0.fa.gz"
-
-
 def test_ref_genome_id_with_an_online_only_fai_asks_for_approval(
     hs37_cram, capsys, monkeypatch
 ):
@@ -479,12 +413,6 @@ def _bam(path: Path, contigs: dict[str, int]) -> Path:
     return path
 
 
-def _library_fastas(cram: Path) -> list[Path]:
-    """Both FASTAs the fixture installs in the default library, hs37 and hs37d5."""
-    genomes = cram.parent.parent / "app" / "genomes"
-    return sorted(genomes.glob("*.fa.gz"))
-
-
 def test_ref_genome_id_with_an_empty_fai_is_missing_even_with_cached_metrics(
     hs37_cram, capsys
 ):
@@ -514,150 +442,16 @@ def test_ref_genome_id_with_an_empty_fai_is_missing_even_with_cached_metrics(
     assert "ref index" in result["error"]["message"]
 
 
-@pytest.mark.parametrize(
-    "contigs",
-    [{}, {"contig_x": 3000}],
-    ids=["unaligned-without-sq", "unknown-signature"],
-)
-@pytest.mark.parametrize("online_only", [False, True])
-def test_default_library_gives_no_fasta_without_a_matching_signature(
-    hs37_cram, capsys, monkeypatch, contigs, online_only
+def test_ref_genome_id_with_an_empty_fai_is_missing_for_an_unaligned_bam(
+    hs37_cram, capsys
 ):
-    """With no reference_library, only a FASTA whose signature matches the
-    input comes from the default library: an unaligned BAM, or one aligned
-    to a genome the library lacks, gets none, never the first installed
-    genome. An unrelated online-only genome there doesn't stop the run."""
-    bam = _bam(hs37_cram.parent / "other.bam", contigs)
-    if online_only:
-        _offline(monkeypatch, *_library_fastas(hs37_cram))
+    """The .fai check doesn't depend on the input having a signature."""
+    ubam = _bam(hs37_cram.parent / "reads.bam", {})
+    fai = hs37_cram.parent.parent / "app" / "genomes" / "hs37.fa.gz.fai"
+    fai.write_bytes(b"")
 
-    code, result = _inspect(capsys, bam)
+    code, result = _inspect(capsys, ubam, "--ref", "hs37")
 
-    assert code == 0, result
-    assert result["provenance"]["reference"] is None
-
-
-@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
-def test_readiness_and_admission_take_no_unmatched_default_library_fasta(
-    hs37_cram, monkeypatch, operation
-):
-    """Several genomes in the default library, none matching the input: the
-    worker, preflight readiness and job admission all select none, so an
-    unrelated online-only genome needs no approval."""
-    from wgsextract_cli.commands.inspect.reference_choice import run_info_reference
-    from wgsextract_cli.core.alignment.metadata import get_bam_header
-    from wgsextract_cli.core.variant_files import calculate_bam_md5
-
-    bam = _bam(hs37_cram.parent / "other.bam", {"contig_x": 3000})
-    library = _library_fastas(hs37_cram)
-    assert len(library) == 2
-    _offline(monkeypatch, *library)
-    header = get_bam_header(bam)
-
-    assert (
-        run_info_reference(None, calculate_bam_md5("", header=header), header) is None
-    )
-    probed, admission = _readiness_and_admission(
-        hs37_cram.parent.parent, bam, operation
-    )
-    assert probed.fasta is None and probed.unconfirmed is None
-    assert not {path for _, path in admission.entries} & set(library)
-    assert not admission.unconfirmed_references
-
-
-def _readiness_and_admission(root: Path, path: Path, operation: str):
-    from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.core.alignment.metadata import get_bam_header
-    from wgsextract_cli.server.job_paths import online_only_input_entries
-    from wgsextract_cli.server.operation_specs import spec_operations
-    from wgsextract_cli.server.path_guard import PathGuard, params_from_json
-    from wgsextract_cli.server.reference_probe import local_reference
-
-    guard = PathGuard([root])
-    probed = local_reference(
-        None, path, get_bam_header(path) or "", guard, operation=operation
-    )
-    values = {"input": str(path)}
-    params = with_config_defaults(
-        params_from_json(spec_operations()[operation], values)
-    )
-    return probed, online_only_input_entries(operation, params, values, guard)
-
-
-def _renamed_bam(cram: Path, name: str) -> Path:
-    """The fixture's hs37 alignment as a BAM without a BAM suffix."""
-    renamed = cram.parent / name
-    subprocess.run(
-        [
-            get_tool_path("samtools"),
-            *("view", "-b", "-T", str(cram.parent.parent / "data" / "hs37.fa.gz")),
-            *("-o", str(renamed), str(cram)),
-        ],
-        check=True,
-    )
-    return renamed
-
-
-@pytest.mark.parametrize("name", ["sample", "sample.data"])
-@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
-def test_admission_discloses_the_default_library_fasta_of_a_renamed_bam(
-    hs37_cram, monkeypatch, operation, name
-):
-    """A BAM without a .bam suffix is still an alignment to inspect and
-    qc coverage, so admission reads its header and asks approval for the
-    online-only library FASTA that matches it, and only that one."""
-    renamed = _renamed_bam(hs37_cram, name)
-    hs37, hs37d5 = (
-        hs37_cram.parent.parent / "app" / "genomes" / f"{g}.fa.gz"
-        for g in ("hs37", "hs37d5")
-    )
-    _offline(monkeypatch, hs37, hs37d5)
-
-    _, admission = _readiness_and_admission(hs37_cram.parent.parent, renamed, operation)
-
-    disclosed = {path for _, path in admission.entries}
-    assert hs37 in disclosed
-    assert hs37d5 not in disclosed
-    assert not admission.unconfirmed_references
-
-
-@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
-def test_admission_names_no_library_fasta_for_a_renamed_bam_without_a_match(
-    hs37_cram, monkeypatch, operation
-):
-    renamed = _bam(hs37_cram.parent / "other.bam", {"contig_x": 3000}).rename(
-        hs37_cram.parent / "other"
-    )
-    library = _library_fastas(hs37_cram)
-    _offline(monkeypatch, *library)
-
-    _, admission = _readiness_and_admission(hs37_cram.parent.parent, renamed, operation)
-
-    assert not {path for _, path in admission.entries} & set(library)
-    assert not admission.unconfirmed_references
-
-
-@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
-def test_admission_discloses_every_library_fasta_for_an_online_only_renamed_input(
-    hs37_cram, monkeypatch, operation
-):
-    """Admission can't read an online-only input's header without
-    downloading it, so it can't tell which library FASTA the worker
-    would match: it names each online-only one."""
-    from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.server.job_paths import online_only_input_entries
-    from wgsextract_cli.server.operation_specs import spec_operations
-    from wgsextract_cli.server.path_guard import PathGuard, params_from_json
-
-    renamed = _renamed_bam(hs37_cram, "sample")
-    library = _library_fastas(hs37_cram)
-    _offline(monkeypatch, renamed, *library)
-    values = {"input": str(renamed)}
-    params = with_config_defaults(
-        params_from_json(spec_operations()[operation], values)
-    )
-    admission = online_only_input_entries(
-        operation, params, values, PathGuard([hs37_cram.parent.parent])
-    )
-
-    assert set(library) <= {path for _, path in admission.entries}
+    assert code == 3, result
+    assert result["error"]["code"] == "reference_missing"
+    assert str(fai) in result["error"]["message"]

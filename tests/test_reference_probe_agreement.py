@@ -37,7 +37,6 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.commands._extract_helpers import base_args
-from wgsextract_cli.commands.inspect.reference_choice import run_info_reference
 from wgsextract_cli.core import config, process_registry, runtime
 from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -53,10 +52,7 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.bounded import ProbedReference
 from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.ref_library.resolver import (
-    DEFAULT_LIBRARY_OPERATIONS,
-    ReferenceLibrary,
-)
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
@@ -535,29 +531,6 @@ def _vcf_problems(
     return problems
 
 
-def _run_info_problems(
-    layout: _Layout, root: Path, bam: Path, header: str, ref: Path | None
-) -> list[str]:
-    """inspect and qc coverage (#2859): unconfigured, they search the default
-    library; preflight and admission must find the FASTA their worker uses."""
-    guard = PathGuard([root])
-    resolved = run_info_reference(
-        str(ref) if ref else None, calculate_bam_md5(bam, header=header), header
-    )
-    # run_info reads only a file; a --ref folder comes back when none matches.
-    worker = resolved if resolved and Path(resolved).is_file() else None
-    problems = []
-    for operation in sorted(DEFAULT_LIBRARY_OPERATIONS):
-        with _preflight_bounds(layout.forbidden):
-            probed = local_reference(ref, bam, header, guard, operation=operation)
-        if str(probed.fasta or "") != (worker or "") and not (
-            probed.unconfirmed or probed.needs_records
-        ):
-            problems.append(f"{operation} preflight {probed.fasta}, worker {worker}")
-        problems += _admission_problems(layout, root, bam, ref, operation, (worker,))
-    return problems
-
-
 def _seed_problems(
     layout: _Layout, root: Path, bam: Path, header: str, ref: Path | None
 ) -> list[str]:
@@ -600,7 +573,6 @@ def _seed_problems(
     problems = [
         *_shared_problems(layout, generic, worker),
         *_admission_problems(layout, root, bam, ref, "reads/convert", (worker, source)),
-        *_run_info_problems(layout, root, bam, header, ref),
     ]
     if layout.ref_mode == "unconfigured" and source:
         problems.append(f"base_args() used the default library: {source}")

@@ -46,7 +46,6 @@ from wgsextract_cli.commands.inspect.ncounts import (
 from wgsextract_cli.commands.inspect.reference_choice import (
     check_genome_matches,
     chosen_reference,
-    run_info_reference,
 )
 from wgsextract_cli.commands.inspect.regional import report_region
 from wgsextract_cli.commands.inspect.render import (
@@ -160,10 +159,12 @@ def _missing_cram_ref_error(
     if model and model != "Unknown":
         code = _catalog_code(md5_sig, ref_model[1])
         install = f"ref get {code}" if code else "ref get"
+        # A genome ID names the installed genome (#2859).
+        then = f" and pass --ref {code}," if code else ""
         return UsageError(
             f"--ref required for {mode_label} with CRAM: the {model} reference "
             f"is not installed. Install it from Reference Data "
-            f"(wgsextract {install}) or pass --ref with its FASTA."
+            f"(wgsextract {install}){then} or pass --ref with its FASTA."
         )
     return UsageError(f"--ref required for {mode_label} with CRAM.")
 
@@ -568,7 +569,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     user_fasta = ref if ref and is_fasta_path(ref) else None
     if genome_id and ref:
         check_genome_matches(genome_id, ref, md5_sig, header, Path(input_file).name)
-    resolved_ref = run_info_reference(ref, md5_sig, header)
+    resolved_ref = resolve_reference(ref, md5_sig, header=header)
     # resolve_reference hands back a --ref folder as is when no FASTA in it
     # matches; only a file is a resolved reference.
     if resolved_ref and Path(resolved_ref).is_file():

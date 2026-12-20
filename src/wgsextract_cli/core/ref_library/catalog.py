@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE
 from wgsextract_cli.core.paths import absolute_path
@@ -282,6 +282,43 @@ def get_genome_status(
     if exists(Path(f"{fasta}.partial")):
         return "incomplete"
     return "missing"
+
+
+class GenomeIdFasta(NamedTuple):
+    """The catalog genome a ``--ref`` genome ID names (#2859), the library
+    ``ref list`` shows and that genome's FASTA there, installed or not."""
+
+    genome: dict[str, Any]
+    library: str
+    fasta: Path
+
+
+def genome_id_fasta(ref: str) -> GenomeIdFasta | None:
+    """What ``ref`` names as a genome ID, matched ignoring case as ``ref get``;
+    None when ``ref`` is an existing path, which wins over a genome ID of the
+    same name, or no catalog genome ID."""
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.paths import expand_path
+    from wgsextract_cli.core.ref_library.assets import (
+        library_named_by,
+        reference_genomes_dir,
+    )
+
+    if Path(expand_path(ref)).exists():
+        return None
+    wanted = ref.upper()
+    genome = next(
+        (g for g in get_available_genomes() if g["code"].upper() == wanted), None
+    )
+    if genome is None:
+        return None
+    configured_fasta = settings.get("reference_fasta")
+    library = library_named_by(
+        configured_fasta if isinstance(configured_fasta, str) else None
+    )
+    return GenomeIdFasta(
+        genome, library, Path(reference_genomes_dir(library), genome["final"])
+    )
 
 
 def catalog_genome_for(header: str, signature: str) -> dict[str, Any] | None:

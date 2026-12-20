@@ -14,43 +14,26 @@ from wgsextract_cli.core.utils import UsageError
 _UNKNOWN_SIGNATURE = "0" * 32
 
 
-def _catalog_genome(genome_id: str) -> dict[str, Any] | None:
-    """The catalog genome ``genome_id`` names, ignoring case as ``ref get``."""
-    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
-
-    wanted = genome_id.upper()
-    return next(
-        (g for g in get_available_genomes() if g["code"].upper() == wanted), None
-    )
-
-
 def chosen_reference(ref: str) -> tuple[str, str | None]:
     """The FASTA or library folder an explicit ``--ref`` names, and the genome
-    ID it was given as (None for a path). An existing path wins over a genome
-    ID of the same name."""
-    from wgsextract_cli.core.config import settings
-    from wgsextract_cli.core.ref_library.assets import (
-        library_named_by,
-        reference_genomes_dir,
+    ID it was given as (None for a path)."""
+    from wgsextract_cli.core.ref_library.catalog import (
+        genome_id_fasta,
+        get_genome_status,
     )
-    from wgsextract_cli.core.ref_library.catalog import get_genome_status
 
     if Path(expand_path(ref)).exists():
         return ref, None
-    genome = _catalog_genome(ref)
-    if genome is None:
+    named = genome_id_fasta(ref)
+    if named is None:
         raise UsageError(
             f"--ref {ref} is not a FASTA file, a reference library folder or a "
             "reference genome ID. List the genome IDs with 'wgsextract ref list'."
         )
-    code, final = genome["code"], genome["final"]
-    # The library and index check `ref list` uses.
-    configured_fasta = settings.get("reference_fasta")
-    library = library_named_by(
-        configured_fasta if isinstance(configured_fasta, str) else None
-    )
-    fasta = Path(reference_genomes_dir(library), final)
-    status = get_genome_status(final, library, require_gzi=True)
+    genome, library, fasta = named
+    code = genome["code"]
+    # The index check `ref list` uses.
+    status = get_genome_status(genome["final"], library, require_gzi=True)
     if status == "unindexed":
         raise CodedError(
             "reference_missing",
@@ -91,13 +74,12 @@ def check_genome_matches(
     """Refuse a genome ID whose sequences aren't the ones ``input_name`` was
     aligned to, naming the genome it was aligned to when the catalog has it.
     The FASTA's indexes go through the resolver's verification first, so an
-    online-only index asks for approval instead of reading as a mismatch."""
+    online-only index asks for approval instead of reading as a mismatch,
+    and an unreadable .fai is a missing reference whatever the input."""
     from wgsextract_cli.core.ref_library.assets import fasta_signature
     from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
     from wgsextract_cli.core.ref_library.resolver import verify_reference_fasta
 
-    if not signature or signature == _UNKNOWN_SIGNATURE:
-        return
     verify_reference_fasta(Path(fasta))
     fasta_sig = fasta_signature(fasta)
     if fasta_sig is None:
@@ -106,6 +88,8 @@ def check_genome_matches(
             f"--ref {genome_id}: the index {fasta}.fai is empty or can't be "
             f"read. Index it again with 'wgsextract ref index --ref {fasta}'.",
         )
+    if not signature or signature == _UNKNOWN_SIGNATURE:
+        return
     # An MD5 embedded in @CO or @RG keeps its case; FASTA signatures are lower.
     signature = signature.lower()
     if fasta_sig == signature:
@@ -122,33 +106,5 @@ def check_genome_matches(
     code = aligned_to["code"]
     raise UsageError(
         f"--ref {genome_id} doesn't match {input_name}, which was aligned to "
-        f"{code}. Pass --ref {code} (install it with 'wgsextract ref get {code}') "
-        "or leave --ref out to find it in the reference library."
+        f"{code}. Pass --ref {code} (install it with 'wgsextract ref get {code}')."
     )
-
-
-def run_info_reference(ref: str | None, md5_sig: str | None, header: str) -> str | None:
-    """The FASTA ``inspect`` and ``qc coverage`` read ``header``'s input with:
-    ``resolve_reference`` from ``ref`` or the configured reference_library.
-    With neither, the default library `ref get` installs into gives only a
-    FASTA whose signature matches the input, never a guess, as preflight and
-    job admission resolve it (``DEFAULT_LIBRARY_OPERATIONS``), with the
-    signature lowercased (``default_library_signature``)."""
-    from wgsextract_cli.core.ref_library.resolver import (
-        ReferenceLibrary,
-        default_library_root,
-        default_library_signature,
-    )
-    from wgsextract_cli.core.variant_files import resolve_reference
-
-    library_root, matching_only = default_library_root(ref)
-    md5_sig = default_library_signature(md5_sig)
-    if not matching_only:
-        return resolve_reference(library_root, md5_sig, header=header)
-    return ReferenceLibrary(
-        library_root,
-        md5_sig,
-        skip_full_search=True,
-        header=header,
-        matching_only=True,
-    ).fasta
