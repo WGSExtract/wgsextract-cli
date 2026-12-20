@@ -305,8 +305,15 @@ def verified_compressed_copy(path: Path, allows: Callable[[Path], bool]) -> Path
         if is_cloud_offline_path(path) or is_cloud_offline_path(copy):
             return None
         before = file_generation(path), file_generation(copy)
-        with path.open("rb") as source, copy.open("rb") as packed:
-            if not is_bgzf_stream(packed):
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with (
+            open(os.open(path, flags), "rb") as source,
+            open(os.open(copy, flags), "rb") as packed,
+        ):
+            opened = (os.fstat(source.fileno()), os.fstat(packed.fileno()))
+            if [(info.st_dev, info.st_ino) for info in opened] != [
+                (info.st_dev, info.st_ino) for info in (source_info, copy_info)
+            ] or not is_bgzf_stream(packed):
                 return None
             packed.seek(0)
             with _gzip_reader(packed, COPY_BYTES) as stream:
