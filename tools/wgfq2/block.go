@@ -28,7 +28,7 @@ func (b *block) choose(z *compressor, raw *[nCols][]byte, ids []int, option int)
 		if id == bases {
 			candidate.cols[id] = z.baseColumn(raw[id])
 		} else {
-			candidate.cols[id] = z.compress(raw[id])
+			candidate.cols[id] = z.compress(id, raw[id])
 		}
 		gain += len(b.cols[id].data) - len(candidate.cols[id].data)
 	}
@@ -40,10 +40,10 @@ func (b *block) choose(z *compressor, raw *[nCols][]byte, ids []int, option int)
 
 func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byte, error) {
 	var b block
-	b.cols[meta] = z.compress(batch.meta)
-	b.cols[plus] = z.compress(batch.plus)
+	b.cols[meta] = z.compress(meta, batch.meta)
+	b.cols[plus] = z.compress(plus, batch.plus)
 	b.cols[qualities] = z.qualityColumn(batch.qualities, batch.lengths)
-	b.cols[names] = z.compress(batch.names)
+	b.cols[names] = z.compress(names, batch.names)
 	b.cols[bases] = z.baseColumn(batch.bases)
 	var raw [nCols][]byte
 	var ns nameState

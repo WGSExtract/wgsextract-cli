@@ -26,7 +26,7 @@ func makeAlphabet(q []byte) alphabet {
 func (a alphabet) header() []byte { return append([]byte{byte(len(a.symbols))}, a.symbols...) }
 
 func (z *compressor) qualityColumn(q []byte, lengths []int) column {
-	c := z.compress(q)
+	c := z.compress(qualities, q)
 	a := makeAlphabet(q)
 	n := len(a.symbols)
 	if n >= 2 && n <= maxAlphabet {

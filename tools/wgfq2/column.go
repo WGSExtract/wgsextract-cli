@@ -124,27 +124,51 @@ func (c *column) try(mode byte, b []byte) {
 	}
 }
 
-// Reuse the compressor across independent columns, never its history.
-type compressor struct{ w *flate.Writer }
+// Reuse the compressors across independent columns, never their history.
+// Columns under 1 MiB per block (names, coordinates, residuals) try a slow
+// DEFLATE level and Huffman-only coding and keep the shorter; on HG002 that
+// measured 0.71 MB smaller than BestSpeed alone (out/1432/perf3/). Level 9
+// took up to 2.6 s on the small-alphabet flag, count and literal columns,
+// where level 6 loses at most 15 KB. Larger columns keep BestSpeed.
+const thoroughDeflate = 1 << 20
 
-func (z *compressor) deflate(b []byte) []byte {
-	if len(b) < 16 {
-		return nil
-	}
+type compressor struct{ fast, lazy, best, huffman *flate.Writer }
+
+func deflateWith(w **flate.Writer, level int, b []byte) []byte {
 	var buf bytes.Buffer
-	if z.w == nil {
-		z.w, _ = flate.NewWriter(&buf, flate.BestSpeed)
+	if *w == nil {
+		*w, _ = flate.NewWriter(&buf, level)
 	} else {
-		z.w.Reset(&buf)
+		(*w).Reset(&buf)
 	}
-	z.w.Write(b)
-	z.w.Close()
+	(*w).Write(b)
+	(*w).Close()
 	return buf.Bytes()
 }
 
-func (z *compressor) compress(b []byte) column {
+func (z *compressor) deflate(id int, b []byte) []byte {
+	if len(b) < 16 {
+		return nil
+	}
+	if len(b) >= thoroughDeflate {
+		return deflateWith(&z.fast, flate.BestSpeed, b)
+	}
+	var d []byte
+	switch id {
+	case flags, events, edits:
+		d = deflateWith(&z.lazy, 6, b)
+	default:
+		d = deflateWith(&z.best, flate.BestCompression, b)
+	}
+	if h := deflateWith(&z.huffman, flate.HuffmanOnly, b); len(h) < len(d) {
+		d = h
+	}
+	return d
+}
+
+func (z *compressor) compress(id int, b []byte) column {
 	c := column{literal, len(b), b}
-	c.try(deflated, z.deflate(b))
+	c.try(deflated, z.deflate(id, b))
 	return c
 }
 
@@ -206,10 +230,10 @@ func unpack(b []byte, n int) ([]byte, error) {
 }
 
 func (z *compressor) baseColumn(b []byte) column {
-	c := z.compress(b)
+	c := z.compress(bases, b)
 	p := pack(b)
 	c.try(packed, p)
-	if d := z.deflate(p); d != nil && len(d)+4 < len(c.data) {
+	if d := z.deflate(bases, p); d != nil && len(d)+4 < len(c.data) {
 		c.try(packedDeflated, append(le.AppendUint32(nil, uint32(len(p))), d...))
 	}
 	return c
