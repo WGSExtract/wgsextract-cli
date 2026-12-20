@@ -1390,31 +1390,51 @@ test(
   }
 );
 
-test(
-  "#1993: hash navigation and the skip link focus the landmark without outlining the whole page",
-  { timeout: 25_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const browser = await openBrowser(t);
-    const page = await browser.newPage();
-    await page.goto(`${url}/next/`);
-    const main = page.getByRole("main");
-    await page.getByRole("link", { name: "Tasks", exact: true }).click();
-    await main.and(page.locator(":focus")).waitFor();
-    await main.getByRole("heading", { name: "Tasks" }).waitFor();
-    assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+for (const width of [1512, 390]) {
+  test(
+    `#1993, #2887: route navigation and the skip link skip the top bar at ${width}px without outlining the whole page`,
+    { timeout: 25_000 },
+    async (t) => {
+      const url = await startPreview(t);
+      const browser = await openBrowser(t);
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      await page.goto(`${url}/next/`);
+      const main = page.getByRole("main");
+      if (width === 390) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await page.getByRole("link", { name: "Tasks", exact: true }).click();
+      await main.getByRole("heading", { name: "Tasks" }).waitFor();
+      const focusTarget = main.and(page.locator(":focus")).or(main.locator(":focus"));
+      await focusTarget.waitFor({ state: "attached" });
+      assert.equal(await focusTarget.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+      await page.keyboard.press("Tab");
+      const firstControl = main.getByRole("searchbox", { name: "Find a task", exact: true });
+      assert.equal(
+        await firstControl.evaluate((element) => element === document.activeElement),
+        true,
+        "The first Tab after route navigation must focus Find a task, not a top-bar control"
+      );
+      assert.equal(await page.getByRole("banner").locator(":focus").count(), 0);
 
-    const skip = page.getByRole("link", { name: "Skip to content" });
-    await skip.focus();
-    await page.keyboard.press("Enter");
-    await main.and(page.locator(":focus")).waitFor();
-    assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
-    await page.keyboard.press("Tab");
-    const control = main.locator(":focus-visible");
-    await control.waitFor();
-    assert.notEqual(await control.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
-  }
-);
+      const skip = page.getByRole("link", { name: "Skip to content" });
+      await skip.focus();
+      await page.keyboard.press("Enter");
+      await focusTarget.waitFor({ state: "attached" });
+      assert.equal(await focusTarget.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+      await page.keyboard.press("Tab");
+      assert.equal(
+        await firstControl.evaluate((element) => element === document.activeElement),
+        true,
+        "The first Tab after Skip to content must focus Find a task, not a top-bar control"
+      );
+      await firstControl.and(page.locator(":focus-visible")).waitFor();
+      assert.equal(await page.getByRole("banner").locator(":focus").count(), 0);
+      assert.notEqual(
+        await firstControl.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle),
+        "none"
+      );
+    }
+  );
+}
 
 test("#1993: compact desktop Library keeps filenames and actions on screen", async (t) => {
   const url = await startPreview(t);

@@ -152,6 +152,7 @@
   useLanguage(hasDesktopToken, () => void loadDesktop());
   const updates = useUpdates(hasDesktopToken, () => desktopSettings?.network);
   let main: HTMLElement;
+  let mainContent: HTMLElement;
   let libraryScroll = 0;
   let viewerEntry = $state.raw<ViewerEntry>();
   let viewerOpener: HTMLElement | undefined;
@@ -274,7 +275,7 @@
     (id) => jobsApi.cancel(id),
     (id, signal) => jobs.waitForJob(id, signal)
   );
-  const batchReview = createBatchReview(() => main, batch, callerBatch);
+  const batchReview = createBatchReview(() => mainContent, batch, callerBatch);
   const repairFailures = new SvelteMap<string, string>();
   const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
   const libraryRepairs = $derived(
@@ -381,7 +382,7 @@
     viewerOpener = undefined;
     await tick();
     main.scrollTop = viewerScroll;
-    (opener?.isConnected ? opener : main).focus({ preventScroll: true });
+    (opener?.isConnected ? opener : mainContent).focus({ preventScroll: true });
   }
 
   async function repairViewerIndex(file: GenomeFile) {
@@ -617,7 +618,7 @@
     undo = options?.undo;
     if (options?.removed) navigate("");
     await load(false);
-    if (options?.removed || options?.undo) main.focus();
+    if (options?.removed || options?.undo) mainContent.focus();
   }
 
   async function undoUnlist() {
@@ -628,14 +629,14 @@
     try {
       await changeVisibility(fileId, true, receipt, scope.signal);
       await edited(text.fileRestored);
-      main.focus();
+      mainContent.focus();
     } catch (reason) {
       if (scope.signal.aborted) return;
       if (reason instanceof LibraryError && reason.code === "library_changed") {
         undo = undefined;
         undoError = text.libraryChanged;
         await load(false);
-        main.focus();
+        mainContent.focus();
       } else {
         undoError = text.libraryEditFailed;
       }
@@ -717,7 +718,7 @@
               main.contains(document.activeElement) &&
               document.activeElement.hasAttribute("data-requested");
             if (!requestedTarget) {
-              main.focus({ preventScroll: true });
+              mainContent.focus({ preventScroll: true });
               main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
             }
           }
@@ -802,7 +803,7 @@
 
 <Shell
   {bareSetup}
-  focusMain={() => main.focus()}
+  focusMain={() => mainContent.focus()}
   back={resolved.back}
   {people}
   {unassigned}
@@ -843,8 +844,10 @@
     />
   {/snippet}
   {#snippet children(topBar: Snippet)}
-    <main id="main" tabindex="-1" bind:this={main}>
+    <main id="main" bind:this={main}>
       {@render topBar()}
+      <!-- Start keyboard navigation after the banner without changing Learn's scroll container. -->
+      <div id="main-content" tabindex="-1" bind:this={mainContent}></div>
       {#if viewerEntry}
         {@const activeEntry = viewerEntry}
         {@const file = activeEntry.file}
@@ -1037,7 +1040,7 @@
                   feedback = "";
                   undo = undefined;
                   undoError = "";
-                  main.focus();
+                  mainContent.focus();
                 }}
               >
                 {text.dismiss}

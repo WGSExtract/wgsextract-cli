@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -57,6 +58,6 @@ for (const width of [1512, 390]) {
     await search.waitFor({ state: "hidden" });
     await assertMainFits(page);
     await mkdir(output, { recursive: true });
-    await page.screenshot({ path: new URL(`person-heading-${width}.png`, output).pathname });
+    await page.screenshot({ path: fileURLToPath(new URL(`person-heading-${width}.png`, output)) });
   });
 }

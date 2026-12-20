@@ -36,7 +36,7 @@
 
 <a
   class="skip"
-  href="#main"
+  href="#main-content"
   onclick={(event) => {
     event.preventDefault();
     focusMain();

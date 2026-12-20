@@ -268,7 +268,7 @@ main {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-main:focus {
+#main-content:focus {
   outline: none;
 }
 .page {

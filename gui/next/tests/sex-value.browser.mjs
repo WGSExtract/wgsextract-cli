@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -60,7 +61,7 @@ test("#2887: person and file sex evidence show decorative male and female icons 
       assert.equal(await rows.nth(2).locator("svg").count(), 0);
       await assertMainFits(page);
       if (sex === "Male" || sex === "Female") {
-        await page.screenshot({ path: new URL(`person-${sex.toLowerCase()}-${width}.png`, output).pathname });
+        await page.screenshot({ path: fileURLToPath(new URL(`person-${sex.toLowerCase()}-${width}.png`, output)) });
       }
     }
   }

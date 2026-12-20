@@ -5,4 +5,4 @@
 
 ## Removed
 
-- Removed the file-count and file-type summary line below the person’s name in the New UI.
+- Removed the entire summary line below the person’s name in the New UI: relationship, first-tested date, file count and file types. The first-tested date remains in the edit dialog, which is available only in editable sessions.
