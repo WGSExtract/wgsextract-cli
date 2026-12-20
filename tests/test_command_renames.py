@@ -3720,23 +3720,96 @@ def test_2836_reference_dataset_former_modules_are_import_only() -> None:
 
 
 def test_2836_reference_dataset_imports_use_current_implementations() -> None:
-    retired_modules = (
-        "wgsextract_cli.commands.ref.acmg_data",
-        "wgsextract_cli.commands.ref.cytobands",
-        "wgsextract_cli.commands.ref.gtex",
-        "wgsextract_cli.commands.ref.regulatory",
-    )
-    for path in (ROOT / "src").rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        assert all(retired not in text for retired in retired_modules), path
+    import ast
 
+    moved_modules = ("acmg_data", "cytobands", "gtex", "regulatory")
+    former_package = "wgsextract_cli.commands.ref"
+    retired_references = tuple(
+        reference.encode()
+        for module in moved_modules
+        for reference in (
+            f"{former_package}.{module}",
+            f"{former_package.replace('.', '/')}/{module}.py",
+        )
+    )
+    compatibility_paths = {
+        *(
+            f"src/{former_package.replace('.', '/')}/{module}.py"
+            for module in moved_modules
+        ),
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
     for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
         if not name:
             continue
-        path = ROOT / os.fsdecode(name)
-        if path.suffix in _BINARY_SUFFIXES or path.suffix == ".py":
-            continue
-        if not path.is_file() or _is_allowed(path.relative_to(ROOT).as_posix()):
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if not path.is_file() or relative in compatibility_paths:
             continue
         text = path.read_bytes()
-        assert all(retired.encode() not in text for retired in retired_modules), path
+        if path.suffix == ".py":
+            for node in ast.walk(ast.parse(text, filename=relative)):
+                if isinstance(node, ast.ImportFrom) and node.module == former_package:
+                    assert not any(
+                        alias.name in moved_modules for alias in node.names
+                    ), f"{relative}:{node.lineno}: import from former dataset package"
+            # The guard itself contains retired references as test inputs, not imports.
+            if relative == "tests/test_command_renames.py":
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(retired not in text for retired in retired_references), path
+
+
+@pytest.mark.parametrize("module", ["acmg_data", "cytobands", "gtex", "regulatory"])
+@pytest.mark.parametrize(
+    "relative", ["src/dispatcher.py", "scripts/dispatcher.py", "tests/dispatcher.py"]
+)
+def test_2836_reference_dataset_guard_rejects_former_import_from_aliases(
+    module: str, relative: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        f"from wgsextract_cli.commands.ref import (\n    {module} as ref_{module},\n)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    monkeypatch.setattr(
+        f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+    )
+
+    with pytest.raises(AssertionError, match="import from former dataset package"):
+        test_2836_reference_dataset_imports_use_current_implementations()
+
+
+@pytest.mark.parametrize("module", ["acmg_data", "cytobands", "gtex", "regulatory"])
+@pytest.mark.parametrize(
+    ("relative", "reference"),
+    [
+        ("scripts/dispatcher.py", "import wgsextract_cli.commands.ref.{module}\n"),
+        (
+            "tests/dispatcher.py",
+            "from wgsextract_cli.commands.ref.{module} import run\n",
+        ),
+        ("docs/dataset.md", "src/wgsextract_cli/commands/ref/{module}.py\n"),
+        ("paths.lock", "wgsextract_cli/commands/ref/{module}.py\n"),
+    ],
+)
+def test_2836_reference_dataset_guard_rejects_former_text_references(
+    module: str,
+    relative: str,
+    reference: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(reference.format(module=module), encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    monkeypatch.setattr(
+        f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+    )
+
+    with pytest.raises(AssertionError, match=re.escape(str(path))):
+        test_2836_reference_dataset_imports_use_current_implementations()
