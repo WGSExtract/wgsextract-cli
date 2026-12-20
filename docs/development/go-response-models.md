@@ -298,7 +298,7 @@ Batch and library-model consumers exist in all four audited releases. Historical
 model.ts also reads variant_check_pending and coordinate_sorted to track checks.
 The gene viewer's index reader exists in all four releases; multi-person's index
 reader exists in v0.17.0 and v0.17.2 (the module is absent in v0.15.0/v0.16.0).
-The older v0.15.0/v0.16.0 repair readers use vcf/bgzf; v0.17.0/v0.17.2 and current
+The older v0.15.0/v0.16.0 repair readers use the retired name for VCF compression; v0.17.0/v0.17.2 and current
 readers use vcf/compress. That operation rename predates this model migration;
 neither file/readiness change renames emitted operations or adds a compatibility
 adapter. All consumed fields are retained, and no audited shipped reader requires
