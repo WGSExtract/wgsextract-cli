@@ -36,11 +36,13 @@
   flex: 1 0 100%;
   margin: 0;
 }
-.page > .library-actions {
-  margin-block-end: var(--sp-2);
-}
 .library-toolbar {
   margin-block-end: var(--sp-3);
+}
+.library-toolbar .table-toolbar-trailing {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 .library-selection-bar {
   display: flex;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { ChevronRight, Wrench } from "@lucide/svelte";
+  import { ChevronRight, UserPlus, Wrench } from "@lucide/svelte";
   import Avatar from "./components/Avatar.svelte";
   import WgseIcon from "./icons/WgseIcon.svelte";
   import Segmented from "./components/Segmented.svelte";
@@ -18,6 +18,7 @@
   import JobProgress from "./routes/library/JobProgress.svelte";
   import type { MicroarrayStatsRowAction } from "./routes/library/microarray-stats.ts";
   import PersonAction from "./routes/library/PersonAction.svelte";
+  import StorageBreakdown from "./routes/library/StorageBreakdown.svelte";
   import { assignHref, fileIssue, listedFileGroups, personHref } from "./routes/library/model.ts";
   import { navigate } from "./router.ts";
   import {
@@ -57,6 +58,7 @@
     api,
     onRepairSubmitted,
     refreshLibrary,
+    createPerson,
   }: {
     people: Person[];
     unassigned?: GenomeFile[];
@@ -77,6 +79,7 @@
     api?: JobsApi;
     onRepairSubmitted?: (id: string) => void;
     refreshLibrary?: () => void;
+    createPerson?: () => void;
   } = $props();
 
   const filterId = $props.id();
@@ -359,9 +362,16 @@
           change={chooseView}
         />
       {/if}
+      {#if createPerson}
+        <button type="button" class="ui-button" data-size="small" onclick={createPerson}>
+          <UserPlus size={16} aria-hidden="true" />{message("next.library.personCreate.action")}
+        </button>
+      {/if}
     {/snippet}
   </TableControls>
 {/if}
+
+<StorageBreakdown files={inventory} />
 
 {#if selectedPeople.length > 0}
   <section class="sheet library-selection-bar" aria-label={message("next.library.multiSelect.barLabel")}>

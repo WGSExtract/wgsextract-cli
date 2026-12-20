@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ListChecks, ListTodo, UserPlus, Wrench } from "@lucide/svelte";
+  import { ListChecks, ListTodo, Wrench } from "@lucide/svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
   import type { BatchOutcome, createBatchRun } from "../../batch/run.svelte.ts";
@@ -20,7 +20,6 @@
   import type { OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
-  import StorageBreakdown from "./StorageBreakdown.svelte";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { fileIssue, isMicroarray } from "./model.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
@@ -282,15 +281,8 @@
       {/snippet}
     </BatchOutcomes>
   {/if}
-  {#if createPerson}
-    <div class="library-actions">
-      <button type="button" class="ui-button" data-size="small" onclick={createPerson}>
-        <UserPlus size={16} aria-hidden="true" />{message("next.library.personCreate.action")}
-      </button>
-    </div>
-  {/if}
-  <StorageBreakdown {files} />
   <GenomeTable
+    {createPerson}
     {people}
     {unassigned}
     inventory={files}

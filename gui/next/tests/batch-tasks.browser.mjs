@@ -41,6 +41,24 @@ test("#2890: Library has no batch panel; Tasks keeps selection and old links", {
     await page.getByRole("table").first().waitFor();
     assert.equal(await page.locator("section.batch-analysis").count(), 0);
     assert.equal(await page.getByRole("button", { name: "Run for several people…", exact: true }).count(), 0);
+    const toolbar = page.locator(".library-toolbar");
+    const storage = page.getByRole("region", { name: "Storage by file type", exact: true });
+    assert.equal(
+      await toolbar.evaluate((element) =>
+        Boolean(
+          element.compareDocumentPosition(document.querySelector("section.storage-breakdown")) &
+          globalThis.Node.DOCUMENT_POSITION_FOLLOWING
+        )
+      ),
+      true,
+      "The Library toolbar must precede storage in reading order"
+    );
+    const toolbarBox = await toolbar.boundingBox();
+    const storageBox = await storage.boundingBox();
+    assert.ok(
+      toolbarBox && storageBox && storageBox.y >= toolbarBox.y + toolbarBox.height,
+      "Storage must sit below the complete toolbar, including wrapped controls"
+    );
     await assertMainFits(page);
     await page.screenshot({ path: `${output}/library-${width}.png`, animations: "disabled" });
     await page.goto(`${url}/next/tasks`);
