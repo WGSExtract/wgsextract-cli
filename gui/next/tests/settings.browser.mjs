@@ -424,6 +424,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
           { viewport: { width, height: 1000 }, colorScheme }
         );
         const requests = [];
+        let installed = false;
         await page.route("**/api/next/tools", (route) =>
           route.fulfill({
             json: {
@@ -432,9 +433,10 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
                 {
                   name: "dorado",
                   group: "optional",
-                  status: "missing",
+                  status: installed ? "installed" : "missing",
                   environment: "jartools",
-                  canInstall: true,
+                  canInstall: !installed,
+                  canUninstall: installed,
                   downloadSize: "1.2 GB",
                   licenseAcceptanceRequired: true,
                   license: {
@@ -443,12 +445,16 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
                     url: "https://example.org/license",
                   },
                 },
+                { name: "samtools", group: "mandatory", status: "installed", version: "1.21" },
+                { name: "plink2", group: "optional", status: "missing", environment: "jartools", canInstall: true },
               ],
             },
           })
         );
         await page.route("**/api/next/setup/tool/stream", (route) => {
-          requests.push(route.request().postDataJSON());
+          const request = route.request().postDataJSON();
+          requests.push(request);
+          installed = request.action === "install";
           return setupStream(route, { type: "complete", result: { exitCode: 0 } });
         });
         await page.goto(`${url}/next/programs`, { waitUntil: "domcontentloaded" });
@@ -500,10 +506,129 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
         await page.keyboard.press("Space");
         await panel.waitFor();
         assert.deepEqual(requests, []);
+        assert.equal(
+          await panel
+            .locator(".tool-disclosure")
+            .evaluate((element) => globalThis.getComputedStyle(element).backgroundColor),
+          colorScheme === "dark" ? "rgb(25, 35, 63)" : "rgb(239, 237, 231)"
+        );
+        const names = () => table.locator('tbody th[scope="row"]').allTextContents();
+        const assertAdjacent = async () => {
+          assert.equal(
+            await panel.evaluate((cell) =>
+              cell.parentElement.previousElementSibling.querySelector('th[scope="row"]').getAttribute("aria-label")
+            ),
+            "dorado"
+          );
+          assert.equal(await panel.isVisible(), true);
+        };
+        const sortProgram = table
+          .getByRole("columnheader", { name: "Program" })
+          .getByRole("button", { name: "Program", exact: true });
+        if (width <= 720) await page.getByRole("combobox", { name: "Sort", exact: true }).selectOption("name");
+        else await sortProgram.click();
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["dorado", "plink2", "samtools"]
+        );
+        await assertAdjacent();
+        if (width <= 720) await page.getByRole("button", { name: "Sort direction: Ascending", exact: true }).click();
+        else await sortProgram.click();
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["samtools", "plink2", "dorado"]
+        );
+        await assertAdjacent();
+        const search = page.getByRole("searchbox", { name: "Filter programs", exact: true });
+        await search.fill("dorado");
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["dorado"]
+        );
+        await assertAdjacent();
+        await search.fill("plink2");
+        assert.equal(await panel.count(), 0);
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["plink2"]
+        );
+        await search.fill("");
+        await assertAdjacent();
         await assertMainFits(page);
+        // Both action kinds must be recreated closed after successful runs.
+        await accept.click();
+        await toolRow.getByText("Installed", { exact: true }).waitFor();
+        const removeTrigger = toolRow.getByRole("button", { name: "Remove dorado", exact: true });
+        const removePanel = table.locator("#tool-dorado-remove-disclosure");
+        assert.equal(await removeTrigger.getAttribute("aria-expanded"), "false");
+        await removeTrigger.click();
+        await removePanel.getByRole("button", { name: "Remove dorado", exact: true }).click();
+        await trigger.waitFor();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await panel.isVisible(), false);
+        assert.equal(await table.getByRole("button", { name: "Accept license and install" }).count(), 0);
+        await trigger.click();
+        await accept.click();
+        await removeTrigger.waitFor();
+        assert.equal(await removeTrigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await removePanel.isVisible(), false);
+        assert.deepEqual(
+          requests.map(({ action }) => action),
+          ["install", "remove", "install"]
+        );
       });
     }
   }
+
+  test("#2907: narrow cards join a remove expansion after a hidden install expansion", async (t) => {
+    const { page, url } = await setupBrowser(
+      t,
+      { mode: "full", consent: "accepted", allowUpdateChecks: false },
+      { viewport: { width: 390, height: 1000 } }
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          tools: [
+            { name: "pbsv", group: "optional", status: "missing", environment: "pacbio", canInstall: true },
+            { name: "sniffles", group: "optional", status: "installed", environment: "pacbio", canUninstall: true },
+          ],
+        },
+      })
+    );
+    await page.goto(`${url}/next/programs`, { waitUntil: "domcontentloaded" });
+    const table = page.getByRole("table", { name: "Required and optional programs" });
+    await page.getByRole("combobox", { name: "Sort", exact: true }).selectOption("name");
+    const row = table.getByRole("row", { name: /^pbsv/ });
+    await row.getByRole("button", { name: "Remove environment", exact: true }).click();
+    const panel = table.locator("#tool-pbsv-remove-disclosure");
+    await panel.waitFor();
+    assert.equal(await table.locator("#tool-pbsv-install-disclosure").isVisible(), false);
+    assert.equal(
+      await panel.evaluate((cell) =>
+        cell.parentElement.previousElementSibling.previousElementSibling
+          .querySelector('th[scope="row"]')
+          .getAttribute("aria-label")
+      ),
+      "pbsv"
+    );
+    assert.deepEqual(
+      await row.evaluate((element) => {
+        const style = globalThis.getComputedStyle(element);
+        return [style.borderBottomLeftRadius, style.borderBottomRightRadius];
+      }),
+      ["0px", "0px"]
+    );
+    assert.deepEqual(
+      await panel.evaluate((cell) => {
+        const style = globalThis.getComputedStyle(cell.parentElement);
+        return [style.borderTopLeftRadius, style.borderTopRightRadius];
+      }),
+      ["0px", "0px"]
+    );
+    await assertMainFits(page);
+  });
 
   test(
     "#2009: a blocked tool links to its licensed install and returns to the same inputs",
@@ -1051,7 +1176,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     const row = page.getByRole("group", { name: "Job history", exact: true });
     await row.getByText("212 jobs · 362.4 MiB").waitFor();
     const borders = await row.evaluate((field) => {
-      const style = globalThis.getComputedStyle(field);
+      const style = globalThis.globalThis.getComputedStyle(field);
       return [style.borderBlockStartWidth, style.borderBlockStartStyle, style.borderBlockEndWidth];
     });
     assert.deepEqual(borders, ["1px", "solid", "0px"], "the Job history row has only a top divider");
@@ -1418,8 +1543,8 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
           });
           return r * 0.2126 + g * 0.7152 + b * 0.0722;
         }
-        const track = luminance(globalThis.getComputedStyle(input).backgroundColor);
-        const knob = luminance(globalThis.getComputedStyle(input, "::after").backgroundColor);
+        const track = luminance(globalThis.globalThis.getComputedStyle(input).backgroundColor);
+        const knob = luminance(globalThis.globalThis.getComputedStyle(input, "::after").backgroundColor);
         return (Math.max(track, knob) + 0.05) / (Math.min(track, knob) + 0.05);
       });
       assert.ok(ratio >= 3, `The unchecked switch has ${ratio.toFixed(2)}:1 contrast in ${colorScheme}`);
@@ -1542,7 +1667,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       const versionCell = inventory.getByRole("row", { name: /^custom-tool/ }).locator("td.tool-version");
       await versionCell.getByText("Version not reported", { exact: true }).waitFor();
       const metrics = await versionCell.evaluate((cell) => {
-        const style = globalThis.getComputedStyle(cell);
+        const style = globalThis.globalThis.getComputedStyle(cell);
         const range = document.createRange();
         range.selectNodeContents(cell);
         const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);

@@ -189,6 +189,7 @@
       );
       if (result.exitCode !== 0) throw new Error(t.toolFailed);
       status = t.toolFinished;
+      expandedActions = {};
       if (!controller.signal.aborted) changed();
     } catch (cause) {
       status = request.signal.aborted ? t.toolCancelled : "";
@@ -595,7 +596,8 @@
       border-start-start-radius: 0;
       border-start-end-radius: 0;
     }
-    .inventory-table tbody tr:has(+ .tool-expansion:not([hidden])) {
+    .inventory-table tbody tr:has(+ .tool-expansion:not([hidden])),
+    .inventory-table tbody tr:has(+ .tool-expansion[hidden] + .tool-expansion:not([hidden])) {
       border-end-start-radius: 0;
       border-end-end-radius: 0;
     }
