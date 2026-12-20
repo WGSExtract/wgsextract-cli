@@ -211,6 +211,9 @@ func TestNextSettingsParityAndWorkingCopiesRoutes(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/next/working-copies status=%d body=%+v", resp.StatusCode, wcList)
 	}
+	if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "WorkingCopies", decodeJSONUseNumber(t, wcList)); err != nil {
+		t.Fatal(err)
+	}
 	wcID := strings.Repeat("a", 64)
 	resp, wcDel := doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/next/working-copies/"+wcID, nil, headers)
 	if resp.StatusCode != http.StatusOK || pref.removedID != wcID {

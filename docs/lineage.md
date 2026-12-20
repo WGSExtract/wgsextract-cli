@@ -109,6 +109,24 @@ for how the report reads them.
   depth ≥100×), `lineage mt` emits an `mt_circular_junction_low_depth`
   warning.
 
+### Closest published mitogenomes
+
+`lineage mt --closest [N]` lists the closest published mitogenomes in mitoLEAF
+Table S4 (10 records by default, including every tie at the last place). It
+requires `--contamination` on an rCRS BAM or CRAM and the table installed with
+`wgsextract data get mitoleaf`, or `--download` to install it during the run.
+It keeps the HaploGrep result unchanged and writes:
+
+- `closest_mitogenomes.tsv` (role `closest_mitogenomes`): accession,
+  haplogroup, distance, compared positions and differences.
+- `closest_mitogenomes_skipped.tsv` (role `closest_mitogenomes_skipped`):
+  published records left out of ranking, with the reason for each.
+
+When fewer than 95% of unmasked positions are callable, it warns with code
+`mt_closest_insufficient_evidence` and reports no comparisons, before reading
+or downloading the table. See [mitochondrial comparison](mitochondrial-comparison.md)
+for the ranking rules and evidence requirements.
+
 ## Low-pass WGS
 
 For kits sold as roughly 2× WGS, check each chromosome's depth. The

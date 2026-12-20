@@ -90,19 +90,19 @@ func (p *lookupCapturePreflight) RunLookup(ctx context.Context, name string, arg
 	return map[string]any{}, nil
 }
 
-func (p *lookupCapturePreflight) ListWorkingCopies(_ context.Context, pctx jobs.PreflightContext) (map[string]any, error) {
+func (p *lookupCapturePreflight) ListWorkingCopies(_ context.Context, pctx jobs.PreflightContext) (*jobs.WorkingCopies, error) {
 	p.mu.Lock()
 	p.lastAllowed = append([]string(nil), pctx.Allowed...)
 	p.mu.Unlock()
-	return map[string]any{"mode": "auto", "copies": []any{}}, nil
+	return &jobs.WorkingCopies{Mode: "auto", IdleHours: 24, MaxSizeGib: 250, Copies: []jobs.WorkingCopyView{}}, nil
 }
 
-func (p *lookupCapturePreflight) RemoveWorkingCopy(_ context.Context, id string, pctx jobs.PreflightContext) (map[string]any, error) {
+func (p *lookupCapturePreflight) RemoveWorkingCopy(_ context.Context, id string, pctx jobs.PreflightContext) (*jobs.WorkingCopyRemoved, error) {
 	p.mu.Lock()
 	p.lastAllowed = append([]string(nil), pctx.Allowed...)
 	p.removedID = id
 	p.mu.Unlock()
-	return map[string]any{"removed": true}, nil
+	return &jobs.WorkingCopyRemoved{Removed: true}, nil
 }
 
 // Finding 1 (P0): Remote library file downloads must fail closed when a person's catalog

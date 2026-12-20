@@ -1025,6 +1025,47 @@ def test_prepare_public_download_review_and_offline_refusal(tmp_path: Path) -> N
     assert blocked["error"]["code"] == "download_network_blocked"
 
 
+def test_prepare_public_download_reviews_mitoleaf_for_closest_with_a_tree_file(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core import mitoleaf
+
+    ref_lib = tmp_path / "reference"
+    ref_lib.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(ref_lib))}\n", encoding="utf-8"
+    )
+    calls = tmp_path / "calls.vcf"
+    calls.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    tree = tmp_path / "tree.yaml"
+    tree.write_text("name: custom\n", encoding="utf-8")
+    ctx = {"allowed": [str(tmp_path)], "config_path": str(config), "network": "off"}
+
+    def review(options: dict[str, object]) -> dict:
+        return plan_helper.handle_request(
+            {
+                "action": "prepare_public_download",
+                "body": {"kind": "analysis", "id": "lineage/mt", "options": options},
+                "context": ctx,
+            }
+        )
+
+    refused = review({"input": str(calls), "tree_file": str(tree)})
+    assert refused["ok"] is False
+    assert refused["error"]["code"] == "analysis_download_unavailable"
+    reviewed = review({"input": str(calls), "tree_file": str(tree), "closest": 10})
+    assert reviewed["ok"] is True, reviewed
+    plan = reviewed["data"]["plan"]
+    assert plan["files"] == [mitoleaf.FILENAME]
+    assert plan["folders"] == [str(mitoleaf.table_path(ref_lib).parent.resolve())]
+    assert plan["download_bytes"] == mitoleaf.SIZE
+    assert plan["licences"] == [mitoleaf.CREDIT]
+
+
 def test_library_scan_stream_and_import_helpers(tmp_path: Path) -> None:
     mygenomes = tmp_path / "mygenomes"
     intake = tmp_path / "intake" / "Bob"

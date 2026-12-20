@@ -595,6 +595,43 @@ def test_lineage_mt_needs_selected_haplogrep_tree_unless_installed_or_download(
     assert [m["id"] for m in multi] == ["haplogrep-trees"]
 
 
+def test_2167_lineage_mt_closest_needs_verified_mitoleaf_table(
+    tmp_path, library, capsys, monkeypatch
+):
+    import hashlib
+
+    from wgsextract_cli.core import mitoleaf
+
+    vcf = _vcf(tmp_path)
+    tree = tmp_path / "tree.xml"
+    tree.write_text("<tree/>\n", encoding="utf-8")
+    command = ["lineage", "mt", "--input", str(vcf), "--tree-file", str(tree)]
+    assert _needs(capsys, library, *command) == []
+    missing = _needs(capsys, library, *command, "--closest")
+    assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "mitoleaf")]
+    assert missing[0]["installArguments"] == ["data", "get", "mitoleaf"]
+    explicit = [*command, "--closest", "3", "--ref", str(library)]
+    assert _needs(capsys, library, *explicit)[0]["installArguments"] == [
+        "data",
+        "get",
+        "mitoleaf",
+        "--ref",
+        str(library),
+    ]
+    assert _needs(capsys, library, *explicit, "--download") == []
+
+    # Tiny published-byte stand-in: exercise real size and digest verification.
+    content = b"table fixture"
+    monkeypatch.setattr(mitoleaf, "SIZE", len(content))
+    monkeypatch.setattr(mitoleaf, "SHA256", hashlib.sha256(content).hexdigest())
+    table = mitoleaf.table_path(library)
+    table.parent.mkdir(parents=True)
+    table.write_bytes(b"wrong fixture")
+    assert [m["id"] for m in _needs(capsys, library, *explicit)] == ["mitoleaf"]
+    table.write_bytes(content)
+    assert _needs(capsys, library, *explicit) == []
+
+
 def test_ref_status_reports_all_tree_installs(tmp_path, library):
     from wgsextract_cli.commands.ref.status import (
         _haplogrep_status,

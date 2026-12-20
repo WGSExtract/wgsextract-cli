@@ -25,7 +25,8 @@ ENTRIES: dict[str, CommandHelp] = {
     "lineage mt": _h(
         "haplogrep_results.txt; prints the mtDNA haplogroup and Haplogrep 3 tree. "
         "With --contamination, also haplocheck_contamination.txt (+ .raw.txt, "
-        ".html).",
+        ".html); with --closest, closest_mitogenomes.tsv and "
+        "closest_mitogenomes_skipped.tsv.",
         "wgsextract lineage mt --input sample.cram",
         "wgsextract lineage mt --input sample.cram --contamination",
         "wgsextract lineage mt --input sample.vcf.gz --tree mitotree-rcrs",

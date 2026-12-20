@@ -18,6 +18,7 @@ import pytest
 from tests.disk_volumes import GIB, Volumes, fake_mountinfo
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
 from tests.lineage_test_helpers import snp_bam_sample
+from tests.server_contract_validation import validate
 from tests.server_helpers import Client, _serve, ensure_wgsextractd_binary
 from tests.test_chunked_realign import ont as ont
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -1017,12 +1018,15 @@ def test_2082_server_lists_and_removes_only_allowed_idle_copies(disks, tmp_path)
             assert client.request("GET", "/working-copies", token=None)[0] == 401
             status, inventory = client.request("GET", "/working-copies")
             assert status == 200
+            validate(inventory, "WorkingCopies")
             (copy,) = inventory["copies"]
             assert copy["source"] == str(original) and copy["in_use"]
             route = f"/working-copies/{copy['id']}"
             assert client.request("DELETE", route)[0] == 409
             assert client.request("DELETE", f"/working-copies/{'0' * 64}")[0] == 404
-        assert client.request("DELETE", route) == (200, {"removed": True})
+        status, removal = client.request("DELETE", route)
+        assert (status, removal) == (200, {"removed": True})
+        validate(removal, "WorkingCopyRemoved")
         assert client.request("GET", "/working-copies")[1]["copies"] == []
     assert original.is_file() and hidden.is_file()
 

@@ -24,6 +24,7 @@ selected definitions so constraint-only changes also require regeneration.
 names match unless shown):
 
 - `OnlineOnlyDisclosure`, `WorkingCopyUsage`, `JobProgress`, `RepairHint`
+- `WorkingCopyView`, `WorkingCopies`, `WorkingCopyRemoved`
 - `JobError`, `FailureAdvice`, `JobInvocation`, `JobOrigin`, `JobQueue`, `JobInputs`
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
 - `Job` → `JobView`, `OperationSummary`, `OperationDescription`, `Capabilities`
@@ -90,8 +91,8 @@ This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
 - Library scan/import models and remaining response envelopes await migration.
-- Other definitions (estimates, rerun,
-  working-copy lists and variant pages) remain in their existing writers.
+- Other definitions (estimates, rerun and variant pages) remain in their existing
+  writers.
 - Request definitions included in the shared schema are not response models:
   `LibraryPersonCreate`, `LibraryPersonUpdate`, `LibraryConfirmation`,
   `LibraryPersonRemove`, `LibraryVisibility`, `LibraryBatchVisibility`,
@@ -127,8 +128,8 @@ existing struct order. Photo storage and discovery are unchanged.
 
 ### Remaining open-shape preflight responses
 
-Object-only decoding still applies to `Estimate`, `ListWorkingCopies`,
-`RemoveWorkingCopy`, `LibraryImport` and variant lookup (`RunLookupQuery`). Quick
+Object-only decoding still applies to `Estimate`, `LibraryImport` and variant
+lookup (`RunLookupQuery`). Quick
 scan decoding uses a struct with map-valued plan/progress; deep scan messages also
 retain arbitrary map properties. These families need a shape decision before
 migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun
@@ -316,3 +317,60 @@ schema-valid unknown envelope properties now fail development-time validation;
 there is no new runtime validation gate or JSON adapter. Requiredness, enums,
 nullable behavior (optional non-null values), nested RepairHint openness and
 native producer output remain unchanged. This does not complete #2839.
+
+
+### Working-copy inventory and removal audit (#2839, Q49)
+
+`jobs.WorkingCopyView`, `jobs.WorkingCopies` and `jobs.WorkingCopyRemoved` are
+schema-generated and used directly by the preflight query interface, concurrency
+limiter, and both native `/v1/working-copies` and `/api/next/working-copies`
+handlers. These settings queries are not the recurring job-progress path.
+`WorkingCopyUsage` remains its separate, open job-response definition.
+
+Python `server/working_copies.py:inventory` emits all four inventory properties
+and all five properties in each row, filtering allowed sources, deduplicating IDs
+and sorting by last-used time. `remove` emits only `removed: true` on success;
+not-found and busy errors remain unchanged. `plan_helper.py` forwards both
+results without additions. Native handlers forward the same values without
+adding fields. The previous bridge accepted any non-null object, including
+missing fields, wrong types and arbitrary extras.
+
+Current Next `settings/WorkingCopies.svelte` reads the inventory through
+`working-copies.ts:copyInventory`: `idle_hours`, `copies`, and row
+`id/source/bytes/last_used/in_use`. It projects source basenames to display names.
+Removal uses HTTP status and the busy error code, not an extra success property.
+`settings/api.ts` and Storage settings handle a separate configuration contract.
+Complete sources retrieved with `git show TAG:path` for v0.15.0, v0.16.0,
+v0.17.0 and v0.17.2 confirm the same inventory and removal readers. Their source
+captures and per-release inventories are in `out/2839/working-copy-readers/`.
+No current or audited shipped app reader interprets the working-copy inventory
+response. The v0.15.0/v0.16.0 app `web/src/server/routes/job-server.ts` proxy
+forwards the authenticated inventory/removal status and body without reading
+inventory fields; its complete source was audited too. That proxy is absent in
+v0.17.0/v0.17.2 (native handlers own those routes). The independent Tools-path audit (`tools/api.ts` plus all current and
+shipped Next/app source inventories) found no inventory/removal reader: Tools
+preflight estimates and JobResult use separate working-copy policy/usage values.
+No audited consumer depends on unknown inventory, row or removal properties.
+The settings browser mock now emits the complete inventory envelope; its rows
+and removal reply were already complete. Native query mocks now include both
+policy numbers. No required-presence assertion was weakened.
+
+**Decision:** under the owner-approved Q49 direction, close these three
+complete definitions with `additionalProperties: false`. The bridge now rejects
+missing, null, wrongly typed and extra properties, including extra row fields.
+`mode` remains an unrestricted string because the schema has no enum. Negative
+numbers, fractional timestamps/hours and explicit false remain valid. The
+integer `bytes` field is checked against its original JSON number exactly,
+rejecting fractions rounded to integers or underflowing to zero. It retains
+float64 representation from the former map decoder, including large-number and
+negative-zero serialization. No cache, deletion, allowed-root or busy-error
+semantics changed.
+
+Generated fields use alphabetical map order, with required slices retaining
+null versus empty-array serialization in direct writers (the bridge accepts
+only schema-valid arrays). Literal byte snapshots compare old maps and generated
+responses, including row ordering, escaping, large numbers, negative zero and
+false. Contract tests validate native and Next GET responses and real Python
+inventory/removal producer replies. Both contract validators respect each
+definition's explicit open/closed setting; unrelated open definitions remain
+open. This is a partial delivery of #2839, not completion of all response models.

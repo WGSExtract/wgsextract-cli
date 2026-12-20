@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tickWhileVisible } from "../poll-visible.ts";
   import { onMount } from "svelte";
   import devBuildCatalogues from "virtual:next-dev-build-catalogues";
   import { activeLocale } from "../locale.ts";
@@ -259,10 +260,9 @@
   $effect(() => {
     void info;
     nowMs = Date.now();
-    const timer = setInterval(() => {
+    return tickWhileVisible(() => {
       nowMs = Date.now();
     }, DEV_BUILD_AGE_REFRESH_MS);
-    return () => clearInterval(timer);
   });
 </script>
 

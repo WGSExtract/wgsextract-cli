@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pollWhileVisible } from "../poll-visible.ts";
   import { conversionRequiredCode } from "../../../app/shared/policy.ts";
   import { formatNumber, message } from "../locale.ts";
   import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
@@ -99,31 +100,22 @@
   });
 
   function watch(op: FollowUpOp, key: string, id: string) {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
+    return pollWhileVisible(async (signal) => {
       try {
-        const job = await readFollowUp(id, op, controller.signal);
-        if (controller.signal.aborted) return;
+        const job = await readFollowUp(id, op, signal);
+        if (signal.aborted) return null;
         if (isActive(job.status)) {
           followUps.set(key, { state: "tracking", id, job });
-          timer = setTimeout(() => {
-            void read();
-          }, 1_000);
-        } else {
-          followUps.set(key, { state: "finished", job });
+          return 1_000;
         }
+        followUps.set(key, { state: "finished", job });
       } catch {
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return null;
         const current = followUps.get(key);
         if (current?.state === "tracking") followUps.set(key, { ...current, unreadable: true });
       }
-    }
-    void read();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+      return null;
+    }, 1_000);
   }
 
   async function submit(op: FollowUpOp, key: string, parent: string) {

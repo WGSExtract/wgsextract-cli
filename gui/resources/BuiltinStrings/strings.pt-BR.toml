@@ -1717,6 +1717,8 @@
 "next.data.recipe.clear-the-saved-sex-override" = "Limpar a sobreposição de sexo salvo"  # i18n-source-hash:88cf8171
 "next.data.recipe.clinvar" = "ClinVar"  # i18n-ignore
 "next.data.recipe.clinvar-pathogenic-or-likely-pathogenic" = "ClinVar patogênicas ou provavelmente patogênicas"  # i18n-source-hash:71c2caf0
+"next.data.recipe.closest-published-mitogenomes" = "Mitogenomas publicados mais próximos"  # i18n-source-hash:02fa67b6
+"next.data.recipe.closest-published-mitogenomes-help" = "Informe quantos registros listar (10 é o valor habitual). Também lista os mitogenomas publicados mais próximos na tabela S4 do mitoLEAF, com todos os empates no último lugar. Requer a verificação de contaminação em um BAM ou CRAM e a tabela instalada."  # i18n-source-hash:3566542e
 "next.data.recipe.collect-results-already-saved-for-a" = "Colete resultados já salvos para uma amostra em um relatório."  # i18n-source-hash:3ac5bc67
 "next.data.recipe.columns-to-copy" = "Colunas a copiar"  # i18n-source-hash:19bb372b
 "next.data.recipe.combine-both-cpg-strands" = "Combine ambos os fios CpG"  # i18n-source-hash:92f31035

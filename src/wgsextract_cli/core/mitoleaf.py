@@ -1,14 +1,20 @@
 """Pinned mitoLEAF Table S4, installed separately from haplogroup trees.
 
-The table is retained unchanged. Its SAM2 phylogenetic indel placement and
-pathogenic-variant filtering must be reconciled before ranking sample calls.
+The table is retained unchanged. ``read_records`` turns its SAM2 haplotypes
+into normalized rCRS events for closest-mitogenome ranking.
 """
 
 import logging
+import re
 import uuid
+import zipfile
+from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.mt_closest import MtPublishedMitogenome
+from wgsextract_cli.core.mt_variant_normalization import normalize_notation
 from wgsextract_cli.core.network_policy import require_download
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library import removal as library_removal
@@ -94,3 +100,104 @@ def remove_table(library: Path | None = None) -> bool:
             ) from error
         library_removal.remove([detached])
     return True
+
+
+@dataclass(frozen=True)
+class SkippedRecord:
+    """A published record left out of ranking, with the normalization reason."""
+
+    accession: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class MitoleafRecords:
+    records: tuple[MtPublishedMitogenome, ...]
+    skipped_records: tuple[SkippedRecord, ...]
+
+
+_SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_HEADER = ("NCBI Accesion Nr.", "Haplogroup", "Haplotype")
+# ``16519N`` or an IUPAC code such as ``16189Y``: the record has no single
+# base at that rCRS position. ``309.2N`` or ``3105.1M``: unknown inserted
+# bases, so the anchor position is uncalled and the insertion is dropped.
+# A bare D is left out: ``5747d`` is deletion notation.
+_UNCALLED_TOKEN = re.compile(
+    r"[ACGT]?([1-9][0-9]*)(?:\.[1-9][0-9]*(?=[A-Z]*[NRYKMSWBDHV])[A-Z]+|[NRYKMSWBHV])",
+    re.IGNORECASE,
+)
+_INSERTION_TOKEN = re.compile(r"[ACGT]?([1-9][0-9]*)\.[1-9][0-9]*[A-Z]+", re.IGNORECASE)
+
+
+def _sheet_rows(path: Path) -> list[dict[str, str]]:
+    """Cell text by column letter for each row of the single-sheet table."""
+    with zipfile.ZipFile(path) as archive:
+        shared = [
+            "".join(text.text or "" for text in item.iter(_SHEET_NS + "t"))
+            for item in ElementTree.fromstring(
+                archive.read("xl/sharedStrings.xml")
+            ).iter(_SHEET_NS + "si")
+        ]
+        sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+    rows = []
+    for row in sheet.iter(_SHEET_NS + "row"):
+        cells = {}
+        for cell in row.iter(_SHEET_NS + "c"):
+            value = cell.find(_SHEET_NS + "v")
+            if value is None or value.text is None:
+                continue
+            text = shared[int(value.text)] if cell.get("t") == "s" else value.text
+            cells[(cell.get("r") or "").rstrip("0123456789")] = text.strip()
+        rows.append(cells)
+    return rows
+
+
+def parse_record(
+    accession: str, haplogroup: str, haplotype: str
+) -> MtPublishedMitogenome:
+    """One SAM2 haplotype; ValueError when normalization rejects it.
+
+    ``N`` and IUPAC tokens make their position uncalled for this record;
+    unknown inserted bases make their anchor uncalled, and every insertion
+    token at an uncalled anchor is dropped, so the remaining insertion
+    indexes have no gaps. The 3107 placeholder is excluded on both sides,
+    so its tokens are not events.
+    """
+    uncalled = set()
+    tokens = []
+    for token in haplotype.split():
+        if match := _UNCALLED_TOKEN.fullmatch(token):
+            uncalled.add(int(match[1]))
+        elif re.fullmatch(r"[ACGT]?3107(?:del|d|-|[ACGT])", token, re.IGNORECASE):
+            continue
+        else:
+            tokens.append(token)
+    tokens = [
+        token
+        for token in tokens
+        if not (
+            (insertion := _INSERTION_TOKEN.fullmatch(token))
+            and int(insertion[1]) in uncalled
+        )
+    ]
+    return MtPublishedMitogenome(
+        accession, haplogroup, normalize_notation(tokens), frozenset(uncalled)
+    )
+
+
+def read_records(path: Path) -> MitoleafRecords:
+    """Every Table S4 record; rejected records are reported, never guessed."""
+    rows = _sheet_rows(path)
+    if len(rows) < 2 or tuple(rows[1].get(c, "") for c in "ABC") != _HEADER:
+        raise WGSExtractError("mitoLEAF Table S4 does not have the expected columns.")
+    records = []
+    skipped = []
+    for row in rows[2:]:
+        accession = row.get("A", "")
+        if not accession:
+            continue
+        try:
+            records.append(parse_record(accession, row.get("B", ""), row.get("C", "")))
+        except ValueError as error:
+            skipped.append(SkippedRecord(accession, str(error)))
+    return MitoleafRecords(tuple(records), tuple(skipped))
