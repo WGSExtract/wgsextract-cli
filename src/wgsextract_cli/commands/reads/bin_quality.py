@@ -37,6 +37,7 @@ from wgsextract_cli.core.output_location import (
     default_output_directory,
     single_output_path,
 )
+from wgsextract_cli.core.process_registry import wait_with_cancel
 from wgsextract_cli.core.quality_binning import (
     bin_qualities,
     bins_spec,
@@ -138,8 +139,13 @@ def _pipe_reader(command: list[str], *, sample: bool) -> Iterator[IO[bytes]]:
             try:
                 code = process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                process.kill()
-                code = process.wait(timeout=5)
+                _kill_process(process)
+                killed_code = process.poll()
+                if killed_code is None:
+                    raise WGSExtractError(
+                        f"{command[0]} reader did not exit after being killed."
+                    ) from None
+                code = killed_code
             if code and not stopped:
                 raise WGSExtractError(
                     f"{command[0]} reader failed (exit {code}): {_tail(error)}"
@@ -147,8 +153,16 @@ def _pipe_reader(command: list[str], *, sample: bool) -> Iterator[IO[bytes]]:
         finally:
             process.stdout.close()
             if process.poll() is None:
-                process.kill()
-                process.wait(timeout=5)
+                _kill_process(process)
+
+
+def _kill_process(process: subprocess.Popen[bytes]) -> None:
+    """Bound exception/cancellation cleanup without masking the original error."""
+    process.kill()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        logging.warning("Process %s did not exit after being killed.", process.pid)
 
 
 @contextmanager
@@ -170,17 +184,15 @@ def _bgzf_writer(
         try:
             with process.stdin:
                 yield process.stdin
-            code = process.wait(timeout=5)
-            if code:
+            if not wait_with_cancel(process):
                 raise WGSExtractError(
-                    f"bgzip writer failed (exit {code}): {_tail(error)}"
+                    f"bgzip writer failed (exit {process.returncode}): {_tail(error)}"
                 )
         except BrokenPipeError as exc:
             raise WGSExtractError(f"bgzip writer failed: {_tail(error)}") from exc
         finally:
             if process.poll() is None:
-                process.kill()
-                process.wait(timeout=5)
+                _kill_process(process)
 
 
 def _sam_records(
@@ -271,18 +283,15 @@ def _rewrite_alignment(
                     writer.stdin.write(after)
                 if not inserted:
                     _write_pg(writer.stdin, pg_ids, scheme, mapping)
-            code = writer.wait()
-            if code:
+            if not wait_with_cancel(writer):
                 raise WGSExtractError(
-                    f"samtools writer failed (exit {code}): {_tail(error)}"
+                    f"samtools writer failed (exit {writer.returncode}): {_tail(error)}"
                 )
         except BrokenPipeError as exc:
-            writer.wait()
             raise WGSExtractError(f"samtools writer failed: {_tail(error)}") from exc
         finally:
             if writer.poll() is None:
-                writer.kill()
-                writer.wait()
+                _kill_process(writer)
 
 
 def _write_pg(
@@ -409,9 +418,18 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     )
     if not sample.records:
         raise WGSExtractError("Input contains no reads.")
-    if fastq and sample.levels and min(sample.levels) + 33 >= 64:
+    if not sample.bases:
         raise WGSExtractError(
-            "FASTQ sample has no quality bytes below '@': possible Phred+64 input. Input must be Phred+33. No output written."
+            "Input contains no quality values to bin. No output written."
+        )
+    if (
+        fastq
+        and sample.bases >= 10_000
+        and min(sample.levels) + 33 >= 64
+        and 75 < max(sample.levels) + 33 <= 104
+    ):
+        raise WGSExtractError(
+            "FASTQ sample has quality bytes consistent with Phred+64 input (minimum >=64, 75 < maximum <=104). Input must be Phred+33. No output written."
         )
     if len(sample.levels) <= 8:
         if sample.bases >= 10_000:

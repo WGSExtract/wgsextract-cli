@@ -81,7 +81,7 @@ def _fastq(mate=1):
 def test_fastq_quality_only_and_manifest(tmp_path, compressed, paired):
     source = tmp_path / ("r1.fastq.gz" if compressed else "r1.fastq")
     raw = _fastq()
-    source.write_bytes(gzip.compress(raw) if compressed else raw)
+    source.write_bytes(gzip.compress(raw, mtime=0) if compressed else raw)
     mate = tmp_path / "r2.fastq"
     if paired:
         mate.write_bytes(_fastq(2))
@@ -110,7 +110,7 @@ def test_fastq_quality_only_and_manifest(tmp_path, compressed, paired):
             + b"\r\n"
         )
         assert path.read_bytes()[12:14] == b"BC"  # BGZF extra field
-    assert source.read_bytes() == (gzip.compress(raw) if compressed else raw)
+    assert source.read_bytes() == (gzip.compress(raw, mtime=0) if compressed else raw)
     manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
     assert manifest["metrics"]["scheme"] == "illumina8"
     assert (
@@ -457,12 +457,12 @@ def test_alignment_refuses_existing_destination(tmp_path, fmt, version):
 
 def test_small_low_diversity_sample_warns_and_continues(tmp_path, caplog):
     source = tmp_path / "small.fastq"
-    source.write_bytes(b"@read\nACGT\n+\n5555\n")
+    source.write_bytes(b"@read\nACGT\n+\nFFFF\n")
     result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
     assert result.status == "ok"
     assert "fewer than 10,000 bases" in caplog.text
     assert gzip.decompress(Path(result.outputs[0].path).read_bytes()).endswith(
-        b"7777\n"
+        b"FFFF\n"
     )
 
 
@@ -487,7 +487,7 @@ def test_fastq_without_final_newline(tmp_path):
 def test_refuses_phred64_fastq(tmp_path):
     source = tmp_path / "phred64.fastq"
     source.write_bytes(
-        b"@read\n" + b"A" * 40 + b"\n+\n" + bytes(range(64, 104)) + b"\n"
+        b"@read\n" + b"A" * 10_000 + b"\n+\n" + bytes(range(64, 104)) * 250 + b"\n"
     )
     result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
     assert result.status == "failed"
@@ -698,3 +698,115 @@ def test_float_tag_after_preflight_aborts_without_publishing(tmp_path):
     assert "precision" in result.error.message
     assert not destination.exists()
     assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+def test_small_phred64_like_sample_continues(tmp_path):
+    source = tmp_path / "small-high.fastq"
+    source.write_bytes(
+        b"@read\n" + b"A" * 40 + b"\n+\n" + bytes(range(64, 104)) + b"\n"
+    )
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+    assert result.status == "ok"
+    assert gzip.decompress(Path(result.outputs[0].path).read_bytes()).endswith(
+        b"B" * 4 + b"F" * 5 + b"I" * 31 + b"\n"
+    )
+
+
+@pytest.mark.parametrize("maximum", [74, 75, 105, 126])
+def test_high_phred33_fastq_succeeds(tmp_path, maximum):
+    source = tmp_path / "high-phred33.fastq"
+    quality = bytes(range(64, maximum + 1)) * 1000
+    source.write_bytes(b"@read\n" + b"A" * len(quality) + b"\n+\n" + quality + b"\n")
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+    assert result.status == "ok"
+    assert gzip.decompress(Path(result.outputs[0].path).read_bytes()).endswith(
+        (b"B" * 4 + b"F" * 5 + b"I" * (maximum - 72)) * 1000 + b"\n"
+    )
+
+
+def test_alignment_without_quality_values_is_refused(tmp_path):
+    source, _ = _alignment(tmp_path, "bam", None)
+    missing = tmp_path / "missing-qualities.bam"
+    with (
+        pysam.AlignmentFile(source) as reader,
+        pysam.AlignmentFile(missing, "wb", header=reader.header) as writer,
+    ):
+        for read in reader:
+            read.query_qualities = None
+            writer.write(read)
+    destination = tmp_path / "binned.bam"
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=missing, output=destination), check=False
+    )
+    assert result.status == "failed"
+    assert "no quality values to bin" in result.error.message
+    assert not result.outputs
+    assert not destination.exists()
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("tool", ["bgzip", "samtools"])
+def test_writer_waits_for_slow_exit_and_publishes(tmp_path, monkeypatch, tool):
+    import shutil
+
+    from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+    from wgsextract_cli.core.dependencies import clear_tool_caches
+
+    require_bare_name_fakes()
+    real_tool = shutil.which(tool)
+    assert real_tool is not None
+    source = tmp_path / "input.fastq"
+    if tool == "bgzip":
+        source.write_bytes(_fastq())
+    else:
+        source, _ = _alignment(tmp_path, "bam", None)
+    bindir = tmp_path / "bin"
+    python_tool(
+        bindir,
+        tool,
+        "import subprocess, sys, time\n"
+        + "args = sys.argv[1:]\n"
+        + "code = subprocess.call(["
+        + repr(real_tool)
+        + ", *args])\n"
+        + "if code == 0 and ('-c' in args or '-' in args):\n"
+        + "    time.sleep(7)\n"
+        + "sys.exit(code)\n",
+    )
+    monkeypatch.setenv("PATH", str(bindir), prepend=os.pathsep)
+    clear_tool_caches()
+    try:
+        result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+        assert result.status == "ok"
+        output = Path(result.outputs[0].path)
+        assert output.is_file()
+        if tool == "bgzip":
+            assert gzip.decompress(output.read_bytes()).endswith(b"FFFFF~!\r\n")
+        else:
+            with pysam.AlignmentFile(output) as reader:
+                assert sum(1 for _ in reader) == 6
+        assert not list(output.parent.glob(".wgse_fastq_*"))
+    finally:
+        clear_tool_caches()
+
+
+def test_killed_process_wait_timeout_does_not_escape(caplog):
+    from typing import cast
+
+    from wgsextract_cli.commands.reads.bin_quality import _kill_process
+
+    class UnresponsiveProcess:
+        pid = 123
+        killed = False
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout):
+            assert timeout == 5
+            raise subprocess.TimeoutExpired("writer", timeout)
+
+    process = UnresponsiveProcess()
+    _kill_process(cast(subprocess.Popen[bytes], process))
+    assert process.killed
+    assert "did not exit after being killed" in caplog.text

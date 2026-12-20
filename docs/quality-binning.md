@@ -29,19 +29,23 @@ and the exact resolved mapping. For CRAM, htslib updates `@SQ UR` to the chosen
 local reference path if it differs from the original; `M5` and other header
 fields remain unchanged.
 
-Inputs with float auxiliary tags (`f` or `B:f`) are refused: the samtools
-SAM-text round trip rounds these values (for example, `0.123456789` prints as
-`0.123457`). This check applies to every record, not just the preflight sample;
-a later float tag aborts the rewrite without publishing the staged output.
+BAMs and CRAMs with float auxiliary tags (`f` or `B:f`) are refused for now:
+the samtools SAM-text round trip can change float precision (for example,
+`0.123456789` prints as `0.123457`). This includes minimap2's `de:f`, PacBio's
+`rq:f` and some Dorado BAMs, and therefore WGS Extract's own long-read
+`reads align` output. This check applies to every record, not just the preflight
+sample; a later float tag aborts the rewrite without publishing the staged output.
 
 CRAM requires a **local reference FASTA** matching the input. The output retains
 the input's CRAM version. BAM/CRAM use the existing samtools installation and
 `--threads`; no tool, reference or other data is downloaded. FASTQ inputs must
 use **Phred+33** qualities, have four lines per read and may be plain, gzip or BGZF.
-A sample with no quality bytes below `@` (ASCII 64) is refused as possible
-Phred+64; this conservative check can also refuse high-quality Phred+33-only
-slices. Paired inputs must have
-matching read names and counts. FASTQ outputs are always BGZF-compressed,
+Once the sample contains at least 10,000 quality-bearing bases, it is refused
+as possible Phred+64 only when the minimum quality byte is at least ASCII 64
+(`@`) and the maximum is above ASCII 75 (`K`) but at most ASCII 104 (`h`).
+Phred+33 samples using only `@`–`J`, or containing values above `h`, are not
+refused by this check. Smaller samples do not establish Phred+64 evidence.
+Paired inputs must have matching read names and counts. FASTQ outputs are always BGZF-compressed,
 including when an explicit output filename does not end in `.gz`. When `bgzip`
 is available, FASTQ gzip/BGZF reading and BGZF writing share the `--threads`
 budget; otherwise the built-in gzip/BGZF codecs are single-threaded.
@@ -157,7 +161,9 @@ For small inputs, the output can be larger than the input.
 
 Like `inspect`, it treats eight or fewer sampled quality levels as already
 binned and refuses to write only when the sample contains at least 10,000
-bases. Below that size it warns and continues. This is a bounded-sample
+quality-bearing bases. Below that size it warns and continues, unless the
+sample has no quality values to bin (for example, every BAM/CRAM QUAL is `*`),
+in which case it refuses to write. This is a bounded-sample
 heuristic, not proof of an instrument's scheme; a sufficiently large
 low-diversity slice of full-resolution data can also be refused. There is no
 override for this refusal.
