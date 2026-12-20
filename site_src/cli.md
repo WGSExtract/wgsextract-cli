@@ -16,7 +16,7 @@ footer_link_href: 'workflows.html'
 ::: split
 ::: block
 ## Global options
-{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 general failure, 2 usage error, 3 recognized missing prerequisite), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it as `<output>.manifest.json`. Examples write plain `wgsextract`; see [Running the CLI](install.html#running){.inline-link} for the launcher that matches your install. }}
+{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 general failure, 2 usage error, 3 recognized missing prerequisite), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it under `manifests/` in the output folder. Examples write plain `wgsextract`; see [Running the CLI](install.html#running){.inline-link} for the launcher that matches your install. }}
 
 Exit `3` covers missing tools and environments, download-required errors, and the structured `reference_missing`, `public_data_missing`, and `vep_cache_missing` errors. It does not cover every missing-data path: missing gnomAD SV tables and a missing vep-rs cache reported by `data check vep` still exit `1`. Do not rely on exit `3` alone to detect all missing public data.
 
@@ -43,13 +43,13 @@ wgsextract \
 ::: wrap
 ::: section-head
 ## Common CLI recipes
-These examples are intentionally small and explicit. Replace paths and references with your own. Output names keep the full input stem, so `HG002.chr20.bam` produces `HG002.chr20_sorted.bam`.
+For CRAM examples, `/path/to/matching.fa` must be the exact reference FASTA used to create your file, or that reference must already be installed. These examples are intentionally small and explicit. Replace paths and references with your own. Output names keep the full input stem, so `HG002.chr20.bam` produces `HG002.chr20_sorted.bam`.
 :::
 
 ::: code-panel title=recipes.sh subtitle="copy, edit, run"
 ```
 # Identify a BAM/CRAM, inspect metadata, and check prerequisites before running
-wgsextract --input sample.cram inspect --detailed
+wgsextract --input sample.cram inspect --detailed --ref /path/to/matching.fa
 wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_v5
 wgsextract tools ready -- call small --input sample.cram
 

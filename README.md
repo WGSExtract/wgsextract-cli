@@ -57,7 +57,7 @@ release automatically) — or clone or unzip the release — then run in PowerSh
 This installs Pixi when missing and installs native Windows tools. The current
 source installer also writes a user-scope `wgsextract.cmd` launcher in that
 folder; this launcher is an unreleased installer feature, absent from the
-published v0.16.1 installer. With that release's installer, run
+published v0.17.2 installer. With that release's installer, run
 `pixi run wgsextract` from the install folder instead. Use `--scope machine`
 from an administrator PowerShell to install `wgsextract` onto every user's
 `PATH`. No WSL or MSYS2 is needed. See the [Windows guide](docs/windows.md).
@@ -73,7 +73,7 @@ also walks through platform setup and the reference library.
 | :--- | :--- |
 | macOS/Linux installer | `./wgsextract-cli/wgsextract`, or add `wgsextract-cli/` to `PATH` |
 | Current source Windows installer (user scope; unreleased) | `.\wgsextract.cmd`, or add the install folder to `PATH` |
-| Published v0.16.1 Windows installer (user scope) | `pixi run wgsextract`, from the install folder |
+| Published v0.17.2 Windows installer (user scope) | `pixi run wgsextract`, from the install folder |
 | Windows installer (`--scope machine`) | `wgsextract` (already on `PATH`) |
 | Source checkout | `pixi run wgsextract`, from the repository directory |
 
@@ -96,37 +96,58 @@ For Windows and custom locations, see the [uninstall guide](docs/installation.md
 
 ## Quick start
 
-Use your own BAM/CRAM in place of `sample.cram`. Start by inspecting the file
-and checking what references or tools the command you want to run needs:
+Use your own BAM/CRAM in place of `sample.cram`. For a CRAM, you need the
+exact reference FASTA used to create it. Ask your sequencing provider if you
+don't know which one; references from the same major build are not interchangeable.
+The `hs38` below is only an example: replace it with the matching catalog code.
 
 ```bash
-# 1. Validate installed tools (exit 3 if a mandatory tool is missing)
-wgsextract tools check
-
-# 2. Inspect the alignment and its reference build
-wgsextract inspect --input sample.cram --detailed
-
-# 3. Ask which reference genome or data your next command needs (prints the exact install line)
-wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_v5
-
-# 4. Run the explicit downloads printed above (library metadata, then the matching genome)
-wgsextract data get bootstrap
+# 1. List available reference genomes
 wgsextract ref list
+
+# 2. Download the exact reference used for your file (requires internet)
 wgsextract ref get hs38
 
-# 5. Simulate a 23andMe v5 raw-data file
+# 3. Inspect the alignment using the installed matching reference
+wgsextract inspect --input sample.cram --detailed
+```
+
+If the reference isn't found automatically, pass the path to its FASTA:
+
+```bash
+wgsextract inspect --input sample.cram --detailed --ref /path/to/matching.fa
+```
+
+For a BAM, basic inspection can run without a reference:
+
+```bash
+wgsextract inspect --input sample.bam
+```
+
+Before exporting microarray files or calling variants, check installed tools
+and ask what public data the next command needs. `tools needs` does not run
+that command; run the download lines it prints, then continue:
+
+```bash
+# Validate tools (exit 3 if a mandatory tool is missing)
+wgsextract tools check
+wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_v5
+
+# Simulate a 23andMe v5 raw-data file
 wgsextract microarray make --input sample.cram --formats 23andme_v5
 
-# 6. Extract mitochondrial variants and predict the maternal haplogroup
+# Extract mitochondrial variants and predict the maternal haplogroup
 wgsextract call mt --input sample.cram
 wgsextract lineage mt --input sample.cram --download
 ```
 
-`hs38` above is an example — always install the exact reference printed by
-`tools needs` (not every GRCh38 reference is interchangeable). `--download`
-explicitly allows the first-use public haplogroup tree download, which
-`data get bootstrap` does not include. Omit it for offline use once cached; no
-sample data is uploaded.
+These examples work with v0.17.2 and the current source checkout. The source
+checkout's `wgsextract data get bootstrap` is new in the next release. On
+v0.17.2, follow the [v0.17.2 README](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/README.md#quick-start)
+instead. The bootstrap command installs
+common reference-library data, not every reference genome or haplogroup tree.
+`--download` above explicitly allows the first-use public haplogroup tree
+download. Omit it for offline use once cached; no sample data is uploaded.
 
 Try a small region (`--region chrM`, where supported) before a whole genome:
 large jobs can take hours and hundreds of gigabytes of working space.

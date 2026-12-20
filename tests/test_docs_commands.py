@@ -179,6 +179,7 @@ def test_current_command_examples(
     parser: argparse.ArgumentParser, example: str
 ) -> None:
     assert command_errors(parser, example) == []
+    parser.parse_args(shlex.split(example))
 
 
 @pytest.mark.parametrize(
