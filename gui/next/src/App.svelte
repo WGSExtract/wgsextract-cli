@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pollWhileVisible } from "./poll-visible.ts";
   import { onMount, tick, untrack } from "svelte";
   import BatchSheet from "./batch/BatchSheet.svelte";
   import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
@@ -489,7 +490,7 @@
     if (core) updates.retry();
   }
 
-  let sexRefresh: ReturnType<typeof setTimeout> | undefined;
+  let stopSexRefresh: (() => void) | undefined;
 
   function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
     const previousDisks = disks;
@@ -497,9 +498,14 @@
     disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
     const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
     if (!library.stale && (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork))) {
-      sexRefresh = setTimeout(() => {
-        if (!scope.signal.aborted) void load(false);
-      }, 3_000);
+      stopSexRefresh = pollWhileVisible(
+        async () => {
+          if (!scope.signal.aborted) await load(false);
+          return null;
+        },
+        3_000,
+        { immediate: false, signal: scope.signal }
+      );
     }
     libraryReadStartedAt = startedAt;
     if (!library.stale) disksStale = false;
@@ -531,7 +537,7 @@
   }
 
   async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
-    clearTimeout(sexRefresh);
+    stopSexRefresh?.();
     const requestId = ++loadId;
     const startedAt = Date.now();
     const hadData = loadState === "ready";
@@ -711,10 +717,10 @@
       () => jobs.start(),
       scope.signal
     );
-    const diskTimer = setInterval(() => void refreshDisks(), 5_000);
+    const stopDiskPoll = pollWhileVisible(() => refreshDisks(), 5_000, { immediate: false, signal: scope.signal });
     return () => {
-      clearInterval(diskTimer);
-      clearTimeout(sexRefresh);
+      stopDiskPoll();
+      stopSexRefresh?.();
       scope.abort();
       jobs.dispose();
       updates.dispose();

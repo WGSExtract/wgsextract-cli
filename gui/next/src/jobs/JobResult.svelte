@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pollWhileVisible } from "../poll-visible.ts";
   import { message, plural } from "../locale.ts";
   import { desktopLocation } from "../desktop-location.ts";
   import { lineageKindForOp } from "../../../app/shared/lineage-links.ts";
@@ -216,8 +217,14 @@
     void pollTick;
     if (!job || !active(job) || error) return;
     const delay = pollFailures > 0 ? Math.min(30_000, 5_000 * 2 ** (pollFailures - 1)) : 3_000;
-    const timer = setTimeout(() => load(targetId, false), delay);
-    return () => clearTimeout(timer);
+    return pollWhileVisible(
+      () => {
+        load(targetId, false);
+        return null;
+      },
+      delay,
+      { immediate: false }
+    );
   });
 
   $effect(() => {
