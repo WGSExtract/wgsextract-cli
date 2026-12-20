@@ -199,12 +199,22 @@ with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference 
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 
-To read a CRAM, `inspect` finds its reference genome in the reference library;
-with no `reference_library` setting, that is the library `ref get` installs
-into and `ref list` shows. `--ref` takes a FASTA, a library folder or a genome
-ID from `ref list`, such as `--ref hs37d5`. A genome ID that doesn't match the
-alignment fails and names the genome it was aligned to. A `--ref` value that is
-none of these fails before any cached metrics are shown.
+To read a CRAM, `inspect` and `qc coverage` find its reference genome in the
+reference library. With no `reference_library` setting, they search the default
+library, the one `ref get` installs into, and the desktop app and server check
+the same library before they start the job. A FASTA that is only online is not
+read until you approve it, as with any reference.
+
+`--ref` takes a FASTA, a library folder or a genome ID from `ref list`, such as
+`--ref hs37d5`. A genome ID names that genome in the library `ref list` shows,
+which is the library of your `reference_fasta` setting when one is set. It
+fails with exit code 3 when the genome isn't installed, or is installed without
+its `.fai` (and `.gzi` for a compressed FASTA) index. It fails with exit code 2
+when it doesn't match the alignment, naming the genome the alignment was made
+with. This also covers the masked and unmasked T2T CHM13 v2.0 (`T2Tv20` and
+`T2Tv20u`), told apart by the header's chrY checksum. A `--ref` value that is
+none of these fails with exit code 2. Each check runs before any cached metrics
+are shown.
 
 `qc coverage --bins` replaces the normal summary with per-contig
 counts/fractions at depth **0 / 1–3 / 4–7 / 8+**, also written to
