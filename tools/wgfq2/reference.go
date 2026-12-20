@@ -29,6 +29,7 @@ type reference struct {
 	ends    []int
 	runs    []lineRun
 	scratch []byte
+	spans   spanCache
 	seeds   []uint64 // encode only
 	// Reused (hash, slot value) pairs for one batch of sampled windows.
 	pendingSeeds []uint64
@@ -44,7 +45,7 @@ func (r *reference) fork() *reference {
 	if r == nil {
 		return nil
 	}
-	return &reference{file: r.file, id: r.id, ends: r.ends, runs: r.runs, seeds: r.seeds}
+	return &reference{file: r.file, id: r.id, ends: r.ends, runs: r.runs, seeds: r.seeds, spans: spanCache{file: r.file}}
 }
 
 func openReference(path string, index bool) (*reference, error) {
@@ -55,7 +56,7 @@ func openReference(path string, index bool) (*reference, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &reference{file: f}
+	r := &reference{file: f, spans: spanCache{file: f}}
 	if err = r.scan(index); err != nil {
 		f.Close()
 		return nil, err
@@ -272,11 +273,11 @@ func (r *reference) copyAt(dst []byte, pos int) error {
 	if pos < 0 || i == len(r.ends) || end > r.ends[i] {
 		return errCoordinate
 	}
-	return readLayout(r.file, r.runs, dst, pos, &r.scratch)
+	return readLayout(&r.spans, r.runs, dst, pos, &r.scratch)
 }
 
 // Copy bases [pos, pos+len(dst)) through layout runs that cover them.
-func readLayout(file *os.File, runs []lineRun, dst []byte, pos int, scratch *[]byte) error {
+func readLayout(file io.ReaderAt, runs []lineRun, dst []byte, pos int, scratch *[]byte) error {
 	end := pos + len(dst)
 	j := sort.Search(len(runs), func(i int) bool { return runs[i].start > pos }) - 1
 	for pos < end {
@@ -310,4 +311,39 @@ func readLayout(file *os.File, runs []lineRun, dst []byte, pos int, scratch *[]b
 		j++
 	}
 	return nil
+}
+
+// spanCache serves prediction reads from the two most recent padded file
+// spans. A read's candidate window, its mate's window and a rescue window
+// around the mate usually lie within a few kilobytes, so this saves a
+// pread for many of them. The bytes are the same as a direct read.
+type spanCache struct {
+	file  *os.File
+	spans [2]struct {
+		offset int64
+		data   []byte
+	}
+	next int
+}
+
+const spanPad = 2 << 10
+
+func (c *spanCache) ReadAt(b []byte, off int64) (int, error) {
+	end := off + int64(len(b))
+	for _, s := range c.spans {
+		if off >= s.offset && end <= s.offset+int64(len(s.data)) {
+			return copy(b, s.data[off-s.offset:]), nil
+		}
+	}
+	s := &c.spans[c.next]
+	c.next ^= 1
+	s.offset = max(0, off-spanPad)
+	size := int(end-s.offset) + spanPad
+	s.data = slices.Grow(s.data[:0], size)[:size]
+	n, err := c.file.ReadAt(s.data, s.offset)
+	s.data = s.data[:n]
+	if int64(n) < end-s.offset {
+		return 0, err
+	}
+	return copy(b, s.data[off-s.offset:]), nil
 }

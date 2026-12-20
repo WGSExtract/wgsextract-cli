@@ -169,6 +169,35 @@ func TestDeterministicAcrossWorkers(t *testing.T) {
 	}
 }
 
+// Cached span reads must return exactly what a direct read returns,
+// including near and past the end of the file.
+func TestSpanCacheMatchesReadAt(t *testing.T) {
+	rng := rand.New(rand.NewPCG(8, 8))
+	data := make([]byte, 20000)
+	for i := range data {
+		data[i] = byte(rng.IntN(256))
+	}
+	f, err := os.Open(fasta(t, string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c := spanCache{file: f}
+	for i := range 5000 {
+		b := make([]byte, 1+rng.IntN(3000))
+		off := int64(rng.IntN(len(data) + 100))
+		if i%3 == 0 {
+			off = int64(len(data) - rng.IntN(len(b)+50))
+		}
+		want := make([]byte, len(b))
+		wantN, wantErr := f.ReadAt(want, off)
+		n, err := c.ReadAt(b, off)
+		if (err == nil) != (wantErr == nil) || err == nil && (n != wantN || !bytes.Equal(b, want)) {
+			t.Fatalf("read %d at %d: %d %v, want %d %v", len(b), off, n, err, wantN, wantErr)
+		}
+	}
+}
+
 func TestPredict(t *testing.T) {
 	seq := []byte("TAGGCGGGAACGGAGTAACCACGAACGCATTGCATTCCATCAGGTGGCTGTTAGCTTA")
 	r := testRef(t, ">a\n"+string(seq), true)

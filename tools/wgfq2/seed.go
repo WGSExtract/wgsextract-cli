@@ -106,7 +106,7 @@ func (r *reference) window(pos, n, margin int) ([]byte, int, error) {
 	}
 	from, to := max(low, pos-margin), min(r.ends[contig], pos+n+margin)
 	r.windowBuf = slices.Grow(r.windowBuf[:0], to-from)[:to-from]
-	if err := readLayout(r.file, r.runs, r.windowBuf, from, &r.scratch); err != nil {
+	if err := readLayout(&r.spans, r.runs, r.windowBuf, from, &r.scratch); err != nil {
 		return nil, 0, err
 	}
 	return r.windowBuf, pos - from, nil
