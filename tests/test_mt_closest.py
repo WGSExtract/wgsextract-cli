@@ -348,6 +348,16 @@ def test_download_plan_adds_mitoleaf_only_with_closest(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
+    "tree", [{"tree_file": "/data/tree.yaml"}, {"tree": "theytree"}]
+)
+def test_closest_allows_a_reviewed_download_with_any_tree_source(tree) -> None:
+    from wgsextract_cli.server.analysis_downloads import can_review
+
+    assert not can_review("lineage/mt", tree)
+    assert can_review("lineage/mt", {**tree, "closest": 10})
+
+
+@pytest.mark.parametrize(
     ("argv", "closest", "threads"),
     [
         ([], None, None),

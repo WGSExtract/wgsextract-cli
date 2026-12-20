@@ -53,6 +53,9 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     if op == "lineage/mt":
         from wgsextract_cli.core import haplogrep_trees
 
+        # ``--closest`` reads the public mitoLEAF table with any tree source.
+        if values.get("closest") is not None:
+            return True
         tree = values.get("tree")
         if values.get("tree_file") is not None or not (
             tree is None or isinstance(tree, str)
