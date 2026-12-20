@@ -68,8 +68,8 @@ including empty values. The `LibraryPerson` and `Library` inventory envelopes ar
 also generated. Their clone and redaction methods stay in `types.go`. Required
 slices preserve null versus empty arrays, and the person envelope retains its
 existing avatar-before-sex-evidence byte order through package-specific metadata.
-`LibraryFile` remains an explicitly mapped, hand-written reference rather than a
-generated definition; it contains internal metadata and differs from the schema.
+`LibraryFile` and `LibraryReadiness` are generated too, with native-only file
+metadata and the open repair-hint representation described below.
 
 Server `LibrarySuggestion` and `LibrarySuggestionEvidence` are generated too.
 The existing comparison validation and cancellation APIs remain unchanged; the
@@ -85,14 +85,7 @@ Raw-byte snapshots compare the previous map writer and the generated writer.
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library file inventory and readiness response structs remain hand-written in
-  `daemon/internal/library`; library scan/import models and remaining response
-  envelopes also await migration. The existing fixture/schema checks still cover
-  them. `LibraryFile` has schema-only properties (`y_sex_evidence`,
-  `sex_pending`, `sex_refreshing`, `person_sources_complete`, `active_job`)
-  absent from its Go declaration. `LibraryReadiness` also has schema-only
-  properties and different Go representations for repairs and possible sources.
-  Migrating these requires preserving those existing wire differences explicitly.
+- Library scan/import models and remaining response envelopes await migration.
 - Other definitions (estimates, rerun,
   working-copy lists and variant pages) remain in their existing writers.
 - Request definitions included in the shared schema are not response models:
@@ -209,3 +202,113 @@ Raw-byte snapshots compare maps and generated structs with the same literal
 JSON for nulls, zero/empty strings, populated values, large numbers and negative
 zero. Negative regressions cover each missing field, wrong types and extras;
 a real preflight bridge regression proves invalid replies are not cached.
+
+
+### LibraryFile audit and compatibility decision (#2839, Q49)
+
+`daemon/internal/library/responses_generated.go` owns `LibraryFile`. Unlike the
+preflight bridge families, file inventory is a native scanner response, not an
+unvalidated worker object. Exact validation stays in contract tests; there is no
+runtime validation or serialization adapter in the scan hot path.
+
+The native scanner constructs the five required fields and enriches only the
+schema's optional fields in scanner.go, mygenomes.go, lineage/coverage enrichment
+and mutations. OnlineOnly, RefSignature, CompanionIDs and withholdRemote remain
+private Go metadata, not JSON properties. Python's
+library_mygenomes.load_mygenomes_catalog produces LibraryFile TypedDict values;
+library.py adds build/depth/sex/coverage evidence and library_lineage.py adds source
+and result IDs. Every public field is already in the schema. Contract tests
+validate real native GET /v1/library responses and Python catalog output against
+the closed definition, plus a full optional-field fixture and invalid shapes.
+
+Current and shipped Next readers (v0.15.0, v0.16.0, v0.17.0, v0.17.2) in library.ts
+accept kind/size_bytes and project them to local tag/size_gb display values. The
+local being_made status and path/tag/size_gb properties belong to Next's completion
+and display projections, not LibraryFile. FileRow uses file identity, status,
+size and build/ref display fields; sample-sex.ts uses sex_evidence and
+y_sex_evidence. jobs/subjects.ts uses active_job, person_sources_complete, job
+and source_ids. The sex_pending/sex_refreshing consumer is App.svelte's
+applyLibrarySnapshot, which schedules another library read while sex work is
+pending; it is not FileRow, sample-sex or jobs/subjects. The same pending-flag
+reader exists in all four audited releases. The separate
+Tools path consumes GenomeFile through library.ts and library-source-picker,
+context.ts and multi-sources.ts: location, build/ref, kind (projected to tag),
+selection and readiness are retained. App library-list.ts renders its separate
+RowSpec/control contract, not LibraryFile. No audited shipped reader needs an
+extra native file property. Complete historical readers and inventories are in
+the issue's local file-audit evidence.
+
+**Decision:** close LibraryFile with additionalProperties: false under the
+owner-approved Q49 direction. Unknown properties were formerly schema-valid and
+are now rejected by contract validation, not by a new runtime gate. Required
+presence, enums and types are unchanged. The native field order, named FileKind,
+FileStatus and Origin types, int64 size and existing omitempty semantics remain
+unchanged. Raw-byte snapshots compare the former struct and generated writer,
+including negative zero, wide size values, escaping and internal-field omission.
+The five previously schema-only fields are optional pointers with omitempty:
+y_sex_evidence, sex_pending, sex_refreshing, person_sources_complete and active_job.
+Nil leaves existing scanner output unchanged; explicit false remains available
+for future producer values. Clone retains independent pointer values.
+
+
+### LibraryReadiness audit and compatibility decision (#2839, Q49)
+
+`daemon/internal/library/responses_generated.go` owns `LibraryReadiness`. Like
+LibraryFile, it is a native producer validated at test time, not an object-only
+preflight bridge. scanner.go emits index state/blockers, variant checks, quick
+repair flags, coordinate sorting and repair hints; vcf_readiness.go supplies
+possible source names. Python library_catalog.catalog_readiness emits only
+catalog_reference and reference_download_bytes, with the documented enum and an
+integer size. The native scanner does not currently set these latter two fields;
+new optional pointers omit nil and retain explicit zero. Both real producers are
+validated against the closed schema in contract tests. Real native GET fixtures
+validate all seven repair-factory branches against RepairHint: reads/sort,
+reads/index, vcf/index, and both new_copy modes of vcf/sort and vcf/compress.
+Each fixture asserts the operation, path, input and copy mode before schema
+validation. File-scoped allowed roots with a My Genomes scan root exercise the
+non-copy sort branch; directory-scoped access instead allows a sorted copy.
+
+The generator retains native field order and omitempty, including the existing
+PossibleSources Go name. Its explicit Repairs []any representation override is
+necessary because RepairHint remains open: schema-valid nested extra properties
+must not disappear through a typed closed record. That override asserts the
+schema still references RepairHint and fails generation if the shape changes.
+RepairHint closure is outside this family. Native map-backed repair bytes, nested
+extras/nulls, false params and empty-list omission are checked against the former
+readiness writer in raw-byte snapshots.
+
+Current and shipped Next library.ts readers (v0.15.0, v0.16.0, v0.17.0, v0.17.2)
+retain the readiness envelope. The independent consumer groups are:
+
+| Reader | Consumed readiness fields |
+| --- | --- |
+| routes/library/FileRow.svelte | index (refresh key); display/repair decisions delegate to model.ts and repair-plan.ts |
+| routes/library/FixReview.svelte and repair-plan.ts | index, coordinate_sorted, variant_problem, variant_check_pending, fastq_uncompressed, index_blocker, quick_sort, quick_compress, possible_source_names, repairs (op/path/params) |
+| routes/library/model.ts | catalog_reference, fastq_uncompressed, possible_source_names, variant_problem, index, coordinate_sorted, index_blocker, quick_compress |
+| batch/analyses.ts | variant_problem, index (eligibility/ranking), catalog_reference (source ranking/reference diagnostics) |
+| tasks/multi-person.ts | index (alignment ranking and relationship eligibility) |
+| tools/gene/GenePage.svelte | index (viewer-track selection) |
+| tools/multi-sources.ts and context.ts | index, coordinate_sorted (source eligibility) |
+| guided/Ancestry.svelte | index, coordinate_sorted, quick_compress (guided repair choices) |
+| routes/library/person-sex-detect.ts | index, index_blocker, coordinate_sorted, catalog_reference, plain_vcf, quick_compress, quick_sort, variant_problem (source choices) |
+| AddIndex.svelte and AddGenome.svelte | index (stale/missing repair and import help) |
+| App.svelte | index (local missing-index review projection) |
+
+Batch and library-model consumers exist in all four audited releases. Historical
+model.ts also reads variant_check_pending and coordinate_sorted to track checks.
+The gene viewer's index reader exists in all four releases; multi-person's index
+reader exists in v0.17.0 and v0.17.2 (the module is absent in v0.15.0/v0.16.0).
+The older v0.15.0/v0.16.0 repair readers use vcf/bgzf; v0.17.0/v0.17.2 and current
+readers use vcf/compress. That operation rename predates this model migration;
+neither file/readiness change renames emitted operations or adds a compatibility
+adapter. All consumed fields are retained, and no audited shipped reader requires
+an unknown readiness property. Complete historical sources and field inventories
+are in the local readiness audit. Tools ReferenceReadiness, recipe-modes and
+ToolForm use separate preflight/reference state, not this readiness envelope;
+CSS readiness classes in matrix components are not wire-field consumers.
+
+**Decision:** close LibraryReadiness alone under owner-approved Q49. Previously
+schema-valid unknown envelope properties now fail development-time validation;
+there is no new runtime validation gate or JSON adapter. Requiredness, enums,
+nullable behavior (optional non-null values), nested RepairHint openness and
+native producer output remain unchanged. This does not complete #2839.

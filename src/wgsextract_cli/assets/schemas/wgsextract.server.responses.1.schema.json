@@ -630,7 +630,8 @@
         "reference_download_bytes": {
           "type": "integer"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "LibrarySelection": {
       "type": "object",
@@ -940,7 +941,8 @@
         "kind",
         "size_bytes",
         "status"
-      ]
+      ],
+      "additionalProperties": false
     },
     "LibraryAvatar": {
       "type": "object",
