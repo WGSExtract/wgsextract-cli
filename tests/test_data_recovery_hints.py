@@ -10,16 +10,19 @@ from types import SimpleNamespace
 
 import pytest
 
+from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateGnomadSvParams
 from wgsextract_cli.api.data import DataCheckParams, DataGetParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.annotate import sv_frequency
 from wgsextract_cli.commands.data_resources.vep import run_vep_verify
 from wgsextract_cli.commands.data_resources.vep_rs_cache import verify_vep_rs_cache
+from wgsextract_cli.commands.ref.managed_resources import verify_resource
 from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
-from wgsextract_cli.core import gnomad_sv
+from wgsextract_cli.core import gnomad_sv, runtime
 from wgsextract_cli.core.errors import CodedError, WGSExtractError
 from wgsextract_cli.core.results import CommandResult, fail_from_exception
+from wgsextract_cli.core.tool_commands import _windows_command_line_split
 
 
 def _parse_recovery_hint(message):
@@ -96,6 +99,143 @@ def test_sv_frequency_missing_table_is_prerequisite_with_data_get_hint(tmp_path,
     assert args.dataset == "gnomad-sv"
     assert args.ref is not None
     assert Path(args.ref) == root
+
+
+@pytest.mark.parametrize(
+    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
+)
+def test_data_check_gnomad_sv_missing_table_is_prerequisite(tmp_path, source, build):
+    root = tmp_path / "library's folder"
+    root.mkdir()
+    params = DataCheckParams(dataset="gnomad-sv", source=source, build=build, ref=root)
+    result = api.data.check(params, check=False)
+
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert result.error.kind == "missing_dependency"
+    assert result.error.code == "public_data_missing"
+    cat = gnomad_sv.catalogue(source, build)
+    assert cat is not None
+    assert f"{cat.label} ({cat.build})" in result.error.message
+    args = _parse_recovery_hint(result.error.message)
+    assert args.dataset == "gnomad-sv"
+    assert args.source == source
+    assert args.build == build
+    assert args.ref is not None
+    assert Path(args.ref) == root
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
+)
+@pytest.mark.parametrize(
+    "damage",
+    ["table-only", "receipt-only", "index-only", "missing-index", "invalid-receipt"],
+)
+def test_data_check_gnomad_sv_incomplete_install_remains_failure(
+    tmp_path, source, build, damage
+):
+    root = tmp_path / "library's folder"
+    cat = gnomad_sv.catalogue(source, build)
+    assert cat is not None
+    table = gnomad_sv.folder(str(root)) / cat.table
+    table.parent.mkdir(parents=True)
+    if damage in ("table-only", "missing-index", "invalid-receipt"):
+        table.write_bytes(b"original table")
+    if damage in ("index-only", "invalid-receipt"):
+        table.with_name(f"{table.name}.tbi").touch()
+    if damage in ("receipt-only", "missing-index", "invalid-receipt"):
+        receipt = gnomad_sv.receipt_path(table)
+        receipt.write_text(
+            "not JSON"
+            if damage == "invalid-receipt"
+            else json.dumps(
+                {
+                    "sources": [f.sha256 for f in cat.files],
+                    "sha256": hashlib.sha256(b"original table").hexdigest(),
+                }
+            ),
+            encoding="utf-8",
+        )
+    result = api.data.check(
+        DataCheckParams(dataset="gnomad-sv", source=source, build=build, ref=root),
+        check=False,
+    )
+
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None
+    assert f"{cat.label} ({cat.build})" in result.error.message
+    args = _parse_recovery_hint(result.error.message)
+    assert args.dataset == "gnomad-sv"
+    assert args.source == source
+    assert args.build == build
+    assert args.ref is not None
+    assert Path(args.ref) == root
+
+
+@pytest.mark.parametrize(
+    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
+)
+@pytest.mark.parametrize("state", ["parts", "partial"])
+def test_data_check_gnomad_sv_interrupted_install_remains_failure(
+    tmp_path, source, build, state
+):
+    root = tmp_path / "library's folder"
+    cat = gnomad_sv.catalogue(source, build)
+    assert cat is not None
+    base = gnomad_sv.folder(str(root))
+    if state == "parts":
+        source_file, part, stamp, _ = next(gnomad_sv.part_paths(base, cat))
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"completed chromosome")
+        stamp.write_text(source_file.sha256, encoding="utf-8")
+    else:
+        base.mkdir(parents=True)
+        (base / f".{cat.table}.partial").write_bytes(b"unfinished table")
+
+    result = api.data.check(
+        DataCheckParams(dataset="gnomad-sv", source=source, build=build, ref=root),
+        check=False,
+    )
+
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None
+    assert f"{cat.label} ({cat.build}) install is damaged or incomplete" in (
+        result.error.message
+    )
+    args = _parse_recovery_hint(result.error.message)
+    assert args.dataset == "gnomad-sv"
+    assert args.source == source
+    assert args.build == build
+    assert args.ref is not None
+    assert Path(args.ref) == root
+
+
+@pytest.mark.parametrize(
+    "destination", [r"C:\Reference Library", "C:\\Reference Library\\"]
+)
+def test_data_check_gnomad_sv_recovery_hint_quotes_windows_path(
+    tmp_path, monkeypatch, destination
+):
+    monkeypatch.setattr(runtime, "is_windows_host", lambda: True)
+    monkeypatch.setattr(gnomad_sv, "folder", lambda reflib: tmp_path / "gnomad-sv")
+    with pytest.raises(CodedError) as error:
+        verify_resource(destination, "gnomad-sv", "hg38", source="lr")
+
+    message = str(error.value)
+    command = message.split("To fix this, run: ", 1)[1]
+    words = _windows_command_line_split(command)
+    args, _ = parse_args(*build_parser(lazy=True), words[1:])
+    assert args._command == "data get"
+    assert args.dataset == "gnomad-sv"
+    assert args.source == "lr"
+    assert args.build == "hg38"
+    assert args.ref == destination
 
 
 def test_sv_frequency_missing_lr_hint_parses_as_data_get(tmp_path, monkeypatch, caplog):
