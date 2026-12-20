@@ -1,6 +1,7 @@
 """The container runner against fake Docker executables."""
 
 import logging
+import signal
 import subprocess
 import sys
 import threading
@@ -9,7 +10,7 @@ import time
 import pytest
 
 from wgsextract_cli.api import CancelToken
-from wgsextract_cli.core import containers
+from wgsextract_cli.core import containers, stop
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.process_registry import proc_registry
@@ -55,6 +56,12 @@ case "$1" in
     touch "$state/oom-reported"
     exec sleep 60 ;;
   kill)
+    if [ -e "$state/exit-on-oom" ]; then
+      # Start once the caller has reaped `run`, so kill-calls marks its OOM wait.
+      pid="$(cat "$state/run.pid")"
+      check_pid "$pid"
+      while kill -0 "$pid" 2>/dev/null; do sleep 0.005; done
+    fi
     printf '%s\\n' "$2" >> "$state/kill-calls"
     [ -e "$state/kill-delay" ] && sleep "$(cat "$state/kill-delay")"
     [ -e "$state/running" ] || exit 1
@@ -171,7 +178,7 @@ def test_cancel_during_a_slow_oom_kill_does_not_repeat_it(docker):
     # #796: cancelling while the caller waited for the watcher's kill ran a
     # second cleanup after it, doubling the time cancellation took.
     (docker / "exit-on-oom").touch()
-    (docker / "kill-delay").write_text("5", encoding="utf-8")
+    (docker / "kill-delay").write_text("2", encoding="utf-8")
     token = CancelToken()
     scope = object()
     token.on_cancel(lambda: proc_registry.cancel(scope))
@@ -190,12 +197,82 @@ def test_cancel_during_a_slow_oom_kill_does_not_repeat_it(docker):
             containers.run_container(
                 "image", ["tool"], [str(docker)], oom_error="out of memory"
             )
-        # The wait gave up on cancellation instead of outlasting the kill.
-        assert not (docker / "killed").exists()
     finally:
         worker.join()
         proc_registry.accept_new(scope)
-    wait_for_file(docker / "killed")
+    assert (docker / "killed").exists()
+    assert len((docker / "kill-calls").read_text(encoding="utf-8").splitlines()) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_cancel_during_a_failing_oom_kill_waits_for_the_removal_fallback(docker):
+    # #796: a cancelled run returned while the daemon watcher was still in a
+    # slow `docker kill`, so a CLI exiting then lost its `docker rm -f`.
+    (docker / "exit-on-oom").touch()
+    (docker / "stop-before-start").touch()
+    (docker / "kill-delay").write_text("1", encoding="utf-8")
+    token = CancelToken()
+    worker = during_the_oom_kill_wait(docker, token.cancel)
+    try:
+        with (
+            bound(cancel=token),
+            pytest.raises(subprocess.CalledProcessError),
+        ):
+            containers.run_container(
+                "image", ["tool"], [str(docker)], oom_error="out of memory"
+            )
+    finally:
+        worker.join()
+    assert (docker / "removed").exists()
+    assert len((docker / "kill-calls").read_text(encoding="utf-8").splitlines()) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_cancel_in_the_same_wait_as_the_oom_kill_keeps_the_cancellation(
+    docker, monkeypatch
+):
+    # #796: when cancellation and the end of the kill fell in one poll, the
+    # finished wait skipped the cancel check and raised the OOM error.
+    monkeypatch.setattr(containers, "OOM_KILL_POLL", containers.OOM_KILL_WAIT)
+    (docker / "exit-on-oom").touch()
+    (docker / "kill-delay").write_text("1", encoding="utf-8")
+    token = CancelToken()
+    worker = during_the_oom_kill_wait(docker, token.cancel)
+    try:
+        with (
+            bound(cancel=token),
+            pytest.raises(subprocess.CalledProcessError),
+        ):
+            containers.run_container(
+                "image", ["tool"], [str(docker)], oom_error="out of memory"
+            )
+    finally:
+        worker.join()
+    assert (docker / "killed").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_ctrl_c_during_a_slow_oom_kill_interrupts_the_wait(docker):
+    # #796: the wait polled only the API cancel token, so a CLI stop request
+    # (stop.signum from SIGINT or SIGTERM) waited out the kill and the OOM
+    # error replaced the interrupt.
+    (docker / "exit-on-oom").touch()
+    (docker / "kill-delay").write_text("1", encoding="utf-8")
+
+    def interrupt():
+        stop.signum = signal.SIGINT
+
+    stop.reset(installed=True)
+    worker = during_the_oom_kill_wait(docker, interrupt)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            containers.run_container(
+                "image", ["tool"], [str(docker)], oom_error="out of memory"
+            )
+    finally:
+        worker.join()
+        stop.reset()
+    assert (docker / "killed").exists()
     assert len((docker / "kill-calls").read_text(encoding="utf-8").splitlines()) == 1
 
 
@@ -288,6 +365,19 @@ def test_issue_1207_oom_stops_container_with_refusing_registry(docker):
         proc_registry.accept_new(scope)
     assert not (docker / "running").exists()
     assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
+
+
+def during_the_oom_kill_wait(docker, action):
+    """Run ``action`` once the failed run's OOM kill has started, while
+    run_container waits for that kill."""
+
+    def act():
+        wait_for_file(docker / "kill-calls")
+        action()
+
+    worker = threading.Thread(target=act, daemon=True)
+    worker.start()
+    return worker
 
 
 def wait_for_file(path):

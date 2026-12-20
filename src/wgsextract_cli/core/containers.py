@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread, current
 from wgsextract_cli.core.process_registry import (
@@ -255,19 +256,25 @@ def run_container(
 
 def _wait_for_oom_kill(oom: "_OomEvents", name: str) -> bool:
     """Wait up to OOM_KILL_WAIT for the OOM watcher's cleanup of container
-    ``name``; False if the run is cancelled meanwhile."""
+    ``name``; False if the run is cancelled meanwhile. A CLI stop request
+    (Ctrl+C or SIGTERM) raises KeyboardInterrupt."""
     token = current().cancel
     deadline = time.monotonic() + OOM_KILL_WAIT
-    while not oom.handled.wait(OOM_KILL_POLL):
+    while True:
+        stop.checkpoint()
+        handled = oom.handled.wait(OOM_KILL_POLL)
+        # A stop that came during the same wait as the cleanup still wins.
+        stop.checkpoint()
         if token and token.cancelled:
             return False
+        if handled:
+            return True
         if time.monotonic() >= deadline:
             logging.warning(
                 f"Stopping container {name} after it ran out of memory wasn't "
                 f"confirmed within {OOM_KILL_WAIT:g} seconds."
             )
-            break
-    return True
+            return True
 
 
 def _kill_container(docker_path: str, name: str) -> None:
@@ -347,6 +354,7 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[_OomEvents]:
     kill, whether from a --memory cap or the host running out of memory.
     """
     oom = _OomEvents()
+    kill_deadline = 0.0
     try:
         events = popen(
             [docker_path, "events", "--filter", f"container={name}",
@@ -360,6 +368,7 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[_OomEvents]:
         return
 
     def watch() -> None:
+        nonlocal kill_deadline
         assert events.stdout is not None
         # Only the first event matters. Reading on could outlast the caller,
         # who may stop waiting and close the pipe during a slow kill.
@@ -369,6 +378,7 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[_OomEvents]:
         # The caller waits for `handled`, so nothing here, not even a
         # failing log handler, may skip setting it.
         try:
+            kill_deadline = time.monotonic() + OOM_KILL_WAIT
             oom.kill_started.set()
             try:
                 logging.error(f"A process in container {name} ran out of memory.")
@@ -384,4 +394,8 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[_OomEvents]:
     finally:
         terminate_trees([events])
         close_pipes(events)
-        watcher.join(timeout=0.1)
+        # The watcher is a daemon thread and its cleanup (`docker kill`, then
+        # `docker rm -f`) isn't repeated by the caller, so a cancelled or
+        # interrupted run waits for it, within its budget, before exiting.
+        budget = kill_deadline - time.monotonic() if oom.kill_started.is_set() else 0
+        watcher.join(timeout=max(0.1, budget))
