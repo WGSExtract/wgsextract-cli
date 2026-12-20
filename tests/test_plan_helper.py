@@ -782,6 +782,10 @@ def test_job_coverage_pinned_identity_and_bands(tmp_path: Path) -> None:
         }
     )
     assert ok["ok"] is True
+    from tests.server_contract_validation import validate
+
+    validate(ok["data"], "CoverageOutcome")
+    validate(ok["data"]["summary"], "CoverageSummary")
     assert ok["data"]["summary"]["job_id"] == "cov-job-1"
     assert ok["data"]["summary"]["mean_depth"] == 28.5
     assert ok["data"]["bands"]["n_gaps_excluded"] is True
@@ -798,6 +802,7 @@ def test_job_coverage_pinned_identity_and_bands(tmp_path: Path) -> None:
         }
     )
     assert no_bins["ok"] is True
+    validate(no_bins["data"], "CoverageOutcome")
     assert no_bins["data"]["bands_unavailable"] is True
 
     # Missing expected_identity fails closed with 400 usage (no pathname fallback).

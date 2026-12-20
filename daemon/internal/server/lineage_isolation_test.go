@@ -166,7 +166,7 @@ func (s *stubIsolationPreflight) PrepareAnalysisBatch(_ context.Context, _ map[s
 	return nil, &jobs.RequestError{Status: http.StatusNotImplemented, Code: "not_implemented", Message: "stub"}
 }
 
-func (s *stubIsolationPreflight) JobCoverage(_ context.Context, _ jobs.JobCoverageRequest) (map[string]any, error) {
+func (s *stubIsolationPreflight) JobCoverage(_ context.Context, _ jobs.JobCoverageRequest) (*jobs.CoverageOutcome, error) {
 	return nil, &jobs.RequestError{Status: http.StatusNotImplemented, Code: "not_implemented", Message: "stub"}
 }
 
