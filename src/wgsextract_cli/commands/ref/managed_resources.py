@@ -1,7 +1,6 @@
 """Local inventory and targeted verification for reference library resources."""
 
 import json
-import shlex
 import stat
 import subprocess
 from collections.abc import Iterable, Iterator
@@ -34,6 +33,7 @@ from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.online_only import local_reads_only, reference_read
+from wgsextract_cli.core.pixi_tools import _join_command
 from wgsextract_cli.core.ref_library.assets import first_existing_file
 from wgsextract_cli.core.ref_library.bootstrap_scope import (
     BOOTSTRAP_SUPPORT_SENTINELS,
@@ -659,20 +659,22 @@ def verify_resource(
             )
         for cat in catalogues:
             if not gnomad_sv.installed(library, cat.source, cat.build):
-                table = gnomad_sv.folder(library) / cat.table
-                hint = (
-                    "\nTo fix this, run: wgsextract data get gnomad-sv "
-                    f"--source {cat.source} --build {cat.build} "
-                    f"--ref {shlex.quote(library)}"
+                command = _join_command(
+                    [
+                        "wgsextract",
+                        "data",
+                        "get",
+                        "gnomad-sv",
+                        "--source",
+                        cat.source,
+                        "--build",
+                        cat.build,
+                        "--ref",
+                        library,
+                    ]
                 )
-                if any(
-                    path.exists()
-                    for path in (
-                        table,
-                        gnomad_sv.receipt_path(table),
-                        Path(f"{table}.tbi"),
-                    )
-                ):
+                hint = f"\nTo fix this, run: {command}"
+                if gnomad_sv.installation_present(library, cat):
                     raise WGSExtractError(
                         f"{cat.label} ({cat.build}) install is damaged or incomplete."
                         f"{hint}"
