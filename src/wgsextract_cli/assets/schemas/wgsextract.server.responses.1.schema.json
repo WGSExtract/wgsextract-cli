@@ -775,7 +775,8 @@
       "required": [
         "name",
         "fractions"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageBands": {
       "type": "object",
@@ -793,7 +794,8 @@
       "required": [
         "n_gaps_excluded",
         "rows"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageOutcome": {
       "type": "object",
@@ -810,7 +812,8 @@
       },
       "required": [
         "summary"
-      ]
+      ],
+      "additionalProperties": false
     },
     "LibraryFile": {
       "type": "object",

@@ -337,3 +337,287 @@ def test_2836_former_server_read_facade_parameter_pickles_resolve(name: str) -> 
 
     legacy = pickle.loads(f"cwgsextract_cli.api._server_bam\n{name}\n.".encode("ascii"))
     assert legacy is getattr(_server_reads, name)
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_python_bsd_sum",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_native_bsd_sum",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "calculate_bsd_sum",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_expected_bsd_sum",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_read_vep_tarball_checksum",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_verify_vep_tarball",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "run_vep_download",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "run_vep_delete",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_require_in_scope",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_extract_cache",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_restore",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_chr_prefixed_standard_chrom",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "_prefix_contig_header_line",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "run_vep_verify",
+        ),
+        (
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
+            "preprocess_vcf_chr_prefix",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_sources",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_fetch",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_reuse_staged",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_check_download",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_read_checksum_listing",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_expected_sums",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_gunzip",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "staging_dir",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "staged_verification_paths",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "build_vep_rs_cache",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_replace_dir",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "verify_vep_rs_cache",
+        ),
+        (
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "_checksum_failures",
+        ),
+    ],
+)
+def test_2836_former_vep_resource_definition_pickles_resolve(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.data_resources import vep, vep_rs_cache
+
+    modules = {
+        "wgsextract_cli.commands.data_resources.vep": vep,
+        "wgsextract_cli.commands.data_resources.vep_rs_cache": vep_rs_cache,
+    }
+    moved = getattr(modules[new_module], name)
+    legacy = pickle.loads(("c" + old_module + "\n" + name + "\n.").encode())
+    assert legacy is moved
+    assert moved.__module__ == new_module
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_is_owned_regular_file",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_strip_download_sidecar",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_sa_filenames",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_step_names",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_staging_base_names",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_site_cache_filenames",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_source_base_names",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_is_known_source_filename",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_owned_sa_targets",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_owned_acmg_folder_targets",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "remove_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_plan_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "check_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "run_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.cytobands",
+            "wgsextract_cli.commands.data_resources.cytobands",
+            "run_cytobands",
+        ),
+        (
+            "wgsextract_cli.commands.ref.gtex",
+            "wgsextract_cli.commands.data_resources.gtex",
+            "run_gtex",
+        ),
+        (
+            "wgsextract_cli.commands.ref.regulatory",
+            "wgsextract_cli.commands.data_resources.regulatory",
+            "remove_regulatory",
+        ),
+        (
+            "wgsextract_cli.commands.ref.regulatory",
+            "wgsextract_cli.commands.data_resources.regulatory",
+            "check_regulatory",
+        ),
+        (
+            "wgsextract_cli.commands.ref.regulatory",
+            "wgsextract_cli.commands.data_resources.regulatory",
+            "run_regulatory",
+        ),
+    ],
+)
+def test_2836_former_reference_dataset_definition_pickles_resolve(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.data_resources import (
+        acmg_data,
+        cytobands,
+        gtex,
+        regulatory,
+    )
+
+    modules = {
+        "wgsextract_cli.commands.data_resources.acmg_data": acmg_data,
+        "wgsextract_cli.commands.data_resources.cytobands": cytobands,
+        "wgsextract_cli.commands.data_resources.gtex": gtex,
+        "wgsextract_cli.commands.data_resources.regulatory": regulatory,
+    }
+    moved = getattr(modules[new_module], name)
+    legacy = pickle.loads(("c" + old_module + "\n" + name + "\n.").encode())
+    assert legacy is moved
+    assert moved.__module__ == new_module
+    assert pickle.loads(pickle.dumps(moved)) is moved

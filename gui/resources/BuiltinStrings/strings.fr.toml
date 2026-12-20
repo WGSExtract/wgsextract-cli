@@ -1008,6 +1008,7 @@
 "next.data.choice.cat" = "Chat"  # i18n-source-hash:cebe54c7
 "next.data.choice.ccs" = "PacBio HiFi (CCS)"  # i18n-ignore
 "next.data.choice.clade-finder-scoring" = "Clade Finder-style scoring (independent implementation; formula documented here; not a parity claim with YSEQ's tool)"  # i18n-ignore
+"next.data.choice.cnvpytor" = "CNVpytor"  # i18n-ignore
 "next.data.choice.concordance" = "Concordance"  # i18n-ignore
 "next.data.choice.corrected" = "Brin direct (corrigé)"  # i18n-source-hash:11d3bccd
 "next.data.choice.cpg" = "Sites CpG"  # i18n-source-hash:50f9d0e6
@@ -1071,6 +1072,7 @@
 "next.data.choice.single-tester" = "Une seule personne"  # i18n-source-hash:c2ce252a
 "next.data.choice.snp-indel" = "SNP et indels"  # i18n-source-hash:6cb7173e
 "next.data.choice.solid" = "SOLiD"  # i18n-ignore
+"next.data.choice.spectre" = "Spectre"  # i18n-ignore
 "next.data.choice.step-align" = "Aligner les lectures"  # i18n-source-hash:6878577b
 "next.data.choice.step-call-variants" = "Appeler les variants"  # i18n-source-hash:44e7533c
 "next.data.choice.step-discovery" = "Découverte"  # i18n-source-hash:3b3290c7
@@ -1171,6 +1173,7 @@
 "next.data.field.bed" = "Régions BED"  # i18n-source-hash:b0929310
 "next.data.field.before" = "Fichier de résultat antérieur (*.manifest.json)"  # i18n-source-hash:dea973ef
 "next.data.field.before-help" = "Choisissez le fichier .manifest.json de l’exécution antérieure, par exemple celui d’un rapport personnel précédent."  # i18n-source-hash:96f4a6a5
+"next.data.field.bin-size" = "Taille des intervalles (bases)"  # i18n-source-hash:e569352f
 "next.data.field.bins" = "Rapport par tranches de profondeur"  # i18n-source-hash:494ee40b
 "next.data.field.calibration-sex" = "Sexe de l’échantillon pour la calibration de chrX"  # i18n-source-hash:cb906393
 "next.data.field.calibration-sex-help" = "Remplace le sexe de l’échantillon utilisé pour calibrer chrX."  # i18n-source-hash:ff885634
@@ -1184,7 +1187,11 @@
 "next.data.field.checkpoint" = "Point de contrôle du modèle personnalisé"  # i18n-source-hash:3cd66429
 "next.data.field.chunk-size" = "Taille de bloc des lectures longues"  # i18n-source-hash:d4edaf94
 "next.data.field.chunk-size-help" = "Les données Nanopore ou PacBio sont alignées par blocs de cette taille, qui peuvent reprendre et limitent les fichiers temporaires. 0 aligne en une seule passe. Nécessite une entrée triée et indexée ainsi que minimap2, et est ignoré si les FASTQ sont conservés ou si bonefish est utilisé."  # i18n-source-hash:d18fa8c0
+"next.data.field.cnv-bin-size-help" = "S’applique uniquement à CNVpytor. La valeur par défaut est de 10 000 bases ; elle doit être un multiple positif de 100."  # i18n-source-hash:dbf7c7b6
+"next.data.field.cnv-caller" = "Outil de détection du nombre de copies"  # i18n-source-hash:efaceb55
+"next.data.field.cnv-long-read-help" = "Utilise Spectre pour détecter les variations du nombre de copies dans les données de lectures longues."  # i18n-source-hash:de1afee2
 "next.data.field.cnv-ploidy" = "Copies de base CNV"  # i18n-source-hash:90b6da3a
+"next.data.field.cnv-vcf-help" = "Choisissez éventuellement un VCF de SNV pour analyser les fréquences alléliques et la perte d’hétérozygotie avec CNVpytor ou Spectre."  # i18n-source-hash:e94ce409
 "next.data.field.common-af" = "Seuil de fréquence courante"  # i18n-source-hash:325aebdb
 "next.data.field.compare" = "Fichier CSV de comparaison"  # i18n-source-hash:2893d9cf
 "next.data.field.compare-bed-help" = "Limiter la comparaison aux intervalles d’un fichier BED (indexé à 0, semi-ouvert)."  # i18n-source-hash:53ef246c
@@ -2117,7 +2124,7 @@
 "next.data.recipe.use-zero-to-turn-off-the" = "Laisser vide pour utiliser vos réglages : 15 pour les chromosomes diploïdes, 3 pour chrY et mtDNA. Une valeur saisie ici s’applique à chaque contig. Utilisez 0 pour désactiver l’avertissement."  # i18n-source-hash:f8fb795b
 "next.data.recipe.used-to-estimate-intervals-enter-zero" = "Utilisé pour estimer les intervalles de 95 %."  # i18n-source-hash:90f6a4d5
 "next.data.recipe.variant-calls-vcf" = "Variante des appels (VCF)"  # i18n-source-hash:08222661
-"next.data.recipe.variant-file" = "Dossier de la variante"  # i18n-source-hash:e831d97a
+"next.data.recipe.variant-file" = "Fichier de variants"  # i18n-source-hash:e831d97a
 "next.data.recipe.variant-table-and-optional-sqlite-index" = "Tableau de variation et index SQLite optionnel"  # i18n-source-hash:8941ac40
 "next.data.recipe.variant-vcf-to-save" = "Variante VCF à enregistrer"  # i18n-source-hash:6e8e112b
 "next.data.recipe.variant-vcfs" = "Variantes des FCR"  # i18n-source-hash:5f091873

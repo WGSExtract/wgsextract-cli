@@ -82,7 +82,7 @@ def _slow_bsd_sum(data: bytes) -> tuple[int, int]:
 
 @pytest.mark.parametrize("size", [0, 1, 1023, 1024, 1025, 70_001])
 def test_bsd_sum_matches_reference(tmp_path, size):
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     data = random.Random(size).randbytes(size)
     path = tmp_path / "blob"
@@ -106,7 +106,7 @@ def test_bsd_sum_matches_reference(tmp_path, size):
 
 
 def test_vep_checksums_parse_three_field_lines():
-    from wgsextract_cli.commands._vep_resources import _expected_bsd_sum
+    from wgsextract_cli.commands.data_resources.vep import _expected_bsd_sum
 
     checksums = (
         "44494 27192563 homo_sapiens_merged_vep_115_GRCh38.tar.gz\n"

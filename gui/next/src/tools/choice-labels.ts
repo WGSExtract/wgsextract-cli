@@ -80,6 +80,8 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   pbmm2: "next.data.choice.pbmm2",
   bonefish: "next.data.choice.bonefish",
   delly: "next.data.recipe.delly",
+  cnvpytor: "next.data.choice.cnvpytor",
+  spectre: "next.data.choice.spectre",
   sniffles: "next.data.recipe.sniffles",
   pbsv: "next.data.choice.pbsv",
   whatshap: "next.data.recipe.whatshap",

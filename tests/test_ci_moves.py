@@ -270,6 +270,15 @@ def test_2836_task_parameter_dependency_cases_keep_literal_source_paths() -> Non
     assert reader in inputs["src/wgsextract_cli/api/_specs/reads/extract.py"]
 
 
+def test_2836_reference_dataset_guard_keeps_literal_source_paths() -> None:
+    inputs = ci_test_dependencies.test_inputs(ROOT)
+    reader = "tests/test_command_renames.py"
+    assert reader in inputs["tests/test_task_parameter_pickle_compatibility.py"]
+    # Joined so this test does not itself register the move-blocking glob.
+    narrow_source_glob = "/".join(("src", "*", "*.py"))
+    assert reader not in inputs.get(narrow_source_glob, frozenset())
+
+
 def git(root: Path, *args: str) -> str:
     return subprocess.check_output(
         [

@@ -139,6 +139,8 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   split_pairs: "next.data.recipe.separate-paired-reads",
   split_runs: "next.data.recipe.separate-sequencing-runs",
   status: "next.data.field.status",
+  bin_size: "next.data.field.bin-size",
+  cnv_caller: "next.data.field.cnv-caller",
   sv_caller: "next.data.field.sv-caller",
   t2t: "next.yfull.t2tLabel",
   tag: "next.data.field.tag",

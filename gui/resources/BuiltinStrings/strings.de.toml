@@ -1008,6 +1008,7 @@
 "next.data.choice.cat" = "Katze"  # i18n-source-hash:cebe54c7
 "next.data.choice.ccs" = "PacBio HiFi (CCS)"  # i18n-ignore
 "next.data.choice.clade-finder-scoring" = "Clade Finder-style scoring (independent implementation; formula documented here; not a parity claim with YSEQ's tool)"  # i18n-ignore
+"next.data.choice.cnvpytor" = "CNVpytor"  # i18n-ignore
 "next.data.choice.concordance" = "Konkordanz"  # i18n-source-hash:cac0151d
 "next.data.choice.corrected" = "Vorwärtsstrang (korrigiert)"  # i18n-source-hash:11d3bccd
 "next.data.choice.cpg" = "CpG-Positionen"  # i18n-source-hash:50f9d0e6
@@ -1071,6 +1072,7 @@
 "next.data.choice.single-tester" = "Einzelne Person"  # i18n-source-hash:c2ce252a
 "next.data.choice.snp-indel" = "SNPs und Indels"  # i18n-source-hash:6cb7173e
 "next.data.choice.solid" = "SOLiD"  # i18n-ignore
+"next.data.choice.spectre" = "Spectre"  # i18n-ignore
 "next.data.choice.step-align" = "Reads ausrichten"  # i18n-source-hash:6878577b
 "next.data.choice.step-call-variants" = "Varianten aufrufen"  # i18n-source-hash:44e7533c
 "next.data.choice.step-discovery" = "Erkennung"  # i18n-source-hash:3b3290c7
@@ -1171,6 +1173,7 @@
 "next.data.field.bed" = "BED-Regionen"  # i18n-source-hash:b0929310
 "next.data.field.before" = "Frühere Ergebnisdatei (*.manifest.json)"  # i18n-source-hash:dea973ef
 "next.data.field.before-help" = "Wählen Sie die .manifest.json-Datei des früheren Laufs, z. B. eines älteren persönlichen Berichts."  # i18n-source-hash:96f4a6a5
+"next.data.field.bin-size" = "Bin-Größe (Basen)"  # i18n-source-hash:e569352f
 "next.data.field.bins" = "Tiefenstufen-Bericht"  # i18n-source-hash:494ee40b
 "next.data.field.calibration-sex" = "Probengeschlecht für die chrX-Kalibrierung"  # i18n-source-hash:cb906393
 "next.data.field.calibration-sex-help" = "Überschreibt das für die chrX-Kalibrierung verwendete Probengeschlecht."  # i18n-source-hash:ff885634
@@ -1184,7 +1187,11 @@
 "next.data.field.checkpoint" = "Eigener Modell-Checkpoint"  # i18n-source-hash:3cd66429
 "next.data.field.chunk-size" = "Blockgröße für lange Reads"  # i18n-source-hash:d4edaf94
 "next.data.field.chunk-size-help" = "Nanopore- oder PacBio-Eingaben werden in Abschnitten dieser Größe ausgerichtet, die fortgesetzt werden können und temporäre Dateien begrenzen. 0 richtet in einem Durchgang aus. Erfordert eine sortierte, indizierte Eingabe und minimap2 und wird ignoriert, wenn FASTQs behalten werden oder bonefish verwendet wird."  # i18n-source-hash:d18fa8c0
+"next.data.field.cnv-bin-size-help" = "Gilt nur für CNVpytor. Der Standardwert beträgt 10.000 Basen; der Wert muss ein positives Vielfaches von 100 sein."  # i18n-source-hash:dbf7c7b6
+"next.data.field.cnv-caller" = "Kopienzahl-Caller"  # i18n-source-hash:efaceb55
+"next.data.field.cnv-long-read-help" = "Verwendet Spectre für Kopienzahl-Analysen von Long-Read-Daten."  # i18n-source-hash:de1afee2
 "next.data.field.cnv-ploidy" = "CNV-Basis-Kopienzahl"  # i18n-source-hash:90b6da3a
+"next.data.field.cnv-vcf-help" = "Wählen Sie optional eine SNV-VCF für die Analyse von Allelfrequenzen und Heterozygotieverlust mit CNVpytor oder Spectre."  # i18n-source-hash:e94ce409
 "next.data.field.common-af" = "Grenzwert für häufige Varianten"  # i18n-source-hash:325aebdb
 "next.data.field.compare" = "Vergleichs-CSV-Datei"  # i18n-source-hash:2893d9cf
 "next.data.field.compare-bed-help" = "Begrenzt den Vergleich auf Intervalle in einer BED-Datei (0-basiert, halboffen)."  # i18n-source-hash:53ef246c

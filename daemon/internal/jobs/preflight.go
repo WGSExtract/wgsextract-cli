@@ -465,7 +465,7 @@ func RunLibraryImport(ctx context.Context, eval PreflightEvaluator, req LibraryI
 // JobWorkflowEvaluator is an optional interface implemented alongside PreflightEvaluator
 // for native job coverage, analysis-batch preflight, guarded rerun, and alternate-output routes.
 type JobWorkflowEvaluator interface {
-	JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error)
+	JobCoverage(ctx context.Context, req JobCoverageRequest) (*CoverageOutcome, error)
 	PrepareAnalysisBatch(ctx context.Context, body map[string]any, allowOnlineOnly bool, onlineOnlyDigest string, pctx PreflightContext) (*PreparedAnalysisBatch, error)
 	DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error)
 	PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error)
@@ -1419,7 +1419,7 @@ func (m *limitedQueryMixin) RemoveWorkingCopy(ctx context.Context, id string, pc
 	return m.queries.RemoveWorkingCopy(ctx, id, pctx)
 }
 
-func (m *limitedWorkflowMixin) JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error) {
+func (m *limitedWorkflowMixin) JobCoverage(ctx context.Context, req JobCoverageRequest) (*CoverageOutcome, error) {
 	release, err := m.base.acquire()
 	if err != nil {
 		return nil, err
@@ -1918,7 +1918,7 @@ func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id str
 }
 
 // JobCoverage delegates GET /v1/jobs/{id}/coverage verification and band parsing to Python.
-func (e *PythonPreflightEvaluator) JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) JobCoverage(ctx context.Context, req JobCoverageRequest) (*CoverageOutcome, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:       preflightActionJobCoverage,
 		Job:          req.Job,
@@ -1928,8 +1928,8 @@ func (e *PythonPreflightEvaluator) JobCoverage(ctx context.Context, req JobCover
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+	out, err := parseCoverageOutcome(raw)
+	if err != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid coverage response from preflight."}
 	}
 	return out, nil

@@ -368,6 +368,13 @@ parameters live in `api/_server_reads.py` and `api/_specs/_server_reads.py`;
 the former `_server_bam` modules retain import-only pickle exports, not public
 command aliases.
 
+The annotation dataset runners for ACMG data, cytobands, GTEx and regulatory
+tracks live in `commands/data_resources/`, beside the VEP resources. Keep
+`data get`, `check` and `remove` imports there; their former `commands/ref/`
+modules hold only import-only pickle lookups. Reference-genome management and
+shared reference-library support stay separate. Parameter annotations retain
+runtime bindings, and moved functions retain tested former-module lookups.
+
 ### Generated references and parallel PRs
 
 Run `just regen` (or `pixi run python scripts/regen.py`) after changing CLI/API
@@ -565,6 +572,17 @@ variant caller estimates in `_resource_callers.py`, and conversion estimates
 in `conversion_resources.py`. Operation planners return ungrouped disk needs;
 staged alignment lists the files that coexist in each phase so the pipeline
 can report the peak rather than summing all phases.
+
+### VEP data-resource modules
+
+VEP cache installation and verification live in
+`commands/data_resources/vep.py` and `commands/data_resources/vep_rs_cache.py`.
+The `commands/data.py` runner and `commands/annotate/vep.py` import these modules
+directly; the former implementation modules are import-only pickle lookups.
+Keep parameter annotations evaluable at runtime and package initializers
+limited to a docstring. Shared reference dataset support remains in
+`commands/ref/managed_resources.py`. See the
+[internal task-module inventory](internal-command-modules.md) for remaining splits.
 
 ### Python import layers
 
