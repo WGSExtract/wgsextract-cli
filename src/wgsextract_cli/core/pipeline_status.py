@@ -104,7 +104,11 @@ def wait_for_pipeline(
     description: str,
     *,
     fail_fast: bool,
+    require_full_stream: bool = False,
 ) -> PipelineStatus:
+    """Wait for every stage, or with ``fail_fast`` stop at the first real
+    failure. ``require_full_stream`` makes an intermediate SIGPIPE a real
+    failure too, as ``check_pipeline`` does."""
     batches: list[int | None] = [None] * len(procs)
     batch = 0
     while True:
@@ -133,7 +137,11 @@ def wait_for_pipeline(
             fail_fast
             and any(
                 code not in (0, None)
-                and (index == len(procs) - 1 or not is_sigpipe(code))
+                and (
+                    require_full_stream
+                    or index == len(procs) - 1
+                    or not is_sigpipe(code)
+                )
                 for index, code in enumerate(codes)
             )
         ):

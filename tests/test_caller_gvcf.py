@@ -1012,10 +1012,13 @@ def test_1125_norm_failing_mid_stream_keeps_previous_gvcf(tmp_path, monkeypatch,
         assert path.read_bytes() == data
 
 
-def test_1125_gather_failure_stops_a_stalled_producer(tmp_path, monkeypatch):
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("code", [1, 141])
+def test_1125_gather_failure_stops_a_stalled_producer(tmp_path, monkeypatch, code):
     """#1125: when a stage of the streamed gather fails while concat is
     still running without writing, the gather stops at once, reaps the
-    stalled producer and keeps the previous gVCF and index."""
+    stalled producer and keeps the previous gVCF and index. A closed pipe
+    (141) mid-stream is a real failure here, so it stops the wait too."""
     import psutil
 
     parts, output, provenance = _1125_published_gather(tmp_path)
@@ -1040,7 +1043,8 @@ def test_1125_gather_failure_stops_a_stalled_producer(tmp_path, monkeypatch):
         "    deadline = time.monotonic() + 20\n"
         "    while not pidfile.exists() and time.monotonic() < deadline:\n"
         "        time.sleep(0.05)\n"
-        "    sys.exit('controlled reheader failure')\n"
+        "    print('controlled reheader failure', file=sys.stderr, flush=True)\n"
+        f"    sys.exit({code})\n"
         f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
     )
     expose_tool_fakes(monkeypatch, bindir, "bcftools")

@@ -715,7 +715,11 @@ def run_pipeline(
             )
             monitor.__enter__()
         status = wait_for_pipeline(
-            procs, cancel_event, description, fail_fast=fail_fast
+            procs,
+            cancel_event,
+            description,
+            fail_fast=fail_fast,
+            require_full_stream=require_full_stream,
         )
         if monitor:
             monitor.__exit__()
