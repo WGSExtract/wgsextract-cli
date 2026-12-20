@@ -4430,13 +4430,13 @@ test(
       const realFetch = globalThis.fetch.bind(globalThis);
       globalThis.fetch = (input, init) => {
         const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (target.endsWith("/v1/jobs/job-gordon-realign/events")) {
+        if (target.endsWith("/api/next/jobs/events")) {
           const encoder = new globalThis.TextEncoder();
           const body = new globalThis.ReadableStream({
             start(controller) {
               controller.enqueue(
                 encoder.encode(
-                  'id: 1\nevent: progress\ndata: {"stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
+                  'id: 1\nevent: progress\ndata: {"job_id":"job-gordon-realign","stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
                 )
               );
               init?.signal?.addEventListener("abort", () => {
