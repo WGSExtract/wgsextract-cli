@@ -18,11 +18,13 @@ from wgsextract_cli.core.quality_binning import resolve_bins
 class ReadsBinQualityParams(Params):
     """Rewrite BAM, CRAM or FASTQ with fewer quality levels. Only QUAL changes;
     N-base qualities remain unchanged. This operation is lossy and refuses
-    inputs with eight or fewer sampled quality levels."""
+    inputs with eight or fewer sampled quality levels in at least 10,000 bases."""
 
     COMMAND = "reads bin-quality"
 
-    input: Path = input_param("Local BAM, CRAM or four-line FASTQ (plain/gzip/BGZF).")
+    input: Path = input_param(
+        "Local BAM, CRAM or Phred+33 four-line FASTQ (plain/gzip/BGZF)."
+    )
     scheme: Literal["illumina8", "rta3"] | None = param(
         None,
         help="Quality preset (lossy; default: illumina8).",

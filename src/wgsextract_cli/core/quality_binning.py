@@ -10,7 +10,7 @@ from wgsextract_cli.core.utils import UsageError
 QualityRange = tuple[int, int, int]
 PRESET_SPECS = {
     "illumina8": "0-0=0,1-1=1,2-9=6,10-19=15,20-24=22,25-29=27,30-34=33,35-39=37,40-93=40",
-    "rta3": "0-2=2,3-14=12,15-29=23,30-93=37",
+    "rta3": "0-2=2,3-14=11,15-29=25,30-93=37",
 }
 
 
@@ -96,6 +96,7 @@ def bin_qualities(sequence: bytes, quality: bytes, table: bytes) -> bytes:
 class QualitySample:
     levels: tuple[int, ...]
     records: int
+    bases: int
     saving_percent: float
 
 
@@ -109,9 +110,10 @@ def sample_quality(
     """
     levels: set[int] = set()
     original, binned = bytearray(), bytearray()
-    count = 0
+    count = bases = 0
     for _, quality, before, after in records:
         levels.update(value - 33 for value in quality)
+        bases += len(quality)
         original.extend(before)
         binned.extend(after)
         count += 1
@@ -120,5 +122,5 @@ def sample_quality(
     before_size = len(zlib.compress(original))
     after_size = len(zlib.compress(binned))
     return QualitySample(
-        tuple(sorted(levels)), count, 100 * (1 - after_size / before_size)
+        tuple(sorted(levels)), count, bases, 100 * (1 - after_size / before_size)
     )

@@ -29,12 +29,22 @@ and the exact resolved mapping. For CRAM, htslib updates `@SQ UR` to the chosen
 local reference path if it differs from the original; `M5` and other header
 fields remain unchanged.
 
+Inputs with float auxiliary tags (`f` or `B:f`) are refused: the samtools
+SAM-text round trip rounds these values (for example, `0.123456789` prints as
+`0.123457`). This check applies to every record, not just the preflight sample;
+a later float tag aborts the rewrite without publishing the staged output.
+
 CRAM requires a **local reference FASTA** matching the input. The output retains
 the input's CRAM version. BAM/CRAM use the existing samtools installation and
 `--threads`; no tool, reference or other data is downloaded. FASTQ inputs must
-have four lines per read and may be plain, gzip or BGZF. Paired inputs must have
+use **Phred+33** qualities, have four lines per read and may be plain, gzip or BGZF.
+A sample with no quality bytes below `@` (ASCII 64) is refused as possible
+Phred+64; this conservative check can also refuse high-quality Phred+33-only
+slices. Paired inputs must have
 matching read names and counts. FASTQ outputs are always BGZF-compressed,
-including when an explicit output filename does not end in `.gz`.
+including when an explicit output filename does not end in `.gz`. When `bgzip`
+is available, FASTQ gzip/BGZF reading and BGZF writing share the `--threads`
+budget; otherwise the built-in gzip/BGZF codecs are single-threaded.
 
 ## Check before and after
 
@@ -91,22 +101,25 @@ more than eight distinct scores when the input has unusual no-call qualities.
 ### `rta3`
 
 Illumina's [NovaSeq 6000 System quality scores and RTA3 software note](https://www.illumina.com/content/dam/illumina-marketing/documents/products/appnotes/novaseq-hiseq-q30-app-note-770-2017-010.pdf)
-(DNA sequencing application note 770-2017-010) describes Q12, Q23 and Q37 for
-called bases and Q2 for no-calls. Their Phred+33 FASTQ characters are `,`, `:`,
-`F` and `#`, respectively. Some instrument calibration tables emit Q13 (`-`)
-instead of Q12; this command always uses Q12.
+(DNA sequencing application note 770-2017-010) lists Q-values 2/12/23/37.
+Their Phred+33 characters are `#`, `-`, `8` and `F`. To reproduce those values,
+use `--bins 0-2=2,3-14=12,15-29=23,30-93=37`.
+
+The `rta3` preset instead uses the stored values in the source document's
+NovaSeq 6000 file samples: Q2 (`#`), Q11 (`,`), Q25 (`:`) and Q37 (`F`).
+Some samples contain Q13 (`.`) instead of Q11; this preset always uses Q11.
 
 **The conversion boundaries below are WGS Extract's, not an Illumina-published
 conversion.** Instruments assign scores from predictive features, rather than
 rebinning existing integer scores. Our boundaries retain exactly the fractions
-of bases at or above Q15 and Q30, while using the four RTA3 output values.
+of bases at or above Q15 and Q30, while using these four observed stored values.
 N-base qualities remain unchanged in this scheme too.
 
 | Input Phred score (called bases) | Output Phred score |
 | --- | --- |
 | Q0–2 | Q2 |
-| Q3–14 | Q12 |
-| Q15–29 | Q23 |
+| Q3–14 | Q11 |
+| Q15–29 | Q25 |
 | Q30 and above | Q37 |
 
 ### Custom mappings with `--bins`
@@ -143,9 +156,11 @@ size, compression settings and the rest of the reads affect the actual result.
 For small inputs, the output can be larger than the input.
 
 Like `inspect`, it treats eight or fewer sampled quality levels as already
-binned and refuses to write. This is a bounded-sample heuristic, not proof of an
-instrument's scheme; a low-diversity slice of full-resolution data can also be
-refused. There is no override for this refusal.
+binned and refuses to write only when the sample contains at least 10,000
+bases. Below that size it warns and continues. This is a bounded-sample
+heuristic, not proof of an instrument's scheme; a sufficiently large
+low-diversity slice of full-resolution data can also be refused. There is no
+override for this refusal.
 
 Default outputs are `<input stem>_illumina8.bam`, `.cram` or `.fastq.gz` (or
 `_rta3` or `_custom`), in `WGSEv6/` beside the primary input. Existing `WGSEv6/` and legacy

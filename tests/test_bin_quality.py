@@ -1,9 +1,12 @@
 """Quality-only rewrite regressions for reads bin-quality (#2904)."""
 
+import errno
 import gzip
 import hashlib
 import json
+import os
 import subprocess
+from array import array
 from pathlib import Path
 
 import pysam
@@ -31,7 +34,7 @@ from wgsextract_cli.main import main
                 (40, 93, 40),
             ],
         ),
-        ("rta3", [(0, 2, 2), (3, 14, 12), (15, 29, 23), (30, 93, 37)]),
+        ("rta3", [(0, 2, 2), (3, 14, 11), (15, 29, 25), (30, 93, 37)]),
     ],
 )
 def test_quality_table_every_score_and_edges(scheme, bins):
@@ -90,14 +93,20 @@ def test_fastq_quality_only_and_manifest(tmp_path, compressed, paired):
     for index, output in enumerate(result.outputs, 1):
         path = Path(output.path)
         assert path.parent == tmp_path / "WGSEv6"
+        assert path.name == "r" + str(index) + "_illumina8.fastq.gz"
         original = _fastq(index).splitlines(keepends=True)
         rewritten = gzip.decompress(path.read_bytes()).splitlines(keepends=True)
         assert rewritten[:3] == original[:3]
         assert (
             rewritten[3]
-            == bin_qualities(
-                original[1][:-2], original[3][:-2], quality_table("illumina8")
-            )
+            == b'!"'
+            + b"'" * 8
+            + b"0" * 10
+            + b"7" * 5
+            + b"<" * 5
+            + b"B" * 5
+            + b"F" * 5
+            + b"~!"
             + b"\r\n"
         )
         assert path.read_bytes()[12:14] == b"BC"  # BGZF extra field
@@ -129,12 +138,12 @@ def _alignment(tmp_path, fmt, version):
         "CO": ["Keep this comment"],
     }
     with pysam.AlignmentFile(str(bam), "wb", header=header) as output:
-        for ordinal in range(4):
+        for ordinal, flag in enumerate((0, 0x100, 0x800, 4)):
             read = pysam.AlignedSegment(output.header)
             read.query_name = "duplicate"
             read.query_sequence = "A" * 40 + "NN"
             read.query_qualities = list(range(40)) + [0, 1]
-            read.flag = 0
+            read.flag = flag
             read.reference_id = 0
             read.reference_start = ordinal * 42
             read.mapping_quality = 60
@@ -145,12 +154,16 @@ def _alignment(tmp_path, fmt, version):
                     ("NM", 2),
                     ("MD", "40A0A0"),
                     ("XX", "unchanged"),
-                    ("XF", 1.25),
                 ]
             )
             output.write(read)
         read.query_name = "missing-qualities"
         read.query_qualities = None
+        output.write(read)
+        read.query_name = "missing-sequence"
+        read.query_sequence = None
+        read.cigarstring = None
+        read.flag = 4
         output.write(read)
     if fmt == "bam":
         return bam, ref
@@ -204,12 +217,23 @@ def test_alignment_only_qual_changes(tmp_path, fmt, version, scheme):
     assert scheme.encode() in headers_after[-1]
     records_before = [line.split(b"\t") for line in before if not line.startswith(b"@")]
     records_after = [line.split(b"\t") for line in after if not line.startswith(b"@")]
-    assert len(records_before) == len(records_after) == 5
+    assert len(records_before) == len(records_after) == 6
     for old, new in zip(records_before, records_after, strict=True):
         assert new[:10] == old[:10]
         assert sorted(new[11:]) == sorted(old[11:])
         assert new[10] == (
-            bin_qualities(old[9], old[10], quality_table(scheme))
+            (
+                b'!"'
+                + b"'" * 8
+                + b"0" * 10
+                + b"7" * 5
+                + b"<" * 5
+                + b"B" * 5
+                + b"F" * 5
+                + b'!"'
+                if scheme == "illumina8"
+                else b"#" * 3 + b"," * 12 + b":" * 15 + b"F" * 10 + b'!"'
+            )
             if old[10] != b"*"
             else b"*"
         )
@@ -220,7 +244,7 @@ def test_alignment_only_qual_changes(tmp_path, fmt, version, scheme):
 
 def test_refuses_already_binned_input(tmp_path):
     source = tmp_path / "binned.fastq"
-    source.write_bytes(b"@read\nACGT\n+\nFFFF\n")
+    source.write_bytes(b"@read\n" + b"A" * 10_000 + b"\n+\n" + b"5" * 10_000 + b"\n")
     result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
     assert result.status == "failed"
     assert "already binned" in result.error.message
@@ -429,3 +453,248 @@ def test_alignment_refuses_existing_destination(tmp_path, fmt, version):
     assert result.status == "failed"
     assert output.read_bytes() == b"retain existing bytes"
     assert not result.outputs
+
+
+def test_small_low_diversity_sample_warns_and_continues(tmp_path, caplog):
+    source = tmp_path / "small.fastq"
+    source.write_bytes(b"@read\nACGT\n+\n5555\n")
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+    assert result.status == "ok"
+    assert "fewer than 10,000 bases" in caplog.text
+    assert gzip.decompress(Path(result.outputs[0].path).read_bytes()).endswith(
+        b"7777\n"
+    )
+
+
+def test_fastq_without_final_newline(tmp_path):
+    source = tmp_path / "input.fq"
+    source.write_bytes(_fastq().removesuffix(b"\r\n"))
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+    assert gzip.decompress(Path(result.outputs[0].path).read_bytes()) == (
+        _fastq().rsplit(b"\r\n", 2)[0]
+        + b"\r\n"
+        + b'!"'
+        + b"'" * 8
+        + b"0" * 10
+        + b"7" * 5
+        + b"<" * 5
+        + b"B" * 5
+        + b"F" * 5
+        + b"~!"
+    )
+
+
+def test_refuses_phred64_fastq(tmp_path):
+    source = tmp_path / "phred64.fastq"
+    source.write_bytes(
+        b"@read\n" + b"A" * 40 + b"\n+\n" + bytes(range(64, 104)) + b"\n"
+    )
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
+    assert result.status == "failed"
+    assert "Phred+64" in result.error.message
+    assert "Phred+33" in result.error.message
+    assert not result.outputs
+
+
+@pytest.mark.parametrize("fail_second", [False, True])
+def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_second):
+    source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    source.write_bytes(_fastq())
+    mate.write_bytes(_fastq(2))
+    first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    real_rename = os.rename
+
+    def refused_link(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    def rename(src, dst):
+        if fail_second and Path(dst) == second:
+            raise OSError("second publication failed")
+        return real_rename(src, dst)
+
+    monkeypatch.setattr(os, "link", refused_link)
+    monkeypatch.setattr(os, "rename", rename)
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(
+            input=source, input_r2=mate, output=first, output_r2=second
+        ),
+        check=False,
+    )
+    if fail_second:
+        assert result.status == "failed"
+        assert not first.exists() and not second.exists()
+        assert "second publication failed" in result.error.message
+    else:
+        assert result.status == "ok"
+        assert gzip.decompress(first.read_bytes()).startswith(b"@same/1")
+        assert gzip.decompress(second.read_bytes()).startswith(b"@same/2")
+    assert not list(tmp_path.glob(".wgse_fastq_*"))
+    assert not list(tmp_path.glob(".*.partial"))
+
+
+def test_alignment_preflight_stops_reader_above_sample_cap(tmp_path):
+    source, _ = _alignment(tmp_path, "bam", None)
+    large = tmp_path / "large.bam"
+    with (
+        pysam.AlignmentFile(source) as reader,
+        pysam.AlignmentFile(large, "wb", header=reader.header) as writer,
+    ):
+        read = next(reader)
+        for _ in range(50_000):
+            writer.write(read)
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=large))
+    assert result.status == "ok"
+    assert result.metrics["sampled_records"] == 10_000
+    with pysam.AlignmentFile(result.outputs[0].path) as reader:
+        assert sum(1 for _ in reader) == 50_000
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize("ignore_terminate", [False, True])
+def test_preflight_accepts_terminated_reader_exit_one(
+    tmp_path, monkeypatch, ignore_terminate
+):
+    from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+    from wgsextract_cli.commands.reads.bin_quality import _sam_reader, _sam_records
+    from wgsextract_cli.core.quality_binning import sample_quality
+
+    require_bare_name_fakes()
+    bindir = tmp_path / "bin"
+    handler = "signal.SIG_IGN" if ignore_terminate else "lambda *args: os._exit(1)"
+    python_tool(
+        bindir,
+        "samtools",
+        "import os, signal, sys, time\nsignal.signal(signal.SIGTERM, "
+        + handler
+        + ")\nsignal.signal(signal.SIGPIPE, "
+        + handler
+        + ")\n"
+        + """
+
+record = b'read\\t4\\t*\\t0\\t0\\t*\\t*\\t0\\t0\\t' + b'A'*40 + b'\\t' + bytes(range(33,73)) + b'\\n'
+try:
+    for _ in range(50000):
+        sys.stdout.buffer.write(record)
+    sys.stdout.buffer.flush()
+except BrokenPipeError:
+    pass
+time.sleep(60)
+""",
+    )
+    monkeypatch.setenv("PATH", str(bindir), prepend=os.pathsep)
+    with _sam_reader(tmp_path / "large.bam", None, 1, sample=True) as reader:
+        sample = sample_quality(_sam_records(reader, quality_table("illumina8")))
+        assert sample.records == 10_000
+
+
+@pytest.mark.parametrize("tag_type", ["f", "B:f"])
+def test_float_aux_precision_loss_is_rejected(tmp_path, tag_type):
+    source, _ = _alignment(tmp_path, "bam", None)
+    tagged = tmp_path / "float.bam"
+    with (
+        pysam.AlignmentFile(source) as reader,
+        pysam.AlignmentFile(tagged, "wb", header=reader.header) as writer,
+    ):
+        for read in reader:
+            if tag_type == "f":
+                read.set_tag("XF", 0.123456789, value_type="f")
+            else:
+                read.set_tag("XF", array("f", [0.123456789]))
+            writer.write(read)
+    sam = subprocess.check_output(["samtools", "view", "--no-PG", "-h", str(tagged)])
+    roundtrip = tmp_path / "roundtrip.bam"
+    subprocess.run(
+        ["samtools", "view", "--no-PG", "-b", "-o", str(roundtrip), "-"],
+        input=sam,
+        check=True,
+    )
+    with pysam.AlignmentFile(tagged) as before, pysam.AlignmentFile(roundtrip) as after:
+        assert next(before).get_tag("XF") != next(after).get_tag("XF")
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=tagged), check=False)
+    assert result.status == "failed"
+    assert "float" in result.error.message and "precision" in result.error.message
+    assert not result.outputs
+
+
+@pytest.mark.timeout(30)
+def test_fastq_threads_reach_bgzip_codecs(tmp_path, monkeypatch):
+    import shutil
+
+    from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+    from wgsextract_cli.core.dependencies import clear_tool_caches
+
+    require_bare_name_fakes()
+    real_bgzip = shutil.which("bgzip")
+    assert real_bgzip is not None
+    log = tmp_path / "codec-threads.jsonl"
+    bindir = tmp_path / "bin"
+    python_tool(
+        bindir,
+        "bgzip",
+        "import json, subprocess, sys\n"
+        + "from pathlib import Path\n"
+        + "args = sys.argv[1:]\n"
+        + "with Path("
+        + repr(str(log))
+        + ").open('a') as stream:\n"
+        + "    stream.write(json.dumps(args) + '\\n')\n"
+        + "sys.exit(subprocess.call(["
+        + repr(real_bgzip)
+        + ", *args]))\n",
+    )
+    monkeypatch.setenv("PATH", str(bindir), prepend=os.pathsep)
+    clear_tool_caches()
+    try:
+        source = tmp_path / "input.fastq.gz"
+        source.write_bytes(gzip.compress(_fastq()))
+        result = api.reads.bin_quality(
+            api.ReadsBinQualityParams(input=source, threads=8)
+        )
+        assert result.status == "ok"
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        decode = [args for args in calls if "-dc" in args]
+        encode = [args for args in calls if "-c" in args]
+        assert decode and encode
+        for args in decode + encode:
+            assert "-@" in args
+            assert 1 < int(args[args.index("-@") + 1]) <= 8
+    finally:
+        clear_tool_caches()
+
+
+def test_fastq_builtin_codec_fallback(tmp_path):
+    from wgsextract_cli.commands.reads.bin_quality import _bgzf_writer, _fastq_records
+
+    source = tmp_path / "input.fastq.gz"
+    source.write_bytes(gzip.compress(_fastq()))
+    output = tmp_path / "output.fastq.gz"
+    with output.open("wb") as staged, _bgzf_writer(staged, 1, bgzip=False) as writer:
+        for _, _, _, original, rewritten in _fastq_records(
+            (source,), quality_table("illumina8"), bgzip=False, sample=False
+        ):
+            assert original == b""
+            writer.write(rewritten)
+    assert gzip.decompress(output.read_bytes()).endswith(b"FFFFF~!\r\n")
+    assert output.read_bytes()[12:14] == b"BC"
+
+
+def test_float_tag_after_preflight_aborts_without_publishing(tmp_path):
+    source, _ = _alignment(tmp_path, "bam", None)
+    late = tmp_path / "late-float.bam"
+    with (
+        pysam.AlignmentFile(source) as reader,
+        pysam.AlignmentFile(late, "wb", header=reader.header) as writer,
+    ):
+        read = next(reader)
+        for _ in range(10_000):
+            writer.write(read)
+        read.set_tag("XF", 0.123456789, value_type="f")
+        writer.write(read)
+    destination = tmp_path / "binned.bam"
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=late, output=destination), check=False
+    )
+    assert result.status == "failed"
+    assert "precision" in result.error.message
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".wgse_fastq_*"))

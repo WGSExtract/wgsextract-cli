@@ -23,6 +23,8 @@ from wgsextract_cli.commands.reads.fastq import (
     _validate_sources,
 )
 from wgsextract_cli.core.alignment.publication import refuse_output_aliases
+from wgsextract_cli.core.bgzf import bgzip_command
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.fastq_archive import (
     FastqArchiveError,
@@ -30,7 +32,7 @@ from wgsextract_cli.core.fastq_archive import (
     line_content,
     open_fastq,
 )
-from wgsextract_cli.core.fastq_reads import is_fastq_path
+from wgsextract_cli.core.fastq_reads import fastq_stem, is_fastq_path
 from wgsextract_cli.core.output_location import (
     default_output_directory,
     single_output_path,
@@ -53,10 +55,20 @@ from wgsextract_cli.core.utils import WGSExtractError, popen
 
 
 def _fastq_records(
-    sources: tuple[Path, ...], table: bytes
+    sources: tuple[Path, ...],
+    table: bytes,
+    threads: int = 1,
+    *,
+    bgzip: bool = False,
+    sample: bool = True,
 ) -> Generator[tuple[int, bytes, bytes, bytes, bytes]]:
     with ExitStack() as stack:
-        readers = tuple(stack.enter_context(open_fastq(path)) for path in sources)
+        readers = tuple(
+            stack.enter_context(
+                _fastq_reader(path, threads, bgzip=bgzip, sample=sample)
+            )
+            for path in sources
+        )
         for batch in batches(readers, 1 << 20):
             checkpoint()
             for index, records in enumerate(batch):
@@ -68,44 +80,107 @@ def _fastq_records(
                         index,
                         sequence,
                         quality,
-                        header + seq + plus + qual,
+                        header + seq + plus + qual if sample else b"",
                         header + seq + plus + binned + ending,
                     )
+
+
+@contextmanager
+def _fastq_reader(
+    path: Path, threads: int, *, bgzip: bool, sample: bool
+) -> Iterator[IO[bytes]]:
+    with path.open("rb") as source:
+        compressed = source.read(2) == b"\x1f\x8b"
+    if bgzip and compressed:
+        with _pipe_reader(
+            bgzip_command("-dc", str(path), threads=threads), sample=sample
+        ) as reader:
+            yield reader
+    else:
+        with open_fastq(path) as reader:
+            yield cast(IO[bytes], reader)
 
 
 @contextmanager
 def _sam_reader(
     source: Path, ref: Path | None, threads: int, *, sample: bool = False
 ) -> Iterator[IO[bytes]]:
+    with _pipe_reader(
+        [
+            "samtools",
+            "view",
+            "--no-PG",
+            "-h",
+            *samtools_thread_args(threads),
+            *(["-T", str(ref), "--input-fmt-option", "decode_md=0"] if ref else []),
+            str(source),
+        ],
+        sample=sample,
+    ) as reader:
+        yield reader
+
+
+@contextmanager
+def _pipe_reader(command: list[str], *, sample: bool) -> Iterator[IO[bytes]]:
     with tempfile.TemporaryFile() as error:
         process = popen(
-            [
-                "samtools",
-                "view",
-                "--no-PG",
-                "-h",
-                *samtools_thread_args(threads),
-                *(["-T", str(ref), "--input-fmt-option", "decode_md=0"] if ref else []),
-                str(source),
-            ],
+            command,
             stdout=subprocess.PIPE,
             stderr=error,
         )
         assert process.stdout is not None
         try:
             yield process.stdout
-            if sample and process.poll() is None:
+            stopped = sample and process.poll() is None
+            if stopped:
                 process.terminate()
-            code = process.wait()
-            if code and not (sample and code in (-15, -13)):
+            process.stdout.close()
+            try:
+                code = process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                code = process.wait(timeout=5)
+            if code and not stopped:
                 raise WGSExtractError(
-                    f"samtools reader failed (exit {code}): {_tail(error)}"
+                    f"{command[0]} reader failed (exit {code}): {_tail(error)}"
                 )
         finally:
             process.stdout.close()
             if process.poll() is None:
                 process.kill()
-                process.wait()
+                process.wait(timeout=5)
+
+
+@contextmanager
+def _bgzf_writer(
+    staged: IO[bytes], threads: int, *, bgzip: bool
+) -> Iterator[IO[bytes]]:
+    if not bgzip:
+        with pysam.BGZFile(str(staged.name), "wb", index=None) as writer:
+            yield cast(IO[bytes], writer)
+        return
+    with tempfile.TemporaryFile() as error:
+        process = popen(
+            bgzip_command("-c", threads=threads),
+            stdin=subprocess.PIPE,
+            stdout=staged,
+            stderr=error,
+        )
+        assert process.stdin is not None
+        try:
+            with process.stdin:
+                yield process.stdin
+            code = process.wait(timeout=5)
+            if code:
+                raise WGSExtractError(
+                    f"bgzip writer failed (exit {code}): {_tail(error)}"
+                )
+        except BrokenPipeError as exc:
+            raise WGSExtractError(f"bgzip writer failed: {_tail(error)}") from exc
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
 
 
 def _sam_records(
@@ -120,6 +195,10 @@ def _sam_records(
         fields = line.rstrip(b"\n").split(b"\t")
         if len(fields) < 11:
             raise WGSExtractError("Invalid SAM record from samtools.")
+        if any(field[3:5] == b"f:" or field[3:7] == b"B:f," for field in fields[11:]):
+            raise WGSExtractError(
+                "Input contains float auxiliary tags (f or B:f); samtools SAM text loses precision. No output written."
+            )
         quality = fields[10]
         if quality != b"*":
             fields[10] = bin_qualities(fields[9], quality, table)
@@ -275,7 +354,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                 source,
                 explicit,
                 folder,
-                f"{input_stem(source)}_{scheme}{'.fastq.gz' if fastq else source.suffix.lower()}",
+                f"{fastq_stem(source) if fastq else input_stem(source)}_{scheme}{'.fastq.gz' if fastq else source.suffix.lower()}",
             )
         )
         for source, explicit in zip(
@@ -292,10 +371,14 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
             )
     table = translate_table(ranges)
     read_threads, _, write_threads = split_pipeline_threads(
-        configured_compression_threads(), (1, 1, 2), caps=(None, 1, None)
+        configured_compression_threads(params.threads), (1, 1, 2), caps=(None, 1, None)
     )
+    bgzip = fastq and get_tool_path("bgzip") is not None
+    # Each mate has its own codec process; share the stage's budget between them.
+    read_threads = max(1, read_threads // len(sources))
+    write_threads = max(1, write_threads // len(sources))
     if fastq:
-        records = _fastq_records(sources, table)
+        records = _fastq_records(sources, table, read_threads, bgzip=bgzip)
         try:
             sample = sample_quality(
                 (seq, qual, before, after) for _, seq, qual, before, after in records
@@ -326,9 +409,17 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     )
     if not sample.records:
         raise WGSExtractError("Input contains no reads.")
-    if len(sample.levels) <= 8:
+    if fastq and sample.levels and min(sample.levels) + 33 >= 64:
         raise WGSExtractError(
-            f"Input is already binned ({len(sample.levels)} sampled quality levels, eight or fewer); binning would save little. No output written."
+            "FASTQ sample has no quality bytes below '@': possible Phred+64 input. Input must be Phred+33. No output written."
+        )
+    if len(sample.levels) <= 8:
+        if sample.bases >= 10_000:
+            raise WGSExtractError(
+                f"Input is already binned ({len(sample.levels)} sampled quality levels, eight or fewer); binning would save little. No output written."
+            )
+        logging.warning(
+            "Sample has eight or fewer quality levels but fewer than 10,000 bases; too small to identify already-binned input. Continuing."
         )
     inputs = [
         {"path": str(path), "sha256": _digest(path), "size_bytes": path.stat().st_size}
@@ -340,13 +431,15 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                 with ExitStack() as stack:
                     writers = [
                         stack.enter_context(
-                            pysam.BGZFile(
-                                str(cast(IO[bytes], output).name), "wb", index=None
+                            _bgzf_writer(
+                                cast(IO[bytes], output), write_threads, bgzip=bgzip
                             )
                         )
                         for output in staged
                     ]
-                    for index, _, _, _, after in _fastq_records(sources, table):
+                    for index, _, _, _, after in _fastq_records(
+                        sources, table, read_threads, bgzip=bgzip, sample=False
+                    ):
                         writers[index].write(after)
             else:
                 _rewrite_alignment(
