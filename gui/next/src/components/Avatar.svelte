@@ -98,7 +98,7 @@
 </script>
 
 <span class={className ? `avatar ${className}` : "avatar"} aria-hidden="true">
-  {#if !imageReady}{initials(person.name)}{/if}
+  {#if !imageReady}<span class="avatar-initials">{initials(person.name)}</span>{/if}
   {#if showImage && photoUrl}
     <img class="avatar-img" class:ready={imageReady} src={photoUrl} alt="" onload={handleLoad} onerror={handleError} />
   {/if}

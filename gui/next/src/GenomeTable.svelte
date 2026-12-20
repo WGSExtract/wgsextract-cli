@@ -578,7 +578,7 @@
       <div class="sheet">
         <div class="unassigned-header">
           <div class="person">
-            <span class="avatar" aria-hidden="true">?</span>
+            <span class="avatar" aria-hidden="true"><span class="avatar-initials">?</span></span>
             <h2 id="library-unassigned-heading">{text.unassigned}</h2>
             <small>{text.unassignedHelp}</small>
           </div>

@@ -185,15 +185,22 @@ button:disabled {
   border-radius: 50%;
   background: var(--c-surface-3);
   color: var(--c-text);
-  font-size: 12px;
   font-weight: 700;
+  container-type: inline-size;
+}
+/* Initials follow the rendered circle, not the photo thumbnail or surrounding text size. */
+.avatar-initials {
+  font-size: 40cqi;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  text-indent: 0.025em;
+  font-variant-numeric: tabular-nums;
 }
 .sidebar .avatar {
   width: 22px;
   height: 22px;
   background: rgb(255 255 255 / 0.16);
   color: var(--v2-side-strong);
-  font-size: var(--fs-2xs);
 }
 
 .top {
