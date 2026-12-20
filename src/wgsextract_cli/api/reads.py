@@ -12,6 +12,9 @@ from wgsextract_cli.api._specs.reads._alignment import (
     MIMALLOC_SETTINGS as MIMALLOC_SETTINGS,
 )
 from wgsextract_cli.api._specs.reads._alignment import UBAM_PLATFORMS as UBAM_PLATFORMS
+from wgsextract_cli.api._specs.reads.bin_quality import (
+    ReadsBinQualityParams as ReadsBinQualityParams,
+)
 from wgsextract_cli.api._specs.reads.extract import (
     ReadsExtractParams as ReadsExtractParams,
 )
@@ -290,3 +293,18 @@ def restore(
     from wgsextract_cli.commands.reads.fastq import run_restore
 
     return execute(params, run_restore, progress=progress, cancel=cancel, check=check)
+
+
+def bin_quality(
+    params: ReadsBinQualityParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Rewrite BAM, CRAM or FASTQ qualities using a lossy named scheme."""
+    from wgsextract_cli.commands.reads.bin_quality import run_bin_quality
+
+    return execute(
+        params, run_bin_quality, progress=progress, cancel=cancel, check=check
+    )

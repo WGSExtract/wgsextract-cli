@@ -164,6 +164,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "QcCoverageParams": ("._specs.qc", "QcCoverageParams"),
     "QcVcfParams": ("._specs.qc", "QcVcfParams"),
     "ReadsAlignParams": ("._specs.reads.align", "ReadsAlignParams"),
+    "ReadsBinQualityParams": ("._specs.reads.bin_quality", "ReadsBinQualityParams"),
     "ReadsArchiveParams": ("._specs.reads.files", "ReadsArchiveParams"),
     "ReadsBasecallParams": ("._specs.reads.align", "ReadsBasecallParams"),
     "ReadsConvertParams": ("._specs.reads.files", "ReadsConvertParams"),
