@@ -13,18 +13,18 @@
     jobs,
     batch,
     confirm,
-    initiallyOpen,
+    openRequest,
   }: {
     people: Person[];
     jobs: ReadonlyMap<string, Job>;
     batch: ReturnType<typeof createBatchRun>;
     confirm: (plan: BatchPlan, opener: HTMLElement) => void;
-    initiallyOpen: boolean;
+    openRequest: number | undefined;
   } = $props();
 </script>
 
 {#if people.length}
-  <BatchAnalysisPicker {people} {jobs} busy={batch.busy} reserved={batch.isReserved} {confirm} {initiallyOpen} />
+  <BatchAnalysisPicker {people} {jobs} busy={batch.busy} reserved={batch.isReserved} {confirm} {openRequest} />
 {/if}
 {#if batch.progress}
   <aside class="notice">

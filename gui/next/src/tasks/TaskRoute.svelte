@@ -30,6 +30,7 @@
     tools,
     guided,
     batch,
+    batchRequest,
     confirmAnalysis,
   }: {
     route: string;
@@ -39,6 +40,7 @@
     tools: ToolContext;
     guided: GuidedState;
     batch: ReturnType<typeof createBatchRun>;
+    batchRequest: number;
     confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
   } = $props();
   const section = $derived(parsed.task ?? (parsed.gene ? { id: "gene", ...parsed.gene } : undefined));
@@ -158,7 +160,7 @@
           jobs={tools.jobs}
           {batch}
           confirm={confirmAnalysis}
-          initiallyOpen={parsed.query.get("batch") === "1"}
+          openRequest={parsed.query.get("batch") === "1" ? batchRequest : undefined}
         />
       {/if}
     {/snippet}

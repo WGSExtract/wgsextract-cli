@@ -118,6 +118,7 @@
   const showAbout = () => (aboutOpen = true);
   let systemDark = $state(systemTheme.matches);
   let fragment = $state(routeFromLocation(location.pathname, location.search));
+  let batchRequest = $state(0);
   const dependency = $derived(installed ? toolSettingsRoutes.dependencyLocation(fragment) : undefined);
   const toolSettings = $derived(!!dependency || toolSettingsRoutes.isToolSettingsRoute(fragment));
   const route = $derived(dependency?.from ?? (toolSettings ? toolSettingsRoutes.toolSettingsRoute : fragment));
@@ -671,6 +672,8 @@
       parseRoute(routeFromLocation(location.pathname, location.search)).isLibrary &&
       ["#batch-analysis", "#library-batch-operation"].includes(location.hash)
     ) {
+      // A new token reopens the picker even when the URL already reads tasks?batch=1.
+      batchRequest += 1;
       navigate("tasks?batch=1", { replace: true });
       return true;
     }
@@ -959,6 +962,7 @@
                   confirmBatch: batchReview.open,
                 }}
                 {batch}
+                {batchRequest}
                 confirmAnalysis={installed && canEdit ? batchReview.open : undefined}
                 guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
               />

@@ -93,6 +93,25 @@ test("#2890: Library has no batch panel; Tasks keeps selection and old links", {
     await page.getByLabel("Analysis", { exact: true }).waitFor();
     assert.equal(await page.locator(".batch-analysis-panel").count(), 1);
   }
+
+  // Closing leaves tasks?batch=1 in the URL; every later legacy-link request must still reopen the picker.
+  for (const request of ["first", "second"]) {
+    await page
+      .getByRole("region", { name: "Batch analysis", exact: true })
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Run for several people…", exact: true }).waitFor();
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/next/#batch-analysis";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    await page.waitForURL(`${url}/next/tasks?batch=1`);
+    await page.getByLabel("Analysis", { exact: true }).waitFor();
+    assert.equal(await page.locator(".batch-analysis-panel").count(), 1, `${request} legacy link after a close`);
+  }
 });
 
 test("#2890: Tasks does not offer batch analysis in an editable empty Library", { timeout: 60_000 }, async (t) => {

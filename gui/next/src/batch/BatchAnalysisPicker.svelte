@@ -17,14 +17,15 @@
     busy,
     reserved,
     confirm,
-    initiallyOpen = false,
+    openRequest,
   }: {
     people: Person[];
     jobs: ReadonlyMap<string, Job>;
     busy: boolean;
     reserved: (id: string) => boolean;
     confirm: (plan: BatchPlan, opener: HTMLElement) => void;
-    initiallyOpen?: boolean;
+    /** Set while the URL asks for the picker; a new value reopens it after a close. */
+    openRequest?: number;
   } = $props();
   let open = $state(false);
   let op = $state("");
@@ -60,7 +61,7 @@
   };
 
   $effect(() => {
-    if (initiallyOpen) open = true;
+    if (openRequest !== undefined) open = true;
   });
 
   $effect(() => () => controller?.abort());
