@@ -618,6 +618,7 @@ export function createJobsStore(api: JobsApi) {
               error.status < 500
             )
               stop();
+            else checkedMissing = false;
           });
       };
 
@@ -646,6 +647,7 @@ export function createJobsStore(api: JobsApi) {
             checkMissing();
             return;
           }
+          checkedMissing = false;
           if (isTerminalStatus(job.status)) {
             finish(job.status);
           } else if (job.progress) {
