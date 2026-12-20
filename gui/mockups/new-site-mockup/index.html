@@ -36,6 +36,7 @@
         <div class="hero-copy">
         <h1>Find out what’s in your genome files</h1>
         <p class="lede">WGS Extract can check your genome, make microarray files for genealogy, find haplogroups and help you explore genetic variants. It runs on your computer.</p>
+        <p class="since">In use since 2019. Now rebuilt as a desktop app and a command line.</p>
         <div class="actions">
           <a class="button button-primary" href="get.html">Get WGS Extract</a>
           <a class="text-link" href="files.html">What can I do with my file?</a>
@@ -65,6 +66,26 @@
       </div>
     </section>
 
+    <section class="section split" id="history">
+      <div class="wrap">
+        <h2>Since 2019</h2>
+        <div>
+          <p>WGS Extract was first released in May 2019. Genetic genealogists and people with their own whole-genome tests have used it since then to check their files, make microarray files and find haplogroups.</p>
+          <p>This version is a rewrite of that same program by the same project, with the same file checks and microarray file generator. It now comes as a desktop app and a command line. Earlier versions (v4 and v5) and their user manuals are still on the <a href="https://wgsextract.github.io/">original WGS Extract site</a>.</p>
+          <p><a href="about.html">What changed from v4 and v5</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section split">
+      <div class="wrap">
+        <h2>Built on research tools</h2>
+        <div>
+          <p>WGS Extract is a thin layer over open-source tools from universities and research institutes. They do the heavy lifting: samtools, BCFtools and HTSlib for reading genome files, BWA and minimap2 for alignment, GATK and DeepVariant for variant calling, Yleaf and HaploGrep for haplogroups, Ensembl VEP for annotation and igv.js for the genome viewer.</p>
+          <p><a class="text-link" href="credits.html">All the tools and data, with citations</a></p>
+        </div>
+      </div>
+    </section>
     <section class="section split">
       <div class="wrap">
         <h2>New to genome files?</h2>
@@ -98,14 +119,16 @@
 
     <section class="section split">
       <div class="wrap">
-        <h2>Your genome stays on your computer by default</h2>
+        <h2>Your genome stays on your computer</h2>
         <div>
-          <p>WGS Extract analyses your files locally. It doesn’t track how you use it.</p>
-          <p>The desktop app asks before going online for the first time. Some optional features share information with a service you choose.</p>
-          <p><a href="privacy.html">What goes online and how to turn it off</a></p>
+          <p>WGS Extract runs on your computer, and your genome files aren’t uploaded. It doesn’t track how you use it.</p>
+          <p>The desktop app asks before it goes online for the first time. After that, it goes online to install its tools and the public reference data you choose, and to check for updates if you allow it. None of these send your files or results.</p>
+          <p>Only a few features you open yourself send anything about your sample, such as a gene name to gene.iobio.io or a haplogroup name to a haplogroup tree site.</p>
+          <p><a href="privacy.html">What goes online, and how to stay offline</a></p>
         </div>
       </div>
     </section>
+
 
   </main>
   <footer class="site-footer">
@@ -114,6 +137,7 @@
       <ul>
         <li><a href="releases.html">Releases</a></li>
         <li><a href="about.html">About</a></li>
+        <li><a href="credits.html">Credits</a></li>
         <li><a href="docs.html#report-a-problem">Report a problem</a></li>
         <li><a href="privacy.html">Privacy</a></li>
         <li><a href="https://github.com/WGSExtract/wgsextract-cli">Source code on GitHub</a></li>
