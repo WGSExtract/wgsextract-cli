@@ -199,11 +199,12 @@ with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference 
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 
-To read a CRAM, `inspect` and `qc coverage` find its reference genome in the
-reference library. With no `reference_library` setting, they search the default
-library, the one `ref get` installs into, and the desktop app and server check
-the same library before they start the job. A FASTA that is only online is not
-read until you approve it, as with any reference.
+To read a CRAM, `inspect`, `qc coverage` and every other command that needs a
+reference genome find it in the reference library. With no `reference_library`
+setting, they search the default library, the one `ref get` installs into and
+`ref list` shows, and the desktop app and server check the same library before
+they start the job. A FASTA that is only online is not read until you approve
+it, as with any reference.
 
 `--ref` takes a FASTA, a library folder or a genome ID from `ref list`, such as
 `--ref hs37d5`. A genome ID names that genome in the library `ref list` shows,
