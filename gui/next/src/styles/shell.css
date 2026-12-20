@@ -190,11 +190,14 @@ button:disabled {
 }
 /* Initials follow the rendered circle, not the photo thumbnail or surrounding text size. */
 .avatar-initials {
-  font-size: 40cqi;
+  font-size: 12px;
+  font-size: max(9px, 34cqi);
   line-height: 1;
-  letter-spacing: -0.025em;
-  text-indent: 0.025em;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.avatar-initials[data-glyphs="1"] {
+  font-size: max(10px, 46cqi);
+  letter-spacing: 0;
 }
 .sidebar .avatar {
   width: 22px;

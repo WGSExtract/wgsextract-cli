@@ -12,29 +12,52 @@ async function assertInitialsFit(avatar, expected) {
     const range = document.createRange();
     range.selectNodeContents(initials);
     const letters = range.getBoundingClientRect();
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) throw new Error("Canvas text metrics unavailable");
+    // Measure at 10x to avoid integer-pixel rounding in small glyph ink metrics.
+    const scale = 10;
+    context.font = `${style.fontWeight} ${Number.parseFloat(style.fontSize) * scale}px ${style.fontFamily}`;
+    context.letterSpacing = `${(Number.parseFloat(style.letterSpacing) || 0) * scale}px`;
+    const ink = context.measureText(initials.textContent ?? "");
     return {
+      width: (ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight) / scale,
+      height: (ink.actualBoundingBoxAscent + ink.actualBoundingBoxDescent) / scale,
       diameter: circle.width,
       fontSize: Number.parseFloat(style.fontSize),
-      left: letters.left - circle.left,
-      right: circle.right - letters.right,
-      top: letters.top - circle.top,
-      bottom: circle.bottom - letters.bottom,
+      glyphs: Number(initials.dataset.glyphs),
       centerOffset: Math.abs((letters.left + letters.right - circle.left - circle.right) / 2),
     };
   });
-  assert.ok(Math.abs(metrics.fontSize / metrics.diameter - 0.4) < 0.001, JSON.stringify(metrics));
-  assert.ok(metrics.left >= metrics.diameter * 0.09, JSON.stringify(metrics));
-  assert.ok(metrics.right >= metrics.diameter * 0.09, JSON.stringify(metrics));
-  assert.ok(metrics.top >= metrics.diameter * 0.15, JSON.stringify(metrics));
-  assert.ok(metrics.bottom >= metrics.diameter * 0.15, JSON.stringify(metrics));
+  assert.equal(metrics.glyphs, Array.from(expected).length);
+  const minimumFontSize = metrics.glyphs === 1 ? 10 : 9;
+  assert.ok(metrics.fontSize >= minimumFontSize, JSON.stringify(metrics));
+  const cornerRadius = Math.hypot(metrics.width / 2, metrics.height / 2);
+  const minimumClearance = metrics.fontSize === minimumFontSize ? 1.5 : 2;
+  assert.ok(cornerRadius <= metrics.diameter / 2 - minimumClearance, JSON.stringify(metrics));
+  // The readable floor in 22px circles needs more room than the proportional curve.
+  if (metrics.fontSize > minimumFontSize) {
+    assert.ok(cornerRadius <= 0.36 * metrics.diameter, JSON.stringify(metrics));
+  }
   assert.ok(metrics.centerOffset < 1, JSON.stringify(metrics));
+  return { ...metrics, clearance: metrics.diameter / 2 - cornerRadius };
 }
 
-test("Avatar initials keep proportional clearance in Jobs, person headings, library and failed photos", async (t) => {
+async function assertNoSmallAvatars(page) {
+  const diameters = await page
+    .locator(".avatar:visible")
+    .evaluateAll((avatars) => avatars.map((avatar) => avatar.getBoundingClientRect().width));
+  assert.ok(diameters.length > 0);
+  assert.ok(
+    diameters.every((diameter) => diameter >= 22),
+    JSON.stringify(diameters)
+  );
+}
+
+test("Avatar initials keep readable geometric clearance in Jobs, person headings, library and failed photos", async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
-  const names = ["Morgan Williams", "Wendy Wong", "I", "李", "李 王", "Morgan White"];
-  const expected = ["MW", "WW", "I", "李", "李王", "MW"];
+  const names = ["Morgan Williams", "Wendy Wong", "I", "李", "李 王", "Morgan White", "김 민", "ハ ル"];
+  const expected = ["MW", "WW", "I", "李", "李", "MW", "김", "ハ"];
   const people = names.map((name, index) => ({
     id: String(index + 1).repeat(32),
     name,
@@ -79,7 +102,7 @@ test("Avatar initials keep proportional clearance in Jobs, person headings, libr
       route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
     );
     await page.route("**/v1/library?include_unlisted=1", (route) =>
-      route.fulfill({ json: { version: "a".repeat(64), people, unassigned: [], unlisted: [] } })
+      route.fulfill({ json: { version: "a".repeat(64), people, unassigned: [people[0].files[0]], unlisted: [] } })
     );
     await page.route("**/v1/library/people/*/photo*", (route) =>
       route.fulfill({ contentType: "image/png", body: "invalid image" })
@@ -93,11 +116,13 @@ test("Avatar initials keep proportional clearance in Jobs, person headings, libr
     await jobAvatars.nth(5).waitFor();
     await page.waitForFunction(() => globalThis.__avatarDecodeErrors > 0 && !document.querySelector(".job-avatar img"));
     for (const [index, text] of expected.entries()) await assertInitialsFit(jobAvatars.nth(index), text);
+    await assertNoSmallAvatars(page);
 
     await page.goto(`${url}/next/people/morgan-williams-${slugFor(people[0].id)}`);
     const headingAvatar = page.locator(".person-heading .person-avatar");
     await headingAvatar.waitFor();
     await assertInitialsFit(headingAvatar, "MW");
+    await assertNoSmallAvatars(page);
     // The person heading also has a smaller circle in narrow layouts.
     await page.setViewportSize({ width: 500, height: 900 });
     await assertInitialsFit(headingAvatar, "MW");
@@ -106,19 +131,31 @@ test("Avatar initials keep proportional clearance in Jobs, person headings, libr
     await page.goto(`${url}/next/library`);
     const tableAvatars = page.locator("main .person-identity .avatar:visible");
     await tableAvatars.nth(5).waitFor();
-    for (const [index, text] of expected.entries()) {
-      const avatar = page
-        .locator(".person-summary-row")
-        .filter({ has: page.getByRole("link", { name: names[index], exact: true }) })
-        .locator(".avatar");
+    await assertNoSmallAvatars(page);
+    const unassignedAvatar = page.locator(".unassigned-header .avatar");
+    await unassignedAvatar.waitFor();
+    for (const [index, text] of [...expected, "?"].entries()) {
+      const avatar =
+        text === "?"
+          ? unassignedAvatar
+          : page
+              .locator(".person-summary-row")
+              .filter({ has: page.getByRole("link", { name: names[index], exact: true }) })
+              .locator(".avatar");
       await assertInitialsFit(avatar, text);
       // Exercise the shared typography at every rendered diameter used in the app.
-      for (const diameter of [20, 22, 28, 32, 34, 56, 64]) {
+      for (const diameter of [22, 28, 32, 34, 56, 64]) {
         await avatar.evaluate((element, size) => {
           element.style.inlineSize = `${size}px`;
           element.style.blockSize = `${size}px`;
         }, diameter);
-        await assertInitialsFit(avatar, text);
+        await t.test(
+          `${colorScheme}: ${text} at ${diameter}px${text === "WW" && diameter === 22 ? " retains 1.5px clearance at the readable floor" : ""}`,
+          async (caseTest) => {
+            const metrics = await assertInitialsFit(avatar, text);
+            caseTest.diagnostic(JSON.stringify(metrics));
+          }
+        );
       }
     }
   }
