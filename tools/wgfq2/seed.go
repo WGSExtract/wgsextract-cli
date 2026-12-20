@@ -1,9 +1,9 @@
 package main
 
-// One sampled 21-mer per 16 bases. A collision just replaces a hint;
+// One sampled 29-mer per 10 bases. A collision just replaces a hint;
 // candidates are always extended and compared to the original bytes.
-const seedLength = 21
-const seedStride = 16
+const seedLength = 29
+const seedStride = 10
 const seedMask = 1<<(2*seedLength) - 1
 
 var baseRank = func() (rank [256]byte) {
@@ -17,7 +17,7 @@ var baseRank = func() (rank [256]byte) {
 }()
 
 func seedHash(key uint64) uint64 {
-	return (key ^ (key >> 21)) * 0x9e3779b97f4a7c15
+	return ((key * 0x9e3779b97f4a7c15) ^ (key >> 27)) * 0x9e3779b97f4a7c15
 }
 func (r *reference) addSeeds(b []byte, start int) {
 	for i := 0; i+seedLength <= len(b); i += seedStride {
@@ -91,7 +91,7 @@ func (r *reference) predict(seq, dst []byte) (prediction, error) {
 			if p <= 0 {
 				continue
 			}
-			if attempts == 16 {
+			if attempts == 32 {
 				return prediction{}, nil
 			}
 			attempts++

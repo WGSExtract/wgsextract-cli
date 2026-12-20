@@ -1,0 +1,239 @@
+package main
+
+import (
+	"bytes"
+	"io"
+)
+
+const (
+	tokenNames  = 1
+	mappedBases = 2
+)
+
+type block struct {
+	opts byte
+	cols [nCols]column
+}
+
+// Every block has the same column directory. Compare actual stored lengths
+// (including residuals) because none of these choices can save a header.
+func (b *block) choose(z *compressor, raw *[nCols][]byte, first, end, option int) {
+	candidate := *b
+	gain := 0
+	for id := first; id < end; id++ {
+		if id == bases {
+			candidate.cols[id] = z.baseColumn(raw[id])
+		} else {
+			candidate.cols[id] = z.compress(raw[id])
+		}
+		gain += len(b.cols[id].data) - len(candidate.cols[id].data)
+	}
+	if gain > 0 {
+		candidate.opts |= byte(option)
+		*b = candidate
+	}
+}
+func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byte, error) {
+	var b block
+	b.cols[meta] = z.compress(batch.meta)
+	b.cols[plus] = z.compress(batch.plus)
+	b.cols[qualities] = z.qualityColumn(batch.qualities, batch.lengths)
+	b.cols[names] = z.compress(batch.names)
+	b.cols[bases] = z.baseColumn(batch.bases)
+	var raw [nCols][]byte
+	var ns nameState
+	var loc location
+	var first []byte
+	var guess [1024]byte
+	headers := cursor{b: batch.names}
+	offset := 0
+	for i, length := range batch.lengths {
+		second := i%mates == 1
+		if !second {
+			first = nil
+		}
+		name := headers.line()
+		ns.encode(&raw, name, first)
+		first = name
+		if ref != nil {
+			seq := batch.bases[offset : offset+length]
+			offset += length
+			buf := guess[:min(length, len(guess))]
+			p, err := ref.predict(seq, buf)
+			if err != nil {
+				return nil, err
+			}
+			loc.encode(&raw, seq, buf, p, second)
+		}
+	}
+	b.choose(z, &raw, names, bases, tokenNames)
+	if ref != nil {
+		b.choose(z, &raw, bases, qualities, mappedBases)
+	}
+	count := uint32(len(batch.lengths))
+	payload := le.AppendUint32(nil, count/uint32(mates))
+	payload = le.AppendUint32(payload, uint32(batch.size))
+	payload = append(payload, b.opts)
+	for id, c := range b.cols {
+		payload = append(payload, byte(id), c.mode)
+		payload = le.AppendUint32(payload, count)
+		payload = le.AppendUint32(payload, uint32(c.size))
+		payload = le.AppendUint32(payload, uint32(len(c.data)))
+		payload = append(payload, c.data...)
+	}
+	return payload, nil
+}
+
+func parseBlock(payload []byte, mates int, ref *reference) (block, int, int, error) {
+	var b block
+	src := cursor{b: payload}
+	records, size := src.u32(), src.u32()
+	b.opts = src.u8()
+	if records == 0 || records > maxRecords || size == 0 || size > maxBlock || b.opts > 3 || b.opts&mappedBases != 0 && ref == nil {
+		return b, 0, 0, corrupt
+	}
+	count := records * mates
+	total := 0
+	for id := range b.cols {
+		if src.u8() != byte(id) {
+			return b, 0, 0, corrupt
+		}
+		mode := src.u8()
+		if src.u32() != count {
+			return b, 0, 0, corrupt
+		}
+		n, stored := src.u32(), src.u32()
+		total += n
+		if src.bad || n > maxBlock || total > 2*maxBlock || stored > n {
+			return b, 0, 0, corrupt
+		}
+		b.cols[id] = column{mode, n, src.take(stored)}
+	}
+	if !src.done() {
+		return b, 0, 0, corrupt
+	}
+	return b, count, size, nil
+}
+
+type restoration struct {
+	cols    [nCols]cursor
+	lengths []int
+	endings []byte
+	opts    byte
+	size    int
+}
+
+func (r *restoration) expand(payload []byte, mates int, ref *reference) error {
+	b, n, size, err := parseBlock(payload, mates, ref)
+	if err != nil {
+		return err
+	}
+	r.opts = b.opts
+	r.size = size
+	r.lengths = make([]int, n)
+	r.endings = make([]byte, n)
+	for id, c := range b.cols {
+		data, err := c.decode(id, r.lengths)
+		if err != nil {
+			return err
+		}
+		r.cols[id].b = data
+		if id == meta {
+			src := &r.cols[meta]
+			total := 0
+			for i := range r.lengths {
+				length := src.number()
+				ending := src.u8()
+				total += length
+				if src.bad || length >= maxLine || ending > 5 || ending < 2 && i < n-mates || total*2 > size {
+					return corrupt
+				}
+				r.lengths[i] = length
+				r.endings[i] = ending
+			}
+			if !src.done() || total != b.cols[qualities].size {
+				return corrupt
+			}
+		}
+	}
+	return nil
+}
+
+var terminators = [3][]byte{nil, {'\n'}, {'\r', '\n'}}
+
+// A missing quality terminator closes that mate permanently. The caller
+// must reject a following block, even if all checksums would otherwise pass.
+func (r *restoration) write(outputs []io.Writer, ref *reference) (bool, error) {
+	var ns nameState
+	var loc location
+	var namesBuf [2][]byte
+	var first, guess []byte
+	closed := false
+	for i, length := range r.lengths {
+		mate := i % len(outputs)
+		if mate == 0 {
+			first = nil
+		}
+		var name []byte
+		if r.opts&tokenNames != 0 {
+			var err error
+			name, err = ns.decode(&r.cols, first, namesBuf[mate])
+			if err != nil {
+				return false, err
+			}
+			namesBuf[mate] = name[:0]
+		} else {
+			name = r.cols[names].line()
+		}
+		if len(name) == 0 || name[0] != '@' || len(name) > maxLine || mate == 1 && !matches(first, name) {
+			return false, corrupt
+		}
+		first = name
+		sep := r.cols[plus].line()
+		if len(sep) == 0 || sep[0] != '+' {
+			return false, corrupt
+		}
+		var seq []byte
+		if r.opts&mappedBases != 0 {
+			if cap(guess) < length {
+				guess = make([]byte, length)
+			}
+			seq = guess[:length]
+			if err := loc.decode(&r.cols, ref, seq, mate == 1); err != nil {
+				return false, err
+			}
+		} else {
+			seq = r.cols[bases].take(length)
+		}
+		q := r.cols[qualities].take(length)
+		ending := r.endings[i]
+		se, qe := terminators[1+(ending&1)], terminators[ending>>1]
+		if len(qe) == 0 {
+			closed = true
+		}
+		if !validBody(seq, se, length) || !validBody(q, qe, length) {
+			return false, corrupt
+		}
+		r.size -= len(name) + len(sep) + 2*length + len(se) + len(qe)
+		if r.size < 0 {
+			return false, corrupt
+		}
+		for _, b := range [][]byte{name, seq, se, sep, q, qe} {
+			if _, err := outputs[mate].Write(b); err != nil {
+				return false, err
+			}
+		}
+	}
+	if r.size != 0 {
+		return false, corrupt
+	}
+	for _, c := range r.cols {
+		if !c.done() {
+			return false, corrupt
+		}
+	}
+	return closed, nil
+}
+func validBody(b, term []byte, length int) bool {
+	return len(b) == length && length+len(term) > 0 && length+len(term) <= maxLine && bytes.IndexByte(b, '\n') < 0 && !(len(term) == 1 && length > 0 && b[length-1] == '\r')
+}

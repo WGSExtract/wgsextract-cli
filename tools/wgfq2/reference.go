@@ -15,7 +15,7 @@ const maxLine = 8 << 20
 
 // Only the concatenated base ordinal goes on disk. Runs describe the line
 // layout of this particular open FASTA, including changes in wrap width.
-type run struct {
+type lineRun struct {
 	start, width, stride int
 	offset               int64
 }
@@ -23,7 +23,7 @@ type reference struct {
 	file    *os.File
 	id      [32]byte
 	ends    []int
-	runs    []run
+	runs    []lineRun
 	scratch []byte
 	seeds   []uint64 // encode only
 }
@@ -51,7 +51,7 @@ func (r *reference) scan(index bool) error {
 	}
 	if index {
 		n := 1024
-		for n < 1<<28 && int64(n*8) < info.Size() {
+		for n < 1<<29 && int64(n*4) < info.Size() {
 			n *= 2
 		}
 		r.seeds = make([]uint64, n)
@@ -123,7 +123,7 @@ func (r *reference) scan(index bool) error {
 				if len(r.runs) >= 1<<20 {
 					return invalid
 				}
-				r.runs = append(r.runs, run{total, len(line), len(raw), offset})
+				r.runs = append(r.runs, lineRun{total, len(line), len(raw), offset})
 			}
 			total += len(line)
 			pending = append(pending, line...)
