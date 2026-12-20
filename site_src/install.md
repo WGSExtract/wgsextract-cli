@@ -34,13 +34,13 @@ The installer resolves the latest published GitHub release (not the `main` branc
 :::
 
 ::: step
-### Bootstrap references
-Download the metadata and reference-library structure WGS Extract uses to find FASTA, VCF, ploidy, liftover, and annotation assets.
+### Install a matching reference
+Identify your file's reference with `inspect build --input`, then use `ref list` and `ref get` to download that exact model.
 :::
 
 ::: step
 ### Run a small test
-Use `info` and region-limited commands first. Whole-genome jobs can take hours and hundreds of gigabytes of working space.
+Use `inspect` and region-limited commands first. Whole-genome jobs can take hours and hundreds of gigabytes of working space.
 :::
 :::
 
@@ -54,8 +54,9 @@ curl -fsSL https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/inst
 # Put the launcher on PATH for this shell (see "Running the CLI")
 export PATH="$PWD/wgsextract-cli:$PATH"
 
-# Initialize reference library data
-wgsextract data get bootstrap
+# Identify and install a matching reference (download needs internet)
+wgsextract inspect build --input /data/sample.cram
+# Download the exact model your file needs (hs38 is an example)
 wgsextract ref list
 wgsextract ref get hs38
 
@@ -240,10 +241,10 @@ Most genome operations need a reference genome and companion files. The referenc
 ::: grid two
 ::: card
 ### Bootstrap data
-`data get bootstrap` initializes the library scaffolding and common metadata. Its archive is checked against a SHA-256 pinned in the program. A finished install leaves a `.bootstrap-<version>` marker in the library. If a run is interrupted, the archive stays in the library and the next run re-extracts it. Then use the library commands to list and install supported builds such as hs38.
+In the current source checkout (for the next release), `wgsextract data get bootstrap` initializes the library scaffolding and common metadata. On v0.17.2, follow the [v0.17.2 README](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/README.md#quick-start) instead. The bootstrap archive is checked against a SHA-256 pinned in the program. A finished install leaves a `.bootstrap-<version>` marker in the library. If a run is interrupted, the archive stays in the library and the next run re-extracts it. Then use the library commands to list and install supported builds such as hs38.
 
 ```
-wgsextract data get bootstrap
+# List references, then download the exact model your file needs (hs38 is an example)
 wgsextract ref list
 wgsextract ref get hs38
 ```
@@ -331,15 +332,17 @@ haplogrep_tree = "phylotree-fu-rcrs"
 ::: section-head
 ## Verify before running full genomes
 Start with environment checks and tiny regions. It is much cheaper to catch missing references, unsorted BAMs, or command syntax errors on chrM than halfway through a full-genome job.
+For CRAM examples, pass the exact reference FASTA used to create your file
+as `--ref /path/to/matching.fa`.
 :::
 
 ::: code-panel title=verification-recipes.sh subtitle="safe first commands"
 ```
 wgsextract tools check
-wgsextract --input /data/sample.cram inspect --detailed
-wgsextract --input /data/sample.cram call mt
-wgsextract --input /data/sample.cram call small --region chrM
-wgsextract --input /data/sample.cram microarray make --formats 23andme_v5 --region chrM
+wgsextract --input /data/sample.cram inspect --detailed --ref /path/to/matching.fa
+wgsextract --input /data/sample.cram call mt --ref /path/to/matching.fa
+wgsextract --input /data/sample.cram call small --ref /path/to/matching.fa --region chrM
+wgsextract --input /data/sample.cram microarray make --ref /path/to/matching.fa --formats 23andme_v5 --region chrM
 ```
 :::
 :::

@@ -94,12 +94,15 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 
 ## Working examples
 
+For these CRAM examples, install the matching reference first. Replace
+`/path/to/matching.fa` with the exact FASTA used to create the CRAM.
+
 Each line is checked against the CLI's parser by
 `tests/test_v4_differential.py`.
 
 ```sh
 # Stats and coverage
-wgsextract inspect --input sample.cram --detailed
+wgsextract inspect --input sample.cram --detailed --ref /path/to/matching.fa
 wgsextract qc coverage --input sample.cram --by exome_targets.bed
 wgsextract qc coverage --input sample.cram --wes
 

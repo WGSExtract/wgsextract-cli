@@ -67,8 +67,12 @@ annotation paths (`clinvar_vcf_path`, `gnomad_vcf_path`, `gnomad_sv_path`,
 `gnomad_lr_sv_path`, `revel_tsv_path`, …), `mother_vcf`/`father_vcf`, and
 the `[dev]` settings below.
 
-By default the reference library is `reference/` in the app data folder;
-reference genomes are its `genomes/`. A `--ref` FASTA chooses sequence.
+By default the reference library is `reference/` in the app data folder
+(the standalone installer's `app/` folder, or the source checkout root).
+Reference FASTAs go in the sibling `genomes/` folder; an existing library
+with genomes inside `reference/genomes/` keeps that layout. Set
+`reference_genome_library` to choose a different genome folder.
+A `--ref` FASTA chooses sequence.
 When it is in the configured library's `reference_genome_library` (else
 `genomes/`), that library supplies other assets. Only genomes and their derived
 files go there; datasets belong in `dataset_library`. Otherwise the FASTA's

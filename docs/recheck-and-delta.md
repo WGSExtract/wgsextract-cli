@@ -63,7 +63,7 @@ folders). Copies of the same release at different paths are checked separately.
 the newer release yourself (for ClinVar from NCBI, then pass it with
 `annotate clinvar --clinvar-file`), then rerun those commands, the analyses before
 the report. If the installed file already has that release, rerun without
-downloading it again. `wgsextract ref <resource>` installs the release this WGS Extract
+downloading it again. `wgsextract data get <resource>` installs the release this WGS Extract
 pins, often an audited mirror snapshot, which may be older than the newest. A
 truncated or failed listing is a `lookup_error`. The result has the warnings
 `newer_release_available`, `release_differs` (for `different_release`),

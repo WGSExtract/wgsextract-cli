@@ -17,13 +17,15 @@ Oxford Nanopore. This page covers three things:
 | :--- | :--- |
 | `reads align`, `reads realign` | Coordinate-sorted, indexed BAM or CRAM (`--format`). There is one read group: `ID` is the reads' file stem, `SM`/`LB` come from `--sample`, and `PL` comes from `--platform`. Duplicates are marked with samblaster on short reads. There is no base quality recalibration. |
 | CRAM | Decodes only with the exact FASTA it was written against, which is the one in your reference library (`ref list`). Pass the same file to every downstream tool. A different "GRCh38" (for example GATK's `Homo_sapiens_assembly38.fasta` against our `hs38DH`) has different extra contigs and cannot decode it. When in doubt, convert with `reads convert --to bam`. Tools we run never fetch a CRAM's reference over the network: while a command runs, htslib's `REF_PATH` keeps only your local entries (http, https and ftp entries are dropped), or is htslib's local `hts-ref` cache folder when you have none, so a missing reference fails instead of being looked up on EBI's server. |
-| `call small`/`indel`/`gatk`/`deepvariant`/... | bgzipped, tabix-indexed, single-sample VCF named after the input, with chromosome names as in the reference. |
+| `call small` (select a caller with `--caller`) | bgzipped, tabix-indexed, single-sample VCF named after the input, with chromosome names as in the reference. |
 | `vcf export` | `<stem>_variants.tsv` and `<stem>_variants.sqlite`: one row per carried ALT allele with fixed, typed columns (position, gene, consequence, HGVS, ClinVar, gnomAD AF, genotype, depth, ...). See [Variant table](variant-table.md). |
-| `--format parquet` | Typed, zstd-compressed Parquet copies of our tables (variant table, methylation, `info`, microarray genotypes) with provenance in the footer, for DuckDB, Polars, Spark or pandas. See [Parquet output](parquet.md). |
+| `--format parquet` | Typed, zstd-compressed Parquet copies of our tables (variant table, methylation, `inspect`, microarray genotypes) with provenance in the footer, for DuckDB, Polars, Spark or pandas. See [Parquet output](parquet.md). |
 | `*.manifest.json` | The [result manifest](result-manifest.md) of each run: inputs, outputs, metrics, warnings and provenance. |
 | `wgsextract.sample.toml` | The [sample workspace](sample-workspace.md) of a genome folder: detected sex, platform, build and depth per input, and your overrides. |
 | `*.steps.json` | The [step journal](step-resume.md) of a resumable workflow: each completed step's settings key and input and output fingerprints. |
 
+For CRAM inspection and conversion, supply the exact reference FASTA used to
+create the file with `--ref /path/to/matching.fa`.
 Run `wgsextract inspect --detailed` on a BAM/CRAM before handing it off. It
 reports the reference build and model, read length, insert size, duplicate
 rate and inferred sex, which are what the pipelines below ask for.
@@ -34,7 +36,7 @@ Sarek takes a CSV samplesheet. Our CRAM is already aligned and duplicate-marked,
 so start at the step after duplicate marking:
 
 ```bash
-wgsextract inspect --detailed --input sample.cram     # build, sex (XX/XY)
+wgsextract inspect --detailed --input sample.cram --ref /path/to/matching.fa # build, sex (XX/XY)
 printf 'patient,sex,status,sample,cram,crai\n' > samplesheet.csv
 printf 'P1,XY,0,P1_N,%s,%s\n' "$PWD/sample.cram" "$PWD/sample.cram.crai" >> samplesheet.csv
 
@@ -68,13 +70,13 @@ Sarek's germline outputs, and what to do with them here:
 | `variant_calling/<tool>/<sample>/<sample>.<tool>.vcf.gz` | `microarray make --input ...`, `lineage ...`, `annotate custom`/`annotate clinvar`, `consensus apply` |
 | `variant_calling/deepvariant/<sample>/<sample>.deepvariant.g.vcf.gz`, `.../haplotypecaller/<sample>/<sample>.haplotypecaller.g.vcf.gz` (gVCF) | `microarray make --input ...` (see [Bringing VCFs back](#bringing-vcfs-back)) |
 | `variant_calling/haplotypecaller/joint_variant_calling/joint_germline.vcf.gz` (multi-sample) | `microarray make --input ... --sample P1_N`, `consensus apply --sample P1_N` |
-| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `extract`, `health` and `info`. Use sarek's reference (`--ref`). |
+| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `reads extract`, `health` and `inspect`. Use sarek's reference (`--ref`). |
 | `multiqc/multiqc_data/` and the report | Combine with ours; see [MultiQC](#multiqc) below. |
 
 ## wf-human-variation (Oxford Nanopore)
 
 ```bash
-wgsextract reads convert --to bam --input sample.cram --outdir handoff    # if you have a CRAM
+wgsextract reads convert --to bam --input sample.cram --ref /path/to/matching.fa --outdir handoff # if you have a CRAM
 nextflow run epi2me-labs/wf-human-variation -profile standard \
   --bam handoff/sample.bam --ref /path/to/reference/genomes/hs38DH.fa \
   --sample_name SAMPLE --snp --sv --out_dir wf-hv
@@ -146,18 +148,18 @@ of the above) summarise a run. Our metrics can join that report in two ways.
 manifests and hand them to any MultiQC run, such as sarek's own:
 
 ```bash
-wgsextract inspect --detailed --json --input sample.cram > runs/sample.info.json
+wgsextract inspect --detailed --json --input sample.cram --ref /path/to/matching.fa > runs/sample.info.json
 wgsextract lineage mt --input sample.cram --outdir runs
 wgsextract qc multiqc --metrics-only --input runs --outdir runs/multiqc
 multiqc sarek/ runs/multiqc            # our sections join sarek's report
 ```
 
 `qc multiqc --metrics-only` reads every `*.manifest.json`, plus saved `--json` output,
-under `--input`. `info` writes no manifest, so save its `--json`. It writes:
+under `--input`. Save `inspect --json` output as well when collecting inspection metrics. It writes:
 
 | File | Content |
 | :--- | :--- |
-| `wgsextract_alignment_mqc.json` | `info`: sex, depth, reads mapped, read length, insert size, duplicates, build/model, sequencer |
+| `wgsextract_alignment_mqc.json` | `inspect`: sex, depth, reads mapped, read length, insert size, duplicates, build/model, sequencer |
 | `wgsextract_lineage_mqc.json` | `lineage`: mtDNA and Y haplogroups (with quality), Y-STR panel coverage |
 | `wgsextract_microarray_mqc.json` | `microarray`: autosomal calls, homozygosity, exported vendor files, worst no-call rate |
 | `wgsextract_variants_mqc.json` | Record counts of the VCFs our callers and extractors wrote |

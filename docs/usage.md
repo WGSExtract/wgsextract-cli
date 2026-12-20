@@ -6,8 +6,8 @@ For every command and its outputs, use the generated [command reference](https:/
 ## Finding a command
 
 `wgsextract --help` orders core commands by workflow:
-`info` → `microarray` / `lineage` → `extract` → `reads realign` / `reads align` →
-`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `library examples`, `config`)
+`inspect` → `microarray` / `lineage` → `reads` → `call` →
+`consensus` → `annotate` → `vcf` → `report`. Setup (`ref`, `data`, `tools`, `library`, `config`)
 follows; advanced commands (optional or hard-to-install tools, format repair,
 benchmarks) are listed by name. The command reference starts from what you
 have: BAM/CRAM, FASTQ, VCF or a raw-data file.
@@ -81,8 +81,11 @@ The typed `wgsextract_cli.api` returns a `Result`; migration includes `info`,
 
 Outputs use the full input stem: `HG002.chr20.bam` produces
 `HG002.chr20_sorted.bam` and `HG002.chr20_coverage.tsv`.
-Use `--outdir`, configured `outdir`, or the `--genome` folder; see
-[configuration](https://wgse.bio/wgsextract-cli/configuration.html) for the default `WGSEv6/` output folder.
+Use `--outdir` to choose a folder for this run, or set `output_directory` in
+`config.toml`. With neither set, results go in `WGSEv6/` beside the primary
+input, including inputs selected with `--genome`. Inputs already in `WGSEv6/`
+or the older `wgse/` reuse that folder. See the
+[output location rules](standards/output-locations.md).
 Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
 Correct them with, for example, `wgsextract library facts set --genome ID --sex Female`.
