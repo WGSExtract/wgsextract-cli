@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"hash/crc32"
 	"io"
+	"math/rand/v2"
 	"os"
 	"strings"
 	"testing"
@@ -136,17 +138,69 @@ func TestBlockLimits(t *testing.T) {
 	}
 }
 
+// A small fixed reference with pairs that use every mapped form: absolute
+// and relative coordinates on both strands, substitutions, escapes and
+// gapped predictions, so mutations reach the mapped column decoder.
+func mappedFuzzSeed(tb testing.TB) (*reference, []byte) {
+	rng := rand.New(rand.NewPCG(2, 7))
+	genome := make([]byte, 3000)
+	for i := range genome {
+		genome[i] = "ACGT"[rng.IntN(4)]
+	}
+	ref := testRef(tb, ">a\n"+string(genome[:400])+"\n>b\n"+string(genome[400:])+"\n", true)
+	var mates [2]strings.Builder
+	for i := range 16 {
+		start := 400 + 37*i
+		r1 := bytes.Clone(genome[start : start+100])
+		r2 := append(bytes.Clone(genome[start+300:start+340]), genome[start+340+i%3+1:start+401+i%3]...)
+		if i%4 == 1 {
+			r2 = append(append(bytes.Clone(genome[start+300:start+360]), "TT"...), genome[start+360:start+398]...)
+		}
+		if i%2 == 1 {
+			reverseComplement(r2)
+		}
+		r1[20+i] = complement[r1[20+i]]
+		if i == 5 {
+			r1 = []byte("NNNNACGTNN")
+		}
+		for m, seq := range [][]byte{r1, r2} {
+			fmt.Fprintf(&mates[m], "@f%d/%d\n%s\n+\n%s\n", i, m+1, seq, strings.Repeat("I", len(seq)))
+		}
+	}
+	data := archive(tb, ref, mates[0].String(), mates[1].String())
+	frame := data[len(magic)+2+32:]
+	payload := frame[8 : 8+le.Uint32(frame)]
+	b, _, _, err := parseBlock(payload, 2, ref, nCols)
+	if err != nil || b.opts&mappedBases == 0 || b.cols[shifts].size == 0 || b.cols[relative].size == 0 || b.cols[edits].size == 0 || b.cols[bases].size == 0 {
+		tb.Fatalf("mapped fuzz seed misses a form: opts %d, shift %d, relative %d, edit %d, escape %d bytes, %v",
+			b.opts, b.cols[shifts].size, b.cols[relative].size, b.cols[edits].size, b.cols[bases].size, err)
+	}
+	var r restoration
+	if err := r.expand(payload, 2, ref, nCols); err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := r.write([]io.Writer{io.Discard, io.Discard}, ref); err != nil {
+		tb.Fatal(err)
+	}
+	return ref, payload
+}
+
 // Mutate an already unframed block: the CRC cannot hide parser bugs here.
+// Each input runs with and without the fixed reference.
 func FuzzBlock(f *testing.F) {
 	reads := strings.Repeat("@x\nACGTAACC\n+\nF#:,F#:,\n", 100)
 	for _, data := range [][]byte{golden(f), archive(f, nil, reads, reads)} {
 		frame := data[len(magic)+2:]
 		f.Add(frame[8 : 8+le.Uint32(frame)])
 	}
+	ref, mapped := mappedFuzzSeed(f)
+	f.Add(mapped)
 	f.Fuzz(func(t *testing.T, payload []byte) {
-		var r restoration
-		if err := r.expand(payload, 2, nil, nCols); err == nil {
-			_, _ = r.write([]io.Writer{io.Discard, io.Discard}, nil)
+		for _, r := range []*reference{nil, ref} {
+			var b restoration
+			if err := b.expand(payload, 2, r, nCols); err == nil {
+				_, _ = b.write([]io.Writer{io.Discard, io.Discard}, r)
+			}
 		}
 	})
 }

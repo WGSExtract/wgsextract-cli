@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func fasta(t *testing.T, data string) string {
+func fasta(t testing.TB, data string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "ref.fa")
 	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
@@ -22,7 +22,7 @@ func fasta(t *testing.T, data string) string {
 	return p
 }
 
-func testRef(t *testing.T, data string, index bool) *reference {
+func testRef(t testing.TB, data string, index bool) *reference {
 	t.Helper()
 	r, err := openReference(fasta(t, data), index)
 	if err != nil {
