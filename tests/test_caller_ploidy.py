@@ -47,7 +47,7 @@ from tests.vcf_pipeline_helpers import (
 )
 from tests.vcf_pipeline_helpers import read_vcf_gt, read_vcf_rows
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.core import containers, process_registry
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.constants import REFERENCE_MODELS

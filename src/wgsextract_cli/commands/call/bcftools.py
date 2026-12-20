@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli.api._specs.call_variants import VcfIndelParams, VcfSnpParams
-from wgsextract_cli.commands.call.setup import record_variants, setup_caller
-from wgsextract_cli.commands.vcf.contig_calling import (
+from wgsextract_cli.commands.call.contig_calling import (
     call_small_variants,
     calling_contigs,
     calling_jobs,
     populated_contigs,
 )
+from wgsextract_cli.commands.call.setup import record_variants, setup_caller
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES

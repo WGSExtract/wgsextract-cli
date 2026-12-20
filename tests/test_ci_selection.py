@@ -1846,7 +1846,7 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("src/wgsextract_cli/commands/call/imputation.py", True),
         ("src/wgsextract_cli/commands/call/gatk.py", True),
         ("src/wgsextract_cli/commands/call/freebayes.py", True),
-        ("src/wgsextract_cli/commands/vcf/deepvariant.py", True),
+        ("src/wgsextract_cli/commands/call/deepvariant.py", True),
         ("src/wgsextract_cli/core/imputation_panel.py", True),
         ("src/wgsextract_cli/core/parabricks.py", True),
         ("src/wgsextract_cli/server/preflight_callers.py", True),
@@ -4190,6 +4190,99 @@ def test_2836_vep_data_resource_modules_select_real_consumers(
     ],
 )
 def test_2836_reference_dataset_modules_select_behavior_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        ("src/wgsextract_cli/commands/call/clair3.py", "tests/test_clair3.py"),
+        (
+            "src/wgsextract_cli/commands/call/clair3_models.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/clair3_runtime.py",
+            "tests/test_clair3_mps.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/clair3_readiness.py",
+            "tests/test_deps_ready_callers.py",
+        ),
+    ],
+)
+def test_2836_clair3_task_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+    assert arm64_platform_relevant([path])
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/call/deepvariant.py",
+            "tests/test_deepvariant.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/deepvariant_pipeline/models.py",
+            "tests/test_deepvariant_gpu.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/deepvariant_pipeline/resources.py",
+            "tests/test_deepvariant_execution.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/deepvariant_readiness.py",
+            "tests/test_deps_ready_callers.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/deepvariant_pipeline/stages.py",
+            "tests/test_deepvariant_execution.py",
+        ),
+    ],
+)
+def test_2836_deepvariant_task_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+    assert arm64_platform_relevant([path])
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/call/contig_calling.py",
+            "tests/test_contig_calling.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/contig_calling.py",
+            "tests/test_genotype_qc.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/call_cleanup.py",
+            "tests/test_vcf_callers.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/call_cleanup.py",
+            "tests/test_contig_calling.py",
+        ),
+    ],
+)
+def test_2836_bcftools_helpers_select_real_consumers(
     path: str, behavior_test: str
 ) -> None:
     selected = select_tests([path], repository=ROOT)

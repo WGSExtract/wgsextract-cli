@@ -1,7 +1,7 @@
 ## New
 
 - Added `wgsextract consensus hfasta` (`api.consensus.hfasta`) to build
-  indexed single-contig guaranteed-haploid consensus FASTA files
+  indexed single-contig haploid consensus FASTA files
   (`.hfna` / `.hfna.gz` + `.fai` / `.gzi`) for `chrM` (`--target mt`) and
   `chrY` (`--target y`) from BAM/CRAM alignments, gVCF/VCF/BCF, or `.dfna`
   inputs, preserving insertions and deletions without diploid IUPAC ambiguity
@@ -20,5 +20,12 @@
   `.hfna.gz` / `.hfna.bgz` files as `hFASTA` and read haploid consensus
   metadata. Detailed inspection (`wgsextract inspect --detailed`) additionally
   reports contig(s), build, length, N-count / callability, and `.fai`/`.gzi`
-  index readiness; the initial library scan does not compute sequence counts
+  index readiness; the initial library scan does not compute sequence counts.
+  Detailed inspection reports insertion contigs containing characters other
+  than uppercase `ACGT` in `wgse-haploid-fasta/1` files. Plain and compressed
+  inputs are checked without changing phased hFASTA or dFASTA encoding
+  ([#2779, hFASTA format for mtDNA and chrY](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).
+- Added a [haploid consensus FASTA guide](../../haploid-consensus-fasta.md) with
+  generation and inspection examples, reference-coordinate and insertion
+  encoding, and compatibility notes
   ([#2779, hFASTA format for mtDNA and chrY](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).

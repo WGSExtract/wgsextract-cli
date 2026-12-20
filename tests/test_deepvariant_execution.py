@@ -55,7 +55,7 @@ from tests.test_deepvariant_staging import (
     _install_safe_terminate,
 )
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
-from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches

@@ -39,7 +39,7 @@ from tests.lineage_test_helpers import snp_bam_sample
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.core import containers, native_deepvariant, parabricks
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path

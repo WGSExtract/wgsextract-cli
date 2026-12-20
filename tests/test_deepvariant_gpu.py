@@ -70,8 +70,8 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api import _platform_support
-from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.commands.vcf.deepvariant_pipeline import models as dv_models
+from wgsextract_cli.commands.call import deepvariant
+from wgsextract_cli.commands.call.deepvariant_pipeline import models as dv_models
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches

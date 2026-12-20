@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import fnmatch as fnmatch
 import functools
 import io
@@ -913,6 +914,42 @@ def test_1229_release_helper_edits_run_only_the_ci_policy_lane() -> None:
     for changed in [*([path] for path in paths), paths]:
         assert not routes(changed)["cli"], changed
         assert "tests/test_ci_release_latest.py" in ci_test_targets(changed), changed
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/wgsextract_cli/commands/call/bcftools.py", "tests/test_vcf_basic.py"),
+        ("src/wgsextract_cli/commands/call/setup.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/annotate/custom.py", "tests/test_vcf_basic.py"),
+        ("src/wgsextract_cli/commands/vcf/inputs.py", "tests/test_vcf_commands.py"),
+    ],
+)
+def test_2836_mixed_vcf_task_modules_use_absolute_imports_and_select_tests(
+    path: str, expected: str
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / path).read_text(encoding="utf-8"))
+    assert not [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level
+    ], path
+    selected = select_tests([path], repository=root)
+    assert selected == "all" or expected in selected
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["scripts/ci_select_tests.py", "scripts/check_env_settings_allowlist.json"],
+)
+def test_2836_policy_edits_do_not_select_vcf_tool_integration_tests(path: str) -> None:
+    selected = ci_test_targets([path])
+    assert "tests/test_ci_changes.py" in selected
+    assert "tests/test_vcf_basic.py" not in selected
+    runtime_selected = select_tests(["src/wgsextract_cli/commands/annotate/custom.py"])
+    assert isinstance(runtime_selected, list)
+    assert "tests/test_vcf_basic.py" in runtime_selected
 
 
 def test_1874_release_certification_fixture_stays_in_the_ci_policy_lane() -> None:

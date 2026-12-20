@@ -249,6 +249,29 @@ def receipt_path(table: Path) -> Path:
     return table.with_name(f".{table.name}{_MARKER}")
 
 
+def _parts_directory(base: Path, cat: Catalogue) -> Path:
+    return base / f".{cat.table}.parts"
+
+
+def _partial_path(table: Path) -> Path:
+    return table.with_name(f".{table.name}.partial")
+
+
+def installation_present(reflib: str | None, cat: Catalogue) -> bool:
+    """Whether published or resumable installation assets exist for the catalogue."""
+    table = folder(reflib) / cat.table
+    return any(
+        path.exists()
+        for path in (
+            table,
+            receipt_path(table),
+            Path(f"{table}.tbi"),
+            _parts_directory(table.parent, cat),
+            _partial_path(table),
+        )
+    )
+
+
 def _complete(table: Path, cat: Catalogue) -> dict[str, Any] | None:
     """The table's install marker, if the install finished from the pinned
     sources and left its index; None otherwise."""
@@ -341,7 +364,7 @@ def convert_vcf(
 
 
 def _write_table(parts: Sequence[Path], dest: Path, cat: Catalogue) -> None:
-    partial = dest.with_name(f".{dest.name}.partial")
+    partial = _partial_path(dest)
     with partial.open("wb") as out:
         header = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out)
         header.communicate(
@@ -365,7 +388,7 @@ def part_paths(
     base: Path, cat: Catalogue
 ) -> Iterator[tuple[SourceFile, Path, Path, Path]]:
     """Source and its derived part, completion stamp, and download target."""
-    parts_dir = base / f".{cat.table}.parts"
+    parts_dir = _parts_directory(base, cat)
     for index, source in enumerate(cat.files, 1):
         part = parts_dir / f"{index:02d}.tsv.gz"
         yield (
@@ -388,7 +411,7 @@ def install(
         logging.info(f"{cat.label} ({cat.build}) is already installed: {done}")
         return done
     base = folder(reflib)
-    parts_dir = base / f".{cat.table}.parts"
+    parts_dir = _parts_directory(base, cat)
     parts_dir.mkdir(parents=True, exist_ok=True)
     # One source VCF is on disk at a time, beside the growing table.
     need = max(f.size for f in cat.files) + _TABLE_ROOM
@@ -456,7 +479,7 @@ def delete(reflib: str | None, cat: Catalogue) -> list[Path]:
         table,
         Path(f"{table}.tbi"),
         receipt_path(table),
-        table.parent / f".{cat.table}.parts",
+        _parts_directory(table.parent, cat),
         table.parent / f"{stem}.tsv.manifest.json",  # as earlier releases wrote it
     ]
     # Not through a linked manifests/ folder, which could lead outside the library.

@@ -634,7 +634,7 @@ def _deepvariant(
     threads: int,
     kwargs: dict[str, Any],
 ) -> bool | None:
-    from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import _model_type
+    from wgsextract_cli.commands.call.deepvariant_pipeline.models import _model_type
     from wgsextract_cli.core import native_deepvariant
 
     if params.gpu or native_deepvariant.installed():
@@ -742,7 +742,7 @@ def _clair3(
     threads: int,
     guard: PathGuard,
 ) -> None:
-    from wgsextract_cli.commands.vcf.clair3 import _MAJOR_CONTIGS
+    from wgsextract_cli.commands.call.clair3 import _MAJOR_CONTIGS
 
     result["memory_bytes"] = CLAIR3_MEMORY
     if not reference:
