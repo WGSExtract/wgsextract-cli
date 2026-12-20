@@ -12,14 +12,36 @@ async function assertInitialsFit(avatar, expected) {
     const range = document.createRange();
     range.selectNodeContents(initials);
     const letters = range.getBoundingClientRect();
+    // A zero-height inline block exposes the text baseline in document coordinates.
+    const baseline = document.createElement("span");
+    baseline.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+    initials.append(baseline);
+    const baselineY = baseline.getBoundingClientRect().top;
+    baseline.remove();
     const context = document.createElement("canvas").getContext("2d");
     if (!context) throw new Error("Canvas text metrics unavailable");
     // Measure at 10x to avoid integer-pixel rounding in small glyph ink metrics.
     const scale = 10;
+    context.font = "1px monospace";
+    const fallbackFont = context.font;
     context.font = `${style.fontWeight} ${Number.parseFloat(style.fontSize) * scale}px ${style.fontFamily}`;
+    if (context.font === fallbackFont) throw new Error("Canvas font string did not parse");
+    const parsedSize = context.font.match(/(?:^|\s)([\d.]+)px(?:\s|\/)/);
+    if (!parsedSize || Math.abs(Number(parsedSize[1]) - Number.parseFloat(style.fontSize) * scale) > 0.01) {
+      throw new Error(`Canvas font size mismatch: ${context.font}`);
+    }
     context.letterSpacing = `${(Number.parseFloat(style.letterSpacing) || 0) * scale}px`;
     const ink = context.measureText(initials.textContent ?? "");
+    const centerX = (circle.left + circle.right) / 2;
+    const centerY = (circle.top + circle.bottom) / 2;
+    const left = letters.left - ink.actualBoundingBoxLeft / scale - centerX;
+    const right = letters.left + ink.actualBoundingBoxRight / scale - centerX;
+    const top = baselineY - ink.actualBoundingBoxAscent / scale - centerY;
+    const bottom = baselineY + ink.actualBoundingBoxDescent / scale - centerY;
     return {
+      inkBounds: { left, right, top, bottom },
+      cornerRadius: Math.max(...[left, right].flatMap((x) => [top, bottom].map((y) => Math.hypot(x, y)))),
+      canvasFont: context.font,
       width: (ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight) / scale,
       height: (ink.actualBoundingBoxAscent + ink.actualBoundingBoxDescent) / scale,
       diameter: circle.width,
@@ -31,7 +53,7 @@ async function assertInitialsFit(avatar, expected) {
   assert.equal(metrics.glyphs, Array.from(expected).length);
   const minimumFontSize = metrics.glyphs === 1 ? 10 : 9;
   assert.ok(metrics.fontSize >= minimumFontSize, JSON.stringify(metrics));
-  const cornerRadius = Math.hypot(metrics.width / 2, metrics.height / 2);
+  const cornerRadius = metrics.cornerRadius;
   const minimumClearance = metrics.fontSize === minimumFontSize ? 1.5 : 2;
   assert.ok(cornerRadius <= metrics.diameter / 2 - minimumClearance, JSON.stringify(metrics));
   // The readable floor in 22px circles needs more room than the proportional curve.

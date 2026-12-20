@@ -811,14 +811,12 @@
   .person-avatar-block :global(.person-avatar) {
     inline-size: 64px;
     block-size: 64px;
-    font-size: 20px;
     margin-block-start: 2px;
   }
   @container main (max-width: 560px) {
     .person-avatar-block :global(.person-avatar) {
       inline-size: 56px;
       block-size: 56px;
-      font-size: 18px;
       margin-block-start: 0;
     }
   }
