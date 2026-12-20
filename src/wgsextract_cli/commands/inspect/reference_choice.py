@@ -89,15 +89,22 @@ def check_genome_matches(
     genome_id: str, fasta: str, signature: str | None, header: str, input_name: str
 ) -> None:
     """Refuse a genome ID whose sequences aren't the ones ``input_name`` was
-    aligned to, naming the genome it was aligned to when the catalog has it."""
+    aligned to, naming the genome it was aligned to when the catalog has it.
+    The FASTA's indexes go through the resolver's verification first, so an
+    online-only index asks for approval instead of reading as a mismatch."""
     from wgsextract_cli.core.ref_library.assets import fasta_signature
     from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
+    from wgsextract_cli.core.ref_library.resolver import verify_reference_fasta
 
     if not signature or signature == _UNKNOWN_SIGNATURE:
         return
+    verify_reference_fasta(Path(fasta))
+    fasta_sig = fasta_signature(fasta)
+    if fasta_sig is None:
+        return  # An unreadable .fai can't show a mismatch; resolution reports it.
     # An MD5 embedded in @CO or @RG keeps its case; FASTA signatures are lower.
     signature = signature.lower()
-    if fasta_signature(fasta) == signature:
+    if fasta_sig == signature:
         aligned_to = _header_variant(header, fasta)
         if aligned_to is None:
             return
@@ -120,13 +127,19 @@ def run_info_reference(ref: str | None, md5_sig: str | None, header: str) -> str
     """The FASTA ``inspect`` and ``qc coverage`` read ``header``'s input with:
     ``resolve_reference`` from ``ref``, else from the default library `ref get`
     installs into when no reference_library is configured, as preflight and
-    job admission resolve it (``DEFAULT_LIBRARY_OPERATIONS``). A --ref folder
+    job admission resolve it (``DEFAULT_LIBRARY_OPERATIONS``), with the
+    signature lowercased (``default_library_signature``). A --ref folder
     with no matching FASTA comes back as given."""
-    from wgsextract_cli.core.ref_library.resolver import default_library_root
+    from wgsextract_cli.core.ref_library.resolver import (
+        default_library_root,
+        default_library_signature,
+    )
     from wgsextract_cli.core.variant_files import resolve_reference
 
     library_root = default_library_root(ref)
-    resolved = resolve_reference(library_root, md5_sig, header=header)
+    resolved = resolve_reference(
+        library_root, default_library_signature(md5_sig), header=header
+    )
     if ref is None and resolved == library_root:
         return None  # The default library has no FASTA for it.
     return resolved

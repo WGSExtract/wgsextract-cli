@@ -151,6 +151,13 @@ def default_library_root(specified: PathInput | None) -> PathInput | None:
     return default_reference_library()
 
 
+def default_library_signature(md5_sig: str | None) -> str | None:
+    """The input signature a ``DEFAULT_LIBRARY_OPERATIONS`` command resolves
+    with: an MD5 embedded in @CO or @RG keeps its case, but FASTA signatures
+    and the catalog's are lowercase."""
+    return md5_sig.lower() if md5_sig else md5_sig
+
+
 def reference_search_dirs(
     root: PathInput, input_path: PathInput | None = None
 ) -> list[str]:

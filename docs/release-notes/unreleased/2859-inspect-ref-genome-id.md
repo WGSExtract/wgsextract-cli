@@ -1,11 +1,12 @@
 ## Fixes
 
 - `inspect` and `qc coverage` now find a CRAM's reference genome installed with
-  `ref get` when no `reference_library` is set, instead of saying it isn't
-  installed. The desktop app and server check the same library before
-  starting the job, and an online-only FASTA there still needs approval.
-  `--ref` also takes a genome ID from `ref list`, such as `--ref hs37d5`, in
-  the library `ref list` shows. It says when that genome isn't installed or
+  `ref get` when no `reference_library` is set and neither `--ref` nor
+  `reference_fasta` gives one, instead of saying it isn't installed. The
+  desktop app and server check the same library before starting the job,
+  and an online-only FASTA there still needs approval. For these two
+  commands, `--ref` also takes a genome ID from `ref list`, such as
+  `--ref hs37d5`, in the library `ref list` shows. It says when that genome isn't installed or
   indexed, or doesn't match the alignment, including masked against unmasked
   T2T CHM13 v2.0. A `--ref` value that is neither a file, a folder nor a genome
   ID is an error, even when earlier results are cached

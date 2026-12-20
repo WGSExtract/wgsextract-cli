@@ -199,15 +199,18 @@ with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference 
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 
-To read a CRAM, `inspect` and `qc coverage` find its reference genome in the
-reference library. With no `reference_library` setting, they search the default
-library, the one `ref get` installs into, and the desktop app and server check
-the same library before they start the job. A FASTA that is only online is not
-read until you approve it, as with any reference.
+When neither `--ref` nor `reference_fasta` gives a reference, `inspect` and
+`qc coverage` find a CRAM's reference genome in the reference library. With no
+`reference_library` setting, these two commands search the default library,
+the one `ref get` installs into, and the desktop app and server check the same
+library before they start the job. A FASTA that is only online is not read
+until you approve it, as with any reference.
 
-`--ref` takes a FASTA, a library folder or a genome ID from `ref list`, such as
-`--ref hs37d5`. A genome ID names that genome in the library `ref list` shows,
-which is the library of your `reference_fasta` setting when one is set. It
+For `inspect` and `qc coverage` only, `--ref` takes a FASTA, a library folder
+or a genome ID from `ref list`, such as `--ref hs37d5`. Other commands take a
+FASTA or a library folder. A genome ID names that genome in the library
+`ref list` shows, which is the library of your `reference_fasta` setting when
+one is set. It
 fails with exit code 3 when the genome isn't installed, or is installed without
 its `.fai` (and `.gzi` for a compressed FASTA) index. It fails with exit code 2
 when it doesn't match the alignment, naming the genome the alignment was made

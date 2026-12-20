@@ -27,7 +27,8 @@ _DECOY = {"hs37d5": 500}
 
 
 def _sequence(length: int, seed: int) -> str:
-    return "".join(random.Random(seed).choice("ACGT") for _ in range(length))
+    rng = random.Random(seed)
+    return "".join(rng.choice("ACGT") for _ in range(length))
 
 
 def _fasta(path: Path, contigs: dict[str, int]) -> Path:
@@ -326,3 +327,127 @@ def test_uppercase_embedded_signature_matches_its_genome(tmp_path):
     header = "".join(f"@SQ\tSN:{n}\tLN:{ln}\n" for n, ln in _CONTIGS.items())
 
     check_genome_matches("hs37", str(fasta), signature.upper(), header, "s.cram")
+
+
+def test_fixture_sequences_are_not_homopolymers():
+    assert len(set(_sequence(50, 0))) == 4
+
+
+def _offline(monkeypatch, *paths: Path) -> None:
+    """Mark ``paths`` online-only, as a cloud placeholder's attributes do."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import paths as core_paths
+
+    offline = {(p.stat().st_dev, p.stat().st_ino) for p in paths}
+    monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: (info.st_dev, info.st_ino) in offline,
+    )
+
+
+@pytest.mark.parametrize("operation", ["inspect", "qc/coverage"])
+def test_admission_does_not_disclose_a_fasta_beside_the_input(
+    hs37_cram, monkeypatch, operation
+):
+    """inspect and qc coverage search the default library, never the input's
+    folder: job admission asks for no approval of a FASTA there, as
+    readiness and the worker don't use it."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.commands.inspect.reference_choice import run_info_reference
+    from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.variant_files import calculate_bam_md5
+    from wgsextract_cli.server.job_paths import online_only_input_entries
+    from wgsextract_cli.server.operation_specs import spec_operations
+    from wgsextract_cli.server.path_guard import PathGuard, params_from_json
+    from wgsextract_cli.server.reference_probe import local_reference
+
+    root = hs37_cram.parent.parent
+    for genome in (root / "app" / "genomes").iterdir():
+        genome.unlink()  # An empty default library.
+    beside = hs37_cram.parent / "hs37.fa.gz"
+    for suffix in ("", ".fai", ".gzi"):
+        shutil.copy2(root / "data" / f"hs37.fa.gz{suffix}", f"{beside}{suffix}")
+    _offline(monkeypatch, beside)
+    header = get_bam_header(hs37_cram)
+    guard = PathGuard([root])
+
+    assert (
+        run_info_reference(None, calculate_bam_md5("", header=header), header) is None
+    )
+    probed = local_reference(None, hs37_cram, header, guard, operation=operation)
+    assert probed.fasta is None and probed.unconfirmed is None
+    values = {"input": str(hs37_cram)}
+    params = with_config_defaults(
+        params_from_json(spec_operations()[operation], values)
+    )
+    admission = online_only_input_entries(operation, params, values, guard)
+
+    assert beside not in {path for _, path in admission.entries}
+    assert not admission.unconfirmed_references
+
+
+def test_uppercase_embedded_signature_selects_the_chry_m5_variant(
+    tmp_path, monkeypatch
+):
+    """Automatic selection lowercases an embedded @CO MD5 before matching, so
+    the masked and unmasked CHM13 v2.0 are told apart by chrY's M5 instead
+    of the first installed one being guessed."""
+    from wgsextract_cli.commands.inspect.reference_choice import run_info_reference
+    from wgsextract_cli.core.ref_library import assets, models
+    from wgsextract_cli.server.path_guard import PathGuard
+    from wgsextract_cli.server.reference_probe import local_reference
+
+    genomes = tmp_path / "app" / "genomes"
+    genomes.mkdir(parents=True)
+    monkeypatch.setattr(runtime, "shared_data_root", lambda: tmp_path / "app")
+    for key in ("reference_library", "reference_genome_library", "reference_fasta"):
+        monkeypatch.delitem(settings, key, raising=False)
+    chm13 = "ed9f80c8e04c461cba35dd1b85a2e2e8"
+    for name in ("chm13v2.0_maskedY.fa.gz", "chm13v2.0.fa.gz"):
+        _fasta(genomes / name, {"chrY": 600})
+    # Both carry the shared CHM13 v2.0 signature.
+    monkeypatch.setattr(assets, "fasta_signature", lambda fasta, *, probe=None: chm13)
+    header = (
+        "@HD\tVN:1.6\n"
+        f"@SQ\tSN:chrY\tLN:600\tM5:{models.CHM13_CHRY_UNMASKED_MD5}\n"
+        f"@CO\tMD5:{chm13.upper()}\n"
+    )
+    cram = tmp_path / "sample.cram"
+    cram.touch()
+
+    resolved = run_info_reference(None, chm13.upper(), header)
+    probed = local_reference(
+        None, cram, header, PathGuard([tmp_path]), operation="inspect"
+    )
+
+    assert resolved is not None and Path(resolved).name == "chm13v2.0.fa.gz"
+    assert probed.fasta is not None and probed.fasta.name == "chm13v2.0.fa.gz"
+
+
+def test_ref_genome_id_with_an_online_only_fai_asks_for_approval(
+    hs37_cram, capsys, monkeypatch
+):
+    """An online-only .fai can't be read for the genome ID's signature; that is
+    an approval request, not a false mismatch."""
+    root = hs37_cram.parent.parent
+    bam = hs37_cram.with_suffix(".bam")
+    subprocess.run(
+        [
+            get_tool_path("samtools"),
+            *("view", "-b", "-T", str(root / "data" / "hs37.fa.gz")),
+            *("-o", str(bam), str(hs37_cram)),
+        ],
+        check=True,
+    )
+    fai = root / "app" / "genomes" / "hs37.fa.gz.fai"
+    _offline(monkeypatch, fai)
+
+    code, result = _inspect(capsys, bam, "--ref", "hs37")
+
+    assert code == 2, result
+    message = result["error"]["message"]
+    assert "doesn't match" not in message
+    assert str(fai) in message

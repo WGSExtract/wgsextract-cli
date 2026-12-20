@@ -22,6 +22,7 @@ from wgsextract_cli.core.ref_library.bounded import (
 from wgsextract_cli.core.ref_library.resolver import (
     DEFAULT_LIBRARY_OPERATIONS,
     default_library_root,
+    default_library_signature,
     resolve_metadata_reference,
 )
 from wgsextract_cli.core.variant_files import (
@@ -119,6 +120,7 @@ def local_reference(
         if run_info:
             root = default_library_root(specified)
             ref_spec = Path(root) if root is not None else None
+            md5_sig = default_library_signature(md5_sig)
         if dfasta:
             with (
                 execution_context.bound(approved_online_only=frozenset()),

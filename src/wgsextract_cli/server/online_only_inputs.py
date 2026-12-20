@@ -44,6 +44,7 @@ from wgsextract_cli.core.ref_library.resolver import (
     DEFAULT_LIBRARY_OPERATIONS,
     ReferenceSelection,
     default_library_root,
+    default_library_signature,
     library_roots,
     reference_search_dirs,
     resolve_metadata_reference,
@@ -160,7 +161,7 @@ def _online_only_reference_files(
 
 
 def _reference_folders(
-    op_name: str, specified: Path | None, input_path: Path
+    op_name: str, specified: Path | None, input_path: Path | None
 ) -> tuple[list[str], Path | None]:
     """The folders the worker selects its FASTA from, and the input whose
     manifest may name one: ``reads realign`` decodes a CRAM with a FASTA
@@ -179,12 +180,13 @@ def _worker_references(
     params: Params,
     specified: Path | None,
     header: str,
-    input_path: Path,
+    input_path: Path | None,
     *,
     alignment: bool,
 ) -> list[ReferenceSelection]:
-    """Each FASTA the worker may select for ``input_path``, or the bound that
-    left it unconfirmed."""
+    """Each FASTA the worker may select for the input, or the bound that
+    left it unconfirmed; ``input_path`` is None for a worker that searches
+    nothing beside its input."""
     if op_name == "reads/realign":
         # --ref, disclosed as given, when it encodes the CRAM; else the
         # library's FASTA. --input-ref is a FASTA, or the job fails.
@@ -199,13 +201,16 @@ def _worker_references(
         return selections
     # The worker's ReferenceLibrary, with and without the input (base_args()
     # passes none); a VCF's worker may pass its signature or none.
-    signatures: set[str | None] = {calculate_bam_md5("", header=header)}
+    signature: str | None = calculate_bam_md5("", header=header)
+    if alignment and op_name in DEFAULT_LIBRARY_OPERATIONS:
+        signature = default_library_signature(signature)
+    signatures = {signature}
     if not alignment:
         signatures.add(None)
     return [
         _disclosed_reference(specified, md5_sig, header, candidate_input)
         for md5_sig in signatures
-        for candidate_input in (None, input_path)
+        for candidate_input in dict.fromkeys((None, input_path))
     ]
 
 
@@ -678,14 +683,19 @@ def online_only_input_entries(
                     and getattr(params, "engine", None) == "variantqc"
                 ):
                     specified = Path(resolve_reference_library())
-                input_roots: dict[Path, Path | None] = {}
+                # Each input's reference root, and the input whose folder
+                # the worker also searches.
+                input_roots: dict[Path, tuple[Path | None, Path | None]] = {}
                 for input_path, kind in (*genomic_inputs, *online_only_genomic):
                     alignment = kind in {"bam", "cram"}
                     root = specified
+                    beside: Path | None = input_path
                     if alignment and op_name in DEFAULT_LIBRARY_OPERATIONS:
+                        # As run_info_reference: nothing beside the input.
                         library = default_library_root(specified)
                         root = Path(library) if library is not None else None
-                    input_roots[input_path] = root
+                        beside = None
+                    input_roots[input_path] = (root, beside)
                     if (
                         (
                             kind == "bam"
@@ -712,7 +722,7 @@ def online_only_input_entries(
                         params,
                         root,
                         header,
-                        input_path,
+                        beside,
                         alignment=alignment,
                     ):
                         if selection.fasta is not None:
@@ -729,7 +739,8 @@ def online_only_input_entries(
                 for input_path in unconfirmed_inputs:
                     files, unlisted = _online_only_reference_files(
                         *_reference_folders(
-                            op_name, input_roots.get(input_path, specified), input_path
+                            op_name,
+                            *input_roots.get(input_path, (specified, input_path)),
                         )
                     )
                     if unlisted:
