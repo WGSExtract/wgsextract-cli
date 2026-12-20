@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
 	"sort"
+	"sync"
 )
 
 const maxLine = 8 << 20
@@ -47,6 +49,54 @@ func openReference(path string, index bool) (*reference, error) {
 	return r, nil
 }
 
+// One contig's digest job. Its layout runs are a private copy, because the
+// scanner keeps appending to the shared list while workers read the file.
+type contigSpan struct {
+	index, start, end int
+	runs              []lineRun
+}
+
+// Hash completed contigs on bounded workers while the scanner parses the
+// rest. Each worker rereads its contig through the parsed layout, so the
+// digest covers exactly the bytes later predictions read.
+func (r *reference) hashContigs(jobs <-chan contigSpan, digests chan<- [][32]byte, done chan<- error) {
+	workers := max(1, runtime.GOMAXPROCS(0))
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	var first error
+	var sums [][32]byte
+	for range workers {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			buf := make([]byte, 1<<20)
+			var scratch []byte
+			for job := range jobs {
+				h := sha256.New()
+				var err error
+				for pos := job.start; pos < job.end && err == nil; pos += len(buf) {
+					chunk := buf[:min(len(buf), job.end-pos)]
+					if err = readLayout(r.file, job.runs, chunk, pos, &scratch); err == nil {
+						h.Write(chunk)
+					}
+				}
+				mu.Lock()
+				if err != nil && first == nil {
+					first = err
+				}
+				for len(sums) <= job.index {
+					sums = append(sums, [32]byte{})
+				}
+				h.Sum(sums[job.index][:0])
+				mu.Unlock()
+			}
+		}()
+	}
+	wait.Wait()
+	digests <- sums
+	done <- first
+}
+
 func (r *reference) scan(index bool) error {
 	info, err := r.file.Stat()
 	if err != nil {
@@ -60,40 +110,46 @@ func (r *reference) scan(index bool) error {
 		r.seeds = make([]uint64, n)
 	}
 	in := bufio.NewReaderSize(r.file, maxLine)
-	identity, seq := sha256.New(), sha256.New()
-	identity.Write([]byte("WGFQ2-FASTA\x01"))
+	var names [][]byte
+	jobs := make(chan contigSpan, 64)
+	digests := make(chan [][32]byte, 1)
+	hashed := make(chan error, 1)
+	go r.hashContigs(jobs, digests, hashed)
+	// Always drain the workers before returning, including on parse errors.
+	stop := func(err error) error {
+		close(jobs)
+		return errors.Join(err, <-hashed)
+	}
 	var offset int64
-	start, total := 0, 0
+	start, total, firstRun := 0, 0, 0
 	var pending []byte
 	invalid := errors.New("invalid or oversized FASTA reference")
-	// Batch hashing and index construction; retain a partial seed at each seam.
+	// Batch index construction; retain a partial seed at each seam.
 	flush := func(final bool) {
 		n := len(pending)
 		if !final {
 			n = (n - seedLength) / seedStride * seedStride
 		}
-		seq.Write(pending[:n])
-		if index {
-			r.addSeeds(pending, total-len(pending))
-		}
+		r.addSeeds(pending, total-len(pending))
 		pending = append(pending[:0], pending[n:]...)
 	}
 	finish := func() error {
 		if total == start {
 			return invalid
 		}
-		flush(true)
-		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(total-start)))
-		identity.Write(seq.Sum(nil))
-		seq.Reset()
+		if index {
+			flush(true)
+		}
+		jobs <- contigSpan{len(r.ends), start, total, append([]lineRun(nil), r.runs[firstRun:]...)}
 		r.ends = append(r.ends, total)
 		start = total
+		firstRun = len(r.runs)
 		return nil
 	}
 	for {
 		raw, e := in.ReadSlice('\n')
 		if e != nil && e != io.EOF {
-			return e
+			return stop(e)
 		}
 		if len(raw) == 0 {
 			break
@@ -101,12 +157,12 @@ func (r *reference) scan(index bool) error {
 		line := bytes.TrimSuffix(raw, []byte("\n"))
 		line = bytes.TrimSuffix(line, []byte("\r"))
 		if len(line) == 0 {
-			return invalid
+			return stop(invalid)
 		}
 		if line[0] == '>' {
 			if offset != 0 {
 				if err := finish(); err != nil {
-					return err
+					return stop(err)
 				}
 			}
 			name := line[1:]
@@ -114,30 +170,45 @@ func (r *reference) scan(index bool) error {
 				name = name[:j]
 			}
 			if len(name) == 0 || len(r.ends) >= 1<<20 {
-				return invalid
+				return stop(invalid)
 			}
-			identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(name))))
-			identity.Write(name)
+			names = append(names, bytes.Clone(name))
 		} else {
 			if offset == 0 || total+len(line) > 1<<32-1 {
-				return invalid
+				return stop(invalid)
 			}
 			if total == start || r.runs[len(r.runs)-1].width != len(line) || r.runs[len(r.runs)-1].stride != len(raw) {
 				if len(r.runs) >= 1<<20 {
-					return invalid
+					return stop(invalid)
 				}
 				r.runs = append(r.runs, lineRun{total, len(line), len(raw), offset})
 			}
 			total += len(line)
-			pending = append(pending, line...)
-			if len(pending) >= 1<<20 {
-				flush(false)
+			if index {
+				pending = append(pending, line...)
+				if len(pending) >= 1<<20 {
+					flush(false)
+				}
 			}
 		}
 		offset += int64(len(raw))
 	}
 	if err := finish(); err != nil {
+		return stop(err)
+	}
+	if err := stop(nil); err != nil {
 		return err
+	}
+	sums := <-digests
+	identity := sha256.New()
+	identity.Write([]byte("WGFQ2-FASTA\x01"))
+	previous := 0
+	for i, name := range names {
+		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(name))))
+		identity.Write(name)
+		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(r.ends[i]-previous)))
+		identity.Write(sums[i][:])
+		previous = r.ends[i]
 	}
 	copy(r.id[:], identity.Sum(nil))
 	return nil
@@ -152,21 +223,27 @@ func (r *reference) copyAt(dst []byte, pos int) error {
 	if pos < 0 || i == len(r.ends) || end > r.ends[i] {
 		return errCoordinate
 	}
-	j := sort.Search(len(r.runs), func(i int) bool { return r.runs[i].start > pos }) - 1
+	return readLayout(r.file, r.runs, dst, pos, &r.scratch)
+}
+
+// Copy bases [pos, pos+len(dst)) through layout runs that cover them.
+func readLayout(file *os.File, runs []lineRun, dst []byte, pos int, scratch *[]byte) error {
+	end := pos + len(dst)
+	j := sort.Search(len(runs), func(i int) bool { return runs[i].start > pos }) - 1
 	for pos < end {
-		a := r.runs[j]
+		a := runs[j]
 		stop := end
-		if j+1 < len(r.runs) {
-			stop = min(stop, r.runs[j+1].start)
+		if j+1 < len(runs) {
+			stop = min(stop, runs[j+1].start)
 		}
 		row, col := (pos-a.start)/a.width, (pos-a.start)%a.width
 		n := stop - pos
 		span := n + (col+n-1)/a.width*(a.stride-a.width)
-		if cap(r.scratch) < span {
-			r.scratch = make([]byte, max(4096, span))
+		if cap(*scratch) < span {
+			*scratch = make([]byte, max(4096, span))
 		}
-		b := r.scratch[:span]
-		if _, err := r.file.ReadAt(b, a.offset+int64(row*a.stride+col)); err != nil {
+		b := (*scratch)[:span]
+		if _, err := file.ReadAt(b, a.offset+int64(row*a.stride+col)); err != nil {
 			return err
 		}
 		for {
