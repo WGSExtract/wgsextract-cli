@@ -137,23 +137,45 @@ func (r *reference) scan(index bool) error {
 	digests := make(chan [][32]byte, 1)
 	hashed := make(chan error, 1)
 	go r.hashContigs(jobs, digests, hashed)
+	// The seed index is built in order on its own goroutine, from batches
+	// of about 1 MiB of bases, while this one parses the next lines.
+	type seedBatch struct {
+		bases []byte
+		start int
+	}
+	batches := make(chan seedBatch, 2)
+	free := make(chan []byte, 4)
+	indexed := make(chan struct{})
+	for range cap(free) {
+		free <- nil
+	}
+	go func() {
+		for b := range batches {
+			r.addSeeds(b.bases, b.start)
+			free <- b.bases[:0]
+		}
+		close(indexed)
+	}()
 	// Always drain the workers before returning, including on parse errors.
 	stop := func(err error) error {
 		close(jobs)
+		close(batches)
+		<-indexed
 		return errors.Join(err, <-hashed)
 	}
 	var offset int64
 	start, total, firstRun := 0, 0, 0
-	var pending []byte
+	pending := <-free
 	invalid := errors.New("invalid or oversized FASTA reference")
-	// Batch index construction; retain a partial seed at each seam.
+	// Retain a partial seed at each seam.
 	flush := func(final bool) {
 		n := len(pending)
 		if !final {
 			n = (n - seedLength) / seedStride * seedStride
 		}
-		r.addSeeds(pending, total-len(pending))
-		pending = append(pending[:0], pending[n:]...)
+		next := append(<-free, pending[n:]...)
+		batches <- seedBatch{pending, total - len(pending)}
+		pending = next
 	}
 	finish := func() error {
 		if total == start {
