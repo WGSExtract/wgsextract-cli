@@ -23,13 +23,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up the app toolchain
-        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-gui
         with:
           rust: "true"
           cli-python: "true"
 
       - name: Restore Rust dependencies
-        uses: ./.github/actions/rust-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/rust-cache
 
       - name: Build Tauri installer
         shell: pwsh

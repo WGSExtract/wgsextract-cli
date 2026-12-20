@@ -102,7 +102,7 @@ repos:
         entry: pixi run --locked -e lint zizmor
         language: system
         pass_filenames: false
-        files: ^(\.github/(workflows/.*\.ya?ml|actions/(?:[^/]+/)*action\.ya?ml|dependabot\.ya?ml)|pixi\.(toml|lock)|\.pre-commit-config\.yaml)$
+        files: ^(\.github/(workflows/.*\.ya?ml|actions/(?:[^/]+/)*action\.ya?ml|dependabot\.ya?ml|zizmor\.ya?ml)|pixi\.(toml|lock)|\.pre-commit-config\.yaml)$
       - id: validate-github-actions
         name: validate GitHub Actions policy
         entry: python scripts/validate_github_actions.py

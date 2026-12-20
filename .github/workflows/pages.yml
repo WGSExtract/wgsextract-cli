@@ -299,7 +299,7 @@ jobs:
         id: toolchain
         if: steps.release.outputs.tag != '' && steps.cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-gui
         with:
           npm-install: ci-ignore-scripts
 

@@ -56,7 +56,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-pixi
         with:
           environments: >-
             default

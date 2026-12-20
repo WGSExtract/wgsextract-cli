@@ -61,7 +61,7 @@ runs:
     - shell: bash
       if: inputs.npm-install != 'none'
       run: npm config set cache "$GITHUB_WORKSPACE/.npm"
-    - uses: ./.github/actions/download-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    - uses: ./.github/actions/download-cache
       if: inputs.npm-install != 'none'
       with:
         path: .npm
@@ -79,7 +79,7 @@ runs:
     # the build tree: it is large, and a release builds from scratch.
     - name: Cache Cargo downloads
       if: inputs.rust == 'true' && inputs.cache == 'true'
-      uses: ./.github/actions/download-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      uses: ./.github/actions/download-cache
       with:
         path: |
           ~/.cargo/registry/index
@@ -89,7 +89,7 @@ runs:
 
     - name: Install Tauri's Linux libraries
       if: inputs.tauri-linux-libraries == 'true' && runner.os == 'Linux'
-      uses: ./.github/actions/apt-install # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      uses: ./.github/actions/apt-install
       with:
         cache: ${{ inputs.cache }}
         packages: >-

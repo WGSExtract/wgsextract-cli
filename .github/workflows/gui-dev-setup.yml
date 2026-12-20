@@ -79,14 +79,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Go toolchain for wgsextractd
-        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-gui
         with:
           npm-install: none
           go: "true"
       - name: Supply Linux system prerequisites (administrator step, not setup)
         if: runner.os == 'Linux'
         timeout-minutes: 30
-        uses: ./.github/actions/apt-install # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/apt-install
         with:
           packages: build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
           install-recommends: "true"
@@ -194,7 +194,7 @@ jobs:
             echo "trusted=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Restore trusted Rust cache for desktop shell compile
-        uses: ./.github/actions/rust-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/rust-cache
         with:
           writer: ${{ steps.rust-cache-writer.outputs.trusted }}
       - name: Compile the real desktop shell (Linux/macOS)

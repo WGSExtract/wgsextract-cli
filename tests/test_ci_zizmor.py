@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -46,7 +47,8 @@ def test_2843_zizmor_narrow_ignore_does_not_hide_template_injection(
         "  audit:\n"
         "    runs-on: ubuntu-latest\n"
         "    steps:\n"
-        "      - uses: ./.github/actions/example # zizmor: ignore[self-repository] -- Exercise checkout-relative compatibility.\n"
+        "      - shell: cmd # zizmor: ignore[misfeature] -- Exercise a single-command cmd step.\n"
+        "        run: echo ok\n"
         "      - run: echo ${{ github.event.pull_request.title }}\n"
     )
     workflow.write_text(source, encoding="utf-8")
@@ -66,7 +68,7 @@ def test_2843_zizmor_narrow_ignore_does_not_hide_template_injection(
         finding["ident"] == "template-injection" and not finding["ignored"]
         for finding in findings
     )
-    assert not any(finding["ident"] == "self-repository" for finding in findings)
+    assert not any(finding["ident"] == "misfeature" for finding in findings)
     unignored = subprocess.run(
         [zizmor, "--offline", "--no-ignores", "--format", "json", str(workflow)],
         capture_output=True,
@@ -74,8 +76,7 @@ def test_2843_zizmor_narrow_ignore_does_not_hide_template_injection(
         timeout=30,
     )
     assert any(
-        finding["ident"] == "self-repository"
-        for finding in json.loads(unignored.stdout)
+        finding["ident"] == "misfeature" for finding in json.loads(unignored.stdout)
     )
     workflow.write_text(
         source.replace(
@@ -111,3 +112,89 @@ def test_2843_ci_and_hook_run_same_locked_zizmor_task() -> None:
     assert hook["entry"] in commands
     assert "--locked" in shlex.split(hook["entry"])
     assert hook["pass_filenames"] is False
+    assert re.search(hook["files"], ".github/zizmor.yml")
+    manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
+    lint_task = manifest["feature"]["dev"]["tasks"]["lint"]
+    assert "zizmor" in lint_task["depends-on"]
+    assert "zizmor" not in shlex.split(lint_task["cmd"])
+
+
+def test_2843_self_repository_config_only_disables_that_audit(
+    zizmor: str, tmp_path: Path
+) -> None:
+    workflow = tmp_path / "workflow.yml"
+    workflow.write_text(
+        "on: pull_request\n"
+        "permissions: {}\n"
+        "jobs:\n"
+        "  audit:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - uses: ./.github/actions/example\n"
+        "      - run: echo ${{ github.event.pull_request.title }}\n",
+        encoding="utf-8",
+    )
+    for config_args, expect_self_repository in [
+        (["--config", str(ROOT / ".github/zizmor.yml")], False),
+        (["--no-config"], True),
+    ]:
+        result = subprocess.run(
+            [zizmor, "--offline", "--format", "json", *config_args, str(workflow)],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode != 0
+        findings = json.loads(result.stdout)
+        assert any(
+            finding["ident"] == "template-injection" and not finding["ignored"]
+            for finding in findings
+        )
+        assert (
+            any(finding["ident"] == "self-repository" for finding in findings)
+            is expect_self_repository
+        )
+
+
+@pytest.mark.parametrize("days", [1, 2, 3, 4])
+def test_2843_dependabot_cooldown_config_enforces_three_days(
+    zizmor: str, tmp_path: Path, days: int
+) -> None:
+    dependabot = tmp_path / ".github/dependabot.yml"
+    dependabot.parent.mkdir()
+    dependabot.write_text(
+        "version: 2\n"
+        "updates:\n"
+        "  - package-ecosystem: pip\n"
+        "    directory: /\n"
+        "    schedule:\n"
+        "      interval: weekly\n"
+        f"    cooldown:\n      default-days: {days}\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            zizmor,
+            "--offline",
+            "--config",
+            str(ROOT / ".github/zizmor.yml"),
+            "--format",
+            "json",
+            str(dependabot),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    findings = json.loads(result.stdout)
+    insufficient = days < 3
+    assert (
+        any(
+            finding["ident"] == "dependabot-cooldown" and not finding["ignored"]
+            for finding in findings
+        )
+        is insufficient
+    )
+    assert (result.returncode == 0) is (not insufficient), result.stdout + result.stderr

@@ -63,11 +63,11 @@ jobs:
           pacman -Q > out/msys2-packages-used.txt
 
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-pixi
         with:
           install: "false"
 
-      - uses: ./.github/actions/compiler-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/compiler-cache
         with:
           scope: glimpse2
           recipe: ${{ hashFiles('packaging/glimpse2/**', 'packaging/windows/**', '.github/workflows/glimpse2.yml') }}
@@ -100,7 +100,7 @@ jobs:
             -k "installs_a_chromosome_once or imputes_1x_reads or beagle_preserves_hom_alt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - uses: ./.github/actions/compiler-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/compiler-cache
         with:
           phase: save
           scope: glimpse2
@@ -127,7 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/publish-native-release # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/publish-native-release
         with:
           tag: ${{ inputs.release_tag }}
           tag-prefix: glimpse2-
@@ -153,7 +153,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-pixi
         with:
           environments: dev
       - name: Build and test the ARM64 package
@@ -196,7 +196,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/publish-native-release # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/publish-native-release
         with:
           tag: ${{ inputs.release_tag }}
           tag-prefix: glimpse2-arm64-

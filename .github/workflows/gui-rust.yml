@@ -98,7 +98,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Set up Tauri build dependencies
-        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-gui
         with:
           npm-install: none
           rust: "true"
@@ -106,7 +106,7 @@ jobs:
       - name: Install Clippy
         run: rustup component add clippy
       - name: Restore Rust dependencies
-        uses: ./.github/actions/rust-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/rust-cache
         with:
           writer: "false"
       - name: Test and lint the Tauri shell
@@ -166,7 +166,7 @@ jobs:
 
       - name: Set up the app toolchain
         timeout-minutes: 60
-        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-gui
         with:
           rust: "true"
           cli-python: "true"
@@ -175,7 +175,7 @@ jobs:
           cache: ${{ inputs.tag == '' }}
 
       - name: Restore Rust dependencies
-        uses: ./.github/actions/rust-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/rust-cache
         with:
           # A caller rebuilding an arbitrary ref must not seed main's cache.
           writer: ${{ inputs.ref == github.sha && inputs.tag == '' }}

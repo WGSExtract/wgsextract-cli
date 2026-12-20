@@ -214,7 +214,7 @@ jobs:
         if: fromJSON(steps.shards.outputs.ubuntu || '[]')[1].label == 'shard-2'
         continue-on-error: true
         timeout-minutes: 3
-        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-pixi
         with:
           environments: dev
           writer: "false"
@@ -249,7 +249,7 @@ jobs:
         if: github.event_name == 'pull_request' && contains(fromJSON(steps.diff.outputs.python_files), 'scripts/ci_impact_gate.py')
         continue-on-error: true
         timeout-minutes: 3
-        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-pixi
         with:
           environments: dev
           writer: "false"
@@ -373,7 +373,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         if: needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.docs_tests != '[]'
         with:
           environments: ci-policy
@@ -402,7 +402,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         with:
           environments: lint
           scope: lint
@@ -441,14 +441,14 @@ jobs:
   optional-tools:
     needs: changes
     if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.result == 'success' && needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.optional_tests != '[]'
-    uses: ./.github/workflows/optional_tools.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    uses: ./.github/workflows/optional_tools.yml
     with:
       tests: ${{ needs.changes.outputs.optional_tests }}
 
   ubuntu:
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.result == 'success' && (needs.changes.outputs.ubuntu_tests != '[]' || needs.changes.outputs.ci == 'true' || needs.changes.outputs.queue_runners != '[]')
-    uses: ./.github/workflows/ubuntu_ci.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    uses: ./.github/workflows/ubuntu_ci.yml
     with:
       tests: ${{ needs.changes.outputs.ubuntu_tests }}
       matrix: ${{ needs.changes.outputs.ubuntu_matrix }}
@@ -459,7 +459,7 @@ jobs:
   macos:
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.macos_arm64 != 'true' && needs.changes.result == 'success' && needs.changes.outputs.macos_tests != '[]' && github.event_name != 'merge_group'
-    uses: ./.github/workflows/macos_ci.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    uses: ./.github/workflows/macos_ci.yml
     with:
       tests: ${{ needs.changes.outputs.macos_tests }}
       matrix: ${{ needs.changes.outputs.macos_matrix }}
@@ -469,7 +469,7 @@ jobs:
   windows:
     needs: changes
     if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.result == 'success' && needs.changes.outputs.windows_tests != '[]' && (needs.changes.outputs.windows_x64 != 'true' || contains(needs.changes.outputs.windows_tests, 'tests/test_imputation.py'))
-    uses: ./.github/workflows/windows_ci.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    uses: ./.github/workflows/windows_ci.yml
     with:
       tests: ${{ needs.changes.outputs.windows_tests }}
       matrix: ${{ needs.changes.outputs.windows_matrix }}
@@ -480,7 +480,7 @@ jobs:
   arm64:
     needs: changes
     if: github.event.pull_request.draft != true && needs.changes.outputs.linux_arm64 != 'true' && needs.changes.result == 'success' && needs.changes.outputs.arm64_tests != '[]' && github.event_name != 'merge_group'
-    uses: ./.github/workflows/linux_arm64.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    uses: ./.github/workflows/linux_arm64.yml
     with:
       tests: ${{ needs.changes.outputs.arm64_tests }}
       smoke-only: ${{ needs.changes.outputs.arm64_smoke == 'true' }}
@@ -496,7 +496,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         with:
           environments: ci-policy
           scope: ci-policy
@@ -506,7 +506,7 @@ jobs:
       - name: Use the locked Python environment for policy tests
         if: needs.changes.outputs.test_certified != 'true'
         run: echo "$GITHUB_WORKSPACE/.pixi/envs/ci-policy/bin" >> "$GITHUB_PATH"
-      - uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-gui
         if: needs.changes.outputs.test_certified != 'true' && contains(fromJSON(needs.changes.outputs.ci_tests), 'tests/test_ci_bugfix_red_green.py')
         with:
           npm-install: node-only
@@ -537,10 +537,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up wgsextractd
-        uses: ./.github/actions/setup-wgsextractd # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-wgsextractd
         with:
           require-go: ${{ contains(needs.changes.outputs.queue_tests, 'tests/test_policy_core.py') }}
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         with:
           environments: dev fastvep
       - name: Import the CLI and collect the tests on the merged tree
@@ -607,7 +607,7 @@ jobs:
   # The secret scan covers every ready PR and queue group, docs-only ones included.
   gitleaks:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: ./.github/workflows/gitleaks.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    uses: ./.github/workflows/gitleaks.yml
 
   native-smoke:
     name: Native CLI smoke
@@ -619,7 +619,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         with:
           environments: ci-policy
           scope: ci-policy
@@ -638,7 +638,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         with:
           environments: dev
       - name: Build and smoke test package distributions
@@ -654,7 +654,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         with:
           environments: ci-policy
           scope: ci-policy
@@ -695,7 +695,7 @@ jobs:
           --head HEAD
           --bug-issues "$BUG_ISSUES"
           --summary "$GITHUB_STEP_SUMMARY"
-      - uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-gui
         if: steps.bugfix-targets.outputs.gui == 'true'
         with:
           npm-install: node-only
@@ -705,7 +705,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
-      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/setup-pixi
         # An older trusted base does not emit this output and still needs Pixi;
         # gui/app builds also generate server transport contracts with CLI Python.
         if: steps.bugfix-targets.outputs.python != 'false' || steps.bugfix-targets.outputs.app == 'true'

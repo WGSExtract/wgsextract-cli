@@ -6,7 +6,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- Keep the existing owner-selected three-day cooldown; dependency updates remain weekly and grouped.
+      default-days: 3
     groups:
       actions:
         patterns: ["*"]
@@ -18,7 +18,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- Keep the existing owner-selected three-day cooldown; dependency updates remain weekly and grouped.
+      default-days: 3
     groups:
       python:
         patterns: ["*"]
@@ -28,7 +28,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- Keep the existing owner-selected three-day cooldown; dependency updates remain weekly and grouped.
+      default-days: 3
     groups:
       gui-npm:
         patterns: ["*"]
@@ -37,7 +37,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 3 # zizmor: ignore[dependabot-cooldown] -- Keep the existing owner-selected three-day cooldown; dependency updates remain weekly and grouped.
+      default-days: 3
     groups:
       gui-cargo:
         patterns: ["*"]

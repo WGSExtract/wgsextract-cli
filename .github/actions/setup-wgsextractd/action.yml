@@ -36,7 +36,7 @@ runs:
         key: ${{ steps.plan.outputs.key }}
     - name: Set up Go for wgsextractd
       if: steps.restore.outputs.cache-hit != 'true' || inputs.require-go == 'true'
-      uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      uses: ./.github/actions/setup-gui
       with:
         npm-install: none
         go: "true"

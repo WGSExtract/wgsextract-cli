@@ -67,7 +67,7 @@ jobs:
       - name: Install the smoke test's samtools
         run: brew install samtools
 
-      - uses: ./.github/actions/compiler-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/compiler-cache
         with:
           scope: deepvariant-metal
           recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml', 'scripts/macos-build/deepvariant.sh', 'scripts/macos-build/common.sh') }}
@@ -81,7 +81,7 @@ jobs:
           path: out/packages/*.tar.gz
           if-no-files-found: error
 
-      - uses: ./.github/actions/compiler-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/compiler-cache
         with:
           phase: save
           scope: deepvariant-metal
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/publish-native-release # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+      - uses: ./.github/actions/publish-native-release
         with:
           tag: ${{ inputs.release_tag }}
           tag-prefix: macos-deepvariant-

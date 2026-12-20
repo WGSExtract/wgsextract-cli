@@ -31,7 +31,7 @@ concurrency:
 jobs:
   native-arm64:
     if: ${{ !cancelled() && inputs.tests != '[]' }}
-    uses: ./.github/workflows/os_tests.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+    uses: ./.github/workflows/os_tests.yml
     with:
       os: linux-arm64
       runner: ubuntu-24.04-arm

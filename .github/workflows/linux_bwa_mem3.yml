@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up the bwa-mem3 environment
-        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
+        uses: ./.github/actions/setup-pixi
         with:
           environments: bwa-mem3
       - name: Fetch hs38's bwa-mem2 index and the 5M HG002 pairs
