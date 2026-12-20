@@ -503,50 +503,59 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
     if (request.method() !== "GET") mutations.push(request.url());
   });
 
-  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
-  await page.goto(`${url}/next/jobs`);
-  await page.getByRole("heading", { name: "No jobs yet" }).waitFor();
-  await mkdir(output, { recursive: true });
-  await page.screenshot({ path: `${output}/jobs-empty-light.png`, animations: "disabled" });
-  await page.unroute("**/v1/jobs?detail=1");
+  // Keep the empty-state screenshot and route swap from consuming idle polls.
+  await withPausedPollClock(page, 6_000, async () => {
+    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.goto(`${url}/next/jobs`);
+    await page.getByRole("heading", { name: "No jobs yet" }).waitFor();
+    await mkdir(output, { recursive: true });
+    await page.screenshot({ path: `${output}/jobs-empty-light.png`, animations: "disabled" });
+    await page.unroute("**/v1/jobs?detail=1");
 
-  let jobsPolls = 0;
-  await page.route("**/v1/jobs?detail=1", async (route) => {
-    jobsPolls += 1;
-    const response = await route.fetch();
-    const { jobs } = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        jobs: [
-          ...jobs,
-          {
-            id: "fixture-download",
-            op: "ref/get",
-            lane: "download",
-            kind: "job",
-            status: "running",
-            created: "2099-01-01",
-            progress: {
-              stage: "download",
-              step: "download:reference.fa.gz",
-              fraction: 0.5,
-              fraction_scope: "step",
-              bytes_done: 512,
-              bytes_total: 1024,
-              eta_s: 30,
+    let jobsPolls = 0;
+    await page.route("**/v1/jobs?detail=1", async (route) => {
+      jobsPolls += 1;
+      const response = await route.fetch();
+      const { jobs } = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          jobs: [
+            ...jobs,
+            {
+              id: "fixture-download",
+              op: "ref/get",
+              lane: "download",
+              kind: "job",
+              status: "running",
+              created: "2099-01-01",
+              progress: {
+                stage: "download",
+                step: "download:reference.fa.gz",
+                fraction: 0.5,
+                fraction_scope: "step",
+                bytes_done: 512,
+                bytes_total: 1024,
+                eta_s: 30,
+              },
             },
-          },
-        ],
-      },
+          ],
+        },
+      });
     });
+    const response = page.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === "/v1/jobs" && reply.request().method() === "GET",
+      { timeout: 5_000 }
+    );
+    void response.catch(() => undefined);
+    await page.clock.fastForward(5_000);
+    await (await response).finished();
+    await page
+      .getByRole("region", { name: "Downloads", exact: true })
+      .getByText("512 bytes of 1 kB transferred", { exact: false })
+      .waitFor();
+    assert.equal(jobsPolls, 1);
   });
-  await advancePoll(
-    page,
-    () => jobsPolls,
-    (response) => new URL(response.url()).pathname === "/v1/jobs" && response.request().method() === "GET",
-    5_000
-  );
   await verifyJobsWorkflow(page, url, mutations);
 });
 
