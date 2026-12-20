@@ -82,7 +82,7 @@ export function sequencingGroups(input: {
     : undefined;
   const breadthText = isRecord(total) ? text(total["Breadth Coverage"]) : undefined;
   const breadth =
-    breadthText && /^~?\s*\d+(?:\.\d+)?%$/.test(breadthText) ? breadthText.replace(/^~/, "≈ ") : undefined;
+    !scoped && breadthText && /^~?\s*\d+(?:\.\d+)?%$/.test(breadthText) ? breadthText.replace(/^~/, "≈ ") : undefined;
   const nText = isRecord(total) ? text(total["Model N Len"]) : undefined;
   const nBases = nText && /^\d+$/.test(nText) ? Number(nText) : undefined;
   const duplicate = number(metrics.duplicate_pct ?? health.duplicate_pct);

@@ -73,6 +73,7 @@ test("SequencingDetails keeps normalized summary authoritative and does not inve
   const summary = { job_id: "coverage", scope: "region" as const, sampled: true, chromosomes: [] };
   const facts = values({ job, summary, depth: 45 });
   assert.equal(facts["Mean depth"], undefined);
+  assert.equal(facts["Bases covered"], undefined);
   assert.equal(facts["Biological sex (estimate)"], undefined);
   assert.equal(
     values({
