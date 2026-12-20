@@ -13,7 +13,7 @@ from wgsextract_cli.commands.health.target_cnv_data import (
     giab_tracks,
     mask_rows,
 )
-from wgsextract_cli.commands.info.metrics import contig_key
+from wgsextract_cli.commands.inspect.metrics import contig_key
 from wgsextract_cli.core.panel import load_annotations
 
 MASK_BIN = 1000

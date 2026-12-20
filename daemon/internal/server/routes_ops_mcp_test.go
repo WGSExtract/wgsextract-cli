@@ -89,17 +89,14 @@ func (f *stubPreflightEvaluator) ListOperations(_ context.Context, pctx jobs.Pre
 	return f.ops, nil
 }
 
-func (f *stubPreflightEvaluator) DescribeOperation(_ context.Context, opName string, pctx jobs.PreflightContext) (map[string]any, error) {
+func (f *stubPreflightEvaluator) DescribeOperation(_ context.Context, opName string, pctx jobs.PreflightContext) (*jobs.OperationDescription, error) {
 	f.recordAllowed(pctx.Allowed)
 	for _, op := range f.ops {
 		if op.Op == opName {
-			return map[string]any{
-				"op":            op.Op,
-				"kind":          op.Kind,
-				"summary":       op.Summary,
-				"certification": op.Certification,
-				"command":       op.Command,
-				"params":        map[string]any{"type": "object"},
+			return &jobs.OperationDescription{
+				Op: op.Op, Kind: op.Kind, Summary: op.Summary,
+				Certification: op.Certification, Command: op.Command,
+				Params: map[string]any{"type": "object"},
 			}, nil
 		}
 	}
@@ -200,7 +197,7 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 				Command:       "qc coverage",
 				Kind:          jobs.KindQuery,
 				Summary:       "Quick coverage estimate",
-				Certification: "tested",
+				Certification: "Tested",
 			},
 			{
 				Op:            "call/small",
@@ -208,7 +205,7 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 				Command:       "call small",
 				Kind:          jobs.KindJob,
 				Summary:       "Call small variants",
-				Certification: "tested",
+				Certification: "Tested",
 			},
 		},
 	}
@@ -247,6 +244,16 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 	descResp, descBody := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/ops/qc/coverage", nil, hdrs)
 	if descResp.StatusCode != http.StatusOK || !strings.Contains(descBody, `"command":"qc coverage"`) {
 		t.Fatalf("GET /v1/ops/qc/coverage = %d: %s", descResp.StatusCode, descBody)
+	}
+
+	var description any
+	decoder := json.NewDecoder(strings.NewReader(descBody))
+	decoder.UseNumber()
+	if err := decoder.Decode(&description); err != nil {
+		t.Fatalf("decode operation description: %v", err)
+	}
+	if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "OperationDescription", description); err != nil {
+		t.Fatalf("GET /v1/ops/qc/coverage violates OperationDescription schema: %v", err)
 	}
 
 	// 3. POST /v1/estimate enforces offline network=off and forwards caller_checks=1.

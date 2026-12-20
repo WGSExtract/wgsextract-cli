@@ -1101,6 +1101,30 @@ func Test2753ApplyAllowedRootsFailsClosedOnEffectiveConfigReadError(t *testing.T
 	if err := os.WriteFile(legacyCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// #2294 / #2232.4: a retry queued on the admission gate while another owner replaces the
+	// workspace must re-check its generation after admission and defer, not apply stale roots.
+	staleWS := srv.snapshotWorkspace()
+	staleWS.admissionGate <- struct{}{}
+	gateHeld := true
+	defer func() {
+		if gateHeld {
+			<-staleWS.admissionGate
+		}
+	}()
+	waitingOnGate := make(chan struct{})
+	srv.onRestartAdmissionWait = func() { close(waitingOnGate) }
+	staleDone := make(chan string, 1)
+	go func() { staleDone <- srv.applyAllowedRoots(context.Background(), staleWS.generation, wsCfg) }()
+	<-waitingOnGate
+	srv.onRestartAdmissionWait = nil
+	if _, err := srv.UpdateWorkspace(nil, "", true); err != nil {
+		t.Fatal(err)
+	}
+	<-staleWS.admissionGate
+	gateHeld = false
+	if got := <-staleDone; got != "deferred" {
+		t.Fatalf("restart admitted after a workspace replacement = %q, want \"deferred\"", got)
+	}
 	retryOutcome := srv.applyAllowedRoots(context.Background(), srv.currentWorkspaceGen(), wsCfg)
 	if retryOutcome != "applied" {
 		t.Fatalf("retry applyAllowedRoots after repairing config = %q, want \"applied\"", retryOutcome)

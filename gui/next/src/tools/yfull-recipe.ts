@@ -49,7 +49,7 @@ export function yfullInputStem(inputPath?: string): string | undefined {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-/** Matches CLI ``commands/_extract_yfull.py`` (``SUFFIX``) and ``commands/extract.py`` (``_scope_suffix``). */
+/** Matches CLI ``commands/reads/_yfull.py`` (``SUFFIX``) and ``commands/_extract_common.py`` (``_scope_suffix``). */
 export function yfullOutputSuffix(drafts: Record<string, Draft>): string {
   if (drafts.t2t !== false) return YFULL_T2T_SUFFIX;
   const scope = typeof drafts.y_scope === "string" && drafts.y_scope ? drafts.y_scope : "primary";

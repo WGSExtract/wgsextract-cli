@@ -245,6 +245,10 @@ test(
     await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "qc/coverage",
           params: { properties: { input: { type: "string" }, outdir: { type: "string" } } },
         },

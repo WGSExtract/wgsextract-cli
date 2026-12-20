@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from wgsextract_cli.commands.vcf import callers
+from wgsextract_cli.commands.call import gatk
 from wgsextract_cli.core import (
     dependencies,
     gatk_engines,
@@ -220,7 +220,7 @@ def test_2689_call_partitioned_allows_cram31_for_rgatk(
         lambda tools: None,
     )
     params = VcfGatkParams(input=cram, outdir=tmp_path)
-    setup = callers.CallerSetup(
+    setup = gatk.CallerSetup(
         threads="2",
         outdir=str(tmp_path),
         ref=str(ref),
@@ -256,14 +256,12 @@ def test_2689_rgatk_allows_direct_regional_cram31_and_windows_arm64(
     ref = tmp_path / "ref.fa"
     ref.write_text(">chr20\nACGT\n", encoding="utf-8")
     (tmp_path / "ref.fa.fai").write_text("chr20\t4\t7\t4\t5\n", encoding="utf-8")
-    monkeypatch.setattr(callers, "usable_htsjdk_crai", lambda path: f"{path}.crai")
-    assert callers._direct_regional_cram_index(
+    monkeypatch.setattr(gatk, "usable_htsjdk_crai", lambda path: f"{path}.crai")
+    assert gatk._direct_regional_cram_index(
         str(cram), "chr20", str(ref), is_rgatk=True
     ) == str(crai)
     assert (
-        callers._direct_regional_cram_index(
-            str(cram), "chr20", str(ref), is_rgatk=False
-        )
+        gatk._direct_regional_cram_index(str(cram), "chr20", str(ref), is_rgatk=False)
         is None
     )
 
@@ -302,7 +300,7 @@ def test_2689_rgatk_allows_direct_regional_cram31_and_windows_arm64(
 def test_2689_scatter_omits_java_options_for_rgatk_and_keeps_them_for_java(
     tmp_path: Path,
 ) -> None:
-    from wgsextract_cli.commands.vcf import gatk_scatter
+    from wgsextract_cli.commands.call import gatk_scatter
 
     shards = [
         [("chr20", 1, 1000)],

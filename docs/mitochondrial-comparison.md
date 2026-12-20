@@ -1,0 +1,75 @@
+# mtDNA comparison foundation
+
+Closest-published-mitogenome ranking is not implemented. The owner-approved
+first step for #2167 is shared indel normalization, not a SNP-only comparison.
+These internal helpers do not change `lineage mt` or its HaploGrep result.
+
+## Indel representation
+
+`core.mt_variant_normalization.normalize_variant(position, ref, alt)` accepts
+an explicit biallelic VCF-style allele against the bundled, checksum-verified
+rCRS. It trims redundant sequence and left-aligns indels in repeat tracts by
+extending both alleles with the preceding reference base. It retains a VCF
+anchor, including a right anchor for a deletion at position 1. It does not
+wrap around the linear reference origin or shift across rCRS's unknown base
+at 3107. Edits whose changed REF footprint is only that placeholder (including
+`3107del`, `3106 CN C` and `3107 N C`) are not comparable on either side.
+They raise `MtPlaceholderVariantError`, a subclass of `ValueError`, so callers
+can skip the event rather than fail the sample. Other edits changing real
+bases across the placeholder remain invalid. An unchanged N anchor is allowed:
+`3108del`, `3109del` and `3107 NT N` all become the same right-anchored event,
+`(3108, TT, T)`, without moving across 3107.
+
+`normalize_notation(tokens)` accepts SAM2/HaploGrep-style rCRS difference
+notation: substitutions, deletions, deletion ranges and indexed insertions.
+It joins adjacent deletion positions and contiguous insertion indexes before
+normalizing. Unknown and mixed alleles, symbolic VCF alleles, reference calls,
+REF mismatches and unsupported annotations are rejected, not treated as
+reference evidence.
+
+The [mitoLEAF paper](https://doi.org/10.1093/nargab/lqaf079) gives `5747del`
+and `5752del` as alternative placements. Both become `(5746, GA, G)` against
+rCRS. Tests also cover the separate C runs on either side of 310 and 16189,
+multi-base deletions and the 514–523 dinucleotide repeat. A regression compares
+real `bcftools norm -f` output against these helpers and checks that the
+original and normalized alleles reconstruct the same sequence.
+
+This is **single-allele normalization**, not whole-haplotype alignment.
+Neighboring substitutions can alter repeat tracts. Independently normalized
+alleles can overlap; `normalize_notation` rejects duplicate or overlapping
+normalized reference spans with a "requires haplotype alignment" error rather
+than collapsing events. Different decompositions of a complex haplotype are
+not guaranteed to converge. Whole-haplotype reconstruction, joint
+normalization and callable-mask transport must be qualified before ranking.
+
+## Marshall 2020 positional mask
+
+`core.mt_comparison_filters.MARSHALL_2020_POSITIONS` is the complete union of
+92 unique rCRS coding-region positions in **both columns of Table 1** of
+[Marshall et al. (2020), Genes 11:1140](https://doi.org/10.3390/genes11101140).
+It is not the smaller set observed in mitoLEAF's collection. The
+[primary table](https://pmc.ncbi.nlm.nih.gov/articles/PMC7599696/#genes-11-01140-t001)
+is independently transcribed in the regression test. Supplement Table S1,
+[`genes-11-01140-s001.xlsx`](https://mdpi-res.com/d_attachment/genes/genes-11-01140/article_deploy/genes-11-01140-s001.xlsx),
+corroborates the positional union. Both positions of the 9205–9206 deletion
+and all five changed positions of the 3902–3908 inversion are included.
+Multiple alternate alleles at a position collapse into one exclusion.
+
+`comparison_positions(sample_callable, published_callable)` intersects two
+explicit rCRS callable masks and removes
+`MT_COMPARISON_EXCLUDED_POSITIONS`: the Marshall positions plus the 3107
+placeholder, which HaploGrep and EMPOP do not report. The filter is
+allele-independent and applies to both sides. It neither infers
+callability from a variants-only file nor chooses a coverage threshold.
+Additional verified exclusions can be passed as a union with
+`MT_COMPARISON_EXCLUDED_POSITIONS`; HaploGrep hotspot exclusions have not yet
+been verified here.
+
+The 92-position list is complete as published, but **is not yet a transported
+indel-event mask**. Supplement S1 explicitly notes MitoMap's 5′ versus EMPOP's
+3′ indel placement, including `3271del` versus `3273del`. A future comparison
+must keep the excluded evidence excluded when moving indels, including
+insertions at 5537 and 7471 and the 9205–9206 deletion. Removing positions
+only after left-normalization could restore an excluded event under another
+coordinate. No clinical classification or new lineage filtering is enabled
+by this helper.

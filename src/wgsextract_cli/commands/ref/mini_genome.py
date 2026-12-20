@@ -1,8 +1,8 @@
 """``library examples --test-genome``: report, install or delete the test genome
 in the dataset library."""
 
-from wgsextract_cli.api._ref_genomes import mygenomes_library_for
 from wgsextract_cli.api._specs.library import LibraryExamplesParams
+from wgsextract_cli.api._specs.ref import mygenomes_library_for
 from wgsextract_cli.core import mini_genome, read_scope
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.ref_library import removal as library_removal

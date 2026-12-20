@@ -236,7 +236,7 @@ def test_library_inventory_envelopes_preserve_references_and_field_order() -> No
     assert 'Files             []LibraryFile  `json:"files"`' in person
     assert 'Avatar            *LibraryAvatar `json:"avatar,omitempty"`' in person
     assert person.index('json:"avatar,') < person.index('json:"sex_evidence,')
-    assert "type LibraryFile struct" not in rendered
+    assert "type LibraryFile struct" in rendered
     inventory = rendered.split("type Library struct {", 1)[1].split("}", 1)[0]
     assert 'People     []LibraryPerson `json:"people"`' in inventory
     assert 'Unassigned []LibraryFile   `json:"unassigned"`' in inventory
@@ -351,3 +351,189 @@ def test_avatar_mutations_preserve_required_pointer_and_map_order() -> None:
     removal = changed.split("type LibraryAvatarRemoval struct {", 1)[1].split("}", 1)[0]
     assert 'Removed bool           `json:"removed,omitempty"`' in removal
     assert removal.index('json:"aaa,') < removal.index('json:"avatar"')
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"extra": "worker"},
+        {"op": None},
+        {"kind": "analysis"},
+        {"certification": "verified"},
+        {"params": None},
+        {"destructive": None},
+        {"destructive_allowed": "false"},
+    ],
+)
+def test_operation_description_schema_rejects_invalid_shapes(change: dict) -> None:
+    from jsonschema import ValidationError
+
+    from tests.server_contract_validation import validate
+
+    description = {
+        "op": "inspect",
+        "kind": "query",
+        "summary": "",
+        "certification": "Tested",
+        "command": "inspect",
+        "params": {},
+    }
+    with pytest.raises(ValidationError):
+        validate(description | change, "OperationDescription")
+
+
+def test_capabilities_preserve_alphabetical_nullable_map_numbers() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    assert defs["Capabilities"]["additionalProperties"] is False
+    rendered = gen_go_responses.render(defs, {"Capabilities": "Capabilities"}, "jobs")
+    assert 'Architecture *string  `json:"architecture"`' in rendered
+    assert 'Gpu          *string  `json:"gpu"`' in rendered
+    assert 'LogicalCpus  *float64 `json:"logical_cpus"`' in rendered
+    assert 'MemoryBytes  *float64 `json:"memory_bytes"`' in rendered
+    assert rendered.index("Architecture") < rendered.index("Gpu")
+    assert rendered.index("Gpu") < rendered.index("LogicalCpus")
+    defs["Capabilities"]["properties"]["added"] = {"type": "string"}
+    rendered = gen_go_responses.render(defs, {"Capabilities": "Capabilities"}, "jobs")
+    assert 'Added        string   `json:"added,omitempty"`' in rendered
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {},
+        {"architecture": None, "gpu": None, "logical_cpus": None},
+        {
+            "architecture": None,
+            "gpu": None,
+            "logical_cpus": "unknown",
+            "memory_bytes": None,
+        },
+        {
+            "architecture": None,
+            "gpu": None,
+            "logical_cpus": None,
+            "memory_bytes": None,
+            "extra": "worker",
+        },
+    ],
+)
+def test_capabilities_schema_rejects_former_object_only_shapes(value: dict) -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert not _response_validator("Capabilities").is_valid(value)
+
+
+def test_library_file_preserves_native_representation_and_schema_drift() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    assert defs["LibraryFile"]["additionalProperties"] is False
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    file = rendered.split("type LibraryFile struct {", 1)[1].split("}", 1)[0]
+    for declaration in (
+        "Kind                  FileKind",
+        "Status                FileStatus",
+        "SizeBytes             int64",
+        "SexPending            *bool",
+        "ActiveJob             *string",
+        "YSexEvidence          *LibrarySex",
+    ):
+        assert declaration in file
+    assert file.index('json:"selection,') < file.index('json:"source_ids,')
+    defs["LibraryFile"]["properties"]["new_field"] = {"type": "string"}
+    defs["LibraryFile"]["required"].append("build")
+    changed = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    assert 'json:"new_field,omitempty"' in changed
+    assert 'json:"build"' in changed
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {
+            "id": "f",
+            "name": "a",
+            "kind": "BAM",
+            "size_bytes": 0,
+            "status": "ready",
+            "extra": True,
+        },
+        {"id": "f", "name": "a", "kind": "BAM", "size_bytes": 0},
+        {"id": "f", "name": "a", "kind": "BAM", "size_bytes": 0.5, "status": "ready"},
+        {
+            "id": "f",
+            "name": "a",
+            "kind": "BAM",
+            "size_bytes": 0,
+            "status": "being_made",
+        },
+        {
+            "id": "f",
+            "name": "a",
+            "kind": "BAM",
+            "size_bytes": 0,
+            "status": "ready",
+            "sex_pending": None,
+        },
+    ],
+)
+def test_library_file_schema_rejects_invalid_shapes(value: dict) -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert not _response_validator("LibraryFile").is_valid(value)
+
+
+def test_library_readiness_keeps_open_repairs_and_native_order() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    assert defs["LibraryReadiness"]["additionalProperties"] is False
+    assert defs["RepairHint"].get("additionalProperties") is not False
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    readiness = rendered.split("type LibraryReadiness struct {", 1)[1].split("}", 1)[0]
+    assert "Repairs                []any" in readiness
+    assert "PossibleSources        []string" in readiness
+    assert "CatalogReference       *string" in readiness
+    assert "ReferenceDownloadBytes *int64" in readiness
+    assert readiness.index('json:"index,') < readiness.index('json:"repairs,')
+    defs["LibraryReadiness"]["properties"]["repairs"]["items"] = {"type": "string"}
+    with pytest.raises(ValueError, match="repairs reference"):
+        gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"extra": True},
+        {"index": "unknown"},
+        {"coordinate_sorted": None},
+        {"plain_vcf": "yes"},
+        {"reference_download_bytes": 0.5},
+        {"catalog_reference": "ready"},
+        {"possible_source_names": [1]},
+        {"repairs": [{"op": "vcf/sort", "path": "a", "params": {"new_copy": 1}}]},
+    ],
+)
+def test_library_readiness_schema_rejects_invalid_shapes(value: dict) -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert not _response_validator("LibraryReadiness").is_valid(value)
+
+
+def test_library_readiness_schema_preserves_open_repair_properties() -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert _response_validator("LibraryReadiness").is_valid(
+        {
+            "repairs": [
+                {
+                    "op": "vcf/sort",
+                    "path": "a",
+                    "params": {"new_copy": False},
+                    "extra": {"nested": None},
+                }
+            ]
+        }
+    )

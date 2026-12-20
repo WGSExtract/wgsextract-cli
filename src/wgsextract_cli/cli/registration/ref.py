@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._ref_genomes import (
+from wgsextract_cli.api._specs.ref import (
     RefCheckParams,
     RefGetParams,
     RefIndexParams,

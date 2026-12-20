@@ -1,3 +1,4 @@
+import errno
 import gzip
 import logging
 import os
@@ -80,6 +81,109 @@ def test_preprocess_vcf_chr_prefix_reads_gzip_input(tmp_path):
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
         "chrM\t20\trsM\tC\tT\t.\tPASS\t.",
     ]
+
+
+@needs_tools("bgzip")
+@pytest.mark.parametrize("compressed_input", [False, True])
+def test_1125_preprocess_vcf_chr_prefix_bgzf_matches_plain(tmp_path, compressed_input):
+    from wgsextract_cli.core.bgzf import is_bgzf
+
+    source = tmp_path / ("input.vcf.gz" if compressed_input else "input.vcf")
+    data = (
+        b"##contig=<ID=1,length=1000>\r\n"
+        b"##contig=<ID=MT,length=16569>\r\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\r\n"
+        b"1\t10\trs1\tA\tG\t.\tPASS\t.\r\n"
+        b"MT\t20\trsMT\tC\tT\t.\tPASS\t.\r\n"
+        b"chrMT\t30\trsChrMT\tG\tA\t.\tPASS\t.\r\n"
+    )
+    source.write_bytes(gzip.compress(data) if compressed_input else data)
+    plain, compressed = tmp_path / "plain.vcf", tmp_path / "with_chr.vcf.gz"
+    preprocess_vcf_chr_prefix(str(source), str(plain))
+    preprocess_vcf_chr_prefix(str(source), str(compressed))
+
+    assert is_bgzf(str(compressed))
+    decoded = gzip.decompress(compressed.read_bytes())
+    expected = (
+        b"##contig=<ID=chr1,length=1000>\n"
+        b"##contig=<ID=chrM,length=16569>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        b"chr1\t10\trs1\tA\tG\t.\tPASS\t.\n"
+        b"chrM\t20\trsMT\tC\tT\t.\tPASS\t.\n"
+        b"chrM\t30\trsChrMT\tG\tA\t.\tPASS\t.\n"
+    )
+    assert decoded == expected
+    assert plain.read_bytes() == expected
+
+
+@needs_tools("bgzip")
+@pytest.mark.parametrize("failure", ["producer", "bgzip", "cancel"])
+def test_1125_prefix_failure_reaps_bgzip(tmp_path, monkeypatch, failure):
+    from wgsextract_cli.commands import _vep_resources as resources
+
+    source, output = tmp_path / "in.vcf", tmp_path / "with_chr.vcf.gz"
+    source.write_text("1\t10\t.\tA\tG\t.\tPASS\t.\n", encoding="utf-8")
+    children = []
+    real_popen = resources.popen
+
+    def spawn(cmd, **kwargs):
+        if failure == "bgzip":
+            cmd = [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdin.buffer.read(); sys.exit(2)",
+            ]
+        child = real_popen(cmd, **kwargs)
+        children.append(child)
+        return child
+
+    def fail():
+        if failure == "cancel":
+            raise KeyboardInterrupt()
+        raise WGSExtractError("prefix producer failed")
+
+    monkeypatch.setattr(resources, "popen", spawn)
+    if failure != "bgzip":
+        monkeypatch.setattr(resources, "checkpoint", fail)
+    with pytest.raises(KeyboardInterrupt if failure == "cancel" else WGSExtractError):
+        preprocess_vcf_chr_prefix(str(source), str(output))
+    assert len(children) == 1
+    assert children[0].poll() is not None
+    assert children[0].stdin.closed
+
+
+def test_1125_prefix_bgzip_early_exit_reports_stderr(tmp_path, monkeypatch):
+    from wgsextract_cli.commands import _vep_resources as resources
+
+    source, output = tmp_path / "in.vcf", tmp_path / "with_chr.vcf.gz"
+    source.write_text("1\t10\t.\tA\tG\t.\tPASS\t" + "X" * (1024 * 1024) + "\n")
+    children = []
+    real_popen = resources.popen
+
+    def spawn(cmd, **kwargs):
+        child = real_popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('bgzip refused input'); sys.exit(2)",
+            ],
+            **kwargs,
+        )
+        children.append(child)
+        # Ensure the consumer has exited without reading any of the producer's input.
+        child.wait(timeout=10)
+        return child
+
+    monkeypatch.setattr(resources, "popen", spawn)
+    with pytest.raises(WGSExtractError, match="bgzip refused input") as raised:
+        preprocess_vcf_chr_prefix(str(source), str(output))
+    # Windows reports a write to the exited consumer as EINVAL, not EPIPE.
+    cause = raised.value.__cause__
+    assert isinstance(cause, OSError)
+    assert cause.errno in (errno.EPIPE, errno.EINVAL)
+    assert len(children) == 1
+    assert children[0].poll() == 2
+    assert children[0].stdin.closed
 
 
 @pytest.fixture(autouse=True)

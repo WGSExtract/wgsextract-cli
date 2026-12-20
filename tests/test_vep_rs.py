@@ -358,6 +358,36 @@ def test_vep_rs_annotates_and_feeds_the_variant_table(
 
 
 @needs_vep_rs
+def test_1125_vep_rs_add_chr_matches_already_prefixed_input(
+    tmp_path, _vep_rs_cache_template, _shared_input_vcf
+):
+    prefixed = fast_bgzip_index_text(
+        tmp_path / "prefixed.vcf.gz",
+        _VCF.replace("ID=1,", "ID=chr1,").replace("\n1\t", "\nchr1\t"),
+    )
+    bodies = []
+    for name, source, add_chr in (
+        ("rewrite", _shared_input_vcf, True),
+        ("prefixed", prefixed, False),
+    ):
+        result = api.annotate.vep(
+            AnnotateVepParams(
+                input=Path(source),
+                engine="vep-rs",
+                add_chr=add_chr,
+                vep_cache=_vep_rs_cache_template / "cache",
+                ref=_vep_rs_cache_template / "genome.fa",
+                outdir=tmp_path / name,
+            )
+        )
+        annotated = next(o.path for o in result.outputs if o.role == "vep_annotated")
+        with gzip.open(annotated, "rt", encoding="utf-8") as stream:
+            bodies.append([line for line in stream if not line.startswith("#")])
+    assert bodies[0] == bodies[1]
+    assert len(bodies[0]) == 2
+
+
+@needs_vep_rs
 def test_1622_exports_residue_overlap_from_native_vep_rs_cache(
     tmp_path: Path, _vep_rs_domains_template: Path, _shared_input_vcf: str
 ) -> None:

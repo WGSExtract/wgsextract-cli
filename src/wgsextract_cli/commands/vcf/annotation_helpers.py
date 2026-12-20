@@ -10,10 +10,13 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
+from wgsextract_cli.commands.call.setup import record_variants
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.output_checks import (
@@ -58,7 +61,6 @@ from wgsextract_cli.core.variant_files import (
 from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import uppercase_vcf
 
-from .basic import record_variants, require_vcf_input
 from .resource_ref_check import check_annotation_build_concordance
 
 
@@ -110,8 +112,9 @@ def require_annotation_file(
     if not file_path:
         msg = LOG_MESSAGES.get(message_key, f"Missing data file for {resource_id}")
         install = " ".join(part for part in (resource_id, install_args) if part)
-        raise WGSExtractError(
-            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract data get {install}"
+        raise CodedError(
+            PUBLIC_DATA_MISSING,
+            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract data get {install}",
         )
     from wgsextract_cli.core.ref_library.download_manifest import (
         verify_indexed_download,

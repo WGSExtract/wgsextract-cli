@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.htslib_helpers import needs_htslib, reference_for_vcf
+from tests.htslib_helpers import needs_htslib
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index_text,

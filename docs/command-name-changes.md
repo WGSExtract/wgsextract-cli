@@ -50,6 +50,10 @@ modules.
 
 Internal runner ownership is tracked in the
 [task-module inventory](internal-command-modules.md#split-mixed-domain-implementations).
+Regional extraction runners now live under `commands/reads/extract.py` and
+`commands/reads/region.py`, mitochondrial/Y calls under `commands/call/extract.py`
+and mitochondrial consensus under `commands/consensus/mt.py`, with shared
+mechanics in `commands/_extract_common.py` and `_extract_helpers.py`.
 Read-name repair now lives under `commands/reads/repair.py`; FTDNA VCF repair
 lives under `commands/vcf/repair_ftdna.py`, alongside generic VCF repair.
 Report creation, comparison and HIrisPlex-S export now live under

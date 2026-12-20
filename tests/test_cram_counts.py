@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
-from wgsextract_cli.commands.info.metrics import parse_idxstats
+from wgsextract_cli.commands.inspect.metrics import parse_idxstats
 from wgsextract_cli.core.alignment.cram_counts import (
     MULTI_REF,
     cram_container_totals,

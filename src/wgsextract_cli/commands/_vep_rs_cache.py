@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import tempfile
 import threading
@@ -28,6 +29,7 @@ from wgsextract_cli.core.download_progress import (
     redact_urls,
     retryable_http_status,
 )
+from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library import download_file
@@ -422,10 +424,16 @@ def verify_vep_rs_cache(params: DataCheckParams) -> None:
     version_dir = params.version_dir()
     logging.info(f"Verifying the vep-rs cache in {version_dir}")
     if not version_dir.is_dir():
-        raise WGSExtractError(
-            f"No vep-rs cache in {version_dir}; build it with 'wgsextract data get "
+        destination = ""
+        if params.vep_cache is not None:
+            destination = f" --vep-cache {shlex.quote(str(params.vep_cache))}"
+        elif params.ref is not None:
+            destination = f" --ref {shlex.quote(str(params.ref))}"
+        raise CodedError(
+            "vep_cache_missing",
+            f"No vep-rs cache in {version_dir}.\nTo fix this, run: wgsextract data get "
             f"vep --engine vep-rs --vep-version {params.vep_version} "
-            f"--assembly {params.assembly}'."
+            f"--assembly {params.assembly}{destination}",
         )
     try:
         info_path = version_dir / "info.json"

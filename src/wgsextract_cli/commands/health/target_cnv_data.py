@@ -11,8 +11,8 @@ from pathlib import Path
 from wgsextract_cli.api._specs._target_cnv_data import ASSEMBLIES as ASSEMBLIES
 from wgsextract_cli.api._specs._target_cnv_data import _track_paths, mask_cache
 from wgsextract_cli.api._specs._target_cnv_data import giab_tracks as giab_tracks
-from wgsextract_cli.commands.info.metrics import contig_key
-from wgsextract_cli.commands.info.targets import BedTarget, read_bed
+from wgsextract_cli.commands.inspect.metrics import contig_key
+from wgsextract_cli.commands.qc.targets import BedTarget, read_bed
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.online_only import reference_read

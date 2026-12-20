@@ -62,11 +62,8 @@ from wgsextract_cli.commands.annotate.splicing import (
     SPLICEAI_ANNOTATED,
 )
 from wgsextract_cli.commands.annotate.vep import vep_output_paths
-from wgsextract_cli.commands.vcf.basic import (
-    record_variants,
-    require_vcf_input,
-    vcf_input_handler,
-)
+from wgsextract_cli.commands.call.setup import record_variants
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core import (
     gtex_data,
     online_only,

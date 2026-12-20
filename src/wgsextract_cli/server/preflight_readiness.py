@@ -241,7 +241,7 @@ def check_inputs(
 
 
 def _dfasta_combined_kit(params: MicroarrayMakeParams, path: Path) -> bool | None:
-    from wgsextract_cli.commands.microarray import retains_combined_kit
+    from wgsextract_cli.commands.microarray.make import retains_combined_kit
     from wgsextract_cli.core.raw.dfasta_targets import resolve_dfasta_library_args
     from wgsextract_cli.core.raw.reader import is_dfasta_file
 
@@ -1000,7 +1000,7 @@ def _reference_diagnostics(
         and not offline_sidecars
         and reference.is_file()
     ):
-        from wgsextract_cli.commands.microarray import retains_combined_kit
+        from wgsextract_cli.commands.microarray.make import retains_combined_kit
 
         readiness.retains_combined_kit = retains_combined_kit(
             reference_dispatch_build, params.formats

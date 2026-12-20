@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.api._ref_genomes import RefIndexParams
+from wgsextract_cli.api._specs.ref import RefIndexParams
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES, has_index
 from wgsextract_cli.core.dense_suffix_array import _native_inputs

@@ -201,7 +201,7 @@ def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
         _vcf(source, "2\t900\t.\tA\tT\t50\tPASS\t.\tGT\t0/1\n")
     else:
         params = replace(params, region="chr1:2000-2100")
-    real_replace, real_copy = os.replace, shutil.copy2
+    real_replace = os.replace
     selected_output = index if component == "index" else final
     injected = False
 
@@ -218,27 +218,20 @@ def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
             scratch
         ):
             raise OSError(errno.EXDEV, "separate temporary volume")
-        # Parabricks recompresses into a private destination-local directory.
-        # Fail its final rename, after the old callset has been backed up.
-        if (
-            engine == "parabricks"
-            and destination == selected_output
-            and source_path.name == destination.name
+        # #1125 stages VEP output on the destination volume instead of copying
+        # it from scratch. Like Parabricks, fail the destination-local final
+        # rename, after the old callset has been backed up.
+        if destination == selected_output and (
+            source_path.name == destination.name
+            or engine == "vep"
+            and source_path.name.endswith(
+                ".partial.vcf.gz.tbi" if component == "index" else ".partial.vcf.gz"
+            )
         ):
             fail()
         real_replace(source_path, destination)
 
-    def failed_copy(source_path, destination, **kwargs):
-        path = Path(source_path)
-        selected = path.suffix == (".tbi" if component == "index" else ".gz")
-        if path.is_relative_to(scratch) and selected:
-            Path(destination).write_bytes(b"partial")
-            fail()
-        return real_copy(source_path, destination, **kwargs)
-
     monkeypatch.setattr(os, "replace", cross_volume)
-    if engine == "vep":
-        monkeypatch.setattr(shutil, "copy2", failed_copy)
     if interrupted:
         with pytest.raises(KeyboardInterrupt):
             command(params, check=False)

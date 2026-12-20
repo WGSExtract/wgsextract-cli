@@ -26,7 +26,7 @@ def mt(
 ) -> CommandResult:
     """Call mitochondrial variants (output role ``mt_vcf``; the ``variants``
     metric counts them)."""
-    from wgsextract_cli.commands.extract import run_mito_vcf
+    from wgsextract_cli.commands.call.extract import run_mito_vcf
 
     return execute(params, run_mito_vcf, progress=progress, cancel=cancel, check=check)
 
@@ -40,7 +40,7 @@ def y(
 ) -> CommandResult:
     """Call haploid variants on the selected Y contigs (output role ``y_vcf``;
     the ``variants`` metric counts them)."""
-    from wgsextract_cli.commands.extract import run_ydna_vcf
+    from wgsextract_cli.commands.call.extract import run_ydna_vcf
 
     return execute(params, run_ydna_vcf, progress=progress, cancel=cancel, check=check)
 

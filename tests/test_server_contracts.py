@@ -2031,3 +2031,56 @@ def test_2835_download_resource_contracts(path: str, kinds: list[str]) -> None:
     assert contract["responses"]["202"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/Job"
     }
+
+
+@pytest.mark.parametrize("allow_destructive", [False, True])
+def test_operation_description_producers_match_closed_schema(
+    allow_destructive: bool,
+) -> None:
+    for operation in operations().values():
+        validate(operation.describe_http(allow_destructive), "OperationDescription")
+
+
+def test_library_file_python_catalog_producer_matches_closed_schema(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+    from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+    from wgsextract_cli.server.library_mygenomes import load_mygenomes_catalog
+    from wgsextract_cli.server.path_guard import PathGuard
+
+    managed = tmp_path / "managed"
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    entry = create_entry("Alice", "genome", managed)
+    add_files(entry, [catalog_file(sample, managed)])
+    entry.save()
+    snapshot = load_mygenomes_catalog(managed, PathGuard([managed, tmp_path]))
+    [(file, _)] = snapshot.files.values()
+    assert file["name"] == sample.name
+    assert file["kind"] == "VCF"
+    validate(file, "LibraryFile")
+
+
+def test_library_readiness_python_catalog_producer_matches_closed_schema(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.ref_library.models import CHM13_CHRY_MASKED_MD5
+    from wgsextract_cli.server.library_catalog import catalog_readiness, match_catalog
+
+    (tmp_path / "genomes").mkdir()
+    header = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\n"
+    match = match_catalog("ed9f80c8e04c461cba35dd1b85a2e2e8", header)
+    assert match is not None and match.named is not None
+    model = match.named
+    assert model.urls
+    code, readiness = catalog_readiness(
+        match, str(tmp_path), {model.urls[0]: 4294967296}
+    )
+    assert code == "T2Tv20"
+    assert readiness["catalog_reference"] == "missing"
+    assert readiness["reference_download_bytes"] == 4294967296
+    validate(readiness, "LibraryReadiness")

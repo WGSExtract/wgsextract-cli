@@ -726,7 +726,19 @@ test("a completed lineage job excluded by source lookup remains in Jobs", { time
   await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
   await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
   await page.route(`**/v1/ops/${op}`, (route) =>
-    route.fulfill({ json: route.request().method() === "GET" ? { op, params: { properties: {} } } : { id } })
+    route.fulfill({
+      json:
+        route.request().method() === "GET"
+          ? {
+              kind: "job",
+              summary: "Fixture operation",
+              certification: "Tested",
+              command: "fixture",
+              op,
+              params: { properties: {} },
+            }
+          : { id },
+    })
   );
   await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
   await page.route(`**/v1/jobs/${id}`, (route) =>
@@ -923,6 +935,10 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
         }
         return route.fulfill({
           json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             ...yOp,
             op: new URL(route.request().url()).pathname.replace("/v1/ops/", ""),
             params: {

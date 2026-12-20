@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.api._specs._ref_library import _InLibrary, _library_named
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.vep_engines import ASSEMBLIES
 
 from .._params import Params, param, with_config_defaults
-from .._ref_library import _InLibrary, _library_named
 from .._shared import gtex_pairs_param, optional_input_param, ref_param, threads_param
 from .._vep_shared import engine_param, vep_cache_root
 

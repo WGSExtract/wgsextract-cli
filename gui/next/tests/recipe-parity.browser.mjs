@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -30,18 +31,20 @@ async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
   const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
   const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
   void response.catch(() => undefined);
-  let advanced = 0;
-  while (getCount() === before && advanced < maxBudgetMs) {
-    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-    if (getCount() > before) break;
-    const step = Math.min(tickMs, maxBudgetMs - advanced);
-    await page.clock.fastForward(step);
-    advanced += step;
-  }
-  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-  const settled = await response;
-  await settled.finished();
-  return settled;
+  return withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(tickMs, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    // Fake time drives the timer, not real request/response delivery.
+    const settled = await response;
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    await settled.finished();
+    return settled;
+  });
 }
 
 async function triggerDebouncedEstimate(page, trigger, matchRequest, expectedDelayMs = 400) {
@@ -113,6 +116,9 @@ async function setupHarness(t, schemas) {
     Object.entries(schemas).map(([op, properties]) => [
       op,
       {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op,
         kind: "job",
         // microarray has no download option since #2609.

@@ -12,7 +12,7 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.commands._extract_poz import poz_bed
+from wgsextract_cli.commands.reads._poz import poz_bed
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -213,7 +213,7 @@ def test_poz_resources_work_when_package_is_zip_imported(tmp_path):
             )
     code = (
         "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
-        "from wgsextract_cli.commands import _extract_poz as p;"
+        "from wgsextract_cli.commands.reads import _poz as p;"
         "assert 'package.zip' in p.__file__;"
         "\nwith p.poz_bed({'Y': 57227415}, 'Y', sys.argv[2]) as bed:"
         "\n    assert Path(bed).read_text().startswith('Y\\t')"

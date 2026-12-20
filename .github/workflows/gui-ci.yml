@@ -12,6 +12,7 @@ on:
       - "gui/**"
       - "policy/**"
       - "scripts/ancestry_reference/regions.py"
+      - "scripts/ci_gofmt.py"
       - "scripts/gen_server_openapi.py"
       - "scripts/installlab/gui/wgsextract-plan.json"
       - "scripts/merge_builtin_strings.py"
@@ -143,6 +144,10 @@ jobs:
 
       - name: Install GUI Python lint tools
         run: python3 -m pip install --group './pyproject.toml:lint'
+
+      - name: Check Go formatting
+        working-directory: .
+        run: python3 scripts/ci_gofmt.py
 
       - name: Test and build wgsextractd
         working-directory: daemon

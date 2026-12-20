@@ -2,7 +2,7 @@ import gzip
 import re
 from pathlib import Path
 
-from wgsextract_cli.commands.microarray import (
+from wgsextract_cli.commands.microarray.make import (
     PACKAGED_ASSETS,
     _template_search_roots,
 )

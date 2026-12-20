@@ -79,7 +79,7 @@
   "src/wgsextract_cli/commands/health/acmg.py": {
     "UP017": 1
   },
-  "src/wgsextract_cli/commands/vcf/basic.py": {
+  "src/wgsextract_cli/commands/vcf/inputs.py": {
     "UP047": 1
   },
   "src/wgsextract_cli/commands/vcf/caller_ploidy.py": {

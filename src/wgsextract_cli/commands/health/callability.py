@@ -9,7 +9,7 @@ from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api._specs.health import HealthCallabilityParams
-from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import gene_lists, panel
 from wgsextract_cli.core import reference_evidence as evidence

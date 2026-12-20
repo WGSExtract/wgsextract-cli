@@ -103,8 +103,8 @@ from wgsextract_cli.api._specs.reads import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayMakeParams
 from wgsextract_cli.api._specs.call_variants import CALL_TYPES
-from wgsextract_cli.commands.microarray import _output_units
-from wgsextract_cli.commands._microarray import reuse
+from wgsextract_cli.commands.microarray.make import _output_units
+from wgsextract_cli.commands.microarray import reuse
 from wgsextract_cli.commands.annotate.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
 from wgsextract_cli.core.microarray.aadr import aadr_panel, validate_aadr_sample_id

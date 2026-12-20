@@ -11,7 +11,11 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.site_source_validation import CLI_DIAGNOSTICS, validate_site_sources  # noqa: E402
+from scripts.site_source_validation import (  # noqa: E402
+    CLI_DIAGNOSTICS,
+    validate_published_versions,
+    validate_site_sources,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +27,7 @@ def main() -> None:
     validate_site_sources(
         ROOT,
         CLI_DIAGNOSTICS,
-        check_extra_sources=validate_abbr_toml,
+        check_extra_sources=validate_extra_sources,
         check_generated=validate_generated if args.generated else None,
     )
 
@@ -33,6 +37,10 @@ def validate_generated() -> None:
 
     for _ in built_pages():
         pass
+
+
+def validate_extra_sources(source_dir: Path) -> list[str]:
+    return validate_abbr_toml(source_dir) + validate_published_versions(ROOT)
 
 
 def validate_abbr_toml(source_dir: Path) -> list[str]:

@@ -7,6 +7,7 @@ Usage:
 
 The CLI site (site_src/index.md, site_src/install.md) and desktop app site
 (gui/site_src/index.md, gui/site_src/docs.md, gui/site_src/wgsextract.md)
+and install guide (docs/installation.md) name the same published version and
 link directly to release notes and platform installers. Before pointing any
 public page at a release, this script checks that the release is published
 (not a draft or prerelease) and that every expected downloadable asset is
@@ -30,6 +31,15 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.site_source_validation import (  # noqa: E402
+    GUI_VERSION_ANCHOR,
+    INSTALL_DOC_VERSION_ANCHOR,
+    published_version_matches,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPO = "WGSExtract/wgsextract-cli"
 CLI_SITE_FILES = ("site_src/index.md", "site_src/install.md")
@@ -38,10 +48,8 @@ GUI_SITE_FILES = (
     "gui/site_src/docs.md",
     "gui/site_src/wgsextract.md",
 )
+INSTALL_DOC_FILES = ("docs/installation.md",)
 CLI_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
-GUI_VERSION_ANCHOR = re.compile(
-    r"^### Current app and CLI: v(\d+\.\d+\.\d+)$", re.MULTILINE
-)
 RELEASE_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 HTTP_RETRIES = 2
 HTTP_TIMEOUT_SECONDS = 20
@@ -188,12 +196,12 @@ def select_verified_version(
 
 def _detect_version(path: Path, pattern: re.Pattern[str]) -> str:
     text = path.read_text(encoding="utf-8")
-    match = pattern.search(text)
-    if not match:
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
         raise ValueError(
-            f"{path} has no current-release marker matching {pattern.pattern}"
+            f"{path} must have exactly one current-release marker matching {pattern.pattern}"
         )
-    return match[1]
+    return matches[0][1]
 
 
 def _stage_replacements(
@@ -202,18 +210,28 @@ def _stage_replacements(
     current: str,
     target: str,
 ) -> dict[Path, str]:
-    pattern = re.compile(rf"(?<![\d.]){re.escape(current)}(?!\.?\d)")
     staged: dict[Path, str] = {}
     for rel in files:
         path = root / rel
-        text, count = pattern.subn(target, path.read_text(encoding="utf-8"))
+        lines: list[str] = []
+        count = 0
+        for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+            spans = {
+                match.span(1)
+                for match in published_version_matches(line)
+                if match[1] == current
+            }
+            for start, end in sorted(spans, reverse=True):
+                line = line[:start] + target + line[end:]
+            count += len(spans)
+            lines.append(line)
         if not count:
             raise ValueError(f"{rel} doesn't mention {current}; update it by hand.")
-        staged[path] = text
+        staged[path] = "".join(lines)
     return staged
 
 
-def _atomic_write_all(changes: dict[Path, str]) -> None:
+def _write_staged_files(changes: dict[Path, str]) -> None:
     originals = {path: path.read_text(encoding="utf-8") for path in changes}
     staged = {path: path.with_name(path.name + ".sitebump") for path in changes}
     replaced: list[Path] = []
@@ -225,10 +243,17 @@ def _atomic_write_all(changes: dict[Path, str]) -> None:
             replaced.append(path)
     except OSError:
         for path in replaced:
-            path.write_text(originals[path], encoding="utf-8")
-        for tmp in staged.values():
-            tmp.unlink(missing_ok=True)
+            try:
+                path.write_text(originals[path], encoding="utf-8")
+            except OSError as error:
+                print(f"Could not restore {path}: {error}", file=sys.stderr)
         raise
+    finally:
+        for tmp in staged.values():
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError as error:
+                print(f"Could not remove {tmp}: {error}", file=sys.stderr)
 
 
 def update_site_files(
@@ -238,17 +263,21 @@ def update_site_files(
     allow_downgrade: bool = False,
     rebuild_gui_site: bool = False,
 ) -> list[Path]:
-    """Point public CLI and app site sources at target_version atomically."""
+    """Stage public sources, then replace each file with best-effort rollback."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", target_version):
         raise ValueError(f"Expected X.Y.Z version, got {target_version!r}")
 
     cli_current = _detect_version(root / CLI_SITE_FILES[0], CLI_VERSION_ANCHOR)
     gui_current = _detect_version(root / GUI_SITE_FILES[1], GUI_VERSION_ANCHOR)
+    install_current = _detect_version(
+        root / INSTALL_DOC_FILES[0], INSTALL_DOC_VERSION_ANCHOR
+    )
 
     changes: dict[Path, str] = {}
     for current, files in (
         (cli_current, CLI_SITE_FILES),
         (gui_current, GUI_SITE_FILES),
+        (install_current, INSTALL_DOC_FILES),
     ):
         if current == target_version:
             continue
@@ -257,7 +286,7 @@ def update_site_files(
         changes.update(_stage_replacements(root, files, current, target_version))
 
     if changes:
-        _atomic_write_all(changes)
+        _write_staged_files(changes)
 
     if rebuild_gui_site and (changes or not (root / "gui/site/index.html").is_file()):
         build = subprocess.run(

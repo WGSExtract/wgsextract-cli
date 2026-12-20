@@ -122,15 +122,15 @@ print(json.dumps({"ok": True, "data": data}))
 
 	// 4. Capabilities is also cached and isolated against caller mutation.
 	caps1, err := eval.Capabilities(context.Background(), pctx)
-	if err != nil || caps1["architecture"] != "x86_64" {
+	if err != nil || caps1.Architecture == nil || *caps1.Architecture != "x86_64" {
 		t.Fatalf("cold Capabilities failed: caps=%+v err=%v", caps1, err)
 	}
 	if got := readCounterFile(t, counterPath); got != 3 {
 		t.Fatalf("after cold Capabilities: calls = %d, want 3", got)
 	}
-	caps1["architecture"] = "mutated"
+	*caps1.Architecture = "mutated"
 	caps2, err := eval.Capabilities(context.Background(), pctx)
-	if err != nil || caps2["architecture"] != "x86_64" {
+	if err != nil || caps2.Architecture == nil || *caps2.Architecture != "x86_64" {
 		t.Fatalf("cached Capabilities corrupted or failed: caps=%+v err=%v", caps2, err)
 	}
 	if got := readCounterFile(t, counterPath); got != 3 {
@@ -292,7 +292,7 @@ for line in sys.stdin:
             "certification": "verified",
         }]
     elif action == "describe_op":
-        data = {"version": version, "pid": os.getpid()}
+        data = {"op": version, "kind": "query", "summary": "", "certification": "Tested", "command": "", "params": {"pid": os.getpid()}}
     else:
         data = {}
     sys.stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
@@ -338,7 +338,7 @@ for line in sys.stdin:
 
 	// DescribeOperation reuses warm worker #1 (same PID).
 	desc1, err := eval.DescribeOperation(context.Background(), "v1", pctx)
-	if err != nil || desc1["version"] != "v1" || int(desc1["pid"].(float64)) != pid1 {
+	if err != nil || desc1.Op != "v1" || int(desc1.Params["pid"].(float64)) != pid1 {
 		t.Fatalf("DescribeOperation did not reuse warm worker pid1=%d: desc=%+v err=%v", pid1, desc1, err)
 	}
 
@@ -424,7 +424,7 @@ if action == "list_ops":
         "certification": "verified",
     }]
 elif action == "capabilities":
-    data = {"architecture": "x86_64", "logical_cpus": 4}
+    data = {"architecture": "x86_64", "logical_cpus": 4, "memory_bytes": None, "gpu": None}
 else:
     data = {}
 print(json.dumps({"ok": True, "data": data}))
@@ -535,7 +535,7 @@ print(json.dumps({"ok": True, "data": data}))
 			if err != nil {
 				return err
 			}
-			if caps["architecture"] != "x86_64" {
+			if caps.Architecture == nil || *caps.Architecture != "x86_64" {
 				return fmt.Errorf("unexpected caps: %+v", caps)
 			}
 			return nil

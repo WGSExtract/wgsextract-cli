@@ -40,9 +40,9 @@ const (
 	// DefaultHistoryMaxBytes matches DEFAULT_JOB_HISTORY_MAX_BYTES in settings_schema.py.
 	DefaultHistoryMaxBytes int64 = 64 << 20 // 64 MiB
 
-	// VerifyConversionOp matches VERIFY in src/wgsextract_cli/api/_specs/_server_bam.py.
+	// VerifyConversionOp matches VERIFY in src/wgsextract_cli/api/_specs/_server_reads.py.
 	VerifyConversionOp = "bam/verify-conversion"
-	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_bam.py.
+	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_reads.py.
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
 	ReferenceRemovalOp = "ref/remove"

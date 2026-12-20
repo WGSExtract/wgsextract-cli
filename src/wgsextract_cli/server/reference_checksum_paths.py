@@ -47,10 +47,6 @@ from .analysis_downloads import input_header_build
 from .reference_resources import resource_download_files
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._ref_genomes import (
-        RefGetParams,
-        RefStatusParams,
-    )
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
     from wgsextract_cli.api._specs.annotate import (
         AnnotateChainParams,
@@ -77,6 +73,10 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._specs.lineage import YPrivateParams
     from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.reads import ExtractRegionParams
+    from wgsextract_cli.api._specs.ref import (
+        RefGetParams,
+        RefStatusParams,
+    )
     from wgsextract_cli.api._specs.workflow import WorkflowRunParams
     from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 
@@ -762,7 +762,7 @@ def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
 
 def _y_input_build(path: Path) -> str | None:
     """Return hg19, hg38 or t2t from a local input's Y contig length, or None."""
-    from wgsextract_cli.commands._extract_poz import y_build
+    from wgsextract_cli.commands.reads._poz import y_build
     from wgsextract_cli.core.alignment.cram_header import read_cram_header
     from wgsextract_cli.core.artifact_facts import header_lengths, read_header
     from wgsextract_cli.core.y_contigs import primary_y

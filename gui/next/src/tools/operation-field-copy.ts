@@ -84,6 +84,14 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["data/get", "data/check", "data/remove"], ["next.data.recipe.chromosomes"]),
     "call/impute": ["next.data.recipe.chromosomes", "next.data.recipe.leave-blank-to-use-all-installed"],
   },
+  engine: {
+    ...forOps(
+      ["annotate/vep", "data/get", "data/check", "data/remove"],
+      ["next.data.recipe.engine", "next.data.recipe.the-matching-local-cache-must-use"]
+    ),
+    "qc/vcf": ["next.data.recipe.engine", "next.data.field.vcf-report-engine-help"],
+    "lineage/y": ["next.data.field.y-scoring-engine", "next.data.field.y-scoring-engine-help"],
+  },
   extra_vcf: {
     "vcf/merge": ["next.data.recipe.other-variant-files", "next.data.recipe.use-calls-from-the-same-sample"],
     "qc/vcf": ["next.data.recipe.other-variant-files", "next.data.field.variantqc-extra-help"],
@@ -245,6 +253,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   sites: {
     "ancestry/relate": ["next.data.recipe.marker-panel", "next.data.recipe.choose-a-marker-vcf-for-this"],
     "qc/contamination": ["next.data.field.contamination-sites", "next.data.field.contamination-sites-help"],
+    "qc/segments": ["next.data.recipe.marker-panel"],
     "vcf/site-evidence": ["next.data.field.evidence-sites", "next.data.field.evidence-sites-help"],
   },
   species: {
@@ -310,6 +319,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
 
 // Operation-specific detail for field names that mean the same in every operation.
 export const operationRefinements: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  "qc/segments": {
+    input2: ["next.data.recipe.second-single-sample-vcf"],
+  },
   ...Object.fromEntries(
     ["health/panel/audit", "vcf/site-evidence"].map((op) => [
       op,

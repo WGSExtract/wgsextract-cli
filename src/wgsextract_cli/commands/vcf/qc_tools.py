@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._specs.qc import QcVcfParams
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import find_discvrseq_jar, get_tool_path
@@ -41,7 +42,6 @@ from wgsextract_cli.core.variant_sample import indexed_sample_vcf
 from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
 from .._extract_helpers import cleanup_files
-from .basic import require_vcf_input
 
 
 def _vcf_stem(path: Path) -> str:

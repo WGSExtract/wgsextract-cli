@@ -9,8 +9,8 @@ from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import with_config_defaults
-from wgsextract_cli.api._ref_genomes import RefStatusParams, resolve_mygenomes_library
 from wgsextract_cli.api._specs.data import DataCheckParams, DataStatusParams
+from wgsextract_cli.api._specs.ref import RefStatusParams, resolve_mygenomes_library
 from wgsextract_cli.core import (
     acmg_data,
     ancestry_reference,

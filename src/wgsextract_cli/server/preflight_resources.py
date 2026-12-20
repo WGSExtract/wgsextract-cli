@@ -579,7 +579,7 @@ def _single(
             )
             return None
         if params.scatter and reference is not None:
-            from wgsextract_cli.commands.vcf.gatk_scatter import scatter_intervals
+            from wgsextract_cli.commands.call.gatk_scatter import scatter_intervals
 
             kwargs["gatk_workers"] = len(
                 scatter_intervals(reference, region, str(threads))
