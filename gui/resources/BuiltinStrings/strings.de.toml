@@ -1187,6 +1187,7 @@
 "next.data.field.checkpoint" = "Eigener Modell-Checkpoint"  # i18n-source-hash:3cd66429
 "next.data.field.chunk-size" = "Blockgröße für lange Reads"  # i18n-source-hash:d4edaf94
 "next.data.field.chunk-size-help" = "Nanopore- oder PacBio-Eingaben werden in Abschnitten dieser Größe ausgerichtet, die fortgesetzt werden können und temporäre Dateien begrenzen. 0 richtet in einem Durchgang aus. Erfordert eine sortierte, indizierte Eingabe und minimap2 und wird ignoriert, wenn FASTQs behalten werden oder bonefish verwendet wird."  # i18n-source-hash:d18fa8c0
+"next.data.field.cnv-bin-size-help" = "Gilt nur für CNVpytor. Der Standardwert beträgt 10.000 Basen; der Wert muss ein positives Vielfaches von 100 sein."  # i18n-source-hash:dbf7c7b6
 "next.data.field.cnv-caller" = "Kopienzahl-Caller"  # i18n-source-hash:efaceb55
 "next.data.field.cnv-long-read-help" = "Verwendet Spectre für Kopienzahl-Analysen von Long-Read-Daten."  # i18n-source-hash:de1afee2
 "next.data.field.cnv-ploidy" = "CNV-Basis-Kopienzahl"  # i18n-source-hash:90b6da3a

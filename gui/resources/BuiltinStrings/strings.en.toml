@@ -1187,6 +1187,7 @@
 "next.data.field.checkpoint" = "Custom model checkpoint"
 "next.data.field.chunk-size" = "Long-read chunk size"
 "next.data.field.chunk-size-help" = "Nanopore or PacBio input is aligned in chunks of this size, which can resume and limit temporary files. 0 aligns in one pass. Needs sorted, indexed input and minimap2, and is ignored when keeping FASTQs or using bonefish."
+"next.data.field.cnv-bin-size-help" = "Applies only to CNVpytor. Defaults to 10,000 bases; must be a positive multiple of 100."
 "next.data.field.cnv-caller" = "Copy-number caller"
 "next.data.field.cnv-long-read-help" = "Uses Spectre for copy-number calling on long-read data."
 "next.data.field.cnv-ploidy" = "CNV baseline copies"

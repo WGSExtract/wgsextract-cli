@@ -321,6 +321,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
 
 // Operation-specific detail for field names that mean the same in every operation.
 export const operationRefinements: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  "call/cnv": {
+    bin_size: ["next.data.field.bin-size", "next.data.field.cnv-bin-size-help"],
+  },
   "qc/segments": {
     input2: ["next.data.recipe.second-single-sample-vcf"],
   },

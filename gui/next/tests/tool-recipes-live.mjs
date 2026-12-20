@@ -39,10 +39,20 @@ const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
   "call/cnv.vcf_input": {
-    label: [/variant file/i],
-    help: [/optionally/i, /snv vcf/i, /allele.frequency/i, /loss.of.heterozygosity/i, /cnvpytor/i, /spectre/i],
+    label: [/^Variant file$/],
+    help: [
+      /^Optionally choose an SNV VCF for allele-frequency and loss-of-heterozygosity analysis with CNVpytor or Spectre\.$/,
+    ],
   },
-  "call/cnv.long_read": { label: [/long.read data/i], help: [/spectre/i, /copy.number/i] },
+  "call/cnv.long_read": {
+    label: [/^Long-read data$/],
+    help: [/^Uses Spectre for copy-number calling on long-read data\.$/],
+  },
+  "call/cnv.bin_size": {
+    label: [/^Bin size \(bases\)$/],
+    help: [/^Applies only to CNVpytor\. Defaults to 10,000 bases; must be a positive multiple of 100\.$/],
+  },
+  "call/all.cnv_caller": { label: [/^Copy-number caller$/] },
   "reads/merge.sample": outputSample,
   "reads/convert.sample": outputSample,
   "reads/convert.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
@@ -417,6 +427,15 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
           `Live API enum ${op}.${field.name}=${value} is missing a humanised label`
         );
         checkLabel(choiceLabel(value, { op, field: field.name }), `enum ${op}.${field.name}=${value}`);
+        if ((op === "call/cnv" && field.name === "caller") || (op === "call/all" && field.name === "cnv_caller")) {
+          const expectedLabels = { cnvpytor: "CNVpytor", spectre: "Spectre" };
+          if (Object.hasOwn(expectedLabels, value))
+            assert.equal(
+              choiceLabel(value, { op, field: field.name }),
+              expectedLabels[value],
+              `${op}.${field.name}=${value}`
+            );
+        }
       }
     }
     const compat = recipeCompatibility(op, description.params);

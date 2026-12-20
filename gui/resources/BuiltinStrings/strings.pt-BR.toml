@@ -1187,6 +1187,7 @@
 "next.data.field.checkpoint" = "Checkpoint de modelo personalizado"  # i18n-source-hash:3cd66429
 "next.data.field.chunk-size" = "Tamanho do bloco de leituras longas"  # i18n-source-hash:d4edaf94
 "next.data.field.chunk-size-help" = "Entradas Nanopore ou PacBio são alinhadas em blocos deste tamanho, que podem ser retomados e limitam os arquivos temporários. 0 alinha em uma única passagem. Requer entrada ordenada e indexada e o minimap2, e é ignorado ao manter os FASTQs ou usar o bonefish."  # i18n-source-hash:d18fa8c0
+"next.data.field.cnv-bin-size-help" = "Aplica-se somente ao CNVpytor. O padrão é 10.000 bases; o valor deve ser um múltiplo positivo de 100."  # i18n-source-hash:dbf7c7b6
 "next.data.field.cnv-caller" = "Detector do número de cópias"  # i18n-source-hash:efaceb55
 "next.data.field.cnv-long-read-help" = "Usa Spectre para detectar variações no número de cópias em dados de leituras longas."  # i18n-source-hash:de1afee2
 "next.data.field.cnv-ploidy" = "Cópias basais de CNV"  # i18n-source-hash:90b6da3a
