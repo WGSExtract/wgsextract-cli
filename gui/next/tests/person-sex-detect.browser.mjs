@@ -324,11 +324,14 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
 
     await page.getByText("Determining sample sex…").waitFor({ state: "visible" });
+    assert.equal(await page.locator(".person-sex-value svg").count(), 0);
     assert.equal(ctrl.detectRequests.length, 1);
     assert.deepEqual(ctrl.detectRequests[0].params, { input: "/data/byron/byron.cram" });
 
     ctrl.releasePending();
     await page.getByText(/Sample sex:\s*Male/i).waitFor({ state: "visible" });
+    assert.equal(await page.locator(".person-sex-value .lucide-mars").count(), 1);
+    assert.equal(await page.locator(".person-sex-value svg").getAttribute("aria-hidden"), "true");
     await page.getByText("Determining sample sex…").waitFor({ state: "hidden" });
     // Provenance is tucked inside the Sample sex source tooltip, and button switches to Redetermine.
     assert.equal(
@@ -363,6 +366,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     // 2. Claire (declared Female): NO auto-detection; manual click keeps declared Female authoritative.
     await page.goto(`${url}/next/people/${slugFor(declaredId)}`);
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
+    assert.equal(await page.locator(".person-sex-value .lucide-venus").count(), 1);
     assert.equal(
       await page
         .locator(".person-sex-fact")

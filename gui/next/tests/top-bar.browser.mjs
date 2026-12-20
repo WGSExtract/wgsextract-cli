@@ -9,7 +9,7 @@ for (const width of [1512, 390]) {
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width, height: 700 }, colorScheme: "dark" });
     const personId = "annotation-person";
-    await page.route("**/v1/library?*", (route) =>
+    await page.route("**/v1/library*", (route) =>
       route.fulfill({
         json: {
           version: "1",

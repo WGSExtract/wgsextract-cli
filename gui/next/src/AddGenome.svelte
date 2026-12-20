@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SexValue from "./components/SexValue.svelte";
   import { formatList, message, plural } from "./locale.ts";
   import { onMount, tick, untrack } from "svelte";
   import { Plus, Upload } from "@lucide/svelte";
@@ -498,7 +499,7 @@
                 </div>
                 <div>
                   <dt>{text.sex}</dt>
-                  <dd>{file?.sex ?? text.notChecked}</dd>
+                  <dd><SexValue value={file?.sex} label={file?.sex ?? text.notChecked} /></dd>
                 </div>
               </dl>
               {#if members.length === 2}<p class="file-path">{text.pairedReads}</p>{/if}
