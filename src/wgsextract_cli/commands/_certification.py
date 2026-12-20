@@ -340,7 +340,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         "consensus hfasta": tested(
             "2026-12-16",
             "test_hfasta.py",
-            "Guaranteed-haploid single-contig .hfna/.hfna.gz generation for chrM and chrY from BAM, gVCF/VCF, and dFASTA covering SNVs, deletions, anchored insertions, female chrY safeguards, and inspect metadata.",
+            "Guaranteed-haploid single-contig .hfna/.hfna.gz generation for chrM and chrY from BAM, gVCF/VCF, and cFASTA covering SNVs, deletions, anchored insertions, female chrY safeguards, and inspect metadata.",
         ),
         "consensus mt": tested(
             "2026-11-25",

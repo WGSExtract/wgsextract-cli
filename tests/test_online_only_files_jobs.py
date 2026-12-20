@@ -617,7 +617,7 @@ def test_2181_reads_extract_online_only_bed_admission_and_controls(
         assert attempts == []
 
 
-def test_consensus_hfasta_discovers_online_only_dfasta_header_reference(
+def test_consensus_hfasta_discovers_online_only_cfasta_header_reference(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from wgsextract_cli.api._specs.consensus import ConsensusHfastaParams
@@ -630,7 +630,7 @@ def test_consensus_hfasta_discovers_online_only_dfasta_header_reference(
     ref_fai.write_bytes(b"chrM\t10\t6\t10\t11\n")
 
     for input_name, offline_target in (
-        ("sample.dfna", ref_fa),
+        ("sample.cfa", ref_fa),
         ("sample.fa", ref_fai),
     ):
         source = tmp_path / input_name

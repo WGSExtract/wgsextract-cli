@@ -273,14 +273,14 @@ class ConsensusHfastaParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class ConsensusToGvcfParams(Params):
-    """Convert a ``.dfna`` / ``.hfna`` consensus FASTA back into a bgzipped,
+    """Convert a ``.cfa`` / ``.hfna`` consensus FASTA back into a bgzipped,
     tabix-indexed gVCF (``<stem>.g.vcf.gz`` + ``.tbi``).
     """
 
     COMMAND = "consensus to-gvcf"
 
     input: Path = input_param(
-        "Input consensus FASTA (.dfna, .hfna, or .fa, optionally .gz)."
+        "Input consensus FASTA (.cfa, .bfa, .hfna, or .fa, optionally .gz)."
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")

@@ -546,7 +546,7 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 					continue
 				}
 
-				// VCF-only suffix filter: skip BAM/CRAM/GVCF/FASTQ/DFASTA/RAW/TXT/CSV/TSV/ZIP
+				// VCF-only suffix filter: skip BAM/CRAM/GVCF/FASTQ/CFASTA/RAW/TXT/CSV/TSV/ZIP
 				// and all other non-VCF files without ever opening them or calling HTS sniffers.
 				suffixKind, needsContent := ClassifyBySuffix(name)
 				if suffixKind != KindVCF || needsContent {

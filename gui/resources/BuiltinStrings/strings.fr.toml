@@ -5485,7 +5485,7 @@
 "next.tools.multiSources.readsMerge.accepts" = "un BAM ou CRAM trié par coordonnées"  # i18n-source-hash:74feb056
 "next.tools.multiSources.readsMerge.guidance" = "Choisissez des lectures de la même personne, alignées sur la même référence."  # i18n-source-hash:ede8bdf4
 "next.tools.multiSources.readsMerge.title" = "Fichiers de lectures à fusionner"  # i18n-source-hash:413d8855
-"next.tools.multiSources.relate.accepts" = "un BAM ou CRAM indexé, un VCF, un dFASTA ou une esquisse .somalier"  # i18n-source-hash:a831ede7
+"next.tools.multiSources.relate.accepts" = "un BAM ou CRAM indexé, un VCF, un cFASTA ou une esquisse .somalier"  # i18n-source-hash:009460b7
 "next.tools.multiSources.relate.guidance" = "Choisissez au moins deux échantillons. Vous pouvez utiliser un VCF conjoint ou ajouter une esquisse .somalier d’une exécution précédente."  # i18n-source-hash:817484ba
 "next.tools.multiSources.relate.title" = "Quels génomes ?"  # i18n-source-hash:13ec8ddb
 "next.tools.multiSources.signCreate.accepts" = "un fichier ou un dossier"  # i18n-source-hash:00e20967

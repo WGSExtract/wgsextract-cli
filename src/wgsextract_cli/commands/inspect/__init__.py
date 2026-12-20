@@ -39,7 +39,7 @@ def run_inspect(params: InspectParams, *, as_csv: bool = False) -> None:
     elif kind == "vcf":
         run_vcf_info(params)
     elif kind in ("cfasta", "hfasta"):
-        from wgsextract_cli.commands.inspect.dfasta import run_raw_info
+        from wgsextract_cli.commands.inspect.cfasta import run_raw_info
 
         run_raw_info(params)
     result = current_result()

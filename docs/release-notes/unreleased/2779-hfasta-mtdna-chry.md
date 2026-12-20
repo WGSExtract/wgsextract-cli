@@ -3,7 +3,7 @@
 - Added `wgsextract consensus hfasta` (`api.consensus.hfasta`) to build
   indexed single-contig guaranteed-haploid consensus FASTA files
   (`.hfna` / `.hfna.gz` + `.fai` / `.gzi`) for `chrM` (`--target mt`) and
-  `chrY` (`--target y`) from BAM/CRAM alignments, gVCF/VCF/BCF, or `.dfna`
+  `chrY` (`--target y`) from BAM/CRAM alignments, gVCF/VCF/BCF, or `.cfa`
   inputs, preserving insertions and deletions without diploid IUPAC ambiguity
   overhead and warning when `chrY` is requested on a female sample
   ([#2779, hFASTA format for mtDNA and chrY](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).

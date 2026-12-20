@@ -217,7 +217,7 @@ def render_cfasta_info_text(summary: CfastaInfoSummary) -> str:
     banner = (
         "*** HAPLOID CONSENSUS FASTA (.hfna) SUMMARY ***"
         if summary.is_haploid
-        else "*** DIPLOID CONSENSUS FASTA (.dfna) SUMMARY ***"
+        else "*** CONSENSUS FASTA (.cfa) SUMMARY ***"
     )
     lines = [
         banner,
@@ -378,7 +378,7 @@ def render_cfasta_info_body_html(summary: CfastaInfoSummary) -> str:
     heading = (
         "Haploid Consensus FASTA (.hfna) Summary"
         if summary.is_haploid
-        else "Diploid Consensus FASTA (.dfna) Summary"
+        else "Consensus FASTA (.cfa) Summary"
     )
     sections = [
         '<section class="cfa-card">',
@@ -415,7 +415,7 @@ def render_cfasta_info_body_html(summary: CfastaInfoSummary) -> str:
                 )
             sections.append(
                 "<h3>Contigs</h3>"
-                '<table class="dfna-table"><thead><tr>'
+                '<table class="cfa-table"><thead><tr>'
                 "<th>Contig</th><th>Length</th><th>Called</th><th>Called %</th>"
                 "<th>Unread (N)</th><th>Unread %</th><th>Deletions</th>"
                 "<th>Insertions</th><th>Ploidy</th>"
@@ -440,7 +440,7 @@ def render_cfasta_info_body_html(summary: CfastaInfoSummary) -> str:
                 )
             sections.append(
                 "<h3>Contigs</h3>"
-                '<table class="dfna-table"><thead><tr>'
+                '<table class="cfa-table"><thead><tr>'
                 "<th>Contig</th><th>Length</th><th>Called</th><th>Called %</th>"
                 "<th>Het SNV</th><th>Het %</th><th>Het Del</th><th>Hom Del</th>"
                 "<th>Insertions</th><th>Ploidy</th>"

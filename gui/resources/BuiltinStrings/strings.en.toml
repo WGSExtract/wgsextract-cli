@@ -5485,7 +5485,7 @@
 "next.tools.multiSources.readsMerge.accepts" = "a coordinate-sorted BAM or CRAM"
 "next.tools.multiSources.readsMerge.guidance" = "Choose reads from the same person, aligned to the same reference."
 "next.tools.multiSources.readsMerge.title" = "Read files to merge"
-"next.tools.multiSources.relate.accepts" = "an indexed BAM or CRAM, a VCF, a dFASTA, or a .somalier sketch"
+"next.tools.multiSources.relate.accepts" = "an indexed BAM or CRAM, a VCF, a cFASTA, or a .somalier sketch"
 "next.tools.multiSources.relate.guidance" = "Choose at least two samples. You can use a joint VCF or add a .somalier sketch from an earlier run."
 "next.tools.multiSources.relate.title" = "Whose genomes?"
 "next.tools.multiSources.signCreate.accepts" = "a file or folder"

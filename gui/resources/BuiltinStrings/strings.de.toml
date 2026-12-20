@@ -5485,7 +5485,7 @@
 "next.tools.multiSources.readsMerge.accepts" = "eine nach Koordinaten sortierte BAM- oder CRAM-Datei"  # i18n-source-hash:74feb056
 "next.tools.multiSources.readsMerge.guidance" = "Wählen Sie Reads derselben Person, die an derselben Referenz ausgerichtet sind."  # i18n-source-hash:ede8bdf4
 "next.tools.multiSources.readsMerge.title" = "Zusammenzuführende Read-Dateien"  # i18n-source-hash:413d8855
-"next.tools.multiSources.relate.accepts" = "eine indizierte BAM- oder CRAM-Datei, eine VCF-, eine dFASTA- oder eine .somalier-Skizze"  # i18n-source-hash:a831ede7
+"next.tools.multiSources.relate.accepts" = "eine indizierte BAM- oder CRAM-Datei, eine VCF-, eine cFASTA- oder eine .somalier-Skizze"  # i18n-source-hash:009460b7
 "next.tools.multiSources.relate.guidance" = "Wählen Sie mindestens zwei Proben aus. Sie können eine gemeinsame VCF-Datei verwenden oder eine .somalier-Skizze aus einem früheren Lauf hinzufügen."  # i18n-source-hash:817484ba
 "next.tools.multiSources.relate.title" = "Wessen Genome?"  # i18n-source-hash:13ec8ddb
 "next.tools.multiSources.signCreate.accepts" = "eine Datei oder ein Ordner"  # i18n-source-hash:00e20967

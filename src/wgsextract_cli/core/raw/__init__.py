@@ -57,7 +57,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "GvcfToFastaStats": (".gvcf_to_fasta", "GvcfToFastaStats"),
     "gvcf_to_consensus_fasta": (".gvcf_to_fasta", "gvcf_to_consensus_fasta"),
     "GvcfToHfastaStats": (".gvcf_to_hfasta", "GvcfToHfastaStats"),
-    "cfasta_to_haploid_fasta": (".gvcf_to_hfasta", "dfasta_to_haploid_fasta"),
+    "cfasta_to_haploid_fasta": (".gvcf_to_hfasta", "cfasta_to_haploid_fasta"),
     "gvcf_to_haploid_fasta": (".gvcf_to_hfasta", "gvcf_to_haploid_fasta"),
     "CFASTA_SUFFIXES": (".reader", "CFASTA_SUFFIXES"),
     "HFASTA_SUFFIXES": (".reader", "HFASTA_SUFFIXES"),
@@ -116,7 +116,7 @@ if TYPE_CHECKING:
         GvcfToHfastaStats as GvcfToHfastaStats,
     )
     from .gvcf_to_hfasta import (
-        dfasta_to_haploid_fasta as cfasta_to_haploid_fasta,
+        cfasta_to_haploid_fasta as cfasta_to_haploid_fasta,
     )
     from .gvcf_to_hfasta import (
         gvcf_to_haploid_fasta as gvcf_to_haploid_fasta,

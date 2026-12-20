@@ -41,7 +41,7 @@ absent records stay unknown. Explicit no-calls are never inferred reference.
 
 gVCFs are not supported: reference and no-call blocks need separate
 qualification. This first version accepts VCF only, not microarray RAW,
-dFASTA, BAM or CRAM. It makes no relationship estimate or cM claim. Genetic
+cFASTA, BAM or CRAM. It makes no relationship estimate or cM claim. Genetic
 maps are follow-up work in #2162. Original Chromato data and source-dependent
 parity tests are left out while their attribution question (#2172) is open.
 Real genome-versus-microarray qualification has not been completed.
