@@ -4,7 +4,7 @@
 "sidebar.groups.fastq" = "FASTQ"
 "sidebar.groups.bam" = "BAM / CRAM"
 "sidebar.groups.vcf" = "VCF / gVCF"
-"sidebar.groups.raw" = "RAW"
+"sidebar.groups.raw" = "RAW / cFASTA"
 "setup.xcode-command-line-tools.label" = "Verify or install Xcode Command Line Tools"
 "setup.pixi.label" = "Check for pre-installed Pixi & MSYS2"
 "actions.settings.report-issue.setup-required" = "This report needs WGS Extract tools, which setup installs. Until setup has finished, use Report a Problem in the Setup section."
