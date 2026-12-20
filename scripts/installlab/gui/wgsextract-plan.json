@@ -181,7 +181,7 @@
       "id": "mt_haplo",
       "kind": "action",
       "pageID": "info-bam",
-      "sectionID": "haplogroup-analysis",
+      "sectionID": "haplogroup-analysis-mt",
       "actionID": "run-haplogrep",
       "timeoutSeconds": 3600,
       "inputs": {

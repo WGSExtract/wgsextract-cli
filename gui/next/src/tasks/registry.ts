@@ -197,7 +197,8 @@ export const tasks: readonly TaskDefinition[] = [
       page: "dna-test",
       parts: [{ tool: "microarray" }],
       top: 1,
-      aliases: "Generate Microarray files dna test raw data 23andme ancestrydna ftdna gedmatch myheritage living dna",
+      aliases:
+        "Microarray RAW Generate Microarray files dna test raw data 23andme ancestrydna ftdna gedmatch myheritage living dna",
     },
     "next.tasks.microarray.name",
     "next.tasks.microarray.about"
@@ -259,7 +260,7 @@ export const tasks: readonly TaskDefinition[] = [
       page: "ancestry",
       parts: [{ tool: "y-haplogroup" }, { tool: "mt-haplogroup" }, { tool: "y-str" }, { tool: "ancestry-proportions" }],
       top: 2,
-      aliases: "Ancestral Roots Haplogroup Analysis admixture yleaf haplogrep paternal maternal lineage",
+      aliases: "Origins Ancestral Roots Haplogroup Analysis admixture yleaf haplogrep paternal maternal lineage",
     },
     "next.tasks.haplogroups.name",
     "next.tasks.haplogroups.about"

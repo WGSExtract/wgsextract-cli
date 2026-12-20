@@ -182,14 +182,11 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
             const listing = await browse("/v1/browse?picker=1&files=all", request.signal);
             if (request.signal.aborted || seq !== loadSeq) return;
             const dirEntries = listing.entries.filter((entry) => entry.kind === "directory");
-            if (!directory && dirEntries.length > 0) {
-                const normDefault = String(defaultPath ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
-                const matchedRoot = normDefault
-                    ? dirEntries.find((entry) => normDefault === entry.name || normDefault.endsWith(`/${entry.name}`) || normDefault.includes(`/${entry.name}/`))
-                    : undefined;
-                const autoRoot = matchedRoot ?? (dirEntries.length === 1 ? dirEntries[0] : undefined);
-                if (autoRoot) {
-                    await load([autoRoot]);
+            if (!directory && dirEntries.length > 0 && defaultPath) {
+                const normDefault = String(defaultPath).replace(/\\/g, "/").replace(/\/+$/, "");
+                const matchedRoot = dirEntries.find((entry) => normDefault === entry.name || normDefault.endsWith(`/${entry.name}`) || normDefault.includes(`/${entry.name}/`));
+                if (matchedRoot) {
+                    await load([matchedRoot]);
                     return;
                 }
             }

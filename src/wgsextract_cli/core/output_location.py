@@ -115,13 +115,16 @@ def writable_directory(folder: Path) -> bool:
 
 
 def reports_dir_for(outdir: PathInput) -> Path:
-    """Subfolder for user-readable reports and result cards inside ``outdir``.
+    """Subfolder for user-readable reports and result cards inside ``WGSEv6/``.
 
-    Leaves ``outdir`` strictly for generated bioinformatic genome files while
-    avoiding nested ``reports/reports/`` when ``outdir`` is already ``reports``.
+    When ``outdir`` is a default ``WGSEv6/`` (or legacy ``wgse/``) folder,
+    routes user-readable reports and cards to ``WGSEv6/reports/`` so the main
+    output folder stays dedicated to generated bioinformatic genome files.
+    When the caller passed an explicit custom ``--outdir``, respects it
+    directly.
     """
     base = Path(expand_path(fspath(outdir)))
-    return base if base.name == REPORTS_DIR else base / REPORTS_DIR
+    return base / REPORTS_DIR if base.name.lower() in _OUTPUT_FOLDERS else base
 
 
 def default_output_directory(values: Iterable[object]) -> Path | None:

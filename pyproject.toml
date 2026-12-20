@@ -129,7 +129,6 @@ ignore = [
 "src/wgsextract_cli/core/pgx_context.py" = ["UP036"]
 "src/wgsextract_cli/core/pharmgkb.py" = ["UP017"]
 "src/wgsextract_cli/core/pinned_folder.py" = ["UP043"]
-"src/wgsextract_cli/core/raw/dfasta_targets.py" = ["UP047"]
 "src/wgsextract_cli/core/ref_library/segmented.py" = ["UP017"]
 "src/wgsextract_cli/core/release_recheck.py" = ["UP017"]
 "src/wgsextract_cli/core/result_files.py" = ["UP017"]

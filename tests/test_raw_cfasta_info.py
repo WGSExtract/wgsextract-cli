@@ -116,7 +116,7 @@ def test_raw_info_fast_and_detailed_and_cli_routing(
         "inspect", "--input", str(cfa), "--detailed", "--outdir", str(cli_out)
     )
     out = capsys.readouterr().out
-    assert "DIPLOID CONSENSUS FASTA (.cfa) SUMMARY" in out
+    assert "CONSENSUS FASTA (.cfa) SUMMARY" in out
     assert "Integrity:   OK" in out
     assert (cli_out / "sample_cfasta_info.html").is_file()
 

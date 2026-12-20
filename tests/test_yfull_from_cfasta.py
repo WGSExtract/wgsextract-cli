@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from wgsextract_cli.commands._extract_yfull import y_mt_from_cfasta, y_mt_from_gvcf
+from wgsextract_cli.commands.reads._yfull import y_mt_from_cfasta, y_mt_from_gvcf
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 from wgsextract_cli.core.results import current_result
 

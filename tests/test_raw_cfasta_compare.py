@@ -252,7 +252,7 @@ def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
     assert ("outdir", f1.parent / "WGSEv6") in list(default_params.implied_paths())
     res_default = api.consensus.compare(default_params)
     assert res_default.exit_code == 0
-    assert (f1.parent / "WGSEv6" / "f1_vs_f2_mismatches.tsv").is_file()
+    assert (f1.parent / "WGSEv6" / "reports" / "f1_vs_f2_mismatches.tsv").is_file()
 
     # 4. Microarray: PAR/indel/hg18 build mismatch, unknown --region error, zero-overlap contig omitted.
     chip = tmp_path / "chip_b36.txt"
