@@ -199,6 +199,13 @@ with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference 
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 
+To read a CRAM, `inspect` finds its reference genome in the reference library;
+with no `reference_library` setting, that is the library `ref get` installs
+into and `ref list` shows. `--ref` takes a FASTA, a library folder or a genome
+ID from `ref list`, such as `--ref hs37d5`. A genome ID that doesn't match the
+alignment fails and names the genome it was aligned to. A `--ref` value that is
+none of these fails before any cached metrics are shown.
+
 `qc coverage --bins` replaces the normal summary with per-contig
 counts/fractions at depth **0 / 1–3 / 4–7 / 8+**, also written to
 `<input>_coverage_bins.tsv`. It includes unread contigs; `--region` makes
