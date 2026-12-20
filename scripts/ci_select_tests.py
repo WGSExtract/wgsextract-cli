@@ -648,7 +648,7 @@ ARM64_PLATFORM_PREFIXES = (
     "tests/fixtures/imputation_hg002/",
     ".github/actions/setup-pixi/",
     "src/wgsextract_cli/commands/alignment/",
-    "src/wgsextract_cli/commands/vcf/clair3",
+    "src/wgsextract_cli/commands/call/clair3",
     "src/wgsextract_cli/commands/vcf/deepvariant",
     "src/wgsextract_cli/core/alignment/",
     "src/wgsextract_cli/core/native_",

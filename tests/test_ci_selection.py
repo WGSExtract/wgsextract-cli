@@ -4196,3 +4196,31 @@ def test_2836_reference_dataset_modules_select_behavior_consumers(
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        ("src/wgsextract_cli/commands/call/clair3.py", "tests/test_clair3.py"),
+        (
+            "src/wgsextract_cli/commands/call/clair3_models.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/clair3_runtime.py",
+            "tests/test_clair3_mps.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/clair3_readiness.py",
+            "tests/test_deps_ready_callers.py",
+        ),
+    ],
+)
+def test_2836_clair3_task_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+    assert arm64_platform_relevant([path])

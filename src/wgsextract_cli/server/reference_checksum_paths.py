@@ -365,14 +365,14 @@ def _indexed_verification_paths(field: str, dest: Path) -> Iterator[tuple[str, P
 
 
 def _clair3_paths(params: VcfClair3Params) -> Iterator[Path]:
-    from wgsextract_cli.commands.vcf.clair3_models import (
+    from wgsextract_cli.commands.call.clair3_models import (
         MODEL_FILES,
         bundled_models_dir,
         choose_model,
         model_chemistry,
         resolve_model,
     )
-    from wgsextract_cli.commands.vcf.clair3_runtime import MPS_CLAIR3
+    from wgsextract_cli.commands.call.clair3_runtime import MPS_CLAIR3
     from wgsextract_cli.core.alignment.cram_header import read_cram_header
     from wgsextract_cli.core.artifact_facts import read_header
     from wgsextract_cli.core.dependencies import get_tool_path

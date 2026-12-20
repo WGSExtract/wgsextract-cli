@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
+from wgsextract_cli.commands.call.clair3_readiness import gpu_item
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.containers import docker_info
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
@@ -41,7 +42,6 @@ from wgsextract_cli.core.readiness.model import (
 )
 from wgsextract_cli.core.utils import WGSExtractError
 
-from .clair3_readiness import gpu_item
 from .deepvariant import (
     _ULTIMA_GPU_SETUP,
     _gpu_model,

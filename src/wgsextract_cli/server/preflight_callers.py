@@ -139,7 +139,7 @@ def caller_diagnostics(
             except WGSExtractError as error:
                 issues.append(_issue("caller_backend_incompatible", "gpu", str(error)))
         elif isinstance(params, VcfClair3Params):
-            from wgsextract_cli.commands.vcf.clair3_readiness import clair3_items
+            from wgsextract_cli.commands.call.clair3_readiness import clair3_items
 
             issues.extend(
                 _family_issues(
