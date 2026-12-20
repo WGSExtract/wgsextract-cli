@@ -17,16 +17,13 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import (
-    atomic_fixture_cache,
-    bgzip_index_fast,
-    shared_basetemp_cache,
-)
+from tests.vep_pgs_helpers import atomic_fixture_cache, bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core.results import manifest_path_for
 from wgsextract_cli.core.utils import UsageError, run_command

@@ -4196,3 +4196,54 @@ def test_2836_reference_dataset_modules_select_behavior_consumers(
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/core/dependency_checks.py",
+        "src/wgsextract_cli/core/dev_download_cache.py",
+        "src/wgsextract_cli/core/haplogrep_config.py",
+    ],
+)
+def test_2606_fixture_cache_paths_do_not_select_unrelated_helper_consumers(
+    path: str,
+) -> None:
+    """Cache-path users no longer import tool checks via VEP fixtures."""
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert "tests/test_vep_pgs_helpers.py" in selected
+    assert {
+        "tests/test_build_mockup_previews.py",
+        "tests/test_ci_bugfix_red_green.py",
+        "tests/test_ci_capacity.py",
+        "tests/test_ci_changes.py",
+        "tests/test_ci_impact_fetch.py",
+        "tests/test_ci_landing.py",
+        "tests/test_ci_required.py",
+        "tests/test_ci_test_usefulness.py",
+        "tests/test_install_platform.py",
+        "tests/test_mockup_hosted_storage.py",
+        "tests/test_mockup_hosting.py",
+        "tests/test_mockup_local_push.py",
+        "tests/test_mockup_review_edges.py",
+        "tests/test_mockup_review_server.py",
+        "tests/test_policy_core.py",
+        "tests/test_standalone_source_verification.py",
+    }.isdisjoint(selected)
+
+
+def test_2606_fixture_cache_paths_preserve_all_importing_tests() -> None:
+    graph = import_graph(ROOT)
+    helper = "tests.fixture_cache_paths"
+    assert graph.reaches(helper, imports_only=True) == {"tests", helper}
+    consumers = {
+        file.relative_to(ROOT).as_posix()
+        for module, file in graph.files.items()
+        if file.name.startswith("test_")
+        and helper in graph.reaches(module, imports_only=True)
+    }
+    assert "tests/test_ci_capacity.py" in consumers
+    selected = select_tests(["tests/fixture_cache_paths.py"], repository=ROOT)
+    assert isinstance(selected, list)
+    assert consumers <= set(selected)

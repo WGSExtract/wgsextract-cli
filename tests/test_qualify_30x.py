@@ -62,7 +62,7 @@ def _cached_job_dir(
     job_name: str,
     build: Callable[[Path], None],
 ) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "qualify-30x-jobs")
     entry = cache_root / f"{job_name}-{_qualify_sources_digest()}"
@@ -87,7 +87,7 @@ def _cached_job_dir(
 
 @pytest.fixture(scope="module")
 def _pwsh_env(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache = shared_basetemp_cache(tmp_path_factory, "qualify-30x-pwsh-xdg")
     cache.mkdir(parents=True, exist_ok=True)
@@ -502,8 +502,8 @@ def test_798_missing_process_metadata_keeps_logs_exit_status_and_evidence(
 def _cached_smoke_fixture(
     tmp_path_factory: pytest.TempPathFactory, dest_fixture: Path
 ) -> tuple[Path, Path, Path]:
+    from tests.fixture_cache_paths import shared_basetemp_cache
     from tests.htslib_helpers import sam_to_bam, write_fasta
-    from tests.vep_pgs_helpers import shared_basetemp_cache
     from wgsextract_cli.core.reference_processing import install_ploidy_files
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "qualify-30x-smoke-fixture")

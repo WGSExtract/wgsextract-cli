@@ -12,14 +12,11 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_ybrowse import mini_snapshot
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vep_pgs_helpers import (
-    atomic_fixture_cache,
-    bgzip_index_fast,
-    shared_basetemp_cache,
-)
+from tests.vep_pgs_helpers import atomic_fixture_cache, bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.core import ybrowse

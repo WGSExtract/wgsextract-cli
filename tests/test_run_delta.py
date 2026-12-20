@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.test_release_recheck_delta import (
     NOVEMBER,
@@ -21,7 +22,6 @@ from tests.test_release_recheck_delta import (
 )
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_lazy_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.file_lock import build_lock
 

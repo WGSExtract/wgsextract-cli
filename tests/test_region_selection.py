@@ -344,7 +344,7 @@ def tiny_bam(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> str:
     """Build and cache ``tiny.bam`` locally with explicit LF binary SAM writes."""
     if not get_tool_path("samtools"):
         pytest.skip("samtools not available")
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, "region-selection-tiny-bam")
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -421,7 +421,7 @@ def _cached_snp_bam_sample(
     contig: str = "chr1",
 ) -> Namespace:
     """Build and cache ``snp_sample``'s FASTA + indexed BAM under basetemp (no CRAM)."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     rng = random.Random(7)
     ref_seq = "".join(rng.choice("ACGT") for _ in range(3000))

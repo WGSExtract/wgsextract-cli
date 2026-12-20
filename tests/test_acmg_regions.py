@@ -14,6 +14,7 @@ import pytest
 
 from tests.acmg_test_helpers import copy_built_acmg_library, put_fastvep_on_path
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.test_ref_acmg_data import (
     FIXTURES,
@@ -32,7 +33,7 @@ from tests.tool_version_cache import (
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
-from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path

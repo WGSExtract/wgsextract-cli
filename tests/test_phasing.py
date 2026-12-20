@@ -701,7 +701,7 @@ def _write_calls(path: Path, samples: tuple[str, ...] = ("HG002",)) -> Path:
 @pytest.fixture(scope="module")
 def aligned(tmp_path_factory) -> tuple[Path, Path]:
     """(BAM, reference): the fixture reads through `wgsextract reads align`."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "phasing-fixtures")
     entry = cache_root / "aligned-hg002"
@@ -1145,7 +1145,7 @@ HLA = "HLA-A*01:01:01:01"
 def two_contigs(aligned, tmp_path_factory) -> tuple[Path, Path]:
     """(BAM, reference): the reads split between chr20 and an hs38DH-style
     HLA contig holding the same sequence, as a two-contig genome."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     bam, ref = aligned
     cache_root = shared_basetemp_cache(tmp_path_factory, "phasing-fixtures")

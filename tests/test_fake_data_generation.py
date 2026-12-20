@@ -17,10 +17,11 @@ from typing import Any
 import pytest
 
 from tests.fakes.in_process_callers import _CompletedProcess
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.commands import qc as qc_entry
 from wgsextract_cli.commands.qc import bam_writer, fake_data, fake_data_cmd
 from wgsextract_cli.core import process_registry

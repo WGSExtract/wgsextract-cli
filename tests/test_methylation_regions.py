@@ -345,7 +345,7 @@ def test_1293_promoter_choice_and_strand_windows():
 
 
 def _cached_island_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-regions-refs")
     entry = cache_root / "island"
@@ -418,7 +418,7 @@ def island_params(tmp_path, tmp_path_factory):
 
 
 def _cached_imprinted_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-regions-refs")
     entry = cache_root / "imprinted"

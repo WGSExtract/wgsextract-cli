@@ -24,11 +24,11 @@ import pytest
 
 from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, snp_sample, write_fasta
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import tools
 from wgsextract_cli.commands.vcf import deepvariant_readiness
 from wgsextract_cli.core import dependency_checks, pixi_lock

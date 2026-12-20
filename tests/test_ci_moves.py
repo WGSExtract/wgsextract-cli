@@ -49,7 +49,7 @@ def _template_root() -> Path:
 
 @pytest.fixture(scope="module", autouse=True)
 def _shared_move_templates(tmp_path_factory: pytest.TempPathFactory) -> None:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     global _SHARED_CACHE_DIR, _INIT_TEMPLATE, _DEFAULT_MOVED_TEMPLATE
     _SHARED_CACHE_DIR = shared_basetemp_cache(tmp_path_factory, "ci-moves")

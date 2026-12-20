@@ -19,10 +19,10 @@ from scripts import output_contract_surface as surface
 from scripts import output_contracts as contracts
 from scripts.output_contract_surface import Finding
 from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_trio_vcfs import _trio
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, snp_sample, vcf_body
 from tests.session_probe_cache import install_session_probe_cache
 from tests.test_parabricks import gpu as gpu
@@ -20,7 +21,6 @@ from tests.test_vep_run import _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import containers, parabricks, process_registry, utils
 from wgsextract_cli.core.atomic_output import output_publication_scope

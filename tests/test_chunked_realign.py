@@ -173,7 +173,7 @@ def _install_fast_samtools_queries(
     from wgsextract_cli.core.dependencies import get_tool_path
 
     if tmp_path_factory is not None:
-        from tests.vep_pgs_helpers import shared_basetemp_cache
+        from tests.fixture_cache_paths import shared_basetemp_cache
 
         _DICT_CACHE_DIR = shared_basetemp_cache(
             tmp_path_factory, "chunked-realign-dict"
@@ -303,7 +303,7 @@ def _session_cache_entry(
     final published path is written directly under ``build_lock`` before
     publishing the ``complete`` marker.
     """
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, namespace)
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]

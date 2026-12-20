@@ -25,6 +25,7 @@ from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.fakes.pixi import _read_checkout_sizes
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, require_runnable, snp_sample
 from tests.test_clair3 import (
     CORE_TOOLS,
@@ -52,7 +53,6 @@ from tests.test_deepvariant import (
 from tests.test_deps_ready import item, ready
 from tests.test_deps_ready import offline as offline
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.vcf import clair3, clair3_readiness, deepvariant
 from wgsextract_cli.core import (
     dependency_checks,

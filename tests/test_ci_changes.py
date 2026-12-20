@@ -54,7 +54,7 @@ from scripts.ci_test_dependencies import test_module_paths as repository_test_mo
 from scripts.pr_checks_ready import checks_ready as checks_ready
 from scripts.pr_checks_ready import latest_ready_run as latest_ready_run
 from tests.ci_routing_helpers import scans_repository, stage_router
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True

@@ -20,12 +20,12 @@ import pytest
 
 from tests.cli_helpers import run_cli
 from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import state_directory_setting
 from tests.http_server import serving
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.annotate import AnnotateRegulatoryParams
 from wgsextract_cli.api.data import DataCheckParams, DataGetParams

@@ -408,7 +408,7 @@ def _cached_y_bam(
     tmp_path_factory: pytest.TempPathFactory, dest: Path, depth: int
 ) -> str:
     """Build and cache a synthetic chrY BAM with explicit LF binary SAM writes."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "yleaf-native-bam")
     entry = cache_root / f"depth-{depth}"

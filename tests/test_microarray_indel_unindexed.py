@@ -482,7 +482,7 @@ def _cached_unindexed_inputs(
     tmp_path_factory: pytest.TempPathFactory, dest_dir: Path, kind: str
 ) -> tuple[Path, Path]:
     """Build and cache ``targets.tsv.gz`` (+ ``.tbi``) and ``input.<kind>``."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(
         tmp_path_factory, "microarray-indel-unindexed-inputs"

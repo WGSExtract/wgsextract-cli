@@ -561,7 +561,7 @@ def _write_lf_sam_to_bam(lines: Sequence[str], bam_path: Path) -> str:
 @pytest.fixture(scope="session")
 def _cached_snps_bam_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build the shared SNP BAM + reference once per session under basetemp."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "vep-ploidy-snps-bam")
     entry = cache_root / "snps-v1"

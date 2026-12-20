@@ -13,13 +13,14 @@ from tests.cli_helpers import run_wgsextract
 from tests.fakes.in_process_cli import (
     in_process_cli_children as in_process_cli_children,
 )
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.test_pharmcat import FAKE_PIPELINE
 from tests.test_pharmcat_resources import update_positions
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.health import pharmcat
 from wgsextract_cli.core.reference_evidence import (

@@ -10,6 +10,7 @@ from typing import Literal
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.online_only_helpers import _forbid_reads
 from tests.test_online_only_approvals import _offline
@@ -24,7 +25,7 @@ from tests.test_pgs import (
 )
 from tests.test_pgs import _init_pgs_world_cache as _init_pgs_world_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, execution_context, pgs_reference
 from wgsextract_cli.core.file_lock import build_lock

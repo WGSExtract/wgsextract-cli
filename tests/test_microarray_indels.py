@@ -11,13 +11,13 @@ from typing import Any
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.microarray_helpers import microarray_params
 from tests.session_probe_cache import install_session_probe_cache
 from tests.test_vcf_basic import sample
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.microarray.indel_probes import (

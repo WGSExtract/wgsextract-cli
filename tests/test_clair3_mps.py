@@ -14,6 +14,7 @@ from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, snp_sample, vcf_calls
 from tests.prepared_data import cacheable_tool
 from tests.test_caller_ploidy import sex_par as sex_par
@@ -23,7 +24,7 @@ from tests.test_clair3 import clair3_gpu as clair3_gpu
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import clair3
 from wgsextract_cli.core import process_registry

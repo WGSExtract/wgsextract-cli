@@ -14,6 +14,7 @@ import pytest
 
 from tests.disk_volumes import GIB, Volumes
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     needs_tools,
     sam_to_bam,
@@ -30,7 +31,6 @@ from tests.test_parabricks import gpu as gpu
 from tests.test_parabricks import parabricks_x86 as parabricks_x86
 from tests.test_parabricks import posix_only
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import containers, parabricks, process_registry, utils
 from wgsextract_cli.core.config import settings

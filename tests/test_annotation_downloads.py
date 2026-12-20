@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import annotation_resources, pharmgkb
 from wgsextract_cli.core.annotation_resources import REVEL_URLS

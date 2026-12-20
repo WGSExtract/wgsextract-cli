@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.test_personal_report import (
     TSV_HEADER as TSV_HEADER,
@@ -36,7 +37,7 @@ from tests.test_personal_report import (
     served_lists as served_lists,
 )
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.dependencies import get_tool_path

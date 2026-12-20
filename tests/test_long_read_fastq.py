@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta, write_read_pairs
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.alignment.reads import resolve_platform
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.alignment import sequencing as sequencing

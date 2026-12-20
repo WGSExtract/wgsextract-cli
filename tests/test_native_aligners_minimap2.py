@@ -21,6 +21,7 @@ from tests.fake_tool_launchers import (
     python_tool,
 )
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.session_probe_cache import install_session_probe_cache
 from tests.test_alignment_commands import _samtools, _short_reads
 from tests.test_native_aligners import (
@@ -52,7 +53,6 @@ from tests.test_native_aligners import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.alignment import backends, common, preparation
 from wgsextract_cli.core import native_aligners, progress, utils, windows_arm64
 from wgsextract_cli.core.alignment.memory import (

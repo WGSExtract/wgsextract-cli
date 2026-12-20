@@ -22,10 +22,11 @@ from tests.fakes.in_process_cli import (
     _deliver_stream,
     run_cli_in_process,
 )
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import require_runnable, sam_to_bam, vcf_calls, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import cached_lazy_parser
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.api._specs.call_variants import VcfGatkParams
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import native_pairhmm, native_support, process_registry

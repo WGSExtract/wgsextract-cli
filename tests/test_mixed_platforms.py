@@ -387,7 +387,7 @@ def _fast_mixed_platforms_runtime(
 
 @pytest.fixture(scope="module")
 def _cached_mixed_reads(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, "mixed-platforms-reads")
     cache_dir.mkdir(parents=True, exist_ok=True)

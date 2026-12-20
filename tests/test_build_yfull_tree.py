@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.core.liftover_chains import ChainSource
 
 ROOT = Path(__file__).resolve().parents[1]

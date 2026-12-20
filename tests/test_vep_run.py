@@ -20,6 +20,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -32,7 +33,6 @@ from tests.vep_pgs_helpers import (
     FakeVepTarget,
     InProcessVepDispatcher,
     bgzip_index_fast,
-    shared_basetemp_cache,
 )
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams

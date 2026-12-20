@@ -309,7 +309,7 @@ def _cached_kit_dir(
         [hashlib.sha256(vcf_bytes).hexdigest(), *tool_stamps]
     ).encode("utf-8")
     digest = hashlib.sha256(key_material).hexdigest()[:16]
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "y-tree-registry-kit")
     entry = cache_root / digest

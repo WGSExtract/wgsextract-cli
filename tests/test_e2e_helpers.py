@@ -10,10 +10,11 @@ from tests import e2e_base, smoke_utils
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_htslib
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.pixi_tools import PIXI_TOOL_ENVS
 from wgsextract_cli.core.runtime import repo_root

@@ -140,8 +140,8 @@ def _in_process_chain_cadd(
 
 @pytest.fixture(scope="module")
 def _cadd_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.fixture_cache_paths import shared_basetemp_cache
     from tests.vcf_annotation_helpers import SAMPLE_ROWS, _sample, _tsv
-    from tests.vep_pgs_helpers import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "chain-cadd")
     cache_root.mkdir(parents=True, exist_ok=True)

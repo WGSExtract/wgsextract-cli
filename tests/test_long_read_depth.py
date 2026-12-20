@@ -17,9 +17,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.genotype_qc import AUTOSOMES, CHR_Y, warn_low_depth
 from wgsextract_cli.core.utils import run_command

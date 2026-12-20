@@ -12,12 +12,12 @@ from typing import Any
 import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.test_analyze_workflows import FakeSteps
 from tests.test_analyze_workflows import fake as fake
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path

@@ -23,6 +23,7 @@ from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
@@ -32,7 +33,6 @@ from tests.htslib_helpers import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import cached_lazy_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli.parser import parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.commands.vcf import clair3, clair3_models

@@ -489,8 +489,8 @@ def _vcf(path: Path, name: str, records: str, *, scope: bool = False) -> Path:
 def _ensure_cohort_template(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, dict[str, object]]:
+    from tests.fixture_cache_paths import shared_basetemp_cache
     from tests.vcf_pipeline_helpers import fast_bgzip_index
-    from tests.vep_pgs_helpers import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, "cohort-templates")
     entry = cache_dir / "cohort-template"
@@ -599,8 +599,8 @@ def cohort(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory):
 def _ensure_beacon_cohort_template(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Path:
+    from tests.fixture_cache_paths import shared_basetemp_cache
     from tests.vcf_pipeline_helpers import fast_bgzip_index
-    from tests.vep_pgs_helpers import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, "cohort-templates")
     entry = cache_dir / "beacon-cohort-template"

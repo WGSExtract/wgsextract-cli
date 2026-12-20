@@ -17,10 +17,11 @@ import pytest
 from scripts.build_microarray_chm13_map import write_site_map
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.microarray_helpers import microarray_params
 from tests.path_budget import utf16_len
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.commands.microarray import chm13 as command
 from wgsextract_cli.core import aadr_resources, library_cache, process_registry
 from wgsextract_cli.core.config import settings

@@ -24,13 +24,13 @@ import pytest
 import yaml
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.network_helpers import blocked_network as blocked_network
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import cached_tool_version
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands import lineage as lineage_cmd
 from wgsextract_cli.core import dependency_checks, operation_signals

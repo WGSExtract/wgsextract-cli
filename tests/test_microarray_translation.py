@@ -29,7 +29,7 @@ def _chr1_chain_subset(
     results (including ambiguity/collision detection) without building interval trees
     for the other ~450 contigs.
     """
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     resolved = chain_path.resolve()
     stat = resolved.stat()

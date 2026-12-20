@@ -484,7 +484,7 @@ def _cached_targets_tab(
     tmp_path_factory: pytest.TempPathFactory, dest: Path, content: bytes
 ) -> Path:
     """Build and cache a BGZF-compressed, tabix-indexed targets TSV."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(
         tmp_path_factory, "microarray-indel-integration-targets"

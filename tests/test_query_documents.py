@@ -17,7 +17,7 @@ def test_929_lookup_documents_require_narrowing_and_preserve_typed_pages(
 ) -> None:
     from mypy import api as mypy_api
 
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     source = tmp_path / "lookup_contract.py"
     source.write_text(

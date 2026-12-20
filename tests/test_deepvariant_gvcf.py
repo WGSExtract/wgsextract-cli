@@ -20,6 +20,7 @@ import pytest
 
 from tests.disk_volumes import GIB
 from tests.fakes.in_process_callers import _CompletedProcess
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     sam_to_bam,
     soft_mask_reference,
@@ -68,7 +69,7 @@ from tests.test_deepvariant import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.alignment import memory as alignment_memory

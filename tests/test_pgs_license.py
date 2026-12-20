@@ -14,9 +14,10 @@ import pytest
 
 from tests import vep_pgs_helpers
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import _managed_popen, process_registry
 from wgsextract_cli.core import utils as core_utils

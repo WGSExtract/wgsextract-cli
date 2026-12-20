@@ -7,7 +7,7 @@ import re
 import pytest
 
 from tests.dependency_scan import Scan, scan_handlers, tool_vocabulary
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser
 from wgsextract_cli.cli.dispatch import checks_alignment_input

@@ -19,6 +19,7 @@ import pytest
 from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     caller_output_names,
     needs_htslib,
@@ -39,7 +40,6 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
 )
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import CallAllParams, CallCnvParams, CallSvParams
 from wgsextract_cli.commands.call import structural

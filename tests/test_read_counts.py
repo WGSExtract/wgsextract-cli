@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, sam_to_bam
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.core.alignment import read_counts as read_counts
 
 _pysam: Any

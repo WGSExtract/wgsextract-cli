@@ -238,8 +238,8 @@ def _server_approvals(*files: Path) -> frozenset[str]:
 
 @pytest.fixture(scope="module")
 def _cadd_inputs_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.fixture_cache_paths import shared_basetemp_cache
     from tests.vcf_annotation_helpers import _sample, _tsv
-    from tests.vep_pgs_helpers import shared_basetemp_cache
 
     checkout_key = hashlib.sha256(str(Path(__file__).resolve()).encode()).hexdigest()[
         :12

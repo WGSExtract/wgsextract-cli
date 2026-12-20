@@ -10,16 +10,13 @@ import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.http_server import serving
 from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import (
-    atomic_fixture_cache,
-    bgzip_index_fast,
-    shared_basetemp_cache,
-)
+from tests.vep_pgs_helpers import atomic_fixture_cache, bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import pharmgkb
 from wgsextract_cli.core.pharmgkb import build_table, source_header, write_table

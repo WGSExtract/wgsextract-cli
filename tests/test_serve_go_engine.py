@@ -183,7 +183,7 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 pytest.fail(f"{env_key}={prepared!r} is not a file")
             return candidate
 
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
 

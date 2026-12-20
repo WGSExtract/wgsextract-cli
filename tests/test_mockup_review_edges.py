@@ -23,7 +23,7 @@ from urllib.request import Request, urlopen
 import pytest
 from test_mockup_review_server import ROOT, SCRIPT, git, read, request
 
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 

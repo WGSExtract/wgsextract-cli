@@ -270,7 +270,7 @@ def _fast_dbsnp_runtime(
 def _dbsnp_bgzf_fixture(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[bytes, bytes]:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, "dbsnp-sample-vcf")
     cache_dir.mkdir(parents=True, exist_ok=True)

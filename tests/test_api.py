@@ -20,11 +20,11 @@ from jsonschema import Draft202012Validator
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from tests.prepared_data import cacheable_tool
 from tests.smoke_utils import ensure_fake_data
 from tests.tool_version_cache import cached_tool_version, install_tool_version_cache
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
 from wgsextract_cli.core import (

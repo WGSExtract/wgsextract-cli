@@ -36,7 +36,7 @@ def _share_select_tests_across_workers(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[None]:
     """Run real select_tests once per pytest run and share exact results across workers."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(
         tmp_path_factory, f"ci-capacity-select-{_CHECKOUT_KEY}"

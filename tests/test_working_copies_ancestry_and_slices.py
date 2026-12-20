@@ -19,11 +19,11 @@ import pytest
 
 from tests.ancestry_helpers import build, reads_bam
 from tests.disk_volumes import GIB, Volumes, fake_mountinfo
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.session_probe_cache import install_session_probe_cache
 from tests.test_ybrowse import mini_snapshot
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry import admixture
 from wgsextract_cli.commands.health.common import Alignment

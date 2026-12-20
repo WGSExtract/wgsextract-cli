@@ -114,7 +114,7 @@ def _cached_indexed_bam(
     dest: Path,
 ) -> str:
     """Build and index a reusable BAM once per pytest basetemp, copying BAM+BAI."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, f"info_bins_{key}")
     cache_root.mkdir(parents=True, exist_ok=True)

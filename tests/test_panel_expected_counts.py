@@ -447,7 +447,7 @@ def _audit_vcf_and_panel(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> tuple[Path, Path]:
     """Copy a cached BGZF+tabix audit VCF and write the synthetic panel JSON."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     digest = hashlib.sha256(_AUDIT_VCF_BYTES).hexdigest()[:16]
     cache_dir = (

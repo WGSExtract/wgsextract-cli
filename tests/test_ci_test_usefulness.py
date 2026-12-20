@@ -224,7 +224,7 @@ def observation_map(run: int) -> bytes:
 
 @pytest.fixture(scope="module")
 def _git_templates(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "ci-test-usefulness-git")
     cache_root.mkdir(parents=True, exist_ok=True)

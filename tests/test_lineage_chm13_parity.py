@@ -10,11 +10,11 @@ import pytest
 
 from tests import test_lineage_haplogroups as haplogroup_tests
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import needs_htslib
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.mitochondrial import (

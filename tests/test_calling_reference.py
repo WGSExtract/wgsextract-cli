@@ -15,6 +15,7 @@ import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     needs_tools,
     sam_to_bam,
@@ -23,7 +24,7 @@ from tests.htslib_helpers import (
 )
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils

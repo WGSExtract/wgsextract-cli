@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import sparse_truncate
 from tests.test_alignment_commands import _samtools
@@ -22,7 +23,6 @@ from tests.test_staged_alignment import (
 )
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
 from wgsextract_cli.commands.reads.align import read_group, run_streamed_alignment

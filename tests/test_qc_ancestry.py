@@ -54,7 +54,7 @@ def _session_cache_entry(
     build: Callable[[Path], None],
 ) -> Path:
     """Build or reuse a session-local fixture directory atomically across workers."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, namespace)
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]

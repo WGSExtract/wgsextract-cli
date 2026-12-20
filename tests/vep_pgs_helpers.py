@@ -135,15 +135,6 @@ def _resolve_regular_file(tool: str | Path) -> Path | None:
         return None
 
 
-def shared_basetemp_cache(
-    tmp_path_factory: pytest.TempPathFactory, namespace: str
-) -> Path:
-    """A run-scoped cache dir shared across xdist workers in the same pytest run."""
-    basetemp = tmp_path_factory.getbasetemp()
-    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
-    return root / f".wgse-{namespace}-cache"
-
-
 def _clear_path(path: Path) -> None:
     if path.is_symlink() or path.is_file():
         path.unlink(missing_ok=True)

@@ -25,6 +25,7 @@ from tests.fakes.in_process_callers import (
     _CompletedProcess as _CallerCompletedProcess,
 )
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -49,7 +50,6 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     read_vcf_calls as vcf_calls,
 )
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
 from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf

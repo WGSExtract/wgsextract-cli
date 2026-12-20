@@ -18,10 +18,10 @@ from jsonschema import Draft202012Validator
 
 from tests import smoke_utils
 from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import state_directory_setting
 from tests.server_helpers import Mcp, _serve, ensure_wgsextractd_binary
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import __version__
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import file_lock, read_scope, result_card, results

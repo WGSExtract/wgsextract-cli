@@ -17,11 +17,12 @@ from unittest.mock import Mock, patch
 import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.inspect import metrics, render, runner
 from wgsextract_cli.commands.qc import coverage

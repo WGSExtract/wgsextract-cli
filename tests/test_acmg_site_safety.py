@@ -12,6 +12,7 @@ import pytest
 
 from tests.acmg_test_helpers import put_fastvep_on_path
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.test_ref_acmg_data import (
     FIXTURES,
@@ -30,7 +31,6 @@ from tests.test_ref_acmg_data import library as library
 from tests.test_ref_acmg_data import publishers as publishers
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.core import acmg_data

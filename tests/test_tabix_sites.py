@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 
 from tests import http_server
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.http_server import serving
 from tests.vcf_pipeline_helpers import fast_bgzip_index
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.tabix_sites import ByteSource, TabixFile

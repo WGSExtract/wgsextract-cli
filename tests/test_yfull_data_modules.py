@@ -404,7 +404,7 @@ def _cached_kit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
         [hashlib.sha256(_KIT_VCF_BYTES).hexdigest(), *tool_stamps]
     ).encode("utf-8")
     digest = hashlib.sha256(key_material).hexdigest()[:16]
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "yfull-data-modules-kit")
     entry = cache_root / digest

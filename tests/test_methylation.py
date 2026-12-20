@@ -15,9 +15,9 @@ import pytest
 
 from tests.cli_helpers import parse_wgsextract
 from tests.fake_tool_launchers import python_tool
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.methylation import MethylationPileupParams
 from wgsextract_cli.cli.platform_support import verify_platform_support

@@ -20,6 +20,7 @@ import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -42,7 +43,6 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     read_vcf_calls as vcf_calls,
 )
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.annotate import custom
 from wgsextract_cli.commands.call import bcftools, setup

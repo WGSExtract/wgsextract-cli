@@ -151,7 +151,7 @@ def _bam_index(
 
 @pytest.fixture(scope="module")
 def _bam_templates(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "bam-merge-ubam")
     cache_root.mkdir(parents=True, exist_ok=True)

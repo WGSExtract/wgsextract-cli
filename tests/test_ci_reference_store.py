@@ -68,7 +68,7 @@ def _build_fixture_bgzf_fasta() -> tuple[bytes, bytes, bytes]:
 def _reference_store_template(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, str, str, str]:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "ci-reference-store-template")
     cache_root.mkdir(parents=True, exist_ok=True)

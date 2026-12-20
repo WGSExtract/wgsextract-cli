@@ -10,12 +10,13 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
 from tests.microarray_helpers import kit_text
 from tests.test_microarray_vendor_formats import _templates
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.commands import lineage
 from wgsextract_cli.commands._lineage.yprivate import run_y_private

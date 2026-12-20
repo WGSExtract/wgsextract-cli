@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from tests import test_panel_spec as _panel_spec_mod
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.test_panel_spec import _audit_inputs
 from tests.test_personal_report import (
@@ -42,7 +43,7 @@ from tests.vcf_pipeline_helpers import (
     fast_bgzip_index,
     install_cached_build_parser,
 )
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.dependencies import get_tool_path

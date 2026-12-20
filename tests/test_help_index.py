@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import isolated_home_env
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import help_index
 from wgsextract_cli.cli.help import HELP_INDEX_SCHEMA
 from wgsextract_cli.cli.help_index import PACKAGE_INDEX

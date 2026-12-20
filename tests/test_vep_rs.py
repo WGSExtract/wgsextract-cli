@@ -20,6 +20,7 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.fakes.in_process_cli import install_in_process_cli_children
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import RangeServer, serving
 from tests.tool_version_cache import install_tool_version_cache
@@ -32,7 +33,6 @@ from tests.vep_pgs_helpers import (
     atomic_fixture_cache,
     put_vep_rs_on_path,
     run_cli_in_process,
-    shared_basetemp_cache,
 )
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams

@@ -603,7 +603,7 @@ def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
 def _shared_bugfix_cache(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, tuple[Path, ...], Path]:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     global _FIXTURE_REPO_TEMPLATE
     cache_dir = shared_basetemp_cache(tmp_path_factory, "bugfix-red-green")

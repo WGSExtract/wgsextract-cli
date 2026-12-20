@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
 from tests.test_microarray_simulation import LENGTH, _library, _rows
@@ -26,7 +27,6 @@ from tests.vcf_pipeline_helpers import (
     fast_bgzip_index_text,
     fast_run_wgsextract,
 )
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock

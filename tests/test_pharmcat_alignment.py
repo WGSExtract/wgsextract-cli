@@ -20,6 +20,7 @@ from tests.fast_htslib_queries import (
     _pysam,
     install_fast_htslib_queries,
 )
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.prepared_data import cacheable_tool
 from tests.test_pharmcat import (
@@ -35,7 +36,6 @@ from tests.test_pharmcat import (
 )
 from tests.test_pharmcat_resources import update_positions
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core import process_registry

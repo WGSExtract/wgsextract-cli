@@ -13,10 +13,11 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_lazy_parser
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.api.reads import ReadsRealignParams, realign
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.config import settings

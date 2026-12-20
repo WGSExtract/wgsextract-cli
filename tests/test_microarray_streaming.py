@@ -16,6 +16,7 @@ from tests.fake_tool_launchers import (
     expose_tool_fakes,
     require_bare_name_fakes,
 )
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.microarray_helpers import kit_text
 from tests.test_microarray_simulation import _deep_bam, _records
@@ -24,7 +25,6 @@ from tests.test_microarray_simulation import (
 )
 from tests.test_microarray_simulation import library as library
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor

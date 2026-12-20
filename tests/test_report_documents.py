@@ -13,7 +13,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from scripts.gen_report_schema import report_schema
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
 from wgsextract_cli.core import clinical_evidence, personal_report
 from wgsextract_cli.core.file_lock import build_lock
 

@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_tools
 from tests.http_server import RangeServer, serving
 from tests.test_online_only_reference_checksums import _verify_with_consent
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core import download_progress, execution_context
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path

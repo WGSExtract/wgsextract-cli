@@ -10,6 +10,7 @@ import pytest
 
 from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.test_microarray_simulation import (
     FEMALE_VCF,
@@ -24,7 +25,6 @@ from tests.test_microarray_simulation import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index, fast_tabix_tsv
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.file_lock import build_lock
 

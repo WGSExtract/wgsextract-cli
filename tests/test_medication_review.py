@@ -22,13 +22,13 @@ import jsonschema
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.test_personal_report import _cli, _manifest, _touch
 from tests.test_pharmcat import QUALITY_HEADER, _base, _release, _span_definition, _vcf
 from tests.test_pharmcat import pharmcat_env as pharmcat_env
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import cpic_data, process_registry
 from wgsextract_cli.core import personal_report as pr

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 ROOT = Path(__file__).resolve().parents[1]

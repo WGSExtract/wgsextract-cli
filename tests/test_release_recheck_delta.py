@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import serving
 from tests.network_helpers import blocked_network as blocked_network
@@ -24,7 +25,6 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.test_clinvar_matching import SEQ, vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_annotation_helpers import SAMPLE_ROWS, _sample, _tsv
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import release_recheck
 from wgsextract_cli.core.dependencies import get_tool_path

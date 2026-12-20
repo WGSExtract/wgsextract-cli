@@ -244,7 +244,7 @@ def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path
 def _cached_hg38_ref_for_vcf(
     tmp_path_factory: pytest.TempPathFactory, clinvar: str, dest: Path
 ) -> None:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "analyze-1223-ref")
     entry = cache_root / "chr1-10000"
@@ -391,7 +391,7 @@ def test_1223_existing_annotation_folder_cannot_contain_an_input(
 
 @pytest.fixture(scope="module")
 def _test_1220_template(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "analyze-1220-template")
     digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
@@ -597,7 +597,7 @@ def _cached_fake_vcf(
     dest.parent.mkdir(parents=True, exist_ok=True)
     if tmp_path_factory is None:
         return _fast_bgzip_index_text(dest, _FAKE_VCF_TEXT)
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "analyze-comprehensive-vcf")
     entry = cache_root / "fake-hg38-v1"

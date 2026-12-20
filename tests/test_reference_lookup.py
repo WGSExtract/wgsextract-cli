@@ -21,10 +21,11 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.docker import FakeDocker
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.dependencies import get_tool_path

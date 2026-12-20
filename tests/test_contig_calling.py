@@ -58,7 +58,7 @@ def _rmtree_if_exists(path: Path) -> None:
 
 
 def _session_cache_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     root = shared_basetemp_cache(tmp_path_factory, "contig-calling-session")
     root.mkdir(parents=True, exist_ok=True)

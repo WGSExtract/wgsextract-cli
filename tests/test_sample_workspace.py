@@ -17,12 +17,12 @@ import jsonschema
 import pytest
 import tomli_w
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib
 from tests.session_probe_cache import install_session_probe_cache
 from tests.sex_fixtures import distributed_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.inspect import metrics
 from wgsextract_cli.core import genotype_qc, sample_workspace, sex_inference

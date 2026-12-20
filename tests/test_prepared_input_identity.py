@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.test_pharmcat import SNPS, _release, _view
@@ -28,7 +29,6 @@ from tests.test_temp_directory import (
 from tests.test_trio_vcfs import _vcf
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.annotation_helpers import prepare_tabix_annotation
 from wgsextract_cli.core import process_registry

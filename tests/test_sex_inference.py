@@ -238,7 +238,7 @@ def _cached_low_pass_cram(
     stacked: int = 1,
 ) -> str:
     """Build or reuse a no-ref low-pass CRAM with narrow slices for fast bedcov."""
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     samtools = get_tool_path("samtools")
     assert samtools is not None
@@ -424,8 +424,8 @@ def _cached_low_pass_cram(
 def _cached_snp_bam(
     tmp_path_factory: pytest.TempPathFactory, dest_dir: Path
 ) -> tuple[str, str]:
+    from tests.fixture_cache_paths import shared_basetemp_cache
     from tests.test_sample_ploidy import _snp_bam
-    from tests.vep_pgs_helpers import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, "sex-inference-snp-bam")
     entry = cache_root / "chrX-chrY-chr7"
@@ -1013,7 +1013,7 @@ def test_2105_y_screen_reuses_current_info_in_the_command_outdir(
 def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     inputs = tmp_path / "inputs"
     inputs.mkdir()

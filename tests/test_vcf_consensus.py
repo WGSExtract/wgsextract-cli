@@ -10,11 +10,12 @@ from typing import Any
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.consensus import apply as consensus
 from wgsextract_cli.core import file_lock

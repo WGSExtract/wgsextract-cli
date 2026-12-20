@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from scripts.build_docs_html import build_docs_html, github_slug
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
 from wgsextract_cli.core.docs_links import (
     DOCUMENTED_WARNINGS,
     doc_url,

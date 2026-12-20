@@ -390,7 +390,7 @@ def _try_in_process_htslib(
 def _shared_basetemp_cache(
     tmp_path_factory: pytest.TempPathFactory, namespace: str
 ) -> Path:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     return shared_basetemp_cache(tmp_path_factory, namespace)
 

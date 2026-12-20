@@ -16,9 +16,9 @@ from urllib.request import Request, urlopen
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import RangeServer
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._runtime import Cancelled
 from wgsextract_cli.commands.health.pharmcat import pharmcat_directory

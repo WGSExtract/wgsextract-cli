@@ -900,7 +900,7 @@ def _fast_lineage_session(
     del _intercept_fake_haplogrep, reuse_tool_versions
     global _SESSION_CACHE_DIR
     from tests._vcf_cli_helpers import install_cached_build_parser
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     _SESSION_CACHE_DIR = shared_basetemp_cache(tmp_path_factory, "lineage-haplogroups")
     install_cached_build_parser(monkeypatch)

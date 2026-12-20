@@ -14,8 +14,9 @@ from urllib.response import addinfourl
 import numpy as np
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, pgs_reference, results
 from wgsextract_cli.core.pgs import CURATED

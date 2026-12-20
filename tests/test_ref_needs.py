@@ -13,11 +13,12 @@ from typing import Any
 
 import pytest
 
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import sam_to_bam
 from tests.prepared_data import sparse_truncate
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import _command_names_snapshot
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.main import main

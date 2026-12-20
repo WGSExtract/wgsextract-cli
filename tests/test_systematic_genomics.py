@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.microarray_helpers import kit_text
 from tests.prepared_data import cacheable_tool
@@ -18,7 +19,6 @@ from tests.server_helpers import DAEMON_DIR, _serve
 from tests.smoke_utils import verify_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_tabix_tsv, install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils

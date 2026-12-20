@@ -334,7 +334,7 @@ def _cached_t2t_genomes(
         [hashlib.sha256(fasta_bytes).hexdigest(), *tool_stamps]
     ).encode("utf-8")
     digest = hashlib.sha256(key_material).hexdigest()[:16]
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_root = shared_basetemp_cache(tmp_path_factory, cache_name)
     entry = cache_root / digest

@@ -22,6 +22,7 @@ from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.gatk import FakeGatk
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
@@ -34,7 +35,7 @@ from tests.htslib_helpers import (
 )
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_lazy_parser
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.call import freebayes
 from wgsextract_cli.commands.call import gatk as command_gatk

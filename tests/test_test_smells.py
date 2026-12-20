@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from scripts import test_smells as test_smells_script
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.fixture_cache_paths import shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 
 CI_POLICY = True
 

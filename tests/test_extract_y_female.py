@@ -359,7 +359,7 @@ def _fast_extract_y_female_runtime(
 def _cached_sample_bam(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, Path]:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
+    from tests.fixture_cache_paths import shared_basetemp_cache
 
     cache_dir = shared_basetemp_cache(tmp_path_factory, "extract-y-female-bam")
     cache_dir.mkdir(parents=True, exist_ok=True)

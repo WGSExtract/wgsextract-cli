@@ -14,8 +14,9 @@ import scripts.build_y_polarity as builder
 import scripts.build_yfull_tree as yfull_builder
 from scripts.build_y_polarity import build
 from scripts.build_yfull_tree import reference_polarity
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import atomic_fixture_cache
 from wgsextract_cli.core.liftover_chains import ChainSource
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.yleaf_native.analysis import analyze

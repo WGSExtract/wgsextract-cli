@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fixture_cache_paths import shared_basetemp_cache
 from tests.htslib_helpers import write_fasta, write_read_pairs
 from tests.smoke_utils import (
     ensure_fake_data,
@@ -19,7 +20,6 @@ from tests.smoke_utils import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 
