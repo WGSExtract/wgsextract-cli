@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { compile } from "svelte/compiler";
-import { message } from "../src/locale.ts";
+import { activeLocale, message, setLocale, type Locale } from "../src/locale.ts";
 
 test("ActionMenu compiles with menu semantics and reuses the file dropdown styles", () => {
   const source = readFileSync(new URL("../src/components/ActionMenu.svelte", import.meta.url), "utf8");
@@ -13,17 +13,32 @@ test("ActionMenu compiles with menu semantics and reuses the file dropdown style
   assert.match(result.js.code, /file-overflow-menu/);
 });
 
-test("PersonPage photo menu keeps translated photo action labels", () => {
+test("PersonPage photo menu keeps English photo action labels", () => {
   assert.equal(message("next.personPhoto.edit"), "Edit photo…");
   assert.equal(message("next.personPhoto.choose"), "Choose photo…");
   assert.equal(message("next.personPhoto.adjust"), "Adjust photo");
   assert.equal(message("next.personPhoto.remove"), "Remove photo");
 });
 
-test("PersonSex menu keeps translated detection and correction action labels", () => {
+test("PersonSex menu keeps English detection and correction action labels", () => {
   assert.equal(message("next.ui.routes.personSex.adjust-sample-sex"), "Adjust sample sex…");
   assert.equal(message("next.ui.routes.personSex.redetermine-sample-sex"), "Redetermine sample sex");
   assert.equal(message("next.ui.routes.personSex.correct-sample-sex"), "Correct sample sex");
+});
+
+test("PersonSex correction labels use an action verb in German, French and Brazilian Portuguese", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const labels: [Locale, string, string][] = [
+    ["de", "Probengeschlecht anpassen…", "Probengeschlecht korrigieren"],
+    ["fr", "Ajuster le sexe de l’échantillon…", "Corriger le sexe de l’échantillon"],
+    ["pt-BR", "Ajustar sexo da amostra…", "Corrigir sexo da amostra"],
+  ];
+  for (const [locale, adjust, correct] of labels) {
+    setLocale(locale);
+    assert.equal(message("next.ui.routes.personSex.adjust-sample-sex"), adjust, locale);
+    assert.equal(message("next.ui.routes.personSex.correct-sample-sex"), correct, locale);
+  }
 });
 
 test("PersonSex compiles without the duplicate per-file sex evidence disclosure", () => {

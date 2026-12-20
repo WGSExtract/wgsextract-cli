@@ -345,11 +345,25 @@ test(
           const editPhoto = page.getByRole("button", { name: "Edit photo…", exact: true });
           await editPhoto.waitFor();
           assert.equal(await editPhoto.getAttribute("aria-haspopup"), "menu");
+          assert.equal(await editPhoto.getAttribute("aria-expanded"), "false");
           assert.equal(await page.getByRole("menu").count(), 0);
           await editPhoto.focus();
           await page.keyboard.press("Enter");
           const chooseItem = page.getByRole("menuitem", { name: "Choose photo…" });
           await chooseItem.waitFor();
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "true"
+          );
+          assert.equal(await editPhoto.getAttribute("aria-expanded"), "true");
+          assert.equal(await chooseItem.evaluate((el) => el === document.activeElement), true);
+
+          // ArrowDown on an already-open trigger must keep the menu open, even with no enabled items.
+          await page.getByRole("menuitem").evaluateAll((items) => items.forEach((item) => (item.disabled = true)));
+          await editPhoto.focus();
+          await page.keyboard.press("ArrowDown");
+          assert.equal(await editPhoto.evaluate((el) => el.closest("details").open), true);
+          await page.getByRole("menuitem").evaluateAll((items) => items.forEach((item) => (item.disabled = false)));
+          await page.keyboard.press("ArrowDown");
           assert.equal(await chooseItem.evaluate((el) => el === document.activeElement), true);
           await page.keyboard.press("ArrowDown");
           assert.equal(
@@ -363,8 +377,17 @@ test(
           await page.keyboard.press("Escape");
           await page.getByRole("menu").waitFor({ state: "hidden" });
           assert.equal(await editPhoto.evaluate((el) => el === document.activeElement), true);
-          await page.keyboard.press("Enter");
+          assert.equal(await editPhoto.getAttribute("aria-expanded"), "false");
+          await page.keyboard.press("Space");
           await chooseItem.waitFor();
+          assert.equal(await chooseItem.evaluate((el) => el === document.activeElement), true);
+          await page.mouse.click(1200, 750);
+          await page.getByRole("menu").waitFor({ state: "hidden" });
+          assert.equal(await editPhoto.getAttribute("aria-expanded"), "false");
+          await editPhoto.focus();
+          await page.keyboard.press("ArrowDown");
+          await chooseItem.waitFor();
+          assert.equal(await chooseItem.evaluate((el) => el === document.activeElement), true);
           await page.keyboard.press("Tab");
           await page.getByRole("menu").waitFor({ state: "hidden" });
           assert.equal(await page.evaluate(() => document.activeElement?.closest('[role="menu"]') === null), true);
@@ -418,7 +441,11 @@ test(
             await mkdir(screenshotDir, { recursive: true });
             for (const theme of ["light", "dark"]) {
               await page.emulateMedia({ colorScheme: theme });
-              await page.screenshot({ path: `${screenshotDir}photo-${theme}-closed.png`, fullPage: false });
+              await page.screenshot({
+                path: `${screenshotDir}photo-${theme}-closed.png`,
+                fullPage: false,
+                animations: "disabled",
+              });
               await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
               await page.getByRole("menu").waitFor();
               await page.screenshot({ path: `${screenshotDir}photo-${theme}-open.png`, fullPage: false });

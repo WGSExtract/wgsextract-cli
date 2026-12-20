@@ -80,7 +80,7 @@
     onkeydown={(event) => {
       if (event.key === " " || event.key === "Enter" || event.key === "ArrowDown") {
         event.preventDefault();
-        if (!disabled && details) details.open = !details.open;
+        if (!disabled && details) details.open = event.key === "ArrowDown" || !details.open;
       }
     }}
   >

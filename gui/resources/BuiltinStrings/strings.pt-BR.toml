@@ -6325,7 +6325,7 @@
 "next.ui.routes.personResults.what" = "O quê?"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Quando"  # i18n-source-hash:769bb19e
 "next.ui.routes.personSex.adjust-sample-sex" = "Ajustar sexo da amostra…"  # i18n-source-hash:d08656e4
-"next.ui.routes.personSex.correct-sample-sex" = "Sexo da amostra correcta"  # i18n-source-hash:5f6d97ab
+"next.ui.routes.personSex.correct-sample-sex" = "Corrigir sexo da amostra"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.determine-failed" = "Não foi possível determinar o sexo da amostra."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "O sexo da amostra não pôde ser determinado a partir deste arquivo."  # i18n-source-hash:79f0d56c
 "next.ui.routes.personSex.determine-sample-sex" = "Determinar sexo da amostra"  # i18n-source-hash:66721fc4
