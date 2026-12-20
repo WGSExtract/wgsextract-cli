@@ -3,6 +3,7 @@
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { message } from "../locale.ts";
   import { referenceText as refText } from "../references/strings.ts";
+  import TermLink from "../routes/learn/TermLink.svelte";
   import {
     canonicalizeFormats,
     filterEnabledFormats,
@@ -52,6 +53,13 @@
   const localResources = untrack(() => resources ?? sharedMicroarrayResources()) ?? useMicroarrayResources();
   const activeResources = $derived(resources ?? localResources);
   const aadr2mInstalled = $derived(activeResources.aadr2mInstalled);
+  const readinessNote = $derived(
+    activeResources.targetsMissing
+      ? message("next.ui.guided.dnaTest.microarray-targets-missing")
+      : showOfflineLink
+        ? message("next.ui.guided.dnaTest.local-reference-data-note")
+        : undefined
+  );
   const sections = $derived(microarrayMatrixSections());
   const selectedSet = $derived(new Set(selected.map(normalizeFormatKey)));
   const omissionNote = $derived(
@@ -84,6 +92,17 @@
         {message("next.ui.guided.dnaTest.select-none")}
       </button>
     </div>
+    {#if readinessNote}
+      <div class="matrix-reference-help">
+        <TermLink mode="tooltip" term="reference" definition={readinessNote}>
+          <span aria-hidden="true">?</span>
+          <span class="visually-hidden">{message("next.ui.tools.referenceReadiness.reference-data")}</span>
+        </TermLink>
+        <a class="ui-button" data-kind="quiet" data-size="small" href="/next/references/data">
+          {message("next.ui.tools.referenceReadiness.reference-data")}
+        </a>
+      </div>
+    {/if}
   </div>
 
   <div class="sheet format-categories">
@@ -230,18 +249,6 @@
     <span aria-hidden="true">†</span> <span id={`${id}-build38`}>{message("next.ui.guided.dnaTest.build-38")}</span>.
     {message("next.ui.guided.dnaTest.build-omitted")}
   </p>
-
-  {#if activeResources.targetsMissing}
-    <p class="matrix-readiness" role="status">
-      {message("next.ui.guided.dnaTest.microarray-targets-missing")}
-      <a href="/next/references/data">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
-    </p>
-  {:else if showOfflineLink}
-    <p class="matrix-readiness">
-      {message("next.ui.guided.dnaTest.local-reference-data-note")}
-      <a href="/next/references/data">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
-    </p>
-  {/if}
 </div>
 
 {#if activeResources.disclosure}
@@ -273,6 +280,11 @@
   .matrix-presets {
     display: flex;
     flex-wrap: wrap;
+    gap: 6px;
+  }
+  .matrix-reference-help {
+    display: flex;
+    align-items: center;
     gap: 6px;
   }
   .format-categories {
@@ -404,8 +416,7 @@
     padding: 0 14px 8px;
   }
   .combined-kit-note,
-  .matrix-footnotes,
-  .matrix-readiness {
+  .matrix-footnotes {
     margin: 0;
     font-size: 12px;
     color: var(--c-text-2);
