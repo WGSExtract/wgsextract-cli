@@ -236,7 +236,7 @@ def test_library_inventory_envelopes_preserve_references_and_field_order() -> No
     assert 'Files             []LibraryFile  `json:"files"`' in person
     assert 'Avatar            *LibraryAvatar `json:"avatar,omitempty"`' in person
     assert person.index('json:"avatar,') < person.index('json:"sex_evidence,')
-    assert "type LibraryFile struct" not in rendered
+    assert "type LibraryFile struct" in rendered
     inventory = rendered.split("type Library struct {", 1)[1].split("}", 1)[0]
     assert 'People     []LibraryPerson `json:"people"`' in inventory
     assert 'Unassigned []LibraryFile   `json:"unassigned"`' in inventory
@@ -394,3 +394,63 @@ def test_capabilities_schema_rejects_former_object_only_shapes(value: dict) -> N
     from tests.server_contract_validation import _response_validator
 
     assert not _response_validator("Capabilities").is_valid(value)
+
+
+def test_library_file_preserves_native_representation_and_schema_drift() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    assert defs["LibraryFile"]["additionalProperties"] is False
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    file = rendered.split("type LibraryFile struct {", 1)[1].split("}", 1)[0]
+    for declaration in (
+        "Kind                  FileKind",
+        "Status                FileStatus",
+        "SizeBytes             int64",
+        "SexPending            *bool",
+        "ActiveJob             *string",
+        "YSexEvidence          *LibrarySex",
+    ):
+        assert declaration in file
+    assert file.index('json:"selection,') < file.index('json:"source_ids,')
+    defs["LibraryFile"]["properties"]["new_field"] = {"type": "string"}
+    defs["LibraryFile"]["required"].append("build")
+    changed = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    assert 'json:"new_field,omitempty"' in changed
+    assert 'json:"build"' in changed
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {
+            "id": "f",
+            "name": "a",
+            "kind": "BAM",
+            "size_bytes": 0,
+            "status": "ready",
+            "extra": True,
+        },
+        {"id": "f", "name": "a", "kind": "BAM", "size_bytes": 0},
+        {"id": "f", "name": "a", "kind": "BAM", "size_bytes": 0.5, "status": "ready"},
+        {
+            "id": "f",
+            "name": "a",
+            "kind": "BAM",
+            "size_bytes": 0,
+            "status": "being_made",
+        },
+        {
+            "id": "f",
+            "name": "a",
+            "kind": "BAM",
+            "size_bytes": 0,
+            "status": "ready",
+            "sex_pending": None,
+        },
+    ],
+)
+def test_library_file_schema_rejects_invalid_shapes(value: dict) -> None:
+    from tests.server_contract_validation import _response_validator
+
+    assert not _response_validator("LibraryFile").is_valid(value)

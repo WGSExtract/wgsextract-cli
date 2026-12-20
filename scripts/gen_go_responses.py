@@ -56,6 +56,7 @@ LIBRARY = {
         "LibraryRegistration",
         "LibraryFileMoved",
         "LibrarySelection",
+        "LibraryFile",
         "LibraryPerson",
         "Library",
         "LibraryAvatar",
@@ -101,10 +102,9 @@ FLOAT64_INTEGER_FIELDS = {
     ("LibrarySuggestionEvidence", "opposing_genotypes"),
 }
 
-# References owned outside this generated file: LibraryFile remains hand-written
-# because of schema differences; OperationSummary is generated in the jobs package.
+# References generated in the jobs package.
 EXTERNAL_REFERENCES = {
-    "library": {"LibraryFile": "LibraryFile"},
+    "library": {"LibraryReadiness": "LibraryReadiness"},
     "server": {
         "OperationSummary": "jobs.OperationSummary",
         "JobSummary": "jobs.JobSummary",
@@ -130,6 +130,10 @@ INT64_FIELDS = {
 POINTER_FIELDS = {
     ("BrowseEntry", "size_bytes"),
     ("LibraryAvatarUpdate", "avatar"),
+    ("LibraryFile", "sex_pending"),
+    ("LibraryFile", "sex_refreshing"),
+    ("LibraryFile", "person_sources_complete"),
+    ("LibraryFile", "active_job"),
     ("Job", "exit_code"),
     ("JobOrigin", "position"),
     ("JobOrigin", "total"),
@@ -138,6 +142,7 @@ POINTER_FIELDS = {
 }
 INITIALISMS = {
     "id": "ID",
+    "ids": "IDs",
     "ok": "OK",
     "pct": "Pct",
     "eta": "Eta",
@@ -146,6 +151,35 @@ INITIALISMS = {
 # Preserve the existing library JSON byte order, not the jobs package's order.
 # Properties still come from the schema; newly added properties follow these.
 FIELD_ORDER = {
+    ("library", "LibraryFile"): (
+        "id",
+        "name",
+        "kind",
+        "size_bytes",
+        "status",
+        "generation",
+        "build",
+        "ref",
+        "depth",
+        "depth_estimated",
+        "coverage",
+        "sex",
+        "sex_evidence",
+        "observed_sex",
+        "caller",
+        "kit",
+        "location",
+        "folder",
+        "readiness",
+        "selection",
+        "compressed_copy_id",
+        "job",
+        "source_ids",
+        "result_ids",
+        "sources_complete",
+        "origin",
+        "primary",
+    ),
     ("library", "LibraryPerson"): (
         "id",
         "name",
@@ -175,6 +209,15 @@ FIELD_ORDER = {
         "chromosomes",
     ),
 }
+LIBRARY_FILE_INTERNAL_FIELDS = """
+	// Native scanner metadata, not public response properties.
+	OnlineOnly   bool     `json:"-"`
+	RefSignature string   `json:"-"`
+	CompanionIDs []string `json:"-"`
+
+	// Withhold from remote publication when enclosing catalog metadata is unreadable.
+	withholdRemote bool
+"""
 ORDERING_FIELDS = """
 	// Private ordering metadata; never serialized to public HTTP JSON.
 	createdSeq  uint64
@@ -304,6 +347,12 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 typ = "Kind"
             if (name, key) in FLOAT64_INTEGER_FIELDS and typ in {"int", "*int"}:
                 typ = typ.replace("int", "float64")
+            if name == "LibraryFile" and key in {"kind", "status", "origin"}:
+                if typ != "string":
+                    raise ValueError(f"Expected string file field: {key}")
+                typ = {"kind": "FileKind", "status": "FileStatus", "origin": "Origin"}[
+                    key
+                ]
             if key == "status" and package == "jobs":
                 if typ != "string":
                     raise ValueError(f"Expected string status: {name}")
@@ -330,6 +379,8 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
         )
         for field, typ, tag in fields:
             lines.append(f"\t{field:<{name_width}} {typ:<{type_width}} {tag}")
+        if name == "LibraryFile":
+            lines.extend(LIBRARY_FILE_INTERNAL_FIELDS.rstrip().splitlines())
         if name in {"JobSummary", "JobDetail"}:
             lines.extend(ORDERING_FIELDS.rstrip().splitlines())
         lines.extend(["}", ""])

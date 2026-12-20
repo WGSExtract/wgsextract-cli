@@ -68,8 +68,7 @@ including empty values. The `LibraryPerson` and `Library` inventory envelopes ar
 also generated. Their clone and redaction methods stay in `types.go`. Required
 slices preserve null versus empty arrays, and the person envelope retains its
 existing avatar-before-sex-evidence byte order through package-specific metadata.
-`LibraryFile` remains an explicitly mapped, hand-written reference rather than a
-generated definition; it contains internal metadata and differs from the schema.
+`LibraryFile` is generated too, with native-only metadata described below.
 
 Server `LibrarySuggestion` and `LibrarySuggestionEvidence` are generated too.
 The existing comparison validation and cancellation APIs remain unchanged; the
@@ -85,12 +84,10 @@ Raw-byte snapshots compare the previous map writer and the generated writer.
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library file inventory and readiness response structs remain hand-written in
+- Library readiness response structs remain hand-written in
   `daemon/internal/library`; library scan/import models and remaining response
   envelopes also await migration. The existing fixture/schema checks still cover
-  them. `LibraryFile` has schema-only properties (`y_sex_evidence`,
-  `sex_pending`, `sex_refreshing`, `person_sources_complete`, `active_job`)
-  absent from its Go declaration. `LibraryReadiness` also has schema-only
+  them. `LibraryReadiness` has schema-only
   properties and different Go representations for repairs and possible sources.
   Migrating these requires preserving those existing wire differences explicitly.
 - Other definitions (estimates, operations descriptions, rerun,
@@ -192,3 +189,45 @@ Raw-byte snapshots compare maps and generated structs with the same literal
 JSON for nulls, zero/empty strings, populated values, large numbers and negative
 zero. Negative regressions cover each missing field, wrong types and extras;
 a real preflight bridge regression proves invalid replies are not cached.
+
+
+### LibraryFile audit and compatibility decision (#2839, Q49)
+
+`daemon/internal/library/responses_generated.go` owns `LibraryFile`. Unlike the
+preflight bridge families, file inventory is a native scanner response, not an
+unvalidated worker object. Exact validation stays in contract tests; there is no
+runtime validation or serialization adapter in the scan hot path.
+
+The native scanner constructs the five required fields and enriches only the
+schema's optional fields in scanner.go, mygenomes.go, lineage/coverage enrichment
+and mutations. OnlineOnly, RefSignature, CompanionIDs and withholdRemote remain
+private Go metadata, not JSON properties. Python's
+library_mygenomes.load_mygenomes_catalog produces LibraryFile TypedDict values;
+library.py adds build/depth/sex/coverage evidence and library_lineage.py adds source
+and result IDs. Every public field is already in the schema. Contract tests
+validate real native GET /v1/library responses and Python catalog output against
+the closed definition, plus a full optional-field fixture and invalid shapes.
+
+Current and shipped Next readers (v0.15.0, v0.16.0, v0.17.0, v0.17.2) in library.ts
+accept kind/size_bytes and project them to local tag/size_gb display values. The
+local being_made status and path/tag/size_gb properties belong to Next's completion
+and display projections, not LibraryFile. FileRow, sample-sex and jobs/subjects
+use the documented evidence, pending flags, sources and job fields. The separate
+Tools path consumes GenomeFile through library.ts and library-source-picker,
+context.ts and multi-sources.ts: location, build/ref, kind (projected to tag),
+selection and readiness are retained. App library-list.ts renders its separate
+RowSpec/control contract, not LibraryFile. No audited shipped reader needs an
+extra native file property. Complete historical readers and inventories are in
+the issue's local file-audit evidence.
+
+**Decision:** close LibraryFile with additionalProperties: false under the
+owner-approved Q49 direction. Unknown properties were formerly schema-valid and
+are now rejected by contract validation, not by a new runtime gate. Required
+presence, enums and types are unchanged. The native field order, named FileKind,
+FileStatus and Origin types, int64 size and existing omitempty semantics remain
+unchanged. Raw-byte snapshots compare the former struct and generated writer,
+including negative zero, wide size values, escaping and internal-field omission.
+The five previously schema-only fields are optional pointers with omitempty:
+y_sex_evidence, sex_pending, sex_refreshing, person_sources_complete and active_job.
+Nil leaves existing scanner output unchanged; explicit false remains available
+for future producer values. Clone retains independent pointer values.

@@ -193,46 +193,6 @@ type CoverageFileTarget struct {
 	Stamp   FileStamp
 }
 
-// LibraryFile matches LibraryFile in src/wgsextract_cli/server/transport.py.
-// Native-only metadata (OnlineOnly, RefSignature, CompanionIDs) stays internal (json:"-")
-// so wire JSON matches transport.py exactly.
-type LibraryFile struct {
-	ID               string            `json:"id"`
-	Name             string            `json:"name"`
-	Kind             FileKind          `json:"kind"`
-	SizeBytes        int64             `json:"size_bytes"`
-	Status           FileStatus        `json:"status"`
-	OnlineOnly       bool              `json:"-"`
-	Generation       string            `json:"generation,omitempty"`
-	Build            string            `json:"build,omitempty"`
-	Ref              string            `json:"ref,omitempty"`
-	RefSignature     string            `json:"-"`
-	Depth            *float64          `json:"depth,omitempty"`
-	DepthEstimated   bool              `json:"depth_estimated,omitempty"`
-	Coverage         *CoverageSummary  `json:"coverage,omitempty"`
-	Sex              string            `json:"sex,omitempty"`
-	SexEvidence      *LibrarySex       `json:"sex_evidence,omitempty"`
-	ObservedSex      *LibrarySex       `json:"observed_sex,omitempty"`
-	Caller           string            `json:"caller,omitempty"`
-	Kit              string            `json:"kit,omitempty"`
-	Location         string            `json:"location,omitempty"`
-	Folder           string            `json:"folder,omitempty"`
-	Readiness        *LibraryReadiness `json:"readiness,omitempty"`
-	Selection        *LibrarySelection `json:"selection,omitempty"`
-	CompressedCopyID string            `json:"compressed_copy_id,omitempty"`
-	Job              string            `json:"job,omitempty"`
-	SourceIDs        []string          `json:"source_ids,omitempty"`
-	ResultIDs        []string          `json:"result_ids,omitempty"`
-	SourcesComplete  bool              `json:"sources_complete,omitempty"`
-	CompanionIDs     []string          `json:"-"`
-	Origin           Origin            `json:"origin,omitempty"`
-	Primary          bool              `json:"primary,omitempty"`
-
-	// withholdRemote is set when an enclosing genome-config.toml is unreadable/online-only,
-	// causing RedactForRemote to fail closed and withhold this file from remote publication.
-	withholdRemote bool
-}
-
 // Clone returns a deep copy of LibraryFile.
 func (f LibraryFile) Clone() LibraryFile {
 	cp := f
@@ -243,6 +203,23 @@ func (f LibraryFile) Clone() LibraryFile {
 	cp.Coverage = f.Coverage.Clone()
 	cp.SexEvidence = f.SexEvidence.Clone()
 	cp.ObservedSex = f.ObservedSex.Clone()
+	cp.YSexEvidence = f.YSexEvidence.Clone()
+	if f.SexPending != nil {
+		v := *f.SexPending
+		cp.SexPending = &v
+	}
+	if f.SexRefreshing != nil {
+		v := *f.SexRefreshing
+		cp.SexRefreshing = &v
+	}
+	if f.PersonSourcesComplete != nil {
+		v := *f.PersonSourcesComplete
+		cp.PersonSourcesComplete = &v
+	}
+	if f.ActiveJob != nil {
+		v := *f.ActiveJob
+		cp.ActiveJob = &v
+	}
 	cp.Readiness = f.Readiness.Clone()
 	if f.Selection != nil {
 		sel := *f.Selection

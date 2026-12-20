@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -590,6 +591,17 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 		r2, body2 := doJSONString(t, client, http.MethodGet, desktopBase+endpoint, nil, desktopHdr)
 		if r2.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s = %d %s", endpoint, r2.StatusCode, body2)
+		}
+		if endpoint == "/v1/library" {
+			var wire any
+			decoder := json.NewDecoder(strings.NewReader(body2))
+			decoder.UseNumber()
+			if err := decoder.Decode(&wire); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "Library", wire); err != nil {
+				t.Fatalf("native GET library schema: %v", err)
+			}
 		}
 		ladan2 := findTestLibraryFile(decodeTestLibrary(t, body2), "ladan.bam")
 		if ladan2 == nil || ladan2.Coverage == nil || ladan2.Coverage.JobID != exactJob.ID() {
