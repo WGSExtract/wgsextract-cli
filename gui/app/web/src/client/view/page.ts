@@ -1,6 +1,6 @@
 import { applyDataSourcePayload, conditionMatches, isSectionVisible, withoutDisabledOptions } from "../../../../shared/rendering.js";
 import type { ActionSpec, BundlePage, ManifestLocation, PageSection, ValueMap } from "../../../../shared/types.js";
-import { visibleActions, visibleControls, visibleSections } from "../../../../shared/ui-mode.js";
+import { visibleActions, visibleControls, visiblePages, visibleSections } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { commandContext, renderIconTitle, renderLoadingBox } from "../model.js";
@@ -37,10 +37,25 @@ export function renderPage(page: BundlePage, invocations: ActionInvocations = ne
   `;
 }
 function renderPageHeader(page: BundlePage) {
+    const tabs = renderPageTabBar(page);
     return `<header class="page-header">
       <h2>${renderIconTitle(String(page.headerTitle ?? page.title), page.iconName, page.textIcon, "📄")}</h2>
       <p>${escapeHTML(page.summary)}</p>
+      ${tabs}
     </header>`;
+}
+function renderPageTabBar(page: BundlePage) {
+    const tabGroup = typeof page.tabGroup === "string" && page.tabGroup ? page.tabGroup : "";
+    if (!tabGroup || !state.manifest) return "";
+    const peers = visiblePages(state.manifest, state.uiMode).filter((candidate) => candidate.tabGroup === tabGroup);
+    if (peers.length < 2) return "";
+    const label = String(page.tabGroupTitle ?? tabGroup);
+    return `<div class="page-tabs" role="tablist" aria-label="${escapeAttribute(label)}">
+      ${peers.map((peer) => {
+        const active = peer.id === page.id;
+        return `<button type="button" role="tab" class="page-tab${active ? " active" : ""}" aria-selected="${active}" data-page-id="${escapeAttribute(peer.id)}">${escapeHTML(peer.title)}</button>`;
+    }).join("")}
+    </div>`;
 }
 
 /** Before consent, show the structure without invoking data sources or command prechecks. */

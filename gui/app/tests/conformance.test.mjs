@@ -336,16 +336,23 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(Object.keys(selectAction.setFields).filter((id) => !id.startsWith("mygenomes_")).sort(),
     ["bam_path", "chip_file", "fastq_r1", "fastq_r2", "vcf_path"]);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
-  assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
-  // File-type pairs and task pages come before Explore.
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "cfasta", "yfull", "admixture", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
-  const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
-  assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
-    ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
-    ["Tasks", "Generate Microarray files"], ["Tasks", "Generate cFASTA"], ["Tasks", "yFull"], ["Tasks", "Ancestral Roots"],
-    ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
-    ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
-    ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
+  assert.equal(pageOrder[0], "datasets", "My Genomes sits first");
+  // Common Tasks (including Explore/Workflows) come before By File Type, followed by Reference/Tools/Settings.
+  assert.deepEqual(pageOrder.slice(1, pageOrder.indexOf("reference-genomes")), [
+    "admixture", "yfull", "dna-test-files", "cfasta", "workflows",
+    "fastq", "extract-fastq", "info-bam", "extract", "vcf", "extract-vcf", "raw", "extract-raw",
+  ]);
+  const taskAndFilePages = bundle.manifest.pages.slice(1, pageOrder.indexOf("reference-genomes"));
+  assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.tabGroupTitle ?? page.title, page.title]), [
+    ["Common Tasks", "Ancestral Roots", "Ancestral Roots"],
+    ["Common Tasks", "Haplogroups", "Haplogroups"],
+    ["Common Tasks", "Microarray Files", "Microarray Files"],
+    ["Common Tasks", "Consensus FASTA", "Consensus FASTA"],
+    ["Common Tasks", "Workflows", "Workflows"],
+    ["By File Type", "FASTQ", "Analyze & Report"], ["By File Type", "FASTQ", "Extract & Transform"],
+    ["By File Type", "BAM / CRAM", "Analyze & Report"], ["By File Type", "BAM / CRAM", "Extract & Transform"],
+    ["By File Type", "VCF / gVCF", "Analyze & Report"], ["By File Type", "VCF / gVCF", "Extract & Transform"],
+    ["By File Type", "RAW / cFASTA", "Analyze & Report"], ["By File Type", "RAW / cFASTA", "Extract & Transform"],
   ]);
   // Each Analyze & Report page leads with `inspect` (or `microarray identify` for microarray RAW).
   for (const [id, expected] of [
@@ -370,7 +377,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.ok(!sectionIds("extract").includes("consensus-fasta"));
   assert.ok(!sectionIds("extract-vcf").includes("consensus-fasta"));
   const cfasta = bundle.manifest.pages.find((page) => page.id === "cfasta");
-  assert.equal(cfasta.sidebarGroup, "Tasks");
+  assert.equal(cfasta.sidebarGroup, "Common Tasks");
   assert.deepEqual(cfasta.sections[0].controls.find((control) => control.id === "cfasta_input_source").options.map((option) => option.id),
     ["bam_path", "vcf_path"]);
   // Gene Region BED is a Workflows section, and the viewers stay just before Workflows in Explore.

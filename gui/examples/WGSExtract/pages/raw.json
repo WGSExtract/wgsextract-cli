@@ -3,7 +3,9 @@
   "title": "pages.raw.title",
   "summary": "pages.raw.summary",
   "headerTitle": "pages.raw.header",
-  "sidebarGroup": "sidebar.groups.raw",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "raw",
+  "tabGroupTitle": "sidebar.groups.raw",
   "iconName": "microarray",
   "textIcon": "▦",
   "sections": [

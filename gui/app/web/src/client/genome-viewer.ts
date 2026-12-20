@@ -110,6 +110,7 @@ try {
         <p class="viewer-privacy">${escapeHTML(text("privacy"))}</p>
         ${fromNext ? '<p data-viewer-update-error class="inline-error" role="alert" hidden></p>' : ""}
       </header>`}
+      ${labels.selectionLabel ? `<p class="viewer-selection-banner" data-viewer-selection>${escapeHTML(labels.selectionLabel)}</p>` : ""}
       <p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>
       ${scoped ? "" : annotationNotices}
       <form data-locus class="viewer-navigation" hidden>

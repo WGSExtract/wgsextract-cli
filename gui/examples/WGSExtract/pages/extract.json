@@ -3,7 +3,9 @@
   "title": "pages.extract.title",
   "summary": "pages.extract.summary",
   "headerTitle": "pages.extract.header",
-  "sidebarGroup": "sidebar.groups.bam",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "bam",
+  "tabGroupTitle": "sidebar.groups.bam",
   "iconName": "extract",
   "textIcon": "✂️",
   "sections": [

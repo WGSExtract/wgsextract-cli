@@ -1494,6 +1494,8 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/next/docs/link", handler: (*Server).handleNextDocsLink},
 	{method: http.MethodPost, path: "/api/certification/open", handler: (*Server).handleCertificationOpen},
 	{method: http.MethodPost, path: "/api/gene/iobio/open", handler: (*Server).handleGeneIobioOpen},
+	{method: http.MethodGet, path: "/api/gene/suggest", handler: (*Server).handleGeneSuggest},
+	{method: http.MethodPost, path: "/api/gene/fix", handler: (*Server).handleGeneFix},
 	{method: http.MethodPost, path: "/api/gene/open", handler: (*Server).handleGeneOpen},
 	{method: http.MethodPost, path: "/api/gene/prerequisites", handler: (*Server).handleGenePrerequisites},
 	{method: http.MethodPost, path: "/api/gene/prerequisites/install/stream", handler: (*Server).handleGenePrerequisitesInstallStream},

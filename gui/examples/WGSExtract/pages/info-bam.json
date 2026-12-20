@@ -3,7 +3,9 @@
   "title": "pages.info-bam.title",
   "summary": "pages.info-bam.summary",
   "headerTitle": "pages.info-bam.header",
-  "sidebarGroup": "sidebar.groups.bam",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "bam",
+  "tabGroupTitle": "sidebar.groups.bam",
   "iconName": "alignment-info",
   "textIcon": "🔎",
   "sections": [

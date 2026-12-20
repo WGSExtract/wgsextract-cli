@@ -3,7 +3,9 @@
   "title": "pages.vcf.title",
   "summary": "pages.vcf.summary",
   "headerTitle": "pages.vcf.header",
-  "sidebarGroup": "sidebar.groups.vcf",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "vcf",
+  "tabGroupTitle": "sidebar.groups.vcf",
   "iconName": "vcf",
   "textIcon": "🩺",
   "sections": [

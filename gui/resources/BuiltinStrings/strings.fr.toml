@@ -612,7 +612,7 @@
 "gene.iobio.loadFiles" = "Sur le site, choisissez « Load → Specify files ». Le sélecteur accepte les BAM avec leur BAI, les CRAM avec leur CRAI et les VCF compressés (.vcf.gz) avec leur TBI ou CSI."  # i18n-source-hash:31032bc6
 "gene.iobio.open" = "Accepter et ouvrir gene.iobio"  # i18n-source-hash:b814d43d
 "gene.iobio.privacy" = "Cette action ouvre gene.iobio.io dans votre navigateur et transmet le symbole du gène (%{gene}) et la version du génome de référence (%{build}). Ces informations peuvent être sensibles et le site peut transmettre le lien à son service de mesure d’audience. WGS Extract n’envoie ni fichiers d’échantillons, ni chemins de fichiers, ni identifiants d’échantillons. Si vous choisissez des fichiers locaux sur ce site, il peut les exposer aux serveurs iobio via waygate.iobio.io. Votre accord est enregistré localement, sans conserver le gène ni la version de référence."  # i18n-source-hash:789e46c6
-"gene.iobio.review" = "Licence et confidentialité de gene.iobio…"  # i18n-source-hash:fb9dc96b
+"gene.iobio.review" = "Ouvrir le site externe gene.iobio"  # i18n-source-hash:0b451cf1
 "gene.iobio.title" = "Ouvrir dans gene.iobio ?"  # i18n-source-hash:0bc72654
 "gene.iobio.unsupportedFile" = "non accepté par le sélecteur de fichiers du site"  # i18n-source-hash:dc6a4107
 "gene.legendBelow" = "Sous le seuil"  # i18n-source-hash:064474a5
@@ -664,7 +664,7 @@
 "gene.summary" = "%{gene} sur %{build}, %{locus}"  # i18n-source-hash:762cf7e5
 "gene.symbol" = "Symbole du gène"  # i18n-source-hash:ca9eb1ce
 "gene.symbolHelp" = "Un symbole ou alias NCBI RefSeq, comme BRCA1."  # i18n-source-hash:b21c40ef
-"gene.title" = "Page du gène"  # i18n-source-hash:77f1e250
+"gene.title" = "Analyse de gène"  # i18n-source-hash:d9d97dd4
 "gene.transcript" = "Transcrit"  # i18n-source-hash:5bcd6022
 "gene.transcriptOption" = "%{accession}, %{coding}, %{exons} exons, brin %{strand}"  # i18n-source-hash:644b811e
 "gene.transcriptSource" = "Modèles : %{source}"  # i18n-source-hash:fe3a2405
@@ -7066,7 +7066,7 @@
 "viewer.showInViewer" = "Afficher dans le visualiseur"  # i18n-source-hash:155bc8f9
 "viewer.snapshot" = "Capture"  # i18n-source-hash:b08ae37e
 "viewer.snapshotTooltip" = "Enregistrer une image PNG du panneau complet du visualiseur de génome."  # i18n-source-hash:d081bd2e
-"viewer.title" = "Visualiseur de génome"  # i18n-source-hash:ea19d818
+"viewer.title" = "Visualiseur de génome IGV"  # i18n-source-hash:7bd3d034
 "viewer.trackCompression" = "Compression non prise en charge pour %{file}. Utilisez BED/bedGraph sans compression, ou bgzip au format .bed.gz/.bedgraph.gz avec un index tabix adjacent utilisant le préréglage BED. bigWig ne doit pas être compressé avec gzip."  # i18n-source-hash:06dd70b7
 "viewer.trackContigs" = "Les noms ou longueurs de chromosomes de %{file} ne correspondent pas à la référence. Utilisez des pistes du même assemblage avec des noms identiques (par exemple chr1 ou 1) ; corrigez les noms et reconstruisez l’index si nécessaire."  # i18n-source-hash:c2936859
 "viewer.trackIndexMissing" = "Index tabix absent à côté de %{file}. BGZF BED/bedGraph exige un .tbi ou .csi adjacent correspondant. Créez-le avec tabix -p bed FILE.gz (ajoutez -C pour CSI), puis rouvrez le fichier de bibliothèque."  # i18n-source-hash:659a4642

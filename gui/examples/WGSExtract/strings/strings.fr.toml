@@ -81,12 +81,13 @@
 "actions.info-bam.realign-commands.realign.tooltip" = "Réaligne le BAM/CRAM chargé sur la référence sélectionnée. Réutilise les FASTQ extraits si disponibles, sinon les extrait à la demande. L'espace disque est vérifié en amont."  # i18n-source-hash:433a9b5e
 "pages.extract.title" = "Extraire & transformer"  # i18n-source-hash:6201136f
 "pages.extract.summary" = "BAM et CRAM sont des fichiers compressés contenant des séquences d’ADN alignées sur un génome de référence. Utilisez cette page pour les extraire ou les transformer : trier, indexer ou convertir, prendre l’ADN mitochondrial, les lectures du chromosome Y ou non alignées, des sous-ensembles aléatoires ou des régions personnalisées, réaligner sur une autre référence ou appeler des variants."  # i18n-source-hash:dde3b52d
-"pages.dna-test-files.title" = "Générer des fichiers de puces à ADN"  # i18n-source-hash:b6f1bc04
-"sidebar.groups.tasks" = "Tâches"  # i18n-source-hash:090ec5f5
+"pages.dna-test-files.title" = "Fichiers microarray"  # i18n-source-hash:351e71b6
+"sidebar.groups.tasks" = "Tâches courantes"  # i18n-source-hash:1da08172
+"sidebar.groups.fileTypes" = "Par type de fichier"  # i18n-source-hash:bd0c6038
 "pages.dna-test-files.summary" = "Créez des fichiers pour des sites d’analyse de génotype comme Gene Inspector, Genvue, PatientUser, Genomelink, DNAGenics et GEDmatch. Choisissez un fichier BAM, CRAM ou gVCF. Les références à des entreprises ou services tiers sont fournies à titre d’information uniquement et ne constituent ni une approbation ni une recommandation."  # i18n-source-hash:9bbb4ca4
 "sections.extract.dna-test-files-link.title" = "Générer des fichiers de puces à ADN à partir de BAM, CRAM ou VCF"  # i18n-source-hash:ba7dd778
 "sections.dna-test-files.raw-tools-link.title" = "Vous avez déjà un fichier RAW de puce à ADN ? Ouvrir les outils RAW"  # i18n-source-hash:bed7ca62
-"pages.yfull.title" = "yFull"  # i18n-ignore
+"pages.yfull.title" = "Haplogroupes"  # i18n-source-hash:94f5292b
 "pages.yfull.summary" = "Créer le BAM du chromosome Y et de l’ADN mitochondrial sur T2T CHM13 que demande yFull, à partir de n’importe quel BAM ou CRAM."  # i18n-source-hash:70c42c5e
 "sections.yfull.yfull-bam.title" = "BAM T2T Y et MT seulement pour yFull"  # i18n-source-hash:5a120c0e
 "sections.yfull.yfull-bam.subtitle" = "À partir d’un BAM ou CRAM, génère un BAM des lectures du chromosome Y et de l’ADN mitochondrial alignées sur T2T CHM13 v2.0 (avec réalignement si nécessaire). À partir d’un gVCF ou FASTA consensus (.cfa/.cfa.gz/.bfa), génère un cFASTA haploïde aux coordonnées exactes contenant uniquement Y (si disponible) et l’ADNmt (<nom>_Y_MT.cfa.gz ou <nom>_MT.cfa.gz), toujours avec N pour les sites non appelés."  # i18n-source-hash:8a7af9fa
@@ -1551,7 +1552,7 @@
 "actions.cli.microarray-merge.tooltip" = "Fusionner 2 à 10 fichiers RAW microarray en un superkit combiné, en réconciliant la région PAR XY diploïde et les chromosomes X/Y/MT haploïdes masculins, avec carte de résumé, rapport HTML et TSV des conflits."  # i18n-source-hash:39a222bd
 
 "sections.cli.consensus-fasta.title" = "FASTA consensus diploïde (.cfa)"  # i18n-source-hash:44694eb4
-"pages.cfasta.title" = "Générer un cFASTA"  # i18n-source-hash:3fb46a35
+"pages.cfasta.title" = "FASTA consensus"  # i18n-source-hash:e64f67d4
 "pages.cfasta.summary" = "Créer un FASTA consensus diploïde conservant les coordonnées (.cfa) de votre génome. Choisissez un BAM/CRAM ou un gVCF en entrée."  # i18n-source-hash:3f9f5529
 "controls.cfasta.source.label" = "Type de fichier d'entrée"  # i18n-source-hash:bb3503fe
 "options.cfasta.source.gvcf.title" = "gVCF"  # i18n-ignore
