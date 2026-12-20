@@ -1717,6 +1717,8 @@
 "next.data.recipe.clear-the-saved-sex-override" = "Clear the saved sex override"
 "next.data.recipe.clinvar" = "ClinVar"
 "next.data.recipe.clinvar-pathogenic-or-likely-pathogenic" = "ClinVar pathogenic or likely pathogenic"
+"next.data.recipe.closest-published-mitogenomes" = "Closest published mitogenomes"
+"next.data.recipe.closest-published-mitogenomes-help" = "Also list the closest published mitogenomes in mitoLEAF Table S4, with every tie at the last place. Needs the contamination check on a BAM or CRAM, and the installed table."
 "next.data.recipe.collect-results-already-saved-for-a" = "Collect results already saved for a sample into one report."
 "next.data.recipe.columns-to-copy" = "Columns to copy"
 "next.data.recipe.combine-both-cpg-strands" = "Combine both CpG strands"

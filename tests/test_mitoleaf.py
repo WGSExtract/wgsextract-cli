@@ -378,3 +378,69 @@ def test_mitoleaf_default_library_ignores_configured_external_fasta(
         assert not path.exists()
         assert not (fasta.parent / "mitoleaf").exists()
         assert invoke("status")["mitoleaf"]["installed"] is False
+
+
+def _write_table_s4(path, rows, haplotype_header="Haplotype"):
+    """A minimal single-sheet xlsx with Table S4's title and header rows."""
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    texts = ["Table S4.", "NCBI Accesion Nr.", "Haplogroup", haplotype_header]
+    sheet_rows = ['<row><c r="A1" t="s"><v>0</v></c></row>']
+    sheet_rows.append(
+        '<row><c r="A2" t="s"><v>1</v></c><c r="B2" t="s"><v>2</v></c>'
+        '<c r="C2" t="s"><v>3</v></c></row>'
+    )
+    for number, row in enumerate(rows, 3):
+        cells = []
+        for column, text in zip("ABC", row, strict=True):
+            texts.append(text)
+            cells.append(f'<c r="{column}{number}" t="s"><v>{len(texts) - 1}</v></c>')
+        sheet_rows.append(f"<row>{''.join(cells)}</row>")
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "xl/sharedStrings.xml",
+            f"<sst {ns}>"
+            + "".join(f"<si><t>{escape(t)}</t></si>" for t in texts)
+            + "</sst>",
+        )
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            f"<worksheet {ns}><sheetData>{''.join(sheet_rows)}</sheetData></worksheet>",
+        )
+
+
+def test_read_records_keeps_uncalled_positions_and_reports_skips(tmp_path) -> None:
+    from wgsextract_cli.core.mt_variant_normalization import normalize_notation
+
+    table = tmp_path / "s4.xlsx"
+    _write_table_s4(
+        table,
+        [
+            ("AB000001.1", "H1", "73G 3107del 16519N 16520N 5752del"),
+            ("AB000002.1", "H2", "73G 16189Y 152r"),
+            ("AB000003.1", "H3", "303del 309del"),
+            ("AB000004.1", "H4", "309.1C 309.2N 3105.1M 3571.1CY"),
+        ],
+    )
+    result = mitoleaf.read_records(table)
+    first, iupac, unknown_insertion = result.records
+    assert first.accession == "AB000001.1"
+    assert first.haplogroup == "H1"
+    assert first.variants == normalize_notation(["73G", "5747del"])
+    assert first.uncalled_positions == {16519, 16520}
+    assert iupac.variants == normalize_notation(["73G"])
+    assert iupac.uncalled_positions == {16189, 152}
+    assert unknown_insertion.variants == normalize_notation(["309.1C"])
+    assert unknown_insertion.uncalled_positions == {309, 3105, 3571}
+    assert [(s.accession, s.reason) for s in result.skipped_records] == [
+        ("AB000003.1", "Overlapping mtDNA notation requires haplotype alignment"),
+    ]
+
+
+def test_read_records_rejects_unexpected_columns(tmp_path) -> None:
+    table = tmp_path / "s4.xlsx"
+    _write_table_s4(table, [], haplotype_header="Sequence")
+    with pytest.raises(WGSExtractError, match="expected columns"):
+        mitoleaf.read_records(table)
