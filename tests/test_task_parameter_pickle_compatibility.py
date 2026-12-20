@@ -1331,3 +1331,45 @@ def test_2836_former_bcftools_definition_pickles_resolve_and_round_trip(
     assert legacy is moved
     assert moved.__module__ == new_module
     assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_library",
+        "_record_genome",
+        "run_get",
+        "run_remove",
+        "_catalog_genome",
+        "_delete_genome",
+        "_install_from_mirrors",
+    ],
+)
+def test_2836_former_reference_genome_function_pickles_resolve(name: str) -> None:
+    from wgsextract_cli.commands.ref import genomes
+
+    moved = getattr(genomes, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.ref.library_commands\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.ref.genomes"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+def test_2836_reference_genome_runners_keep_runtime_parameter_bindings() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.ref import RefGetParams, RefRemoveParams
+    from wgsextract_cli.commands.ref import genomes, library_commands
+
+    assert get_type_hints(genomes.run_get) == {
+        "params": RefGetParams,
+        "return": type(None),
+    }
+    assert get_type_hints(genomes.run_remove) == {
+        "params": RefRemoveParams,
+        "return": type(None),
+    }
+    assert library_commands.cmd_get is genomes.cmd_get
+    assert library_commands.cmd_remove is genomes.cmd_remove

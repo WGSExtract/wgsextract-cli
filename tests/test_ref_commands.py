@@ -44,7 +44,8 @@ from wgsextract_cli.api import (
     RefListParams,
     RefRemoveParams,
 )
-from wgsextract_cli.commands.ref import core_commands, library_commands
+from wgsextract_cli.commands.ref import core_commands
+from wgsextract_cli.commands.ref import genomes as ref_genomes
 from wgsextract_cli.core import (
     annotation_resources,
     bwa_mem2,
@@ -423,7 +424,7 @@ GENOMES = [
 
 @pytest.fixture
 def genomes(monkeypatch):
-    for module in (core_commands, library_commands, ref_catalog):
+    for module in (core_commands, ref_genomes, ref_catalog):
         monkeypatch.setattr(module, "get_available_genomes", lambda: GENOMES)
     return GENOMES
 
@@ -753,7 +754,7 @@ def server(monkeypatch):
 @pytest.fixture
 def catalog(monkeypatch):
     entries: list[dict[str, str]] = []
-    for module in (core_commands, library_commands, ref_catalog):
+    for module in (core_commands, ref_genomes, ref_catalog):
         monkeypatch.setattr(module, "get_available_genomes", lambda: entries)
     return entries
 

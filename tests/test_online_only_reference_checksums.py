@@ -51,7 +51,7 @@ from wgsextract_cli.commands.data_resources import vep as _vep_resources
 from wgsextract_cli.commands.data_resources import vep_rs_cache as vep_rs
 from wgsextract_cli.commands.data_resources.gtex import run_gtex
 from wgsextract_cli.commands.health import target_cnv_data
-from wgsextract_cli.commands.ref import library_commands, managed_resources
+from wgsextract_cli.commands.ref import genomes, managed_resources
 from wgsextract_cli.commands.ref.library_commands import check_gnomad
 from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
 from wgsextract_cli.core import (
@@ -1739,7 +1739,7 @@ def test_ref_library_approves_installation_checksums(
         if state == "fallback":
             mirrors.insert(0, {**catalog, "url": server.url_for("missing")})
             target = live.parent / f".{name}.restart" / url_hash / name
-        for module in (library_commands, ref_catalog):
+        for module in (genomes, ref_catalog):
             monkeypatch.setattr(module, "get_available_genomes", lambda: mirrors)
         target.parent.mkdir(parents=True)
         partial = Path(f"{target}.partial")
