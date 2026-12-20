@@ -8,8 +8,10 @@
   structured codes `public_data_missing` and `vep_cache_missing`, respectively.
   The errors include the command to fetch the missing data; neither command
   downloads it automatically. An unreadable or damaged VEP cache and an
-  installed gnomAD SV table that changed or became unreadable since install
-  remain failures with exit code `1`. Some other missing-data checks, including
+  installed gnomAD SV table that changed or became unreadable since install,
+  including a malformed or unreadable install receipt, remain failures with
+  exit code `1`. The gnomAD SV recovery commands preserve the reference-library
+  destination with `--ref`. Some other missing-data checks, including
   missing tracks during `annotate regulatory` or `annotate gtex` and missing
   tables during `data check gnomad-sv`, still exit with code `1`
   ([#2787, Product UX and docs audit](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).

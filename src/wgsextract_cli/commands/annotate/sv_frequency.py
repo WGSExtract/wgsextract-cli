@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
@@ -51,20 +52,18 @@ def _tables(
             f"{build or 'unknown'}. Give --gnomad-sv-file for another build."
         )
     library = {cat.source: path for path, cat in gnomad_sv.tables_for(root, build)}
+    ref_hint = f" --ref {shlex.quote(root)}" if root is not None else ""
     for source in gnomad_sv.SOURCES:
         cat = gnomad_sv.catalogue(source, build) if build else None
-        if (
-            build
-            and cat is not None
-            and not given[source]
-            and source not in library
-            and gnomad_sv.installed(root, source, build)
-        ):
-            raise WGSExtractError(
-                f"The installed {cat.label} ({cat.build}) SV table has changed or is "
-                "unreadable since install.\nTo fix this, run: wgsextract data get gnomad-sv "
-                f"--source {source} --build {build}"
-            )
+        if cat is not None and not given[source] and source not in library:
+            library_table = gnomad_sv.folder(root) / cat.table
+            if library_table.exists() or gnomad_sv.receipt_path(library_table).exists():
+                raise WGSExtractError(
+                    f"The installed {cat.label} ({cat.build}) SV table install is damaged: "
+                    "the table or install metadata has changed or is unreadable since "
+                    "install.\nTo fix this, run: wgsextract data get gnomad-sv "
+                    f"--source {source} --build {build}{ref_hint}"
+                )
     chosen = [given[s] or library.get(s) for s in gnomad_sv.SOURCES]
     tables = [
         svf.SitesTable(require_annotation_access(os.fspath(path)))
@@ -81,7 +80,8 @@ def _tables(
         raise CodedError(
             PUBLIC_DATA_MISSING,
             f"REQUIRED DATA MISSING: no gnomAD SV table for {build} in the "
-            "reference library.\nTo fix this, run: wgsextract data get gnomad-sv",
+            "reference library.\nTo fix this, run: wgsextract data get gnomad-sv"
+            f"{ref_hint}",
         )
     if build == "hg38" and not (given["lr"] or "lr" in library):
         logging.info(

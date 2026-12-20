@@ -81,9 +81,10 @@ def test_vep_rs_cache_unreadable_info_remains_failure(tmp_path):
 
 @pytest.mark.parametrize("build", ["hg38", "hg19"])
 def test_sv_frequency_missing_table_is_prerequisite_with_data_get_hint(tmp_path, build):
-    params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf")
+    root = tmp_path / "library's folder"
+    params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf", ref=root)
     with pytest.raises(CodedError, match="REQUIRED DATA MISSING") as error:
-        sv_frequency._tables(params, str(tmp_path), build)
+        sv_frequency._tables(params, str(root), build)
 
     result = CommandResult(command="annotate gnomad-sv")
     fail_from_exception(result, error.value)
@@ -93,6 +94,8 @@ def test_sv_frequency_missing_table_is_prerequisite_with_data_get_hint(tmp_path,
     assert result.error.code == "public_data_missing"
     args = _parse_recovery_hint(str(error.value))
     assert args.dataset == "gnomad-sv"
+    assert args.ref is not None
+    assert Path(args.ref) == root
 
 
 def test_sv_frequency_missing_lr_hint_parses_as_data_get(tmp_path, monkeypatch, caplog):
@@ -124,9 +127,10 @@ def test_sv_frequency_missing_lr_hint_parses_as_data_get(tmp_path, monkeypatch, 
 def test_sv_frequency_changed_installed_table_remains_failure(
     tmp_path, monkeypatch, source, build, damage
 ):
+    root = tmp_path / "library's folder"
     cat = gnomad_sv.catalogue(source, build)
     assert cat is not None
-    table = gnomad_sv.folder(str(tmp_path)) / cat.table
+    table = gnomad_sv.folder(str(root)) / cat.table
     table.parent.mkdir(parents=True)
     table.write_bytes(b"changed table")
     table.with_name(f"{table.name}.tbi").touch()
@@ -148,13 +152,13 @@ def test_sv_frequency_changed_installed_table_remains_failure(
             return original_open(path, *args, **kwargs)
 
         monkeypatch.setattr(Path, "open", open_table)
-    assert gnomad_sv.installed(str(tmp_path), source, build)
-    assert gnomad_sv.installed_table(str(tmp_path), cat) is None
-    params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf")
+    assert gnomad_sv.installed(str(root), source, build)
+    assert gnomad_sv.installed_table(str(root), cat) is None
+    params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf", ref=root)
     with pytest.raises(
         WGSExtractError, match="has changed or is unreadable since install"
     ) as error:
-        sv_frequency._tables(params, str(tmp_path), build)
+        sv_frequency._tables(params, str(root), build)
 
     result = CommandResult(command="annotate gnomad-sv")
     fail_from_exception(result, error.value)
@@ -163,7 +167,65 @@ def test_sv_frequency_changed_installed_table_remains_failure(
     assert result.error.kind == "failure"
     assert result.error.code is None
     assert f"The installed {cat.label} ({cat.build}) SV table" in str(error.value)
-    assert _parse_recovery_hint(str(error.value)).dataset == "gnomad-sv"
+    args = _parse_recovery_hint(str(error.value))
+    assert args.dataset == "gnomad-sv"
+    assert args.source == source
+    assert args.build == build
+    assert args.ref is not None
+    assert Path(args.ref) == root
+
+
+@pytest.mark.parametrize("damage", ["malformed", "unreadable"])
+@pytest.mark.parametrize("table_present", [False, True])
+def test_sv_frequency_invalid_install_receipt_remains_failure(
+    tmp_path, monkeypatch, damage, table_present
+):
+    root = tmp_path / "library's folder"
+    cat = gnomad_sv.catalogue("sr", "hg38")
+    assert cat is not None
+    table = gnomad_sv.folder(str(root)) / cat.table
+    table.parent.mkdir(parents=True)
+    if table_present:
+        table.write_bytes(b"original table")
+        table.with_name(f"{table.name}.tbi").touch()
+    receipt = gnomad_sv.receipt_path(table)
+    receipt.write_text("not JSON", encoding="utf-8")
+    if damage == "unreadable":
+        receipt.write_text(
+            json.dumps(
+                {
+                    "sources": [f.sha256 for f in cat.files],
+                    "sha256": hashlib.sha256(b"original table").hexdigest(),
+                }
+            ),
+            encoding="utf-8",
+        )
+        original_open = Path.open
+
+        def open_receipt(path, *args, **kwargs):
+            if path == receipt:
+                raise PermissionError("receipt is unreadable")
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", open_receipt)
+    assert not gnomad_sv.installed(str(root), "sr", "hg38")
+    params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf", ref=root)
+    with pytest.raises(WGSExtractError, match="install is damaged") as error:
+        sv_frequency._tables(params, str(root), "hg38")
+
+    assert type(error.value) is WGSExtractError
+    result = CommandResult(command="annotate gnomad-sv")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None
+    args = _parse_recovery_hint(str(error.value))
+    assert args.dataset == "gnomad-sv"
+    assert args.source == "sr"
+    assert args.build == "hg38"
+    assert args.ref is not None
+    assert Path(args.ref) == root
 
 
 @pytest.mark.parametrize("engine", ["ensembl", "vep-rs"])
