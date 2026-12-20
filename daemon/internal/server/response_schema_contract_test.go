@@ -320,6 +320,7 @@ func jsonValuesEqual(a, b any) bool {
 }
 
 func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
+	diskAvailable, diskEstimated := float64(4096), float64(512)
 	defs := loadServerResponsesSchemaDefs(t)
 
 	f64 := func(v float64) *float64 { return &v }
@@ -594,6 +595,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl, minimal: jobsRefDl},
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
 		{name: "jobs.WorkingCopyView", defName: "WorkingCopyView", full: jobs.WorkingCopyView{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}, minimal: jobs.WorkingCopyView{}},
+		{name: "jobs.DiskEstimate", defName: "DiskEstimate", full: jobs.DiskEstimate{AvailableBytes: &diskAvailable, Components: map[string]float64{"output": 512, "future": 0}, EstimatedBytes: &diskEstimated, Paths: []string{"sample"}}, minimal: jobs.DiskEstimate{Components: map[string]float64{}, Paths: []string{}}},
 		{name: "jobs.WorkingCopies", defName: "WorkingCopies", full: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}, minimal: jobs.WorkingCopies{Copies: []jobs.WorkingCopyView{}}},
 		{name: "jobs.WorkingCopyRemoved", defName: "WorkingCopyRemoved", full: jobs.WorkingCopyRemoved{Removed: true}, minimal: jobs.WorkingCopyRemoved{}},
 		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},

@@ -209,6 +209,8 @@ individual PR's overrun.
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
 | Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python or New UI test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
 
+The `.github/**` lint lane also runs locked, offline zizmor; justify audit-specific inline ignores with a reason, and keep shared exceptions in `.github/zizmor.yml`.
+
 `package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
 only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
 `cli`-scope cache, measured from `cli_smoke.yml` runs `48004191397`,
@@ -1072,6 +1074,7 @@ real-data suites remain exclusively in their dedicated steps.
 
 Non-Markdown `.github/**` and `scripts/ci_*.py` changes select actionlint and the CI
 policy/routing/readiness regressions, not the CLI matrix or Install Lab.
+The Ubuntu lint job also runs locked, offline zizmor, with reasoned audit-specific inline ignores and shared exceptions in `.github/zizmor.yml`.
 `ci_tests` includes their actual transitive script/action readers as well as
 the baseline policy checks; the CI job executes that complete selection on
 four pytest workers and reports the slowest tests.

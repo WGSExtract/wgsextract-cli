@@ -1,0 +1,8 @@
+rules:
+  self-repository:
+    # Keep checkout-relative actions for tested refs and older release trees;
+    # local validators require ./ syntax rather than GitHub's newer $/ syntax.
+    disable: true
+  dependabot-cooldown:
+    config:
+      days: 3

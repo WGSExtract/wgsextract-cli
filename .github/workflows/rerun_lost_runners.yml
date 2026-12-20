@@ -1,7 +1,7 @@
 name: Rerun Lost Runners
 
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- Runs only trusted default-branch observer code; never executes triggering PR code or artifacts.
     workflows:
       - CI Ubuntu
       - PR area checks
@@ -20,7 +20,7 @@ on:
     types: [completed]
   schedule:
     - cron: '17 8 * * 1'
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] -- Runs only trusted default-branch observer code; never executes triggering PR code or artifacts.
     types: [synchronize, closed, ready_for_review]
 
 permissions: {}

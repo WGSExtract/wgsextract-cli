@@ -397,7 +397,8 @@
         "estimated_bytes",
         "available_bytes",
         "components"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Estimate": {
       "type": "object",

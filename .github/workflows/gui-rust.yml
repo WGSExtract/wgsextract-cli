@@ -38,6 +38,31 @@ on:
         description: A JSON list of the installers to build, by artifact name. Only tagged releases should include tauri-macos-x64.
         required: true
         type: string
+    secrets:
+      APPLE_API_ISSUER_ID:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE_P12:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      TAURI_UPDATER_PUBKEY:
+        required: false
     outputs:
       targets:
         description: The build targets, for validating the complete set of updater artifacts.
