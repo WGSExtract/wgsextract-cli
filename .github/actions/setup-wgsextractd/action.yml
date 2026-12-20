@@ -56,7 +56,7 @@ runs:
       shell: bash
       env:
         HIT: ${{ steps.restore.outputs.cache-hit == 'true' }}
-      run: |
+      run: | # zizmor: ignore[github-env] -- Fixed workspace binary paths preserve both daemon environment aliases used by downstream tests.
         set -euo pipefail
         if [ "$RUNNER_OS" = Windows ]; then
           bin="$(pwd -W)/out/wgsextractd.exe"

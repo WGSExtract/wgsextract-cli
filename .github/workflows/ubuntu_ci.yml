@@ -78,6 +78,7 @@ jobs:
           pixi run -e lint -x ruff check .
           pixi run -e lint -x python scripts/validate_site_sources.py
           pixi run -e lint -x actionlint
+          pixi run --locked -e lint zizmor
           pixi run -e lint -x python scripts/validate_github_actions.py
           pixi run -e lint typecheck-platforms
       - name: Verify exact main ref for mypy cache save
