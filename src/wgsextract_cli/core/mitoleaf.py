@@ -126,6 +126,7 @@ _UNCALLED_TOKEN = re.compile(
     r"[ACGT]?([1-9][0-9]*)(?:\.[1-9][0-9]*(?=[A-Z]*[NRYKMSWBDHV])[A-Z]+|[NRYKMSWBHV])",
     re.IGNORECASE,
 )
+_INSERTION_TOKEN = re.compile(r"[ACGT]?([1-9][0-9]*)\.[1-9][0-9]*[A-Z]+", re.IGNORECASE)
 
 
 def _sheet_rows(path: Path) -> list[dict[str, str]]:
@@ -157,8 +158,10 @@ def parse_record(
     """One SAM2 haplotype; ValueError when normalization rejects it.
 
     ``N`` and IUPAC tokens make their position uncalled for this record;
-    unknown inserted bases make their anchor uncalled. The 3107 placeholder
-    is excluded on both sides, so its tokens are not events.
+    unknown inserted bases make their anchor uncalled, and every insertion
+    token at an uncalled anchor is dropped, so the remaining insertion
+    indexes have no gaps. The 3107 placeholder is excluded on both sides,
+    so its tokens are not events.
     """
     uncalled = set()
     tokens = []
@@ -169,6 +172,14 @@ def parse_record(
             continue
         else:
             tokens.append(token)
+    tokens = [
+        token
+        for token in tokens
+        if not (
+            (insertion := _INSERTION_TOKEN.fullmatch(token))
+            and int(insertion[1]) in uncalled
+        )
+    ]
     return MtPublishedMitogenome(
         accession, haplogroup, normalize_notation(tokens), frozenset(uncalled)
     )

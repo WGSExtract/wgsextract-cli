@@ -432,11 +432,22 @@ def test_read_records_keeps_uncalled_positions_and_reports_skips(tmp_path) -> No
     assert first.uncalled_positions == {16519, 16520}
     assert iupac.variants == normalize_notation(["73G"])
     assert iupac.uncalled_positions == {16189, 152}
-    assert unknown_insertion.variants == normalize_notation(["309.1C"])
+    assert unknown_insertion.variants == ()
     assert unknown_insertion.uncalled_positions == {309, 3105, 3571}
     assert [(s.accession, s.reason) for s in result.skipped_records] == [
         ("AB000003.1", "Overlapping mtDNA notation requires haplotype alignment"),
     ]
+
+
+@pytest.mark.parametrize("haplotype", ["73G 309.1N 309.2C", "73G 309.1C 309.2N 309.3C"])
+def test_parse_record_drops_every_insertion_at_an_unknown_insertion_anchor(
+    haplotype: str,
+) -> None:
+    from wgsextract_cli.core.mt_variant_normalization import normalize_notation
+
+    parsed = mitoleaf.parse_record("AB000005.1", "H5", haplotype)
+    assert parsed.variants == normalize_notation(["73G"])
+    assert parsed.uncalled_positions == {309}
 
 
 def test_read_records_rejects_unexpected_columns(tmp_path) -> None:
