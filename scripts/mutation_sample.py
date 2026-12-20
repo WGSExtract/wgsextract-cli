@@ -63,7 +63,9 @@ SAMPLE: dict[str, tuple[str, ...]] = {
         "tests/test_file_lock_shared.py",
         "tests/test_managed_binaries.py",
     ),
-    "src/wgsextract_cli/commands/_vep_rs_cache.py": ("tests/test_vep_rs.py",),
+    "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py": (
+        "tests/test_vep_rs.py",
+    ),
     "scripts/ci_select_tests.py": (
         "tests/test_ci_selection.py",
         "tests/test_ci_scan_cache.py",

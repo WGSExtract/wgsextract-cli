@@ -96,6 +96,11 @@ registration, server spec-only loaders and reference consumers use these
 modules. The former `api/_ref_genomes.py` and `api/_ref_library.py` retain
 import-only pickle compatibility exports; runtime annotations still resolve.
 
+Parts 12–16 are complete: small-variant callers and custom annotation (12),
+reference parameter declarations (13), private server read conversion (14),
+VEP data resources (15), and the ACMG, cytoband, GTEx and regulatory dataset
+runners (16).
+
 ## Remaining internal work
 
 These are not claimed complete by the single-domain move. They need a separate
@@ -104,7 +109,7 @@ split or move with import, API, selection and regeneration checks:
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
 | Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
-| `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
+| `commands/ref/` dataset implementations | Separate remaining reference genomes from data resources; retain shared dataset support. VEP, ACMG, cytoband, GTEx and regulatory resources are split. |
 | `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
@@ -129,3 +134,32 @@ spec-only loaders and path checks use these modules. The existing
 removal confirmation behavior are unchanged. Former `_server_bam` modules
 retain import-only class and function exports for pickle compatibility; runtime
 annotations still resolve in the task-owned modules.
+
+## VEP data resources (part 15)
+
+`commands/data_resources/vep.py` owns VEP cache get, check and remove operations
+and the chromosome-prefix staging used by annotation. `vep_rs_cache.py` owns
+the vep-rs transcript cache build and verification. Shared dataset inventory
+and verification remain in `commands/ref/managed_resources.py`; remaining
+reference dataset implementations still need splitting.
+
+`commands/data.py` remains the data task runner: turning it into a package would
+collide with the existing module, and restoring former function pickle lookups
+in the package initializer would violate the docstring-only initializer rule.
+The data-resource package initializer contains only its docstring. The former
+VEP modules retain import-only pickle exports for all moved functions and their
+existing core-object exports. Data and annotation runners, mutation inputs and
+tests use the new modules; parameter types are bound at runtime.
+
+## Data-resource dataset runners (part 16)
+
+| Boundary | Implementation modules |
+| --- | --- |
+| Annotation datasets | `commands/data_resources/acmg_data.py`, `cytobands.py`, `gtex.py` and `regulatory.py` own the `data get`, `check` and `remove` runners, separately from reference-genome management. |
+
+The four former `commands/ref/` modules retain only import-only pickle
+lookups for every moved function. The data dispatcher and direct test imports
+use the data-resource implementations; parameter declarations and runtime
+annotation bindings are unchanged. Shared reference-library inventory,
+verification and removal support stays in its existing modules. The remaining
+`commands/ref/` work above excludes these four completed dataset moves.
