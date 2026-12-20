@@ -17,6 +17,7 @@ import threading
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -221,11 +222,14 @@ def run_container(
     try:
         if oom_error is None:
             return run_command(cmd, capture_output=capture_output)
-        with _oom_watch(cmd[0], name) as oom_killed:
+        with _oom_watch(cmd[0], name) as oom:
             try:
                 return run_command(cmd, capture_output=capture_output)
             except subprocess.CalledProcessError as error:
-                if not (token and token.cancelled) and oom_killed.wait(OOM_EVENT_GRACE):
+                if not (token and token.cancelled) and oom.seen.wait(OOM_EVENT_GRACE):
+                    # The grace covers the event's delivery, not the kill:
+                    # a slow `docker kill` must not hide the OOM (#796).
+                    oom.handled.wait()
                     raise WGSExtractError(oom_error) from error
                 raise
     except (KeyboardInterrupt, SystemExit):
@@ -292,14 +296,24 @@ def tagged_containers(tags: Iterable[str]) -> list[str]:
     return found
 
 
+@dataclass(frozen=True)
+class _OomEvents:
+    """``seen`` is set on a container's first OOM event, ``handled`` once
+    the container has been killed after it."""
+
+    seen: threading.Event = field(default_factory=threading.Event)
+    handled: threading.Event = field(default_factory=threading.Event)
+
+
 @contextmanager
-def _oom_watch(docker_path: str, name: str) -> Iterator[threading.Event]:
-    """Set the yielded event, and kill container ``name``, on its first OOM kill.
+def _oom_watch(docker_path: str, name: str) -> Iterator[_OomEvents]:
+    """Kill container ``name`` on its first OOM kill, reporting it in the
+    yielded events.
 
     Docker reports an "oom" event when the container's cgroup records an OOM
     kill, whether from a --memory cap or the host running out of memory.
     """
-    killed = threading.Event()
+    oom = _OomEvents()
     try:
         events = popen(
             [docker_path, "events", "--filter", f"container={name}",
@@ -309,23 +323,26 @@ def _oom_watch(docker_path: str, name: str) -> Iterator[threading.Event]:
         )  # fmt: skip
     except OSError as error:
         logging.warning(f"Out-of-memory kills won't be detected: {error}")
-        yield killed
+        yield oom
         return
 
     def watch() -> None:
         assert events.stdout is not None
         for _line in events.stdout:
-            if killed.is_set():
+            if oom.seen.is_set():
                 continue
+            oom.seen.set()
             logging.error(f"A process in container {name} ran out of memory.")
-            _kill_container(docker_path, name)
-            # Only now: the caller reports the OOM once this is set.
-            killed.set()
+            try:
+                _kill_container(docker_path, name)
+            finally:
+                # Only now: the caller reports the OOM once this is set.
+                oom.handled.set()
 
     watcher = context_thread(target=watch, daemon=True)
     watcher.start()
     try:
-        yield killed
+        yield oom
     finally:
         terminate_trees([events])
         close_pipes(events)

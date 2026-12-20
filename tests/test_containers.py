@@ -17,7 +17,8 @@ from wgsextract_cli.core.utils import WGSExtractError
 from .fake_tools import FakeDocker, require_bare_name_fakes
 
 # `run` blocks like a container whose worker pool waits on a killed worker;
-# `events` reports an OOM kill once it is running; `kill` stops it.
+# `events` reports an OOM kill once it is running; `kill` stops it. With
+# exit-on-oom, `run` ends on its own after the OOM and `kill` is slow.
 FAKE_DOCKER = """#!/bin/sh
 state="$(dirname "$0")"
 check_pid() {
@@ -33,6 +34,10 @@ case "$1" in
       printf '%s\\n' "$2" > "$state/running"
     fi
     printf '%s\\n' $$ > "$state/run.pid.tmp" && mv "$state/run.pid.tmp" "$state/run.pid"
+    if [ -e "$state/exit-on-oom" ]; then
+      while [ ! -e "$state/oom-reported" ]; do sleep 0.005; done
+      exit 137
+    fi
     exec sleep 60 ;;
   events)
     [ -e "$state/no-oom" ] && exec sleep 60
@@ -45,12 +50,14 @@ case "$1" in
     fi
     while [ ! -e "$state/run.pid" ]; do sleep 0.005; done
     echo oom
+    touch "$state/oom-reported"
     exec sleep 60 ;;
   kill)
+    [ -e "$state/exit-on-oom" ] && sleep 2
     [ -e "$state/running" ] || exit 1
     [ "$2" = "$(cat "$state/running")" ] || exit 1
     mv "$state/running" "$state/killed"
-    if [ ! -e "$state/no-oom" ] && [ ! -e "$state/oom-on-shutdown" ]; then
+    if [ ! -e "$state/no-oom" ] && [ ! -e "$state/oom-on-shutdown" ] && [ ! -e "$state/exit-on-oom" ]; then
       pid="$(cat "$state/run.pid")"
       check_pid "$pid"
       kill "$pid"
@@ -86,6 +93,19 @@ def test_oom_kill_stops_a_hung_container_with_the_given_error(docker):
             "image", ["tool"], [str(docker)], oom_error="out of memory"
         )
     assert time.monotonic() - started < 30
+    assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_oom_error_waits_for_a_kill_slower_than_the_event_grace(docker, monkeypatch):
+    # #796: the run exited on its own and `docker kill` outlasted the grace,
+    # so the OOM was logged but the plain exit status was raised.
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.5)
+    (docker / "exit-on-oom").touch()
+    with pytest.raises(WGSExtractError, match="^out of memory$"):
+        containers.run_container(
+            "image", ["tool"], [str(docker)], oom_error="out of memory"
+        )
     assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
 
 
