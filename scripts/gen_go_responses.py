@@ -23,6 +23,9 @@ JOBS = {
     for name in (
         "OnlineOnlyDisclosure",
         "WorkingCopyUsage",
+        "WorkingCopyView",
+        "WorkingCopies",
+        "WorkingCopyRemoved",
         "JobProgress",
         "RepairHint",
         "JobError",
@@ -89,14 +92,19 @@ SERVER = {
 ALPHABETICAL_MODELS = {
     ("jobs", "OperationDescription"),
     ("jobs", "Capabilities"),
+    ("jobs", "WorkingCopyView"),
+    ("jobs", "WorkingCopies"),
+    ("jobs", "WorkingCopyRemoved"),
     ("library", "LibraryAvatarRemoval"),
     ("server", "LibrarySuggestionEvidence"),
     ("server", "LibrarySuggestion"),
 }
 # Suggestion validation decodes JSON numbers as float64. Keep that representation
 # even for integer-valued fields, preserving large values and negative zero.
-# Capabilities uses the same validated-map representation for nullable integers.
+# Capabilities uses the same validated-map representation for nullable integers;
+# working-copy inventory retains it for byte counts.
 FLOAT64_INTEGER_FIELDS = {
+    ("WorkingCopyView", "bytes"),
     ("Capabilities", "logical_cpus"),
     ("Capabilities", "memory_bytes"),
     ("LibrarySuggestion", "compared"),
@@ -379,8 +387,13 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if typ != "string":
                     raise ValueError(f"Expected string kind: {name}")
                 typ = "Kind"
-            if (name, key) in FLOAT64_INTEGER_FIELDS and typ in {"int", "*int"}:
-                typ = typ.replace("int", "float64")
+            if (name, key) in FLOAT64_INTEGER_FIELDS and typ in {
+                "int",
+                "*int",
+                "int64",
+                "*int64",
+            }:
+                typ = typ.replace("int64", "float64").replace("int", "float64")
             if name == "LibraryFile" and key in {"kind", "status", "origin"}:
                 if typ != "string":
                     raise ValueError(f"Expected string file field: {key}")
