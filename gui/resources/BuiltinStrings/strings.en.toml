@@ -4089,6 +4089,7 @@
 "next.personPhoto.choose" = "Choose photo…"
 "next.personPhoto.cropInstructions" = "Drag to position inside the circle. Use the slider, scroll wheel, or arrow keys to adjust."
 "next.personPhoto.cropStageLabel" = "Photo framing area. Drag or use arrow keys to move."
+"next.personPhoto.edit" = "Edit photo…"
 "next.personPhoto.heicUnsupported" = "This browser can't display HEIC/HEIF photos, so initials are shown instead. Choose a JPEG, PNG, or WebP photo to show an image here."
 "next.personPhoto.loadFailed" = "Could not load the current photo. Try again."
 "next.personPhoto.loading" = "Loading photo…"

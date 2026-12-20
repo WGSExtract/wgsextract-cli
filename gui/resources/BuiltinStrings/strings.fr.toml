@@ -4089,6 +4089,7 @@
 "next.personPhoto.choose" = "Choisir une photo…"  # i18n-source-hash:e6271cb5
 "next.personPhoto.cropInstructions" = "Faites glisser l’image dans le cercle. Utilisez le curseur, la molette ou les flèches du clavier."  # i18n-source-hash:bd7b1793
 "next.personPhoto.cropStageLabel" = "Zone de cadrage de la photo. Faites glisser ou utilisez les flèches pour déplacer."  # i18n-source-hash:28f33205
+"next.personPhoto.edit" = "Modifier la photo…"  # i18n-source-hash:18c35fc2
 "next.personPhoto.heicUnsupported" = "Ce navigateur ne peut pas afficher les photos HEIC/HEIF ; les initiales sont donc affichées à la place. Choisissez une photo JPEG, PNG ou WebP pour afficher une image ici."  # i18n-source-hash:be8d55e8
 "next.personPhoto.loadFailed" = "Impossible de charger la photo actuelle. Réessayez."  # i18n-source-hash:da0b836d
 "next.personPhoto.loading" = "Chargement de la photo…"  # i18n-source-hash:3bfd9db4
