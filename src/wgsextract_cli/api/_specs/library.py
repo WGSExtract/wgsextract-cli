@@ -8,14 +8,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from wgsextract_cli.api._specs._ref_library import _library_named
+from wgsextract_cli.api._specs.ref import _status_ref_param, mygenomes_library_for
 from wgsextract_cli.core.mygenomes.catalog import KINDS, SINGLETS_FOLDER
 from wgsextract_cli.core.mygenomes.files import LAYOUT_MODES, ORIGIN_MODES, ROLES
 from wgsextract_cli.core.sample_workspace import FACTS, PLATFORMS, SEXES
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .._params import Params, param
-from .._ref_genomes import _status_ref_param, mygenomes_library_for
-from .._ref_library import _library_named
 from .._shared import input_param, optional_input_param, ref_param, sample_fact_choice
 from ._examples_catalog import COLLECTION_DIR, _select_examples, _target_root
 

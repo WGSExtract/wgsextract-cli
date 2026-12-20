@@ -26,7 +26,7 @@ from wgsextract_cli.api._params import (
     param_fields,
     with_config_defaults,
 )
-from wgsextract_cli.api._specs._server_bam import REMOVE
+from wgsextract_cli.api._specs._server_reads import REMOVE
 from wgsextract_cli.commands._certification import (
     Certification,
     command_certification,

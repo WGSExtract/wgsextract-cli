@@ -17,7 +17,7 @@ import pytest
 from tests.htslib_helpers import needs_htslib, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.api._runtime import execute
-from wgsextract_cli.api._specs._server_bam import (
+from wgsextract_cli.api._specs._server_reads import (
     RemoveSourceParams,
     VerifyConversionParams,
 )

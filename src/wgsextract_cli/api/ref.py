@@ -11,15 +11,15 @@ configured or default library. Annotation and analysis datasets live under
 
 from __future__ import annotations
 
+from wgsextract_cli.api._specs.ref import ALIGNER_INDEXES as ALIGNER_INDEXES
+from wgsextract_cli.api._specs.ref import RefCheckParams as RefCheckParams
+from wgsextract_cli.api._specs.ref import RefGetParams as RefGetParams
+from wgsextract_cli.api._specs.ref import RefIndexParams as RefIndexParams
+from wgsextract_cli.api._specs.ref import RefListParams as RefListParams
+from wgsextract_cli.api._specs.ref import RefRemoveParams as RefRemoveParams
+from wgsextract_cli.api._specs.ref import RefStatusParams as RefStatusParams
 from wgsextract_cli.core.results import CommandResult
 
-from ._ref_genomes import ALIGNER_INDEXES as ALIGNER_INDEXES
-from ._ref_genomes import RefCheckParams as RefCheckParams
-from ._ref_genomes import RefGetParams as RefGetParams
-from ._ref_genomes import RefIndexParams as RefIndexParams
-from ._ref_genomes import RefListParams as RefListParams
-from ._ref_genomes import RefRemoveParams as RefRemoveParams
-from ._ref_genomes import RefStatusParams as RefStatusParams
 from ._runtime import CancelToken, ProgressCallback, execute
 
 

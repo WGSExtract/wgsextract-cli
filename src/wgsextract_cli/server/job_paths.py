@@ -16,7 +16,7 @@ from wgsextract_cli.api._params import (
     output_directory_inputs,
     with_config_defaults,
 )
-from wgsextract_cli.api._ref_genomes import (
+from wgsextract_cli.api._specs.ref import (
     RefIndexParams,
 )
 from wgsextract_cli.core import read_scope
