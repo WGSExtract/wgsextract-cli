@@ -99,7 +99,12 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   Positions map back to rCRS through each rebuilt base's origin. A gap run
   is reported after the aligned column before it, with its bases as
   aligned, so inserting those bases after that position rebuilds the side
-  that has them.
+  that has them. When that column is itself an inserted base, the label
+  names it, such as `4.1:A/-` after the first base inserted after 4. An
+  insertion before the first base is reported at 0 and its callability is
+  tested at position 1. Ranking checks for a stop or cancel request between
+  groups and stops the worker processes when one arrives; on Windows the
+  pool has at most 61 processes.
 - **Speed.** Records whose filtered events are the same rebuild the same
   sequence, so each such group is aligned once. Groups are aligned on a
   process pool sized by `--threads` or the resource policy. Every group gets
