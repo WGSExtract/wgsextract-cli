@@ -740,13 +740,10 @@ def _cnv_call_tools(args: argparse.Namespace) -> list[str]:
 
 
 def _call_all_tools(args: argparse.Namespace) -> list[str]:
-    from wgsextract_cli.api._command_kinds import call_types
-
     raw_types = getattr(args, "types", None) or "snp,indel"
-    try:
-        selected = call_types(str(raw_types))
-    except UsageError:
-        return []
+    selected = {
+        part.strip().lower() for part in str(raw_types).split(",") if part.strip()
+    }
     tools: list[str] = []
     if "cnv" in selected:
         tools.extend(_effective_cnv_tools(args, caller_attr="cnv_caller"))

@@ -414,7 +414,7 @@ def _prepare_aux_snv_vcf(
         [("input", input_file), ("vcf_input", vcf_path)],
         reference=ref,
         same_sample=True,
-        selected_samples={"vcf_input": selected},
+        selected_samples={vcf_path: selected},
     )
     if single_sample_copy and len(vcf_samples) > 1:
         subset = str(Path(work, "aux_snv.vcf.gz"))
