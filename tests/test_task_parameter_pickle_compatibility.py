@@ -884,3 +884,13 @@ def test_2836_former_clair3_definition_pickles_resolve_and_round_trip(
     assert legacy is moved
     assert moved.__module__ == new_module
     assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+def test_2836_clair3_runners_keep_runtime_parameter_bindings() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.call_variants import VcfClair3Params
+    from wgsextract_cli.commands.call import clair3, clair3_readiness
+
+    assert get_type_hints(clair3.run_clair3)["params"] is VcfClair3Params
+    assert get_type_hints(clair3_readiness.clair3_items)["params"] is VcfClair3Params

@@ -489,9 +489,8 @@ def temp_space(
 
 
 def run_clair3(params: VcfClair3Params) -> None:
+    from wgsextract_cli.commands.vcf.caller_ploidy import GvcfEngine, call_partitioned
     from wgsextract_cli.core.reference_evidence import CLAIR3_MIN_MAPPING_QUALITY
-
-    from .caller_ploidy import GvcfEngine, call_partitioned
 
     require_supported_platform()
     accelerator = verify_gpu() if params.gpu else None
@@ -574,7 +573,7 @@ def _run_clair3(
     sample = sample_name(header, input_file)
     model = select_model(params.model, header, mps.launcher if mps else None)
 
-    from ._naming import vcf_output_name
+    from wgsextract_cli.commands.vcf._naming import vcf_output_name
 
     out_vcf = str(
         Path(outdir, vcf_output_name(input_file, ("snp", "indel"), caller="clair3"))
