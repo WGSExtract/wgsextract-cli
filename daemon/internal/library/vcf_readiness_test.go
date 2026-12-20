@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func makeBGZFBlock(data []byte, includeEOF bool) []byte {
@@ -344,4 +345,106 @@ func TestVariantVerdictsLookupMatches64BitAnd32BitWindowsDevAndBirthTime(t *test
 	if got, ok := snap32.Lookup(path, full); !ok || got != want {
 		t.Fatalf("32-bit Dev fallback lookup failed: got=%+v ok=%v", got, ok)
 	}
+}
+
+// #2888: a plain VCF whose copy names are taken must never be offered a fix whose preflight refuses.
+func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
+	root := t.TempDir()
+	sample := filepath.Join(root, "Alice")
+	if err := os.MkdirAll(sample, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	simpleVCF := "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t2\t.\tA\tG\t.\tPASS\t.\n"
+	otherVCF := strings.ReplaceAll(simpleVCF, "A\tG", "A\tT")
+	write := func(name string, data []byte) string {
+		p := filepath.Join(sample, name)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Unrelated compressed copy; the sorted copy name is free -> a sorted copy is the working fix.
+	sortable := write("sortable.vcf", []byte(simpleVCF))
+	write("sortable.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	// Both copy names taken by unrelated files -> an explanation and no fix.
+	write("taken.vcf", []byte(simpleVCF))
+	write("taken.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	write("taken_sorted.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	// Recorded sorted copy of this file -> covered by that copy.
+	derived := write("derived.vcf", []byte(simpleVCF))
+	write("derived.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	derivedCopy := write("derived_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))
+	write("derived_sorted.vcf.gz.tbi", []byte("idx"))
+	// Recorded copy made before the source last changed -> stale, so not covered.
+	staleSrc := write("stale.vcf", []byte(simpleVCF))
+	write("stale.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	staleCopy := write("stale_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))
+	write("stale_sorted.vcf.gz.tbi", []byte("idx"))
+	meta, err := statLocalPathNoFollow(staleSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleFinished := stampFromMeta(meta).MtimeNs - int64(time.Hour)
+	later := time.Now().Add(time.Hour).UnixNano()
+
+	svc := NewService(Options{
+		AllowedRoots: []string{root},
+		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+	})
+	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{
+		IncludeUnlisted: true,
+		LineageLookup: func(context.Context) []LineageResult {
+			return []LineageResult{
+				{JobID: "j1", Op: "vcf/sort", FinishedNs: later, OutputPath: derivedCopy, SourcePaths: []string{derived}, CompleteSources: true},
+				{JobID: "j2", Op: "vcf/sort", FinishedNs: staleFinished, OutputPath: staleCopy, SourcePaths: []string{staleSrc}, CompleteSources: true},
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	byName := make(map[string]LibraryFile)
+	for _, f := range snap.People[0].Files {
+		byName[f.Name] = f
+	}
+
+	got := byName["sortable.vcf"]
+	if got.Readiness == nil || !strings.Contains(got.Readiness.IndexBlocker, "compressed file with this name already exists") {
+		t.Fatalf("expected sortable.vcf compressed-copy conflict, got %+v", got.Readiness)
+	}
+	want := makeRepairHint("vcf/sort", sortable, map[string]any{"input": sortable, "new_copy": true})
+	if len(got.Readiness.Repairs) != 1 || !jsonEqual(t, got.Readiness.Repairs[0], want) {
+		t.Fatalf("expected sortable.vcf vcf/sort new_copy repair, got %+v", got.Readiness.Repairs)
+	}
+
+	got = byName["taken.vcf"]
+	if got.Readiness == nil || got.Readiness.IndexBlocker != vcfCopyNamesTakenMessage || len(got.Readiness.Repairs) != 0 || got.CompressedCopyID != "" {
+		t.Fatalf("expected taken.vcf names-taken guidance without repairs, got id=%q %+v", got.CompressedCopyID, got.Readiness)
+	}
+
+	got = byName["derived.vcf"]
+	if got.CompressedCopyID != byName["derived_sorted.vcf.gz"].ID || got.CompressedCopyID == "" {
+		t.Fatalf("expected derived.vcf covered by derived_sorted.vcf.gz, got %q", got.CompressedCopyID)
+	}
+	if got.Readiness != nil && (got.Readiness.IndexBlocker != "" || len(got.Readiness.Repairs) != 0 || got.Readiness.QuickCompress || got.Readiness.QuickSort) {
+		t.Fatalf("expected derived.vcf blocker and repairs cleared, got %+v", got.Readiness)
+	}
+
+	got = byName["stale.vcf"]
+	if got.CompressedCopyID != "" || got.Readiness == nil || got.Readiness.IndexBlocker != vcfCopyNamesTakenMessage || len(got.Readiness.Repairs) != 0 {
+		t.Fatalf("expected stale.vcf not covered by an older copy, got id=%q %+v", got.CompressedCopyID, got.Readiness)
+	}
+}
+
+func jsonEqual(t *testing.T, a, b any) bool {
+	t.Helper()
+	ja, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jb, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Equal(ja, jb)
 }

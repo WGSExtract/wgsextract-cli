@@ -32,6 +32,10 @@ SORT_SUFFIXES = tuple(suffix for suffix, _ in _SORT_OUTPUT_SUFFIXES)
 _DEFAULT_SORT_MAX_BYTES = 768 << 20
 _DEFAULT_SORT_MIN_BYTES = 64 << 20
 _MIN_EXPLICIT_SORT_BYTES = 1 << 20
+COPY_NAMES_TAKEN = (
+    "A compressed file and a sorted file with this file's copy names already exist, "
+    "and neither could be confirmed as a copy of it. Move or rename them to make a new copy."
+)
 UNSORTED_VCF = "This VCF isn't sorted by position within contiguous contig blocks. Sort it before making an indexed copy."
 _COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
 _GZIP_UNVERIFIED = VariantProblem(
@@ -281,3 +285,17 @@ def sort_conflict(destination: Path) -> str | None:
     if any(os.path.lexists(candidate) for candidate in copy_companions(destination)):
         return "An existing index uses the sorted copy's name. It won't be replaced."
     return None
+
+
+def copy_conflict_repair(path: Path) -> tuple[str | None, bool]:
+    """Return the blocker for a plain VCF's quick copy and whether a sorted copy can be made instead.
+
+    Library readiness offers only a fix whose preflight passes (#2888); this matches
+    daemon/internal/library/vcf_readiness.go:applyVCFCopyConflictReadiness.
+    """
+    conflict = copy_conflict(copy_destination(path))
+    if conflict is None:
+        return None, False
+    if sort_conflict(sort_destination(path)) is not None:
+        return COPY_NAMES_TAKEN, False
+    return conflict, True

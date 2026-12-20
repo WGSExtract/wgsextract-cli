@@ -1881,10 +1881,12 @@ func (s *Service) applyLineageEnrichment(
 			sourceSeen[src.ID] = struct{}{}
 			out.SourceIDs = append(out.SourceIDs, src.ID)
 			src.ResultIDs = append(src.ResultIDs, out.ID)
-			if res.Op == "vcf/sort" && out.Status == StatusReady && out.Readiness != nil && out.Readiness.Index == "present" {
-				if src.Readiness != nil {
-					src.Readiness.QuickSort = false
-				}
+			if (res.Op == "vcf/sort" || res.Op == "vcf/compress") && recordedVCFCopyCovers(res, out, src, stamps[src.ID]) {
+				src.CompressedCopyID = out.ID
+				src.Readiness.QuickSort = false
+				src.Readiness.QuickCompress = false
+				src.Readiness.IndexBlocker = ""
+				src.Readiness.Repairs = nil
 			}
 		}
 		if res.CompleteSources && allMatched && len(out.SourceIDs) > 0 {
@@ -5272,6 +5274,7 @@ func (s *Service) applyHeaderFactsAndReadiness(
 	var readiness LibraryReadiness
 	bgzfCopy := false
 	vcfSortCopy := false
+	sortedCopyInstead := false
 
 	if info.Indexable && !info.Unaligned {
 		if idxState := evaluateIndexReadiness(f.Name, lf.Kind, f.Stamp.MtimeNs, siblingIndexes); idxState != "" {
@@ -5348,7 +5351,7 @@ func (s *Service) applyHeaderFactsAndReadiness(
 					if !allAllowed {
 						readiness.IndexBlocker = "The compressed copy's location isn't allowed for writes by this app."
 					} else if conflict := vcfCopyConflict(dest); conflict != "" {
-						readiness.IndexBlocker = conflict
+						sortedCopyInstead = applyVCFCopyConflictReadiness(&readiness, f.Path, conflict, normAllowedRoots)
 					} else if !isDirWritable(filepath.Dir(dest)) {
 						readiness.IndexBlocker = "The file's folder isn't writable."
 					} else {
@@ -5389,6 +5392,8 @@ func (s *Service) applyHeaderFactsAndReadiness(
 				repairs = append(repairs, makeRepairHint("vcf/sort", f.Path, map[string]any{"input": f.Path, "new_copy": false}))
 			case readiness.QuickCompress:
 				repairs = append(repairs, makeRepairHint("vcf/compress", f.Path, map[string]any{"input": f.Path, "new_copy": true}))
+			case sortedCopyInstead:
+				repairs = append(repairs, makeRepairHint("vcf/sort", f.Path, map[string]any{"input": f.Path, "new_copy": true}))
 			case bgzfCopy:
 				repairs = append(repairs, makeRepairHint("vcf/compress", f.Path, map[string]any{"input": f.Path, "new_copy": false}))
 			case (readiness.Index == "missing" || readiness.Index == "stale") &&

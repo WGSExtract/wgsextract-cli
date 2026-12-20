@@ -883,6 +883,48 @@ func pathLexists(p string) bool {
 	return err == nil
 }
 
+// vcfCopyNamesTakenMessage matches core/vcf_repair.py:COPY_NAMES_TAKEN.
+const vcfCopyNamesTakenMessage = "A compressed file and a sorted file with this file's copy names already exist, and neither could be confirmed as a copy of it. Move or rename them to make a new copy."
+
+// applyVCFCopyConflictReadiness handles a plain VCF whose compressed copy name is taken by a file
+// that isn't a confirmed copy. It reports true when a sorted copy (vcf/sort new_copy) can be written
+// under its own free name instead; otherwise it explains why no copy can be made, so the Library never
+// offers a fix whose preflight refuses (#2888).
+// Matches core/vcf_repair.py:copy_conflict_repair().
+func applyVCFCopyConflictReadiness(readiness *LibraryReadiness, filePath, conflict string, normAllowedRoots []string) bool {
+	readiness.IndexBlocker = conflict
+	dest := vcfSortDestination(filePath)
+	if !pathAllowedInRoots(dest, normAllowedRoots) {
+		return false
+	}
+	for _, comp := range vcfCopyCompanions(dest) {
+		if !pathAllowedInRoots(comp, normAllowedRoots) {
+			return false
+		}
+	}
+	if vcfSortConflict(dest) != "" {
+		readiness.IndexBlocker = vcfCopyNamesTakenMessage
+		return false
+	}
+	return true
+}
+
+// recordedVCFCopyCovers reports whether a recorded vcf/sort or vcf/compress output is a usable copy
+// of a source VCF that can't be used as it is: the output is ready and indexed and the source hasn't
+// changed since the job finished.
+func recordedVCFCopyCovers(res LineageResult, out, src *LibraryFile, srcStamp FileStamp) bool {
+	if (out.Kind != KindVCF && out.Kind != KindGVCF) || out.Status != StatusReady || out.Readiness == nil ||
+		out.Readiness.Index != "present" || out.Readiness.VariantProblem != "" {
+		return false
+	}
+	if (src.Kind != KindVCF && src.Kind != KindGVCF) || src.Readiness == nil || src.Readiness.Index == "present" ||
+		src.Readiness.VariantProblem != "" || src.CompressedCopyID != "" {
+		return false
+	}
+	finished, ok := parseLineageOrderTime(res.FinishedNs, res.Finished)
+	return ok && srcStamp.MtimeNs > 0 && srcStamp.MtimeNs <= finished.UnixNano()
+}
+
 func vcfCopyConflict(destination string) string {
 	if pathLexists(destination) {
 		return "A compressed file with this name already exists. It won't be replaced."

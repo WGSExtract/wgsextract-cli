@@ -58,6 +58,7 @@ from wgsextract_cli.core.vcf_repair import (
     GZIP_CHECK_DEFERRED,
     SORT_SUFFIXES,
     UNSORTED_VCF,
+    copy_conflict_repair,
     gzip_copy_problem,
     probe_vcf_header,
     vcf_order_problem,
@@ -707,20 +708,31 @@ def _index_diagnostics(
                     )
                 ]
             if not indexable:
+                message = (
+                    problem.message
+                    if problem
+                    else "Compress this VCF as BGZF before indexing."
+                )
+                repair = (
+                    None
+                    if problem and problem != GZIP_CHECK_DEFERRED
+                    else bgzf_hint(
+                        path, quick=path.name.lower().endswith(COPY_SUFFIXES)
+                    )
+                )
+                if repair and repair["params"].get("new_copy"):
+                    conflict, sortable = copy_conflict_repair(path)
+                    if conflict:
+                        message = conflict
+                        repair = vcf_sort_hint(path, quick=True) if sortable else None
                 return [
                     diagnostic(
                         problem.code if problem else "variant_not_indexable",
                         field,
-                        problem.message
-                        if problem
-                        else "Compress this VCF as BGZF before indexing.",
+                        message,
                         path=path,
                         severity="error",
-                        repair=None
-                        if problem and problem != GZIP_CHECK_DEFERRED
-                        else bgzf_hint(
-                            path, quick=path.name.lower().endswith(COPY_SUFFIXES)
-                        ),
+                        repair=repair,
                     )
                 ]
         elif not indexable:

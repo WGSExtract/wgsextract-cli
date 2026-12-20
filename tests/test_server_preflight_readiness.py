@@ -32,6 +32,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.vcf_repair import COPY_NAMES_TAKEN
 from wgsextract_cli.server import library_catalog
 
 _pysam: Any
@@ -253,6 +254,72 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         )
         assert status >= 400 or result["status"] == "failed"
         assert occupied.read_bytes() == before
+
+
+@needs_htslib
+def test_2888_taken_copy_names_get_a_working_fix_or_guidance(tmp_path: Path) -> None:
+    folder = tmp_path / "Sample"
+    folder.mkdir()
+    other = folder / "other.vcf"
+    other.write_text(_SIMPLE_VCF.replace("A\tG", "A\tT"), encoding="utf-8")
+    with (folder / "other.vcf.gz").open("wb") as stream:
+        run_command(["bgzip", "-c", other], stdout=stream)
+    unrelated = (folder / "other.vcf.gz").read_bytes()
+    sortable = folder / "sortable.vcf"
+    taken = folder / "taken.vcf"
+    for source in (sortable, taken):
+        source.write_text(_SIMPLE_VCF, encoding="utf-8")
+        source.with_name(f"{source.name}.gz").write_bytes(unrelated)
+    (folder / "taken_sorted.vcf.gz").write_bytes(unrelated)
+    endpoint = "/library?include_unlisted=1"
+
+    def library_files(client: Any) -> dict[str, Any]:
+        status, library = client.request("GET", endpoint)
+        assert status == 200
+        return {file["name"]: file for p in library["people"] for file in p["files"]}
+
+    def index_problem(client: Any, source: Path) -> dict[str, Any]:
+        status, report = client.request(
+            "POST", "/estimate", {"op": "vcf/index", "params": {"input": str(source)}}
+        )
+        assert status == 200 and not report["ready"]
+        return report["diagnostics"][0]
+
+    with _serve(tmp_path, [folder]) as client:
+        files = library_files(client)
+        sort_copy = {
+            "op": "vcf/sort",
+            "path": str(sortable),
+            "params": {"input": str(sortable), "new_copy": True},
+        }
+        readiness = files["sortable.vcf"]["readiness"]
+        assert "already exists" in readiness["index_blocker"]
+        assert readiness["repairs"] == [sort_copy]
+        problem = index_problem(client, sortable)
+        assert problem["message"] == readiness["index_blocker"]
+        assert problem["repair"] == sort_copy
+        status, estimate = client.request(
+            "POST", "/estimate", {"op": "vcf/sort", "params": sort_copy["params"]}
+        )
+        assert status == 200 and estimate["ready"], estimate
+
+        readiness = files["taken.vcf"]["readiness"]
+        assert readiness["index_blocker"] == COPY_NAMES_TAKEN
+        assert "repairs" not in readiness
+        problem = index_problem(client, taken)
+        assert problem["message"] == COPY_NAMES_TAKEN
+        assert "repair" not in problem
+
+        status, result = client.request(
+            "POST", "/ops/vcf/sort?wait=25", sort_copy["params"]
+        )
+        assert status == 200 and result["status"] == "succeeded", result
+        files = library_files(client)
+        covered = files["sortable.vcf"]
+        assert covered["compressed_copy_id"] == files["sortable_sorted.vcf.gz"]["id"]
+        assert "index_blocker" not in covered.get("readiness", {})
+        assert "repairs" not in covered.get("readiness", {})
+        assert (folder / "sortable.vcf.gz").read_bytes() == unrelated
 
 
 @pytest.mark.parametrize(
