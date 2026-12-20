@@ -593,9 +593,24 @@ def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> No
     ), escalated_combined
 
 
+@pytest.mark.parametrize("user_config_delay", [0.0, 0.6], ids=["normal", "slow-config"])
 def test_2762_late_debugger_attach_and_detach_disables_item_teardown_timeout(
     tmp_path: Path,
+    user_config_delay: float,
 ) -> None:
+    # contract: 0.6s exceeds the unchanged 0.4s item budget, reproducing #2856
+    # if the guard-only module accidentally uses per-test config isolation.
+    # The warmup's 30s budget still allows session fixtures to initialize.
+    (tmp_path / "conftest.py").write_text(
+        "import time\n"
+        "from tests import conftest as shared\n"
+        "\n"
+        "def pytest_fixture_setup(fixturedef, request):\n"
+        "    if (fixturedef.argname == '_isolate_user_config'\n"
+        "            and fixturedef.func.__module__ == shared.__name__):\n"
+        f"        time.sleep({user_config_delay!r})\n",
+        encoding="utf-8",
+    )
     teardown_marker = tmp_path / "debugger_teardown_ok.txt"
     test_file = tmp_path / "test_debugger_attach_detach.py"
     test_file.write_text(
