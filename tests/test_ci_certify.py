@@ -1636,7 +1636,8 @@ def test_2820_host_probe_captures_output_and_closes_stdin(exit_code: int) -> Non
         "print('stdout'); print('stderr', file=sys.stderr); "
         f"sys.exit({exit_code})",
     ]
-    # This checks I/O, not interpreter startup speed on a loaded hosted runner.
+    # contract: The shared timeout is an outer safety bound, not a startup-speed
+    # assertion; this test checks stdin EOF and captured output on loaded runners.
     if exit_code:
         with pytest.raises(subprocess.CalledProcessError) as caught:
             ci_certify_inputs.run_host_probe(
@@ -1650,3 +1651,25 @@ def test_2820_host_probe_captures_output_and_closes_stdin(exit_code: int) -> Non
         )
     assert "stdout" in output
     assert "stderr" in output
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_2854_host_probe_io_survives_delayed_child_startup(
+    monkeypatch: pytest.MonkeyPatch, exit_code: int
+) -> None:
+    real_run = subprocess.run
+    calls = 0
+
+    def delayed_child(
+        command: list[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[Any]:
+        nonlocal calls
+        calls += 1
+        # contract: Six seconds deliberately exceeds the former five-second
+        # deadline. Delay inside the real child, without changing probe I/O.
+        command = [*command[:-1], "import time; time.sleep(6); " + command[-1]]
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", delayed_child)
+    test_2820_host_probe_captures_output_and_closes_stdin(exit_code)
+    assert calls == 1
