@@ -4554,8 +4554,9 @@ test(
 
     // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
     const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
+    await page.waitForFunction(() => typeof globalThis.sendLibraryProgress === "function");
     await page.evaluate(() => globalThis.sendLibraryProgress());
-    await page.waitForFunction((element) => !element.hasAttribute("value"), await progressBar.elementHandle());
+    await gordonRow.locator('progress[aria-label="Job progress"]:not([value])').waitFor();
     assert.equal(await progressBar.getAttribute("value"), null);
     const gordonText = await gordonRow.textContent();
     assert.doesNotMatch(gordonText ?? "", /90%/);

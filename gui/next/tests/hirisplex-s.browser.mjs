@@ -88,6 +88,9 @@ test(
   async (t) => {
     const [url, browser] = await runConcurrent([startPreview(t, ["--mock-guided"]), launchBrowser(t)]);
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    t.after(() => assert.deepEqual(pageErrors, [], "HIrisPlex-S must not raise browser errors"));
     await page.clock.install();
     const outbound = [];
     const external = [];
@@ -224,6 +227,9 @@ test(
 test("HIrisPlex-S retries the original submission only after unknown_job", { timeout: 90_000 }, async (t) => {
   const [url, browser] = await runConcurrent([startPreview(t, ["--mock-guided"]), launchBrowser(t)]);
   const page = await browser.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  t.after(() => assert.deepEqual(pageErrors, [], "HIrisPlex-S must not raise browser errors"));
   page.setDefaultTimeout(25_000);
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";

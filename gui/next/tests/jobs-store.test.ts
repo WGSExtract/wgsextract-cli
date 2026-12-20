@@ -379,3 +379,127 @@ test("#2785: shared watchers receive global progress and completion without per-
   assert.equal(perJobStreams, 0);
   assert.equal(store.globalStreamHealthy, true);
 });
+
+test("#2785: watchJob stops vanished jobs after one targeted 4xx lookup while the global stream is healthy", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  const lookedUp: string[] = [];
+  const stopped: string[] = [];
+  const finished: string[] = [];
+  const store = createJobsStore(
+    makeFakeApi({
+      get(id) {
+        lookedUp.push(id);
+        return Promise.reject(new JobRequestError(id === "gone" ? 410 : 404, "not_found", undefined, "gone"));
+      },
+      followGlobal(_signal, _update, onOpen) {
+        onOpen?.();
+        return new Promise(() => {});
+      },
+    })
+  );
+  t.after(() => store.dispose());
+  // One watcher starts before the first complete snapshot, the other after it.
+  store.watchJob(
+    "missing",
+    () => {},
+    (status) => finished.push(status),
+    () => stopped.push("missing")
+  );
+  store.start();
+  await timers.flushMicrotasks();
+  store.watchJob(
+    "gone",
+    () => {},
+    (status) => finished.push(status),
+    () => stopped.push("gone")
+  );
+  await timers.flushMicrotasks();
+  assert.equal(store.globalStreamHealthy, true);
+  assert.deepEqual(timers.entries(), [], "no list poll will arrive to rescue a missing watcher");
+  assert.deepEqual(lookedUp, ["missing", "gone"]);
+  assert.deepEqual(stopped, ["missing", "gone"]);
+  assert.deepEqual(finished, []);
+  await store.refresh();
+  assert.deepEqual(lookedUp, ["missing", "gone"], "stopped watchers must not look up the job again");
+  assert.deepEqual(stopped, ["missing", "gone"], "onStopped must run once");
+});
+
+test("#2785: watchJob checks only complete snapshots and keeps transient failures subscribed", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  let complete = false;
+  let lookups = 0;
+  let stops = 0;
+  const finished: string[] = [];
+  let push: ((event: GlobalStreamUpdate) => void) | undefined;
+  const store = createJobsStore(
+    makeFakeApi({
+      lastListComplete: () => complete,
+      get() {
+        lookups += 1;
+        return Promise.reject(new JobRequestError(503, "busy", undefined, "unavailable"));
+      },
+      followGlobal(_signal, update, onOpen) {
+        push = update;
+        onOpen?.();
+        return new Promise(() => {});
+      },
+    })
+  );
+  t.after(() => store.dispose());
+  store.start();
+  await timers.flushMicrotasks();
+  store.watchJob(
+    "not-listed",
+    () => {},
+    (status) => finished.push(status),
+    () => {
+      stops += 1;
+    }
+  );
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 0, "a partial list cannot establish that a job is missing");
+  complete = true;
+  await store.refresh();
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 1);
+  await store.refresh();
+  await store.refresh();
+  assert.equal(lookups, 1, "the targeted lookup runs only once per watcher");
+  assert.equal(stops, 0, "server failures do not mean the job vanished");
+  assert.ok(push);
+  push({ type: "status", jobId: "not-listed", status: "succeeded" });
+  await timers.flushMicrotasks();
+  assert.deepEqual(finished, ["succeeded"], "the watcher still receives shared completion events");
+});
+
+test("#2785: watchJob ignores a vanished-job lookup after unsubscribe", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  let rejectLookup: ((error: Error) => void) | undefined;
+  let stops = 0;
+  const store = createJobsStore(
+    makeFakeApi({
+      get: () =>
+        new Promise((_resolve, reject) => {
+          rejectLookup = reject;
+        }),
+    })
+  );
+  t.after(() => store.dispose());
+  await store.refresh();
+  const unsubscribe = store.watchJob(
+    "missing",
+    () => {},
+    () => {},
+    () => {
+      stops += 1;
+    }
+  );
+  unsubscribe();
+  assert.ok(rejectLookup);
+  rejectLookup(new JobRequestError(404, "not_found", undefined, "gone"));
+  await timers.flushMicrotasks();
+  assert.equal(stops, 0, "unsubscribed watchers must not reload their caller");
+});

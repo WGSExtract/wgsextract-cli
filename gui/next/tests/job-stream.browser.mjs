@@ -32,7 +32,6 @@ test("#2785: Library tracks simultaneous jobs through one global stream", async 
     created: "2026-01-01T00:00:00Z",
   }));
   let finished = false;
-  let libraryReads = 0;
   let perJobStreams = 0;
   await page.route("**/api/next/settings", (route) =>
     route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
@@ -43,7 +42,6 @@ test("#2785: Library tracks simultaneous jobs through one global stream", async 
     return route.abort();
   });
   await page.route("**/v1/library*", (route) => {
-    libraryReads += 1;
     return route.fulfill({
       json: {
         version: finished ? "finished" : "running",
@@ -53,6 +51,7 @@ test("#2785: Library tracks simultaneous jobs through one global stream", async 
           name: `${id}.bam`,
           kind: "BAM",
           size_bytes: 1000,
+          readiness: { coordinate_sorted: true, index: "present" },
           status: finished ? "ready" : "being_made",
           ...(finished ? {} : { job: id }),
         })),
@@ -64,10 +63,13 @@ test("#2785: Library tracks simultaneous jobs through one global stream", async 
   await page.locator("#app[data-state='ready']").waitFor();
   await page.getByText("first.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   await page.getByText("second.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
-  const readsBeforeCompletion = libraryReads;
+  const rows = jobs.map(({ id }) =>
+    page.locator(".file-row").filter({ has: page.getByText(`${id}.bam`, { exact: true }) })
+  ); // locator-guard: dynamic — fixture filename
+  for (const row of rows) await row.getByText("Being made", { exact: true }).waitFor();
+  await page.waitForFunction(() => globalThis.jobEvents);
   finished = true;
   for (const job of jobs) job.status = "succeeded";
-  const refreshed = page.waitForResponse("**/v1/library*", { timeout: 5_000 });
   await page.evaluate(() => {
     for (const id of ["first", "second"]) {
       globalThis.jobEvents.enqueue(
@@ -77,8 +79,10 @@ test("#2785: Library tracks simultaneous jobs through one global stream", async 
       );
     }
   });
-  await refreshed;
-  assert.ok(libraryReads > readsBeforeCompletion, "job completion must refresh Library");
+  for (const row of rows) {
+    await row.getByText("Ready", { exact: true }).waitFor();
+    assert.equal(await row.getByText("Being made", { exact: true }).count(), 0);
+  }
   assert.equal(await page.evaluate(() => globalThis.globalJobStreams), 1);
   assert.equal(perJobStreams, 0, "Library must not open additional per-job streams");
 });

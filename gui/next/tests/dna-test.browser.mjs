@@ -9,7 +9,11 @@ const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
 async function openPage(t) {
   const browser = await launchBrowser(t);
-  return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  t.after(() => assert.deepEqual(pageErrors, [], "DNA-test must not raise browser errors"));
+  return page;
 }
 
 const installedAadrReferences = () => ({
@@ -576,12 +580,10 @@ test(
         },
       });
     });
-    await page.route("**/v1/jobs/aadr-*/events", (route) => {
-      const current = cases[index];
-      return route.fulfill({
-        contentType: "text/event-stream",
-        body: `event: status\ndata: {"status":"${current.terminal}"}\n\n`,
-      });
+    await page.route("**/api/next/jobs/aadr-*", (route) => {
+      const current = installedJobs.find((job) => new URL(route.request().url()).pathname.endsWith(`/${job.id}`));
+      assert.ok(current, "the submitted install job must exist before its targeted lookup");
+      return route.fulfill({ json: current });
     });
 
     await page.goto(`${url}/next/task/microarray`);
