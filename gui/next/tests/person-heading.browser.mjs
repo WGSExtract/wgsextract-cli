@@ -40,7 +40,7 @@ for (const width of [1512, 390]) {
     );
     await page.goto(`${url}/next/people/${slugFor(personId)}`);
     const heading = page.locator("header.person-heading");
-    await heading.getByRole("heading", { name: "Alex Example", level: 1 }).waitFor();
+    await heading.getByRole("heading", { name: "Alex Example", level: 1 }).waitFor(); // locator-guard: dynamic — fixture person name (#2887)
     await heading.getByText(note, { exact: true }).waitFor();
     assert.equal(await heading.locator(".person-meta-line").count(), 0);
     assert.doesNotMatch(
@@ -53,7 +53,7 @@ for (const width of [1512, 390]) {
     const search = page.getByRole("dialog");
     await search.waitFor();
     await search.getByRole("searchbox").fill("example-0.bam");
-    await search.getByRole("link", { name: "example-0.bam Alex Example" }).waitFor();
+    await search.getByRole("link", { name: "example-0.bam Alex Example" }).waitFor(); // locator-guard: dynamic — fixture file and person names (#2887)
     await search.getByRole("button", { name: "Close", exact: true }).click();
     await search.waitFor({ state: "hidden" });
     await assertMainFits(page);
