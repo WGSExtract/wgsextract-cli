@@ -351,7 +351,7 @@ def test_2606_operation_specs_match_operations_catalog() -> None:
     import typing
     from types import ModuleType
 
-    from wgsextract_cli.api import _server_bam
+    from wgsextract_cli.api import _server_reads
     from wgsextract_cli.api._params import Params
     from wgsextract_cli.core.results import CommandResult
     from wgsextract_cli.server.operation_specs import (
@@ -368,7 +368,7 @@ def test_2606_operation_specs_match_operations_catalog() -> None:
         if isinstance(value := getattr(api, name), ModuleType)
     ]
     expected: dict[str, tuple[type[Params], object, str]] = {}
-    for module in (*public_groups, _server_bam):
+    for module in (*public_groups, _server_reads):
         for fn_name, function in vars(module).items():
             if (
                 fn_name.startswith("_")

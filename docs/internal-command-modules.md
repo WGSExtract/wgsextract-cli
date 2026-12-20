@@ -100,7 +100,7 @@ split or move with import, API, selection and regeneration checks:
 | Remaining `commands/vcf/` runners and mixed helpers | GATK and FreeBayes are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
 | `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |
-| `api/_server_bam.py`, `api/_specs/_server_bam.py`, `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private server/reference declarations against the task boundaries. |
+| `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private reference declarations against the task boundaries. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -111,3 +111,11 @@ version and rewriting behavior are unchanged.
 The GATK/FreeBayes split changes no public classes or parameter declarations,
 so it introduces no new former-module pickle exports. Runtime parameter
 bindings, scatter helper script lookup and function-local imports are preserved.
+
+Private server read-conversion operations live in `api/_server_reads.py`, with
+job parameters in `api/_specs/_server_reads.py`. Server runner discovery,
+spec-only loaders and path checks use these modules. The existing
+`bam/verify-conversion` and `bam/remove-source` operation names, validation and
+removal confirmation behavior are unchanged. Former `_server_bam` modules
+retain import-only class and function exports for pickle compatibility; runtime
+annotations still resolve in the task-owned modules.
