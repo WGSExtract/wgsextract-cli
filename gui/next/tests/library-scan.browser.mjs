@@ -893,7 +893,15 @@ test("#2785: followDeep pauses hidden status reads and resumes without cancellin
   await page.clock.install();
   await page.addInitScript(() => {
     globalThis.scanHidden = false;
+    globalThis.scanStatusReads = 0;
     Object.defineProperty(document, "hidden", { get: () => globalThis.scanHidden });
+    const fetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, init) => {
+      const url = new URL(input instanceof globalThis.Request ? input.url : input, globalThis.location.href);
+      const method = init?.method ?? (input instanceof globalThis.Request ? input.method : "GET");
+      if (url.pathname.startsWith("/v1/library/scan/") && method === "GET") globalThis.scanStatusReads += 1;
+      return fetch(input, init);
+    };
   });
   await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Scan a folder" }).click();
@@ -903,7 +911,8 @@ test("#2785: followDeep pauses hidden status reads and resumes without cancellin
   // Pause before starting: a real I/O wait must not schedule another visible poll.
   await withPausedPollClock(page, 1_500, async () => {
     const started = page.waitForResponse(
-      (reply) => reply.url().endsWith("/v1/library/scan") && reply.request().method() === "POST"
+      (reply) =>
+        reply.url().endsWith("/v1/library/scan") && reply.request().method() === "POST" && reply.status() === 202
     );
     await page.getByRole("button", { name: "Scan deeper" }).click();
     await (await started).finished();
@@ -917,10 +926,11 @@ test("#2785: followDeep pauses hidden status reads and resumes without cancellin
       globalThis.scanHidden = true;
       document.dispatchEvent(new globalThis.Event("visibilitychange"));
     });
-    const before = state.progressChecks;
+    const before = await page.evaluate(() => globalThis.scanStatusReads);
+    assert.equal(before, 1);
     await page.clock.fastForward(5_000);
-    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-    assert.equal(state.progressChecks, before);
+    // Count fetch attempts synchronously in the page, before fixture-server I/O can arrive.
+    assert.equal(await page.evaluate(() => globalThis.scanStatusReads), before);
     state.finish = true;
     const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === `/v1/library/scan/${scanId}`);
     await page.evaluate(() => {
