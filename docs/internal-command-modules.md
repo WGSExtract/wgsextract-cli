@@ -13,7 +13,7 @@ without adding public aliases or changing command behavior. The historical
 | Reads | `commands/reads/align.py`, `realign.py`, `basecall.py`, `pet.py`, `files.py`, `fastq.py`, `fastq_sets.py`, `_merge.py`, `_ubam.py` |
 | Workflow | `commands/workflow/run.py`, `_results.py`, `_sample.py`, `_types.py`, `_workflows.py` |
 | Tools | `commands/tools/manage.py`, `_status.py` |
-| Library | `commands/library/manage.py`, `facts.py`, `examples.py` |
+| Library | `commands/library/manage.py`, `facts.py`, `examples.py`, `mini_genome.py` |
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
 | Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
@@ -108,8 +108,8 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
-| `commands/ref/` dataset implementations | Separate remaining reference genomes from data resources; retain shared dataset support. VEP, ACMG, cytoband, GTEx and regulatory resources are split. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring is annotation-owned; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
+| `commands/ref/` dataset implementations | Separate remaining reference genomes from data resources; retain shared dataset support. VEP, ACMG, cytoband, GTEx and regulatory resources are split; the test-genome example runner is library-owned. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -258,3 +258,28 @@ Calling, read-region extraction, annotation and reference-evidence consumers
 use the task-owned implementations; direct tests patch those real bindings.
 VCF naming, ploidy and reference-evidence orchestration remain format-owned.
 No algorithms, runtime annotations, CLI registration or public parameters change.
+
+## Library test-genome examples (part 22)
+
+`commands/library/mini_genome.py` owns the test-genome report, install and delete
+runner for `library examples --test-genome`, beside the existing example catalog
+runner. The former `commands/ref/mini_genome.py` retains only its import-only
+function pickle lookup. The dispatcher keeps its function-local import and uses
+the library implementation; runtime parameter annotations and the core dataset,
+reference-library removal and result bindings are unchanged. Shared dataset
+mechanics remain in `core/mini_genome.py`. No CLI, API, download, output or
+saved-name migration behavior changes. Dense suffix-array indexing remains in
+`commands/ref/dense_sa.py`, which already matches its `ref index` task.
+
+## bigWig annotation scores (part 23)
+
+`commands/annotate/bigwig_scores.py` owns per-base bigWig score annotation for
+GERP++ and PhyloP, beside the population and deleteriousness runners that use it.
+The former VCF module retains only import-only pickle exports for its three
+moved definitions and its own window-size constant. Consumers and tests use the
+annotation implementation, including the score-window monkeypatch binding.
+The scoring algorithm, bigWig access, runtime annotations and tool pipelines
+are unchanged. Shared annotation orchestration and resource build-concordance
+checks remain in `commands/vcf/annotation_helpers.py` and
+`resource_ref_check.py`; their ownership still needs auditing separately.
+No CLI registration, API parameter, help or saved-name migration changes.

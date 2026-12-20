@@ -4304,3 +4304,33 @@ def test_2836_reference_genome_split_selects_command_and_pickle_consumers() -> N
         "tests/test_online_only_reference_checksums.py",
         "tests/test_task_parameter_pickle_compatibility.py",
     } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "behavior_test",
+    ["tests/test_ref_test_genome.py", "tests/test_examples_genome_config.py"],
+)
+def test_2836_library_test_genome_module_selects_real_consumers(
+    behavior_test: str,
+) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/library/mini_genome.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "behavior_test",
+    ["tests/test_vcf_bigwig_scores.py", "tests/test_annotator_fasta_build_checks.py"],
+)
+def test_2836_annotation_bigwig_scores_module_selects_real_consumers(
+    behavior_test: str,
+) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/annotate/bigwig_scores.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
