@@ -242,6 +242,13 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s/api/next/library = %d %s", base, resp.StatusCode, raw)
 		}
+		var wire any
+		if err := json.Unmarshal([]byte(raw), &wire); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "Library", decodeJSONUseNumber(t, wire)); err != nil {
+			t.Fatalf("real sex-enriched library schema: %v", err)
+		}
 		var doc struct {
 			People []struct {
 				Name        string              `json:"name"`
