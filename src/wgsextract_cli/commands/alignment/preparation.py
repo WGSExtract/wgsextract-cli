@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+# PEP 810 (Python 3.15+): defer backend imports at their actual use sites.
+__lazy_modules__ = [
+    "wgsextract_cli.core.bwa_mem2",
+    "wgsextract_cli.core.dense_suffix_array",
+]
+
 import logging
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from wgsextract_cli.core import bwa_mem2, dense_suffix_array
+import wgsextract_cli.core.bwa_mem2 as bwa_mem2
+import wgsextract_cli.core.dense_suffix_array as dense_suffix_array
 from wgsextract_cli.core.alignment.fastq import (
     fastq_input,
     stage_read_input,

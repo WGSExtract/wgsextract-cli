@@ -1,0 +1,57 @@
+"""PEP 810 declarations must follow backend imports after the alignment split.
+
+The locked Python predates PEP 810. Check its forward-compatible declaration
+contract here; alignment command tests cover the unchanged eager behavior.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1] / "src/wgsextract_cli/commands"
+
+
+@pytest.mark.parametrize(
+    ("helper", "backend"),
+    [
+        ("alignment/short_reads", "psutil"),
+        ("alignment/short_reads", "wgsextract_cli.core.bwa_mem2"),
+        ("alignment/short_reads", "wgsextract_cli.core.dense_suffix_array"),
+        ("alignment/preparation", "wgsextract_cli.core.bwa_mem2"),
+        ("alignment/preparation", "wgsextract_cli.core.dense_suffix_array"),
+        ("alignment/reads", "wgsextract_cli.core.ultima"),
+        ("alignment/read_groups", "wgsextract_cli.core.ultima"),
+        ("alignment/backends", "wgsextract_cli.core.ultima"),
+        ("reads/align", "psutil"),
+        ("reads/align", "wgsextract_cli.core.bwa_mem2"),
+        ("reads/align", "wgsextract_cli.core.dense_suffix_array"),
+        ("reads/align", "wgsextract_cli.core.ultima"),
+    ],
+)
+def test_alignment_backend_import_has_pep810_declaration(
+    helper: str, backend: str
+) -> None:
+    tree = ast.parse((ROOT / f"{helper}.py").read_text(encoding="utf-8"))
+    lazy_modules: set[str] = set()
+    imports: set[str] = set()
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "__lazy_modules__"
+            for target in statement.targets
+        ):
+            lazy_modules = set(ast.literal_eval(statement.value))
+        elif isinstance(statement, ast.Import):
+            for alias in statement.names:
+                if alias.name == backend:
+                    assert backend in lazy_modules, (
+                        f"{helper}: declare {backend} lazy before importing it"
+                    )
+                    imports.add(alias.name)
+        elif isinstance(statement, ast.ImportFrom) and statement.module == backend:
+            assert backend in lazy_modules
+            imports.add(backend)
+    # PEP 810 matches the import statement's module, not a from-list member.
+    assert backend in imports, f"{helper}: use an explicit {backend} import"
