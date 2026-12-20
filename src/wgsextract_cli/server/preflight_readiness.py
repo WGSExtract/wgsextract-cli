@@ -61,6 +61,7 @@ from wgsextract_cli.core.vcf_repair import (
     copy_conflict_repair,
     gzip_copy_problem,
     probe_vcf_header,
+    sorted_copy_plan,
     vcf_order_problem,
 )
 
@@ -88,6 +89,7 @@ from .repair_hints import (
     vcf_sort_hint,
 )
 from .transport import Diagnostic, RepairHint
+from .vcf_copy_lineage import recorded_sorted_copy, sorted_copy_in_use
 
 _CALLERS = CALLER_OPERATIONS | {"call/all"}
 _INDEX_IF_REGION = _CALLERS | {
@@ -155,6 +157,7 @@ def check_inputs(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None = None,
+    jobs_dir: Path | None = None,
 ) -> InputReadiness:
     readiness = InputReadiness()
     result = readiness.diagnostics
@@ -198,6 +201,7 @@ def check_inputs(
                     prerequisites,
                     variant_verdicts,
                     readiness,
+                    jobs_dir,
                 )
                 result.extend(rows)
                 contig_conflict = name == "vcf/merge" and any(
@@ -327,6 +331,7 @@ def _check_one(
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None,
     readiness: InputReadiness,
+    jobs_dir: Path | None,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     if kind in ("dfasta", "hfasta"):
         return check_dfasta(
@@ -537,6 +542,7 @@ def _check_one(
                 values,
                 guard,
                 plain_vcf=bool(probe and probe.plain),
+                jobs_dir=jobs_dir,
             )
         )
     convert_to = values.get("to") if name == "reads/convert" else None
@@ -652,6 +658,17 @@ def _quickcheck(path: Path) -> bool | None:
     return probe.returncode == 0
 
 
+def _unsorted_vcf_plan(path: Path, guard: PathGuard) -> tuple[str, RepairHint | None]:
+    """Offer a sorted copy only when ``vcf sort --new-copy`` will run (#2888)."""
+    if not path.name.lower().endswith(SORT_SUFFIXES) or not guard.allows_in_roots(
+        path.parent
+    ):
+        return UNSORTED_VCF, vcf_sort_hint(path)
+    if problem := sorted_copy_plan(path, guard.allows_in_roots):
+        return problem, None
+    return UNSORTED_VCF, vcf_sort_hint(path, quick=True)
+
+
 def _index_diagnostics(
     name: str,
     field: str,
@@ -662,6 +679,7 @@ def _index_diagnostics(
     guard: PathGuard,
     *,
     plain_vcf: bool,
+    jobs_dir: Path | None,
 ) -> list[Diagnostic]:
     if name in {
         "reads/index",
@@ -684,17 +702,29 @@ def _index_diagnostics(
                 if problem is None
                 else None
             )
-            if order_problem == UNSORTED_VCF:
+            if (
+                order_problem == UNSORTED_VCF
+                or (not indexable and problem in {None, GZIP_CHECK_DEFERRED})
+            ) and (copy := recorded_sorted_copy(path, jobs_dir)):
                 return [
                     diagnostic(
                         "variant_not_indexable",
                         field,
-                        UNSORTED_VCF,
+                        sorted_copy_in_use(copy),
                         path=path,
                         severity="error",
-                        repair=vcf_sort_hint(
-                            path, quick=path.name.lower().endswith(SORT_SUFFIXES)
-                        ),
+                    )
+                ]
+            if order_problem == UNSORTED_VCF:
+                message, repair = _unsorted_vcf_plan(path, guard)
+                return [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        message,
+                        path=path,
+                        severity="error",
+                        repair=repair,
                     )
                 ]
             if order_problem:
@@ -721,10 +751,17 @@ def _index_diagnostics(
                     )
                 )
                 if repair and repair["params"].get("new_copy"):
-                    conflict, sortable = copy_conflict_repair(path)
-                    if conflict:
-                        message = conflict
-                        repair = vcf_sort_hint(path, quick=True) if sortable else None
+                    if not guard.allows_in_roots(path.parent):
+                        repair = bgzf_hint(path)
+                    else:
+                        blocker, sortable = copy_conflict_repair(
+                            path, guard.allows_in_roots
+                        )
+                        if blocker:
+                            message = blocker
+                            repair = (
+                                vcf_sort_hint(path, quick=True) if sortable else None
+                            )
                 return [
                     diagnostic(
                         problem.code if problem else "variant_not_indexable",

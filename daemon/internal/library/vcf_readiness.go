@@ -884,12 +884,16 @@ func pathLexists(p string) bool {
 }
 
 // vcfCopyNamesTakenMessage matches core/vcf_repair.py:COPY_NAMES_TAKEN.
-const vcfCopyNamesTakenMessage = "A compressed file and a sorted file with this file's copy names already exist, and neither could be confirmed as a copy of it. Move or rename them to make a new copy."
+const vcfCopyNamesTakenMessage = "Other files or indexes already use this file's compressed and sorted copy names, and none could be confirmed as a copy of it. Move or rename them to make a new copy."
+
+// folderNotWritableMessage matches core/vcf_repair.py:FOLDER_NOT_WRITABLE.
+const folderNotWritableMessage = "The file's folder isn't writable."
 
 // applyVCFCopyConflictReadiness handles a plain VCF whose compressed copy name is taken by a file
 // that isn't a confirmed copy. It reports true when a sorted copy (vcf/sort new_copy) can be written
 // under its own free name instead; otherwise it explains why no copy can be made, so the Library never
-// offers a fix whose preflight refuses (#2888).
+// offers a fix whose preflight refuses (#2888). The writability check is the one vcf/sort's own
+// preflight makes (core/vcf_repair.py:sorted_copy_refusal).
 // Matches core/vcf_repair.py:copy_conflict_repair().
 func applyVCFCopyConflictReadiness(readiness *LibraryReadiness, filePath, conflict string, normAllowedRoots []string) bool {
 	readiness.IndexBlocker = conflict
@@ -906,13 +910,32 @@ func applyVCFCopyConflictReadiness(readiness *LibraryReadiness, filePath, confli
 		readiness.IndexBlocker = vcfCopyNamesTakenMessage
 		return false
 	}
+	if !isDirWritable(filepath.Dir(dest)) {
+		readiness.IndexBlocker = folderNotWritableMessage
+		return false
+	}
 	return true
 }
 
-// recordedVCFCopyCovers reports whether a recorded vcf/sort or vcf/compress output is a usable copy
-// of a source VCF that can't be used as it is: the output is ready and indexed and the source hasn't
-// changed since the job finished.
-func recordedVCFCopyCovers(res LineageResult, out, src *LibraryFile, srcStamp FileStamp) bool {
+// recordedVCFSortCopyCovers reports whether a recorded vcf/sort output is the usable copy of a
+// source VCF that can't be used as it is (#2888). Completion time alone is never evidence: the
+// output must be the source's sibling sorted copy in the same person's files, ready and indexed,
+// and the job must have recorded content fingerprints of both files that match them now.
+// recordedSource is the job's fingerprint of the source; fingerprint computes a file's current
+// wgse-fp1 fingerprint ("" when unknown).
+// Matches server/vcf_copy_lineage.py:recorded_sorted_copy().
+func recordedVCFSortCopyCovers(
+	res LineageResult,
+	recordedSource string,
+	out, src *LibraryFile,
+	outLoc, srcLoc string,
+	sameCollection bool,
+	fingerprint func(path, id string) string,
+) bool {
+	if res.Op != "vcf/sort" || !sameCollection || outLoc == "" || srcLoc == "" ||
+		PathKey(outLoc) != PathKey(vcfSortDestination(srcLoc)) {
+		return false
+	}
 	if (out.Kind != KindVCF && out.Kind != KindGVCF) || out.Status != StatusReady || out.Readiness == nil ||
 		out.Readiness.Index != "present" || out.Readiness.VariantProblem != "" {
 		return false
@@ -921,8 +944,10 @@ func recordedVCFCopyCovers(res LineageResult, out, src *LibraryFile, srcStamp Fi
 		src.Readiness.VariantProblem != "" || src.CompressedCopyID != "" {
 		return false
 	}
-	finished, ok := parseLineageOrderTime(res.FinishedNs, res.Finished)
-	return ok && srcStamp.MtimeNs > 0 && srcStamp.MtimeNs <= finished.UnixNano()
+	if recordedSource == "" || res.OutputFingerprint == "" {
+		return false
+	}
+	return fingerprint(outLoc, out.ID) == res.OutputFingerprint && fingerprint(srcLoc, src.ID) == recordedSource
 }
 
 func vcfCopyConflict(destination string) string {

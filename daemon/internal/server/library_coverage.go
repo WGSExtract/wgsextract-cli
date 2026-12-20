@@ -270,6 +270,7 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 			}
 			var defaultSources []string
 			inputPathSet := make(map[string]struct{})
+			sourceFingerprints := make(map[string]string)
 			rawInputs, hasInputs := job.Result["inputs"].([]any)
 			if hasInputs && len(rawInputs) > 0 {
 				for _, inItem := range rawInputs {
@@ -283,6 +284,9 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 					}
 					defaultSources = append(defaultSources, p)
 					inputPathSet[library.PathKey(p)] = struct{}{}
+					if fp, _ := m["fingerprint"].(string); fp != "" {
+						sourceFingerprints[library.PathKey(p)] = fp
+					}
 				}
 			} else if inp, ok := job.Params["input"].(string); ok && inp != "" {
 				defaultSources = append(defaultSources, inp)
@@ -358,16 +362,19 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 						break
 					}
 				}
+				outputFingerprint, _ := m["fingerprint"].(string)
 				out = append(out, library.LineageResult{
-					JobID:           job.ID,
-					Op:              job.Op,
-					Finished:        finished,
-					FinishedNs:      job.FinishedNs,
-					FinishedSeq:     job.FinishedSeq,
-					OutputPath:      artPath,
-					OutputSize:      artSize,
-					SourcePaths:     sourcePaths,
-					CompleteSources: completeSources,
+					JobID:              job.ID,
+					Op:                 job.Op,
+					Finished:           finished,
+					FinishedNs:         job.FinishedNs,
+					FinishedSeq:        job.FinishedSeq,
+					OutputPath:         artPath,
+					OutputSize:         artSize,
+					SourcePaths:        sourcePaths,
+					CompleteSources:    completeSources,
+					OutputFingerprint:  outputFingerprint,
+					SourceFingerprints: sourceFingerprints,
 				})
 			}
 		}

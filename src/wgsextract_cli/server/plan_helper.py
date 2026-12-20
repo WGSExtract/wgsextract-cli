@@ -429,6 +429,7 @@ def _handle_estimate(
         check_dependencies=bool(req.get("check_dependencies")),
         caller_checks=bool(req.get("caller_checks")),
         variant_verdicts=verdicts,
+        jobs_dir=Path(ctx.jobs_dir) if ctx.jobs_dir else None,
         job_id=job_id,
         origin=origin_arg,  # type: ignore[arg-type]
     )

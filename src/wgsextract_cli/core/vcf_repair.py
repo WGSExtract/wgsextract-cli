@@ -5,6 +5,7 @@ import gzip
 import os
 import re
 import zlib
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -33,8 +34,15 @@ _DEFAULT_SORT_MAX_BYTES = 768 << 20
 _DEFAULT_SORT_MIN_BYTES = 64 << 20
 _MIN_EXPLICIT_SORT_BYTES = 1 << 20
 COPY_NAMES_TAKEN = (
-    "A compressed file and a sorted file with this file's copy names already exist, "
-    "and neither could be confirmed as a copy of it. Move or rename them to make a new copy."
+    "Other files or indexes already use this file's compressed and sorted copy names, "
+    "and none could be confirmed as a copy of it. Move or rename them to make a new copy."
+)
+FOLDER_NOT_WRITABLE = "The file's folder isn't writable."
+COPY_NOT_ALLOWED = (
+    "The compressed copy's location isn't allowed for writes by this app."
+)
+SORTED_COPY_NOT_ALLOWED = (
+    "The sorted copy's location isn't allowed for writes by this app."
 )
 UNSORTED_VCF = "This VCF isn't sorted by position within contiguous contig blocks. Sort it before making an indexed copy."
 _COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
@@ -287,15 +295,55 @@ def sort_conflict(destination: Path) -> str | None:
     return None
 
 
-def copy_conflict_repair(path: Path) -> tuple[str | None, bool]:
+def copy_refusal(destination: Path) -> str | None:
+    """Why ``vcf compress --new-copy`` refuses to write ``destination``; its preflight uses this."""
+    if problem := copy_conflict(destination):
+        return problem
+    return None if os.access(destination.parent, os.W_OK) else FOLDER_NOT_WRITABLE
+
+
+def sorted_copy_refusal(destination: Path) -> str | None:
+    """Why ``vcf sort --new-copy`` refuses to write ``destination``; its preflight uses this."""
+    if problem := sort_conflict(destination):
+        return problem
+    return None if os.access(destination.parent, os.W_OK) else FOLDER_NOT_WRITABLE
+
+
+def _writes_allowed(destination: Path, allows: Callable[[Path], bool]) -> bool:
+    return all(allows(item) for item in (destination, *copy_companions(destination)))
+
+
+def sorted_copy_plan(path: Path, allows: Callable[[Path], bool]) -> str | None:
+    """Why a sorted copy of ``path`` can't be offered, or None when ``vcf sort --new-copy`` will run.
+
+    Matches daemon/internal/library/vcf_readiness.go:applyVCFSortReadiness.
+    """
+    destination = sort_destination(path)
+    if not _writes_allowed(destination, allows):
+        return SORTED_COPY_NOT_ALLOWED
+    return sorted_copy_refusal(destination)
+
+
+def copy_conflict_repair(
+    path: Path, allows: Callable[[Path], bool]
+) -> tuple[str | None, bool]:
     """Return the blocker for a plain VCF's quick copy and whether a sorted copy can be made instead.
 
-    Library readiness offers only a fix whose preflight passes (#2888); this matches
+    ``allows`` says whether this app may write a path. Library readiness offers only a fix
+    whose preflight passes (#2888); this matches
     daemon/internal/library/vcf_readiness.go:applyVCFCopyConflictReadiness.
     """
-    conflict = copy_conflict(copy_destination(path))
+    copy = copy_destination(path)
+    if not _writes_allowed(copy, allows):
+        return COPY_NOT_ALLOWED, False
+    conflict = copy_conflict(copy)
     if conflict is None:
-        return None, False
-    if sort_conflict(sort_destination(path)) is not None:
+        return copy_refusal(copy), False
+    destination = sort_destination(path)
+    if not _writes_allowed(destination, allows):
+        return conflict, False
+    if sort_conflict(destination) is not None:
         return COPY_NAMES_TAKEN, False
+    if problem := sorted_copy_refusal(destination):
+        return problem, False
     return conflict, True

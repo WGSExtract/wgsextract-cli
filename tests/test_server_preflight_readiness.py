@@ -20,6 +20,7 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index as bgzip_index
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
@@ -32,8 +33,9 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.core.vcf_repair import COPY_NAMES_TAKEN
+from wgsextract_cli.core.vcf_repair import COPY_NAMES_TAKEN, FOLDER_NOT_WRITABLE
 from wgsextract_cli.server import library_catalog
+from wgsextract_cli.server.vcf_copy_lineage import sorted_copy_in_use
 
 _pysam: Any
 try:
@@ -271,6 +273,17 @@ def test_2888_taken_copy_names_get_a_working_fix_or_guidance(tmp_path: Path) -> 
         source.write_text(_SIMPLE_VCF, encoding="utf-8")
         source.with_name(f"{source.name}.gz").write_bytes(unrelated)
     (folder / "taken_sorted.vcf.gz").write_bytes(unrelated)
+    # A matching sorted, indexed sibling with no job record is not confirmed as a copy.
+    matching = folder / "matching.vcf"
+    matching.write_text(_SIMPLE_VCF, encoding="utf-8")
+    (folder / "matching.vcf.gz").write_bytes(unrelated)
+    fast_bgzip_index_text(folder / "matching_sorted.vcf.gz", _SIMPLE_VCF)
+    locked_folder = folder / "Locked"
+    locked_folder.mkdir()
+    locked = locked_folder / "locked.vcf"
+    locked.write_text(_SIMPLE_VCF, encoding="utf-8")
+    (locked_folder / "locked.vcf.gz").write_bytes(unrelated)
+    locked_folder.chmod(0o555)
     endpoint = "/library?include_unlisted=1"
 
     def library_files(client: Any) -> dict[str, Any]:
@@ -320,6 +333,35 @@ def test_2888_taken_copy_names_get_a_working_fix_or_guidance(tmp_path: Path) -> 
         assert "index_blocker" not in covered.get("readiness", {})
         assert "repairs" not in covered.get("readiness", {})
         assert (folder / "sortable.vcf.gz").read_bytes() == unrelated
+        problem = index_problem(client, sortable)
+        assert problem["message"] == sorted_copy_in_use(
+            folder / "sortable_sorted.vcf.gz"
+        )
+        assert "repair" not in problem
+
+        readiness = files["matching.vcf"]["readiness"]
+        assert "compressed_copy_id" not in files["matching.vcf"]
+        assert readiness["index_blocker"] == COPY_NAMES_TAKEN
+        assert "repairs" not in readiness
+        problem = index_problem(client, matching)
+        assert problem["message"] == COPY_NAMES_TAKEN
+        assert "repair" not in problem
+
+        if os.geteuid() != 0:
+            readiness = files["locked.vcf"]["readiness"]
+            assert readiness["index_blocker"] == FOLDER_NOT_WRITABLE
+            assert "repairs" not in readiness
+            status, report = client.request(
+                "POST",
+                "/estimate",
+                {"op": "vcf/index", "params": {"input": str(locked)}},
+            )
+            assert status == 200 and not report["ready"]
+            problems = [d for d in report["diagnostics"] if d["path"] == str(locked)]
+            assert problems
+            assert all(d["message"].startswith(FOLDER_NOT_WRITABLE) for d in problems)
+            assert not any("repair" in d for d in problems)
+    locked_folder.chmod(0o755)
 
 
 @pytest.mark.parametrize(

@@ -116,7 +116,7 @@ func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
 	if exist.CompressedCopyID != byName["existing.vcf.gz"].ID {
 		t.Fatalf("expected existing.vcf compressed_copy_id=%s, got %q", byName["existing.vcf.gz"].ID, exist.CompressedCopyID)
 	}
-	if exist.Readiness != nil && (exist.Readiness.QuickCompress || exist.Readiness.IndexBlocker != "") {
+	if exist.Readiness != nil && (exist.Readiness.QuickCompress || exist.Readiness.IndexBlocker != "" || len(exist.Readiness.Repairs) != 0) {
 		t.Fatalf("expected existing.vcf quick_compress and index_blocker cleared, got %+v", exist.Readiness)
 	}
 
@@ -347,21 +347,53 @@ func TestVariantVerdictsLookupMatches64BitAnd32BitWindowsDevAndBirthTime(t *test
 	}
 }
 
-// #2888: a plain VCF whose copy names are taken must never be offered a fix whose preflight refuses.
+// #2888: a plain VCF whose copy names are taken must never be offered a fix whose preflight refuses,
+// and a recorded sorted copy covers it only when the job's fingerprints match both files now.
 func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
 	root := t.TempDir()
 	sample := filepath.Join(root, "Alice")
-	if err := os.MkdirAll(sample, 0o755); err != nil {
-		t.Fatal(err)
+	other := filepath.Join(root, "Bob")
+	for _, dir := range []string{sample, other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	simpleVCF := "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t2\t.\tA\tG\t.\tPASS\t.\n"
 	otherVCF := strings.ReplaceAll(simpleVCF, "A\tG", "A\tT")
-	write := func(name string, data []byte) string {
-		p := filepath.Join(sample, name)
+	writeIn := func(dir, name string, data []byte) string {
+		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return p
+	}
+	write := func(name string, data []byte) string { return writeIn(sample, name, data) }
+	fingerprint := func(p string) string {
+		dir, err := os.Open(filepath.Dir(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dir.Close()
+		fp, err := ComputeFingerprint(dir, filepath.Base(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fp
+	}
+	sortedCopy := func(prefix string) (string, string) {
+		src := write(prefix+".vcf", []byte(simpleVCF))
+		write(prefix+".vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+		out := write(prefix+"_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))
+		write(prefix+"_sorted.vcf.gz.tbi", []byte("idx"))
+		return src, out
+	}
+	later := time.Now().Add(time.Hour).UnixNano()
+	record := func(src, out, srcFP, outFP string) LineageResult {
+		return LineageResult{
+			JobID: filepath.Base(out), Op: "vcf/sort", FinishedNs: later, OutputPath: out,
+			SourcePaths: []string{src}, CompleteSources: true,
+			OutputFingerprint: outFP, SourceFingerprints: map[string]string{PathKey(src): srcFP},
+		}
 	}
 	// Unrelated compressed copy; the sorted copy name is free -> a sorted copy is the working fix.
 	sortable := write("sortable.vcf", []byte(simpleVCF))
@@ -370,42 +402,58 @@ func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
 	write("taken.vcf", []byte(simpleVCF))
 	write("taken.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
 	write("taken_sorted.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
-	// Recorded sorted copy of this file -> covered by that copy.
-	derived := write("derived.vcf", []byte(simpleVCF))
-	write("derived.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
-	derivedCopy := write("derived_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))
-	write("derived_sorted.vcf.gz.tbi", []byte("idx"))
-	// Recorded copy made before the source last changed -> stale, so not covered.
-	staleSrc := write("stale.vcf", []byte(simpleVCF))
-	write("stale.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
-	staleCopy := write("stale_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))
-	write("stale_sorted.vcf.gz.tbi", []byte("idx"))
-	meta, err := statLocalPathNoFollow(staleSrc)
-	if err != nil {
+	// Only orphan indexes hold both copy names -> the same explanation, which names indexes too.
+	write("orphan.vcf", []byte(simpleVCF))
+	write("orphan.vcf.gz.tbi", []byte("idx"))
+	write("orphan_sorted.vcf.gz.csi", []byte("idx"))
+	// Recorded sorted copy whose fingerprints match both files -> covered by that copy.
+	derived, derivedCopy := sortedCopy("derived")
+	// A different file restored over the source after the job, keeping an older mtime -> not covered.
+	restored, restoredCopy := sortedCopy("restored")
+	restoredFP := fingerprint(restored)
+	writeIn(sample, "restored.vcf", []byte(strings.ReplaceAll(simpleVCF, "A\tG", "A\tC")))
+	past := time.Now().Add(-24 * time.Hour)
+	if err := os.Chtimes(restored, past, past); err != nil {
 		t.Fatal(err)
 	}
-	staleFinished := stampFromMeta(meta).MtimeNs - int64(time.Hour)
-	later := time.Now().Add(time.Hour).UnixNano()
+	// The sorted result replaced by a different, equally sized indexed VCF -> not covered.
+	replaced, replacedCopy := sortedCopy("replaced")
+	replacedFP := fingerprint(replacedCopy)
+	writeIn(sample, "replaced_sorted.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	if err := os.Chtimes(filepath.Join(sample, "replaced_sorted.vcf.gz.tbi"), time.Now().Add(time.Minute), time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// A record with only a completion time -> not covered.
+	timeOnly, timeOnlyCopy := sortedCopy("timeonly")
+	// A job that wrote the "copy" into another person's folder -> not covered.
+	shared := write("shared.vcf", []byte(simpleVCF))
+	write("shared.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
+	sharedOut := writeIn(other, "shared_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))
+	writeIn(other, "shared_sorted.vcf.gz.tbi", []byte("idx"))
 
 	svc := NewService(Options{
 		AllowedRoots: []string{root},
 		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
 	})
+	lineage := []LineageResult{
+		record(derived, derivedCopy, fingerprint(derived), fingerprint(derivedCopy)),
+		record(restored, restoredCopy, restoredFP, fingerprint(restoredCopy)),
+		record(replaced, replacedCopy, fingerprint(replaced), replacedFP),
+		{JobID: "timeonly", Op: "vcf/sort", FinishedNs: later, OutputPath: timeOnlyCopy, SourcePaths: []string{timeOnly}, CompleteSources: true},
+		record(shared, sharedOut, fingerprint(shared), fingerprint(sharedOut)),
+	}
 	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{
 		IncludeUnlisted: true,
-		LineageLookup: func(context.Context) []LineageResult {
-			return []LineageResult{
-				{JobID: "j1", Op: "vcf/sort", FinishedNs: later, OutputPath: derivedCopy, SourcePaths: []string{derived}, CompleteSources: true},
-				{JobID: "j2", Op: "vcf/sort", FinishedNs: staleFinished, OutputPath: staleCopy, SourcePaths: []string{staleSrc}, CompleteSources: true},
-			}
-		},
+		LineageLookup:   func(context.Context) []LineageResult { return lineage },
 	})
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
 	byName := make(map[string]LibraryFile)
-	for _, f := range snap.People[0].Files {
-		byName[f.Name] = f
+	for _, person := range snap.People {
+		for _, f := range person.Files {
+			byName[f.Name] = f
+		}
 	}
 
 	got := byName["sortable.vcf"]
@@ -417,9 +465,11 @@ func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
 		t.Fatalf("expected sortable.vcf vcf/sort new_copy repair, got %+v", got.Readiness.Repairs)
 	}
 
-	got = byName["taken.vcf"]
-	if got.Readiness == nil || got.Readiness.IndexBlocker != vcfCopyNamesTakenMessage || len(got.Readiness.Repairs) != 0 || got.CompressedCopyID != "" {
-		t.Fatalf("expected taken.vcf names-taken guidance without repairs, got id=%q %+v", got.CompressedCopyID, got.Readiness)
+	for _, name := range []string{"taken.vcf", "orphan.vcf"} {
+		got = byName[name]
+		if got.Readiness == nil || got.Readiness.IndexBlocker != vcfCopyNamesTakenMessage || len(got.Readiness.Repairs) != 0 || got.CompressedCopyID != "" {
+			t.Fatalf("expected %s names-taken guidance without repairs, got id=%q %+v", name, got.CompressedCopyID, got.Readiness)
+		}
 	}
 
 	got = byName["derived.vcf"]
@@ -430,10 +480,59 @@ func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
 		t.Fatalf("expected derived.vcf blocker and repairs cleared, got %+v", got.Readiness)
 	}
 
-	got = byName["stale.vcf"]
-	if got.CompressedCopyID != "" || got.Readiness == nil || got.Readiness.IndexBlocker != vcfCopyNamesTakenMessage || len(got.Readiness.Repairs) != 0 {
-		t.Fatalf("expected stale.vcf not covered by an older copy, got id=%q %+v", got.CompressedCopyID, got.Readiness)
+	for _, name := range []string{"restored.vcf", "replaced.vcf", "timeonly.vcf", "shared.vcf"} {
+		got = byName[name]
+		if got.CompressedCopyID != "" || got.Readiness == nil || got.Readiness.IndexBlocker == "" {
+			t.Errorf("expected %s not covered by an unconfirmed copy, got id=%q %+v", name, got.CompressedCopyID, got.Readiness)
+		}
 	}
+	got = byName["shared.vcf"]
+	wantShared := makeRepairHint("vcf/sort", shared, map[string]any{"input": shared, "new_copy": true})
+	if got.Readiness == nil || len(got.Readiness.Repairs) != 1 || !jsonEqual(t, got.Readiness.Repairs[0], wantShared) {
+		t.Fatalf("expected shared.vcf to keep its working sorted-copy repair, got %+v", got.Readiness.Repairs)
+	}
+}
+
+// #2888: a read-only folder never gets a sorted-copy fix, because vcf/sort's preflight refuses it.
+func TestVCFReadinessCopyNameConflictInReadOnlyFolderOffersNoFix(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write a read-only folder")
+	}
+	root := t.TempDir()
+	sample := filepath.Join(root, "Alice")
+	if err := os.MkdirAll(sample, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	simpleVCF := "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t2\t.\tA\tG\t.\tPASS\t.\n"
+	if err := os.WriteFile(filepath.Join(sample, "locked.vcf"), []byte(simpleVCF), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sample, "locked.vcf.gz"), makeBGZFBlock([]byte(strings.ReplaceAll(simpleVCF, "A\tG", "A\tT")), true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sample, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sample, 0o755) })
+
+	svc := NewService(Options{
+		AllowedRoots: []string{root},
+		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+	})
+	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	for _, f := range snap.People[0].Files {
+		if f.Name != "locked.vcf" {
+			continue
+		}
+		if f.Readiness == nil || f.Readiness.IndexBlocker != folderNotWritableMessage || len(f.Readiness.Repairs) != 0 {
+			t.Fatalf("expected locked.vcf folder-not-writable guidance without repairs, got %+v", f.Readiness)
+		}
+		return
+	}
+	t.Fatal("locked.vcf missing from the snapshot")
 }
 
 func jsonEqual(t *testing.T, a, b any) bool {
