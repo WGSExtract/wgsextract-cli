@@ -52,6 +52,7 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 	var guesses [2][maxPrediction]byte
 	var seqs, guess [2][]byte
 	var predicted [2]prediction
+	var spare [maxPrediction]byte
 	headers := cursor{b: batch.names}
 	offset := 0
 	for i, length := range batch.lengths {
@@ -86,6 +87,23 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 					if predicted[m], err = ref.rescue(seqs[m], guess[m], predicted[other].position); err != nil {
 						return nil, err
 					}
+				}
+			}
+			// A distant mate is often a repeat copy; prefer a placement next
+			// to the other mate when it has no more substitutions. Try the
+			// second mate first, since it then costs a relative offset.
+			for _, m := range [2]int{1, 0} {
+				if mates != 2 || predicted[0].position == 0 || predicted[1].position == 0 || abs(predicted[1].position-predicted[0].position) <= rescueWindow {
+					break
+				}
+				alternative := spare[:len(guess[m])]
+				p, err := ref.rescue(seqs[m], alternative, predicted[1-m].position)
+				if err != nil {
+					return nil, err
+				}
+				if p.position != 0 && differences(seqs[m], alternative) <= differences(seqs[m], guess[m]) {
+					predicted[m] = p
+					copy(guess[m], alternative)
 				}
 			}
 		}
@@ -264,4 +282,16 @@ func (r *restoration) write(outputs []io.Writer, ref *reference) (bool, error) {
 
 func validBody(b, term []byte, length int) bool {
 	return len(b) == length && length+len(term) > 0 && length+len(term) <= maxLine && bytes.IndexByte(b, '\n') < 0 && !(len(term) == 1 && length > 0 && b[length-1] == '\r')
+}
+
+func abs(n int) int { return max(n, -n) }
+
+func differences(a, b []byte) int {
+	n := 0
+	for k := range a {
+		if a[k] != b[k] {
+			n++
+		}
+	}
+	return n
 }

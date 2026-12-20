@@ -166,3 +166,31 @@ func TestRescueMissedMate(t *testing.T) {
 	}
 	roundTrip(t, data, ref, mates[0].String(), mates[1].String())
 }
+
+// A later repeat copy wins the sampled seed slots, so the seed hit for the
+// second mate is far away with two substitutions. The encoder must prefer
+// the exact copy next to the first mate.
+func TestRepeatHitMovesNextToMate(t *testing.T) {
+	rng := rand.New(rand.NewPCG(4, 17))
+	genome := make([]byte, 40000)
+	for i := range genome {
+		genome[i] = "ACGT"[rng.IntN(4)]
+	}
+	far := 10300 + 18*1000
+	copy(genome[far:far+151], genome[10300:10451])
+	genome[far+140], genome[far+145] = complement[genome[far+140]], complement[genome[far+145]]
+	ref := testRef(t, ">ref\n"+string(genome)+"\n", true)
+	r1, r2 := genome[10000:10151], bytes.Clone(genome[10300:10451])
+	if p, err := ref.predict(r2, make([]byte, len(r2))); err != nil || p.position != far+1 {
+		t.Fatalf("fixture seed hit %+v %v, want the far copy %d", p, err, far+1)
+	}
+	left := fmt.Sprintf("@p/1\n%s\n+\n%s\n", r1, strings.Repeat("I", len(r1)))
+	right := fmt.Sprintf("@p/2\n%s\n+\n%s\n", r2, strings.Repeat("I", len(r2)))
+	data := archive(t, ref, left, right)
+	frame := data[len(magic)+2+32:]
+	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref)
+	if err != nil || b.opts&mappedBases == 0 || b.cols[edits].size != 0 {
+		t.Fatalf("second mate kept the repeat copy: opts %d, edit bytes %d, %v", b.opts, b.cols[edits].size, err)
+	}
+	roundTrip(t, data, ref, left, right)
+}
