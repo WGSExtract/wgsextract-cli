@@ -3696,3 +3696,47 @@ def test_2836_vep_resource_docs_use_current_implementation_paths() -> None:
             continue
         text = path.read_text(encoding="utf-8")
         assert all(retired not in text for retired in retired_paths), path
+
+
+def test_2836_reference_dataset_former_modules_are_import_only() -> None:
+    import ast
+
+    former_paths = (
+        "src/wgsextract_cli/commands/ref/acmg_data.py",
+        "src/wgsextract_cli/commands/ref/cytobands.py",
+        "src/wgsextract_cli/commands/ref/gtex.py",
+        "src/wgsextract_cli/commands/ref/regulatory.py",
+    )
+    for relative in former_paths:
+        tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
+        assert isinstance(tree.body[0], ast.Expr)
+        assert isinstance(tree.body[0].value, ast.Constant)
+        for node in tree.body[1:]:
+            assert isinstance(node, ast.ImportFrom), relative
+            assert node.level == 0
+            assert node.module is not None
+            assert node.module.startswith("wgsextract_cli.commands.data_resources.")
+            assert all(alias.name == alias.asname for alias in node.names)
+
+
+def test_2836_reference_dataset_imports_use_current_implementations() -> None:
+    retired_modules = (
+        "wgsextract_cli.commands.ref.acmg_data",
+        "wgsextract_cli.commands.ref.cytobands",
+        "wgsextract_cli.commands.ref.gtex",
+        "wgsextract_cli.commands.ref.regulatory",
+    )
+    for path in (ROOT / "src").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert all(retired not in text for retired in retired_modules), path
+
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        path = ROOT / os.fsdecode(name)
+        if path.suffix in _BINARY_SUFFIXES or path.suffix == ".py":
+            continue
+        if not path.is_file() or _is_allowed(path.relative_to(ROOT).as_posix()):
+            continue
+        text = path.read_bytes()
+        assert all(retired.encode() not in text for retired in retired_modules), path

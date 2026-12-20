@@ -339,3 +339,126 @@ def test_2836_former_vep_resource_definition_pickles_resolve(
     assert legacy is moved
     assert moved.__module__ == new_module
     assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_is_owned_regular_file",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_strip_download_sidecar",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_sa_filenames",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_step_names",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_staging_base_names",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_site_cache_filenames",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_known_source_base_names",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_is_known_source_filename",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_owned_sa_targets",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_owned_acmg_folder_targets",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "remove_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "_plan_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "check_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.acmg_data",
+            "wgsextract_cli.commands.data_resources.acmg_data",
+            "run_acmg_data",
+        ),
+        (
+            "wgsextract_cli.commands.ref.cytobands",
+            "wgsextract_cli.commands.data_resources.cytobands",
+            "run_cytobands",
+        ),
+        (
+            "wgsextract_cli.commands.ref.gtex",
+            "wgsextract_cli.commands.data_resources.gtex",
+            "run_gtex",
+        ),
+        (
+            "wgsextract_cli.commands.ref.regulatory",
+            "wgsextract_cli.commands.data_resources.regulatory",
+            "remove_regulatory",
+        ),
+        (
+            "wgsextract_cli.commands.ref.regulatory",
+            "wgsextract_cli.commands.data_resources.regulatory",
+            "check_regulatory",
+        ),
+        (
+            "wgsextract_cli.commands.ref.regulatory",
+            "wgsextract_cli.commands.data_resources.regulatory",
+            "run_regulatory",
+        ),
+    ],
+)
+def test_2836_former_reference_dataset_definition_pickles_resolve(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.data_resources import (
+        acmg_data,
+        cytobands,
+        gtex,
+        regulatory,
+    )
+
+    modules = {
+        "wgsextract_cli.commands.data_resources.acmg_data": acmg_data,
+        "wgsextract_cli.commands.data_resources.cytobands": cytobands,
+        "wgsextract_cli.commands.data_resources.gtex": gtex,
+        "wgsextract_cli.commands.data_resources.regulatory": regulatory,
+    }
+    moved = getattr(modules[new_module], name)
+    legacy = pickle.loads(("c" + old_module + "\n" + name + "\n.").encode())
+    assert legacy is moved
+    assert moved.__module__ == new_module
+    assert pickle.loads(pickle.dumps(moved)) is moved

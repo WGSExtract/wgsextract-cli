@@ -363,6 +363,13 @@ fields, and retain its explicit facade export. Parameter types keep their
 physical source modules for introspection; facade aliases keep pre-split
 pickle lookups working.
 
+The annotation dataset runners for ACMG data, cytobands, GTEx and regulatory
+tracks live in `commands/data_resources/`, beside the VEP resources. Keep
+`data get`, `check` and `remove` imports there; their former `commands/ref/`
+modules hold only import-only pickle lookups. Reference-genome management and
+shared reference-library support stay separate. Parameter annotations retain
+runtime bindings, and moved functions retain tested former-module lookups.
+
 ### Generated references and parallel PRs
 
 Run `just regen` (or `pixi run python scripts/regen.py`) after changing CLI/API

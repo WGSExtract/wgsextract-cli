@@ -541,3 +541,30 @@ assert not loaded, loaded
             ):
                 found.append(f"spawn_hooks.py:{node.lineno}: {node.module}")
     assert not found, "\n".join(found)
+
+
+def test_2836_reference_dataset_runners_preserve_runtime_annotations() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.data import (
+        DataCheckParams,
+        DataGetParams,
+        DataRemoveParams,
+    )
+    from wgsextract_cli.commands.data_resources import (
+        acmg_data,
+        cytobands,
+        gtex,
+        regulatory,
+    )
+
+    for runner in (acmg_data.run_acmg_data, regulatory.run_regulatory):
+        assert get_type_hints(runner)["params"] is DataGetParams
+    for runner in (acmg_data.check_acmg_data, regulatory.check_regulatory):
+        assert get_type_hints(runner)["params"] is DataCheckParams
+    for runner in (acmg_data.remove_acmg_data, regulatory.remove_regulatory):
+        assert get_type_hints(runner)["params"] is DataRemoveParams
+    for runner in (cytobands.run_cytobands, gtex.run_gtex):
+        assert get_type_hints(runner)["params"] == (
+            DataGetParams | DataCheckParams | DataRemoveParams
+        )

@@ -131,3 +131,16 @@ The data-resource package initializer contains only its docstring. The former
 VEP modules retain import-only pickle exports for all moved functions and their
 existing core-object exports. Data and annotation runners, mutation inputs and
 tests use the new modules; parameter types are bound at runtime.
+
+## Data-resource dataset runners (part 16)
+
+| Boundary | Implementation modules |
+| --- | --- |
+| Annotation datasets | `commands/data_resources/acmg_data.py`, `cytobands.py`, `gtex.py` and `regulatory.py` own the `data get`, `check` and `remove` runners, separately from reference-genome management. |
+
+The four former `commands/ref/` modules retain only import-only pickle
+lookups for every moved function. The data dispatcher and direct test imports
+use the data-resource implementations; parameter declarations and runtime
+annotation bindings are unchanged. Shared reference-library inventory,
+verification and removal support stays in its existing modules. The remaining
+`commands/ref/` work above excludes these four completed dataset moves.

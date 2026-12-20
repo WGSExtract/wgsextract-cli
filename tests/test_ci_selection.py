@@ -4120,3 +4120,33 @@ def test_2836_vep_data_resource_modules_select_real_consumers(
     selected = select_tests([path], repository=ROOT)
     assert isinstance(selected, list)
     assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/data_resources/acmg_data.py",
+            "tests/test_ref_acmg_data.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/cytobands.py",
+            "tests/test_cytobands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/gtex.py",
+            "tests/test_gtex.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/regulatory.py",
+            "tests/test_regulatory.py",
+        ),
+    ],
+)
+def test_2836_reference_dataset_modules_select_behavior_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
