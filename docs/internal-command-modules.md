@@ -189,3 +189,15 @@ use the data-resource implementations; parameter declarations and runtime
 annotation bindings are unchanged. Shared reference-library inventory,
 verification and removal support stays in its existing modules. The remaining
 `commands/ref/` work above excludes these four completed dataset moves.
+
+## Clair3 calling (part 19)
+
+`commands/call/clair3.py` owns the Clair3 small-variant runner, with
+`clair3_models.py`, `clair3_runtime.py` and `clair3_readiness.py` beside it.
+The four former VCF modules contain only import-only compatibility exports;
+all moved functions and classes retain their former pickle lookups. Calling,
+model export, readiness, server preflight and reference-checksum consumers use
+the task-owned modules. The relative model-manifest lookup retains the same
+package depth, runtime parameter annotations remain bound, and ARM64 selection
+follows the new paths. CLI registration and public parameter declarations are
+unchanged. DeepVariant and other remaining mixed VCF runners still need auditing.

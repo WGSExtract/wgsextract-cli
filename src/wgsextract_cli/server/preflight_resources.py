@@ -742,7 +742,7 @@ def _clair3(
     threads: int,
     guard: PathGuard,
 ) -> None:
-    from wgsextract_cli.commands.vcf.clair3 import _MAJOR_CONTIGS
+    from wgsextract_cli.commands.call.clair3 import _MAJOR_CONTIGS
 
     result["memory_bytes"] = CLAIR3_MEMORY
     if not reference:

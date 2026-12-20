@@ -11,7 +11,7 @@ from wgsextract_cli.commands._clair3_onnx_common import (
     _validate,
     _worker,
 )
-from wgsextract_cli.commands.vcf.clair3_models import pinned_models
+from wgsextract_cli.commands.call.clair3_models import pinned_models
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.results import current_result

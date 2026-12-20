@@ -28,7 +28,7 @@
   "src/wgsextract_cli/commands/sign.py": {
     "environ": 1
   },
-  "src/wgsextract_cli/commands/vcf/clair3_runtime.py": {
+  "src/wgsextract_cli/commands/call/clair3_runtime.py": {
     "environ": 1
   },
   "src/wgsextract_cli/commands/vcf/contig_calling.py": {

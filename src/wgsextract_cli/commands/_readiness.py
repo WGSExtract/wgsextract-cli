@@ -183,7 +183,7 @@ def _family_items(
     )
     if caller == "clair3":
         from wgsextract_cli.api._specs.call_variants import VcfClair3Params
-        from wgsextract_cli.commands.vcf.clair3_readiness import clair3_items
+        from wgsextract_cli.commands.call.clair3_readiness import clair3_items
 
         reads = next(
             (

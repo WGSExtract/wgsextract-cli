@@ -621,3 +621,276 @@ def test_2836_former_reference_dataset_definition_pickles_resolve(
     assert legacy is moved
     assert moved.__module__ == new_module
     assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "clair3_gpu_image",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "GpuSetup",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "_gpus_with_room",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "_require_cuda_torch",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "_image_clair3_version",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "verify_gpu",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "verify_cuda",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "_parse_version",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "clair3_version",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "needs_cram30_staging",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "sample_name",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "require_ont_read_groups",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "container_paths",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "space_free_run_paths",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "clair3_errors",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "_calls_contigs_with_reads",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "called_bases",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "mean_depth",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "TempSpace",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "temp_space",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "run_clair3",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3",
+            "wgsextract_cli.commands.call.clair3",
+            "_run_clair3",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "ModelMissing",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "Chemistry",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "basecaller_chemistries",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "model_chemistry",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "model_for_chemistry",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "_chemistry_text",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "pinned_models",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "bundled_models_dir",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "_fetch_hint",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "resolve_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "model_evidence",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "_matched_source_url",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "verify_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "check_model_matches",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "choose_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_models",
+            "wgsextract_cli.commands.call.clair3_models",
+            "select_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_runtime",
+            "wgsextract_cli.commands.call.clair3_runtime",
+            "clair3_command",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_runtime",
+            "wgsextract_cli.commands.call.clair3_runtime",
+            "clair3_env",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_runtime",
+            "wgsextract_cli.commands.call.clair3_runtime",
+            "MpsSetup",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_runtime",
+            "wgsextract_cli.commands.call.clair3_runtime",
+            "verify_mps",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_readiness",
+            "wgsextract_cli.commands.call.clair3_readiness",
+            "clair3_items",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_readiness",
+            "wgsextract_cli.commands.call.clair3_readiness",
+            "_gpu_items",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_readiness",
+            "wgsextract_cli.commands.call.clair3_readiness",
+            "_cuda_evidence",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_readiness",
+            "wgsextract_cli.commands.call.clair3_readiness",
+            "gpu_item",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.clair3_readiness",
+            "wgsextract_cli.commands.call.clair3_readiness",
+            "_model_item",
+        ),
+    ],
+)
+def test_2836_former_clair3_definition_pickles_resolve_and_round_trip(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.call import (
+        clair3,
+        clair3_models,
+        clair3_readiness,
+        clair3_runtime,
+    )
+
+    modules = {
+        "wgsextract_cli.commands.call.clair3": clair3,
+        "wgsextract_cli.commands.call.clair3_models": clair3_models,
+        "wgsextract_cli.commands.call.clair3_runtime": clair3_runtime,
+        "wgsextract_cli.commands.call.clair3_readiness": clair3_readiness,
+    }
+    moved = getattr(modules[new_module], name)
+    legacy = pickle.loads(("c" + old_module + "\n" + name + "\n.").encode())
+    assert legacy is moved
+    assert moved.__module__ == new_module
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+def test_2836_clair3_runners_keep_runtime_parameter_bindings() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.call_variants import VcfClair3Params
+    from wgsextract_cli.commands.call import clair3, clair3_readiness
+
+    assert get_type_hints(clair3.run_clair3)["params"] is VcfClair3Params
+    assert get_type_hints(clair3_readiness.clair3_items)["params"] is VcfClair3Params

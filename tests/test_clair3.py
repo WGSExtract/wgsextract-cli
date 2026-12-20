@@ -35,7 +35,7 @@ from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli.parser import parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
-from wgsextract_cli.commands.vcf import clair3, clair3_models
+from wgsextract_cli.commands.call import clair3, clair3_models
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
