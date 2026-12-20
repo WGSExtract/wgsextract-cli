@@ -18,6 +18,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.ref_library.annotation_resolver import (
     require_annotation_access,
 )
@@ -50,6 +51,20 @@ def _tables(
             f"{build or 'unknown'}. Give --gnomad-sv-file for another build."
         )
     library = {cat.source: path for path, cat in gnomad_sv.tables_for(root, build)}
+    for source in gnomad_sv.SOURCES:
+        cat = gnomad_sv.catalogue(source, build) if build else None
+        if (
+            build
+            and cat is not None
+            and not given[source]
+            and source not in library
+            and gnomad_sv.installed(root, source, build)
+        ):
+            raise WGSExtractError(
+                f"The installed {cat.label} ({cat.build}) SV table has changed or is "
+                "unreadable since install.\nTo fix this, run: wgsextract data get gnomad-sv "
+                f"--source {source} --build {build}"
+            )
     chosen = [given[s] or library.get(s) for s in gnomad_sv.SOURCES]
     tables = [
         svf.SitesTable(require_annotation_access(os.fspath(path)))
@@ -63,9 +78,10 @@ def _tables(
                 "give a table for the VCF's build."
             )
     if not tables:
-        raise WGSExtractError(
+        raise CodedError(
+            PUBLIC_DATA_MISSING,
             f"REQUIRED DATA MISSING: no gnomAD SV table for {build} in the "
-            "reference library.\nTo fix this, run: wgsextract data get gnomad-sv"
+            "reference library.\nTo fix this, run: wgsextract data get gnomad-sv",
         )
     if build == "hg38" and not (given["lr"] or "lr" in library):
         logging.info(
