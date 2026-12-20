@@ -114,14 +114,18 @@ def hs37_cram(tmp_path, monkeypatch):
     return cram
 
 
-def _inspect(capsys, cram: Path, *options: str) -> tuple[int, dict]:
+def _run(capsys, *argv: str) -> tuple[int, dict]:
     capsys.readouterr()
     try:
-        main(["--json", "inspect", "--input", str(cram), *options])
+        main(["--json", *argv])
         code = 0
     except SystemExit as exc:
         code = int(exc.code or 0)
     return code, json.loads(capsys.readouterr().out)
+
+
+def _inspect(capsys, cram: Path, *options: str) -> tuple[int, dict]:
+    return _run(capsys, "inspect", "--input", str(cram), *options)
 
 
 def _warnings(result: dict) -> str:
@@ -196,9 +200,7 @@ def test_ref_genome_id_without_its_gzi_is_unindexed_as_in_ref_list(hs37_cram, ca
     assert "ref index" in result["error"]["message"]
 
 
-def test_ref_genome_id_resolves_in_reference_fasta_library(
-    hs37_cram, capsys, monkeypatch, tmp_path
-):
+def test_ref_genome_id_resolves_in_reference_fasta_library(hs37_cram, capsys, tmp_path):
     """`ref list` and `ref get` use reference_fasta's library over
     reference_library; so does a genome ID."""
     other = tmp_path / "other" / "genomes"
@@ -208,10 +210,24 @@ def test_ref_genome_id_resolves_in_reference_fasta_library(
         shutil.copy2(f"{own}{suffix}", other / f"hs37.fa.gz{suffix}")
     empty = tmp_path / "empty-library"
     empty.mkdir()
-    monkeypatch.setitem(settings, "reference_library", str(empty))
-    monkeypatch.setitem(settings, "reference_fasta", str(other / "hs37.fa.gz"))
+    # Not installed in the default library, so only reference_fasta's has it.
+    (tmp_path / "app" / "genomes" / "hs37.fa.gz").unlink()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(empty))}\n"
+        f"reference_fasta = {json.dumps(str(other / 'hs37.fa.gz'))}\n",
+        encoding="utf-8",
+    )
+    code, listed = _run(capsys, "--config", str(config), "ref", "list")
+    assert code == 0, listed
+    genomes = listed["details"]["genomes"]
+    assert next(g for g in genomes if g["code"] == "hs37")["status"] == "installed"
 
-    code, result = _inspect(capsys, hs37_cram, "--ref", "hs37", "--detailed")
+    code, result = _run(
+        capsys,
+        *("--config", str(config), "inspect", "--input", str(hs37_cram)),
+        *("--ref", "hs37", "--detailed"),
+    )
 
     assert code == 0, result
     assert result["metrics"]["avg_read_len"] == 50
@@ -241,13 +257,7 @@ def test_online_only_library_fasta_is_not_read_offline(hs37_cram, capsys, monkey
 
 
 def _coverage(capsys, cram: Path, *options: str) -> tuple[int, dict]:
-    capsys.readouterr()
-    try:
-        main(["--json", "qc", "coverage", "--input", str(cram), *options])
-        code = 0
-    except SystemExit as exc:
-        code = int(exc.code or 0)
-    return code, json.loads(capsys.readouterr().out)
+    return _run(capsys, "qc", "coverage", "--input", str(cram), *options)
 
 
 def test_qc_coverage_finds_the_installed_library_genome(hs37_cram, capsys):
