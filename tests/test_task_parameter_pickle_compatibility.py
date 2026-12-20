@@ -1384,3 +1384,20 @@ def test_2836_former_test_genome_runner_pickle_resolves_and_round_trips() -> Non
     assert legacy is run_test_genome
     assert run_test_genome.__module__ == "wgsextract_cli.commands.library.mini_genome"
     assert pickle.loads(pickle.dumps(run_test_genome)) is run_test_genome
+
+
+@pytest.mark.parametrize(
+    "name", ["_ScoreWindow", "_score_rows", "annotate_from_bigwig"]
+)
+def test_2836_former_bigwig_score_definitions_pickle_resolve_and_round_trip(
+    name: str,
+) -> None:
+    from wgsextract_cli.commands.annotate import bigwig_scores
+
+    moved = getattr(bigwig_scores, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.bigwig_scores\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.annotate.bigwig_scores"
+    assert pickle.loads(pickle.dumps(moved)) is moved

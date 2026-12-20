@@ -108,7 +108,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring is annotation-owned; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations | Separate remaining reference genomes from data resources; retain shared dataset support. VEP, ACMG, cytoband, GTEx and regulatory resources are split; the test-genome example runner is library-owned. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
@@ -270,3 +270,16 @@ reference-library removal and result bindings are unchanged. Shared dataset
 mechanics remain in `core/mini_genome.py`. No CLI, API, download, output or
 saved-name migration behavior changes. Dense suffix-array indexing remains in
 `commands/ref/dense_sa.py`, which already matches its `ref index` task.
+
+## bigWig annotation scores (part 23)
+
+`commands/annotate/bigwig_scores.py` owns per-base bigWig score annotation for
+GERP++ and PhyloP, beside the population and deleteriousness runners that use it.
+The former VCF module retains only import-only pickle exports for its three
+moved definitions and its own window-size constant. Consumers and tests use the
+annotation implementation, including the score-window monkeypatch binding.
+The scoring algorithm, bigWig access, runtime annotations and tool pipelines
+are unchanged. Shared annotation orchestration and resource build-concordance
+checks remain in `commands/vcf/annotation_helpers.py` and
+`resource_ref_check.py`; their ownership still needs auditing separately.
+No CLI registration, API parameter, help or saved-name migration changes.
