@@ -18,7 +18,7 @@ import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import IO, TypeVar
+from typing import IO
 
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.online_only import reference_read
@@ -506,10 +506,7 @@ def validate_cfasta_microarray_params(
         )
 
 
-_ParamsT = TypeVar("_ParamsT")
-
-
-def prepare_cfasta_microarray_params(params: _ParamsT) -> _ParamsT:
+def prepare_cfasta_microarray_params[ParamsT](params: ParamsT) -> ParamsT:
     """Validate cFASTA options and default ``assume_hom_ref`` to ``False``."""
     validate_cfasta_microarray_params(
         sample=getattr(params, "sample", None),

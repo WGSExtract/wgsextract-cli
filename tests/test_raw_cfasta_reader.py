@@ -165,7 +165,6 @@ def test_server_library_scan_and_readiness_for_cfasta(tmp_path: Path) -> None:
         newline="\n",
     )
 
-
     with _serve(tmp_path, [root]) as client:
         inv = _inventory(client)
         assert len(inv["people"]) == 1

@@ -46,12 +46,16 @@ from .consensus_codes import (
     HAPLOID_INSERTION_FLAG_UPPER,
     INSERTION_FLAG_LOWER,
     align_allele_to_ref,
-    decode_consensus_base as decode_diploid_base,
     decode_insertion_seq,
-    encode_consensus_pair as encode_diploid_pair,
     format_insertion_header,
     format_ref_header,
     normalize_allele_char,
+)
+from .consensus_codes import (
+    decode_consensus_base as decode_diploid_base,
+)
+from .consensus_codes import (
+    encode_consensus_pair as encode_diploid_pair,
 )
 from .gvcf_to_fasta import (
     _init_contig_buffer,

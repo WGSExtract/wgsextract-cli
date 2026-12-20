@@ -1334,7 +1334,7 @@
 "next.data.field.locus-help" = "Saisissez BUILD:CHROM:POS (ou un intervalle ou allèle), par exemple GRCh38:chr19:44908684:T>C. Avec un rsID ou un gène, précise un emplacement."  # i18n-source-hash:2691246f
 "next.data.field.long-read" = "Alignement de lectures longues"  # i18n-source-hash:9b88a1e2
 "next.data.field.long-read-data" = "Données de lectures longues"  # i18n-source-hash:12146f6b
-"next.data.field.lookup-input-help" = "Choisissez un fichier VCF, BCF, gVCF ou FASTA consensus pour un échantillon. Pour un fichier de variants, ajoutez un gVCF correspondant afin de distinguer les appels de référence fiables des sites non évalués."
+"next.data.field.lookup-input-help" = "Choisissez un fichier VCF, BCF, gVCF ou FASTA consensus pour un échantillon. Pour un fichier de variants, ajoutez un gVCF correspondant afin de distinguer les appels de référence fiables des sites non évalués."  # i18n-source-hash:a6c5edd5
 "next.data.field.low-coverage-threshold" = "Seuil des cibles peu couvertes"  # i18n-source-hash:df8d605f
 "next.data.field.low-coverage-threshold-help" = "Avec des régions cibles ou l’exome, lister les cibles dont la profondeur moyenne est inférieure à cette valeur. Laisser vide pour 30."  # i18n-source-hash:0a73089c
 "next.data.field.manifests" = "Manifestes de résultats"  # i18n-source-hash:b28047d1

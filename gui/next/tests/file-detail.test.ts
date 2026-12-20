@@ -4,7 +4,7 @@ import { setLocale } from "../src/locale.ts";
 import {
   canLaunchQualityCard,
   dedupeSavedResults,
-  extractDfastaInfoSummary,
+  extractCfastaInfoSummary,
   extractFastqcSummary,
   extractVcfQcSummary,
   fileFormatBadge,
@@ -335,12 +335,12 @@ test("#2751: dedupeSavedResults deduplicates by id and sorts newest finished fir
   );
 });
 
-test("#2779: fileFormatBadge and extractDfastaInfoSummary handle hFASTA metadata and N-count", () => {
+test("#2779: fileFormatBadge and extractCfastaInfoSummary handle hFASTA metadata and N-count", () => {
   assert.deepEqual(fileFormatBadge("hFASTA"), { label: "hFASTA", term: "fasta" });
   assert.deepEqual(fileFormatBadge("HFASTA"), { label: "hFASTA", term: "fasta" });
   assert.deepEqual(fileFormatBadge("HFNA"), { label: "hFASTA", term: "fasta" });
 
-  const summary = extractDfastaInfoSummary({
+  const summary = extractCfastaInfoSummary({
     result: {
       metrics: {
         build: "hg38",
@@ -370,7 +370,7 @@ test("#2779: fileFormatBadge and extractDfastaInfoSummary handle hFASTA metadata
   });
 
   assert.deepEqual(qualityCardExtraParams("hfasta"), { detailed: true });
-  assert.equal(qualityCardExtraParams("dfasta"), undefined);
+  assert.equal(qualityCardExtraParams("cfasta"), undefined);
   assert.deepEqual(
     qualityCardExtraParams("fastqc", {
       id: "r2",

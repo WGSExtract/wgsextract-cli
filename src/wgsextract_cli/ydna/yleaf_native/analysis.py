@@ -578,7 +578,7 @@ def analyze(
                 polarity=polarity,
                 min_reads=min_reads,
                 majority=majority,
-                report_absence=is_vcf or is_dfasta,
+                report_absence=is_vcf or is_cfasta,
                 quality=quality,
                 ancient=ancient,
                 reference_inference=is_vcf and not no_ref_inference,

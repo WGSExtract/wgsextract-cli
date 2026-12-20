@@ -7,10 +7,10 @@ from wgsextract_cli.api._specs.consensus import (
     ConsensusApplyParams as ConsensusApplyParams,
 )
 from wgsextract_cli.api._specs.consensus import (
-    ConsensusCompareParams as ConsensusCompareParams,
+    ConsensusCfastaParams as ConsensusCfastaParams,
 )
 from wgsextract_cli.api._specs.consensus import (
-    ConsensusDfastaParams as ConsensusDfastaParams,
+    ConsensusCompareParams as ConsensusCompareParams,
 )
 from wgsextract_cli.api._specs.consensus import (
     ConsensusHfastaParams as ConsensusHfastaParams,
@@ -23,7 +23,6 @@ from wgsextract_cli.api._specs.consensus import (
     ConsensusToGvcfParams as ConsensusToGvcfParams,
 )
 from wgsextract_cli.core.results import CommandResult
-
 
 
 def mt(

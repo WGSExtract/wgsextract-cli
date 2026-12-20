@@ -116,7 +116,7 @@ if TYPE_CHECKING:
         GvcfToHfastaStats as GvcfToHfastaStats,
     )
     from .gvcf_to_hfasta import (
-        dfasta_to_haploid_fasta as dfasta_to_haploid_fasta,
+        dfasta_to_haploid_fasta as cfasta_to_haploid_fasta,
     )
     from .gvcf_to_hfasta import (
         gvcf_to_haploid_fasta as gvcf_to_haploid_fasta,
@@ -143,9 +143,6 @@ if TYPE_CHECKING:
         infer_cfasta_build as infer_cfasta_build,
     )
     from .reader import (
-        is_consensus_fasta_path as is_consensus_fasta_path,
-    )
-    from .reader import (
         is_cfasta_file as is_cfasta_file,
     )
     from .reader import (
@@ -153,6 +150,9 @@ if TYPE_CHECKING:
     )
     from .reader import (
         is_cfasta_path as is_cfasta_path,
+    )
+    from .reader import (
+        is_consensus_fasta_path as is_consensus_fasta_path,
     )
     from .reader import (
         is_hfasta_file as is_hfasta_file,

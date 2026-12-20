@@ -313,7 +313,6 @@ def apply_coverage_enrichment(
             summarize_person_sex(person)
 
 
-
 def stat_ctime_reliable() -> bool:
     """Whether pathname ``lstat()`` exposes kernel change time (not creation time)."""
     return os.name != "nt" and sys.platform != "win32"
