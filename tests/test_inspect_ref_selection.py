@@ -558,8 +558,8 @@ def chm13_cram(hs37_cram, tmp_path, monkeypatch):
     contigs = {"chrY": 3000}
     cram = _cram(tmp_path / "chm13", contigs, "writer.fa.gz")
     signature = sequence_signature(contigs)
-    shared = models._CHM13_V2_SIGNATURE
-    monkeypatch.setattr(models, "_CHM13_V2_SIGNATURE", signature)
+    shared = models.CHM13_V2_SIGNATURE
+    monkeypatch.setattr(models, "CHM13_V2_SIGNATURE", signature)
     monkeypatch.setitem(REFERENCE_MODELS, signature, REFERENCE_MODELS[shared])
     genomes = [
         {**g, "md5": signature} if g["md5"] == shared else g
