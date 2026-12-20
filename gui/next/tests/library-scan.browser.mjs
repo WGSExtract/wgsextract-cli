@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const token = "scan-fixture-token";
 const scanId = "d".repeat(32);
@@ -899,23 +900,36 @@ test("#2785: followDeep pauses hidden status reads and resumes without cancellin
   await page.getByLabel("Results folder").fill("/data/family");
   await page.getByRole("button", { name: "Scan folder", exact: true }).click();
   await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
-  await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
-  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1_000));
-  await page.evaluate(() => {
-    globalThis.scanHidden = true;
-    document.dispatchEvent(new globalThis.Event("visibilitychange"));
+  // Pause before starting: a real I/O wait must not schedule another visible poll.
+  await withPausedPollClock(page, 1_500, async () => {
+    const started = page.waitForResponse(
+      (reply) => reply.url().endsWith("/v1/library/scan") && reply.request().method() === "POST"
+    );
+    await page.getByRole("button", { name: "Scan deeper" }).click();
+    await (await started).finished();
+    await page.getByText("Scanning deeper… 0 folders and 0 genome files so far.").waitFor();
+    const firstPoll = page.waitForResponse((reply) => new URL(reply.url()).pathname === `/v1/library/scan/${scanId}`);
+    await page.clock.fastForward(500);
+    await (await firstPoll).finished();
+    await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+    assert.equal(state.progressChecks, 1);
+    await page.evaluate(() => {
+      globalThis.scanHidden = true;
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+    });
+    const before = state.progressChecks;
+    await page.clock.fastForward(5_000);
+    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    assert.equal(state.progressChecks, before);
+    state.finish = true;
+    const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === `/v1/library/scan/${scanId}`);
+    await page.evaluate(() => {
+      globalThis.scanHidden = false;
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+    });
+    await (await response).finished();
+    await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+    assert.equal(state.progressChecks, before + 1);
+    assert.equal(state.cancelled, 0);
   });
-  const before = state.progressChecks;
-  await page.clock.fastForward(5_000);
-  await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-  assert.equal(state.progressChecks, before);
-  state.finish = true;
-  const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === `/v1/library/scan/${scanId}`);
-  await page.evaluate(() => {
-    globalThis.scanHidden = false;
-    document.dispatchEvent(new globalThis.Event("visibilitychange"));
-  });
-  await response;
-  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
-  assert.equal(state.cancelled, 0);
 });
