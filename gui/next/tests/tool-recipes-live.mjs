@@ -38,6 +38,11 @@ const buildOverride = { label: [/build override/i], help: [/use the detected bui
 const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
+  "call/cnv.vcf_input": {
+    label: [/variant file/i],
+    help: [/optionally/i, /snv vcf/i, /allele.frequency/i, /loss.of.heterozygosity/i, /cnvpytor/i, /spectre/i],
+  },
+  "call/cnv.long_read": { label: [/long.read data/i], help: [/spectre/i, /copy.number/i] },
   "reads/merge.sample": outputSample,
   "reads/convert.sample": outputSample,
   "reads/convert.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
