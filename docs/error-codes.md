@@ -31,7 +31,8 @@ during `annotate gnomad-sv` or `data check gnomad-sv`, and a missing cache
 for either VEP engine (`vep_cache_missing`) during `data check vep`.
 Some missing data still cause exit 1, including missing tracks during
 `annotate regulatory` or `annotate gtex`. An unreadable or damaged VEP cache,
-an incomplete gnomAD SV install during `data check gnomad-sv`, or an installed
+an incomplete gnomAD SV install (including saved download parts or a partial
+table) during `data check gnomad-sv` or `annotate gnomad-sv`, or an installed
 gnomAD SV table that changed or became unreadable since install during
 `annotate gnomad-sv`, also causes exit 1.
 Follow the installation instructions in the error or run

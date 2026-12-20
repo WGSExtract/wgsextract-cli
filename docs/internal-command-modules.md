@@ -108,7 +108,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations | Separate remaining reference genomes from data resources; retain shared dataset support. VEP, ACMG, cytoband, GTEx and regulatory resources are split. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
@@ -200,7 +200,8 @@ model export, readiness, server preflight and reference-checksum consumers use
 the task-owned modules. The relative model-manifest lookup retains the same
 package depth, runtime parameter annotations remain bound, and ARM64 selection
 follows the new paths. CLI registration and public parameter declarations are
-unchanged. DeepVariant and other remaining mixed VCF runners still need auditing.
+unchanged. DeepVariant and the bcftools contig-calling and cleanup helpers are
+also split (parts 20–21); other remaining mixed VCF runners still need auditing.
 
 
 ## DeepVariant calling (part 20)

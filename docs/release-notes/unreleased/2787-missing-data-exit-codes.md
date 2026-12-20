@@ -10,8 +10,10 @@
   downloads it automatically. An unreadable or damaged VEP cache and an
   installed gnomAD SV table that changed or became unreadable since install,
   including a malformed or unreadable install receipt, remain failures with
-  exit code `1`. The gnomAD SV recovery commands preserve the reference-library
-  destination with `--ref`. Some other missing-data checks, including
+  exit code `1`. An interrupted gnomAD SV install with only saved download parts
+  or a partial table now also exits with code `1` during `annotate gnomad-sv`,
+  matching `data check gnomad-sv`. The gnomAD SV recovery commands preserve the
+  reference-library destination with `--ref`. Some other missing-data checks, including
   missing tracks during `annotate regulatory` or `annotate gtex`, still exit
   with code `1`
   ([#2787, Product UX and docs audit](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).

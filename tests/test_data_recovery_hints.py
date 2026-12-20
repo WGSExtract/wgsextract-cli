@@ -217,6 +217,47 @@ def test_data_check_gnomad_sv_interrupted_install_remains_failure(
 
 
 @pytest.mark.parametrize(
+    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
+)
+@pytest.mark.parametrize("state", ["parts", "partial"])
+def test_sv_frequency_interrupted_install_remains_failure(
+    tmp_path, source, build, state
+):
+    root = tmp_path / "library's folder"
+    cat = gnomad_sv.catalogue(source, build)
+    assert cat is not None
+    base = gnomad_sv.folder(str(root))
+    if state == "parts":
+        source_file, part, stamp, _ = next(gnomad_sv.part_paths(base, cat))
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"completed chromosome")
+        stamp.write_text(source_file.sha256, encoding="utf-8")
+    else:
+        base.mkdir(parents=True)
+        (base / f".{cat.table}.partial").write_bytes(b"unfinished table")
+
+    params = AnnotateGnomadSvParams(input=tmp_path / "unused.vcf", ref=root)
+    with pytest.raises(WGSExtractError) as error:
+        sv_frequency._tables(params, str(root), build)
+
+    result = CommandResult(command="annotate gnomad-sv")
+    fail_from_exception(result, error.value)
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.kind == "failure"
+    assert result.error.code is None
+    assert f"The installed {cat.label} ({cat.build}) SV table install is damaged" in (
+        result.error.message
+    )
+    args = _parse_recovery_hint(result.error.message)
+    assert args.dataset == "gnomad-sv"
+    assert args.source == source
+    assert args.build == build
+    assert args.ref is not None
+    assert Path(args.ref) == root
+
+
+@pytest.mark.parametrize(
     "destination", [r"C:\Reference Library", "C:\\Reference Library\\"]
 )
 def test_data_check_gnomad_sv_recovery_hint_quotes_windows_path(
