@@ -160,6 +160,15 @@ def _origin(variants: Sequence[MtVariant], index: int) -> int:
         start += first - position
         offset = index - start
         if offset < len(variant.alt):
+            extra = len(variant.alt) - len(variant.ref)
+            if (
+                extra > 0
+                and variant.alt.endswith(variant.ref)
+                and variant.alt[0] != variant.ref[0]
+            ):
+                # A right-anchored insertion (``3108 T AT``) sits before
+                # ``first``; its inserted bases map to the position before.
+                return first - 1 if offset < extra else first + offset - extra
             # A right-anchored deletion (``1 GA A``) keeps its last REF base.
             if (
                 len(variant.alt) < len(variant.ref)
@@ -319,17 +328,19 @@ def _differences(
         ):
             end += 1
         run = columns[index:end]
-        # rCRS bases keep their position; bases inserted relative to rCRS
-        # report their anchor, the reference column before them.
+        # A gap run is reported after the aligned column before it, with the
+        # bases exactly as aligned, so the label is one consistent placement:
+        # the other side's rCRS position of that column (0 at the start).
+        before = columns[index - 1] if index else None
         if j is None:
-            sample_indices = [c[0] for c in run if c[0] is not None]
-            bases = "".join(sample[x] for x in sample_indices)
-            position = _origin(sample_events, sample_indices[0])
+            bases = "".join(sample[c[0]] for c in run if c[0] is not None)
+            anchor = before[1] if before is not None else None
+            position = 0 if anchor is None else _origin(published_events, anchor)
             found.append(MtDifference(position, "insertion", bases, "-"))
         else:
-            published_indices = [c[1] for c in run if c[1] is not None]
-            bases = "".join(published[x] for x in published_indices)
-            position = _origin(published_events, published_indices[0])
+            bases = "".join(published[c[1]] for c in run if c[1] is not None)
+            anchor = before[0] if before is not None else None
+            position = 0 if anchor is None else _origin(sample_events, anchor)
             found.append(MtDifference(position, "deletion", "-", bases))
         index = end
     return found
@@ -346,9 +357,21 @@ def _event_footprint(reference: str, variant: MtVariant) -> frozenset[int]:
     position, ref, alt = variant
     if len(ref) == len(alt):
         return frozenset(position + i for i in range(len(ref)) if ref[i] != alt[i])
+    deleted: tuple[int, int] | None = None  # first deleted position, length
+    inserted: tuple[int, str] | None = None  # anchor before, inserted bases
     if len(alt) == 1 and ref[0] == alt[0]:
-        length = len(ref) - 1
-        first = position + 1
+        deleted = (position + 1, len(ref) - 1)
+    elif len(alt) == 1 and ref[-1] == alt[0]:
+        # Right-anchored (``1 GA A``): the deleted bases come first.
+        deleted = (position, len(ref) - 1)
+    elif len(ref) == 1 and alt[0] == ref:
+        inserted = (position, alt[1:])
+    elif len(ref) == 1 and alt[-1] == ref:
+        # Right-anchored (``3108 T AT``): inserted before position, so the
+        # anchor is the position before it (3107).
+        inserted = (position - 1, alt[:-1])
+    if deleted is not None:
+        first, length = deleted
         start = first
         while start > 1 and reference[start - 2] == reference[start + length - 2]:
             start -= 1
@@ -359,19 +382,34 @@ def _event_footprint(reference: str, variant: MtVariant) -> frozenset[int]:
         ):
             end += 1
         return frozenset(range(start, end + length))
-    if len(ref) == 1 and alt[0] == ref:
-        inserted = alt[1:]
-        anchors = {position}
-        anchor, bases = position, inserted
+    if inserted is not None:
+        anchors = {inserted[0]}
+        anchor, bases = inserted
         while anchor < len(reference) and reference[anchor] == bases[0]:
             anchor, bases = anchor + 1, bases[1:] + bases[0]
             anchors.add(anchor)
-        anchor, bases = position, inserted
+        anchor, bases = inserted
         while anchor > 1 and reference[anchor - 1] == bases[-1]:
             anchor, bases = anchor - 1, bases[-1] + bases[:-1]
             anchors.add(anchor)
         return frozenset(anchors)
     return frozenset(range(position, position + len(ref)))
+
+
+def _split_substitutions(variants: Sequence[MtVariant]) -> tuple[MtVariant, ...]:
+    """Equal-length alleles as one substitution per changed base, so an
+    excluded base can't take a callable one with it."""
+    split: list[MtVariant] = []
+    for variant in variants:
+        if len(variant.ref) == len(variant.alt) > 1:
+            split.extend(
+                MtVariant(variant.position + i, r, a)
+                for i, (r, a) in enumerate(zip(variant.ref, variant.alt, strict=True))
+                if r != a
+            )
+        else:
+            split.append(variant)
+    return tuple(split)
 
 
 def _comparable_events(
@@ -389,7 +427,7 @@ def _comparable_events(
 
 
 def _check_events(variants: Sequence[MtVariant]) -> tuple[MtVariant, ...]:
-    ordered = tuple(sorted(variants))
+    ordered = tuple(sorted(_split_substitutions(variants)))
     for previous, current in pairwise(ordered):
         if current.position <= _event_span(previous)[1]:
             raise ValueError("Overlapping mtDNA events cannot be applied to rCRS")

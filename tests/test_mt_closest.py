@@ -454,6 +454,18 @@ def test_wfa_equals_brute_force_dp_on_short_random_sequences() -> None:
         b_text = "".join(b) if rng.random() < 0.8 else "".join(rng.choices("AC", k=9))
         cost, columns = wfa_align(a, b_text)
         assert cost == _brute_cost(a, b_text), (a, b_text)
+        # The returned path itself realizes that cost, with no opposite gaps
+        # touching, recomputed here independently of the aligner.
+        path_cost, previous = 0, None
+        for i, j in columns:
+            kind = "a" if j is None else "b" if i is None else "m"
+            if kind == "m":
+                path_cost += 0 if a[i] == b_text[j] else 2
+            else:
+                assert {previous, kind} != {"a", "b"}, (a, b_text, columns)
+                path_cost += 1 if previous == kind else 2
+            previous = kind
+        assert path_cost == cost, (a, b_text, columns)
         assert [i for i, _ in columns if i is not None] == list(range(len(a)))
         assert [j for _, j in columns if j is not None] == list(range(len(b_text)))
 
@@ -565,3 +577,53 @@ def _no_overlap(variants) -> bool:
     except ValueError:
         return False
     return True
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_right_anchored_indels_use_their_true_anchor(sample_side: bool) -> None:
+    def distance(events, compared):
+        sides = (events, ()) if sample_side else ((), events)
+        return len(compare_haplotypes(*sides, compared))
+
+    # 3107.1A normalizes to 3108 T>AT: anchored at the excluded 3107.
+    assert normalize_notation(["3107.1A"]) == (MtVariant(3108, "T", "AT"),)
+    assert distance(normalize_notation(["3107.1A"]), COMPARED) == 0
+    # 1del is right-anchored (1 GA>A): only position 1 is deleted.
+    assert distance(normalize_notation(["1del"]), COMPARED - {2}) == 1
+    assert distance(normalize_notation(["1del"]), COMPARED - {1}) == 0
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_excluded_base_in_a_multi_base_allele_keeps_callable_ones(
+    sample_side: bool,
+) -> None:
+    from wgsextract_cli.core.mt_variant_normalization import normalize_variant
+
+    assert RCRS[3:5] == "CA"
+    compared = COMPARED - {5}
+    for allele in ("GA", "GG"):
+        events = (normalize_variant(4, "CA", allele),)
+        sides = (events, ()) if sample_side else ((), events)
+        assert [d.position for d in compare_haplotypes(*sides, compared)] == [4]
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_reported_insertion_reproduces_the_aligned_sequence(sample_side: bool) -> None:
+    from wgsextract_cli.core import mt_closest as m
+
+    events = normalize_notation(["4.1AG"])
+    sides = (events, ()) if sample_side else ((), events)
+    (difference,) = compare_haplotypes(*sides, COMPARED)
+    bases = difference.sample if sample_side else difference.published
+    p = difference.position
+    assert RCRS[:p] + bases + RCRS[p:] == m._rebuild(RCRS, events)
+
+
+@pytest.mark.parametrize("sample_side", [True, False])
+def test_substitution_pair_next_to_excluded_positions_counts_two(
+    sample_side: bool,
+) -> None:
+    # Earlier shortcut counterexample: 4G 5C with positions 3 and 6 excluded.
+    events = normalize_notation(["4G", "5C"])
+    sides = (events, ()) if sample_side else ((), events)
+    assert len(compare_haplotypes(*sides, COMPARED - {3, 6})) == 2
