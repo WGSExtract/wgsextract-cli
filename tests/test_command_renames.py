@@ -3993,3 +3993,158 @@ def test_2836_clair3_import_guard_rejects_former_consumers(
 def test_2836_clair3_import_guard_accepts_task_and_format_helpers() -> None:
     text = b"from wgsextract_cli.commands.call import clair3\nfrom wgsextract_cli.commands.vcf import caller_ploidy"
     assert not _clair3_former_imports(text, "scripts/consumer.py")
+
+
+_DEEPVARIANT_MODULES = (
+    "deepvariant",
+    "deepvariant_readiness",
+    "deepvariant_pipeline",
+    "deepvariant_pipeline.models",
+    "deepvariant_pipeline.resources",
+    "deepvariant_pipeline.stages",
+)
+_DEEPVARIANT_FORMER_PATHS = (
+    "src/wgsextract_cli/commands/vcf/deepvariant.py",
+    "src/wgsextract_cli/commands/vcf/deepvariant_pipeline/models.py",
+    "src/wgsextract_cli/commands/vcf/deepvariant_pipeline/resources.py",
+    "src/wgsextract_cli/commands/vcf/deepvariant_pipeline/stages.py",
+    "src/wgsextract_cli/commands/vcf/deepvariant_readiness.py",
+)
+
+
+def test_2836_deepvariant_former_modules_are_import_only() -> None:
+    import ast
+
+    for relative in _DEEPVARIANT_FORMER_PATHS:
+        tree = ast.parse((ROOT / relative).read_bytes())
+        assert isinstance(tree.body[0], ast.Expr)
+        for node in tree.body[1:]:
+            assert isinstance(node, ast.ImportFrom), relative
+            assert node.level == 0
+            assert node.module is not None
+            assert node.module.startswith("wgsextract_cli.commands.call.deepvariant")
+            assert all(alias.name == alias.asname for alias in node.names)
+
+
+def _deepvariant_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.vcf"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name in _DEEPVARIANT_MODULES for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "vcf"
+                )
+            elif any(
+                module == former_package + "." + name for name in _DEEPVARIANT_MODULES
+            ):
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif any(
+                    alias.name == former_package + "." + name
+                    for name in _DEEPVARIANT_MODULES
+                ):
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _DEEPVARIANT_MODULES:
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_deepvariant_consumers_use_task_modules() -> None:
+    retired_references = tuple(
+        reference.encode()
+        for module in _DEEPVARIANT_MODULES
+        for reference in (
+            "wgsextract_cli.commands.vcf." + module,
+            "wgsextract_cli/commands/vcf/" + module.replace(".", "/") + ".py",
+        )
+    )
+    compatibility_paths = {
+        *_DEEPVARIANT_FORMER_PATHS,
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"deepvariant" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _deepvariant_former_imports(text, relative), relative
+            if relative == "tests/test_command_renames.py":
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(reference not in text for reference in retired_references), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from .deepvariant import run_deepvariant",
+        ),
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from . import deepvariant as caller",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.vcf import deepvariant_pipeline as models",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.vcf.deepvariant_pipeline.resources as runtime",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import vcf as former\nformer.deepvariant_readiness.deepvariant_items",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf as former\nformer.deepvariant.run_deepvariant",
+        ),
+    ],
+)
+def test_2836_deepvariant_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _deepvariant_former_imports(text.encode(), relative)
+
+
+def test_2836_deepvariant_import_guard_accepts_task_and_format_helpers() -> None:
+    text = b"from wgsextract_cli.commands.call import deepvariant\nfrom wgsextract_cli.commands.vcf import caller_ploidy"
+    assert not _deepvariant_former_imports(text, "scripts/consumer.py")

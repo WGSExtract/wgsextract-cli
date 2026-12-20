@@ -634,7 +634,7 @@ def _deepvariant(
     threads: int,
     kwargs: dict[str, Any],
 ) -> bool | None:
-    from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import _model_type
+    from wgsextract_cli.commands.call.deepvariant_pipeline.models import _model_type
     from wgsextract_cli.core import native_deepvariant
 
     if params.gpu or native_deepvariant.installed():

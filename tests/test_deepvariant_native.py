@@ -59,7 +59,7 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
-from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.core import (
     native_deepvariant,
     parabricks,

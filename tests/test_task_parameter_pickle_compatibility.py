@@ -894,3 +894,304 @@ def test_2836_clair3_runners_keep_runtime_parameter_bindings() -> None:
 
     assert get_type_hints(clair3.run_clair3)["params"] is VcfClair3Params
     assert get_type_hints(clair3_readiness.clair3_items)["params"] is VcfClair3Params
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_model_chosen",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_gpu_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_verify_ultima_gpu",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_check_gpu_free",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_deepvariant_parabricks",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_pbrun_deepvariant",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_native_gpu_preflight",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "_native_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant",
+            "wgsextract_cli.commands.call.deepvariant",
+            "run_deepvariant",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "deepvariant_items",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_backend",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_gpu_backend",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_cpu_backend",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_native_items",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_weights_item",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_image_item",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_bundled_model",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_readiness",
+            "wgsextract_cli.commands.call.deepvariant_readiness",
+            "_model_files",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "deepvariant_image",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_require_arm64_wgs",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_verify_arm64_image",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_image_platform",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_refuse_emulated_amd64",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "explicit_model_type",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_model_type",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_require_ont_x86",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_warn_ont_chemistry",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_verify_docker",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_verify_docker_image",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_dv_env",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.models",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.models",
+            "_container_regions",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.resources",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.resources",
+            "_docker_memory",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.resources",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.resources",
+            "_available_memory",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.resources",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.resources",
+            "_selected_share",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.resources",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.resources",
+            "_host_requirement",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.resources",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.resources",
+            "_supports_num_partitions",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.resources",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.resources",
+            "_postprocess_plan",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.resources",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.resources",
+            "_postprocess_args",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "compatibility_staging",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_calling_region",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_docker_args",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_native_args",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_migrate_image",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_shard_count",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_checkpoint_files",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_Launcher",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_stage_commands",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_stage_files",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_run_stages",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.deepvariant_pipeline.stages",
+            "wgsextract_cli.commands.call.deepvariant_pipeline.stages",
+            "_publish_variants",
+        ),
+    ],
+)
+def test_2836_former_deepvariant_definition_pickles_resolve_and_round_trip(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.call import deepvariant, deepvariant_readiness
+    from wgsextract_cli.commands.call.deepvariant_pipeline import (
+        models,
+        resources,
+        stages,
+    )
+
+    modules = {
+        "wgsextract_cli.commands.call.deepvariant": deepvariant,
+        "wgsextract_cli.commands.call.deepvariant_readiness": deepvariant_readiness,
+        "wgsextract_cli.commands.call.deepvariant_pipeline.models": models,
+        "wgsextract_cli.commands.call.deepvariant_pipeline.resources": resources,
+        "wgsextract_cli.commands.call.deepvariant_pipeline.stages": stages,
+    }
+    moved = getattr(modules[new_module], name)
+    legacy = pickle.loads(("c" + old_module + "\n" + name + "\n.").encode())
+    assert legacy is moved
+    assert moved.__module__ == new_module
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+def test_2836_deepvariant_runners_keep_runtime_parameter_bindings() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
+    from wgsextract_cli.commands.call import deepvariant, deepvariant_readiness
+    from wgsextract_cli.commands.call.deepvariant_pipeline import stages
+
+    assert get_type_hints(deepvariant.run_deepvariant)["params"] is VcfDeepvariantParams
+    assert (
+        get_type_hints(deepvariant_readiness.deepvariant_items)["params"]
+        is VcfDeepvariantParams
+    )
+    assert (
+        get_type_hints(stages.compatibility_staging)["params"] is VcfDeepvariantParams
+    )

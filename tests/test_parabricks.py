@@ -30,8 +30,8 @@ from tests.htslib_helpers import (
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.commands.vcf.deepvariant_pipeline import models
+from wgsextract_cli.commands.call import deepvariant
+from wgsextract_cli.commands.call.deepvariant_pipeline import models
 from wgsextract_cli.core import native_support, parabricks
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import (

@@ -649,7 +649,7 @@ ARM64_PLATFORM_PREFIXES = (
     ".github/actions/setup-pixi/",
     "src/wgsextract_cli/commands/alignment/",
     "src/wgsextract_cli/commands/call/clair3",
-    "src/wgsextract_cli/commands/vcf/deepvariant",
+    "src/wgsextract_cli/commands/call/deepvariant",
     "src/wgsextract_cli/core/alignment/",
     "src/wgsextract_cli/core/native_",
 )
