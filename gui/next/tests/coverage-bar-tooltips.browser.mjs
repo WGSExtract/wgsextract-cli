@@ -252,6 +252,9 @@ test(
     await tooltip.waitFor();
     const tooltipId = await tooltip.getAttribute("id");
     assert.ok(tooltipId, "Expected tooltip id");
+    // #2892: the hover bridge and tooltip are one semantic element, not a static event-handling shell.
+    assert.equal(await tooltip.evaluate((el) => el.classList.contains("bar-tooltip-shell")), true);
+    assert.equal(await tooltip.locator('[role="tooltip"]').count(), 0, "Tooltip roles must not be nested");
     assert.equal(await chr1.getAttribute("aria-describedby"), tooltipId);
     assert.equal(await chrY.getAttribute("aria-describedby"), null);
     assert.equal(await chr1.getAttribute("data-active"), "true");
