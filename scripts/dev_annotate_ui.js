@@ -313,11 +313,40 @@
   let layerEl;
   let highlightEl, hoverTagEl, pickBannerEl, composerEl, queueEl, toastEl, toastTimer;
 
-  // A popover escapes stacking contexts, but must be inside a modal to escape inertness.
+  const modalStack = [];
+  function trackModalOrder(records = []) {
+    const isOpenModal = (dialog) => dialog.isConnected && dialog.matches(":modal");
+    const promoteModal = (dialog) => {
+      if (!isOpenModal(dialog)) return;
+      const index = modalStack.indexOf(dialog);
+      if (index >= 0) modalStack.splice(index, 1);
+      modalStack.push(dialog);
+    };
+    for (let i = modalStack.length - 1; i >= 0; i -= 1) {
+      if (!isOpenModal(modalStack[i])) modalStack.splice(i, 1);
+    }
+    if (!records.length) {
+      for (const dialog of document.querySelectorAll("dialog[open]")) promoteModal(dialog);
+      return;
+    }
+    for (const record of records) {
+      if (record.type === "attributes" && record.target instanceof HTMLDialogElement) {
+        promoteModal(record.target);
+      } else if (record.type === "childList") {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLDialogElement) promoteModal(node);
+          else if (node instanceof Element) {
+            for (const dialog of node.querySelectorAll("dialog[open]")) promoteModal(dialog);
+          }
+        }
+      }
+    }
+  }
+
+  // A popover escapes stacking contexts, but must be inside the top modal to escape inertness.
   function syncOverlayLayer(promote = false) {
     if (!layerEl) return;
-    const modal = document.activeElement?.closest("dialog:modal") ||
-      [...document.querySelectorAll("dialog:modal")].at(-1);
+    const modal = modalStack.at(-1);
     const parent = modal || document.body;
     if (layerEl.parentElement !== parent) {
       parent.appendChild(layerEl);
@@ -538,7 +567,7 @@
   }
 
   function onOwnUiEvent(e) {
-    if (!isOwnUi(e.target)) {
+    if (!(e.target instanceof Element) || !e.target.closest('[data-wgse-annotate-ui="1"]')) {
       if (picking && e.type === "pointerdown") {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1004,7 +1033,9 @@
   window.addEventListener("keydown", onGlobalKeyDown, true);
   window.addEventListener("pointerdown", onOwnUiEvent, true);
   window.addEventListener("click", onOwnUiEvent, true);
-  const observer = new MutationObserver(() => {
+  trackModalOrder();
+  const observer = new MutationObserver((records) => {
+    trackModalOrder(records);
     mountBarButtons();
     syncOverlayLayer();
   });
