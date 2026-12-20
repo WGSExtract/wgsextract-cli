@@ -492,6 +492,7 @@
 
   let stopSexRefresh: (() => void) | undefined;
   let metadataPending = false;
+  let libraryLoadSettled: Promise<void> | undefined;
 
   function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
     const previousDisks = disks;
@@ -506,7 +507,9 @@
             stopSexRefresh = undefined;
             return null;
           }
-          if (!scope.signal.aborted) await load(false);
+          // Share an outstanding refresh instead of invalidating its caller's request ID.
+          if (libraryLoadSettled) await libraryLoadSettled;
+          else if (!scope.signal.aborted) await load(false);
           if (metadataPending) return 3_000;
           stopSexRefresh = undefined;
           return null;
@@ -545,6 +548,11 @@
   }
 
   async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
+    let settleLoad: (() => void) | undefined;
+    const currentLoadSettled = new Promise<void>((resolve) => {
+      settleLoad = resolve;
+    });
+    libraryLoadSettled = currentLoadSettled;
     const requestId = ++loadId;
     const startedAt = Date.now();
     const hadData = loadState === "ready";
@@ -583,6 +591,9 @@
           loadState = "error";
         }
       }
+    } finally {
+      settleLoad?.();
+      if (libraryLoadSettled === currentLoadSettled) libraryLoadSettled = undefined;
     }
   }
 

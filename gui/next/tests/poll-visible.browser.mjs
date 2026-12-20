@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("#2785: App disk polling refreshes immediately when the window becomes visible", async (t) => {
@@ -47,7 +47,7 @@ test("#2785: App disk polling refreshes immediately when the window becomes visi
   assert.equal(reads, initialReads + 1);
 });
 
-async function pendingLibrary(t, { holdRefresh = false } = {}) {
+async function pendingLibrary(t, { holdRefresh = false, assignment = false } = {}) {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage();
@@ -70,10 +70,20 @@ async function pendingLibrary(t, { holdRefresh = false } = {}) {
     if (holdRefresh && libraries === 2) await held.promise;
     await route.fulfill({
       json: {
-        version: "pending",
+        version: assignment && libraries >= 2 ? "user-refresh-version" : "pending",
         people: [],
         unassigned: [
-          { id: "a".repeat(64), name: "pending.bam", tag: "BAM", status: "ready", size_gb: 1, sex_pending: true },
+          {
+            id: "a".repeat(64),
+            name: "pending.bam",
+            tag: "BAM",
+            status: "ready",
+            size_gb: 1,
+            sex_pending: true,
+            ...(assignment
+              ? { selection: { root: "fixture", path: "pending.bam", file_version: "pending-file-version" } }
+              : {}),
+          },
         ],
         unlisted: [],
         truncated: false,
@@ -84,7 +94,7 @@ async function pendingLibrary(t, { holdRefresh = false } = {}) {
     disks += 1;
     return route.fulfill({ json: { disks: [] } });
   });
-  await page.goto(`${url}/next/`);
+  await page.goto(assignment ? `${url}/next/add/file/${slugFor("a".repeat(64))}` : `${url}/next/`);
   await page.getByText("pending.bam", { exact: true }).first().waitFor(); // locator-guard: dynamic — fixture filename
   await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 100));
   const visibility = (hidden) =>
@@ -178,4 +188,38 @@ test("#2785: JobResult retains visibility return during an outstanding read", as
   held.resolve();
   await third;
   assert.equal(reads, 3);
+});
+
+test("#2785: metadata polling preserves a deferred explicit Add library refresh and its version", async (t) => {
+  const flow = await pendingLibrary(t, { holdRefresh: true, assignment: true });
+  const refreshFailed = flow.page.getByRole("alert").filter({ hasText: "Couldn’t refresh the library." });
+  const versions = [];
+  await flow.page.route("**/v1/library/register", (route) => {
+    versions.push(route.request().postDataJSON().version);
+    return route.fulfill({ status: 409, json: { error: { code: "library_changed" } } });
+  });
+  await flow.page.getByLabel("Name of the new person").fill("Polling test person");
+  const add = flow.page.getByRole("button", { name: "Add file", exact: true });
+  await add.click();
+  const refresh = flow.page.getByRole("button", { name: "Refresh library", exact: true });
+  await refresh.waitFor();
+  const userRead = flow.page.waitForRequest("**/v1/library*");
+  await refresh.click();
+  await userRead;
+  await flow.visibility(true);
+  await flow.visibility(false);
+  await flow.page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+  const userResponse = flow.page.waitForResponse("**/v1/library*");
+  flow.held.resolve();
+  await (await userResponse).finished();
+  await refresh
+    .and(flow.page.locator(":enabled"))
+    .or(add.and(flow.page.locator(":enabled")))
+    .first()
+    .waitFor();
+  assert.equal(await refreshFailed.count(), 0);
+  assert.equal(flow.libraries(), 2, "metadata refresh should share the outstanding user read");
+  await add.click();
+  await refresh.waitFor();
+  assert.deepEqual(versions, ["pending", "user-refresh-version"]);
 });
