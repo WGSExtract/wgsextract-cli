@@ -4120,7 +4120,8 @@ test(
     await top.getByRole("link", { name: "Library", exact: true }).click();
     await page.getByRole("heading", { name: "Library" }).waitFor();
     assert.equal(await main.evaluate((element) => element.scrollTop), departure);
-    assert.equal((await top.boundingBox()).y, 0);
+    // #2887: the top bar scrolls with the page, so the restored scroll moves it up.
+    assert.equal((await top.boundingBox()).y, -departure);
 
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search people, files and tools" });

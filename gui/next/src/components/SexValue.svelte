@@ -7,8 +7,8 @@
 </script>
 
 <span class="sex-value">
-  {#if icon === "mars"}<Mars size={14} aria-hidden="true" />{:else if icon === "venus"}<Venus
-      size={14}
+  {#if icon === "mars"}<Mars size={16} aria-hidden="true" />{:else if icon === "venus"}<Venus
+      size={16}
       aria-hidden="true"
     />{/if}
   {label}
