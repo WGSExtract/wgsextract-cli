@@ -207,7 +207,7 @@ test("#2110: shared outcome headlines report measured values and leave absent re
   assert.equal(headline("lineage/mt", { haplogroup: "H1" }), "mtDNA haplogroup: H1");
   assert.equal(
     headline("ancestry/admixture", { ancestry_k7_a: 0.21, ancestry_k7_b: 0.64, ancestry_k7_a_upper: 0.75 }),
-    "Top component: b (64%)"
+    "Top component: B (64%)"
   );
   assert.equal(headline("qc/coverage", { ard_mapped: 27.1 }), "27.1× mean depth");
   assert.equal(headline("qc/coverage", { ard_mapped: 0.0083 }), "<0.1× mean depth");

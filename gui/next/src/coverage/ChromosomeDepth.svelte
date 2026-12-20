@@ -431,6 +431,8 @@
                   {#if active}
                     <div
                       class="bar-tooltip-shell"
+                      role="tooltip"
+                      id={tooltipId}
                       data-placement={tooltipPlacement}
                       bind:this={tooltipShellEl}
                       onpointerenter={handleTooltipPointerEnter}
@@ -438,8 +440,6 @@
                     >
                       <div
                         class="bar-tooltip"
-                        role="tooltip"
-                        id={tooltipId}
                         bind:this={tooltipEl}
                         onfocusin={handleTooltipFocusIn}
                         onfocusout={handleTooltipFocusOut}
