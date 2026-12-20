@@ -354,6 +354,7 @@ def test_2888_library_and_estimate_agree_on_compressed_copy_coverage(
 
     simple = bgzf(_SIMPLE_VCF)
     other = bgzf(_SIMPLE_VCF.replace("A\tG", "A\tT"))
+    unsorted = _SIMPLE_VCF + "1\t1\t.\tA\tG\t.\tPASS\t.\n"
     # Sibling states, and whether native Library readiness counts the copy.
     cases: dict[str, tuple[str, bytes | None, bool]] = {
         "indexed": (_SIMPLE_VCF, simple, True),
@@ -363,6 +364,8 @@ def test_2888_library_and_estimate_agree_on_compressed_copy_coverage(
         "mismatch": (_SIMPLE_VCF, other, False),
         "oversize": (large, bgzf(large), False),
         "linked": (_SIMPLE_VCF, None, False),
+        # The identical copy is unsorted too; the sort repair still applies.
+        "unsorted": (unsorted, bgzf(unsorted), False),
     }
     sources = {}
     for name, (text, packed, _covered) in cases.items():
@@ -433,6 +436,18 @@ def test_2888_library_and_estimate_agree_on_compressed_copy_coverage(
         assert decisions == {
             name: (covered, covered) for name, (_t, _p, covered) in cases.items()
         }
+        native_repairs = files["unsorted.vcf"]["readiness"]["repairs"]
+        assert [repair["op"] for repair in native_repairs] == ["vcf/sort"]
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/index", "params": {"input": str(sources["unsorted"])}},
+        )
+        assert status == 200, report
+        estimate_repairs = [
+            item["repair"]["op"] for item in report["diagnostics"] if "repair" in item
+        ]
+        assert estimate_repairs == ["vcf/sort"]
 
 
 @needs_htslib

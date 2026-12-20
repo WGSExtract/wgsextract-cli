@@ -700,7 +700,7 @@ def _index_diagnostics(
             )
             if (
                 plain_vcf
-                and order_problem in {None, UNSORTED_VCF}
+                and order_problem is None
                 and (copy := verified_compressed_copy(path, guard.allows))
             ):
                 return [

@@ -5512,6 +5512,10 @@ func (s *Service) relateVCFCopies(
 		if source.Readiness == nil || !source.Readiness.PlainVCF {
 			continue
 		}
+		// An identical copy of an unsorted VCF is unsorted too; keep the sort repair (#2888).
+		if sorted := source.Readiness.CoordinateSorted; sorted != nil && !*sorted {
+			continue
+		}
 		srcPath := locations[source.ID]
 		if srcPath == "" {
 			continue

@@ -75,7 +75,15 @@ func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
 	if err := os.WriteFile(unsortedPath, []byte(unsortedVCF), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// 6. Empty and fragment VCFs -> variant_problem, status=needs_fix, no repairs
+	// 6. Unsorted plain VCF with an identical BGZF copy -> the copy is unsorted too, so keep the sort repair (#2888)
+	unsortedCopyPath := filepath.Join(sample, "unsortedcopy.vcf")
+	if err := os.WriteFile(unsortedCopyPath, []byte(unsortedVCF), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sample, "unsortedcopy.vcf.gz"), makeBGZFBlock([]byte(unsortedVCF), true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 7. Empty and fragment VCFs -> variant_problem, status=needs_fix, no repairs
 	if err := os.WriteFile(filepath.Join(sample, "empty.vcf.gz"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +137,15 @@ func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
 	if uns.Readiness == nil || uns.Readiness.QuickCompress || !uns.Readiness.QuickSort ||
 		uns.Readiness.CoordinateSorted == nil || *uns.Readiness.CoordinateSorted {
 		t.Fatalf("expected unsorted.vcf quick_sort + coordinate_sorted=false, got %+v", uns.Readiness)
+	}
+
+	unsCopy := byName["unsortedcopy.vcf"]
+	if unsCopy.CompressedCopyID != "" || unsCopy.Readiness == nil || !unsCopy.Readiness.QuickSort ||
+		len(unsCopy.Readiness.Repairs) != 1 {
+		t.Fatalf("expected unsortedcopy.vcf vcf/sort repair without compressed_copy_id, got id=%q %+v", unsCopy.CompressedCopyID, unsCopy.Readiness)
+	}
+	if repair, _ := unsCopy.Readiness.Repairs[0].(map[string]any); repair["op"] != "vcf/sort" {
+		t.Fatalf("expected unsortedcopy.vcf vcf/sort repair without compressed_copy_id, got id=%q %+v", unsCopy.CompressedCopyID, unsCopy.Readiness)
 	}
 
 	empty := byName["empty.vcf.gz"]
