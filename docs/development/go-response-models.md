@@ -339,8 +339,13 @@ retrieved with `git show TAG:path`. `jobs/api.ts:coverage` fetches the outcome;
 `jobs/JobResult.svelte` hosts `coverage/JobCoverage.svelte`. That component reads
 summary, bands and bands_unavailable, with band n_gaps_excluded, rows, row name
 and fractions. Summary presentation delegates to CoverageFacts and ChromosomeDepth,
-which read the existing summary/chromosome/sex fields. All four releases use these
-same outcome and band fields. The independent Tools path is
+which read depth, mapped percentage, read properties and chromosome fields,
+not summary.sex_evidence. JobCoverage does not read sex evidence either. All four
+releases use these same outcome and band fields. Optional sex evidence remains
+preserved and recursively validated, but no audited coverage presentation reader
+consumes it. The v0.17.0/v0.17.2 coverage models declare that optional field;
+the v0.15.0/v0.16.0 models do not. A model declaration is not runtime consumption.
+The independent Tools path is
 `tools/JobReceipt.svelte` → JobCoverage → jobs/api.ts:coverage; it exists in all
 four releases and uses the same response, not an artifact-reader projection.
 Tools gene coverage is a different gene report, not CoverageOutcome. Library

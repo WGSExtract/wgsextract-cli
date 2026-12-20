@@ -49,6 +49,19 @@ func TestCoverageOutcomePreservesMapJSONBytes(t *testing.T) {
 	}
 }
 
+func TestCoverageOutcomeDecodesOnlyValidatedSummary(t *testing.T) {
+	raw := []byte(`{"summary":{"region":42},"summary":{"job_id":"j","scope":"whole_file","sampled":false,"chromosomes":[]}}`)
+	out, err := parseCoverageOutcome(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(out)
+	want := `{"summary":{"chromosomes":[],"job_id":"j","sampled":false,"scope":"whole_file"}}`
+	if err != nil || string(encoded) != want {
+		t.Fatalf("bytes=%s error=%v want only validated summary %s", encoded, err, want)
+	}
+}
+
 func TestCoverageResponseDefinitionsRejectInvalidShapes(t *testing.T) {
 	fixtures := map[string]string{
 		"CoverageOutcome":    `{"summary":{"job_id":"","scope":"whole_file","sampled":false,"chromosomes":[]},"bands":{"n_gaps_excluded":false,"rows":[]},"bands_unavailable":false}`,

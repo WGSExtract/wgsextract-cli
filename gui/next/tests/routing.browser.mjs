@@ -88,6 +88,22 @@ function makeJob() {
   };
 }
 
+async function setupCoverageFixture(page) {
+  const requestedCoverageJobIds = [];
+  await page.route("**/api/next/jobs/*/outputs", (route) => route.fulfill({ json: { files: [] } }));
+  await page.route("**/api/next/jobs/*/coverage", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2);
+    requestedCoverageJobIds.push(id);
+    return route.fulfill({
+      json: {
+        summary: { job_id: id, scope: "whole_file", sampled: false, chromosomes: [] },
+        bands_unavailable: true,
+      },
+    });
+  });
+  return requestedCoverageJobIds;
+}
+
 async function setupInstalledFixtures(page, { getPersonName, stateSaves }) {
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "routing-test-token";
@@ -132,19 +148,9 @@ async function setupInstalledFixtures(page, { getPersonName, stateSaves }) {
   await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
   const job = makeJob();
   await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
-  await page.route(`**/api/next/jobs/${jobUuid}*`, (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
-    if (pathname.endsWith("/coverage"))
-      return route.fulfill({
-        json: {
-          summary: { job_id: jobUuid, scope: "whole_file", sampled: false, chromosomes: [] },
-          bands_unavailable: true,
-        },
-      });
-    return route.fulfill({ json: job });
-  });
+  await page.route(`**/api/next/jobs/${jobUuid}*`, (route) => route.fulfill({ json: job }));
   await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
+  return await setupCoverageFixture(page);
 }
 
 describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
@@ -212,7 +218,10 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       page.setDefaultTimeout(12_000);
       let personName = "Minoo Bassari";
       const stateSaves = [];
-      await setupInstalledFixtures(page, { getPersonName: () => personName, stateSaves });
+      const requestedCoverageJobIds = await setupInstalledFixtures(page, {
+        getPersonName: () => personName,
+        stateSaves,
+      });
 
       // 1. Navigate from Library -> Person -> Ancestry -> Tool -> Job with readable slugs (no # or 64-char hashes).
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
@@ -268,7 +277,12 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
         .first();
       await jobLink.waitFor();
       assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${jobUuid.slice(0, 8)}`);
-      await jobLink.click();
+      const coverageResponse = await waitForApiResponse(page, url, `/api/next/jobs/${jobUuid}/coverage`, () =>
+        jobLink.click()
+      );
+      assert.equal(coverageResponse.ok(), true);
+      assert.equal((await coverageResponse.json()).summary.job_id, jobUuid);
+      assert.deepEqual(requestedCoverageJobIds, [jobUuid]);
       await page.waitForURL(new RegExp(`/next/jobs/${jobUuid.slice(0, 8)}$`));
       assert.equal(page.url().includes(jobUuid), false);
       await page.reload({ waitUntil: "domcontentloaded" });
@@ -412,19 +426,12 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
       await page.route("**/api/next/jobs/*", (route) => {
         const pathname = new URL(route.request().url()).pathname;
-        if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
-        if (pathname.endsWith("/coverage"))
-          return route.fulfill({
-            json: {
-              summary: { job_id: jobUuid, scope: "whole_file", sampled: false, chromosomes: [] },
-              bands_unavailable: true,
-            },
-          });
         const id = pathname.split("/").pop();
         requestedJobIds.push(id);
         const found = jobs.find((item) => item.id === id);
         return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: "not_found" } });
       });
+      const requestedCoverageJobIds = await setupCoverageFixture(page);
 
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
       const nav = page.getByRole("navigation", { name: "WGS Extract" });
@@ -464,11 +471,16 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.ok(jobLinks.includes(`/next/jobs/${job1Id}`), `expected ${job1Id} in ${JSON.stringify(jobLinks)}`);
       assert.ok(jobLinks.includes(`/next/jobs/${job2Id}`), `expected ${job2Id} in ${JSON.stringify(jobLinks)}`);
 
-      const job2Response = await waitForApiResponse(page, url, `/api/next/jobs/${job2Id}`, async () => {
-        await page.locator(`a[href="/next/jobs/${job2Id}"]`).first().click();
-        await page.waitForURL(new RegExp(`/next/jobs/${job2Id}$`));
+      const coverageResponse = await waitForApiResponse(page, url, `/api/next/jobs/${job2Id}/coverage`, async () => {
+        const job2Response = await waitForApiResponse(page, url, `/api/next/jobs/${job2Id}`, async () => {
+          await page.locator(`a[href="/next/jobs/${job2Id}"]`).first().click();
+          await page.waitForURL(new RegExp(`/next/jobs/${job2Id}$`));
+        });
+        assert.equal(job2Response.ok(), true);
       });
-      assert.equal(job2Response.ok(), true);
+      assert.equal(coverageResponse.ok(), true);
+      assert.equal((await coverageResponse.json()).summary.job_id, job2Id);
+      assert.deepEqual(requestedCoverageJobIds, [job2Id]);
       await page.getByRole("heading", { level: 1 }).waitFor();
       assert.equal(requestedJobIds.includes(job2Id), true);
 
@@ -565,19 +577,12 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [listedJob] } }));
       await page.route("**/api/next/jobs/*", (route) => {
         const pathname = new URL(route.request().url()).pathname;
-        if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
-        if (pathname.endsWith("/coverage"))
-          return route.fulfill({
-            json: {
-              summary: { job_id: jobUuid, scope: "whole_file", sampled: false, chromosomes: [] },
-              bands_unavailable: true,
-            },
-          });
         const id = pathname.split("/").pop();
         requestedJobIds.push(id);
         const found = allJobs.get(id);
         return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: "not_found" } });
       });
+      const requestedCoverageJobIds = await setupCoverageFixture(page);
       // Registered after the catch-all so it wins: the passive jobs stream is not a job lookup.
       await page.route("**/api/next/jobs/events*", (route) =>
         route.fulfill({ status: 200, contentType: "text/event-stream", body: "" })
@@ -596,9 +601,14 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.deepEqual(requestedJobIds, []);
 
       // 3. A unique cached-only short receipt link still opens the cached job cleanly.
-      await page.goto(`${url}/next/task/check?tool=coverage-sample&op=qc%2Fcoverage&receipt=87654321`, {
-        waitUntil: "domcontentloaded",
-      });
+      const coverageResponse = await waitForApiResponse(page, url, `/api/next/jobs/${cachedOnlyId}/coverage`, () =>
+        page.goto(`${url}/next/task/check?tool=coverage-sample&op=qc%2Fcoverage&receipt=87654321`, {
+          waitUntil: "domcontentloaded",
+        })
+      );
+      assert.equal(coverageResponse.ok(), true);
+      assert.equal((await coverageResponse.json()).summary.job_id, cachedOnlyId);
+      assert.deepEqual(requestedCoverageJobIds, [cachedOnlyId]);
       await page.getByRole("region", { name: "Job receipt" }).waitFor();
       assert.equal(requestedJobIds.includes(cachedOnlyId), true);
     }

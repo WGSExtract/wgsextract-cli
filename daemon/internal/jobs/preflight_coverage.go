@@ -11,9 +11,21 @@ func parseCoverageOutcome(raw []byte) (*CoverageOutcome, error) {
 	if err := validateCoverageObject(raw, "CoverageOutcome"); err != nil {
 		return nil, err
 	}
-	var out CoverageOutcome
-	if err := json.Unmarshal(raw, &out); err != nil {
+	// Decode each validated final field separately. Unmarshalling the whole
+	// object into a struct would merge duplicate summary objects into its map.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
+	}
+	var out CoverageOutcome
+	for key, target := range map[string]any{
+		"summary": &out.Summary, "bands": &out.Bands, "bands_unavailable": &out.BandsUnavailable,
+	} {
+		if value, exists := fields[key]; exists {
+			if err := json.Unmarshal(value, target); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return &out, nil
 }
