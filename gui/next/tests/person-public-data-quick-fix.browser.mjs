@@ -600,6 +600,7 @@ test(
     });
 
     await page.goto(`${url}/next/`);
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     await page.getByRole("button", { name: "Run for several people…", exact: true }).click();
     await page.getByLabel("Analysis", { exact: true }).selectOption("ancestry/admixture");
     await page.getByRole("checkbox", { name: /Ken McDonald/ }).check(); // locator-guard: dynamic — fixture person name

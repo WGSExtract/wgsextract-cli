@@ -152,12 +152,15 @@ widths. Keep the system font and icons local.
 
 ## Consent and packaging
 
-Library batch analyses use the CLI's existing single-input recipes. The batch
-picker ranks compatible Library files once per person and the review combines
+Tasks batch analyses use the CLI's existing single-input recipes. Open
+**Run for several people…** on `/next/tasks` to choose an analysis and people. There is no batch picker on the Library home page. Legacy Library
+`#batch-analysis` and `#library-batch-operation` links redirect to Tasks with
+the picker open. The batch picker ranks compatible Library files once per
+person and the review combines
 offline preflight estimates. An estimate is not a scheduling forecast.
 Persisted receipts count as current only with matching recipe parameters and
 local input/output identity; the desktop ignores receipts older than the
-workspace configuration. The Library's batch summary lives in the app session;
+workspace configuration. The Tasks batch summary lives in the app session;
 individual jobs are visible in Jobs after reload. The local queue admits
 lineage and kit batches together and cancels still-queued peers if an analysis
 reports missing public data, even when the Library isn't open. Per-job output

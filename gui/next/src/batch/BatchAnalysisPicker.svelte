@@ -17,12 +17,14 @@
     busy,
     reserved,
     confirm,
+    initiallyOpen = false,
   }: {
     people: Person[];
     jobs: ReadonlyMap<string, Job>;
     busy: boolean;
     reserved: (id: string) => boolean;
     confirm: (plan: BatchPlan, opener: HTMLElement) => void;
+    initiallyOpen?: boolean;
   } = $props();
   let open = $state(false);
   let op = $state("");
@@ -56,6 +58,10 @@
     minimum: 1,
     oneFilePerPerson: true,
   };
+
+  $effect(() => {
+    if (initiallyOpen) open = true;
+  });
 
   $effect(() => () => controller?.abort());
 
@@ -97,9 +103,9 @@
     <div class="sheet sheet-pad batch-analysis-panel">
       <h2>{message("next.batch.title")}</h2>
       <div class="analysis">
-        <label for="library-batch-operation"><strong>{t.analysis}</strong></label>
+        <label for="batch-operation"><strong>{t.analysis}</strong></label>
         <select
-          id="library-batch-operation"
+          id="batch-operation"
           class="tool-input"
           bind:this={select}
           value={op}

@@ -1,10 +1,8 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ListChecks, ListTodo, UserPlus, Wrench } from "@lucide/svelte";
-  import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
+  import { ListChecks, ListTodo, Wrench } from "@lucide/svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
-  import type { BatchPlan } from "../../batch/plan.ts";
   import type { BatchOutcome, createBatchRun } from "../../batch/run.svelte.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import GenomeTable from "../../GenomeTable.svelte";
@@ -22,7 +20,6 @@
   import type { OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
-  import StorageBreakdown from "./StorageBreakdown.svelte";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { fileIssue, isMicroarray } from "./model.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
@@ -53,7 +50,6 @@
     quickFix,
     batch,
     openViewer,
-    confirmAnalysis,
     disconnected,
   }: {
     people: Person[];
@@ -79,7 +75,6 @@
     quickFix?: QuickFix;
     batch: ReturnType<typeof createBatchRun>;
     openViewer?: OpenViewer;
-    confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
     disconnected?: boolean;
   } = $props();
   const { remote } = desktopLocation();
@@ -270,9 +265,6 @@
       {/if}
     </aside>
   {/if}
-  {#if confirmAnalysis && people.length}
-    <BatchAnalysisPicker {people} {jobs} busy={batch.busy} reserved={batch.isReserved} confirm={confirmAnalysis} />
-  {/if}
   {#if batch.outcomes.length}
     <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
       {#snippet action(outcome: BatchOutcome)}
@@ -289,15 +281,8 @@
       {/snippet}
     </BatchOutcomes>
   {/if}
-  {#if createPerson}
-    <div class="library-actions">
-      <button type="button" class="ui-button" data-size="small" onclick={createPerson}>
-        <UserPlus size={16} aria-hidden="true" />{message("next.library.personCreate.action")}
-      </button>
-    </div>
-  {/if}
-  <StorageBreakdown {files} />
   <GenomeTable
+    {createPerson}
     {people}
     {unassigned}
     inventory={files}
