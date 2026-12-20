@@ -192,7 +192,7 @@ def facts_detect_sex(
     check: bool = True,
 ) -> CommandResult:
     """Detect sample sex quickly from a local indexed alignment, single-sample
-    VCF, microarray raw file or diploid FASTA without building indexes or
+    VCF, microarray raw file or consensus FASTA without building indexes or
     overriding manual declarations."""
     from wgsextract_cli.commands.sample import run_detect_sex
 

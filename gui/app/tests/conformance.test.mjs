@@ -338,11 +338,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
   // File-type pairs and task pages come before Explore.
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "dfasta", "yfull", "admixture", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
+  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "cfasta", "yfull", "admixture", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
   const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
   assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
     ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
-    ["Tasks", "Generate Microarray files"], ["Tasks", "Generate dFASTA"], ["Tasks", "yFull"], ["Tasks", "Ancestral Roots"],
+    ["Tasks", "Generate Microarray files"], ["Tasks", "Generate cFASTA"], ["Tasks", "yFull"], ["Tasks", "Ancestral Roots"],
     ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
@@ -361,17 +361,17 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const sectionIds = (id) => bundle.manifest.pages.find((page) => page.id === id).sections.map((section) => section.id);
   assert.ok(sectionIds("extract-fastq").includes("basecall"));
   assert.ok(!sectionIds("extract-raw").includes("basecall"));
-  // Diploid consensus FASTA (.dfna) is its own task, Generate dFASTA, from a BAM/CRAM (calling its gVCF first, in one
-  // `consensus dfasta` run) or a gVCF; the .dfna itself (a RAW file) goes back to a gVCF on RAW: Extract & Transform.
-  const dfnaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
-    .find((section) => section.id === "diploid-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
-  assert.deepEqual(dfnaCommands("dfasta"), ["consensus dfasta --input {{selectedPath.dfasta_input_source}}"]);
-  assert.deepEqual(dfnaCommands("extract-raw"), ["consensus to-gvcf --input {{dfna_fasta_input}}"]);
-  assert.ok(!sectionIds("extract").includes("diploid-fasta"));
-  assert.ok(!sectionIds("extract-vcf").includes("diploid-fasta"));
-  const dfasta = bundle.manifest.pages.find((page) => page.id === "dfasta");
-  assert.equal(dfasta.sidebarGroup, "Tasks");
-  assert.deepEqual(dfasta.sections[0].controls.find((control) => control.id === "dfasta_input_source").options.map((option) => option.id),
+  // Consensus FASTA (.cfa) is its own task, Generate cFASTA, from a BAM/CRAM (calling its gVCF first, in one
+  // `consensus cfasta` run) or a gVCF; the .cfa itself (a RAW file) goes back to a gVCF on RAW: Extract & Transform.
+  const cfaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
+    .find((section) => section.id === "consensus-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
+  assert.deepEqual(cfaCommands("cfasta"), ["consensus cfasta --input {{selectedPath.cfasta_input_source}}"]);
+  assert.deepEqual(cfaCommands("extract-raw"), ["consensus to-gvcf --input {{cfa_fasta_input}}"]);
+  assert.ok(!sectionIds("extract").includes("consensus-fasta"));
+  assert.ok(!sectionIds("extract-vcf").includes("consensus-fasta"));
+  const cfasta = bundle.manifest.pages.find((page) => page.id === "cfasta");
+  assert.equal(cfasta.sidebarGroup, "Tasks");
+  assert.deepEqual(cfasta.sections[0].controls.find((control) => control.id === "cfasta_input_source").options.map((option) => option.id),
     ["bam_path", "vcf_path"]);
   // Gene Region BED is a Workflows section, and the viewers stay just before Workflows in Explore.
   const workflows = bundle.manifest.pages.find((page) => page.id === "workflows");

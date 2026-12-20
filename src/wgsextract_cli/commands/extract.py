@@ -35,11 +35,11 @@ from wgsextract_cli.core.output_checks import (
     warn_if_no_reads,
     warn_if_no_variants,
 )
-from wgsextract_cli.core.raw.dfasta_evidence import (
-    extract_dfasta_consensus_fasta,
-    extract_dfasta_region_vcf,
+from wgsextract_cli.core.raw.cfasta_evidence import (
+    extract_cfasta_consensus_fasta,
+    extract_cfasta_region_vcf,
 )
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
 from wgsextract_cli.core.ref_library.models import sequence_lengths
@@ -327,7 +327,7 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
 
 def run_mito_fasta(params: ConsensusMtParams) -> None:
     input_path = str(params.input)
-    if is_dfasta_path(input_path):
+    if is_cfasta_path(input_path):
         outdir = str(
             (params.outdir or Path(input_path).expanduser().absolute().parent)
             .expanduser()
@@ -335,7 +335,7 @@ def run_mito_fasta(params: ConsensusMtParams) -> None:
         )
         Path(outdir).mkdir(parents=True, exist_ok=True)
         out_fasta = derive_output_path(input_path, outdir, "_MT.fasta")
-        extract_dfasta_consensus_fasta(input_path, ["chrM"], out_fasta)
+        extract_cfasta_consensus_fasta(input_path, ["chrM"], out_fasta)
         _published(out_fasta, "mt_fasta")
         return
     base = _setup(params, _CALLING_TOOLS)
@@ -380,7 +380,7 @@ def run_mito_fasta(params: ConsensusMtParams) -> None:
 
 def run_mito_vcf(params: CallMtParams) -> None:
     input_path = str(params.input)
-    if is_dfasta_path(input_path):
+    if is_cfasta_path(input_path):
         verify_dependencies(["bcftools", "samtools", "tabix"])
         log_dependency_info(["bcftools", "samtools", "tabix"])
         outdir = str(
@@ -391,7 +391,7 @@ def run_mito_vcf(params: CallMtParams) -> None:
         Path(outdir).mkdir(parents=True, exist_ok=True)
         out_vcf = derive_output_path(input_path, outdir, "_MT.vcf.gz")
         if params.ref is not None and params.ref.expanduser().is_file():
-            with DiploidFastaReader(input_path) as reader:
+            with ConsensusFastaReader(input_path) as reader:
                 chr_m = (
                     reader.resolve_contig("MT")
                     if reader.indexed
@@ -408,15 +408,15 @@ def run_mito_vcf(params: CallMtParams) -> None:
                 raise WGSExtractError(
                     f"{input_path} has no mitochondrial contig (chrM/MT)."
                 )
-            extract_dfasta_region_vcf(
+            extract_cfasta_region_vcf(
                 input_path, params.ref.expanduser(), [chr_m], out_vcf, haploid=True
             )
         else:
-            from wgsextract_cli.commands._lineage.dfasta_mt import dfasta_mt_vcf
+            from wgsextract_cli.commands._lineage.cfasta_mt import cfasta_mt_vcf
             from wgsextract_cli.core.atomic_output import safe_output
 
-            with scratch_directory(outdir, prefix=".dfasta_mt_vcf_") as work:
-                raw_vcf, _mapped = dfasta_mt_vcf(
+            with scratch_directory(outdir, prefix=".cfasta_mt_vcf_") as work:
+                raw_vcf, _mapped = cfasta_mt_vcf(
                     input_path, params.ref, Path(work), str(Path(work, "mt.vcf.gz"))
                 )
                 with safe_output(out_vcf) as staged:
@@ -628,17 +628,45 @@ def run_ydna_vcf(params: CallYParams) -> None:
     _published_y(out_vcf, "y_vcf", selection)
 
 
+def _is_variant_input_path(path: str) -> bool:
+    lower = path.lower()
+    return lower.endswith(
+        (
+            ".g.vcf.gz",
+            ".g.vcf.bgz",
+            ".gvcf.gz",
+            ".gvcf.bgz",
+            ".vcf.gz",
+            ".vcf.bgz",
+            ".g.vcf",
+            ".gvcf",
+            ".vcf",
+            ".bcf",
+        )
+    )
+
+
 def run_y_mt_extract(params: ReadsExtractParams) -> None:
     input_path = str(params.input)
-    if is_dfasta_path(input_path):
-        from ._extract_yfull import y_mt_from_dfasta
+    if is_cfasta_path(input_path):
+        from ._extract_yfull import y_mt_from_cfasta
 
         outdir = str(
             (params.outdir or Path(input_path).expanduser().absolute().parent)
             .expanduser()
             .absolute()
         )
-        y_mt_from_dfasta(input_path, outdir, ref=params.ref, t2t=params.t2t)
+        y_mt_from_cfasta(input_path, outdir, ref=params.ref, t2t=params.t2t)
+        return
+    if _is_variant_input_path(input_path):
+        from ._extract_yfull import y_mt_from_gvcf
+
+        outdir = str(
+            (params.outdir or Path(input_path).expanduser().absolute().parent)
+            .expanduser()
+            .absolute()
+        )
+        y_mt_from_gvcf(input_path, outdir, ref=params.ref, t2t=params.t2t)
         return
     base = _setup(params, _SAMTOOLS)
 

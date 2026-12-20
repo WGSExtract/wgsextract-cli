@@ -301,8 +301,34 @@ def _extract_region_bam_with_reference_header(
         )
 
 
+_DELLY_RDCN_INT_HEADER = "##FORMAT=<ID=RDCN,Number=1,Type=Integer,"
+_DELLY_RDCN_FLOAT_HEADER = "##FORMAT=<ID=RDCN,Number=1,Type=Float,"
+
+
 def _write_indexed_vcf_from_bcf(out_bcf: str, out_vcf: str) -> None:
-    publish_called_vcf(out_vcf, stages=(["bcftools", "view", "-Ov", out_bcf],))
+    # Delly 2 can declare FORMAT/RDCN as Type=Integer while writing float values;
+    # repair the header in-place on the BCF before converting to VCF so downstream
+    # bcftools concat/merge never aborts on decimal RDCN values.
+    header = run_command(
+        ["bcftools", "view", "-h", "--no-version", out_bcf], capture_output=True
+    ).stdout
+    if _DELLY_RDCN_INT_HEADER in header:
+        with tempfile.TemporaryDirectory(prefix="wgse_delly_hdr_") as tmp:
+            hdr_file = Path(tmp, "fixed.hdr")
+            hdr_file.write_text(
+                header.replace(_DELLY_RDCN_INT_HEADER, _DELLY_RDCN_FLOAT_HEADER),
+                encoding="utf-8",
+                newline="\n",
+            )
+            fixed_bcf = str(Path(tmp, "fixed.bcf"))
+            run_command(
+                ["bcftools", "reheader", "-h", str(hdr_file), "-o", fixed_bcf, out_bcf]
+            )
+            publish_called_vcf(
+                out_vcf, stages=(["bcftools", "view", "-Ov", fixed_bcf],)
+            )
+    else:
+        publish_called_vcf(out_vcf, stages=(["bcftools", "view", "-Ov", out_bcf],))
     for path in (out_bcf, out_bcf + ".csi"):
         if Path(path).exists():
             Path(path).unlink()
@@ -312,6 +338,58 @@ def _record_calls(out_vcf: str, role: str, ref: str, region: str | None) -> None
     # A small region can have none; a whole genome can't.
     count = vcf_record_count(out_vcf) if region else warn_if_no_variants(out_vcf, ref)
     record_variants(out_vcf, role, count)
+
+
+@contextmanager
+def _delly_safe_paths(
+    ref: str, input_file: str, bcf_name: str
+) -> Iterator[tuple[str, str, str]]:
+    """Stage space-free paths for Delly (Boost program_options rejects spaces in path options).
+
+    Writes ``bcf_name`` inside a space-free temporary directory and symlinks ``ref``
+    or ``input_file`` (plus their companion indexes) if either path contains whitespace.
+    """
+    with tempfile.TemporaryDirectory(prefix="wgse_delly_") as tmp:
+        tmp_dir = Path(tmp)
+        safe_bcf = str(tmp_dir / bcf_name)
+
+        def _link_if_whitespace(src_str: str, companions: list[str]) -> str:
+            if not any(ch.isspace() for ch in src_str):
+                return src_str
+            src = Path(src_str)
+            safe_name = src.name.replace(" ", "_")
+            dst = tmp_dir / safe_name
+            dst.symlink_to(src)
+            for comp_str in companions:
+                comp = Path(comp_str)
+                if comp.is_file():
+                    suffix = (
+                        comp.name[len(src.name) :]
+                        if comp.name.startswith(src.name)
+                        else comp.suffix
+                    )
+                    comp_dst = tmp_dir / (
+                        f"{safe_name}{suffix}"
+                        if comp.name.startswith(src.name)
+                        else f"{dst.stem}{suffix}"
+                    )
+                    if not comp_dst.exists():
+                        comp_dst.symlink_to(comp)
+            return str(dst)
+
+        safe_ref = _link_if_whitespace(ref, [f"{ref}.fai", f"{ref}.gzi"])
+        stem = str(Path(input_file).with_suffix(""))
+        safe_input = _link_if_whitespace(
+            input_file,
+            [
+                f"{input_file}.bai",
+                f"{stem}.bai",
+                f"{input_file}.csi",
+                f"{input_file}.crai",
+                f"{stem}.crai",
+            ],
+        )
+        yield safe_ref, safe_input, safe_bcf
 
 
 def run_cnv(params: CallCnvParams) -> None:
@@ -324,7 +402,6 @@ def run_cnv(params: CallCnvParams) -> None:
 
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
 
-    out_bcf = str(Path(outdir, "cnv.bcf"))
     out_vcf = str(Path(outdir, vcf_output_name(params.input, "cnv")))
     logging.info(LOG_MESSAGES["vcf_calling_cnv"].format(output=out_vcf))
 
@@ -335,18 +412,34 @@ def run_cnv(params: CallCnvParams) -> None:
         )
     ploidy_args = ["-y", str(params.ploidy)] if params.ploidy is not None else []
 
-    with _region_input_bam(
-        str(params.input), setup.intervals, outdir, ref, "CNV"
-    ) as input_file:
+    with (
+        _region_input_bam(
+            str(params.input), setup.intervals, outdir, ref, "CNV"
+        ) as input_file,
+        _delly_safe_paths(ref, input_file, "cnv.bcf") as (
+            safe_ref,
+            safe_input,
+            safe_bcf,
+        ),
+    ):
         try:
             run_command(
-                ["delly", "cnv", "-g", ref, "-o", out_bcf, *ploidy_args, input_file]
+                [
+                    "delly",
+                    "cnv",
+                    "-g",
+                    safe_ref,
+                    "-o",
+                    safe_bcf,
+                    *ploidy_args,
+                    safe_input,
+                ]
             )
         except subprocess.CalledProcessError as e:
             raise WGSExtractError(
                 f"CNV calling failed with exit code {e.returncode}"
             ) from e
-    _write_indexed_vcf_from_bcf(out_bcf, out_vcf)
+        _write_indexed_vcf_from_bcf(safe_bcf, out_vcf)
     _record_calls(out_vcf, "copy_number_variants", ref, params.region)
 
 
@@ -592,24 +685,30 @@ def run_sv(params: CallSvParams) -> None:
 
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
 
-    out_bcf = str(Path(outdir, "sv.bcf"))
     out_vcf = str(Path(outdir, vcf_output_name(params.input, "sv")))
     logging.info(LOG_MESSAGES["vcf_calling_sv"].format(caller="delly", output=out_vcf))
 
-    with _region_input_bam(
-        str(params.input), setup.intervals, outdir, ref, "SV"
-    ) as input_file:
+    with (
+        _region_input_bam(
+            str(params.input), setup.intervals, outdir, ref, "SV"
+        ) as input_file,
+        _delly_safe_paths(ref, input_file, "sv.bcf") as (
+            safe_ref,
+            safe_input,
+            safe_bcf,
+        ),
+    ):
         try:
             # Delly 2 short-read SV discovery; note `-h` is its thread count.
             run_command(
-                ["delly", "sr", "-g", ref, "-h", str(threads), "-o", out_bcf]
-                + [input_file]
+                ["delly", "sr", "-g", safe_ref, "-h", str(threads), "-o", safe_bcf]
+                + [safe_input]
             )
         except subprocess.CalledProcessError as e:
             raise WGSExtractError(
                 f"SV calling failed with exit code {e.returncode}"
             ) from e
-    _write_indexed_vcf_from_bcf(out_bcf, out_vcf)
+        _write_indexed_vcf_from_bcf(safe_bcf, out_vcf)
     _record_calls(out_vcf, "structural_variants", ref, params.region)
 
 

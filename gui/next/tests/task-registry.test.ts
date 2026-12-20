@@ -74,7 +74,7 @@ test("#2301: nothing is command-line only; every API operation has a task or its
 
 test("#2301: the full forms for DNA tests, Convert, Ancestry and HIrisPlex-S keep every task field", () => {
   const api = apiSchema();
-  const guidedTasks = tasks.filter(({ page }) => page !== "tools" && page !== "yfull" && page !== "dfasta");
+  const guidedTasks = tasks.filter(({ page }) => page !== "tools" && page !== "yfull" && page !== "cfasta");
   const forms = new Map(
     guidedTasks.flatMap(({ parts }) => parts.flatMap((part) => partOps(part).map((op) => [op, part.tool] as const)))
   );
@@ -108,7 +108,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
   const cases: readonly { op: string; slug?: string; curated: readonly string[] }[] = [
     { op: "microarray/make", curated: microarrayControls },
     { op: "reads/extract", slug: "yfull", curated: genomeExportControls("reads/extract") },
-    { op: "consensus/dfasta", slug: "diploid-consensus", curated: genomeExportControls("consensus/dfasta") },
+    { op: "consensus/cfasta", slug: "consensus-fasta", curated: genomeExportControls("consensus/cfasta") },
     ...conversions.map(({ op, to }) => ({ op, curated: conversionControls(op, to) })),
     ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
     { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
@@ -226,7 +226,7 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     assert.equal(taskForTool(tool.slug, op)?.task.id, id, op);
   }
   assert.equal(taskById("yfull")?.parts[0]?.tool, "yfull");
-  assert.equal(taskById("dfasta")?.parts[0]?.tool, "diploid-consensus");
+  assert.equal(taskById("cfasta")?.parts[0]?.tool, "consensus-fasta");
 });
 
 test("#2301: the registry is consistent: unique ids, known groups, known tools and op subsets", () => {
@@ -258,7 +258,7 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     "dna-test": "microarray",
     ancestry: "haplogroups",
     convert: "convert",
-    dfasta: "dfasta",
+    cfasta: "cfasta",
     yfull: "yfull",
     "hirisplex-s": "hirisplex-s",
   });
@@ -295,7 +295,7 @@ test("#2301: task names, descriptions and groups resolve in every locale, with C
   setLocale("en");
   const find = (term: string) => tasks.filter((task) => taskSearchText(task).includes(term.toLowerCase()));
   for (const [term, id] of [
-    ["Generate dFASTA", "dfasta"],
+    ["Generate cFASTA", "cfasta"],
     ["yFull", "yfull"],
     ["Generate Microarray files", "microarray"],
     ["Ancestral Roots", "haplogroups"],
@@ -359,11 +359,11 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   );
   assert.deepEqual(
     topTasks([vcf], { health: false }).map(({ id }) => id),
-    ["microarray", "haplogroups", "check", "dfasta", "annotate", "relatives"]
+    ["microarray", "haplogroups", "check", "cfasta", "annotate", "relatives"]
   );
   assert.deepEqual(
     topTasks([vcf], { health: true }).map(({ id }) => id),
-    ["microarray", "haplogroups", "check", "dfasta", "annotate", "medicines"]
+    ["microarray", "haplogroups", "check", "cfasta", "annotate", "medicines"]
   );
   assert.deepEqual(
     topTasks([fastq], { health: true }).map(({ id }) => id),
@@ -396,33 +396,33 @@ test("#2568: the HIrisPlex-S person task keeps its preferred alignment", () => {
   assert.equal(personTaskHref(hirisplex, person, person.files, bam), taskHref(hirisplex.id, { person, file: bam }));
 });
 
-test("#2301: dFASTA preselects the only usable file and leaves two usable choices open", () => {
-  const dfasta = taskById("dfasta");
-  assert.ok(dfasta);
+test("#2301: cFASTA preselects the only usable file and leaves two usable choices open", () => {
+  const cfasta = taskById("cfasta");
+  assert.ok(cfasta);
   const bam = file({ id: "bam", tag: "BAM" });
   const missingReference = { ...bam, readiness: { catalog_reference: "missing" as const } };
   const gvcf = file({ id: "calls", tag: "gVCF", name: "calls.g.vcf.gz", path: "/fixture/calls.g.vcf.gz" });
   const person = { id: "p", name: "Pat", files: [missingReference, gvcf] } as Person;
   assert.equal(
-    personTaskHref(dfasta, person, person.files, missingReference),
-    taskHref(dfasta.id, { person, file: gvcf })
+    personTaskHref(cfasta, person, person.files, missingReference),
+    taskHref(cfasta.id, { person, file: gvcf })
   );
-  assert.equal(personTaskHref(dfasta, person, [bam, gvcf], bam), taskHref(dfasta.id, { person }));
+  assert.equal(personTaskHref(cfasta, person, [bam, gvcf], bam), taskHref(cfasta.id, { person }));
 });
 
-test("#2324: dFASTA inputs unlock microarray, ancestry, check, health and dFASTA tasks", () => {
-  const dfna = file({ id: "dfna", tag: "dFASTA", name: "sample.dfna.gz", path: "/fixture/sample.dfna.gz" });
+test("#2324: cFASTA inputs unlock microarray, ancestry, check, health and cFASTA tasks", () => {
+  const cfa = file({ id: "cfa", tag: "cFASTA", name: "sample.cfa.gz", path: "/fixture/sample.cfa.gz" });
   assert.deepEqual(
-    topTasks([dfna], { health: false }).map(({ id }) => id),
-    ["microarray", "haplogroups", "check", "dfasta", "relatives"]
+    topTasks([cfa], { health: false }).map(({ id }) => id),
+    ["microarray", "haplogroups", "check", "cfasta", "relatives"]
   );
   assert.deepEqual(
-    topTasks([dfna], { health: true }).map(({ id }) => id),
-    ["microarray", "haplogroups", "check", "dfasta", "medicines", "relatives"]
+    topTasks([cfa], { health: true }).map(({ id }) => id),
+    ["microarray", "haplogroups", "check", "cfasta", "medicines", "relatives"]
   );
   for (const id of ["microarray", "haplogroups", "personal-report", "medicines", "gene", "pgs", "private-y", "roh"]) {
     const entry = taskById(id);
-    assert.ok(entry?.kinds.includes("DFASTA"), `${id} must support DFASTA`);
+    assert.ok(entry?.kinds.includes("CFASTA"), `${id} must support CFASTA`);
   }
 });
 

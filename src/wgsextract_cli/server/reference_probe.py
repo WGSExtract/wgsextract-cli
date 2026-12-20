@@ -6,7 +6,7 @@ from pathlib import Path
 from wgsextract_cli.core import execution_context, read_scope, sample_workspace
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
+from wgsextract_cli.core.raw._io import resolve_ref_for_cfa
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
@@ -96,7 +96,7 @@ def local_reference(
     *,
     operation: str,
     alignment: bool = True,
-    dfasta: bool = False,
+    cfasta: bool = False,
     search_beside_input: bool | None = None,
 ) -> ProbedReference:
     """The FASTA ``operation``'s worker selects with ``ReferenceLibrary`` for
@@ -110,13 +110,13 @@ def local_reference(
     with _guarded(guard):
         probe = ReferenceProbe()
         ref_spec = specified
-        if dfasta:
+        if cfasta:
             with (
                 execution_context.bound(approved_online_only=frozenset()),
                 sample_workspace.recording_paused(),
             ):
                 try:
-                    resolved = resolve_ref_for_dfna(
+                    resolved = resolve_ref_for_cfa(
                         specified, str(input_path), probe=probe
                     )
                 except ReferenceProbeLimit as limit:

@@ -42,8 +42,8 @@ test("registered RAW kits are selectable without offering haplogroups", () => {
   assert.equal(supportsLineage(kit, "mt"), false);
 });
 
-test("#2324: dFASTA files are genome ancestry sources supporting Y and mtDNA lineage", () => {
-  for (const path of ["/data/sample.dfna", "/data/sample.dfna.gz", "/data/sample.dfna.bgz"]) {
+test("#2324: cFASTA files are genome ancestry sources supporting Y and mtDNA lineage", () => {
+  for (const path of ["/data/sample.cfa", "/data/sample.cfa.gz", "/data/sample.cfa.bgz"]) {
     assert.equal(ancestrySource(path), "genome", path);
     assert.equal(supportsLineage(path, "y"), true, path);
     assert.equal(supportsLineage(path, "mt"), true, path);

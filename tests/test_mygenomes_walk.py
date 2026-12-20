@@ -355,7 +355,7 @@ def test_a_junction_in_a_scanned_tree_is_skipped_and_counted(tmp_path: Path) -> 
 
 
 @_symlinks
-@pytest.mark.parametrize("suffix", ["vcf", "bam", "cram", "txt", "dfna", "zip"])
+@pytest.mark.parametrize("suffix", ["vcf", "bam", "cram", "txt", "cfa", "zip"])
 def test_a_link_swapped_in_after_listing_is_not_proposed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:

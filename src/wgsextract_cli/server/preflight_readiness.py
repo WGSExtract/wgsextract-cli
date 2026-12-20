@@ -33,8 +33,8 @@ from wgsextract_cli.core.paths import (
     is_cloud_offline_path,
     online_only_message,
 )
-from wgsextract_cli.core.raw._io import peek_dfna_header
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw._io import peek_cfa_header
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
@@ -69,7 +69,7 @@ from .library_variant_facts import VariantVerdicts
 from .path_guard import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
 from .preflight_callers import CALLER_OPERATIONS
-from .preflight_dfasta import check_dfasta
+from .preflight_cfasta import check_cfasta
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
     local_reference,
@@ -171,11 +171,11 @@ def check_inputs(
                 if kind is None:
                     continue
                 if (
-                    kind == "dfasta"
+                    kind == "cfasta"
                     and isinstance(params, MicroarrayMakeParams)
                     and field == "input"
                 ):
-                    readiness.retains_combined_kit = _dfasta_combined_kit(params, path)
+                    readiness.retains_combined_kit = _cfasta_combined_kit(params, path)
                 if len(seen) == _MAX_ARTIFACTS:
                     result.append(
                         diagnostic(
@@ -240,16 +240,16 @@ def check_inputs(
     return readiness
 
 
-def _dfasta_combined_kit(params: MicroarrayMakeParams, path: Path) -> bool | None:
+def _cfasta_combined_kit(params: MicroarrayMakeParams, path: Path) -> bool | None:
     from wgsextract_cli.commands.microarray import retains_combined_kit
-    from wgsextract_cli.core.raw.dfasta_targets import resolve_dfasta_library_args
-    from wgsextract_cli.core.raw.reader import is_dfasta_file
+    from wgsextract_cli.core.raw.cfasta_targets import resolve_cfasta_library_args
+    from wgsextract_cli.core.raw.reader import is_cfasta_file
 
     try:
-        if not is_dfasta_file(path):
+        if not is_cfasta_file(path):
             return None
         probe = ReferenceProbe()
-        ref, md5_sig = resolve_dfasta_library_args(params.ref, str(path), probe=probe)
+        ref, md5_sig = resolve_cfasta_library_args(params.ref, str(path), probe=probe)
         selection = resolve_metadata_reference(ref, md5_sig=md5_sig, probe=probe)
     except (OSError, ReferenceProbeLimit):
         return None
@@ -265,8 +265,8 @@ def _dfasta_combined_kit(params: MicroarrayMakeParams, path: Path) -> bool | Non
 
 
 def _kind(path: Path) -> str | None:
-    if is_dfasta_path(path):
-        return "dfasta"
+    if is_cfasta_path(path):
+        return "cfasta"
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
         return suffix[1:]
@@ -292,8 +292,8 @@ def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
                     count += bool(sketch_sample(path))
                 except WGSExtractError:
                     continue
-            elif kind == "dfasta":
-                if peek_dfna_header(path) is not None:
+            elif kind == "cfasta":
+                if peek_cfa_header(path) is not None:
                     count += 1
             elif kind:
                 header = (
@@ -325,8 +325,8 @@ def _check_one(
     variant_verdicts: VariantVerdicts | None,
     readiness: InputReadiness,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
-    if kind == "dfasta":
-        return check_dfasta(
+    if kind == "cfasta":
+        return check_cfasta(
             name,
             field,
             path,
@@ -865,7 +865,7 @@ def _reference_diagnostics(
             guard,
             operation=name,
             alignment=alignment,
-            dfasta=kind == "dfasta",
+            cfasta=kind == "cfasta",
             search_beside_input=(
                 True if (name == "reads/convert" and convert_to == "ubam") else None
             ),

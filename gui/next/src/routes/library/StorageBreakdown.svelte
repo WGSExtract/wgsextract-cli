@@ -18,7 +18,7 @@
     fastq: "var(--v2-s2)",
     variant: "var(--v2-s3)",
     microarray: "var(--v2-s7)",
-    dfasta: "var(--c-text-2)",
+    cfasta: "var(--c-text-2)",
     other: "var(--c-text-3)",
   };
 
@@ -27,7 +27,7 @@
     fastq: "next.library.storage.fastq",
     variant: "next.library.storage.variant",
     microarray: "next.library.storage.microarray",
-    dfasta: "next.library.storage.dfasta",
+    cfasta: "next.library.storage.cfasta",
     other: "next.library.storage.other",
   };
 

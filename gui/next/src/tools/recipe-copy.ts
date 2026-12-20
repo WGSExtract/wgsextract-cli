@@ -56,7 +56,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   clinvar_file: ["next.data.recipe.local-clinvar-data", "next.data.recipe.leave-blank-to-use-the-matching"],
   cols: ["next.data.recipe.columns-to-copy", "next.data.recipe.for-a-tabular-source-specify-which"],
   combine_strands: ["next.data.recipe.combine-both-cpg-strands", "next.data.recipe.sum-each-cpg-into-one-row"],
-  compress: ["next.data.recipe.compress-the-fasta", "next.data.recipe.write-a-compressed-indexed-diploid-fasta"],
+  compress: ["next.data.recipe.compress-the-fasta", "next.data.recipe.write-a-compressed-indexed-consensus-fasta"],
   confidence_depth: ["next.data.field.confidence-depth", "next.data.field.confidence-depth-help"],
   confidence_gq: ["next.data.field.confidence-gq", "next.data.field.confidence-gq-help"],
   confident_bed: ["next.data.field.confident-bed", "next.data.field.confident-bed-help"],

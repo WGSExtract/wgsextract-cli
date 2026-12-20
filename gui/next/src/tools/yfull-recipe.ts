@@ -9,8 +9,8 @@ export const YFULL_T2T_SUFFIX = "_Y_MT_T2T.bam";
 const INPUT_STEM_EXTENSIONS = [
   ".vcf.gz",
   ".vcf.bgz",
-  ".dfna.gz",
-  ".dfna.bgz",
+  ".cfa.gz",
+  ".cfa.bgz",
   ".fasta.gz",
   ".fna.gz",
   ".fa.gz",
@@ -20,7 +20,7 @@ const INPUT_STEM_EXTENSIONS = [
   ".cram",
   ".vcf",
   ".bcf",
-  ".dfna",
+  ".cfa",
 ];
 
 const windowsDrivePath = /^[A-Za-z]:/;

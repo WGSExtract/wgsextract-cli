@@ -1318,12 +1318,12 @@
               "title": "options.cli.value.snp-indel.title"
             },
             {
-              "id": "sv",
-              "title": "options.cli.value.sv.title"
-            },
-            {
               "id": "cnv",
               "title": "options.cli.value.cnv.title"
+            },
+            {
+              "id": "sv",
+              "title": "options.cli.value.sv.title"
             }
           ],
           "tooltip": "controls.cli.vep_vcf_type.tooltip",

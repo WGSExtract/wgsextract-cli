@@ -75,7 +75,7 @@ _GUIDED_RUN_PREFIXES = {
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
     "reads/extract": "yfull",
-    "consensus/dfasta": "dfasta",
+    "consensus/cfasta": "cfasta",
     "microarray/identify": "chip",
 }
 
@@ -608,7 +608,7 @@ def _inspect_writes_nothing(
         kind = detect_input_kind(raw_input)
     if kind in ("fastq", "vcf"):
         return True
-    if kind == "dfasta":
+    if kind == "cfasta":
         return (
             not params.get("detailed") and not params.get("verify_md5")
         ) or params.get("html") is False

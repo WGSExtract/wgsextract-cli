@@ -9,14 +9,27 @@ import { validatedBedGraphTrack, type ViewerTrackConfig } from "../../../shared/
 import { viewerGeneLookup, viewerNavigationLocus, type ViewerGene } from "../../../shared/viewer-genes.js";
 import { viewerCytobandSource } from "../../../shared/viewer-cytobands.js";
 import { bindRemoteViewer, remoteViewerForm } from "./genome-viewer-remote-form.js";
+import { createCfastaTrack } from "./genome-viewer-cfasta.js";
 
 interface IgvChromAlias {
     aliasRecordCache?: Map<string, Record<string, string>>;
 }
 
 interface IgvBrowser {
-    genome: { cytobandSource?: ReturnType<typeof viewerCytobandSource>; chromAlias?: IgvChromAlias };
-    trackViews?: { track?: IgvLocalTrack; setTrackHeight?(height: number): void }[];
+    root?: HTMLElement;
+    genome: {
+        cytobandSource?: ReturnType<typeof viewerCytobandSource>;
+        chromAlias?: IgvChromAlias;
+        getSequence?(chr: string, start: number, end: number): Promise<string | undefined>;
+    };
+    trackViews?: {
+        track?: IgvLocalTrack & { height?: number; maxHeight?: number; autoHeight?: boolean };
+        outerScroll?: HTMLElement;
+        viewports?: { viewportElement?: HTMLElement }[];
+        setTrackHeight?(height: number, force?: boolean): void;
+    }[];
+    addTrack?(track: IgvLocalTrack & Record<string, unknown>): Promise<IgvLocalTrack | undefined>;
+    updateViews?(): Promise<void>;
     loadTrack(track: ViewerTrackConfig<File | string>
         | { name: string; type: "annotation"; features: ViewerGene[]; searchable: false }
         | { name: string; type: "annotation"; format: "bed"; url: string; indexURL: string; indexed: true; headers?: Record<string, string>; displayMode: "EXPANDED"; searchable: false }): Promise<IgvLocalTrack | undefined>;
@@ -205,9 +218,12 @@ function bindManualForms(root: HTMLElement, labels: Awaited<ReturnType<typeof ge
     });
     if (labels.inputPath) {
         required<HTMLInputElement>('[name="library-path"]').value = labels.inputPath;
+        if (labels.extraTracks?.length) {
+            required<HTMLTextAreaElement>('[data-library] [name="extra-tracks"]').value = labels.extraTracks.join("\n");
+        }
         required<HTMLInputElement>('[data-library] [name="locus"]').value = labels.locus ?? "";
         requiredBuild = labels.build ?? "";
-        void openLibrary(libraryForm, navigation, host);
+        void openLibrary(libraryForm, navigation, host, Boolean(labels.extraTracks?.length));
     }
 }
 
@@ -258,19 +274,29 @@ async function openFiles(form: HTMLFormElement, navigation: HTMLFormElement, hos
     }
 }
 
-async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, host: HTMLElement) {
+async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, host: HTMLElement, autoExtraTracks = false) {
     setBusy(true);
     dispose();
     navigation.hidden = true;
     host.hidden = true;
     status("loading");
     try {
-        const result = await requestLibraryViewer(
-            required<HTMLInputElement>('[name="library-path"]').value,
-            form.querySelector<HTMLInputElement>('[name="locus"]')?.value ?? "",
-            (form.querySelector<HTMLTextAreaElement>('[name="extra-tracks"]')?.value ?? "").split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
-            requiredBuild,
-        );
+        const primaryPath = required<HTMLInputElement>('[name="library-path"]').value;
+        const requestedLocus = form.querySelector<HTMLInputElement>('[name="locus"]')?.value ?? "";
+        let extraTracks = (form.querySelector<HTMLTextAreaElement>('[name="extra-tracks"]')?.value ?? "")
+            .split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+        let result = await requestLibraryViewer(primaryPath, requestedLocus, extraTracks, requiredBuild);
+        // When extra tracks were auto-preselected from a library entry, skip any unindexed/unsupported extra track
+        // rather than blocking the primary track from opening.
+        while (autoExtraTracks && "problem" in result && result.problem.startsWith("track") && extraTracks.length > 0) {
+            const badName = (result.fileName ?? "").toLowerCase();
+            const filtered = badName
+                ? extraTracks.filter((item) => !item.toLowerCase().endsWith(badName) && !`${item.toLowerCase()}.fai`.endsWith(badName) && !`${item.toLowerCase()}.gzi`.endsWith(badName))
+                : [];
+            extraTracks = filtered.length < extraTracks.length ? filtered : [];
+            required<HTMLTextAreaElement>('[data-library] [name="extra-tracks"]').value = extraTracks.join("\n");
+            result = await requestLibraryViewer(primaryPath, requestedLocus, extraTracks, requiredBuild);
+        }
         if ("problem" in result) {
             status(result.problem, true, result.fileName ?? "");
             return;
@@ -377,6 +403,16 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             throw new ViewerFileError("locusNotFound");
         }
         const loadLocalTrack = async (track: LocalViewerFiles<File | string>["tracks"][number], fixed = false) => {
+            if (track.type === "cfasta") {
+                if (!browser?.addTrack) {
+                    throw new Error("Track could not be loaded.");
+                }
+                const custom = createCfastaTrack(browser, track, !fixed);
+                await browser.addTrack(custom);
+                await browser.updateViews?.();
+                disablePopupLookups(custom);
+                return custom;
+            }
             const config = validatedBedGraphTrack(track, (error) => {
                 trackProblem = error;
                 status(error.code, true, error.fileName);
@@ -541,16 +577,32 @@ function bindViewerHeightResize(host: HTMLElement, activeBrowser: IgvBrowser, pr
         const views = activeBrowser.trackViews ?? [];
         const primaryView = primary ? views.find((view) => view.track === primary) : views[views.length - 1];
         if (!primaryView?.setTrackHeight) return;
-        const otherChrome = Math.max(140, host.getBoundingClientRect().height - (host.querySelector<HTMLElement>(".igv-track-div")?.getBoundingClientRect().height ?? 300));
-        const target = Math.max(240, available - otherChrome);
-        primaryView.setTrackHeight(target);
+        const primaryType = (primaryView.track as { type?: string } | undefined)?.type;
+        if (primaryType !== "alignment") return;
+        const primaryHeight = primaryView.viewports?.[0]?.viewportElement?.getBoundingClientRect().height
+            || primaryView.outerScroll?.getBoundingClientRect().height
+            || primaryView.track?.height
+            || 300;
+        const contentEl = activeBrowser.root ?? host.shadowRoot?.querySelector<HTMLElement>(".igv-container");
+        const contentHeight = contentEl?.getBoundingClientRect().height ?? 0;
+        const otherChrome = contentHeight > primaryHeight
+            ? Math.ceil(contentHeight - primaryHeight)
+            : 160;
+        const target = Math.max(240, available - otherChrome - 8);
+        if (primaryView.track) {
+            primaryView.track.autoHeight = false;
+            primaryView.track.maxHeight = Math.max(target, primaryView.track.maxHeight ?? 0);
+        }
+        primaryView.setTrackHeight(target, true);
     };
     const schedule = () => {
         if (!raf) raf = requestAnimationFrame(apply);
     };
     schedule();
+    const initialTimer = window.setTimeout(schedule, 200);
     window.addEventListener("resize", schedule);
     return () => {
+        window.clearTimeout(initialTimer);
         if (raf) cancelAnimationFrame(raf);
         window.removeEventListener("resize", schedule);
     };

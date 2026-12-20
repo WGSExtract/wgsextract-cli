@@ -629,10 +629,10 @@ def test_inspect_read_only_content_detected_bam_skips_outdir_creation(
         ({"detailed": True, "html": False}, True),
     ],
 )
-def test_inspect_non_writing_dfasta_emits_no_outdir_or_write_folders(
+def test_inspect_non_writing_cfasta_emits_no_outdir_or_write_folders(
     tmp_path: Path, extra_params: dict[str, object], read_only: bool
 ) -> None:
-    """P1 (#2181 Round 4/5): plain (or html=False) dFASTA inspect writes no report,
+    """P1 (#2181 Round 4/5): plain (or html=False) cFASTA inspect writes no report,
     so it skips default_outdir, emits empty Submission.outdir & write_folders, and
     remains allowed under read_only=True while report-writing detailed=True is refused."""
     from wgsextract_cli.server.job_paths import prepare_submission, write_folders
@@ -640,15 +640,15 @@ def test_inspect_non_writing_dfasta_emits_no_outdir_or_write_folders(
 
     work = tmp_path / "work"
     work.mkdir()
-    dfna = work / "sample.dfna"
-    dfna.write_text(
-        ">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n", encoding="utf-8"
+    cfa = work / "sample.cfa"
+    cfa.write_text(
+        ">chr1 [LN=4] [format=wgse-consensus-fasta/1]\nACGT\n", encoding="utf-8"
     )
-    missing_out = tmp_path / "never_created_dfasta_out"
+    missing_out = tmp_path / "never_created_cfasta_out"
 
     guard = PathGuard([str(work)])
     op = find("inspect")
-    raw_params = {"input": str(dfna), **extra_params}
+    raw_params = {"input": str(cfa), **extra_params}
     sub = prepare_submission(
         op,
         raw_params,
@@ -689,7 +689,7 @@ def test_inspect_non_writing_dfasta_emits_no_outdir_or_write_folders(
             _handle_prepare(
                 {
                     "op": "inspect",
-                    "params": {"input": str(dfna), "detailed": True},
+                    "params": {"input": str(cfa), "detailed": True},
                     "read_only": True,
                 },
                 ctx,

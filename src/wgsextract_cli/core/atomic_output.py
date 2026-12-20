@@ -252,14 +252,26 @@ atomic_write = _atomic_write_impl
 def publication_lock(
     final: Path, *, checkpoint: Callable[[], None] | None = None, timeout: float = 30
 ) -> contextlib.AbstractContextManager[None]:
-    """The lock cooperating publishers hold while they put a file at ``final``."""
+    """The lock cooperating publishers hold while they put a file at ``final``.
+
+    Inside an output directory (``WGSEv6/``, ``wgse/``, or any folder that
+    already has a ``manifests/`` subfolder), the guard file lives under
+    ``manifests/`` so the output folder itself only holds user-facing files.
+    """
     from wgsextract_cli.core.file_lock import exclusive_lock
+    from wgsextract_cli.core.output_location import _OUTPUT_FOLDERS
 
     # Normalize case and Unicode for output directories on insensitive filesystems.
     name = unicodedata.normalize("NFC", final.name.casefold())
     key = hashlib.sha256(os.fsencode(name)).hexdigest()[:32]
+    lock_dir = final.parent
+    if lock_dir.name != "manifests" and (
+        lock_dir.name.lower() in _OUTPUT_FOLDERS or (lock_dir / "manifests").is_dir()
+    ):
+        lock_dir = lock_dir / "manifests"
+        lock_dir.mkdir(parents=True, exist_ok=True)
     return exclusive_lock(
-        final.parent / f".wgse_publish-{key}", timeout=timeout, checkpoint=checkpoint
+        lock_dir / f".wgse_publish-{key}", timeout=timeout, checkpoint=checkpoint
     )
 
 

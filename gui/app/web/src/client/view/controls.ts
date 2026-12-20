@@ -23,6 +23,7 @@ export function renderControls(
     reportSetupRequired?: ReportSetupRequired,
     trailingInlineHtml = "",
     afterControlHtml: ReadonlyMap<string, string> = new Map(),
+    headerActionsHtml: ReadonlyMap<string, string> = new Map(),
 ): string {
     const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
     // A checkbox matrix shows its row groups itself.
@@ -44,7 +45,7 @@ export function renderControls(
             continue;
         }
         flush();
-        html += renderControl(control, context, location, invocations, controls, reportSetupRequired);
+        html += renderControl(control, context, location, invocations, controls, reportSetupRequired, headerActionsHtml.get(control.id) ?? "");
         html += afterControlHtml.get(control.id) ?? "";
     }
     if (row.length && trailingInlineHtml) {
@@ -53,7 +54,7 @@ export function renderControls(
     flush();
     return html;
 }
-export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map(), shownControls: readonly ControlSpec[] = [], reportSetupRequired?: ReportSetupRequired) {
+export function renderControl(control: ControlSpec, sectionContext: CommandContext, sectionLocation: ManifestLocation, invocations: ActionInvocations = new Map(), shownControls: readonly ControlSpec[] = [], reportSetupRequired?: ReportSetupRequired, headerActions = "") {
     const key = `control:${control.id}`;
     const location: ManifestLocation = { ...sectionLocation, controlID: control.id };
     let renderedControl = control;
@@ -90,7 +91,7 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
             body = renderInfoGrid(renderedControl);
             break;
         case "libraryList":
-            body = renderLibraryList(renderedControl, sectionContext, location, invocations);
+            body = renderLibraryList(renderedControl, sectionContext, location, invocations, headerActions);
             break;
         case "configEditor":
             body = renderConfigEditor(renderedControl, location, reportSetupRequired);

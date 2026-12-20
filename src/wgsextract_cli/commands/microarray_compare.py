@@ -57,15 +57,20 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
         template_roots=_template_roots(str(params.ref) if params.ref else None),
     )
 
+    from wgsextract_cli.core.output_location import reports_dir_for
+
     folder = params.output_folder().expanduser().absolute()
-    folder.mkdir(parents=True, exist_ok=True)
+    report_dir = reports_dir_for(folder)
+    report_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{raw_stem(Path(file1))}_vs_{raw_stem(Path(file2))}"
-    mismatches_path = folder / f"{stem}_mismatches.tsv"
-    html_path = folder / f"{stem}_compare.html"
+    mismatches_path = report_dir / f"{stem}_mismatches.tsv"
+    html_path = report_dir / f"{stem}_compare.html"
 
     summary = summary.with_mismatches_file(mismatches_path.name)
 
-    with tempfile.TemporaryDirectory(dir=folder, prefix=".wgse_raw_compare_") as work:
+    with tempfile.TemporaryDirectory(
+        dir=report_dir, prefix=".wgse_raw_compare_"
+    ) as work:
         work_dir = Path(work)
         staged_map: dict[Path, Path] = {}
         if params.html:

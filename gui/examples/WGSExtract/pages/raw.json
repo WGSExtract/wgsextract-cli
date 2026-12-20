@@ -71,60 +71,18 @@
       ]
     },
     {
-      "id": "chip-compare",
-      "title": "sections.cli.chip-compare.title",
-      "iconName": "microarray-grid",
-      "textIcon": "⚖️",
-      "controls": [
-        {
-          "id": "chip_compare_file1",
-          "label": "controls.cli.chip_compare_file1.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.chip_compare_file1.tooltip"
-        },
-        {
-          "id": "chip_compare_file2",
-          "label": "controls.cli.chip_compare_file2.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.chip_compare_file2.tooltip"
-        }
-      ],
-      "actions": [
-        {
-          "id": "microarray-compare",
-          "role": "primary",
-          "resultCard": true,
-          "title": "actions.cli.microarray-compare.title",
-          "tooltip": "actions.cli.microarray-compare.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "microarray",
-              "compare",
-              "--input",
-              "{{chip_compare_file1}}",
-              "--input2",
-              "{{chip_compare_file2}}"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "dfasta-info",
-      "title": "sections.cli.dfasta-info.title",
+      "id": "cfasta-info",
+      "title": "sections.cli.cfasta-info.title",
       "iconName": "fasta",
       "textIcon": "🧬",
       "controls": [
         {
-          "id": "dfasta_info_file",
-          "label": "controls.cli.dfasta_info_file.label",
+          "id": "cfasta_info_file",
+          "label": "controls.cli.cfasta_info_file.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfasta_info_file.tooltip"
+          "tooltip": "controls.cli.cfasta_info_file.tooltip"
         }
       ],
       "actions": [
@@ -139,7 +97,7 @@
             "arguments": [
               "inspect",
               "--input",
-              "{{dfasta_info_file}}"
+              "{{cfasta_info_file}}"
             ]
           }
         },
@@ -153,7 +111,7 @@
             "arguments": [
               "inspect",
               "--input",
-              "{{dfasta_info_file}}",
+              "{{cfasta_info_file}}",
               "--detailed"
             ],
             "optionalArguments": [
@@ -167,56 +125,67 @@
       ]
     },
     {
-      "id": "dfasta-compare",
-      "title": "sections.cli.dfasta-compare.title",
-      "iconName": "fasta",
+      "id": "compare-files",
+      "title": "sections.cli.compare-files.title",
+      "iconName": "microarray-grid",
       "textIcon": "⚖️",
       "controls": [
         {
-          "id": "dfasta_compare_file1",
-          "label": "controls.cli.dfasta_compare_file1.label",
+          "id": "compare_file1",
+          "label": "controls.cli.compare_file1.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfasta_compare_file1.tooltip"
+          "tooltip": "controls.cli.compare_file1.tooltip"
         },
         {
-          "id": "dfasta_compare_file2",
-          "label": "controls.cli.dfasta_compare_file2.label",
+          "id": "compare_file2",
+          "label": "controls.cli.compare_file2.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfasta_compare_file2.tooltip"
+          "tooltip": "controls.cli.compare_file2.tooltip"
         },
         {
-          "id": "dfasta_compare_region",
-          "label": "controls.cli.dfasta_compare_region.label",
+          "id": "compare_min_cm",
+          "label": "controls.cli.compare_min_cm.label",
           "kind": "text",
-          "tooltip": "controls.cli.dfasta_compare_region.tooltip",
+          "tooltip": "controls.cli.compare_min_cm.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "compare_region",
+          "label": "controls.cli.compare_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.compare_region.tooltip",
           "advancedOnly": true
         }
       ],
       "actions": [
         {
-          "id": "raw-compare",
+          "id": "compare-files",
           "role": "primary",
           "resultCard": true,
-          "title": "actions.cli.raw-compare.title",
-          "tooltip": "actions.cli.raw-compare.tooltip",
+          "title": "actions.cli.compare-files.title",
+          "tooltip": "actions.cli.compare-files.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "consensus",
               "compare",
               "--input",
-              "{{dfasta_compare_file1}}",
+              "{{compare_file1}}",
               "--input2",
-              "{{dfasta_compare_file2}}"
+              "{{compare_file2}}"
             ],
             "optionalArguments": [
               [
+                "--min-cm",
+                "{{compare_min_cm}}"
+              ],
+              [
                 "--region",
-                "{{dfasta_compare_region}}"
+                "{{compare_region}}"
               ],
               [
                 "--outdir",

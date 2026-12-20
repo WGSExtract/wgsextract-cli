@@ -603,15 +603,15 @@ def _small_call_tools(args: argparse.Namespace) -> list[str]:
 
 def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2,
-    while dFASTA inputs extract Y+MT variants using bcftools and tabix."""
+    while cFASTA inputs extract Y+MT variants using bcftools and tabix."""
     if getattr(args, "region", None) != "ymt":
         return []
     raw_input = getattr(args, "input", None)
     if not raw_input:
         return []
-    from wgsextract_cli.core.raw.reader import is_dfasta_path
+    from wgsextract_cli.core.raw.reader import is_cfasta_path
 
-    if is_dfasta_path(os.fspath(raw_input)):
+    if is_cfasta_path(os.fspath(raw_input)):
         return ["bcftools", "tabix"]
     if getattr(args, "t2t", False) is not True:
         return []
@@ -647,7 +647,7 @@ def _ftdna_repair_tools(args: argparse.Namespace) -> list[str]:
 
 
 def _ancestry_admixture_tools(args: argparse.Namespace) -> list[str]:
-    """BAM/CRAM inputs route through ``consensus dfasta``, needing bcftools,
+    """BAM/CRAM inputs route through ``consensus cfasta``, needing bcftools,
     bgzip, and tabix in addition to samtools."""
     raw_input = getattr(args, "input", None)
     if not raw_input:
@@ -705,7 +705,7 @@ def _inspect_tools(args: argparse.Namespace) -> list[str]:
 
     source = getattr(args, "input", None)
     kind = detect_input_kind(source) if source else None
-    if kind in ("fastq", "dfasta"):
+    if kind in ("fastq", "cfasta"):
         return []
     if kind == "vcf":
         return ["bcftools"]

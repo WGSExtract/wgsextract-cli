@@ -65,14 +65,14 @@ from wgsextract_cli.core.microarray.templates import (
     get_template_format,
 )
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.raw.dfasta_targets import (
-    dfasta_contig_lengths,
-    dfasta_temp_gvcf_in_scratch,
-    extract_dfasta_target_vcf,
-    prepare_dfasta_microarray_params,
-    resolve_dfasta_library_args,
+from wgsextract_cli.core.raw.cfasta_targets import (
+    cfasta_contig_lengths,
+    cfasta_temp_gvcf_in_scratch,
+    extract_cfasta_target_vcf,
+    prepare_cfasta_microarray_params,
+    resolve_cfasta_library_args,
 )
-from wgsextract_cli.core.raw.reader import is_dfasta_file
+from wgsextract_cli.core.raw.reader import is_cfasta_file
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.processing import require_bootstrap_major
 from wgsextract_cli.core.ref_library.resolver import LibraryRoots
@@ -190,10 +190,10 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     table_format = params.table_format
     check_format(table_format)
     is_vcf = is_vcf_path(input_path)
-    is_dfasta = not is_vcf and is_dfasta_file(input_path)
-    is_variant_input = is_vcf or is_dfasta
-    if is_dfasta:
-        params = prepare_dfasta_microarray_params(params)
+    is_cfasta = not is_vcf and is_cfasta_file(input_path)
+    is_variant_input = is_vcf or is_cfasta
+    if is_cfasta:
+        params = prepare_cfasta_microarray_params(params)
     elif params.sample and not is_vcf:
         raise UsageError(
             "--sample picks one sample of a multi-sample VCF; BAM/CRAM input "
@@ -210,15 +210,15 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
     ref_hint, md5_sig = (
-        resolve_dfasta_library_args(params.ref, input_path)
-        if is_dfasta
+        resolve_cfasta_library_args(params.ref, input_path)
+        if is_cfasta
         else (
             str(params.ref) if params.ref else None,
             calculate_bam_md5(input_path, None),
         )
     )
     lib = ReferenceLibrary(
-        ref_hint, md5_sig, input_path=None if is_dfasta else input_path
+        ref_hint, md5_sig, input_path=None if is_cfasta else input_path
     )
 
     ref_fasta = lib.fasta
@@ -270,7 +270,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
             "or supported CHM13 for no-call masking."
         )
 
-    vcf_sample, gvcf = None, is_dfasta
+    vcf_sample, gvcf = None, is_cfasta
     if is_vcf:
         vcf_sample, gvcf, params = _vcf_input_layout(params)
     base_name = input_stem(input_path)
@@ -298,15 +298,15 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         check_depth()
         try:
             chm13_params = params
-            if is_dfasta:
-                temp_gvcf = dfasta_temp_gvcf_in_scratch(
+            if is_cfasta:
+                temp_gvcf = cfasta_temp_gvcf_in_scratch(
                     cleanup,
                     input_path,
                     ref_fasta,
                     outdir,
                     region=params.region,
                     threads=threads,
-                    prefix="wgse_dfasta_chm13_",
+                    prefix="wgse_cfasta_chm13_",
                 )
                 chm13_params = replace(params, input=temp_gvcf)
             elif vcf_sample:
@@ -343,7 +343,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         return
 
     # Calling an alignment needs its build's ploidy; an unrecognised build is
-    # refused rather than called all-diploid (#1334). A VCF or dFASTA isn't called.
+    # refused rather than called all-diploid (#1334). A VCF or cFASTA isn't called.
     ploidy = (
         []
         if is_variant_input
@@ -370,9 +370,9 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         raise WGSExtractError(f"--ref-vcf-tab not found: {ref_vcf_tab}")
     Path(outdir).mkdir(parents=True, exist_ok=True)
     input_chroms = None
-    if params.region and is_dfasta:
+    if params.region and is_cfasta:
         region_args = bcftools_region_args(
-            params.region, lengths=dfasta_contig_lengths(input_path) or None
+            params.region, lengths=cfasta_contig_lengths(input_path) or None
         )
     elif params.region and not is_vcf:
         input_chroms = _alignment_chromosomes(input_path, ref_fasta)
@@ -410,8 +410,8 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         # Outputs from before issue #1242 called unindexed VCFs without
         # matching their contig names to the targets'.
         inputs["vcf_preparation_policy"] = "indexed-contig-normalization-v1"
-    if is_dfasta:
-        inputs["dfasta_target_extraction_policy"] = "indexed-site-vcf-v1"
+    if is_cfasta:
+        inputs["cfasta_target_extraction_policy"] = "indexed-site-vcf-v1"
     units, unit_formats = _output_units(
         params, outdir, base_name, indel_bindings, bool(aadr_panels), table_format
     )
@@ -506,7 +506,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
 
     print_warning("ButtonMicroarray", threads=threads)
 
-    # 1. Variant Calling or VCF/dFASTA Extraction
+    # 1. Variant Calling or VCF/cFASTA Extraction
     out_vcf = str(Path(calling_outdir, f"{base_name}_combined.vcf.gz"))
     combined_vcf = out_vcf
     if not is_variant_input:
@@ -517,16 +517,16 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         calling_input, sample = prepare_input_vcf(
             input_path, vcf_sample, outdir, cleanup, select_sample=bool(indel_bindings)
         )
-    elif is_dfasta and indel_bindings:
+    elif is_cfasta and indel_bindings:
         calling_input = str(
-            dfasta_temp_gvcf_in_scratch(
+            cfasta_temp_gvcf_in_scratch(
                 cleanup,
                 input_path,
                 ref_fasta,
                 outdir,
                 region=params.region,
                 threads=threads,
-                prefix="wgse_dfasta_indels_",
+                prefix="wgse_cfasta_indels_",
             )
         )
     calling_params = replace(params, input=Path(calling_input))
@@ -534,9 +534,9 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     start_vcf = time.time()
     indel_calls = None
 
-    if is_dfasta:
+    if is_cfasta:
         tabs = [ref_vcf_tab] + ([legacy_target] if legacy_target else [])
-        extract_dfasta_target_vcf(
+        extract_cfasta_target_vcf(
             input_path, ref_fasta, tabs, out_vcf, region=params.region, threads=threads
         )
     else:

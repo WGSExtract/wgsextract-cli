@@ -13,7 +13,7 @@
   import type { TaskDefinition } from "../../tasks/registry.ts";
   import { taskHref, tasksHref, toolTaskHref } from "../../tasks/routes.ts";
   import { taskText } from "../../tasks/text.ts";
-  import { derivedFiles, fileIssue, isDfasta, isMicroarray } from "./model.ts";
+  import { derivedFiles, fileIssue, isCfasta, isMicroarray } from "./model.ts";
 
   type Icon = WgseIconName | typeof ListChecks;
 
@@ -40,7 +40,7 @@
     variants: "vcf",
     check: "coverage",
     align: "reference-genome",
-    dfasta: "dfasta",
+    cfasta: "cfasta",
     annotate: HeartPulse,
     medicines: Pill,
     relatives: "relatives",
@@ -51,7 +51,7 @@
     !alignments.length && person.files.some((file) => (file.tag === "BAM" || file.tag === "CRAM") && fileIssue(file))
   );
   const calls = $derived(sources.filter((file) => file.tag === "VCF" || file.tag === "gVCF"));
-  const dfastaSources = $derived(sources.filter(isDfasta));
+  const cfastaSources = $derived(sources.filter(isCfasta));
   const microarraySources = $derived(sources.filter(isMicroarray));
   const reads = $derived(person.files.filter((file) => file.tag === "FASTQ"));
   const exports = $derived(
@@ -59,15 +59,15 @@
       .map((file) => (file.job ? jobs.get(file.job) : undefined))
       .find((job) => job?.op === "microarray/make" && job.status === "succeeded")
   );
-  const callsOnly = $derived(calls.length > 0 && !alignments.length && !dfastaSources.length);
-  const dfastaOnly = $derived(dfastaSources.length > 0 && !alignments.length && !calls.length);
+  const callsOnly = $derived(calls.length > 0 && !alignments.length && !cfastaSources.length);
+  const cfastaOnly = $derived(cfastaSources.length > 0 && !alignments.length && !calls.length);
   const microarrayOnly = $derived(
-    microarraySources.length > 0 && !alignments.length && !calls.length && !dfastaSources.length
+    microarraySources.length > 0 && !alignments.length && !calls.length && !cfastaSources.length
   );
-  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0] ?? dfastaSources[0]).blocked);
-  const showYUnavailable = $derived(Boolean(yBlocked && (alignments.length || calls.length || dfastaSources.length)));
+  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0] ?? cfastaSources[0]).blocked);
+  const showYUnavailable = $derived(Boolean(yBlocked && (alignments.length || calls.length || cfastaSources.length)));
   const ready = (task: TaskDefinition) => {
-    if (task.id === "microarray" || task.id === "dfasta" || task.id === "yfull") {
+    if (task.id === "microarray" || task.id === "cfasta" || task.id === "yfull") {
       return sources.some((file) => canStartTask(task, file));
     }
     return task.id !== "align" || !transition;
@@ -120,8 +120,8 @@
     <h2>
       {callsOnly
         ? "Do with this VCF"
-        : dfastaOnly
-          ? message("next.personTasks.doWithDfasta")
+        : cfastaOnly
+          ? message("next.personTasks.doWithCfasta")
           : microarrayOnly
             ? message(
                 microarraySources.length > 1
@@ -168,30 +168,30 @@
         )}
       {/if}
     {/if}
-    {#if dfastaSources.length}
-      {@const singleDfasta = dfastaSources.length === 1 ? dfastaSources[0] : undefined}
+    {#if cfastaSources.length}
+      {@const singleCfasta = cfastaSources.length === 1 ? cfastaSources[0] : undefined}
       {@render item(
-        toolTaskHref("file-info", { person, file: singleDfasta, op: "inspect" }),
-        message("next.personTasks.dfastaInfo"),
-        message("next.personTasks.dfastaInfoNote"),
-        "dfasta"
+        toolTaskHref("file-info", { person, file: singleCfasta, op: "inspect" }),
+        message("next.personTasks.cfastaInfo"),
+        message("next.personTasks.cfastaInfoNote"),
+        "cfasta"
       )}
       {@render item(
-        toolTaskHref("dfasta-compare", { person, file: singleDfasta }),
-        message("next.personTasks.dfastaCompare"),
-        message("next.personTasks.dfastaCompareNote"),
-        "dfasta"
+        toolTaskHref("cfasta-compare", { person, file: singleCfasta }),
+        message("next.personTasks.cfastaCompare"),
+        message("next.personTasks.cfastaCompareNote"),
+        "cfasta"
       )}
       {@render item(
-        toolTaskHref("dfasta-phase", { person, file: singleDfasta }),
-        message("next.personTasks.dfastaPhase"),
-        message("next.personTasks.dfastaPhaseNote"),
-        "dfasta"
+        toolTaskHref("cfasta-phase", { person, file: singleCfasta }),
+        message("next.personTasks.cfastaPhase"),
+        message("next.personTasks.cfastaPhaseNote"),
+        "cfasta"
       )}
       {@render item(
-        toolTaskHref("diploid-consensus", { person, file: singleDfasta, op: "consensus/to-gvcf" }),
-        message("next.personTasks.dfastaToGvcf"),
-        message("next.personTasks.dfastaToGvcfNote"),
+        toolTaskHref("consensus-fasta", { person, file: singleCfasta, op: "consensus/to-gvcf" }),
+        message("next.personTasks.cfastaToGvcf"),
+        message("next.personTasks.cfastaToGvcfNote"),
         "vcf"
       )}
     {/if}
@@ -202,8 +202,8 @@
           toolTaskHref("mt-haplogroup", {
             person,
             file:
-              [...alignmentInputs, ...calls, ...dfastaSources].length === 1
-                ? [...alignmentInputs, ...calls, ...dfastaSources][0]
+              [...alignmentInputs, ...calls, ...cfastaSources].length === 1
+                ? [...alignmentInputs, ...calls, ...cfastaSources][0]
                 : undefined,
           }),
           "Find mtDNA haplogroup",
@@ -212,11 +212,11 @@
         )}
       {/if}
     {/each}
-    {#if dfastaOnly && healthTasks.acknowledged}
+    {#if cfastaOnly && healthTasks.acknowledged}
       {@render item(
-        toolTaskHref("pgs", { person, file: dfastaSources.length === 1 ? dfastaSources[0] : undefined }),
-        message("next.personTasks.dfastaPgs"),
-        message("next.personTasks.dfastaPgsNote"),
+        toolTaskHref("pgs", { person, file: cfastaSources.length === 1 ? cfastaSources[0] : undefined }),
+        message("next.personTasks.cfastaPgs"),
+        message("next.personTasks.cfastaPgsNote"),
         HeartPulse
       )}
     {/if}

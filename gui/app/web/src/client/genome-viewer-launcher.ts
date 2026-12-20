@@ -16,8 +16,8 @@ export function closeGenomeViewer() {
  * A sibling of #app survives command-output renders without unloading either document or its streams.
  * `host` is the page the viewer covers and returns to: #app, or the gene page.
  */
-export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLElement, inputPath = "", locus = "", options: { build?: string; host?: HTMLElement; backLabel?: string } = {}) {
-    const { build = "", host, backLabel } = options;
+export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLElement, inputPath = "", locus = "", options: { build?: string; host?: HTMLElement; backLabel?: string; extraTracks?: string[] } = {}) {
+    const { build = "", host, backLabel, extraTracks = [] } = options;
     const bundle = captureBundleToken();
     if (pane || !isBundleTokenCurrent(bundle)) {
         return;
@@ -88,6 +88,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
                 direction: labels.layoutDirection ?? "ltr",
                 strings: labels.viewerStrings ?? {},
                 inputPath,
+                extraTracks,
                 locus,
                 build,
             }, location.origin);

@@ -34,7 +34,7 @@ _KIND_LABELS: dict[InputKind, str] = {
     "alignment": "a BAM/CRAM",
     "fastq": "a FASTQ",
     "vcf": "a VCF",
-    "dfasta": "a diploid consensus FASTA (.dfna)",
+    "cfasta": "a consensus FASTA (.cfa)",
     "fasta": "a FASTA",
     "microarray": "a microarray raw-data file",
 }
@@ -46,7 +46,7 @@ def validate_inspect_kind(path: Path, kind: InputKind | None) -> None:
     if kind == "fasta":
         raise UsageError(
             f"{shown} is a FASTA: inspect describes BAM/CRAM, FASTQ, "
-            "VCF/gVCF/BCF and diploid consensus FASTA (.dfna) files. For a "
+            "VCF/gVCF/BCF and consensus FASTA (.cfa) files. For a "
             "reference genome use 'ref check' (or 'ref check --count-ns'); for a "
             "consensus FASTA, 'consensus to-gvcf' makes a RAW file from it."
         )
@@ -59,7 +59,7 @@ def validate_inspect_kind(path: Path, kind: InputKind | None) -> None:
 @dataclass(frozen=True, kw_only=True)
 class InspectParams(Params):
     """Inspect a BAM/CRAM alignment, FASTQ read set, VCF/gVCF/BCF, or diploid
-    consensus FASTA (``.dfna`` / ``.dfna.gz``).
+    consensus FASTA (``.cfa`` / ``.cfa.gz``).
 
     Auto-detects the input format and reports the matching summary:
 
@@ -69,7 +69,7 @@ class InspectParams(Params):
       counts, read lengths, base quality, sequencer and platform. Writes nothing.
     - **VCF/gVCF/BCF**: reference build/model, samples, record counts, caller,
       index status and container format. Writes nothing.
-    - **dFASTA (``.dfna``)**: header provenance, build, index readiness, and
+    - **cFASTA (``.cfa``)**: header provenance, build, index readiness, and
       (with ``detailed``) per-contig callability, heterozygosity, indels, sex
       inference, integrity checks and HTML report.
     """
@@ -80,14 +80,14 @@ class InspectParams(Params):
     ATOMIC_WRITES = frozenset({"cache", "html", "outdir"})
 
     input: Path = input_param(
-        "BAM/CRAM, FASTQ, VCF/gVCF/BCF, or diploid consensus FASTA (.dfna) file to inspect.",
+        "BAM/CRAM, FASTQ, VCF/gVCF/BCF, or consensus FASTA (.cfa) file to inspect.",
         "--input required.",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     detailed: bool = param(
         False,
-        help="Full BAM/CRAM coverage metrics, or full dFASTA stats and HTML report.",
+        help="Full BAM/CRAM coverage metrics, or full cFASTA stats and HTML report.",
         action="store_true",
         writes=True,
     )
@@ -102,22 +102,22 @@ class InspectParams(Params):
     )
     verify_md5: bool = param(
         False,
-        help="Verify each dFASTA contig's [M5=...] header tag against --ref "
-        "(implies --detailed; dFASTA only).",
+        help="Verify each cFASTA contig's [M5=...] header tag against --ref "
+        "(implies --detailed; cFASTA only).",
         action="store_true",
         writes=True,
     )
     html: bool | None = param(
         None,
-        help="Write a standalone HTML report in dFASTA --detailed mode (default: on for dFASTA).",
+        help="Write a standalone HTML report in cFASTA --detailed mode (default: on for cFASTA).",
         action="boolean_optional",
     )
 
     @classmethod
     def read_only_allows(cls, field: str, values: Mapping[str, Any]) -> bool:
-        """dFASTA ``detailed``/``verify_md5`` with explicit ``html=False`` writes no
+        """cFASTA ``detailed``/``verify_md5`` with explicit ``html=False`` writes no
         files; ``__post_init__``/``preflight`` still rejects ``html=False`` for
-        non-dFASTA inputs."""
+        non-cFASTA inputs."""
         return field in ("detailed", "verify_md5") and values.get("html") is False
 
     def read_only_overrides(self, *, allow_io: bool = False) -> dict[str, object]:
@@ -138,7 +138,7 @@ class InspectParams(Params):
         return detect_input_kind(self.input)
 
     def detailed_html_folder(self) -> Path:
-        """Default destination for dFASTA detailed HTML reports (``WGSEv6/`` beside ``--input``)."""
+        """Default destination for cFASTA detailed HTML reports (``WGSEv6/`` beside ``--input``)."""
         if self.outdir is not None:
             return absolute_path(self.outdir)
         parent = absolute_path(self.input).parent
@@ -152,7 +152,7 @@ class InspectParams(Params):
             return ("ref", "outdir")
         if kind == "vcf":
             return ("outdir",)
-        if kind == "dfasta" and (
+        if kind == "cfasta" and (
             (not self.detailed and not self.verify_md5) or self.html is False
         ):
             return ("outdir",)
@@ -173,7 +173,7 @@ class InspectParams(Params):
 
             for sibling in sibling_paths(self.input.expanduser()):
                 yield "input", sibling
-        elif kind == "dfasta":
+        elif kind == "cfasta":
             for name, path in (
                 ("input", self.input),
                 ("ref", self.ref),
@@ -188,14 +188,14 @@ class InspectParams(Params):
             ):
                 yield "outdir", self.detailed_html_folder()
             if self.verify_md5:
-                yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
+                yield from _yield_ref_companions(self.ref, self.input, cfa_header=True)
 
     def _validate_format_flags(self, kind: InputKind) -> None:
         shown = self.input.name
         label = _KIND_LABELS[kind]
-        if self.detailed and kind not in ("alignment", "dfasta"):
+        if self.detailed and kind not in ("alignment", "cfasta"):
             raise UsageError(
-                f"--detailed applies only to BAM/CRAM and dFASTA (.dfna) inspection; "
+                f"--detailed applies only to BAM/CRAM and cFASTA (.cfa) inspection; "
                 f"{shown} is {label}."
             )
         if self.table_format is not None and kind != "alignment":
@@ -207,14 +207,14 @@ class InspectParams(Params):
                 f"--cache/--no-cache applies only to BAM/CRAM inspection; "
                 f"{shown} is {label}."
             )
-        if self.verify_md5 and kind != "dfasta":
+        if self.verify_md5 and kind != "cfasta":
             raise UsageError(
-                f"--verify-md5 applies only to dFASTA (.dfna) inspection; "
+                f"--verify-md5 applies only to cFASTA (.cfa) inspection; "
                 f"{shown} is {label}."
             )
-        if self.html is not None and kind != "dfasta":
+        if self.html is not None and kind != "cfasta":
             raise UsageError(
-                f"--html/--no-html applies only to dFASTA (.dfna) inspection; "
+                f"--html/--no-html applies only to cFASTA (.cfa) inspection; "
                 f"{shown} is {label}."
             )
 
@@ -222,7 +222,7 @@ class InspectParams(Params):
         # Pure suffix-only validation: zero filesystem I/O before path admission!
         super().__post_init__()
         kind = input_kind_by_suffix(self.input)
-        if kind in ("alignment", "fastq", "vcf", "dfasta"):
+        if kind in ("alignment", "fastq", "vcf", "cfasta"):
             self._validate_format_flags(kind)
 
     def preflight(self) -> None:

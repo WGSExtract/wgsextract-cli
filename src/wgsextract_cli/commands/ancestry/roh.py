@@ -39,8 +39,8 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.core.paths import absolute_path, expand_path
-from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_roh_markers
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.cfasta_ancestry import extract_cfasta_roh_markers
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.results import current_result, warn
@@ -437,11 +437,11 @@ def run_roh(params: AncestryRohParams) -> None:
     verify_dependencies(["bcftools", "bgzip", "tabix"])
     vcf = expand_path(params.input)
     verify_paths_exist({"--input": vcf})
-    is_dfasta = is_dfasta_path(vcf)
-    if is_dfasta:
+    is_cfasta = is_cfasta_path(vcf)
+    if is_cfasta:
         if params.sample is not None:
             raise UsageError("--sample requires VCF input.")
-        with DiploidFastaReader(vcf) as reader:
+        with ConsensusFastaReader(vcf) as reader:
             sample = reader.sample
             if reader.contig_lengths:
                 lengths = dict(reader.contig_lengths)
@@ -453,8 +453,8 @@ def run_roh(params: AncestryRohParams) -> None:
                     for h, seq, _ins in reader.iter_contigs()
                 }
             contigs = list(lengths)
-            inferred_dfasta_build = reader.build
-        build = _build(params, lengths, vcf, metadata_build=inferred_dfasta_build)
+            inferred_cfasta_build = reader.build
+        build = _build(params, lengths, vcf, metadata_build=inferred_cfasta_build)
         chr_prefix = any(
             has_chr_prefix(c, ignore_case=True)
             for c in contigs
@@ -497,7 +497,7 @@ def run_roh(params: AncestryRohParams) -> None:
         if params.imprinted_regions
         else roh_regions.bundled(build)
     )
-    if not has_gq and not is_dfasta and params.min_gq > 0:
+    if not has_gq and not is_cfasta and params.min_gq > 0:
         raise CodedError(
             "roh_no_gq",
             f"{Path(vcf).name} has no genotype qualities (FORMAT/GQ), so "
@@ -529,8 +529,8 @@ def run_roh(params: AncestryRohParams) -> None:
                     f"{source.path.name}."
                 )
             logging.info(f"Selecting {sample}'s markers in {scope_text}...")
-            if is_dfasta:
-                markers, counts = extract_dfasta_roh_markers(
+            if is_cfasta:
+                markers, counts = extract_cfasta_roh_markers(
                     vcf,
                     table.path,
                     [(r.contig, r.start, r.end) for r in scope],
@@ -555,9 +555,9 @@ def run_roh(params: AncestryRohParams) -> None:
         params, vcf, sample, build, scope, chr_prefix, spans, covered, source,
         table, imprinted, counts, used, min_gq, segments, whole,
     )  # fmt: skip
-    if is_dfasta:
+    if is_cfasta:
         document.notes.append(
-            "Genotypes were read directly from a diploid consensus FASTA "
+            "Genotypes were read directly from a consensus FASTA "
             "(pre-filtered at creation time; no per-site FORMAT/GQ)."
         )
     _write(document, outdir, stem, markers_out)

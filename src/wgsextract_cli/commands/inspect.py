@@ -1,5 +1,5 @@
 """``inspect``: polymorphic file inspection for BAM/CRAM, FASTQ, VCF/gVCF/BCF,
-and diploid consensus FASTA (.dfna) files, plus ``inspect build``."""
+and consensus FASTA (.cfa) files, plus ``inspect build``."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def run_inspect(params: InspectParams, *, as_csv: bool = False) -> None:
         run_fastq_info(params)
     elif kind == "vcf":
         run_vcf_info(params)
-    elif kind == "dfasta":
+    elif kind == "cfasta":
         from wgsextract_cli.commands.raw_info import run_raw_info
 
         run_raw_info(params)
@@ -57,7 +57,7 @@ def cmd_inspect(args: argparse.Namespace) -> None:
     if source and getattr(args, "csv", False):
         kind = detect_input_kind(source)
         validate_inspect_kind(Path(source), kind)
-        if kind in ("fastq", "vcf", "dfasta"):
+        if kind in ("fastq", "vcf", "cfasta"):
             raise UsageError(
                 f"--csv applies only to BAM/CRAM inspection; "
                 f"{Path(source).name} is {_KIND_LABELS[kind]}."

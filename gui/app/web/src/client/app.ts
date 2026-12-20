@@ -16,7 +16,7 @@ import { state } from "./state.js";
 import { displayedAppVersion } from "./view/app-version.js";
 import { initializeTauriUpdater, syncNativeStrings } from "./tauri-updater.js";
 import { desktopText } from "./desktop-text.js";
-import { appendTerminal, discardPendingTerminalOutput, ensureMainTerminal, renderTerminalPane, terminalTabs } from "./terminal.js";
+import { appendTerminal, discardPendingTerminalOutput, ensureMainTerminal, renderTerminalPane, restoreSessionTerminalState, saveSessionTerminalState, terminalTabs } from "./terminal.js";
 import { applyUIModeTerminalVisibilityIfChanged } from "./terminal-visibility.js";
 import { renderUpdatePopover } from "./view/update.js";
 import { renderAlreadyRunDialog } from "./view/already-run.js";
@@ -135,6 +135,11 @@ async function bootstrap(locale?: string): Promise<boolean> {
         state.savedJobHistory = (bundle.bundleState?.jobHistory ?? []).filter((job) =>
             workspaceChanged || !state.activePageID || previousJobIDs.has(job.id));
         ensureMainTerminal();
+        restoreSessionTerminalState();
+        if (typeof globalThis.window?.addEventListener === "function") {
+            globalThis.window.removeEventListener("pagehide", saveSessionTerminalState);
+            globalThis.window.addEventListener("pagehide", saveSessionTerminalState);
+        }
         if (bundle.stateWarning) {
             appendTerminal("error", desktopText("desktop.savedStateReset"), bundle.stateWarning);
         }

@@ -14,7 +14,7 @@ const alignmentExt = /\.(?:bam|cram)$/i;
 const gvcfExt = /(?:\.g\.vcf|\.gvcf)(?:\.(?:gz|bgz))?$|\.g\.bcf$/i;
 const variantTags = new Set(["VCF", "GVCF", "BCF"]);
 const alignmentTags = new Set(["BAM", "CRAM"]);
-const dfastaTags = new Set(["DFASTA", "DFNA"]);
+const cfastaTags = new Set(["CFASTA", "CFA"]);
 
 const motherRole = /^(?:mother|mom|mum|maternal parent)(?:\s+of\s+(.+))?$/i;
 const fatherRole = /^(?:father|dad|paternal parent)(?:\s+of\s+(.+))?$/i;
@@ -72,20 +72,20 @@ function pickTrioFiles(selectedPeople: readonly Person[]): GenomeFile[] {
   return [];
 }
 
-function pickDfastaCompareFiles(selectedPeople: readonly Person[]): GenomeFile[] | undefined {
+function pickCfastaCompareFiles(selectedPeople: readonly Person[]): GenomeFile[] | undefined {
   if (selectedPeople.length !== 2) return undefined;
   const picks = selectedPeople.map((person) => {
-    const dfasta = bestFile(
+    const cfasta = bestFile(
       person,
-      (file) => dfastaTags.has(file.tag.toUpperCase()) && compatibleFile(file, "consensus/compare", "input"),
+      (file) => cfastaTags.has(file.tag.toUpperCase()) && compatibleFile(file, "consensus/compare", "input"),
       false
     );
-    if (dfasta) return { file: dfasta, isDfasta: true };
+    if (cfasta) return { file: cfasta, isCfasta: true };
     const raw = bestFile(person, (file) => compatibleFile(file, "consensus/compare", "input2"), false);
-    return raw ? { file: raw, isDfasta: false } : undefined;
+    return raw ? { file: raw, isCfasta: false } : undefined;
   });
-  if (!picks[0] || !picks[1] || (!picks[0].isDfasta && !picks[1].isDfasta)) return undefined;
-  return picks[0].isDfasta ? [picks[0].file, picks[1].file] : [picks[1].file, picks[0].file];
+  if (!picks[0] || !picks[1] || (!picks[0].isCfasta && !picks[1].isCfasta)) return undefined;
+  return picks[0].isCfasta ? [picks[0].file, picks[1].file] : [picks[1].file, picks[0].file];
 }
 
 /** Multi-person tasks available for 2+ selected people in the Library, each linking to the shared task page. */
@@ -116,12 +116,12 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
     }
   }
 
-  const dfastaCompareFiles = pickDfastaCompareFiles(selectedPeople);
-  if (dfastaCompareFiles) {
+  const cfastaCompareFiles = pickCfastaCompareFiles(selectedPeople);
+  if (cfastaCompareFiles) {
     actions.push({
-      key: "dfasta-compare",
-      label: message("next.data.catalog.compare-dfasta"),
-      href: taskHref("dfasta", { tool: "dfasta-compare", sources: dfastaCompareFiles }),
+      key: "cfasta-compare",
+      label: message("next.data.catalog.compare-cfasta"),
+      href: taskHref("cfasta", { tool: "cfasta-compare", sources: cfastaCompareFiles }),
     });
   }
 
@@ -132,9 +132,9 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
     });
     if (phaseFiles.length === selectedPeople.length) {
       actions.push({
-        key: "dfasta-phase",
-        label: message("next.data.catalog.trio-phase-dfasta"),
-        href: taskHref("dfasta", { tool: "dfasta-phase", sources: phaseFiles }),
+        key: "cfasta-phase",
+        label: message("next.data.catalog.trio-phase-cfasta"),
+        href: taskHref("cfasta", { tool: "cfasta-phase", sources: phaseFiles }),
       });
     }
   }
@@ -383,8 +383,8 @@ export function linkedFieldDrafts(op: string, library: Library, linkedFiles: rea
       slots.length === 2 &&
       slots[0] &&
       slots[1] &&
-      !dfastaTags.has(slots[0].file.tag.toUpperCase()) &&
-      dfastaTags.has(slots[1].file.tag.toUpperCase())
+      !cfastaTags.has(slots[0].file.tag.toUpperCase()) &&
+      cfastaTags.has(slots[1].file.tag.toUpperCase())
     ) {
       [slots[0], slots[1]] = [slots[1], slots[0]];
     }

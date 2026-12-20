@@ -16,7 +16,7 @@ from wgsextract_cli.commands import _extract_poz
 from wgsextract_cli.commands.ancestry import admixture
 from wgsextract_cli.core import builds
 from wgsextract_cli.core.mygenomes import facts as mygenomes_facts
-from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_admixture_dosages
+from wgsextract_cli.core.raw.cfasta_ancestry import extract_cfasta_admixture_dosages
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
@@ -542,29 +542,27 @@ def test_single_fasta_library_body_match_does_not_guess_or_veto_override(
 
 
 @needs_htslib
-def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
+def test_cfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Compressed dFASTA with .fai (no .gzi) and unindexed dFASTA with LN tag veto contradictory --build."""
+    """Compressed cFASTA with .fai (no .gzi) and unindexed cFASTA with LN tag veto contradictory --build."""
 
     def fail_if_called(*_args: Any, build: str, **_kwargs: Any) -> Any:
         pytest.fail(f"Must reject contradictory --build instead of running {build!r}")
 
     monkeypatch.setattr(yleaf_analysis, "analyze", fail_if_called)
 
-    # 1. Compressed .dfna.gz with .fai (hg19 chrY / hg19 chr1) and no .gzi -> reader.indexed is False.
-    dfna_gz = tmp_path / "y_hg19.dfna.gz"
-    dfna_gz.write_bytes(
-        gzip.compress(b">chrY [format=wgse-diploid-fasta/1]\n" + b"A" * 100 + b"\n")
+    # 1. Compressed .cfa.gz with .fai (hg19 chrY / hg19 chr1) and no .gzi -> reader.indexed is False.
+    cfa_gz = tmp_path / "y_hg19.cfa.gz"
+    cfa_gz.write_bytes(
+        gzip.compress(b">chrY [format=wgse-consensus-fasta/1]\n" + b"A" * 100 + b"\n")
     )
-    Path(f"{dfna_gz}.fai").write_text(
-        "chrY\t59373566\t35\t100\t101\n", encoding="utf-8"
+    Path(f"{cfa_gz}.fai").write_text("chrY\t59373566\t35\t100\t101\n", encoding="utf-8")
+    roh_cfa_gz = tmp_path / "chr1_hg19.cfa.gz"
+    roh_cfa_gz.write_bytes(
+        gzip.compress(b">chr1 [format=wgse-consensus-fasta/1]\n" + b"A" * 100 + b"\n")
     )
-    roh_dfna_gz = tmp_path / "chr1_hg19.dfna.gz"
-    roh_dfna_gz.write_bytes(
-        gzip.compress(b">chr1 [format=wgse-diploid-fasta/1]\n" + b"A" * 100 + b"\n")
-    )
-    Path(f"{roh_dfna_gz}.fai").write_text(
+    Path(f"{roh_cfa_gz}.fai").write_text(
         "chr1\t249250621\t35\t100\t101\n", encoding="utf-8"
     )
     af = tmp_path / "af.tsv"
@@ -572,14 +570,14 @@ def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
 
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         run_wgsextract(
-            "lineage", "y", "--input", str(dfna_gz), "--build", "hg38", "--force"
+            "lineage", "y", "--input", str(cfa_gz), "--build", "hg38", "--force"
         )
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         run_wgsextract(
             "lineage",
             "y-private",
             "--input",
-            str(dfna_gz),
+            str(cfa_gz),
             "--build",
             "hg38",
             "--force",
@@ -589,41 +587,41 @@ def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
             "ancestry",
             "roh",
             "--input",
-            str(roh_dfna_gz),
+            str(roh_cfa_gz),
             "--af-file",
             str(af),
             "--build",
             "hg38",
         )
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
-        extract_dfasta_admixture_dosages(
-            dfna_gz,
+        extract_cfasta_admixture_dosages(
+            cfa_gz,
             _UnexpectedSiteReference(),  # type: ignore[arg-type]
             build_override="hg38",
         )
 
-    # 2. Unindexed .dfna with no .fai, carrying hg19 length in first-header LN tag.
-    dfna_ln = tmp_path / "y_hg19_ln.dfna"
-    dfna_ln.write_text(
-        ">chrY [format=wgse-diploid-fasta/1] [LN=59373566]\n" + "A" * 100 + "\n",
+    # 2. Unindexed .cfa with no .fai, carrying hg19 length in first-header LN tag.
+    cfa_ln = tmp_path / "y_hg19_ln.cfa"
+    cfa_ln.write_text(
+        ">chrY [format=wgse-consensus-fasta/1] [LN=59373566]\n" + "A" * 100 + "\n",
         encoding="utf-8",
     )
-    roh_dfna_ln = tmp_path / "chr1_hg19_ln.dfna"
-    roh_dfna_ln.write_text(
-        ">chr1 [format=wgse-diploid-fasta/1] [LN=249250621]\n" + "A" * 100 + "\n",
+    roh_cfa_ln = tmp_path / "chr1_hg19_ln.cfa"
+    roh_cfa_ln.write_text(
+        ">chr1 [format=wgse-consensus-fasta/1] [LN=249250621]\n" + "A" * 100 + "\n",
         encoding="utf-8",
     )
 
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         run_wgsextract(
-            "lineage", "y", "--input", str(dfna_ln), "--build", "hg38", "--force"
+            "lineage", "y", "--input", str(cfa_ln), "--build", "hg38", "--force"
         )
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         run_wgsextract(
             "lineage",
             "y-private",
             "--input",
-            str(dfna_ln),
+            str(cfa_ln),
             "--build",
             "hg38",
             "--force",
@@ -633,15 +631,15 @@ def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
             "ancestry",
             "roh",
             "--input",
-            str(roh_dfna_ln),
+            str(roh_cfa_ln),
             "--af-file",
             str(af),
             "--build",
             "hg38",
         )
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
-        extract_dfasta_admixture_dosages(
-            dfna_ln,
+        extract_cfasta_admixture_dosages(
+            cfa_ln,
             _UnexpectedSiteReference(),  # type: ignore[arg-type]
             build_override="hg38",
         )

@@ -43,7 +43,7 @@
     fileUnverified,
     genomeGroups,
     isAlignment,
-    isDfasta,
+    isCfasta,
     isGeneratedFile,
     isMicroarray,
     isVariant,
@@ -268,7 +268,7 @@
       if (isInspectableFile(file)) claimCard("inspect", file);
       claimCard("qc/vcf", file);
     }
-    if (isDfasta(file)) claimCard("inspect", file);
+    if (isCfasta(file)) claimCard("inspect", file);
     return ids;
   });
 
@@ -549,9 +549,9 @@
     />
   {/if}
 
-  {#if isDfasta(file)}
+  {#if isCfasta(file)}
     <FileQualityCard
-      kind="dfasta"
+      kind="cfasta"
       {file}
       {person}
       results={savedJobs}

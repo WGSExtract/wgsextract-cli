@@ -103,7 +103,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--flag-terminal-mb",
         "--flag-interstitial-mb",
     ),
-    "consensus dfasta": (
+    "consensus cfasta": (
         "--uncalled",
         "--min-dp",
         "--min-gq",

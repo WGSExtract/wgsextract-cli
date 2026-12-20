@@ -24,10 +24,11 @@ export class ViewerFileError extends Error {
 
 export interface LocalTrack<Source = File> {
     name: string;
-    type: "alignment" | "variant" | "annotation" | "wig";
-    format: "bam" | "cram" | "vcf" | "bed" | "bedgraph" | "bigwig" | "rsid-tab" | "pharmgkb-tsv";
+    type: "alignment" | "variant" | "annotation" | "wig" | "cfasta";
+    format: "bam" | "cram" | "vcf" | "bed" | "bedgraph" | "bigwig" | "rsid-tab" | "pharmgkb-tsv" | "cfasta" | "bfa";
     url: Source;
     indexURL?: Source;
+    compressedIndexURL?: Source;
     headers?: Record<string, string>;
     indexed: boolean;
     referenceLengths?: Record<string, number>;

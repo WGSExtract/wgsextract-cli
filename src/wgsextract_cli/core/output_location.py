@@ -25,6 +25,7 @@ from zipfile import BadZipFile, ZipFile
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
 
 OUTPUT_FOLDER = "WGSEv6"
+REPORTS_DIR = "reports"
 # Folders this tool made, compared case-insensitively: ``wgse`` is the name
 # releases up to v0.8.8 used, so their outputs don't get a nested ``WGSEv6/``.
 LEGACY_OUTPUT_FOLDER = "wgse"
@@ -41,7 +42,7 @@ _KINDS: tuple[tuple[str, ...], ...] = (
     (".bam", ".cram", ".sam"),
     (".fastq", ".fq", ".ora"),
     (".vcf", ".bcf", ".gvcf"),
-    (".txt", ".csv", ".tsv", ".dfna"),
+    (".txt", ".csv", ".tsv", ".cfa", ".bfa"),
 )
 
 
@@ -113,6 +114,16 @@ def writable_directory(folder: Path) -> bool:
     return False
 
 
+def reports_dir_for(outdir: PathInput) -> Path:
+    """Subfolder for user-readable reports and result cards inside ``outdir``.
+
+    Leaves ``outdir`` strictly for generated bioinformatic genome files while
+    avoiding nested ``reports/reports/`` when ``outdir`` is already ``reports``.
+    """
+    base = Path(expand_path(fspath(outdir)))
+    return base if base.name == REPORTS_DIR else base / REPORTS_DIR
+
+
 def default_output_directory(values: Iterable[object]) -> Path | None:
     """``WGSEv6/`` beside the primary input, or the input's own folder when
     it already is an output folder (``WGSEv6/``, or an older ``wgse/``); None
@@ -132,6 +143,8 @@ def primary_overwrite_warning(
     output folder the user chose. None when it doesn't."""
     target = absolute_path(expand_path(fspath(output)))
     if primary_rank(target) is None:
+        return None
+    if any(part.lower() in _OUTPUT_FOLDERS for part in target.parent.parts):
         return None
     if outdir and target.parent == absolute_path(expand_path(fspath(str(outdir)))):
         return None

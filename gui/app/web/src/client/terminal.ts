@@ -12,6 +12,64 @@ import { revealFirstBasicJob } from "./terminal-visibility.js";
 export { appendTerminalOutput, discardPendingTerminalOutput } from "./terminal-output.js";
 
 const maxTerminalTabs = 40;
+const maxPersistedBodyChars = 131_072;
+
+function sessionTerminalKey(): string {
+    return `wgsextractGui.sessionTerminal:${state.manifest?.id ?? "default"}`;
+}
+
+export function saveSessionTerminalState(): void {
+    const storage = globalThis.sessionStorage;
+    if (!storage) return;
+    try {
+        const tabs = state.terminalEntries;
+        const mainBody = tabs[0]?.kind === "main" ? (tabs[0].body ?? "").slice(-maxPersistedBodyChars) : "";
+        const openTabIDs = tabs.slice(1).map((t) => t.id).filter((id): id is string => Boolean(id));
+        const activeTabID = tabs[state.activeTerminalIndex]?.id ?? "main";
+        const jobHistory = state.jobHistory.slice(-maxClassicSessionEntries).map((job) => ({
+            ...job,
+            body: (job.body ?? "").slice(-maxPersistedBodyChars),
+        }));
+        storage.setItem(
+            sessionTerminalKey(),
+            JSON.stringify({ jobHistory, openTabIDs, activeTabID, mainBody }),
+        );
+    } catch {
+        // Ignore storage quota / private-mode errors.
+    }
+}
+
+export function restoreSessionTerminalState(): void {
+    const storage = globalThis.sessionStorage;
+    if (!storage || state.jobHistory.length > 0) return;
+    try {
+        const raw = storage.getItem(sessionTerminalKey());
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as {
+            jobHistory?: TerminalEntry[];
+            openTabIDs?: string[];
+            activeTabID?: string;
+            mainBody?: string;
+        };
+        if (!Array.isArray(parsed.jobHistory)) return;
+        ensureMainTerminal();
+        if (parsed.mainBody && state.terminalEntries[0]?.kind === "main") {
+            state.terminalEntries[0].body = parsed.mainBody;
+        }
+        state.jobHistory = parsed.jobHistory;
+        const byID = new Map(state.jobHistory.map((job) => [job.id, job]));
+        const openTabs: TerminalEntry[] = [state.terminalEntries[0]!];
+        for (const id of parsed.openTabIDs ?? []) {
+            const job = byID.get(id);
+            if (job) openTabs.push(job);
+        }
+        state.terminalEntries = openTabs;
+        const activeIdx = parsed.activeTabID ? openTabs.findIndex((t) => t.id === parsed.activeTabID) : 0;
+        state.activeTerminalIndex = activeIdx >= 0 ? activeIdx : 0;
+    } catch {
+        // Ignore corrupt storage entries.
+    }
+}
 
 function activeTerminalEntry(): TerminalEntry | undefined {
     const tabs = terminalTabs();
@@ -180,6 +238,7 @@ export function closeTerminalTab(index: number) {
         state.activeTerminalIndex -= 1;
     }
     state.activeTerminalIndex = Math.min(state.activeTerminalIndex, state.terminalEntries.length - 1);
+    saveSessionTerminalState();
 }
 
 /** Collapses the pane to its row of tabs (down arrow) or expands it again (up arrow). */

@@ -94,7 +94,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "CommandFailed": ("._runtime", "CommandFailed"),
     "ConsensusApplyParams": (".vcf_specs.files", "ConsensusApplyParams"),
     "ConsensusCompareParams": ("._specs.consensus", "ConsensusCompareParams"),
-    "ConsensusDfastaParams": ("._specs.consensus", "ConsensusDfastaParams"),
+    "ConsensusCfastaParams": ("._specs.consensus", "ConsensusCfastaParams"),
     "ConsensusMtParams": ("._specs.extract", "ConsensusMtParams"),
     "ConsensusPhaseParams": ("._specs.consensus", "ConsensusPhaseParams"),
     "ConsensusToGvcfParams": ("._specs.consensus", "ConsensusToGvcfParams"),

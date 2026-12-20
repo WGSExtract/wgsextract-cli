@@ -85,21 +85,21 @@ def _is_alignment_inspect(source: Source) -> bool:
     )
 
 
-def _is_dfasta_inspect(source: Source) -> bool:
+def _is_cfasta_inspect(source: Source) -> bool:
     if source.command != "inspect":
         return False
     if (recorded := _recorded_inspect_kind(source)) is not None:
-        return recorded == "dfasta"
+        return recorded == "cfasta"
     return any(
-        str(r.get("kind") or "").lower() == "dfasta"
-        or str(r.get("path") or "").lower().endswith((".dfna", ".dfna.gz", ".dfna.bgz"))
+        str(r.get("kind") or "").lower() == "cfasta"
+        or str(r.get("path") or "").lower().endswith((".cfa", ".cfa.gz", ".cfa.bgz"))
         for r in source.records("inputs")
         if r.get("role") == "input"
     )
 
 
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest_vcf(_is_alignment_inspect) or ctx.latest_vcf(_is_dfasta_inspect)
+    info = ctx.latest_vcf(_is_alignment_inspect) or ctx.latest_vcf(_is_cfasta_inspect)
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("health repeats"))

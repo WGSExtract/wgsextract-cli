@@ -102,16 +102,16 @@ class AncestryRelateParams(Params):
 class AncestryAdmixtureParams(DownloadParams):
     """Ancestral Roots (Admixture) mixture shares of 7 continental and 12
     sub-continental HGDP+1KG reference components (not an ethnicity), with 95%
-    intervals, from a BAM/CRAM, VCF, diploid FASTA or microarray file. Writes
+    intervals, from a BAM/CRAM, VCF, consensus FASTA or microarray file. Writes
     ``<stem>.ancestry.tsv`` and the ``ancestry`` fact, and with ``--paint``
     ``<stem>.ancestry.painting.tsv``; see docs/ancestry.md."""
 
     COMMAND = "ancestry admixture"
 
     input: Path = input_param(
-        "Indexed BAM or CRAM, VCF, diploid FASTA (.dfna.gz) or microarray "
+        "Indexed BAM or CRAM, VCF, consensus FASTA (.cfa.gz) or microarray "
         "raw-data file.",
-        "--input (a BAM, CRAM, VCF, diploid FASTA or microarray file) is required.",
+        "--input (a BAM, CRAM, VCF, consensus FASTA or microarray file) is required.",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
@@ -135,7 +135,7 @@ class AncestryAdmixtureParams(DownloadParams):
     paint: str | None = param(
         None,
         help="Also paint each chromosome with local ancestry, by the seven "
-        "continental genetic regions. A BAM/CRAM or gVCF is read through its diploid FASTA, "
+        "continental genetic regions. A BAM/CRAM or gVCF is read through its consensus FASTA, "
         "made first when missing; a BAM/CRAM too shallow for diploid calls is read directly",
         choices=("continental",),
     )

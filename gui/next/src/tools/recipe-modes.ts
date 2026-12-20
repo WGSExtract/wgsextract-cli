@@ -72,7 +72,7 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
     if (/\.(?:vcf(?:\.(?:gz|bgz))?|gvcf(?:\.gz)?|bcf)$/.test(raw)) {
       return ["detailed", "table_format", "cache", "verify_md5", "html", "outdir"];
     }
-    if (/\.dfna(?:\.(?:gz|bgz))?$/.test(raw)) {
+    if (/\.cfa(?:\.(?:gz|bgz))?$/.test(raw)) {
       return ["table_format", "cache"];
     }
     if (/\.(?:bam|cram|sam)$/.test(raw)) {

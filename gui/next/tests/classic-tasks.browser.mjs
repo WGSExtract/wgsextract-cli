@@ -114,8 +114,8 @@ const yfullOp = {
   },
 };
 
-const dfastaOp = {
-  op: "consensus/dfasta",
+const cfastaOp = {
+  op: "consensus/cfasta",
   kind: "job",
   params: {
     required: ["input"],
@@ -135,7 +135,7 @@ const dfastaOp = {
 
 const catalogOps = [
   yfullOp,
-  dfastaOp,
+  cfastaOp,
   { op: "consensus/to-gvcf", kind: "job", params: { required: ["input"], properties: { input: path } } },
   {
     op: "consensus/compare",
@@ -207,7 +207,7 @@ function mockInventory(t2tState) {
 }
 
 test(
-  "#2188: Person page and person Tasks page offer Generate dFASTA and YFull for suitable files, deep-linked with the file",
+  "#2188: Person page and person Tasks page offer Generate cFASTA and YFull for suitable files, deep-linked with the file",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -291,7 +291,7 @@ test(
     const kitPersonSlug = `pat-kit-${slugFor("person-kit")}`;
 
     await runConcurrent([
-      // 1. BAM/CRAM person: Upload to YFull is on the person page's short list, and Generate dFASTA is on
+      // 1. BAM/CRAM person: Upload to YFull is on the person page's short list, and Generate cFASTA is on
       //    their Tasks page; both deep-link with the file preselected.
       withPage(browser, { viewport: { width: 1440, height: 900 } }, async (page) => {
         await setupRoutes(page);
@@ -304,11 +304,11 @@ test(
 
         await main.getByRole("link", { name: "More tasks for Gordon McDonald", exact: true }).click();
         await page.waitForURL(new RegExp(`/next/tasks/${bamPersonSlug}$`));
-        const dfastaLink = main.getByRole("link", { name: /^Generate dFASTA/ });
-        assert.equal(await dfastaLink.getAttribute("href"), `/next/task/dfasta/${bamPersonSlug}/${cramFileSlug}`);
-        await dfastaLink.click();
-        await page.waitForURL(new RegExp(`/next/task/dfasta/${bamPersonSlug}/${cramFileSlug}$`));
-        await main.getByRole("heading", { level: 1, name: "Generate dFASTA", exact: true }).waitFor();
+        const cfastaLink = main.getByRole("link", { name: /^Generate cFASTA/ });
+        assert.equal(await cfastaLink.getAttribute("href"), `/next/task/cfasta/${bamPersonSlug}/${cramFileSlug}`);
+        await cfastaLink.click();
+        await page.waitForURL(new RegExp(`/next/task/cfasta/${bamPersonSlug}/${cramFileSlug}$`));
+        await main.getByRole("heading", { level: 1, name: "Generate cFASTA", exact: true }).waitFor();
         await main
           .getByRole("region", { name: "Source file" })
           .getByText("gordon_hg38.cram", { exact: true }) // locator-guard: dynamic — fixture filename
@@ -319,19 +319,19 @@ test(
         await setupRoutes(page);
         const main = page.getByRole("main");
         await page.goto(`${url}/next/tasks/${gvcfPersonSlug}`);
-        const gvcfDfasta = main.getByRole("link", { name: /^Generate dFASTA/ });
-        await gvcfDfasta.waitFor();
-        assert.equal(await gvcfDfasta.getAttribute("href"), `/next/task/dfasta/${gvcfPersonSlug}/${gvcfFileSlug}`);
+        const gvcfCfasta = main.getByRole("link", { name: /^Generate cFASTA/ });
+        await gvcfCfasta.waitFor();
+        assert.equal(await gvcfCfasta.getAttribute("href"), `/next/task/cfasta/${gvcfPersonSlug}/${gvcfFileSlug}`);
         assert.equal(await main.getByRole("link", { name: /^Upload to YFull/ }).count(), 0);
 
-        await gvcfDfasta.click();
-        await page.waitForURL(new RegExp(`/next/task/dfasta/${gvcfPersonSlug}/${gvcfFileSlug}$`));
+        await gvcfCfasta.click();
+        await page.waitForURL(new RegExp(`/next/task/cfasta/${gvcfPersonSlug}/${gvcfFileSlug}$`));
         await main.getByRole("region", { name: "Source file" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
         await page.goto(`${url}/next/tasks/${kitPersonSlug}`);
         await main.getByRole("heading", { name: "Tasks for Pat Kit", exact: true }).waitFor();
         await main.getByRole("link", { name: /^Work with raw data files/ }).waitFor();
-        assert.equal(await main.getByRole("link", { name: /^Generate dFASTA/ }).count(), 0);
+        assert.equal(await main.getByRole("link", { name: /^Generate cFASTA/ }).count(), 0);
         assert.equal(await main.getByRole("link", { name: /^Upload to YFull/ }).count(), 0);
       }),
     ]);
@@ -486,7 +486,7 @@ test(
         const main = page.getByRole("main");
         for (const name of [
           "Make microarray files",
-          "Generate dFASTA",
+          "Generate cFASTA",
           "Upload to YFull",
           "Haplogroups and Ancestral Roots",
         ]) {
@@ -496,8 +496,8 @@ test(
         await taskSearch.fill("yFull");
         await main.getByRole("link", { name: /^Upload to YFull/ }).waitFor();
         assert.equal(await main.getByRole("link", { name: /^Make microarray files/ }).count(), 0);
-        await taskSearch.fill("Generate dFASTA");
-        await main.getByRole("link", { name: /^Generate dFASTA/ }).waitFor();
+        await taskSearch.fill("Generate cFASTA");
+        await main.getByRole("link", { name: /^Generate cFASTA/ }).waitFor();
         await taskSearch.fill("");
         await assertMainFits(page);
 
@@ -695,7 +695,7 @@ test(
 );
 
 test(
-  "#2301: single-source dFASTA uses one action, retains All options edits, and reloads saved results",
+  "#2301: single-source cFASTA uses one action, retains All options edits, and reloads saved results",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -708,13 +708,13 @@ test(
     await page.clock.install();
     const source = "/fixture/helen.gvcf.gz";
     const savedId = "saved-export";
-    const savedOp = "consensus/dfasta";
+    const savedOp = "consensus/cfasta";
     let started = false;
     const saved = () => ({
       id: savedId,
       op: savedOp,
       status: "succeeded",
-      result: { outputs: [{ path: "/fixture/helen.dfna" }] },
+      result: { outputs: [{ path: "/fixture/helen.cfa" }] },
     });
     const estimates = [];
     const submissions = [];
@@ -742,12 +742,12 @@ test(
     );
     await page.route(`**/v1/jobs/${savedId}`, (route) => route.fulfill({ json: saved() }));
     const openTask = async () => {
-      await page.goto(`${url}/next/task/dfasta?op=consensus%2Fdfasta`);
+      await page.goto(`${url}/next/task/cfasta?op=consensus%2Fcfasta`);
       await page.getByRole("textbox", { name: "Source file", exact: true }).fill(source);
     };
     await openTask();
     const main = page.getByRole("main");
-    const action = main.getByRole("button", { name: "Generate dFASTA", exact: true });
+    const action = main.getByRole("button", { name: "Generate cFASTA", exact: true });
     const options = main.getByText("All options", { exact: true });
     const region = main.getByRole("textbox", { name: "Region", exact: true });
     assert.equal(await region.isVisible(), false);
@@ -769,15 +769,15 @@ test(
     const result = main.getByRole("link", { name: "View saved result", exact: true });
     await result.waitFor();
     assert.match(await result.getAttribute("href"), /^\/next\/jobs\//);
-    await main.getByText("helen.dfna", { exact: true }).waitFor(); // locator-guard: dynamic — fixture output name
+    await main.getByText("helen.cfa", { exact: true }).waitFor(); // locator-guard: dynamic — fixture output name
 
     await main.getByText("Related tools", { exact: true }).click();
     const decode = main.getByRole("link", { name: "Decode to gVCF", exact: true });
-    assert.equal(await decode.getAttribute("href"), "/next/task/dfasta?tool=diploid-consensus&op=consensus%2Fto-gvcf");
-    const compare = main.getByRole("link", { name: "Compare dFASTA files", exact: true });
-    const phase = main.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true });
-    assert.equal(await compare.getAttribute("href"), "/next/task/dfasta?tool=dfasta-compare");
-    assert.equal(await phase.getAttribute("href"), "/next/task/dfasta?tool=dfasta-phase");
+    assert.equal(await decode.getAttribute("href"), "/next/task/cfasta?tool=consensus-fasta&op=consensus%2Fto-gvcf");
+    const compare = main.getByRole("link", { name: "Compare cFASTA files", exact: true });
+    const phase = main.getByRole("link", { name: "Trio-phase cFASTA (.hfna)", exact: true });
+    assert.equal(await compare.getAttribute("href"), "/next/task/cfasta?tool=cfasta-compare");
+    assert.equal(await phase.getAttribute("href"), "/next/task/cfasta?tool=cfasta-phase");
     await compare.click();
     await main.getByText("Show fewer options", { exact: true }).waitFor();
   }

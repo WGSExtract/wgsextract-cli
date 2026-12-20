@@ -27,7 +27,7 @@ exactly:
   on light and dark backgrounds, next to the Lucide icons it sits beside.
 - Reuse shared motifs so the set reads as a family: the two-strand helix
   (`genome`, `reference-genome`, `person-genome`) and the outlined chromatid
-  (`chromosome`, `y-chromosome`, `dfasta`). Compositions built on a Lucide
+  (`chromosome`, `y-chromosome`, `cfasta`). Compositions built on a Lucide
   shape (`reference-genome` on `book`, `person-genome` on `user-plus`,
   `yfull-upload` on `upload`) keep Lucide's outline geometry so they match
   their neighbours.
@@ -43,7 +43,7 @@ exactly:
 | `haplogroup.svg`       | Haplogroup tree with your branch circled                   |
 | `reference-genome.svg` | Reference genome (book and helix)                          |
 | `vcf.svg`              | Variants: VCF files and variant calling                    |
-| `dfasta.svg`           | Diploid consensus (dFASTA)                                 |
+| `cfasta.svg`           | Diploid consensus (cFASTA)                                 |
 | `fastq.svg`            | Unaligned raw sequencing reads (FASTQ)                     |
 | `yfull-upload.svg`     | Send to YFull                                              |
 | `microarray.svg`       | Microarray chip: DNA-test files                            |

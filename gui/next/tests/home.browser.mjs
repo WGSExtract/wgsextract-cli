@@ -4635,9 +4635,9 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
     1
   );
 
-  // VCF-only person renders the dfasta icon for "Generate dFASTA".
+  // VCF-only person renders the cfasta icon for "Generate cFASTA".
   await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
-  await page.locator('.person-options svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
+  await page.locator('.person-options svg[data-wgse-icon="cfasta"][aria-hidden="true"]').waitFor();
 
   // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
   await page.evaluate(() => {

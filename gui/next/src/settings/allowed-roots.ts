@@ -1,14 +1,20 @@
 import { desktop, type AllowedFolderPick, type DesktopSettings } from "./api.ts";
 import { settingsText as t } from "./strings.ts";
 
-export type AllowedRootsPatch = Pick<DesktopSettings, "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired"> & {
+export type AllowedRootsPatch = Pick<
+  DesktopSettings,
+  "allowedRoots" | "allowedRootLabels" | "allowedRootsAccessOnly" | "rootsRestartRequired"
+> & {
   rootsRestartFailed?: boolean;
 };
 
 export type AllowedRootsTarget = Pick<DesktopSettings, "path" | "target" | "allowedRoots" | "workspaceRevision">;
 
 export type AllowedRootsChange =
-  ({ action: "add" } & AllowedFolderPick) | { action: "remove"; folder: string } | { action: "apply" };
+  | ({ action: "add"; accessOnly?: boolean } & AllowedFolderPick)
+  | { action: "remove"; folder: string }
+  | { action: "apply" }
+  | { action: "set_access_only"; accessOnly: boolean };
 
 export function updateAllowedRoots(
   target: AllowedRootsTarget,
@@ -21,7 +27,7 @@ export function updateAllowedRoots(
       ...change,
       path: target.path,
       target: target.target,
-      ...(change.action === "apply" ? {} : { expected: target.allowedRoots }),
+      ...(change.action === "apply" || change.action === "set_access_only" ? {} : { expected: target.allowedRoots }),
     },
     signal,
     target.workspaceRevision

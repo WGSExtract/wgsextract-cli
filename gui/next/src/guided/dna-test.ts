@@ -101,8 +101,8 @@ export type DnaSubmission = { options: DnaExportOptions } & (
 );
 
 export const isVcf = (path: string) => /\.(?:vcf(?:\.(?:gz|bgz))?|bcf)$/i.test(path.trim());
-export const isDfasta = (path: string) => /\.dfna(?:\.(?:gz|bgz))?$/i.test(path.trim());
-export const acceptsDna = (path: string) => isVcf(path) || isDfasta(path) || /\.(?:bam|cram)$/i.test(path.trim());
+export const isCfasta = (path: string) => /\.cfa(?:\.(?:gz|bgz))?$/i.test(path.trim());
+export const acceptsDna = (path: string) => isVcf(path) || isCfasta(path) || /\.(?:bam|cram)$/i.test(path.trim());
 export const dnaSourcePath = (file: GenomeFile) => file.location ?? file.path;
 
 export function dnaRequest(options: DnaOptions): Parameters | undefined {
@@ -117,7 +117,7 @@ export function dnaRequest(options: DnaOptions): Parameters | undefined {
     call_reasons: reasons,
   };
   if (strand) params.strand_ambiguous = strand;
-  if (!isDfasta(input)) {
+  if (!isCfasta(input)) {
     if (quality != null) params.min_gq = quality;
     if (depth != null) params.min_dp = depth;
   }

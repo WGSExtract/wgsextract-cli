@@ -7,13 +7,13 @@ import { commandContext, renderIconTitle, renderLoadingBox } from "../model.js";
 import { ensureDataSource } from "../operations.js";
 import { isSectionCollapsible, isSectionExpanded, sectionExpansionKey } from "../section-expansion.js";
 import { state } from "../state.js";
-import { isCheckSelectionAction, renderActionRows, renderInlineCheckSelectionActions } from "./actions.js";
+import { isCheckSelectionAction, renderActionRows, renderActions, renderInlineCheckSelectionActions } from "./actions.js";
 import { renderCertificationDirectory } from "./certification-directory.js";
 import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
 import { pageSetupErrors, renderDataSourceError, reportDataSourceSetupError, type ReportSetupRequired } from "./data-source-error.js";
 import { renderDisclosureHeader } from "./section-header.js";
-import { renderSettingsStorageSection, renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
+import { renderAllowedFoldersSection, renderSettingsStorageSection, renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
 
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
@@ -26,7 +26,7 @@ export function renderPage(page: BundlePage, invocations: ActionInvocations = ne
     return `
     <article>
       ${renderPageHeader(page)}
-      ${page.id === "settings" ? `${renderSettingsStorageSection()}${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
+      ${page.id === "settings" ? `${renderAllowedFoldersSection()}${renderSettingsStorageSection()}${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
         ${setupErrors.render()}
         ${sections}
@@ -143,14 +143,19 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     const inlineCheckButtons = endsWithInlineGroup && sectionActions.length > 0 && sectionActions.every(isCheckSelectionAction)
         ? renderInlineCheckSelectionActions(sectionActions, context)
         : "";
-    // Actions placed after a shown control (the field they act on) render there; the rest below the controls.
+    // Actions placed after a shown control or inside a control's header render there; the rest below the controls.
     const shownIDs = new Set(renderedControls.filter((control) => control.kind !== "hidden").map((control) => control.id));
     const placedAt = (action: ActionSpec) => typeof action.afterControl === "string" && shownIDs.has(action.afterControl) ? action.afterControl : undefined;
+    const placedInHeader = (action: ActionSpec) => typeof action.inControlHeader === "string" && shownIDs.has(action.inControlHeader) ? action.inControlHeader : undefined;
     const afterControlHtml = new Map<string, string>();
     for (const id of new Set(sectionActions.map(placedAt).filter((id): id is string => id !== undefined))) {
         afterControlHtml.set(id, renderActionRows(sectionActions.filter((action) => placedAt(action) === id), context, location, invocations, shownMissingStatuses));
     }
-    const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined);
+    const headerActionsHtml = new Map<string, string>();
+    for (const id of new Set(sectionActions.map(placedInHeader).filter((id): id is string => id !== undefined))) {
+        headerActionsHtml.set(id, renderActions(sectionActions.filter((action) => placedInHeader(action) === id), context, location, true, invocations, undefined, false, true));
+    }
+    const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined && placedInHeader(action) === undefined);
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
         ? renderWorkspaceLocationRows() : "";
@@ -159,7 +164,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
       ${controls.length
         ? `<div class="controls">
         ${workspaceRows}
-        ${renderControls(controls, context, location, invocations, reportSetupRequired, inlineCheckButtons, afterControlHtml)}
+        ${renderControls(controls, context, location, invocations, reportSetupRequired, inlineCheckButtons, afterControlHtml, headerActionsHtml)}
       </div>`
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}

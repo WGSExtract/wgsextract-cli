@@ -3248,7 +3248,7 @@ def test_v14_migrates_microarray_group_and_preserves_retained_subcommands(
     """Phase 5 v14 migration rewrites bare `microarray` -> `microarray make`
     and `info chip` -> `microarray identify`, while leaving `microarray compare`,
     `microarray merge`, and `microarray liftover` untouched."""
-    assert MIGRATION_VERSION == 14
+    assert MIGRATION_VERSION >= 14
     cases = [
         ("microarray", "microarray make", "microarray", "microarray/make"),
         ("info chip", "microarray identify", "info/chip", "microarray/identify"),

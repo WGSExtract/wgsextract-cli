@@ -276,7 +276,7 @@ test(
     }
     const navTasks = page.getByRole("navigation", { name: "WGS Extract" }).locator('a[href="/next/tasks"]');
     assert.equal(await navTasks.getAttribute("aria-current"), "page");
-    assert.equal(await main.getByRole("link", { name: /^Generate dFASTA/ }).getAttribute("href"), "/next/task/dfasta");
+    assert.equal(await main.getByRole("link", { name: /^Generate cFASTA/ }).getAttribute("href"), "/next/task/cfasta");
     await main.getByRole("link", { name: /^Unsort, unindex or compress/ }).waitFor();
     await main.getByRole("link", { name: /^Private Y variants/ }).waitFor();
 
@@ -344,15 +344,15 @@ test("#2301: a BCF-only person sees compatible tasks on both person pages", { ti
   await page.goto(`${url}/next/people/${morganSlug}`);
   const main = page.getByRole("main");
   const shortlist = main.getByRole("complementary", { name: "" }).filter({ hasText: "More tasks for Morgan Bell" });
-  const dfasta = shortlist.getByRole("link", { name: "Generate dFASTA", exact: true });
-  assert.equal(await dfasta.getAttribute("href"), `/next/task/dfasta/${morganSlug}/${bcfSlug}`);
+  const cfasta = shortlist.getByRole("link", { name: "Generate cFASTA", exact: true });
+  assert.equal(await cfasta.getAttribute("href"), `/next/task/cfasta/${morganSlug}/${bcfSlug}`);
   await shortlist.getByRole("link", { name: "Annotate variants", exact: true }).waitFor();
   assert.equal(await shortlist.getByRole("link", { name: "Find variants", exact: true }).count(), 0);
 
   await shortlist.getByRole("link", { name: "More tasks for Morgan Bell", exact: true }).click();
   await main.getByRole("heading", { level: 1, name: "Tasks for Morgan Bell" }).waitFor();
   for (const [name, id] of [
-    ["Generate dFASTA", "dfasta"],
+    ["Generate cFASTA", "cfasta"],
     ["Fix a FamilyTreeDNA Big Y file", "ftdna-repair"],
     ["Unsort, unindex or compress", "indexes"],
     ["Runs of homozygosity", "roh"],
@@ -969,10 +969,10 @@ test(
             status: "ready",
           },
           {
-            id: "file-gordon-dfna",
-            name: "gordon.dfna.gz",
-            location: "/fixture/gordon.dfna.gz",
-            kind: "DFASTA",
+            id: "file-gordon-cfa",
+            name: "gordon.cfa.gz",
+            location: "/fixture/gordon.cfa.gz",
+            kind: "CFASTA",
             build: "GRCh38",
             size_bytes: 200_000_000,
             status: "ready",
@@ -985,10 +985,10 @@ test(
         files: [
           ...helen.files,
           {
-            id: "file-helen-dfna",
-            name: "helen.dfna.gz",
-            location: "/fixture/helen.dfna.gz",
-            kind: "DFASTA",
+            id: "file-helen-cfa",
+            name: "helen.cfa.gz",
+            location: "/fixture/helen.cfa.gz",
+            kind: "CFASTA",
             build: "GRCh38",
             size_bytes: 200_000_000,
             status: "ready",
@@ -1010,10 +1010,10 @@ test(
             status: "ready",
           },
           {
-            id: "file-alex-dfna",
-            name: "alex.dfna.gz",
-            location: "/fixture/alex.dfna.gz",
-            kind: "DFASTA",
+            id: "file-alex-cfa",
+            name: "alex.cfa.gz",
+            location: "/fixture/alex.cfa.gz",
+            kind: "CFASTA",
             build: "GRCh38",
             size_bytes: 200_000_000,
             status: "ready",
@@ -1058,54 +1058,54 @@ test(
     assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-vcf");
     assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-alex-vcf");
 
-    // 4. Selecting 2 people with dFASTA files and choosing Compare dFASTA files prefills both files on the shared task page.
+    // 4. Selecting 2 people with cFASTA files and choosing Compare cFASTA files prefills both files on the shared task page.
     await page.goto(`${url}/next/`);
     await selectPerson("Gordon McDonald").check();
     await selectPerson("Helen McDonald").check();
-    await bar.getByRole("link", { name: "Compare dFASTA files", exact: true }).click();
+    await bar.getByRole("link", { name: "Compare cFASTA files", exact: true }).click();
     await page.waitForURL(
       (next) =>
-        next.pathname === "/next/task/dfasta" &&
-        next.searchParams.get("tool") === "dfasta-compare" &&
+        next.pathname === "/next/task/cfasta" &&
+        next.searchParams.get("tool") === "cfasta-compare" &&
         next.searchParams.getAll("source").length === 2
     );
     const compareUrl = new URL(page.url());
-    assert.equal(compareUrl.pathname, "/next/task/dfasta");
-    assert.equal(compareUrl.searchParams.get("tool"), "dfasta-compare");
+    assert.equal(compareUrl.pathname, "/next/task/cfasta");
+    assert.equal(compareUrl.searchParams.get("tool"), "cfasta-compare");
     assert.deepEqual(compareUrl.searchParams.getAll("source"), [
-      `gordon-dfna-gz-${slugFor("file-gordon-dfna")}`,
-      `helen-dfna-gz-${slugFor("file-helen-dfna")}`,
+      `gordon-cfa-gz-${slugFor("file-gordon-cfa")}`,
+      `helen-cfa-gz-${slugFor("file-helen-cfa")}`,
     ]);
-    await main.getByRole("textbox", { name: "Second dFASTA or microarray file", exact: true }).waitFor();
+    await main.getByRole("textbox", { name: "Second cFASTA or microarray file", exact: true }).waitFor();
     assert.equal(
-      await main.getByRole("textbox", { name: "Second dFASTA or microarray file", exact: true }).inputValue(),
-      "/fixture/helen.dfna.gz"
+      await main.getByRole("textbox", { name: "Second cFASTA or microarray file", exact: true }).inputValue(),
+      "/fixture/helen.cfa.gz"
     );
 
-    // 5. Selecting 3 people with dFASTA files and choosing Trio-phase dFASTA prefills Child, Mother and Father dropdowns.
+    // 5. Selecting 3 people with cFASTA files and choosing Trio-phase cFASTA prefills Child, Mother and Father dropdowns.
     await page.goto(`${url}/next/`);
     await selectPerson("Alex McDonald").check();
     await selectPerson("Helen McDonald").check();
     await selectPerson("Gordon McDonald").check();
-    await bar.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true }).click();
+    await bar.getByRole("link", { name: "Trio-phase cFASTA (.hfna)", exact: true }).click();
     await page.waitForURL(
       (next) =>
-        next.pathname === "/next/task/dfasta" &&
-        next.searchParams.get("tool") === "dfasta-phase" &&
+        next.pathname === "/next/task/cfasta" &&
+        next.searchParams.get("tool") === "cfasta-phase" &&
         next.searchParams.getAll("source").length === 3
     );
     const phaseUrl = new URL(page.url());
-    assert.equal(phaseUrl.pathname, "/next/task/dfasta");
-    assert.equal(phaseUrl.searchParams.get("tool"), "dfasta-phase");
+    assert.equal(phaseUrl.pathname, "/next/task/cfasta");
+    assert.equal(phaseUrl.searchParams.get("tool"), "cfasta-phase");
     assert.deepEqual(phaseUrl.searchParams.getAll("source"), [
-      `alex-dfna-gz-${slugFor("file-alex-dfna")}`,
-      `helen-dfna-gz-${slugFor("file-helen-dfna")}`,
-      `gordon-dfna-gz-${slugFor("file-gordon-dfna")}`,
+      `alex-cfa-gz-${slugFor("file-alex-cfa")}`,
+      `helen-cfa-gz-${slugFor("file-helen-cfa")}`,
+      `gordon-cfa-gz-${slugFor("file-gordon-cfa")}`,
     ]);
     await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
-    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-gordon-dfna");
-    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-helen-dfna");
-    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-alex-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-gordon-cfa");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-helen-cfa");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-alex-cfa");
 
     // 6. Phone viewport (390 px): Library multi-selection fits without horizontal overflow and clears cleanly.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -1139,10 +1139,10 @@ test(
           status: "ready",
         },
         {
-          id: "file-ada-dfna",
-          name: "ada.dfna.gz",
-          location: "/fixture/ada.dfna.gz",
-          kind: "DFASTA",
+          id: "file-ada-cfa",
+          name: "ada.cfa.gz",
+          location: "/fixture/ada.cfa.gz",
+          kind: "CFASTA",
           build: "GRCh38",
           size_bytes: 150_000_000,
           status: "ready",
@@ -1163,10 +1163,10 @@ test(
           status: "ready",
         },
         {
-          id: "file-ben-dfna",
-          name: "ben.dfna.gz",
-          location: "/fixture/ben.dfna.gz",
-          kind: "DFASTA",
+          id: "file-ben-cfa",
+          name: "ben.cfa.gz",
+          location: "/fixture/ben.cfa.gz",
+          kind: "CFASTA",
           build: "GRCh38",
           size_bytes: 150_000_000,
           status: "ready",
@@ -1187,10 +1187,10 @@ test(
           status: "ready",
         },
         {
-          id: "file-cam-dfna",
-          name: "cam.dfna.gz",
-          location: "/fixture/cam.dfna.gz",
-          kind: "DFASTA",
+          id: "file-cam-cfa",
+          name: "cam.cfa.gz",
+          location: "/fixture/cam.cfa.gz",
+          kind: "CFASTA",
           build: "GRCh38",
           size_bytes: 150_000_000,
           status: "ready",
@@ -1298,10 +1298,10 @@ test(
       relationship: "self",
       files: [
         {
-          id: "file-maya-dfna",
-          name: "maya.dfna.gz",
-          location: "/fixture/maya.dfna.gz",
-          kind: "DFASTA",
+          id: "file-maya-cfa",
+          name: "maya.cfa.gz",
+          location: "/fixture/maya.cfa.gz",
+          kind: "CFASTA",
           build: "GRCh38",
           size_bytes: 150_000_000,
           status: "ready",
@@ -1323,10 +1323,10 @@ test(
     const bar = main.getByRole("region", { name: "Selected people", exact: true });
 
     // 1. Stale child link on consensus/phase and vcf/trio leaves all unlabeled roles blank (no mother->child promotion) and shows notice.
-    const benDfnaSlug = `ben-dfna-gz-${slugFor("file-ben-dfna")}`;
-    const camDfnaSlug = `cam-dfna-gz-${slugFor("file-cam-dfna")}`;
+    const benCfaSlug = `ben-cfa-gz-${slugFor("file-ben-cfa")}`;
+    const camCfaSlug = `cam-cfa-gz-${slugFor("file-cam-cfa")}`;
     await page.goto(
-      `${url}/next/task/dfasta?tool=dfasta-phase&source=missing-child-000001&source=${benDfnaSlug}&source=${camDfnaSlug}`
+      `${url}/next/task/cfasta?tool=cfasta-phase&source=missing-child-000001&source=${benCfaSlug}&source=${camCfaSlug}`
     );
     await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
     assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
@@ -1353,13 +1353,13 @@ test(
     await selectPerson("Ada").check();
     await selectPerson("Maya").check();
     await selectPerson("Cam").check();
-    await bar.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true }).click();
-    await page.waitForURL((next) => next.pathname === "/next/task/dfasta");
+    await bar.getByRole("link", { name: "Trio-phase cFASTA (.hfna)", exact: true }).click();
+    await page.waitForURL((next) => next.pathname === "/next/task/cfasta");
     const samePhaseUrl = page.url();
     await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
-    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-maya-dfna");
-    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-ada-dfna");
-    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-cam-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-maya-cfa");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-ada-cfa");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-cam-cfa");
 
     currentPeople = allPeople.filter((person) => person.id !== mayaSelf.id);
     await page.goto(samePhaseUrl);

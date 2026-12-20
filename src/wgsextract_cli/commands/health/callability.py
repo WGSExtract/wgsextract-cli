@@ -18,8 +18,8 @@ from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.panel_reference import mane_model
 from wgsextract_cli.core.paths import absolute_path, expand_path
-from wgsextract_cli.core.raw.dfasta_evidence import DfastaReferenceEvidence
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.cfasta_evidence import CfastaReferenceEvidence
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.specialist_callers import specialist_callers
 from wgsextract_cli.core.table_writer import provenance, write_table
@@ -160,25 +160,25 @@ def run_callability(params: HealthCallabilityParams) -> None:
 
     params.preflight()
     vcf = require_vcf_input(params)
-    is_dfasta = is_dfasta_path(vcf)
-    if not is_dfasta:
+    is_cfasta = is_cfasta_path(vcf)
+    if not is_cfasta:
         verify_dependencies(["bcftools"])
     outdir = Path(expand_path(params.outdir or absolute_path(vcf).parent))
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
     result.expect_output(outdir / JSON_NAME)
     thresholds = thresholds_from(params)
-    if is_dfasta:
+    if is_cfasta:
         if params.sample is not None:
             raise UsageError("--sample requires VCF input.")
-        dfasta_source = DfastaReferenceEvidence(vcf)
-        sample = dfasta_source.sample
+        cfasta_source = CfastaReferenceEvidence(vcf)
+        sample = cfasta_source.sample
         samples = [sample]
         gvcf = vcf
         header = ""
-        model, names = _initial_model(params, dfasta_source.lengths)
+        model, names = _initial_model(params, cfasta_source.lengths)
         described, symbols = (
-            _selected_genes(params, model, dfasta_source.lengths)
+            _selected_genes(params, model, cfasta_source.lengths)
             if params.has_gene_selection
             else _legacy_genes(params.gene_list)
         )
@@ -187,21 +187,21 @@ def run_callability(params: HealthCallabilityParams) -> None:
             and model.build == "hg38"
             and any(symbol.upper() not in model.genes for symbol in symbols)
         ):
-            model, names = _mane(params.ref, dfasta_source.lengths)
+            model, names = _mane(params.ref, cfasta_source.lengths)
         exons = [e for s in symbols for e in model.genes.get(s.upper(), ())]
         logging.info(
             f"Classifying {len(exons):,} exons of {len(symbols)} genes from {vcf}"
         )
         results = ec.assess(
-            dfasta_source,  # type: ignore[arg-type]
+            cfasta_source,  # type: ignore[arg-type]
             exons,
             names,
             thresholds,
             params.flank,
         )
-        source_lengths = dfasta_source.lengths
-        source_quality_model = dfasta_source.quality_model
-        provenance_ = dfasta_source.provenance
+        source_lengths = cfasta_source.lengths
+        source_quality_model = cfasta_source.quality_model
+        provenance_ = cfasta_source.provenance
     else:
         vcf_header = _header(vcf)
         samples = header_samples(vcf_header)
@@ -266,7 +266,7 @@ def run_callability(params: HealthCallabilityParams) -> None:
             "file": _relative(gvcf, outdir),
             "engine": provenance_.engine
             if provenance_
-            else ("dfasta" if is_dfasta else None),
+            else ("cfasta" if is_cfasta else None),
             "engine_version": provenance_.version if provenance_ else None,
             "quality_model": source_quality_model,
             "min_mapping_quality": provenance_.min_mapping_quality

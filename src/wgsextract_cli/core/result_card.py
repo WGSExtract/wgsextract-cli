@@ -31,6 +31,7 @@ from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REF_GENOME_FILENAMES
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.output_location import reports_dir_for
 from wgsextract_cli.core.read_scope import may_follow
 from wgsextract_cli.core.results import (
     FINGERPRINT_PREFIX,
@@ -139,7 +140,7 @@ def card_path(
         base = manifest_base_dir(manifest)
         name = manifest.name.removesuffix(MANIFEST_SUFFIX)
     stem = base / name
-    card = base / (name + CARD_SUFFIX)
+    card = reports_dir_for(base) / (name + CARD_SUFFIX)
     if not (may_follow(card) and may_follow(manifest)):
         return None
     if _is_result_data(result, card) or _is_result_data(result, manifest):
@@ -180,9 +181,13 @@ def publish(result: CommandResult, card: Path | None) -> Path | None:
         manifest = result.write_manifest()
     if manifest is not None and not manifest.name.endswith(FAILED_MANIFEST):
         stem = manifest.name.removesuffix(MANIFEST_SUFFIX)
-        old_card = manifest_base_dir(manifest) / f"{stem}.failed{CARD_SUFFIX}"
-        if not _is_result_data(result, old_card):
-            old_card.unlink(missing_ok=True)
+        base_dir = manifest_base_dir(manifest)
+        for old_card in (
+            reports_dir_for(base_dir) / f"{stem}.failed{CARD_SUFFIX}",
+            base_dir / f"{stem}.failed{CARD_SUFFIX}",
+        ):
+            if not _is_result_data(result, old_card):
+                old_card.unlink(missing_ok=True)
     return manifest
 
 

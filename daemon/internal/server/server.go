@@ -1569,6 +1569,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleViewerRemoteData(w, req, authInfo)
 	case strings.HasPrefix(pathname, "/viewer-data/"):
 		s.handleViewerLocalData(w, req, authInfo)
+	case strings.HasPrefix(pathname, "/viewer-cfasta/"):
+		s.handleViewerCfastaSlice(w, req, authInfo)
 	case isNextFilesRoute(pathname):
 		s.handleNextFiles(w, req, authInfo)
 	case isNextJobRoute(pathname):

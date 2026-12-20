@@ -72,7 +72,7 @@ from .transport import (
 )
 
 _LIBRARY_LIMITS = load_default_policy().limits.library
-FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "unknown"]
+FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "cFASTA", "unknown"]
 MAX_DEPTH = _LIBRARY_LIMITS.max_depth
 MAX_ENTRIES = _LIBRARY_LIMITS.max_entries
 MAX_FILES = _LIBRARY_LIMITS.max_files
@@ -87,7 +87,7 @@ _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
     ("VCF", (".vcf", ".vcf.gz", ".vcf.bgz")),
     ("FASTQ", (".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz")),
     ("RAW", (".raw", ".raw.gz")),
-    ("dFASTA", (".dfna", ".dfna.gz", ".dfna.bgz")),
+    ("cFASTA", (".cfa", ".cfa.gz", ".cfa.bgz")),
 )
 
 
@@ -422,7 +422,7 @@ _KIND_ORDER: dict[str, int] = {
     "FASTQ": 1,
     "gVCF": 2,
     "VCF": 2,
-    "dFASTA": 3,
+    "cFASTA": 3,
     "RAW": 3,
 }
 

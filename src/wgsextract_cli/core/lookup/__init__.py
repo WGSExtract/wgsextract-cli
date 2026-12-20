@@ -20,14 +20,14 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_reference_header,
 )
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.reference_evidence import (
     ReferenceEvidence,
     companion,
 )
 from wgsextract_cli.core.utils import UsageError
 
-from . import dfasta_lookup, genotypes, interpretation
+from . import cfasta_lookup, genotypes, interpretation
 from .identifiers import (
     DBSNP_RELEASE,
     DBSNP_TERMS,
@@ -312,8 +312,8 @@ def lookup(request: Request) -> dict[str, object]:
         raise UsageError(f"--limit must be 1 to {MAX_LIMIT}.")
     offset = _offset(request.cursor)
     input_path = request.input.expanduser()
-    if is_dfasta_path(input_path):
-        return _lookup_dfasta(request, input_path, offset)
+    if is_cfasta_path(input_path):
+        return _lookup_cfasta(request, input_path, offset)
     source = genotypes.open_vcf(str(input_path), request.sample)
     build = input_build(source, request.build)
     target = _resolve(request, build)
@@ -385,11 +385,11 @@ def lookup(request: Request) -> dict[str, object]:
     return document
 
 
-def _lookup_dfasta(
+def _lookup_cfasta(
     request: Request, input_path: Path, offset: int
 ) -> dict[str, object]:
-    """Direct ``wgsextract.lookup/1`` document for a ``.dfna`` / ``.dfna.gz`` file."""
-    sample, _lengths, build = dfasta_lookup.open_dfasta_metadata(
+    """Direct ``wgsextract.lookup/1`` document for a ``.cfa`` / ``.cfa.gz`` file."""
+    sample, _lengths, build = cfasta_lookup.open_cfasta_metadata(
         input_path, request.sample, request.build
     )
     target = _resolve(request, build)
@@ -413,7 +413,7 @@ def _lookup_dfasta(
         "input": {
             "path": str(input_path),
             "sample": sample,
-            "kind": "dfasta",
+            "kind": "cfasta",
         },
         "resolution": target.resolution,
     }
@@ -423,7 +423,7 @@ def _lookup_dfasta(
             "origin": "input",
         }
         if target.region:
-            document["region"] = dfasta_lookup.dfasta_region_result(
+            document["region"] = cfasta_lookup.cfasta_region_result(
                 input_path,
                 target.locus,
                 limit=request.limit,
@@ -431,7 +431,7 @@ def _lookup_dfasta(
                 ref_fasta=ref_fasta,
             )
         else:
-            document["site"] = dfasta_lookup.dfasta_site_result(
+            document["site"] = cfasta_lookup.cfasta_site_result(
                 input_path, target.locus, ref_fasta=ref_fasta
             )
         if target.genes and not request.gene:

@@ -12,11 +12,11 @@ from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
 from wgsextract_cli.core.output_checks import warn_if_no_variants
-from wgsextract_cli.core.raw.dfasta_evidence import (
-    extract_dfasta_consensus_fasta,
-    extract_dfasta_region_vcf,
+from wgsextract_cli.core.raw.cfasta_evidence import (
+    extract_cfasta_consensus_fasta,
+    extract_cfasta_region_vcf,
 )
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
@@ -81,8 +81,8 @@ def run_region(params: ExtractRegionParams) -> None:
 
     target = _TARGETS[params.target]
     input_path = str(params.input)
-    if is_dfasta_path(input_path):
-        _run_dfasta_region(params, target, input_path)
+    if is_cfasta_path(input_path):
+        _run_cfasta_region(params, target, input_path)
         return
     keep_vcf = params.vcf and not params.ybrowse  # --ybrowse writes its own
     calls = params.fasta or keep_vcf
@@ -164,10 +164,10 @@ def run_region(params: ExtractRegionParams) -> None:
         call_ybrowse(input_path, base)
 
 
-def _run_dfasta_region(
+def _run_cfasta_region(
     params: ExtractRegionParams, target: _Target, input_path: str
 ) -> None:
-    """``reads region`` on a ``.dfna`` / ``.dfna.gz`` file (FASTA and/or VCF)."""
+    """``reads region`` on a ``.cfa`` / ``.cfa.gz`` file (FASTA and/or VCF)."""
     from wgsextract_cli.core.chromosomes import match_chromosome_name
     from wgsextract_cli.core.dependency_checks import (
         log_dependency_info,
@@ -180,11 +180,11 @@ def _run_dfasta_region(
 
     if params.bam or params.ybrowse:
         raise UsageError(
-            "dFASTA inputs contain consensus sequences, not alignment reads; "
+            "cFASTA inputs contain consensus sequences, not alignment reads; "
             "use --fasta and/or --vcf instead of --bam or --ybrowse."
         )
     if not params.fasta and not params.vcf:
-        raise UsageError("Choose --fasta and/or --vcf when extracting from a dFASTA.")
+        raise UsageError("Choose --fasta and/or --vcf when extracting from a cFASTA.")
 
     outdir = str(
         (params.outdir or Path(input_path).expanduser().absolute().parent)
@@ -192,7 +192,7 @@ def _run_dfasta_region(
         .absolute()
     )
     Path(outdir).mkdir(parents=True, exist_ok=True)
-    with DiploidFastaReader(input_path) as reader:
+    with ConsensusFastaReader(input_path) as reader:
         available = (
             list(reader.contig_lengths)
             if reader.indexed
@@ -220,7 +220,7 @@ def _run_dfasta_region(
     label = target.label + _scope_suffix(params.y_scope)
     if params.fasta:
         out_fasta = derive_output_path(input_path, outdir, f"_{label}.fasta")
-        extract_dfasta_consensus_fasta(input_path, contigs, out_fasta)
+        extract_cfasta_consensus_fasta(input_path, contigs, out_fasta)
         _published(out_fasta, f"{target.role}_fasta")
     if params.vcf:
         verify_dependencies(["bcftools", "samtools", "tabix"])
@@ -230,7 +230,7 @@ def _run_dfasta_region(
         )
         ref = require_reference(lib.fasta, "region VCF extraction", input_path)
         out_vcf = derive_output_path(input_path, outdir, f"_{label}.vcf.gz")
-        extract_dfasta_region_vcf(
+        extract_cfasta_region_vcf(
             input_path,
             ref,
             contigs,

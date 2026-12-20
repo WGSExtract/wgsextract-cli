@@ -208,7 +208,7 @@ func kindToCatalogRole(kind FileKind) string {
 		return "fastq"
 	case KindRAW:
 		return "microarray"
-	case KindDFASTA:
+	case KindCFASTA:
 		return "fasta"
 	default:
 		return "other"

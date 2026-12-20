@@ -7,7 +7,7 @@ const sections: ReadonlyArray<readonly [string, string | undefined, readonly str
   ["files", "bam", ["region", "convert-format", "sort-index", "merge-reads", "repair-ftdna", "batch-file"]],
   ["files", "calling", ["deepvariant", "gatk"]],
   ["files", "kits", ["microarray", "chip-info"]],
-  ["files", "vcf", ["filter-vcf", "consensus", "diploid-consensus", "merge-vcf"]],
+  ["files", "vcf", ["filter-vcf", "consensus", "consensus-fasta", "merge-vcf"]],
   ["sequencing", "depth", ["coverage", "coverage-sample", "read-subset"]],
   ["sequencing", "quality", ["unmapped", "sample-facts", "file-info", "multiqc", "read-quality", "contamination"]],
   ["sequencing", "platforms", ["basecall", "clair3", "methylation", "panel-bed", "panel-audit"]],

@@ -182,12 +182,12 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
     ["raw-merge"],
   );
-  // Generate dFASTA is a Basic task (its region and quality options stay Advanced); dFASTA to gVCF on RAW is Advanced.
-  assert.ok(basicPages.includes("dfasta"));
-  assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "dfasta"));
+  // Generate cFASTA is a Basic task (its region and quality options stay Advanced); cFASTA to gVCF on RAW is Advanced.
+  assert.ok(basicPages.includes("cfasta"));
+  assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "cfasta"));
   const extractRaw = manifest.pages.find((p) => p.id === "extract-raw");
-  assert.ok(!visibleSections(extractRaw, "basic").some((s) => s.id === "diploid-fasta"));
-  assert.ok(visibleSections(extractRaw, "advanced").some((s) => s.id === "diploid-fasta"));
+  assert.ok(!visibleSections(extractRaw, "basic").some((s) => s.id === "consensus-fasta"));
+  assert.ok(visibleSections(extractRaw, "advanced").some((s) => s.id === "consensus-fasta"));
   for (const pageId of ["info-bam", "extract", "vcf", "extract-vcf"]) {
     const page = manifest.pages.find((p) => p.id === pageId);
     const ids = (page.sections ?? []).flatMap((s) => (s.controls ?? []).map((c) => c.id));
@@ -216,7 +216,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
   // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, To Unaligned BAM
   // joined Realign/Unalign BAM/CRAM in Basic, the owner put Change RAW File Build above Merge in Basic's Extract: RAW, and
-  // Generate dFASTA became its own Basic task.
+  // Generate cFASTA became its own Basic task.
   const promoted = new Set([
     "raw/chip_file",
     "raw/info-chip",
@@ -225,12 +225,12 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "raw/chip_compare_file1",
     "raw/chip_compare_file2",
     "raw/microarray-compare",
-    // dFASTA inspection and comparison join microarray inspection and comparison in Basic Analyze.
-    "raw/dfasta_info_file",
+    // cFASTA inspection and comparison join microarray inspection and comparison in Basic Analyze.
+    "raw/cfasta_info_file",
     "raw/raw-info",
     "raw/raw-info-detailed",
-    "raw/dfasta_compare_file1",
-    "raw/dfasta_compare_file2",
+    "raw/cfasta_compare_file1",
+    "raw/cfasta_compare_file2",
     "raw/raw-compare",
     "extract-raw/raw_liftover_file",
     "extract-raw/raw_liftover_target",
@@ -241,11 +241,14 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/raw_merge_output",
     "extract-raw/microarray-merge",
     "extract/bam-to-ubam",
-    "dfasta/generate-dfna",
-    // Ancestral Roots and yFull read a microarray or dFASTA file through RAW's inputs.
+    "cfasta/generate-cfa",
+    "raw/compare_file1",
+    "raw/compare_file2",
+    "raw/compare-files",
+    // Ancestral Roots and yFull read a microarray or cFASTA file through RAW's inputs.
     "admixture/chip_file",
-    "admixture/dfasta_path",
-    "yfull/dfasta_path",
+    "admixture/cfasta_path",
+    "yfull/cfasta_path",
     // Owner request: Y Tree and Mito tree selectors are available in Basic mode.
     "info-bam/haplogrep_tree",
   ]);

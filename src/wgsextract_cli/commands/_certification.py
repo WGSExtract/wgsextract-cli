@@ -74,7 +74,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         "inspect": tested(
             "2026-11-25",
             "test_info.py",
-            "BAM/CRAM, FASTQ, VCF/gVCF/BCF and dFASTA inspection checked on fixtures.",
+            "BAM/CRAM, FASTQ, VCF/gVCF/BCF and cFASTA inspection checked on fixtures.",
         ),
         "inspect build": tested(
             "2026-11-25",
@@ -325,12 +325,12 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         "consensus to-gvcf": tested(
             "2026-11-30",
             "test_raw_diploid_fasta.py",
-            "Diploid .dfna-to-gVCF reconstruction, M5/LN verification, haploid contig support, and full round-trip fidelity checked on synthetic and multi-contig fake genomes.",
+            "Diploid .cfa-to-gVCF reconstruction, M5/LN verification, haploid contig support, and full round-trip fidelity checked on synthetic and multi-contig fake genomes.",
         ),
-        "consensus dfasta": tested(
+        "consensus cfasta": tested(
             "2026-11-30",
             "test_raw_diploid_fasta.py",
-            "gVCF-to-.dfna conversion covering IUPAC het SNVs, BDHV het deletions, homozygous deletions, insertion contigs, ref-N vs unread '.', and header M5/LN checked on synthetic and multi-contig fake genomes.",
+            "gVCF-to-.cfa conversion covering IUPAC het SNVs, BDHV het deletions, homozygous deletions, insertion contigs, ref-N vs unread '.', and header M5/LN checked on synthetic and multi-contig fake genomes.",
         ),
         "consensus mt": tested(
             "2026-11-25",
@@ -339,13 +339,13 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
         "consensus compare": tested(
             "2026-12-07",
-            "test_raw_dfasta_compare.py",
-            "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
+            "test_raw_cfasta_compare.py",
+            "Pairwise cFASTA-vs-cFASTA (SNVs, deletions, insertion contigs, regions) and cFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
         ),
         "consensus phase": tested(
             "2026-12-07",
-            "test_raw_dfasta_phase.py",
-            "Mendelian trio and duo phasing of child .dfna into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
+            "test_raw_cfasta_phase.py",
+            "Mendelian trio and duo phasing of child .cfa into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
         ),
     },
     "annotate": {
@@ -857,7 +857,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         "library facts detect-sex": tested(
             "2026-12-16",
             "test_sample_detect_sex.py",
-            "Fast local sex detection across BAM/CRAM, VCF, microarray raw and dFASTA checked.",
+            "Fast local sex detection across BAM/CRAM, VCF, microarray raw and cFASTA checked.",
         ),
         "library examples": experimental(
             "2026-11-25",

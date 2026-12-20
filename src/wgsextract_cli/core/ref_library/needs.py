@@ -37,7 +37,7 @@ GENOME_COMMANDS = frozenset(
         "methylation pileup",
         "microarray make",
         "qc contamination",
-        "consensus dfasta",
+        "consensus cfasta",
         "health cyp2d6",
         "health repeats",
         "call all",
@@ -772,14 +772,14 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
             if build not in trees.BUILDS and is_vcf_path(input_path):
                 build = canonical_build(get_vcf_build(input_path))
             if build not in trees.BUILDS:
-                from wgsextract_cli.core.dfasta import (
-                    DiploidFastaReader,
-                    is_dfasta_path,
+                from wgsextract_cli.core.cfasta import (
+                    ConsensusFastaReader,
+                    is_cfasta_path,
                 )
 
-                if is_dfasta_path(input_path):
+                if is_cfasta_path(input_path):
                     try:
-                        with DiploidFastaReader(input_path) as reader:
+                        with ConsensusFastaReader(input_path) as reader:
                             build = canonical_build(reader.build)
                     except OSError:
                         pass

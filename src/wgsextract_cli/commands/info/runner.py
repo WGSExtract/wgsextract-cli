@@ -445,7 +445,7 @@ _KIND_COMMANDS = {
     "vcf": "inspect",
     "microarray": "microarray identify",
     "fasta": "ref check",
-    "dfasta": "inspect",
+    "cfasta": "inspect",
 }
 
 

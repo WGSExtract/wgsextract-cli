@@ -43,6 +43,7 @@ export type DesktopSettings = {
   bundleWorkspace: string;
   allowedRoots?: string[];
   allowedRootLabels?: string[];
+  allowedRootsAccessOnly?: boolean;
   rootsRestartRequired?: boolean;
   workspaceRevision?: string;
   setupRevision?: number;

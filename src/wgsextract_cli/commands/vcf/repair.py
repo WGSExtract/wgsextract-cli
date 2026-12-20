@@ -549,11 +549,80 @@ def _report(
     return repairs
 
 
+_DELLY_RDCN_INT_HEADER = "##FORMAT=<ID=RDCN,Number=1,Type=Integer,"
+_DELLY_RDCN_FLOAT_HEADER = "##FORMAT=<ID=RDCN,Number=1,Type=Float,"
+
+
+def repair_delly_vcf_file(params: VcfRepairParams) -> None:
+    """Repair Delly VCF/BCF headers where FORMAT/RDCN is declared Type=Integer
+    even though records carry floating-point copy-number values, and write an
+    indexed BGZF ``<stem>_repaired.vcf.gz``."""
+    from wgsextract_cli.core.atomic_output import safe_output
+    from wgsextract_cli.core.output_location import single_output_path
+    from wgsextract_cli.core.paths import absolute_path, same_path
+    from wgsextract_cli.core.ref_library.assets import input_stem
+    from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+
+    verify_dependencies(["bcftools", "tabix"])
+    vcf_in = str(absolute_path(require_vcf_input(params)))
+    verify_paths_exist({"VCF": vcf_in})
+    out_vcf = single_output_path(
+        vcf_in, params.output, params.outdir, f"{input_stem(vcf_in)}_repaired.vcf.gz"
+    )
+    if same_path(out_vcf, vcf_in):
+        raise WGSExtractError(f"Output {out_vcf} would overwrite the input VCF.")
+    Path(out_vcf).parent.mkdir(parents=True, exist_ok=True)
+    header = run_command(
+        ["bcftools", "view", "-h", "--no-version", vcf_in], capture_output=True
+    ).stdout
+    repaired = _DELLY_RDCN_INT_HEADER in header
+    with tempfile.TemporaryDirectory(dir=Path(out_vcf).parent) as work:
+        hdr_file = Path(work, "fixed.hdr")
+        hdr_file.write_text(
+            header.replace(_DELLY_RDCN_INT_HEADER, _DELLY_RDCN_FLOAT_HEADER),
+            encoding="utf-8",
+            newline="\n",
+        )
+        with safe_output(out_vcf) as staged:
+            if vcf_in.lower().endswith((".vcf.gz", ".vcf.bgz")):
+                run_command(
+                    ["bcftools", "reheader", "-h", str(hdr_file), "-o", staged, vcf_in]
+                )
+            else:
+                reheaded = str(Path(work, "reheaded.vcf"))
+                run_command(
+                    [
+                        "bcftools",
+                        "reheader",
+                        "-h",
+                        str(hdr_file),
+                        "-o",
+                        reheaded,
+                        vcf_in,
+                    ]
+                )
+                run_command(["bcftools", "view", "-Oz", "-o", staged, reheaded])
+    ensure_vcf_indexed(out_vcf)
+    result = current_result()
+    result.add_input(vcf_in, "vcf_input")
+    result.add_output(out_vcf, "repaired_vcf", sources=[vcf_in])
+    if repaired:
+        human_output(
+            f"Repaired Delly FORMAT/RDCN header (Integer -> Float) and wrote {out_vcf}."
+        )
+    else:
+        human_output(
+            f"No Delly FORMAT/RDCN Integer header found; wrote indexed copy to {out_vcf}."
+        )
+
+
 def run_repair(params: VcfRepairParams) -> None:
     if params.source == "ftdna":
         from wgsextract_cli.commands.repair import repair_ftdna_vcf_file
 
         repair_ftdna_vcf_file(params)
+    elif params.source == "delly":
+        repair_delly_vcf_file(params)
     else:
         run_prepare(params)
 

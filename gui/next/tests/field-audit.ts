@@ -86,7 +86,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   vep_cache: "VEP cache folder",
   vep_version: "Ensembl release",
   verify: "Verify an existing companion index instead of rebuilding it",
-  verify_md5: "Verify .dfna contig [M5=...] checksums against --ref",
+  verify_md5: "Verify .cfa contig [M5=...] checksums against --ref",
   workspace: "Sample workspace folder",
   y_scope: "Y contigs to read",
   ybrowse: "Call installed yBrowse targets",

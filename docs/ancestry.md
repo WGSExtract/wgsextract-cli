@@ -150,7 +150,7 @@ hosts, request data and the `allow_reference_downloads` config setting.
 | :--- | :--- | :--- |
 | BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods at a read error rate fitted to the sample | Low coverage gives wider intervals and little bias (see [Accuracy](#accuracy)); the smallest shares can drop to zero. Needs its index, and the reference FASTA for a CRAM. |
 | VCF | the sample's calls (REF and the site's ALT; site- or sample-filtered (`FORMAT/FT`) and other-allele calls are unknown) | `--sample` picks one sample of a multi-sample VCF. A gVCF is read through its reference evidence (below). |
-| Diploid FASTA (`.dfna.gz`) | the base at each site, as `consensus dfasta` wrote it: a concrete base is homozygous, an IUPAC two-base code heterozygous, `N` or a deletion is missing | Needs its `.fai` (and `.gzi`). Made from a gVCF (as `ancestry admixture` does for a BAM/CRAM), it tells hom-ref from unread at every site, unlike a variants-only VCF; one made from a variants-only VCF reads every uncalled site as hom-ref. See [diploid-consensus-fasta.md](diploid-consensus-fasta.md). |
+| Consensus FASTA (`.cfa.gz`) | the base at each site, as `consensus cfasta` wrote it: a concrete base is homozygous, an IUPAC two-base code heterozygous, `N` or a deletion is missing | Needs its `.fai` (and `.gzi`). Made from a gVCF (as `ancestry admixture` does for a BAM/CRAM), it tells hom-ref from unread at every site, unlike a variants-only VCF; one made from a variants-only VCF reads every uncalled site as hom-ref. See [consensus-fasta.md](consensus-fasta.md). |
 | Microarray raw data | the genotypes at the chip's markers that are reference sites | 23andMe, AncestryDNA, FTDNA, MyHeritage and similar layouts (`.txt`, `.csv`, `.zip`, `.gz`). Uses an exact chip coordinate match, `--build`, the declared build, or GRCh37/GRCh38 position matches, in that order. |
 
 Known reverse-strand probes are corrected for detected chip revisions.
@@ -310,7 +310,7 @@ shares, with intervals, in the table and on the card.
 measurements.
 
 ```sh
-wgsextract ancestry admixture --input me.dfna.gz --paint continental
+wgsextract ancestry admixture --input me.cfa.gz --paint continental
 wgsextract ancestry admixture --input me.cram --paint continental
 wgsextract ancestry admixture --input 23andme_raw.txt --paint continental
 ```
@@ -330,17 +330,17 @@ It needs **no phasing**, so the two tracks of a chromosome are "one copy" and
 which colour sits on which track is arbitrary. The tracks are ordered so that
 a colour carries on across a change on the other track.
 
-**Inputs go through the diploid FASTA.** Painting reads a BAM/CRAM or a gVCF
-through the sample's diploid FASTA (`<stem>.dfna.gz`): BAM/CRAM → gVCF →
-dFASTA, or gVCF → dFASTA, as `consensus dfasta` makes it. An existing
-`<stem>.dfna.gz` in the output folder or beside the input is reused.
+**Inputs go through the consensus FASTA.** Painting reads a BAM/CRAM or a gVCF
+through the sample's consensus FASTA (`<stem>.cfa.gz`): BAM/CRAM → gVCF →
+cFASTA, or gVCF → cFASTA, as `consensus cfasta` makes it. An existing
+`<stem>.cfa.gz` in the output folder or beside the input is reused.
 Otherwise it is made first, which takes as long as calling the gVCF, often
 an hour or more for a 30x genome, and kept for later runs. With `--paint`,
-the mixture shares of that run come from the dFASTA too. A dFASTA, an
+the mixture shares of that run come from the cFASTA too. A cFASTA, an
 ordinary VCF or a microarray file is read directly. So is a BAM/CRAM whose
 autosomes are below the depth diploid calls need (`qc_min_diploid_depth`, 15x;
 see [genotype-qc.md](genotype-qc.md)): its calls would miss alleles, so both
-the shares and the painting use its reads' genotype likelihoods, and no dFASTA
+the shares and the painting use its reads' genotype likelihoods, and no cFASTA
 is made. Setting it to 0 turns this off as well as the low-depth warnings.
 Painting from shallow reads hasn't been benchmarked.
 

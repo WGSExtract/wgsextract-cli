@@ -27,7 +27,7 @@ const (
 	alignmentHeaderLimit int64 = 2 << 20   // 2 MiB (matches _ALIGNMENT_HEADER_LIMIT in library_readiness.py)
 	vcfHeaderLimit       int64 = 256 << 10 // 256 KiB (matches _HEADER_LIMIT in library_readiness.py)
 	rawHeaderLimit       int64 = 4096      // 4 KiB head sniff for microarray files
-	dfastaHeaderLimit    int64 = 8192      // 8 KiB head peek for .dfna files
+	cfastaHeaderLimit    int64 = 8192      // 8 KiB head peek for .cfa files
 )
 
 type suffixKindRule struct {
@@ -43,7 +43,7 @@ var suffixKindRules = []suffixKindRule{
 	{KindVCF, []string{".vcf", ".vcf.gz", ".vcf.bgz"}},
 	{KindFASTQ, []string{".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz"}},
 	{KindRAW, []string{".raw", ".raw.gz"}},
-	{KindDFASTA, []string{".dfna", ".dfna.gz", ".dfna.bgz"}},
+	{KindCFASTA, []string{".cfa", ".cfa.gz", ".cfa.bgz", ".bfa", ".bfa.gz", ".bfa.bgz"}},
 }
 
 var (
@@ -103,7 +103,7 @@ var (
 
 	deepVariantSourceRe  = regexp.MustCompile(`(?im)^##source="?DeepVariant(?:["\s-]|$)`)
 	deepVariantVersionRe = regexp.MustCompile(`(?im)^##DeepVariant_version="?v?([0-9]{1,4}(?:\.[0-9]{1,4}){0,3})"?\s*$`)
-	dfastaModifierRe     = regexp.MustCompile(`\[([^=\]]+)=([^\]]*)\]`)
+	cfastaModifierRe     = regexp.MustCompile(`\[([^=\]]+)=([^\]]*)\]`)
 
 	callerNames = map[string]string{
 		"deepvariant": "DeepVariant",
@@ -218,8 +218,8 @@ func inspectChildFile(parentFD *os.File, parentName, name string, meta confined.
 			result = inspectVCF(f, suffixKind, lower, fmeta.Size)
 		case KindFASTQ:
 			result = inspectFASTQ(f)
-		case KindDFASTA:
-			result = inspectDFASTA(f, lower)
+		case KindCFASTA:
+			result = inspectCFASTA(f, lower)
 		case KindRAW:
 			result = inspectRawFile(f, parentName, name, fmeta.Size)
 		default:
@@ -377,8 +377,8 @@ func inspectFASTQ(f *os.File) inspectedFile {
 	return res
 }
 
-func inspectDFASTA(f *os.File, lowerName string) inspectedFile {
-	res := inspectedFile{Kind: KindDFASTA}
+func inspectCFASTA(f *os.File, lowerName string) inspectedFile {
+	res := inspectedFile{Kind: KindCFASTA}
 	compressed := strings.HasSuffix(lowerName, ".gz") || strings.HasSuffix(lowerName, ".bgz")
 	if !compressed {
 		res.Indexable = true
@@ -398,19 +398,29 @@ func inspectDFASTA(f *os.File, lowerName string) inspectedFile {
 	}
 
 	if n >= 2 && magic[0] == 0x1f && magic[1] == 0x8b {
-		gz, err := gzip.NewReader(io.LimitReader(f, dfastaHeaderLimit*4+4096))
+		gz, err := gzip.NewReader(io.LimitReader(f, cfastaHeaderLimit*4+4096))
 		if err != nil {
 			res.Indexable = false
 			return res
 		}
 		res.Indexable = isBGZFExtraBytes(gz.Header.Extra)
-		headBytes, _ = io.ReadAll(io.LimitReader(gz, dfastaHeaderLimit))
+		headBytes, _ = io.ReadAll(io.LimitReader(gz, cfastaHeaderLimit))
 		_ = gz.Close()
 	} else {
-		headBytes, _ = io.ReadAll(io.LimitReader(f, dfastaHeaderLimit))
+		headBytes, _ = io.ReadAll(io.LimitReader(f, cfastaHeaderLimit))
 	}
 
-	name, mods, ok := parseFirstFASTAHeader(string(headBytes))
+	var name string
+	var mods map[string]string
+	var ok bool
+	if len(headBytes) >= 12 && bytes.Equal(headBytes[:4], []byte{'B', 'F', 'A', 0x01}) {
+		hlen := int(binary.LittleEndian.Uint32(headBytes[8:12]))
+		if hlen > 0 && 12+hlen <= len(headBytes) {
+			name, mods, ok = parseFirstFASTAHeader(">" + string(headBytes[12:12+hlen]))
+		}
+	} else {
+		name, mods, ok = parseFirstFASTAHeader(string(headBytes))
+	}
 	if !ok {
 		return res
 	}
@@ -769,7 +779,7 @@ func parseFirstFASTAHeader(chunk string) (name string, modifiers map[string]stri
 		}
 		n, rest, _ := strings.Cut(text, " ")
 		mods := make(map[string]string)
-		for _, m := range dfastaModifierRe.FindAllStringSubmatch(rest, -1) {
+		for _, m := range cfastaModifierRe.FindAllStringSubmatch(rest, -1) {
 			mods[strings.TrimSpace(m[1])] = strings.TrimSpace(m[2])
 		}
 		return n, mods, true
@@ -795,7 +805,7 @@ func isBGZFExtraBytes(extra []byte) bool {
 // indexCandidateNames returns candidate index sidecar filenames in the same directory
 // matching core/artifact_facts.py:index_paths().
 func indexCandidateNames(fileName string, kind FileKind) []string {
-	if kind == KindDFASTA {
+	if kind == KindCFASTA {
 		out := []string{fileName + ".fai"}
 		lower := strings.ToLower(fileName)
 		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
@@ -837,7 +847,7 @@ func indexCandidateNames(fileName string, kind FileKind) []string {
 // evaluateIndexReadiness computes readiness.index ("present", "stale", "missing")
 // using already-observed sibling index stamps from the same confined directory.
 func evaluateIndexReadiness(fileName string, kind FileKind, fileMtimeNs int64, siblingIndexes map[string]FileStamp) string {
-	if kind == KindDFASTA {
+	if kind == KindCFASTA {
 		fai, ok := siblingIndexes[fileName+".fai"]
 		if !ok {
 			return "missing"

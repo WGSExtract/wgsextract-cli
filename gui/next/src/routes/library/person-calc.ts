@@ -29,7 +29,7 @@ const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
 ]);
 
 const ALIGNMENT_PATH_RE = /\.(?:bam|cram|sam)$/i;
-const DFASTA_PATH_RE = /\.(?:fa|fasta|fna|dfna)(?:\.(?:gz|bgz))?$/i;
+const CFASTA_PATH_RE = /\.(?:fa|fasta|fna|cfa)(?:\.(?:gz|bgz))?$/i;
 
 export type PersonCalcOnlineOnly = RepairOnlineOnly;
 
@@ -68,7 +68,7 @@ export function personCalcParams(op: PersonCalcOp, inputPath: string, extraParam
   const input = inputPath.trim();
   if (op === "inspect") {
     if (ALIGNMENT_PATH_RE.test(input)) return { input, detailed: false, cache: false };
-    if (DFASTA_PATH_RE.test(input)) return { input, detailed: false };
+    if (CFASTA_PATH_RE.test(input)) return { input, detailed: false };
     return { input };
   }
   if (op === "qc/coverage") return { input };

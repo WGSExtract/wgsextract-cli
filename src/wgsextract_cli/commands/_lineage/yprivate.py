@@ -25,7 +25,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.genotype_qc import CHR_Y, warn_low_depth
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
     read_fai_lengths,
@@ -59,7 +59,7 @@ from wgsextract_cli.core.y_lineage_gate import (
 )
 
 from .._extract_poz import poz_intervals, y_build
-from .dfasta_yprivate import resolve_dfasta_y_reference, select_dfasta_y_calls
+from .cfasta_yprivate import resolve_cfasta_y_reference, select_cfasta_y_calls
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".bcf")
 EXCESS_CANDIDATES = 50
@@ -459,12 +459,12 @@ def run_y_private(params: YPrivateParams) -> None:
     verify_paths_exist({"--input": input_file})
     lower = input_file.lower()
     is_vcf = lower.endswith(VCF_SUFFIXES)
-    is_dfasta = is_dfasta_path(input_file)
+    is_cfasta = is_cfasta_path(input_file)
     if not is_vcf and params.sample is not None:
         raise UsageError("--sample requires VCF input.")
-    if not is_vcf and not is_dfasta and not lower.endswith((".bam", ".cram")):
+    if not is_vcf and not is_cfasta and not lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
-            "lineage y-private reads an indexed BAM or CRAM, a dFASTA, or a "
+            "lineage y-private reads an indexed BAM or CRAM, a cFASTA, or a "
             "single-sample VCF/BCF with FORMAT/AD. Align FASTQ with "
             "`wgsextract reads align` first."
         )
@@ -493,7 +493,7 @@ def run_y_private(params: YPrivateParams) -> None:
     ref: str | None = None
     sample = None
     input_header: str | None = None
-    dfasta_build: str | None = None
+    cfasta_build: str | None = None
     if is_vcf:
         header_text = _vcf_header(input_file)
         input_header = header_text
@@ -506,9 +506,9 @@ def run_y_private(params: YPrivateParams) -> None:
             )
         contigs = sequence_lengths(header_text)
         chr_y = _y_contig(list(contigs), vcf=input_file)
-    elif is_dfasta:
-        with DiploidFastaReader(input_file) as reader:
-            dfasta_build = reader.build
+    elif is_cfasta:
+        with ConsensusFastaReader(input_file) as reader:
+            cfasta_build = reader.build
             if reader.contig_lengths:
                 contigs = dict(reader.contig_lengths)
             else:
@@ -535,7 +535,7 @@ def run_y_private(params: YPrivateParams) -> None:
         chr_y,
         params.build,
         header=input_header,
-        metadata_build=dfasta_build,
+        metadata_build=cfasta_build,
     )
 
     library = _marker_library(params.ref, build)
@@ -561,14 +561,14 @@ def run_y_private(params: YPrivateParams) -> None:
         assert lib is not None
         lib.verify_fasta()
         resolved_ref = (
-            resolve_dfasta_y_reference(lib.fasta, params.ref, input_file)
-            if is_dfasta
+            resolve_cfasta_y_reference(lib.fasta, params.ref, input_file)
+            if is_cfasta
             else lib.fasta
         )
         ref = require_reference(
             resolved_ref,
             "Y private-SNP calling",
-            None if is_dfasta else input_file,
+            None if is_cfasta else input_file,
         )
         ref_lengths = read_fai_lengths(ref)
         ref_y_len = ref_lengths.get(chr_y) or next(
@@ -579,7 +579,7 @@ def run_y_private(params: YPrivateParams) -> None:
                 f"The reference FASTA's {chr_y} doesn't match the input's "
                 f"({contigs[chr_y]:,} bp); pass the FASTA it was aligned to."
             )
-        if not is_dfasta:
+        if not is_cfasta:
             warn_low_depth(
                 input_file,
                 {CHR_Y},
@@ -589,12 +589,12 @@ def run_y_private(params: YPrivateParams) -> None:
             )
         result.set_reference(ref, build)
 
-    if is_dfasta:
+    if is_cfasta:
         warn(
-            "y_private_dfasta_no_depth",
-            "dFASTA inputs do not store per-site QUAL or FORMAT/AD read counts; "
+            "y_private_cfasta_no_depth",
+            "cFASTA inputs do not store per-site QUAL or FORMAT/AD read counts; "
             "quality, alt-read, and allele-fraction gates were not re-applied "
-            "beyond the thresholds used when the dFASTA was created. Verify "
+            "beyond the thresholds used when the cFASTA was created. Verify "
             "candidates against the source BAM/VCF.",
         )
 
@@ -602,22 +602,22 @@ def run_y_private(params: YPrivateParams) -> None:
     mask_bases = sum(end - start for start, end in intervals)
     filters: dict[str, Any] = {
         "variant_types": "SNVs only (indels and MNPs are not reported)",
-        "order": ["filter"] if is_dfasta else ["filter", "qual", "alt_reads", "af"],
+        "order": ["filter"] if is_cfasta else ["filter", "qual", "alt_reads", "af"],
         "filter": "FILTER is PASS or missing",
-        "min_qual": None if is_dfasta else params.min_qual,
-        "min_alt_reads": None if is_dfasta else params.min_alt_reads,
-        "min_af": None if is_dfasta else params.min_af,
+        "min_qual": None if is_cfasta else params.min_qual,
+        "min_alt_reads": None if is_cfasta else params.min_alt_reads,
+        "min_af": None if is_cfasta else params.min_af,
         "af": (
-            "not available on dFASTA (pre-filtered at dFASTA creation)"
-            if is_dfasta
+            "not available on cFASTA (pre-filtered at cFASTA creation)"
+            if is_cfasta
             else "ALT reads over the reads of every allele in FORMAT/AD; a call "
             "missing any AD value fails"
         ),
-        "min_mapq": None if (is_vcf or is_dfasta) else params.min_mapq,
-        "base_quality": None if (is_vcf or is_dfasta) else params.base_quality,
+        "min_mapq": None if (is_vcf or is_cfasta) else params.min_mapq,
+        "base_quality": None if (is_vcf or is_cfasta) else params.base_quality,
         "mapping": (
-            "as applied when the dFASTA was created (no per-site QUAL/AD)"
-            if is_dfasta
+            "as applied when the cFASTA was created (no per-site QUAL/AD)"
+            if is_cfasta
             else "as applied by the VCF's caller (not re-checked)"
             if is_vcf
             else "reads below min_mapq and bases below base_quality are not counted"
@@ -644,9 +644,9 @@ def run_y_private(params: YPrivateParams) -> None:
         if is_vcf:
             assert sample is not None
             _select_vcf(input_file, bed, calls_path, sample)
-        elif is_dfasta:
+        elif is_cfasta:
             assert ref is not None
-            select_dfasta_y_calls(input_file, ref, chr_y, intervals, calls_path)
+            select_cfasta_y_calls(input_file, ref, chr_y, intervals, calls_path)
         else:
             assert ref is not None
             slice_regions = (
@@ -711,7 +711,7 @@ def run_y_private(params: YPrivateParams) -> None:
             if frozenset((call.ref, call.alt)) in alleles:
                 counts["known"] += 1
                 continue
-            gate = _failed_gate(call, params, skip_depth_gates=is_dfasta)
+            gate = _failed_gate(call, params, skip_depth_gates=is_cfasta)
             if gate:
                 counts[f"failed_{gate}"] += 1
                 continue
@@ -724,7 +724,7 @@ def run_y_private(params: YPrivateParams) -> None:
                     "qual": call.qual,
                     "depth": call.depth,
                     "alt_reads": call.alt_reads,
-                    "af": None if is_dfasta else round(call.af, 4),
+                    "af": None if is_cfasta else round(call.af, 4),
                     "note": OTHER_ALLELE if alleles else "",
                 }
             )
@@ -743,8 +743,8 @@ def run_y_private(params: YPrivateParams) -> None:
             f"Callable mask: {MASK['name']}, {mask_bases:,} bp of "
             f"{BUILD_NAMES[build]} chrY. {MASK['scope']}",
             (
-                "Filters: dFASTA pre-filtered calls (no per-site QUAL/AD); SNVs only."
-                if is_dfasta
+                "Filters: cFASTA pre-filtered calls (no per-site QUAL/AD); SNVs only."
+                if is_cfasta
                 else "Filters, in order: FILTER PASS or missing; QUAL >= "
                 f"{params.min_qual:g}; ALT reads >= {params.min_alt_reads}; "
                 f"ALT fraction >= {params.min_af:g}; SNVs only."
@@ -796,7 +796,7 @@ def run_y_private(params: YPrivateParams) -> None:
     for row in candidates:
         note = f" ({row['note']})" if row["note"] else ""
         reads_text = (
-            "(dFASTA, no per-site AD)"
+            "(cFASTA, no per-site AD)"
             if row["alt_reads"] is None
             else f"reads {row['alt_reads']}/{row['depth']}"
         )

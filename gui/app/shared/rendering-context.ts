@@ -50,6 +50,16 @@ function valuesForUIMode(state: StateLike): { fieldValues: ValueMap; checkedOpti
     const fieldValues: ValueMap = { ...(state.fieldValues ?? {}) };
     const configValues: ValueMap = { ...(state.configValues ?? {}) };
     const checked: CheckedOptionsInput = { ...(state.checkedOptions ?? {}) };
+    if (state.manifest) {
+        for (const control of allControls(state.manifest)) {
+            if (control.kind === "dropdown" && (fieldValues[control.id] == null || fieldValues[control.id] === "")) {
+                const def = controlDefaultValue(control);
+                if (def) {
+                    fieldValues[control.id] = def;
+                }
+            }
+        }
+    }
     if (normalizeUIMode(state.uiMode) === "basic" && state.manifest) {
         const hidden = basicModeHiddenInputs(state.manifest);
         for (const [id, control] of hidden.controls) {

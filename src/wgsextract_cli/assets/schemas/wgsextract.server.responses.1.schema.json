@@ -827,7 +827,7 @@
             "gVCF",
             "FASTQ",
             "RAW",
-            "dFASTA",
+            "cFASTA",
             "unknown"
           ]
         },
@@ -1169,7 +1169,7 @@
                 "gVCF",
                 "FASTQ",
                 "RAW",
-                "dFASTA",
+                "cFASTA",
                 "unknown"
               ]
             },

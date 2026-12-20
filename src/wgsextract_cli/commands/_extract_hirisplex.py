@@ -39,8 +39,8 @@ from wgsextract_cli.core.microarray.raw_parse import (
     parse_raw_file,
     raw_stem,
 )
-from wgsextract_cli.core.raw.diploid_codes import decode_insertion_seq
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.consensus_codes import decode_insertion_seq
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.reference_evidence_records import reference_depth
@@ -160,8 +160,8 @@ def _microarray_calls(
     return build, {rsid: _consensus(values) for rsid, values in calls.items()}
 
 
-def _dfasta_calls(params: HirisPlexParams, path: Path) -> tuple[str, dict[str, Call]]:
-    with DiploidFastaReader(path) as reader:
+def _cfasta_calls(params: HirisPlexParams, path: Path) -> tuple[str, dict[str, Call]]:
+    with ConsensusFastaReader(path) as reader:
         build = _choose_build(params, reader.build)
         sites = reader.fetch_sites(
             [
@@ -631,7 +631,7 @@ def run_hirisplex(params: HirisPlexParams) -> None:
     verify_paths_exist({"--input": path})
     is_variant = is_vcf_path(path)
     is_alignment = path.suffix.lower() in {".bam", ".cram"}
-    is_dfasta = is_dfasta_path(path)
+    is_cfasta = is_cfasta_path(path)
     if params.sample is not None and not is_variant:
         raise UsageError("--sample can only be used with a VCF/BCF.")
     outdir = params.output_folder()
@@ -644,8 +644,8 @@ def run_hirisplex(params: HirisPlexParams) -> None:
             build, calls = _vcf_calls(params, path, work)
         elif is_alignment:
             build, calls = _alignment_calls(params, path, work)
-        elif is_dfasta:
-            build, calls = _dfasta_calls(params, path)
+        elif is_cfasta:
+            build, calls = _cfasta_calls(params, path)
         else:
             build, calls = _microarray_calls(params, path)
 
@@ -658,7 +658,7 @@ def run_hirisplex(params: HirisPlexParams) -> None:
             (low_coverage if call.low_coverage else missing).append(marker.rsid)
         values.append("NA" if call.dosage is None else call.dosage)
     stem = (
-        input_stem(path) if is_variant or is_alignment or is_dfasta else raw_stem(path)
+        input_stem(path) if is_variant or is_alignment or is_cfasta else raw_stem(path)
     )
     destination = outdir / f"{stem}_hirisplex-s.csv"
     output = io.StringIO(newline="")

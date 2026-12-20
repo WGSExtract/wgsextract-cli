@@ -453,6 +453,7 @@
         "iconOnly": { "type": "boolean", "default": false },
         "placement": { "type": "string", "enum": ["leading", "trailing"], "default": "trailing", "description": "A list's row action: leading shows it before the row's first column (a Select button beside the name), trailing in the actions column at the end." },
         "afterControl": { "type": "string", "minLength": 1, "description": "A section action: the id of the section's control it is shown right after (the field it acts on), instead of below all the controls. While that control is hidden, the action shows below the controls." },
+        "inControlHeader": { "type": "string", "minLength": 1, "description": "A section action: the id of a libraryList control in whose header bar it is shown inline, instead of below all the controls." },
         "row": {
           "type": "integer",
           "minimum": 1,

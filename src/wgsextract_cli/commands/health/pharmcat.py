@@ -41,8 +41,8 @@ from wgsextract_cli.core.pharmcat_resources import (
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA as REFERENCE_FASTA
 from wgsextract_cli.core.pharmcat_resources import ensure_reference
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
-from wgsextract_cli.core.raw.dfasta_evidence import extract_dfasta_pgx_gvcf
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.cfasta_evidence import extract_cfasta_pgx_gvcf
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.reference_evidence_records import bcftools_gvcf_header
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
@@ -279,32 +279,32 @@ def run_pharmcat(params: HealthPgxParams) -> None:
 
     verify_dependencies(["bcftools", "tabix", "samtools"])
     input_vcf = require_vcf_input(params)
-    is_dfasta = is_dfasta_path(input_vcf)
+    is_cfasta = is_cfasta_path(input_vcf)
     original_vcf = input_vcf
-    if is_dfasta:
+    if is_cfasta:
         if params.sample is not None:
             raise UsageError("--sample requires VCF input.")
         if params.alignment is not None:
             raise UsageError(
-                "--alignment is not needed for dFASTA input; dFASTA already encodes reference calls."
+                "--alignment is not needed for cFASTA input; cFASTA already encodes reference calls."
             )
-        with DiploidFastaReader(input_vcf) as reader:
+        with ConsensusFastaReader(input_vcf) as reader:
             sample = reader.sample
-            dfasta_build = reader.build
+            cfasta_build = reader.build
         samples = [sample]
     else:
         samples = list_samples(input_vcf)
         sample = samples[vcf_sample_index(samples, params.sample, path=input_vcf)]
-        dfasta_build = None
+        cfasta_build = None
     current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(samples) > 1)
     outdir = str(absolute_path(params.outdir or Path(input_vcf).parent))
     Path(outdir).mkdir(parents=True, exist_ok=True)
     lib = ReferenceLibrary(params.ref, None, input_path=input_vcf)
-    # The library knows the build only when there is one; the VCF/dFASTA contigs
+    # The library knows the build only when there is one; the VCF/cFASTA contigs
     # tell it either way.
-    build = (dfasta_build if is_dfasta else get_vcf_build(input_vcf)) or lib.build
+    build = (cfasta_build if is_cfasta else get_vcf_build(input_vcf)) or lib.build
     if build and "38" not in build:
-        kind_label = "dFASTA" if is_dfasta else "VCF"
+        kind_label = "cFASTA" if is_cfasta else "VCF"
         raise WGSExtractError(
             f"PharmCAT needs a GRCh38 {kind_label}; {input_vcf} is {build}."
         )
@@ -320,20 +320,20 @@ def run_pharmcat(params: HealthPgxParams) -> None:
             raise UsageError("--alignment needs a variants-only VCF, not a gVCF.")
     gvcf = (
         None
-        if is_dfasta or params.alignment is not None
+        if is_cfasta or params.alignment is not None
         else reference_evidence.companion(input_vcf)
     )
     evidence_source = "companion_gvcf" if gvcf is not None else None
     if gvcf is not None:
         current_result().add_input(gvcf, reference_evidence.ROLE)
         logging.info(f"Reference evidence for absent PharmCAT sites: {gvcf}")
-    if not is_dfasta:
+    if not is_cfasta:
         input_vcf = ensure_vcf_prepared(input_vcf)  # bgzipped and indexed
     reference = ensure_reference(directory)
     thresholds = {"min_depth": variant_confidence.thresholds_from(params).min_depth}
     stem = (
         input_stem(input_vcf)
-        if is_dfasta
+        if is_cfasta
         else re.sub(r"\.(vcf(\.b?gz)?|bcf)$", "", Path(input_vcf).name, flags=re.I)
     )
 
@@ -341,19 +341,19 @@ def run_pharmcat(params: HealthPgxParams) -> None:
         dir=scratch_parent(outdir), prefix=".wgse_pharmcat_"
     ) as work:
         logging.info("Preparing the VCF for PharmCAT (its gene regions only)...")
-        if is_dfasta:
+        if is_cfasta:
             warn(
-                "pgx_dfasta_no_depth",
-                "dFASTA inputs do not store per-site DP/GQ; PharmCAT calls reflect "
-                "the thresholds applied when the dFASTA was created.",
+                "pgx_cfasta_no_depth",
+                "cFASTA inputs do not store per-site DP/GQ; PharmCAT calls reflect "
+                "the thresholds applied when the cFASTA was created.",
             )
-            dfasta_gvcf, _ = extract_dfasta_pgx_gvcf(
+            cfasta_gvcf, _ = extract_cfasta_pgx_gvcf(
                 input_vcf,
                 reference,
                 Path(directory, "pharmcat_regions.bed"),
-                Path(work, "dfasta_pgx.g.vcf.gz"),
+                Path(work, "cfasta_pgx.g.vcf.gz"),
             )
-            calls = str(dfasta_gvcf)
+            calls = str(cfasta_gvcf)
             original_vcf = calls
         else:
             calls = input_vcf
@@ -397,8 +397,8 @@ def run_pharmcat(params: HealthPgxParams) -> None:
         prepared = prepare_input(
             calls, directory, reference, work, params, gvcf,
             alignment=alignment, evidence_report=evidence_report,
-            require_depth_gq=not is_dfasta,
-            fact_vcf=None if (is_dfasta or cohort_input) else original_vcf,
+            require_depth_gq=not is_cfasta,
+            fact_vcf=None if (is_cfasta or cohort_input) else original_vcf,
         )  # fmt: skip
         confidence = label_pgx_calls(
             original_vcf,
@@ -461,15 +461,23 @@ def run_pharmcat(params: HealthPgxParams) -> None:
                 Path(outdir, f"{stem}.outside.tsv"), "pharmcat_outside_calls"
             )
 
-    report = str(Path(outdir, f"{stem}.report.html"))
+    from wgsextract_cli.core.output_location import reports_dir_for
+
+    report_dir = reports_dir_for(outdir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report = str(report_dir / f"{stem}.report.html")
     for suffix, role in (
         ("report.html", "pharmcat_report"),
         ("report.json", "pharmcat_report_json"),
         ("phenotype.json", "pharmcat_phenotypes"),
     ):
         if f"{stem}.{suffix}" in generated:
-            current_result().add_output(Path(outdir, f"{stem}.{suffix}"), role)
-    table = str(Path(outdir, f"{stem}.confidence.tsv"))
+            src_report = Path(outdir, f"{stem}.{suffix}")
+            dst_report = report_dir / f"{stem}.{suffix}"
+            if src_report.is_file() and src_report != dst_report:
+                move_file(src_report, dst_report)
+            current_result().add_output(dst_report, role)
+    table = str(report_dir / f"{stem}.confidence.tsv")
     variant_confidence.write_table(
         table, confidence, ("gene", "PGX_STATE"), "Calls in PharmCAT gene regions"
     )

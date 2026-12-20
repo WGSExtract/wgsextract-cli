@@ -172,7 +172,7 @@
     "info-bam.json",
     "extract.json",
     "dna-test-files.json",
-    "dfasta.json",
+    "cfasta.json",
     "yfull.json",
     "admixture.json",
     "fastq.json",

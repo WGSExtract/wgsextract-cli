@@ -15,7 +15,7 @@
       "controls": [
         {
           "id": "yfull_input_source",
-          "label": "controls.dfasta.source.label",
+          "label": "controls.cfasta.source.label",
           "kind": "dropdown",
           "value": "bam_path",
           "options": [
@@ -24,8 +24,12 @@
               "title": "sidebar.groups.bam"
             },
             {
-              "id": "dfasta_path",
-              "title": "options.admixture.source.dfasta.title"
+              "id": "vcf_path",
+              "title": "options.cfasta.source.gvcf.title"
+            },
+            {
+              "id": "cfasta_path",
+              "title": "options.admixture.source.cfasta.title"
             }
           ]
         },
@@ -43,16 +47,30 @@
           ]
         },
         {
-          "id": "dfasta_path",
-          "label": "controls.cli.dfna_fasta_input.label",
+          "id": "vcf_path",
+          "label": "controls.cfasta.vcf_path.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.yfull.dfasta_path.tooltip",
+          "tooltip": "controls.yfull.vcf_path.tooltip",
           "visibleWhen": [
             {
               "placeholder": "yfull_input_source",
-              "equals": "dfasta_path"
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "cfasta_path",
+          "label": "controls.cli.cfa_fasta_input.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.yfull.cfasta_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "yfull_input_source",
+              "equals": "cfasta_path"
             }
           ]
         },

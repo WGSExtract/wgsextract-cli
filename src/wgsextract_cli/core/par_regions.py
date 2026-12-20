@@ -2,7 +2,7 @@
 
 All stored PAR coordinates are 1-based inclusive ``(start, end)`` intervals.
 This module is the single source of truth for PAR1/PAR2 coordinates across
-ploidy resolution, sex inference, microarray parsing/export, diploid FASTA
+ploidy resolution, sex inference, microarray parsing/export, consensus FASTA
 inspection, and bcftools ploidy templates.
 
 X-transposed region (XTR) masking is intentionally excluded.

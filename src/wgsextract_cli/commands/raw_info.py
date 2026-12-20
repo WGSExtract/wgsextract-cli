@@ -1,4 +1,4 @@
-"""dFASTA inspection for ``inspect``: diploid consensus FASTA (``.dfna`` / ``.dfna.gz``)."""
+"""cFASTA inspection for ``inspect``: consensus FASTA (``.cfa`` / ``.cfa.gz``)."""
 
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ from pathlib import Path
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api._specs.inspect import InspectParams
-from wgsextract_cli.commands.consensus.dfasta import _strip_raw_suffixes
+from wgsextract_cli.commands.consensus.cfasta import _strip_raw_suffixes
 from wgsextract_cli.core.atomic_output import publish_output_set
-from wgsextract_cli.core.raw.dfasta_info import analyze_dfasta_file
-from wgsextract_cli.core.raw.dfasta_info_render import (
-    render_dfasta_info_body_html,
-    render_dfasta_info_html,
-    render_dfasta_info_text,
+from wgsextract_cli.core.raw.cfasta_info import analyze_cfasta_file
+from wgsextract_cli.core.raw.cfasta_info_render import (
+    render_cfasta_info_body_html,
+    render_cfasta_info_html,
+    render_cfasta_info_text,
 )
 from wgsextract_cli.core.result_card import set_card_html
 from wgsextract_cli.core.results import current_result, human_output
@@ -21,12 +21,12 @@ from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
 def run_raw_info(params: InspectParams) -> None:
-    """Inspect a diploid consensus FASTA in fast or detailed mode."""
+    """Inspect a consensus FASTA in fast or detailed mode."""
     result = current_result()
     input_path = Path(params.input).expanduser().absolute()
     verify_paths_exist({"--input": str(input_path)})
 
-    summary = analyze_dfasta_file(
+    summary = analyze_cfasta_file(
         input_path,
         detailed=params.detailed,
         ref=params.ref,
@@ -37,22 +37,22 @@ def run_raw_info(params: InspectParams) -> None:
         folder = params.detailed_html_folder()
         folder.mkdir(parents=True, exist_ok=True)
         stem = _strip_raw_suffixes(input_path)
-        html_path = folder / f"{stem}_dfasta_info.html"
+        html_path = folder / f"{stem}_cfasta_info.html"
         with tempfile.TemporaryDirectory(
-            dir=folder, prefix=".wgse_dfasta_info_"
+            dir=folder, prefix=".wgse_cfasta_info_"
         ) as work:
             staged_html = Path(work, html_path.name)
             staged_html.write_text(
-                render_dfasta_info_html(summary, version=__version__),
+                render_cfasta_info_html(summary, version=__version__),
                 encoding="utf-8",
                 newline="\n",
             )
             publish_output_set({staged_html: html_path})
-        result.set_manifest_stem(folder / f"{stem}_dfasta_info")
-        result.add_output(html_path, "dfasta_info_html", kind="html")
+        result.set_manifest_stem(folder / f"{stem}_cfasta_info")
+        result.add_output(html_path, "cfasta_info_html", kind="html")
 
     for issue in summary.integrity_issues:
-        result.warn("dfasta_integrity_issue", issue)
+        result.warn("cfasta_integrity_issue", issue)
 
     result.set_details(summary.to_dict())
     metrics: dict[str, str | int | float | bool | None] = {
@@ -75,5 +75,5 @@ def run_raw_info(params: InspectParams) -> None:
             insertions=summary.totals.insertions,
         )
     result.add_metrics(**metrics)
-    set_card_html(result, render_dfasta_info_body_html(summary))
-    human_output(render_dfasta_info_text(summary))
+    set_card_html(result, render_cfasta_info_body_html(summary))
+    human_output(render_cfasta_info_text(summary))

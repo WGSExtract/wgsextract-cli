@@ -143,32 +143,6 @@
           }
         },
         {
-          "id": "vcf-repair-ftdna",
-          "title": "actions.vcf.variant-calling.vcf-repair-ftdna.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-repair-ftdna.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "vcf",
-              "repair",
-              "--source",
-              "ftdna",
-              "--input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--output",
-                "{{repair_vcf_output}}"
-              ]
-            ]
-          }
-        },
-        {
           "id": "vcf-merge",
           "title": "actions.vcf.vcf-management.vcf-merge.title",
           "tooltip": "actions.vcf.vcf-management.vcf-merge.tooltip",
@@ -195,12 +169,85 @@
               [
                 "--outdir",
                 "{{out_dir}}"
+              ],
+              [
+                "--output",
+                "{{merge_vcf_output}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "vcf-repair-ftdna",
+          "row": 2,
+          "advancedOnly": true,
+          "title": "actions.vcf.variant-calling.vcf-repair-ftdna.title",
+          "tooltip": "actions.vcf.variant-calling.vcf-repair-ftdna.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "repair",
+              "--source",
+              "ftdna",
+              "--input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--output",
+                "{{repair_vcf_output}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "vcf-repair-delly",
+          "row": 2,
+          "advancedOnly": true,
+          "title": "actions.vcf.vcf-management.vcf-repair-delly.title",
+          "tooltip": "actions.vcf.vcf-management.vcf-repair-delly.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "vcf",
+              "repair",
+              "--source",
+              "delly",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--output",
+                "{{repair_vcf_output}}"
               ]
             ]
           }
         }
       ],
       "controls": [
+        {
+          "id": "merge_vcf_output",
+          "label": "controls.vcf.vcf-management.merge_vcf_output.label",
+          "kind": "text",
+          "placeholder": "controls.vcf.vcf-management.merge_vcf_output.placeholder",
+          "tooltip": "controls.vcf.vcf-management.merge_vcf_output.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "vcf_path.extra",
+              "exists": true
+            }
+          ]
+        },
         {
           "id": "repair_vcf_output",
           "label": "controls.cli.repair_vcf_output.label",

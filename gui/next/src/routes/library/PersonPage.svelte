@@ -35,7 +35,7 @@
     derivedFiles,
     fileIssue,
     isAlignment,
-    isDfasta,
+    isCfasta,
     isGeneratedFile,
     isVariant,
     toolFileHref,
@@ -103,10 +103,10 @@
     })
   );
   const outputIds = $derived(new Set(outputs.map(({ id }) => id)));
-  // Keep alignments, calls and dFASTAs available as inputs, even when they are also results.
+  // Keep alignments, calls and cFASTAs available as inputs, even when they are also results.
   const files = $derived(
     person.files
-      .filter((file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file) || isDfasta(file))
+      .filter((file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file) || isCfasta(file))
       .sort(
         (left, right) =>
           Number(isGeneratedFile(left)) - Number(isGeneratedFile(right)) ||
@@ -191,7 +191,7 @@
   const sourceTypes = $derived([
     ...(files.some(isAlignment) ? [text.alignmentSource] : []),
     ...(files.some(isVariant) ? [text.callsSource] : []),
-    ...(files.some(isDfasta) ? ["dFASTA"] : []),
+    ...(files.some(isCfasta) ? ["cFASTA"] : []),
     ...(kinds.has("RAW") ? [text.chipSource] : []),
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);

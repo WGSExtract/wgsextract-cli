@@ -17,11 +17,11 @@ ADMIXTURE allele frequencies at K=7 and K=12 (core/ancestry.py). Inputs:
   genotypes at the chip's markers that are reference sites, with known
   reverse-strand calls corrected and strand-ambiguous dosages omitted
   (_ancestry_microarray.py);
-- a diploid FASTA (.dfna.gz, `consensus dfasta`): its calls at the sites.
+- a consensus FASTA (.cfa.gz, `consensus cfasta`): its calls at the sites.
 
 ``--paint`` also paints each chromosome with local ancestry (_painting.py).
-It reads a BAM/CRAM or gVCF through the sample's diploid FASTA, made first
-when missing (_dfasta.py), except a BAM/CRAM too shallow for diploid calls,
+It reads a BAM/CRAM or gVCF through the sample's consensus FASTA, made first
+when missing (_cfasta.py), except a BAM/CRAM too shallow for diploid calls,
 which is painted from its reads' genotype likelihoods.
 
 See docs/ancestry.md.
@@ -65,7 +65,7 @@ from wgsextract_cli.core.chromosomes import chromosome_aliases, chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.paths import absolute_path, expand_path
-from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_admixture_dosages
+from wgsextract_cli.core.raw.cfasta_ancestry import extract_cfasta_admixture_dosages
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
 )
@@ -103,7 +103,7 @@ from wgsextract_cli.core.working_copies import (
 from wgsextract_cli.policy import default_clinical_disclaimer
 
 from ..health.common import open_alignment
-from . import _dfasta, _painting
+from . import _cfasta, _painting
 from ._ancestry_microarray import microarray_genotypes
 from ._relate_vcf import (
     VARIANTS_ONLY_MAX_REF_RECORDS,
@@ -153,8 +153,8 @@ def _input_kind(path: str) -> str:
     lower = path.lower()
     if lower.endswith((".bam", ".cram")):
         return "alignment"
-    if _dfasta.is_dfasta(path):
-        return "dfasta"
+    if _cfasta.is_cfasta(path):
+        return "cfasta"
     if is_vcf_path(path):
         return "vcf"
     return "microarray"
@@ -670,7 +670,7 @@ def _too_shallow_to_call(
     """Whether the alignment's autosomes are known to be below the depth that
     diploid calls need (qc_min_diploid_depth)."""
     # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
-    # Its download is checked by the route that reads it: reusing a dFASTA doesn't.
+    # Its download is checked by the route that reads it: reusing a cFASTA doesn't.
     fasta = (
         str(resolved_fasta)
         if resolved_fasta is not None
@@ -702,7 +702,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     path = expand_path(params.input)
     verify_paths_exist({"--input": path})
     kind = _input_kind(path)
-    if kind == "dfasta" and params.sample is not None:
+    if kind == "cfasta" and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
     reflib = ancestry_reference.library_for(
         expand_path(params.ref) if params.ref else None
@@ -723,7 +723,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
-    dfasta = path
+    cfasta = path
     if kind == "alignment":
         _require_one_sample(path)
     if (
@@ -733,15 +733,15 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     ):
         logging.info(
             "Painting from the reads' genotype likelihoods: the depth is too low "
-            "for the diploid calls of a dFASTA."
+            "for the diploid calls of a cFASTA."
         )
     elif params.paint and (kind == "alignment" or (kind == "vcf" and is_gvcf(path))):
-        # Painting reads a BAM/CRAM or gVCF through the sample's dFASTA
-        # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
-        dfasta = _dfasta.routed_dfasta(params, path, outdir)
-        kind = "dfasta"
+        # Painting reads a BAM/CRAM or gVCF through the sample's cFASTA
+        # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.cfa.gz when missing).
+        cfasta = _cfasta.routed_cfasta(params, path, outdir)
+        kind = "cfasta"
     elif kind == "alignment":
-        # Non-paint Ancestral Roots reuses a manifest-verified dFASTA for this
+        # Non-paint Ancestral Roots reuses a manifest-verified cFASTA for this
         # exact alignment and resolved reference FASTA when one already exists,
         # and otherwise runs fast targeted panel-site read likelihoods directly
         # instead of calling a full-genome gVCF. Shallow (<15x) alignments and
@@ -750,16 +750,16 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         if resolved_fasta is not None and not _too_shallow_to_call(
             path, outdir, params.ref, resolved_fasta=resolved_fasta
         ):
-            existing = _dfasta.find_existing_dfasta(
+            existing = _cfasta.find_existing_cfasta(
                 path, outdir, ref=resolved_fasta, require_provenance=True
             )
             if existing is not None:
                 logging.info(
-                    f"Reading from the existing diploid FASTA {existing.name}."
+                    f"Reading from the existing consensus FASTA {existing.name}."
                 )
-                result.add_input(existing, _dfasta.ROLE)
-                dfasta = str(existing)
-                kind = "dfasta"
+                result.add_input(existing, _cfasta.ROLE)
+                cfasta = str(existing)
+                kind = "cfasta"
     chip = None
     with (
         tempfile.TemporaryDirectory(
@@ -779,12 +779,12 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
                 )
             if kind == "vcf":
                 return _vcf_genotypes(params, sites, work)
-            if kind == "dfasta":
-                order, dosages, rb, avail = extract_dfasta_admixture_dosages(
-                    dfasta, sites, build_override=params.build
+            if kind == "cfasta":
+                order, dosages, rb, avail = extract_cfasta_admixture_dosages(
+                    cfasta, sites, build_override=params.build
                 )
                 lks = ancestry.hard_call_likelihoods(np.array(dosages, dtype=np.int64))
-                method = f"diploid consensus FASTA calls (positions on {ancestry_reference.BUILDS[rb]})"
+                method = f"consensus FASTA calls (positions on {ancestry_reference.BUILDS[rb]})"
                 return (
                     Genotypes(
                         rows=sites.sites(rb).index[order],

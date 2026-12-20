@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -32,8 +34,9 @@ const (
 )
 
 var (
-	localDataPathRe = regexp.MustCompile(`^/viewer-data/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$`)
-	byteRangeRe     = regexp.MustCompile(`^bytes=([0-9]*)-([0-9]*)$`)
+	localDataPathRe   = regexp.MustCompile(`^/viewer-data/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$`)
+	localCfastaPathRe = regexp.MustCompile(`^/viewer-cfasta/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$`)
+	byteRangeRe       = regexp.MustCompile(`^bytes=([0-9]*)-([0-9]*)$`)
 )
 
 // ByteRange represents a validated HTTP byte range.
@@ -407,6 +410,150 @@ func (fs *FileStore) PrecheckRequest(r *http.Request, pathname string) *auth.HTT
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Viewer files are read-only."}
 	}
+	return nil
+}
+
+// PrecheckCfastaRequest validates the /viewer-cfasta/{sessionID}/{fileID} path, token, and method purely in memory.
+func (fs *FileStore) PrecheckCfastaRequest(r *http.Request, pathname string) *auth.HTTPError {
+	m := localCfastaPathRe.FindStringSubmatch(pathname)
+	if m == nil {
+		return &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	sessionID, fileID := m[1], m[2]
+	supplied := singleHeaderValue(r.Header, TokenHeader)
+
+	fs.mu.Lock()
+	fs.expireLocked()
+	grant := fs.sessions[sessionID]
+	valid := false
+	if grant != nil {
+		_, fileOK := grant.files[fileID]
+		valid = fileOK && auth.ValidAPIToken(supplied, grant.token)
+	}
+	fs.mu.Unlock()
+
+	if !valid {
+		return &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	if r.Method != http.MethodGet {
+		return &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Viewer cFASTA slices are read-only."}
+	}
+	return nil
+}
+
+// ServeCfastaSlice handles GET /viewer-cfasta/{sessionID}/{fileID}?chr=...&start=...&end=...
+// returning a JSON slice of consensus symbols + insertions (or zoomed-out bins).
+func (fs *FileStore) ServeCfastaSlice(w http.ResponseWriter, r *http.Request, pathname string, roots []string, rootKey string) *auth.HTTPError {
+	m := localCfastaPathRe.FindStringSubmatch(pathname)
+	if m == nil {
+		return &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	sessionID, fileID := m[1], m[2]
+	supplied := singleHeaderValue(r.Header, TokenHeader)
+
+	fs.mu.Lock()
+	fs.expireLocked()
+	grant := fs.sessions[sessionID]
+	var (
+		file            grantedFile
+		fileOK          bool
+		faiGranted      *grantedFile
+		gziGranted      *grantedFile
+		trackPath       PathAuthorizer
+		checkOnlineOnly OnlineOnlyFunc
+		tokenOK         bool
+		keyOK           bool
+	)
+	if grant != nil {
+		file, fileOK = grant.files[fileID]
+		trackPath = grant.trackPath
+		checkOnlineOnly = grant.checkOnlineOnly
+		tokenOK = auth.ValidAPIToken(supplied, grant.token)
+		keyOK = grant.rootKey == rootKey
+		if fileOK && tokenOK && keyOK {
+			grant.touched = fs.now()
+			faiPath := file.path + ".fai"
+			gziPath := file.path + ".gzi"
+			for _, candidate := range grant.files {
+				if candidate.path == faiPath {
+					cp := candidate
+					faiGranted = &cp
+				} else if candidate.path == gziPath {
+					cp := candidate
+					gziGranted = &cp
+				}
+			}
+		}
+	}
+	fs.mu.Unlock()
+
+	if grant == nil || !fileOK || !tokenOK || !keyOK {
+		return &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	if r.Method != http.MethodGet {
+		return &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Viewer cFASTA slices are read-only."}
+	}
+
+	q := r.URL.Query()
+	chr := strings.TrimSpace(q.Get("chr"))
+	startVal, err1 := strconv.ParseInt(q.Get("start"), 10, 64)
+	endVal, err2 := strconv.ParseInt(q.Get("end"), 10, 64)
+	if chr == "" || err1 != nil || err2 != nil || startVal < 0 || endVal < startVal {
+		return &auth.HTTPError{Status: http.StatusBadRequest, Message: "Supply valid chr, start, and end parameters."}
+	}
+
+	openVerified := func(gf grantedFile) (*verifiedFile, *auth.HTTPError) {
+		vf, err := openLocalViewerFile(r.Context(), gf.path, trackPath, true, gf.approvedOnlineOnly, checkOnlineOnly)
+		if err != nil {
+			return nil, toHTTPError(mapViewerOpenError(err, gf.path))
+		}
+		meta := vf.meta
+		if !meta.IsRegular || meta.Dev != gf.dev || meta.Ino != gf.ino ||
+			meta.Size != gf.size || meta.MtimeNs != gf.mtimeNs || meta.CtimeNs != gf.ctimeNs {
+			_ = vf.Close()
+			return nil, &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
+		}
+		return vf, nil
+	}
+
+	dataVF, herr := openVerified(file)
+	if herr != nil {
+		return herr
+	}
+	defer dataVF.Close()
+
+	var faiHandle *os.File
+	if faiGranted != nil {
+		vf, fherr := openVerified(*faiGranted)
+		if fherr != nil {
+			return fherr
+		}
+		defer vf.Close()
+		faiHandle = vf.file
+	}
+	var gziHandle *os.File
+	if gziGranted != nil {
+		vf, gherr := openVerified(*gziGranted)
+		if gherr != nil {
+			return gherr
+		}
+		defer vf.Close()
+		gziHandle = vf.file
+	}
+
+	slice, err := ReadCfastaSlice(dataVF.file, dataVF.meta.Size, faiHandle, gziHandle, filepath.Base(file.path), chr, startVal, endVal)
+	if err != nil {
+		return &auth.HTTPError{Status: http.StatusBadRequest, Message: err.Error()}
+	}
+	payload, err := json.Marshal(slice)
+	if err != nil {
+		return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not encode cFASTA slice."}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 	return nil
 }
 

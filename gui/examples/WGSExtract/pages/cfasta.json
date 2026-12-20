@@ -1,0 +1,158 @@
+{
+  "id": "cfasta",
+  "title": "pages.cfasta.title",
+  "summary": "pages.cfasta.summary",
+  "sidebarGroup": "sidebar.groups.tasks",
+  "iconName": "fasta",
+  "textIcon": "🧬",
+  "sections": [
+    {
+      "id": "inputs",
+      "collapsible": false,
+      "title": "sections.info-bam.inputs.title",
+      "iconName": "alignment-import",
+      "textIcon": "📥",
+      "controls": [
+        {
+          "id": "cfasta_input_source",
+          "label": "controls.cfasta.source.label",
+          "kind": "dropdown",
+          "value": "bam_path",
+          "options": [
+            {
+              "id": "bam_path",
+              "title": "sidebar.groups.bam"
+            },
+            {
+              "id": "vcf_path",
+              "title": "options.cfasta.source.gvcf.title"
+            }
+          ]
+        },
+        {
+          "id": "bam_path",
+          "label": "controls.info-bam.inputs.bam_path.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "cfasta_input_source",
+              "equals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "vcf_path",
+          "label": "controls.cfasta.vcf_path.label",
+          "kind": "path",
+          "multiple": true,
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cfasta.vcf_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "cfasta_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "consensus-fasta",
+      "title": "sections.cli.consensus-fasta.title",
+      "subtitle": "sections.cli.cfa-generate.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "cfa_region",
+          "label": "controls.cli.cfa_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.cfa_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "cfa_min_dp",
+          "label": "controls.cli.cfa_min_dp.label",
+          "kind": "text",
+          "tooltip": "controls.cli.cfa_min_dp.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "cfa_min_gq",
+          "label": "controls.cli.cfa_min_gq.label",
+          "kind": "text",
+          "tooltip": "controls.cli.cfa_min_gq.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "cfa_uncalled_ref",
+          "label": "options.cli.cfa_uncalled_ref.title",
+          "kind": "checkboxGroup",
+          "tooltip": "controls.cli.cfa_uncalled_ref.tooltip",
+          "advancedOnly": true,
+          "options": [
+            {
+              "id": "ref",
+              "title": "options.cli.cfa_uncalled_ref.title"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "id": "generate-cfa",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.generate-cfa.title",
+          "tooltip": "actions.cli.generate-cfa.tooltip",
+          "disabledTooltip": "actions.cli.generate-cfa.disabledTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "selectedPath.cfasta_input_source.pathExtension",
+              "in": [
+                "bai",
+                "crai",
+                "tbi",
+                "csi"
+              ]
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "consensus",
+              "cfasta",
+              "--input",
+              "{{selectedPath.cfasta_input_source}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--region",
+                "{{cfa_region}}"
+              ],
+              [
+                "--min-dp",
+                "{{cfa_min_dp}}"
+              ],
+              [
+                "--min-gq",
+                "{{cfa_min_gq}}"
+              ],
+              [
+                "--uncalled",
+                "{{cfa_uncalled_ref}}"
+              ]
+            ]
+          },
+          "primaryInput": "selectedPath.cfasta_input_source"
+        }
+      ]
+    }
+  ]
+}

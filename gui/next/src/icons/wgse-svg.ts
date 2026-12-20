@@ -1,7 +1,7 @@
 import ancestryRaw from "./wgse/ancestry.svg?raw";
 import chromosomeRaw from "./wgse/chromosome.svg?raw";
 import coverageRaw from "./wgse/coverage.svg?raw";
-import dfastaRaw from "./wgse/dfasta.svg?raw";
+import cfastaRaw from "./wgse/cfasta.svg?raw";
 import fastqRaw from "./wgse/fastq.svg?raw";
 import genomeRaw from "./wgse/genome.svg?raw";
 import haplogroupRaw from "./wgse/haplogroup.svg?raw";
@@ -21,7 +21,7 @@ export const wgseIconElements: Readonly<Record<WgseIconName, readonly SvgPrimiti
   ancestry: parseWgseSvg(ancestryRaw),
   chromosome: parseWgseSvg(chromosomeRaw),
   coverage: parseWgseSvg(coverageRaw),
-  dfasta: parseWgseSvg(dfastaRaw),
+  cfasta: parseWgseSvg(cfastaRaw),
   fastq: parseWgseSvg(fastqRaw),
   genome: parseWgseSvg(genomeRaw),
   haplogroup: parseWgseSvg(haplogroupRaw),

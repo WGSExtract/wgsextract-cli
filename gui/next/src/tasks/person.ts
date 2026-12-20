@@ -3,7 +3,7 @@ import { acceptsConversionSource } from "../guided/convert.ts";
 import { acceptsHirisPlex, hirisplexTask } from "../guided/hirisplex-s.ts";
 import { localPath } from "../guided/operations.ts";
 import type { GenomeFile, Person } from "../library.ts";
-import { canMakeDfasta, canMakeDna, canMakeYfull, fileIssue, isAlignment } from "../routes/library/model.ts";
+import { canMakeCfasta, canMakeDna, canMakeYfull, fileIssue, isAlignment } from "../routes/library/model.ts";
 import { sourcePath } from "../tools/context.ts";
 import { taskFits, tasks, type TaskDefinition } from "./registry.ts";
 import { taskHref } from "./routes.ts";
@@ -21,7 +21,7 @@ export function canStartTask(task: TaskDefinition, file: GenomeFile) {
   )
     return false;
   if (task.id === "microarray") return canMakeDna(file);
-  if (task.id === "dfasta") return canMakeDfasta(file);
+  if (task.id === "cfasta") return canMakeCfasta(file);
   if (task.id === "yfull") return canMakeYfull(file);
   if (task.page === "ancestry") return Boolean(ancestrySource(path));
   if (task.page === "convert") return acceptsConversionSource(path);

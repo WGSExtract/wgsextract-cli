@@ -40,7 +40,7 @@ test("wgse icon directory matches the finalized 15-icon set and grammar", () => 
   }
 });
 
-test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () => {
+test("fileTagIcon maps genome, variant, microarray, cFASTA, and FASTQ tags", () => {
   assert.equal(fileTagIcon("BAM"), "genome");
   assert.equal(fileTagIcon("cram"), "genome");
   assert.equal(fileTagIcon("VCF"), "vcf");
@@ -48,7 +48,7 @@ test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () 
   assert.equal(fileTagIcon("BCF"), "vcf");
   assert.equal(fileTagIcon("RAW"), "microarray");
   assert.equal(fileTagIcon("KIT"), "microarray");
-  assert.equal(fileTagIcon("dFASTA"), "dfasta");
+  assert.equal(fileTagIcon("cFASTA"), "cfasta");
   assert.equal(fileTagIcon("FASTQ"), "fastq");
   assert.equal(fileTagIcon("fastq"), "fastq");
   assert.equal(fileTagIcon("UNKNOWN"), undefined);
@@ -65,7 +65,7 @@ test("tool icon mappings cover real catalog entries and finalized icon names", (
     ["coverage", "coverage"],
     ["coverage-sample", "coverage"],
     ["microarray", "microarray"],
-    ["diploid-consensus", "dfasta"],
+    ["consensus-fasta", "cfasta"],
     ["y-chromosome", "y-chromosome"],
     ["mtdna", "mtdna"],
     ["y-haplogroup", "haplogroup"],

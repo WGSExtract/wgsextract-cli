@@ -117,7 +117,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "call/impute",
     "consensus/mt",
     "consensus/apply",
-    "consensus/dfasta",
+    "consensus/cfasta",
     "consensus/to-gvcf",
     "consensus/compare",
     "consensus/phase",

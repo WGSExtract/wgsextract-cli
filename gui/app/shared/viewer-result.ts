@@ -14,5 +14,5 @@ export function viewerResultLocus(document: { metrics?: { locus?: unknown } }, o
 }
 
 export function isViewerTrack(filePath: string): boolean {
-    return /\.(bam|cram|(g\.?vcf|vcf)\.(gz|bgz))$/i.test(filePath);
+    return /\.(bam|cram|(g\.?vcf|vcf)\.(gz|bgz)|(cfa|bfa)(\.gz)?)$/i.test(filePath);
 }

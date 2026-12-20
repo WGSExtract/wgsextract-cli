@@ -63,9 +63,9 @@ function makeFixtureLibrary() {
           },
           {
             id: "f".repeat(64),
-            name: "ada.dfasta.gz",
-            location: "/genomes/ada/ada.dfasta.gz",
-            kind: "dFASTA",
+            name: "ada.cfasta.gz",
+            location: "/genomes/ada/ada.cfasta.gz",
+            kind: "cFASTA",
             size_bytes: 450_000_000,
             status: "ready",
             origin: "generated",
@@ -151,7 +151,7 @@ test(
           assert.match(libraryText ?? "", /FASTQ\s*2 · 77\.8 GB/);
           assert.match(libraryText ?? "", /CRAM \/ BAM\s*2 · 41\.5 GB/);
           assert.match(libraryText ?? "", /VCF \/ gVCF\s*1 · 1\.2 GB/);
-          assert.match(libraryText ?? "", /dFASTA\s*1 · 450 MB/);
+          assert.match(libraryText ?? "", /cFASTA\s*1 · 450 MB/);
           assert.match(libraryText ?? "", /Microarray\s*1 · 27\.4 MB/);
           assert.match(libraryText ?? "", /Total 121 GB/);
           assert.match(libraryText ?? "", /1 online-only/);
@@ -187,7 +187,7 @@ test(
           assert.match(personText ?? "", /FASTQ\s*2 · 77\.8 GB/);
           assert.match(personText ?? "", /CRAM \/ BAM\s*1 · 31\.5 GB/);
           assert.match(personText ?? "", /VCF \/ gVCF\s*1 · 1\.2 GB/);
-          assert.match(personText ?? "", /dFASTA\s*1 · 450 MB/);
+          assert.match(personText ?? "", /cFASTA\s*1 · 450 MB/);
           assert.match(personText ?? "", /Microarray\s*1 · 27\.4 MB/);
           assert.match(personText ?? "", /Total 111 GB/);
           assert.match(personText ?? "", /1 online-only/);
@@ -200,7 +200,7 @@ test(
 
           await assertMainFits(page);
 
-          // Toggle "Hide generated files" -> generated CRAM, VCF, dFASTA are hidden; lab FASTQ + Microarray remain
+          // Toggle "Hide generated files" -> generated CRAM, VCF, cFASTA are hidden; lab FASTQ + Microarray remain
           const hideGenerated = page.getByRole("checkbox", { name: /Hide generated files/ });
           await hideGenerated.check();
           await page.waitForFunction(
@@ -342,12 +342,12 @@ test(
             document.documentElement.dataset.theme = activeTheme;
           }, theme);
 
-          // StorageBreakdown dFASTA swatch uses the shared neutral token (--c-text-2), not amber (--v2-s4).
-          const dfastaSwatchCheck = await page.evaluate(() => {
+          // StorageBreakdown cFASTA swatch uses the shared neutral token (--c-text-2), not amber (--v2-s4).
+          const cfastaSwatchCheck = await page.evaluate(() => {
             const rootStyle = globalThis.getComputedStyle(document.documentElement);
             const items = [...document.querySelectorAll(".storage-legend .storage-item")];
-            const dfastaItem = items.find((item) => item.textContent?.includes("dFASTA"));
-            const swatch = dfastaItem?.querySelector(".storage-swatch");
+            const cfastaItem = items.find((item) => item.textContent?.includes("cFASTA"));
+            const swatch = cfastaItem?.querySelector(".storage-swatch");
             const probe = document.createElement("span");
             probe.style.color = "var(--c-text-2)";
             probe.style.backgroundColor = "var(--v2-s4)";
@@ -365,14 +365,14 @@ test(
             };
           });
           assert.equal(
-            dfastaSwatchCheck.swatchBg,
-            dfastaSwatchCheck.expectedNeutral,
-            `${theme}: dFASTA swatch must use neutral --c-text-2`
+            cfastaSwatchCheck.swatchBg,
+            cfastaSwatchCheck.expectedNeutral,
+            `${theme}: cFASTA swatch must use neutral --c-text-2`
           );
           assert.notEqual(
-            dfastaSwatchCheck.swatchBg,
-            dfastaSwatchCheck.forbiddenAmber,
-            `${theme}: dFASTA swatch must not use amber --v2-s4`
+            cfastaSwatchCheck.swatchBg,
+            cfastaSwatchCheck.forbiddenAmber,
+            `${theme}: cFASTA swatch must not use amber --v2-s4`
           );
 
           const expectedByFile = new Map([
@@ -384,7 +384,7 @@ test(
             ["ada.g.vcf.gz", "variant"],
             ["ada.bcf", "variant"],
             ["ada_23andme.txt", "microarray"],
-            ["ada.dfasta.gz", "dfasta"],
+            ["ada.cfasta.gz", "cfasta"],
             ["ada_targets.bed", "other"],
           ]);
 
@@ -448,11 +448,11 @@ test(
 
           assert.deepEqual(
             [...seenCategories].sort(),
-            ["alignment", "dfasta", "fastq", "microarray", "other", "variant"],
+            ["alignment", "cfasta", "fastq", "microarray", "other", "variant"],
             `${theme}: all 6 file-type categories must be tested`
           );
 
-          // Distinct visual colors across the 5 tinted categories (alignment, fastq, variant, microarray, dfasta).
+          // Distinct visual colors across the 5 tinted categories (alignment, fastq, variant, microarray, cfasta).
           const distinctBgs = new Set([...tintedStyles.values()].map((s) => s.backgroundColor));
           const distinctText = new Set([...tintedStyles.values()].map((s) => s.color));
           assert.equal(distinctBgs.size, 5, `${theme}: expected 5 distinct tinted category tag backgrounds`);

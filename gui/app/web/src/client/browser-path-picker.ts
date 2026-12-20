@@ -10,13 +10,14 @@ type PickerOptions = {
     browse: (url: `/v1/browse?${string}`, signal: AbortSignal) => Promise<BrowsePickerListing>;
     directory?: boolean;
     multiple?: boolean;
+    defaultPath?: string;
     matchesFile?: (name: string) => boolean;
     signal?: AbortSignal | undefined;
 };
 
 /** Classic and the native-backed Next actions use the same guarded listing as the Next PathPicker. */
 export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["picker"]>, options: PickerOptions) {
-    const { title, text, browse, directory, multiple, matchesFile, signal } = options;
+    const { title, text, browse, directory, multiple, defaultPath, matchesFile, signal } = options;
     if (signal?.aborted) return Promise.resolve(null);
     const dialog = document.createElement("dialog");
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -100,6 +101,38 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
                 list.append(item);
             }
             content.append(list);
+            if (directory) {
+                const manualWrap = document.createElement("div");
+                manualWrap.style.marginTop = "0.75rem";
+                manualWrap.style.paddingTop = "0.75rem";
+                manualWrap.style.borderTop = "1px solid var(--border, #d0d7de)";
+                const manualLabel = document.createElement("label");
+                manualLabel.style.display = "block";
+                manualLabel.textContent = text("desktop.picker.manualPath");
+                const manualRow = document.createElement("div");
+                manualRow.style.display = "flex";
+                manualRow.style.gap = "0.5rem";
+                manualRow.style.marginTop = "0.25rem";
+                const manualInput = document.createElement("input");
+                manualInput.type = "text";
+                manualInput.style.flex = "1 1 auto";
+                manualInput.placeholder = "/path/to/folder";
+                if (defaultPath) manualInput.value = defaultPath;
+                const submitManual = () => {
+                    const value = manualInput.value.trim();
+                    if (value) accept(value);
+                };
+                manualInput.addEventListener("keydown", (event) => {
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        submitManual();
+                    }
+                });
+                const manualUse = button(text("desktop.picker.useFolder"), submitManual);
+                manualRow.append(manualInput, manualUse);
+                manualWrap.append(manualLabel, manualRow);
+                content.append(manualWrap);
+            }
             (up ?? list.querySelector("button") ?? cancelled).focus();
         } catch {
             if (request.signal.aborted || seq !== loadSeq) return;
@@ -137,7 +170,32 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
             input.focus();
         } else {
             dialog.showModal();
-            void load([]);
+            void loadInitial();
         }
     });
+
+    async function loadInitial() {
+        const request = new AbortController();
+        activeLoad = request;
+        const seq = ++loadSeq;
+        try {
+            const listing = await browse("/v1/browse?picker=1&files=all", request.signal);
+            if (request.signal.aborted || seq !== loadSeq) return;
+            const dirEntries = listing.entries.filter((entry) => entry.kind === "directory");
+            if (!directory && dirEntries.length > 0) {
+                const normDefault = String(defaultPath ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+                const matchedRoot = normDefault
+                    ? dirEntries.find((entry) => normDefault === entry.name || normDefault.endsWith(`/${entry.name}`) || normDefault.includes(`/${entry.name}/`))
+                    : undefined;
+                const autoRoot = matchedRoot ?? (dirEntries.length === 1 ? dirEntries[0] : undefined);
+                if (autoRoot) {
+                    await load([autoRoot]);
+                    return;
+                }
+            }
+        } catch {
+            // Fall back to root listing below.
+        }
+        await load([]);
+    }
 }

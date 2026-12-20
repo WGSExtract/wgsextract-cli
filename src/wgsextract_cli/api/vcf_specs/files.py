@@ -518,8 +518,8 @@ class VcfRepairParams(_VcfFileParams):
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     source: str = param(
         "generic",
-        help="generic: repair and index a VCF; ftdna: fix legacy Family Tree DNA FILTER IDs.",
-        choices=("generic", "ftdna"),
+        help="generic: repair and index a VCF; ftdna: fix legacy Family Tree DNA FILTER IDs; delly: fix Delly FORMAT/RDCN Integer header type.",
+        choices=("generic", "ftdna", "delly"),
     )
     ref: Path | None = ref_param()
     threads: int | None = threads_param()
@@ -538,7 +538,7 @@ class VcfRepairParams(_VcfFileParams):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.source == "ftdna" and self.normalize:
+        if self.source in ("ftdna", "delly") and self.normalize:
             raise UsageError("--normalize requires --source generic.")
 
     def write_folders(self) -> Iterator[Path]:

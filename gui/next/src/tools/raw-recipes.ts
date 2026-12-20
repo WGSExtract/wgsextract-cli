@@ -2,7 +2,7 @@ import { choice, segments, type Recipe } from "./recipe-types.ts";
 import { html, recipe, region } from "./recipe-shared.ts";
 
 export const rawRecipes = {
-  "consensus/dfasta": recipe(
+  "consensus/cfasta": recipe(
     "next.data.run.raw-to-fasta.action",
     "next.data.run.raw-to-fasta.output",
     "next.data.run.raw-to-fasta.lesson",

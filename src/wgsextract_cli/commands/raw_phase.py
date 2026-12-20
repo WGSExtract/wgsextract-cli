@@ -1,4 +1,4 @@
-"""``consensus phase``: Mendelian trio/duo phasing of a ``.dfna`` into maternal and paternal haploid FASTAs."""
+"""``consensus phase``: Mendelian trio/duo phasing of a ``.cfa`` into maternal and paternal haploid FASTAs."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.raw.dfasta_phase import phase_dfasta_trio
-from wgsextract_cli.core.raw.dfasta_phase_render import (
+from wgsextract_cli.core.raw.cfasta_phase import phase_cfasta_trio
+from wgsextract_cli.core.raw.cfasta_phase_render import (
     render_phase_html,
     render_phase_text,
     render_phase_tsv,
@@ -54,7 +54,7 @@ def run_raw_phase(params: ConsensusPhaseParams) -> None:
     logging.info(
         "Phasing %s into %s and %s...", proband_path.name, mat_out.name, pat_out.name
     )
-    phase_res = phase_dfasta_trio(
+    phase_res = phase_cfasta_trio(
         proband_path,
         mother_path=mother_path,
         father_path=father_path,

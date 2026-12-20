@@ -14,14 +14,14 @@ _COMPOUND_SUFFIXES = (
     ".gvcf.bgz",
     ".g.vcf",
     ".gvcf",
-    ".dfna.gz",
-    ".dfna.bgz",
-    ".dfna",
+    ".cfa.gz",
+    ".cfa.bgz",
+    ".cfa",
 )
 
 
 def vcf_source_base(input_path: str | Path) -> str:
-    """Base name derived from the source alignment, dFASTA, or VCF path."""
+    """Base name derived from the source alignment, cFASTA, or VCF path."""
     name = Path(input_path).name
     lower = name.lower()
     for suffix in _COMPOUND_SUFFIXES:

@@ -48,7 +48,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 14
+MIGRATION_VERSION = 15
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -143,7 +143,8 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "vcf spliceai": "annotate spliceai",
         "vcf alphamissense": "annotate alphamissense",
         "vcf chain-annotate": "annotate chain",
-        "raw to-fasta": "consensus dfasta",
+        "raw to-fasta": "consensus cfasta",
+        "consensus dfasta": "consensus cfasta",
         "raw from-fasta": "consensus to-gvcf",
         "repair ftdna-vcf": "vcf repair",
         "vcf variantqc": "qc vcf",

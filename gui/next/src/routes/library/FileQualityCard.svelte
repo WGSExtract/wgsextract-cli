@@ -10,7 +10,7 @@
   import type { Params } from "../../tools/schema.ts";
   import {
     canLaunchQualityCard,
-    extractDfastaInfoSummary,
+    extractCfastaInfoSummary,
     extractFastqcSummary,
     extractVcfQcSummary,
     latestSavedJobForOp,
@@ -49,14 +49,14 @@
   const { remote } = desktopLocation();
   const inputFile = $derived(primaryFile ?? file);
   const op = $derived(kind === "fastqc" ? "qc/fastqc" : kind === "vcf" ? "qc/vcf" : "inspect");
-  const sectionId = $derived(kind === "fastqc" ? "file-fastq-qc" : kind === "vcf" ? "file-vcf-qc" : "file-dfasta-info");
+  const sectionId = $derived(kind === "fastqc" ? "file-fastq-qc" : kind === "vcf" ? "file-vcf-qc" : "file-cfasta-info");
   const headingId = $derived(`${sectionId}-heading`);
   const sectionTitle = $derived(
     kind === "fastqc"
       ? message("next.fileDetail.fastqQcSection")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcSection")
-        : message("next.fileDetail.dfastaSection")
+        : message("next.fileDetail.cfastaSection")
   );
   const primaryActionLabel = $derived(
     kind === "fastqc"
@@ -66,7 +66,7 @@
         : message("next.fileOrigin.inspectAction")
   );
   const rerunActionLabel = $derived(
-    kind === "dfasta" ? message("next.fileOrigin.reinspect") : message("next.personCalc.recalculate")
+    kind === "cfasta" ? message("next.fileOrigin.reinspect") : message("next.personCalc.recalculate")
   );
   const optionsHref = $derived(
     kind === "fastqc"
@@ -80,14 +80,14 @@
       ? message("next.fileDetail.fastqQcPrompt")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcPrompt")
-        : message("next.fileDetail.dfastaPrompt")
+        : message("next.fileDetail.cfastaPrompt")
   );
   const remotePromptText = $derived(
     kind === "fastqc"
       ? message("next.fileDetail.fastqQcRemotePrompt")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcRemotePrompt")
-        : message("next.fileDetail.dfastaRemotePrompt")
+        : message("next.fileDetail.cfastaRemotePrompt")
   );
 
   const latestJob = $derived(latestSavedJobForOp(results, op));
@@ -154,24 +154,24 @@
       }
       return { facts: rows, hasReport: summary.hasReport };
     }
-    const summary = extractDfastaInfoSummary(latestJob);
+    const summary = extractCfastaInfoSummary(latestJob);
     if (summary.build) rows.push([message("next.microarrayStats.build"), summary.build]);
     if (summary.contigs !== undefined) {
-      rows.push([message("next.fileDetail.dfastaContigs"), formatNumber(summary.contigs)]);
+      rows.push([message("next.fileDetail.cfastaContigs"), formatNumber(summary.contigs)]);
     }
     if (summary.totalBases !== undefined) {
-      rows.push([message("next.fileDetail.dfastaTotalBases"), formatNumber(summary.totalBases)]);
+      rows.push([message("next.fileDetail.cfastaTotalBases"), formatNumber(summary.totalBases)]);
     }
     if (summary.calledBases !== undefined) {
-      rows.push([message("next.fileDetail.dfastaCalledBases"), formatNumber(summary.calledBases)]);
+      rows.push([message("next.fileDetail.cfastaCalledBases"), formatNumber(summary.calledBases)]);
     }
     if (summary.hetSnvs !== undefined) {
-      rows.push([message("next.fileDetail.dfastaHetSnvs"), formatNumber(summary.hetSnvs)]);
+      rows.push([message("next.fileDetail.cfastaHetSnvs"), formatNumber(summary.hetSnvs)]);
     }
     if (summary.sex) rows.push([message("next.microarrayStats.sex"), summary.sex]);
-    if (summary.indexState) rows.push([message("next.fileDetail.dfastaIndexState"), summary.indexState]);
+    if (summary.indexState) rows.push([message("next.fileDetail.cfastaIndexState"), summary.indexState]);
     if (summary.integrityIssues !== undefined && summary.integrityIssues > 0) {
-      rows.push([message("next.fileDetail.dfastaIntegrityIssues"), formatNumber(summary.integrityIssues)]);
+      rows.push([message("next.fileDetail.cfastaIntegrityIssues"), formatNumber(summary.integrityIssues)]);
     }
     return { facts: rows, hasReport: summary.hasReport };
   });

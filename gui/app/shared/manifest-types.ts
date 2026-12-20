@@ -187,6 +187,7 @@ export interface ActionSpec {
     placement?: "leading" | "trailing";
     /** A section action: shown right after this control (the field it acts on) instead of below all the controls. */
     afterControl?: string;
+    inControlHeader?: string;
     [key: string]: unknown;
 }
 

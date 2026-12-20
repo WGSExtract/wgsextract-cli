@@ -15,7 +15,7 @@ import { buildName, fileIssue, lineageEvidence, onlineOnlyReason } from "./model
 
 export type GlossaryTerm = keyof typeof glossary;
 export type FastqcRole = "r1" | "r2";
-export type QualityCardKind = "fastqc" | "vcf" | "dfasta";
+export type QualityCardKind = "fastqc" | "vcf" | "cfasta";
 
 export interface FormatBadge {
   label: string;
@@ -31,7 +31,7 @@ export function fileFormatBadge(tag: string): FormatBadge {
   if (upper === "GVCF") return { label: "gVCF", term: "gvcf" };
   if (upper === "BCF") return { label: "BCF", term: "vcf" };
   if (upper === "RAW") return { label: "MICROARRAY", term: "kit" };
-  if (upper === "DFASTA" || upper === "DFNA") return { label: "dFASTA", term: "fasta" };
+  if (upper === "CFASTA" || upper === "CFA") return { label: "cFASTA", term: "fasta" };
   if (upper === "POD5") return { label: "POD5", term: "pod5" };
   if (upper === "UNKNOWN") return { label: text.unknown };
   return { label: tag };
@@ -166,7 +166,7 @@ export function extractVcfQcSummary(job: Pick<SavedResult, "result">): VcfQcSumm
   };
 }
 
-export interface DfastaInfoSummary {
+export interface CfastaInfoSummary {
   build?: string;
   contigs?: number;
   totalBases?: number;
@@ -178,7 +178,7 @@ export interface DfastaInfoSummary {
   hasReport: boolean;
 }
 
-export function extractDfastaInfoSummary(job: Pick<SavedResult, "result">): DfastaInfoSummary {
+export function extractCfastaInfoSummary(job: Pick<SavedResult, "result">): CfastaInfoSummary {
   const metrics = isRecord(job.result?.metrics) ? job.result.metrics : undefined;
   const details = isRecord(job.result?.details) ? job.result.details : undefined;
   const rawBuild = nonEmptyText(metrics?.build) ?? nonEmptyText(details?.build);
@@ -353,11 +353,11 @@ export function savedResultSnippet(
       ].filter(Boolean);
       if (parts.length) return { value: parts.join(" · ") };
     }
-    const summary = extractDfastaInfoSummary(job);
+    const summary = extractCfastaInfoSummary(job);
     const parts = [
       summary.build,
       summary.contigs !== undefined
-        ? `${formatNumber(summary.contigs)} ${message("next.fileDetail.dfastaContigs").toLowerCase()}`
+        ? `${formatNumber(summary.contigs)} ${message("next.fileDetail.cfastaContigs").toLowerCase()}`
         : undefined,
       summary.sex,
     ].filter(Boolean);

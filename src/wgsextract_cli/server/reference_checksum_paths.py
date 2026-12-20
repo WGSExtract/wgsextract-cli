@@ -1124,10 +1124,10 @@ def _somalier_input_sites_key(path: Path) -> tuple[str, bool] | None:
     from wgsextract_cli.core.alignment.cram_header import read_cram_header
     from wgsextract_cli.core.artifact_facts import read_header
     from wgsextract_cli.core.builds import build_from_chr1_length
-    from wgsextract_cli.core.raw.reader import is_dfasta_path
+    from wgsextract_cli.core.raw.reader import is_cfasta_path
     from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 
-    if not (_candidate(path) and online_only.may_read(path)) or is_dfasta_path(path):
+    if not (_candidate(path) and online_only.may_read(path)) or is_cfasta_path(path):
         return None
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:

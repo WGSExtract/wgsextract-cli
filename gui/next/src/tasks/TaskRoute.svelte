@@ -61,7 +61,7 @@
         historyRevision={guided.historyRevision}
       />
     {/key}
-  {:else if kind === "yfull" || kind === "dfasta"}
+  {:else if kind === "yfull" || kind === "cfasta"}
     {#key parsed.path}
       <GenomeExport
         {kind}

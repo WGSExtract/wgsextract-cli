@@ -36,9 +36,9 @@ test("#2741: classifyStorageCategory maps all six file-type categories from tag 
   assert.equal(classifyStorageCategory({ tag: "KIT" }), "microarray");
   assert.equal(classifyStorageCategory({ tag: "MICROARRAY" }), "microarray");
 
-  assert.equal(classifyStorageCategory({ tag: "dFASTA" }), "dfasta");
-  assert.equal(classifyStorageCategory({ tag: "DFNA" }), "dfasta");
-  assert.equal(classifyStorageCategory({ kind: "dfasta" }), "dfasta");
+  assert.equal(classifyStorageCategory({ tag: "cFASTA" }), "cfasta");
+  assert.equal(classifyStorageCategory({ tag: "CFA" }), "cfasta");
+  assert.equal(classifyStorageCategory({ kind: "cfasta" }), "cfasta");
 
   assert.equal(classifyStorageCategory({ tag: "BAI" }), "other");
   assert.equal(classifyStorageCategory({ tag: "BED" }), "other");
@@ -55,7 +55,7 @@ test("#2741: summarizeStorageBreakdown aggregates all six categories, sorts by b
     makeFile({ id: "vcf-1", tag: "VCF", size_gb: 0.7 }),
     makeFile({ id: "gvcf-1", tag: "gVCF", size_gb: 0.5 }),
     makeFile({ id: "raw-1", tag: "RAW", size_gb: 0.0274 }),
-    makeFile({ id: "dfasta-1", tag: "dFASTA", size_gb: 0.45 }),
+    makeFile({ id: "cfasta-1", tag: "cFASTA", size_gb: 0.45 }),
     { id: "sidecar-1", kind: "CRAI", size_bytes: 5_000_000, status: "ready" },
   ];
 
@@ -72,7 +72,7 @@ test("#2741: summarizeStorageBreakdown aggregates all six categories, sorts by b
       { id: "fastq", count: 2, bytes: 77_800_000_000 },
       { id: "alignment", count: 2, bytes: 31_500_000_000 },
       { id: "variant", count: 2, bytes: 1_200_000_000 },
-      { id: "dfasta", count: 1, bytes: 450_000_000 },
+      { id: "cfasta", count: 1, bytes: 450_000_000 },
       { id: "microarray", count: 1, bytes: 27_400_000 },
       { id: "other", count: 1, bytes: 5_000_000 },
     ]
@@ -88,7 +88,7 @@ test("#2741: summarizeStorageBreakdown aggregates all six categories, sorts by b
 test("#2741: summarizeStorageBreakdown breaks equal-byte ties deterministically by canonical order", () => {
   const files: StorageFileInput[] = [
     makeFile({ id: "other-1", tag: "BED", size_gb: 2 }),
-    makeFile({ id: "dfasta-1", tag: "dFASTA", size_gb: 2 }),
+    makeFile({ id: "cfasta-1", tag: "cFASTA", size_gb: 2 }),
     makeFile({ id: "raw-1", tag: "RAW", size_gb: 2 }),
     makeFile({ id: "vcf-1", tag: "VCF", size_gb: 2 }),
     makeFile({ id: "bam-1", tag: "BAM", size_gb: 2 }),
@@ -112,7 +112,7 @@ test("#2741: summarizeStorageBreakdown deduplicates ids, skips being_made, track
     { id: "cloud-unknown", kind: "CRAM", size_bytes: 0, status: "online_only" },
     makeFile({ id: "zero-1", tag: "VCF", size_gb: 0 }),
     makeFile({ id: "nan-1", tag: "RAW", size_gb: Number.NaN }),
-    makeFile({ id: "neg-1", tag: "dFASTA", size_gb: -3 }),
+    makeFile({ id: "neg-1", tag: "cFASTA", size_gb: -3 }),
     { id: "missing-size", kind: "VCF", status: "ready" },
   ];
 
