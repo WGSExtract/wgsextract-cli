@@ -695,6 +695,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_repair_ftdna.py",
             "BAM repair checked on fixture records.",
         ),
+        "reads bin-quality": tested(
+            "2026-12-20",
+            "test_bin_quality.py",
+            "Quality-only BAM/CRAM and single/paired FASTQ rewrites checked on fixtures.",
+        ),
         "reads archive": tested(
             "2026-11-25",
             "test_fastq_archive.py",

@@ -1,0 +1,132 @@
+# Quality-score binning
+
+`wgsextract reads bin-quality` writes a new BAM, CRAM or FASTQ with fewer
+base-quality values. This is **lossy**: the original scores cannot be recovered
+from the output. Keep the lab originals if you may need to repeat an analysis
+with full-resolution scores. Binning is never applied by another command.
+
+Use it when storage matters more than retaining every quality value, particularly
+for full-resolution MGI/DNBSEQ reads. Do not assume that variant calls or other
+quality-dependent analyses will be identical. Qualify your own workflow before
+replacing its working inputs; this command does not establish clinical accuracy
+or variant-calling concordance.
+
+```sh
+wgsextract reads bin-quality --input sample.bam
+wgsextract reads bin-quality --input sample.cram --ref hs38.fa --scheme illumina8
+wgsextract reads bin-quality --input sample_R1.fastq.gz --input-r2 sample_R2.fastq.gz
+wgsextract reads bin-quality --input sample.bam --scheme rta3 --output sample_rta3.bam
+```
+
+## What changes
+
+Only QUAL changes. Read order, names, sequences, alignment fields and tags stay
+unchanged. Each `N` or `n` base keeps its original quality, including unusual
+no-call values. Missing BAM/CRAM qualities remain missing. BAM and CRAM headers
+are retained, with an added `@PG` line recording the scheme.
+
+CRAM requires a **local reference FASTA** matching the input. The output retains
+the input's CRAM version. BAM/CRAM use the existing samtools installation and
+`--threads`; no tool, reference or other data is downloaded. FASTQ inputs must
+have four lines per read and may be plain, gzip or BGZF. Paired inputs must have
+matching read names and counts. FASTQ outputs are always BGZF-compressed,
+including when an explicit output filename does not end in `.gz`.
+
+## Check before and after
+
+For background, see [Developing a Nucleotide Base Quality Metric from Sequencing
+for Consumer WGS tests run in WGS Extract](https://docs.google.com/document/d/1mvbTcYK4UYsSUYaVCTB9jDuhlRZvT7UZsaaV9b67Rs0/edit?usp=share_link).
+It compares consumer NovaSeq and MGI quality distributions and cites the
+Illumina white paper below. Its stored-quality checks sample away from the
+first reads, avoiding initial reference N regions:
+
+```sh
+samtools view your.bam | head -8000 | tail +4000 | \
+  cut -f11 | sed 's/\(.\)/\1\n/g' | sort | uniq -c | tail -n +2 | pr -aT7
+
+zcat your_R1.fastq.gz | awk 'NR % 4 == 0' | head -8000 | tail +4000 | \
+  cut -c2- | sed 's/\(.\)/\1\n/g' | sort | uniq -c | tail -n +2 | pr -aT7
+```
+
+Repeat with the new output filename to compare distributions. For CRAM, add
+`-T reference.fa` to `samtools view`. These Unix shell examples report character
+counts, not numeric Phred scores; subtract 33 from the ASCII character value.
+The FASTQ example retains the source document's `cut -c2-`, which omits the
+first base of each sampled read. Remove it to count every base. Short slices
+need smaller `head`/`tail` bounds. A shell with `pipefail` may report SIGPIPE
+when `head` intentionally ends a bounded stream.
+
+This operation rewrites stored QUAL, not pileup quality output. Pileup applies
+its own filtering and quality adjustments, so its distribution is not the
+same check. The command's automatic preflight uses the first bounded slice
+and can therefore differ from this manually selected sample.
+
+## Schemes
+
+### `illumina8` (default)
+
+The called-base ranges and representative values come from Table 1 of Illumina's
+[Reducing Whole-Genome Data Storage Footprint white paper](https://www.illumina.com/content/dam/illumina-marketing/documents/products/whitepapers/whitepaper_datacompression.pdf).
+Its no-call category is separate from the called-base bins. Q0–1 are outside the
+published 2-and-up ranges and remain unchanged here; qualities at N bases remain
+unchanged regardless of their numeric value. Consequently the output can have
+more than eight distinct scores when the input has unusual no-call qualities.
+
+| Input Phred score | Output Phred score |
+| --- | --- |
+| N/no-call | Unchanged |
+| Q0–1 | Unchanged |
+| Q2–9 | Q6 |
+| Q10–19 | Q15 |
+| Q20–24 | Q22 |
+| Q25–29 | Q27 |
+| Q30–34 | Q33 |
+| Q35–39 | Q37 |
+| Q40 and above | Q40 |
+
+### `rta3`
+
+Illumina's [NovaSeq 6000 System quality scores and RTA3 software note](https://www.illumina.com/content/dam/illumina-marketing/documents/products/appnotes/novaseq-hiseq-q30-app-note-770-2017-010.pdf)
+(DNA sequencing application note 770-2017-010) describes Q12, Q23 and Q37 for
+called bases and Q2 for no-calls. Their Phred+33 FASTQ characters are `,`, `:`,
+`F` and `#`, respectively. Some instrument calibration tables emit Q13 (`-`)
+instead of Q12; this command always uses Q12.
+
+**The conversion boundaries below are WGS Extract's, not an Illumina-published
+conversion.** Instruments assign scores from predictive features, rather than
+rebinning existing integer scores. Our boundaries retain exactly the fractions
+of bases at or above Q15 and Q30, while using the four RTA3 output values.
+N-base qualities remain unchanged in this scheme too.
+
+| Input Phred score (called bases) | Output Phred score |
+| --- | --- |
+| Q0–2 | Q2 |
+| Q3–14 | Q12 |
+| Q15–29 | Q23 |
+| Q30 and above | Q37 |
+
+## Preflight and outputs
+
+Before rewriting, the command samples at most 10,000 records or approximately
+8 MiB of serialized reads. It reports the distinct quality levels and a
+compressed-size estimate based on zlib-compressing the original and binned
+sample records. This is not a prediction of the BAM/CRAM codec's saving; header
+size, compression settings and the rest of the reads affect the actual result.
+For small inputs, the output can be larger than the input.
+
+Like `inspect`, it treats eight or fewer sampled quality levels as already
+binned and refuses to write. This is a bounded-sample heuristic, not proof of an
+instrument's scheme; a low-diversity slice of full-resolution data can also be
+refused. There is no override for this refusal.
+
+Default outputs are `<input stem>_illumina8.bam`, `.cram` or `.fastq.gz` (or
+`_rta3`), in `WGSEv6/` beside the primary input. Existing `WGSEv6/` and legacy
+`wgse/` folders are reused. `--outdir` or the configured output directory selects
+another folder; `--output` and `--output-r2` select explicit new filenames.
+No existing output, input, reference or sidecar is replaced. Files are staged
+in the destination folder and published only after the complete rewrite;
+paired publication is guarded and rolls back if either destination conflicts.
+
+The normal [result manifest](result-manifest.md) records the scheme, SHA-256
+input digest, input sizes, total size before and after, actual percentage saving
+and the sampled quality levels. The command prints the saved paths and sizes.

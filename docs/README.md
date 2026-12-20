@@ -43,6 +43,7 @@ are generated from their sources.
 | Guide | Task |
 | --- | --- |
 | [Commands](https://wgsextract.github.io/wgsextract-cli/commands.html) | Find a command starting from your input |
+| [Quality-score binning](quality-binning.md) | Write smaller read files with lossy Illumina-style quality bins |
 | [FASTQ archives](fastq-archive.md) | Compress and restore reads offline without changing FASTQ bytes |
 | [Merging and splitting FASTQs](fastq-merge-split.md) | Join a vendor's per-lane or per-run FASTQs, or split one by mate, lane or run |
 | [Microarray](microarray.md) | Export consumer files with explicit call/identity policies |
