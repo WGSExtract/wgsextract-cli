@@ -2107,8 +2107,14 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				defer releaseReader()
 				var stopCalled atomic.Bool
 				var nativeWorker []func(jobs.WorkerRequest, io.Reader, io.Writer, <-chan struct{}) int
+				emitProgress := make(chan struct{})
 				if tc.name == "mixed-mode-native-tools" {
 					nativeWorker = append(nativeWorker, func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+						select {
+						case <-emitProgress:
+						case <-releaseResult:
+							return 1
+						}
 						fmt.Fprintln(stdout, `{"event":"progress","stage":"probe","step":"mandatory","message":"Checking mandatory tools (1/1)"}`)
 						fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0,"details":{"mandatory":[{"name":"samtools","path":"/tools/samtools","version":"1.24"}]}}}`)
 						return 0
@@ -2150,6 +2156,27 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 					releaseReader()
 					<-resultDone
 				}()
+				if tc.name == "mixed-mode-native-tools" {
+					// Tools consumes live events, not replay: wait for its subscriber before emitting progress.
+					deadline := time.Now().Add(5 * time.Second)
+					for {
+						summaries := mgr.Summaries("")
+						if len(summaries) == 1 && mgr.Events().JobSubscriberCount(summaries[0].ID) > 0 {
+							break
+						}
+						if time.Now().After(deadline) {
+							releaseReader()
+							t.Fatal("timed out waiting for tools subscriber")
+						}
+						select {
+						case <-resultDone:
+							t.Fatalf("tools probe returned before subscribing: %d %s", resultRec.Code, resultRec.Body.String())
+						default:
+							runtime.Gosched()
+						}
+					}
+					close(emitProgress)
+				}
 				select {
 				case <-resultStarted:
 				case <-resultDone:
