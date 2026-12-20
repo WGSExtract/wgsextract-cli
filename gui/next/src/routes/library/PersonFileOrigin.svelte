@@ -18,6 +18,7 @@
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
 
   let {
+    sequencingInCoverage = false,
     files,
     file,
     labels,
@@ -31,6 +32,7 @@
     api,
     onSubmitted,
   }: {
+    sequencingInCoverage?: boolean;
     files: GenomeFile[];
     file: GenomeFile;
     labels?: ReadonlyMap<string, string>;
@@ -69,10 +71,10 @@
     if (facts.lab) {
       rows.push([message("next.fileOrigin.lab"), formatLabValue(facts.lab, facts.labSource)]);
     }
-    if (facts.machine) {
+    if (!sequencingInCoverage && facts.machine) {
       rows.push([message("next.fileOrigin.machine"), facts.machine]);
     }
-    if (facts.platform) {
+    if (!sequencingInCoverage && facts.platform) {
       rows.push([message("next.fileOrigin.platform"), facts.platform]);
     }
     if (facts.aligner) {
@@ -82,10 +84,10 @@
       rows.push([message("next.fileOrigin.caller"), facts.caller]);
     }
     const readLayout = formatReadLayout(facts);
-    if (readLayout) {
+    if (!sequencingInCoverage && readLayout) {
       rows.push([message("next.fileOrigin.readLayout"), readLayout]);
     }
-    if (facts.reference) {
+    if (!sequencingInCoverage && facts.reference) {
       rows.push([message("next.fileOrigin.reference"), facts.reference]);
     }
     if (facts.flowcell) {

@@ -463,6 +463,7 @@
   {#if isAlignment(file)}
     {#if file.status !== "being_made" && file.status !== "online_only"}
       <PersonCoverage
+        results={originResults}
         files={[file]}
         {file}
         {person}
@@ -476,6 +477,7 @@
     {/if}
     {#if isInspectableFile(file)}
       <PersonFileOrigin
+        sequencingInCoverage={file.status !== "being_made" && file.status !== "online_only"}
         files={[file]}
         {file}
         {person}

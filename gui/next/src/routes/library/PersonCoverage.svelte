@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChromosomeDepth from "../../coverage/ChromosomeDepth.svelte";
-  import CoverageFacts from "../../coverage/CoverageFacts.svelte";
+  import SequencingDetails from "../../coverage/SequencingDetails.svelte";
+  import type { SavedResult } from "../../guided/saved-results-fetch.ts";
   import { coverageState, measuredChromosomes } from "../../coverage/model.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
@@ -8,14 +9,15 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { sampleSex } from "../../sample-sex.ts";
-  import { text } from "../../strings.ts";
   import { toolTaskHref } from "../../tasks/routes.ts";
   import { buildReference, fileHref } from "./model.ts";
   import { canCalculateCoverage } from "./person-calc.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
+  import { pickBestOriginResult } from "./file-origin.ts";
 
   let {
+    results = [],
     files,
     file,
     person,
@@ -28,6 +30,7 @@
     onSubmitted,
     heading = $bindable(),
   }: {
+    results?: SavedResult[];
     files: GenomeFile[];
     file: GenomeFile;
     person?: Person;
@@ -42,6 +45,25 @@
   } = $props();
   const { remote } = desktopLocation();
   const coverage = $derived(file.coverage);
+  let linkedJob = $state<SavedResult>();
+  const storedJob = $derived(results.find((job) => job.id === pickBestOriginResult(results)?.jobId));
+  const detailsJob = $derived(storedJob ?? linkedJob);
+  $effect(() => {
+    linkedJob = undefined;
+    const id = coverage?.job_id;
+    if (!id || storedJob || !api || remote()) return;
+    const request = new AbortController();
+    void api
+      .get(id, request.signal)
+      .then((job) => {
+        if (!request.signal.aborted && job.id === id && job.op === "qc/coverage" && job.status === "succeeded")
+          linkedJob = job;
+      })
+      .catch(() => {
+        /* Keep the stored coverage summary when its receipt is unavailable. */
+      });
+    return () => request.abort();
+  });
   const optionsHref = $derived(toolTaskHref("coverage", { person, file }));
   const canLaunch = $derived(Boolean(calc && canCalculateCoverage(file, installed, remote())));
   const scopeKey = $derived(`${person?.id ?? "unassigned"}:${file.id}`);
@@ -170,13 +192,13 @@
         />
       {/key}
     {/if}
-    <CoverageFacts
+    {#if file.size_gb > 0}<p>{message("next.coverage.size")}: {bytes(file.size_gb * 1e9)}</p>{/if}
+    <SequencingDetails
+      job={detailsJob}
       summary={coverage}
       depth={file.depth}
       estimated={file.depth_estimated}
-      reference={buildReference(file) || text.referenceUnknown}
-      size={bytes(file.size_gb * 1e9)}
-      alignment
+      reference={buildReference(file) || undefined}
     />
     {#if coverage?.chromosomes.length}
       {#key file.id}
