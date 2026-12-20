@@ -310,11 +310,11 @@ def _call_diploid_snps(
 ) -> None:
     """Autosome and chrX SNPs, called contig by contig as ``call small --parallel``
     does, chrX with the sample's sex-aware ploidy."""
-    from wgsextract_cli.commands.call.setup import caller_setup
-    from wgsextract_cli.commands.vcf.contig_calling import (
+    from wgsextract_cli.commands.call.contig_calling import (
         call_small_variants,
         calling_contigs,
     )
+    from wgsextract_cli.commands.call.setup import caller_setup
 
     region = ",".join(contigs)
     setup = caller_setup(

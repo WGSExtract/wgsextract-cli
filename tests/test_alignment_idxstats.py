@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from wgsextract_cli.commands.vcf import contig_calling
+from wgsextract_cli.commands.call import contig_calling
 from wgsextract_cli.core import chunked_alignment, output_checks
 from wgsextract_cli.core.alignment import idxstats
 

@@ -4259,3 +4259,33 @@ def test_2836_deepvariant_task_modules_select_real_consumers(
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
     assert arm64_platform_relevant([path])
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/call/contig_calling.py",
+            "tests/test_contig_calling.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/contig_calling.py",
+            "tests/test_genotype_qc.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/call_cleanup.py",
+            "tests/test_vcf_callers.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/call_cleanup.py",
+            "tests/test_contig_calling.py",
+        ),
+    ],
+)
+def test_2836_bcftools_helpers_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
