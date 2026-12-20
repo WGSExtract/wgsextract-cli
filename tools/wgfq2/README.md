@@ -29,8 +29,9 @@ sequence bytes, even if every block used escapes. Wrapping and header comments
 can differ. Reference input is plain FASTA with fewer than 2³² total bases.
 The encoder builds a transient seed table of up to 2 GiB in addition to its
 block buffers. Both commands parse the FASTA once while worker threads hash
-each completed contig by rereading it through the parsed layout, then read
-spans from the same file. Neither program creates SAM or an on-disk reference index.
+each completed contig by rereading it through the parsed layout. The contig
+names are reread at their recorded offsets for the identity, then predictions
+read spans from the same file. Neither program creates SAM or an on-disk reference index.
 
 `archive.go` frames the stream, `block.go` selects and reassembles columns,
 and `reference.go` defines identity and coordinate lookup. `testdata/edge.hex`
