@@ -338,31 +338,89 @@ def assemble(notes: Path, requested: str, changelog: Path | None) -> Path:
     return output
 
 
+def markdown_destination_end(body: str, start: int) -> int | None:
+    """Find a CommonMark destination's end, excluding angle delimiters or titles."""
+    angle = body[start : start + 1] == "<"
+    depth = 0
+    index = start + int(angle)
+    while index < len(body):
+        character = body[index]
+        if character == "\\" and index + 1 < len(body):
+            index += 2
+            continue
+        if angle:
+            if character == ">":
+                return index
+            if character in "<\n\r":
+                return None
+        else:
+            if character.isspace() or ord(character) < 32:
+                break
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                if not depth:
+                    break
+                depth -= 1
+        index += 1
+    return None if angle or depth else index
+
+
 def map_relative_links(body: str, transform: Callable[[str], str]) -> str:
     """Transform link destinations outside code, preserving other Markdown text."""
     destination = re.compile(
-        r"(?P<prefix>\]\(\s*<?|^\s*\[[^\]\n]+\]:\s*<?|(?:href|src)=[\"'])"
-        r"(?P<target>(?<=<)[^>\n]+|(?:[^\s)>\"'(]|\([^()\n]*\))+)",
+        r"(?P<html_prefix>\b(?:href|src)\s*=\s*(?P<quote>[\"']))"
+        r"(?P<html_target>[\s\S]*?)(?P=quote)"
+        r"|(?P<markdown_prefix>\]\(\s*|^[ \t]*\[[^\]\n]+\]:\s*)",
         re.MULTILINE,
     )
 
-    def replace(match: re.Match[str]) -> str:
-        target = match["target"]
-        if target.startswith(("#", "//")) or urlsplit(target).scheme:
-            return match[0]
-        return match["prefix"] + transform(target)
+    def map_text(text: str) -> str:
+        parts: list[str] = []
+        end = 0
+        for match in destination.finditer(text):
+            if match.start() < end:
+                continue
+            if match["html_prefix"] is not None:
+                start, target_end = match.span("html_target")
+            else:
+                start = match.end()
+                markdown_end = markdown_destination_end(text, start)
+                if markdown_end is None:
+                    continue
+                target_end = markdown_end
+                start += text[start : start + 1] == "<"
+            target = text[start:target_end]
+            mapped = (
+                target
+                if not target
+                or target.startswith(("#", "//"))
+                or urlsplit(target).scheme
+                else transform(target)
+            )
+            parts.extend((text[end:start], mapped))
+            end = target_end
+        parts.append(text[end:])
+        return "".join(parts)
 
-    # Code examples are text, not links. Preserve fenced and inline code verbatim.
+    # CommonMark closers use the opener's marker, at least its length, and only
+    # trailing whitespace. An unclosed fence extends to the end of the document.
+    # Allow list-continuation indentation as well as top-level fences.
     code = re.compile(
-        r"(^[ \t]*`{3,}[^\n]*\n.*?^[ \t]*`{3,}[^\n]*(?:\n|$)"
-        r"|^[ \t]*~{3,}[^\n]*\n.*?^[ \t]*~{3,}[^\n]*(?:\n|$)|`+[^`\n]*`+)",
+        r"(^[ \t]*(?P<backticks>`{3,})[^`\n]*\n.*?"
+        r"(?:^[ \t]*(?P=backticks)`*[ \t]*(?:\n|$)|\Z)"
+        r"|^[ \t]*(?P<tildes>~{3,})[^\n]*\n.*?"
+        r"(?:^[ \t]*(?P=tildes)~*[ \t]*(?:\n|$)|\Z)"
+        r"|(?<!`)(?P<inline>`+)(?!`).*?(?<!`)(?P=inline)(?!`))",
         re.MULTILINE | re.DOTALL,
     )
-    parts = code.split(body)
-    return "".join(
-        part if index % 2 else destination.sub(replace, part)
-        for index, part in enumerate(parts)
-    )
+    parts: list[str] = []
+    end = 0
+    for match in code.finditer(body):
+        parts.extend((map_text(body[end : match.start()]), match[0]))
+        end = match.end()
+    parts.append(map_text(body[end:]))
+    return "".join(parts)
 
 
 def rebase_links(body: str, source: Path, destination: Path) -> str:

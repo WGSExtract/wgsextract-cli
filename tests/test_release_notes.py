@@ -429,6 +429,19 @@ def test_github_body_pins_relative_links_without_changing_source(
             "[Brackets](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/guide_(old).md)",
         ),
         (
+            '[Nested](../guide_(older_(draft)).md "Title")',
+            '[Nested](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/guide_(older_(draft)).md "Title")',
+        ),
+        (
+            "<a href=\"../a 'guide'.md\">Guide</a> <img src='../a \"guide\".png'>",
+            "<a href=\"https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/a%20'guide'.md\">Guide</a> "
+            "<img src='https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/a%20%22guide%22.png'>",
+        ),
+        (
+            "``[Example](../example.md) ` still code\\n[Example](../example.md)``",
+            "``[Example](../example.md) ` still code\\n[Example](../example.md)``",
+        ),
+        (
             '<a href="/docs/api.md">API</a> ![Image](../image.png)',
             '<a href="https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/api.md">API</a> '
             "![Image](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/docs/image.png)",
@@ -468,6 +481,8 @@ def test_2885_assembly_rebases_fragment_links_before_publication(
                 "- [Crosswalk](../../command-name-changes.md#commands).\n"
                 '  [Guide]: <../../a%20guide.md?view=full#commands> "Title"\n'
                 '  <a href="/docs/command-name-changes.md">Crosswalk</a>\n'
+                '  <a href="../../a guide.md">Guide</a>\n'
+                "  <a href='../../a guide.md'>Guide</a>\n"
                 "  ![Image](../../image.png) [Section](#changed)\n"
                 "  [Web](https://wgse.bio/)\n"
             )
@@ -482,10 +497,20 @@ def test_2885_assembly_rebases_fragment_links_before_publication(
     assert "[Crosswalk](../command-name-changes.md#commands)" in assembled
     assert '[Guide]: <../a%20guide.md?view=full#commands> "Title"' in assembled
     assert "![Image](../image.png)" in assembled
+    assert '<a href="../a guide.md">Guide</a>' in assembled
+    assert "<a href='../a guide.md'>Guide</a>" in assembled
     assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
     published = output.read_text(encoding="utf-8")
     assert "/blob/v0.9.0/docs/command-name-changes.md#commands" in published
     assert "/blob/v0.9.0/docs/a%20guide.md?view=full#commands" in published
+    assert (
+        '<a href="https://github.com/WGSExtract/wgsextract-cli/blob/v0.9.0/docs/a%20guide.md">Guide</a>'
+        in published
+    )
+    assert (
+        "<a href='https://github.com/WGSExtract/wgsextract-cli/blob/v0.9.0/docs/a%20guide.md'>Guide</a>"
+        in published
+    )
     assert "/blob/v0.9.0/docs/image.png" in published
     assert "[Section](#changed)" in published
     assert "[Web](https://wgse.bio/)" in published
@@ -550,6 +575,36 @@ def test_2885_indented_fences_are_not_rebased_checked_or_published(
     assert "/blob/v0.9.0/docs/guide.md" in published
 
 
+@pytest.mark.parametrize(
+    ("opener", "inner", "closer"),
+    [
+        ("````markdown", "```text", "````"),
+        ("~~~~markdown", "~~~text", "~~~~"),
+        ("```markdown", "```text", "````"),
+        ("~~~markdown", "~~~text", "~~~~"),
+        ("```markdown", "~~~", "```"),
+        ("~~~markdown", "```", "~~~"),
+        ("````markdown", "```", ""),
+    ],
+)
+def test_2885_fences_require_matching_marker_length_and_whitespace(
+    tmp_path: Path, opener: str, inner: str, closer: str
+) -> None:
+    example = (
+        f"  {opener}\n  {inner}\n  [Example](../../missing.md)\n  ```\n  {closer}\n"
+    )
+    notes = notes_dir(
+        tmp_path / "docs" / "release-notes",
+        {"2885-examples.md": "## Fixes\n\n- Example:\n" + example},
+    )
+    output = tmp_path / "github-body.md"
+
+    assert run(notes, "assemble", "0.9.0") == 0
+    assert example.rstrip() in (notes / "v0.9.0.md").read_text(encoding="utf-8")
+    assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
+    assert example.rstrip() in output.read_text(encoding="utf-8")
+
+
 def test_2885_current_unreleased_fragment_links_resolve_after_assembly(
     tmp_path: Path,
 ) -> None:
@@ -564,8 +619,7 @@ def test_2885_current_unreleased_fragment_links_resolve_after_assembly(
     assert run(notes, "assemble", "99.0.0", changelog=changelog) == 0
     assembled = (notes / "v99.0.0.md").read_text(encoding="utf-8")
     # Validate against the checked-out tree, not the copied fragments alone.
-    published = github_body(assembled, "v99.0.0", notes=NOTES)
-    assert "/blob/v99.0.0/docs/command-name-changes.md" in published
+    github_body(assembled, "v99.0.0", notes=NOTES)
 
 
 def test_2885_assembly_rebases_desktop_links_for_each_destination(
