@@ -2031,16 +2031,24 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 	if err != nil {
 		return nil, err
 	}
+	return parseAlternateOutputResponse(raw)
+}
+
+func parseAlternateOutputResponse(raw []byte) (*AlternateOutputResult, error) {
 	var out AlternateOutputResult
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid alternate-output response from preflight."}
 	}
 	if out.Estimate != nil {
-		var fields map[string]json.RawMessage
+		// Mirror the wrapper's case-insensitive field matching and map merging
+		// so validation sees exactly the disk array retained in out.Estimate.
+		var fields struct {
+			Estimate map[string]json.RawMessage `json:"estimate"`
+		}
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			return nil, err
 		}
-		if err := decodeEstimateDisks(fields["estimate"], out.Estimate); err != nil {
+		if err := decodeEstimateDiskValue(fields.Estimate["disk"], out.Estimate); err != nil {
 			return nil, err
 		}
 	}

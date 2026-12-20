@@ -523,10 +523,13 @@ v0.16.1 and v0.17.1). `preflight_resources._publish` emits exactly these four
 fields, grouping planner disk rows by filesystem and merging dynamic components;
 `_partial_disk` only nulls estimated costs. Resource planning, path filtering,
 disk-shortfall diagnostics and scientific computations are unchanged. Current
-and shipped `tools/Preflight.svelte` read all four disk fields;
-`tools/estimates.ts` formats paths and costs. Guided `estimate-format.ts` reads
-paths and estimated bytes, not components. Independent Tools, batch, Classic
-proxy and CLI readers were audited separately; none needs an unknown disk field.
+and shipped `tools/Preflight.svelte` read all four disk fields and join paths
+for display; `tools/estimates.ts` provides byte formatting and summary helpers.
+Guided readers consume paths, estimated bytes and available bytes, not
+components: v0.15.0 reads them inline in guided `Preflight.svelte`, while later
+releases and current code use guided `estimate-format.ts`. Independent Tools,
+batch, Classic proxy and CLI readers were audited separately; none needs an
+unknown disk field.
 Historical Classic proxies forward the body without interpreting disk fields.
 
 **Decision:** close DiskEstimate under the existing owner-approved Q49 direction

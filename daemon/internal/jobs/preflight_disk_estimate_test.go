@@ -112,6 +112,48 @@ func TestDiskEstimateResponseDuplicateKeysUseLastValue(t *testing.T) {
 	}
 }
 
+func TestAlternateOutputResponseValidatesReturnedDiskArray(t *testing.T) {
+	for name, raw := range map[string]string{
+		"duplicate estimate":   `{"check":true,"estimate":{"disk":[{}]},"estimate":{}}`,
+		"mixed-case estimate":  `{"check":true,"estimate":{},"Estimate":{"disk":[{}]}}`,
+		"capitalized estimate": `{"check":true,"Estimate":{"disk":[{}]}}`,
+		"invalid later member": `{"check":true,"Estimate":{"disk":[{"available_bytes":null,"components":{},"estimated_bytes":null,"paths":[]},{}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := parseAlternateOutputResponse([]byte(raw))
+			var requestErr *RequestError
+			if out != nil || !errors.As(err, &requestErr) || requestErr.Status != http.StatusInternalServerError || requestErr.Code != "internal" || requestErr.Message != "Invalid disk estimate response from preflight." {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+		})
+	}
+}
+
+func TestAlternateOutputResponsePreservesEstimateMerging(t *testing.T) {
+	validDisk := `[{"available_bytes":null,"components":{},"estimated_bytes":null,"paths":[]}]`
+	for name, raw := range map[string]string{
+		"duplicate estimate":   `{"check":true,"estimate":{"disk":` + validDisk + `},"estimate":{"extra":true}}`,
+		"mixed-case estimate":  `{"check":true,"estimate":{"disk":` + validDisk + `},"Estimate":{"extra":true}}`,
+		"capitalized estimate": `{"check":true,"Estimate":{"disk":` + validDisk + `,"extra":true}}`,
+		"replaced disk":        `{"check":true,"estimate":{"disk":[{}]},"Estimate":{"disk":` + validDisk + `,"extra":true}}`,
+		"reset estimate":       `{"check":true,"estimate":{"disk":[{}]},"Estimate":null,"estimate":{"disk":` + validDisk + `,"extra":true}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := parseAlternateOutputResponse([]byte(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !out.Check || out.Estimate["extra"] != true {
+				t.Fatalf("out=%+v", out)
+			}
+			disks, ok := out.Estimate["disk"].([]DiskEstimate)
+			if !ok || len(disks) != 1 || disks[0].Paths == nil || len(disks[0].Paths) != 0 || disks[0].Components == nil || len(disks[0].Components) != 0 || disks[0].AvailableBytes != nil || disks[0].EstimatedBytes != nil {
+				t.Fatalf("disk=%+v", out.Estimate["disk"])
+			}
+		})
+	}
+}
+
 func TestDiskEstimateBridges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "response.json")
 	pyExec, scriptPath := writeFakeStaticPreflightScript(t, `import json, sys

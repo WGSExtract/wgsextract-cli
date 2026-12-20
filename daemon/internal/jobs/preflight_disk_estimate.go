@@ -83,7 +83,10 @@ func decodeEstimateDisks(raw []byte, out map[string]any) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	value := fields["disk"]
+	return decodeEstimateDiskValue(fields["disk"], out)
+}
+
+func decodeEstimateDiskValue(value json.RawMessage, out map[string]any) error {
 	if len(value) == 0 || value[0] != '[' {
 		return nil
 	}
