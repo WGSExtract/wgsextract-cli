@@ -365,6 +365,7 @@ type Server struct {
 	onBeforeStateWriteWait  func()
 	onBeforeNativeSubmit    func()
 	onResultReaderWait      func(gen uint64)
+	onRestartAdmissionWait  func()
 	onSettingsDiskRead      func(kind, path string)
 
 	settingsCache settingsFileCache

@@ -598,6 +598,9 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 
 	ws := s.snapshotWorkspace()
 	if ws.admissionGate != nil {
+		if s.onRestartAdmissionWait != nil {
+			s.onRestartAdmissionWait()
+		}
 		select {
 		case ws.admissionGate <- struct{}{}:
 			defer func() { <-ws.admissionGate }()
