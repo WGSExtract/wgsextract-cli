@@ -41,7 +41,9 @@ from wgsextract_cli.core.ref_library.bounded import (
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import (
+    DEFAULT_LIBRARY_OPERATIONS,
     ReferenceSelection,
+    default_library_root,
     library_roots,
     reference_search_dirs,
     resolve_metadata_reference,
@@ -676,8 +678,14 @@ def online_only_input_entries(
                     and getattr(params, "engine", None) == "variantqc"
                 ):
                     specified = Path(resolve_reference_library())
+                input_roots: dict[Path, Path | None] = {}
                 for input_path, kind in (*genomic_inputs, *online_only_genomic):
                     alignment = kind in {"bam", "cram"}
+                    root = specified
+                    if alignment and op_name in DEFAULT_LIBRARY_OPERATIONS:
+                        library = default_library_root(specified)
+                        root = Path(library) if library is not None else None
+                    input_roots[input_path] = root
                     if (
                         (
                             kind == "bam"
@@ -702,7 +710,7 @@ def online_only_input_entries(
                     for selection in _worker_references(
                         op_name,
                         params,
-                        specified,
+                        root,
                         header,
                         input_path,
                         alignment=alignment,
@@ -720,7 +728,9 @@ def online_only_input_entries(
                 # The worker's FASTA is unknown: name every one it may use.
                 for input_path in unconfirmed_inputs:
                     files, unlisted = _online_only_reference_files(
-                        *_reference_folders(op_name, specified, input_path)
+                        *_reference_folders(
+                            op_name, input_roots.get(input_path, specified), input_path
+                        )
                     )
                     if unlisted:
                         # Keep marker-only disclosure for the non-dFASTA path.

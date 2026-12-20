@@ -19,7 +19,11 @@ from wgsextract_cli.core.ref_library.bounded import (
     resolve_bounded_realign_source,
     select_y_mt_reference,
 )
-from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.ref_library.resolver import (
+    DEFAULT_LIBRARY_OPERATIONS,
+    default_library_root,
+    resolve_metadata_reference,
+)
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     match_chromosome_name,
@@ -86,9 +90,6 @@ _BASE_ARGS_OPERATIONS = frozenset(
         "consensus/mt",
     }
 )
-# Operations whose alignment worker, run_info_reference(), likewise passes no
-# input path; a dFASTA is inspected elsewhere.
-_RUN_INFO_OPERATIONS = frozenset({"inspect", "qc/coverage"})
 
 
 def local_reference(
@@ -113,7 +114,11 @@ def local_reference(
     with _guarded(guard):
         probe = ReferenceProbe()
         ref_spec = specified
-        run_info = alignment and not dfasta and operation in _RUN_INFO_OPERATIONS
+        # run_info's alignment reference; a dFASTA is inspected elsewhere.
+        run_info = alignment and not dfasta and operation in DEFAULT_LIBRARY_OPERATIONS
+        if run_info:
+            root = default_library_root(specified)
+            ref_spec = Path(root) if root is not None else None
         if dfasta:
             with (
                 execution_context.bound(approved_online_only=frozenset()),

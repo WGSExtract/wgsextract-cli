@@ -118,10 +118,15 @@ def check_genome_matches(
 
 def run_info_reference(ref: str | None, md5_sig: str | None, header: str) -> str | None:
     """The FASTA ``inspect`` and ``qc coverage`` read ``header``'s input with:
-    ``resolve_reference`` from ``ref``, else from the reference library (the
-    default library `ref get` installs into when none is configured), as
-    preflight and job admission resolve it. A --ref folder with no matching
-    FASTA comes back as given."""
+    ``resolve_reference`` from ``ref``, else from the default library `ref get`
+    installs into when no reference_library is configured, as preflight and
+    job admission resolve it (``DEFAULT_LIBRARY_OPERATIONS``). A --ref folder
+    with no matching FASTA comes back as given."""
+    from wgsextract_cli.core.ref_library.resolver import default_library_root
     from wgsextract_cli.core.variant_files import resolve_reference
 
-    return resolve_reference(ref, md5_sig, header=header)
+    library_root = default_library_root(ref)
+    resolved = resolve_reference(library_root, md5_sig, header=header)
+    if ref is None and resolved == library_root:
+        return None  # The default library has no FASTA for it.
+    return resolved

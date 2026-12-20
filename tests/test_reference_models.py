@@ -900,7 +900,7 @@ def test_ydna_and_ystr_reject_hg18_explicitly_without_substituting_hg38(
 
 @needs_tools("samtools")
 def test_ydna_rejects_hg18_bam_without_configured_library(tmp_path, monkeypatch):
-    """When the reference library has no FASTA (lib.build is None),
+    """When no --ref or reference library is configured (lib.build is None),
     lineage y still detects an hg18 BAM from its header and raises UsageError
     before invoking marker analysis."""
     from pathlib import Path
@@ -921,8 +921,8 @@ def test_ydna_rejects_hg18_bam_without_configured_library(tmp_path, monkeypatch)
             tmp_path / "sample_hg18.bam",
         )
     )
-    empty_lib = ReferenceLibrary(tmp_path / "empty-library", skip_full_search=True)
-    assert empty_lib.fasta is None
+    empty_lib = ReferenceLibrary("", skip_full_search=True, input_path=bam)
+    assert not empty_lib.root
     assert empty_lib.build is None
 
     analyzed = []

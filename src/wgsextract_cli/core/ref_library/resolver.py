@@ -102,15 +102,13 @@ class LibraryRoots(NamedTuple):
 
 def library_roots(root_path: PathInput | None) -> LibraryRoots:
     """The library folders ``root_path`` (a library, or a FASTA) names, else
-    the configured reference_library's, else the default library's, where
-    `ref get` installs and which `ref list` shows (#2859), without searching
-    the library."""
+    the configured reference_library's, without searching the library."""
     from wgsextract_cli.core.config import settings
 
     root = expand_path(root_path) if root_path is not None else None
     if not root:
         configured = settings.get("reference_library")
-        root = expand_path(configured) if configured else default_reference_library()
+        root = expand_path(configured) if configured else None
     if root and (is_network_path(root) or not read_scope.may_follow(root)):
         return LibraryRoots(None)
     if not root or not (is_fasta_path(root) and Path(root).is_file()):
@@ -133,6 +131,24 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
         ):
             return LibraryRoots(library, root, str(fasta_dir))
     return LibraryRoots(str(fasta_dir), root)
+
+
+# Commands that search the default library, where `ref get` installs and
+# which `ref list` shows, when config.toml sets no reference_library (#2859).
+# Every other worker searches no library then (#2291). Preflight and job
+# admission resolve these commands' references from the same root.
+DEFAULT_LIBRARY_OPERATIONS = frozenset({"inspect", "qc/coverage"})
+
+
+def default_library_root(specified: PathInput | None) -> PathInput | None:
+    """The reference root a ``DEFAULT_LIBRARY_OPERATIONS`` command resolves
+    from: ``specified``, else the default library when no reference_library
+    is configured (else None, which ``library_roots`` reads as that library)."""
+    from wgsextract_cli.core.config import settings
+
+    if specified is not None or settings.get("reference_library"):
+        return specified
+    return default_reference_library()
 
 
 def reference_search_dirs(
