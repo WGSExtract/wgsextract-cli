@@ -42,6 +42,7 @@ JOBS = {
         "OperationSummary",
         "OperationDescription",
         "Capabilities",
+        "DiskEstimate",
         "CoverageChromosome",
         "CoverageSummary",
         "CoverageBandRow",
@@ -98,6 +99,7 @@ ALPHABETICAL_MODELS = {
     ("jobs", "CoverageOutcome"),
     ("jobs", "OperationDescription"),
     ("jobs", "Capabilities"),
+    ("jobs", "DiskEstimate"),
     ("jobs", "WorkingCopyView"),
     ("jobs", "WorkingCopies"),
     ("jobs", "WorkingCopyRemoved"),
@@ -111,6 +113,8 @@ ALPHABETICAL_MODELS = {
 # working-copy inventory retains it for byte counts.
 FLOAT64_INTEGER_FIELDS = {
     ("WorkingCopyView", "bytes"),
+    ("DiskEstimate", "estimated_bytes"),
+    ("DiskEstimate", "available_bytes"),
     ("Capabilities", "logical_cpus"),
     ("Capabilities", "memory_bytes"),
     ("LibrarySuggestion", "compared"),
@@ -381,6 +385,14 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if prop != {"type": "array", "items": {"$ref": "#/$defs/RepairHint"}}:
                     raise ValueError("Expected LibraryReadiness repairs reference")
                 typ = "[]any"
+            elif package == "jobs" and name == "DiskEstimate" and key == "components":
+                # Dynamic integer costs retain the former map decoder's numbers.
+                if prop != {
+                    "type": "object",
+                    "additionalProperties": {"type": "integer"},
+                }:
+                    raise ValueError("Expected DiskEstimate integer components")
+                typ = "map[string]float64"
             elif package == "jobs" and name == "CoverageOutcome" and key == "summary":
                 # Native core structs use receipt field order and omit empty region.
                 # Keep the outcome's alphabetical order and explicit empty values.
