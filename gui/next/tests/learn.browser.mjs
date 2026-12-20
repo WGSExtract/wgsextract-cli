@@ -483,7 +483,7 @@ test("Learn allele and sequence-change diagrams respond to keyboard and touch-si
         const changeState = changes.getByRole("status");
         assert.match(
           await changes.locator("figcaption").innerText(),
-          /Here, REF and ALT include the base immediately before the change\./
+          /For the insertion and deletion shown here, REF and ALT include the base immediately before the change\./
         );
         // Capture at creation: a later snapshot could miss a completed 220ms animation.
         const alignmentDurations = await changes.evaluateHandle((element) => {

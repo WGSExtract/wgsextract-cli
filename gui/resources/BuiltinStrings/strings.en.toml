@@ -5876,7 +5876,7 @@
 "next.ui.learn.genotype.result" = "Illustrative genotype:"
 "next.ui.learn.genotype.support" = "A: %{reference}; G: %{alternate}; total: %{total}."
 "next.ui.learn.genotype.title" = "Read support and genotype"
-"next.ui.learn.sequence-change.caveat" = "Illustration only, with an invented sequence starting at position 1. Dashes are alignment gaps, not VCF notation. Here, REF and ALT include the base immediately before the change. REF and ALT never contain a dash."
+"next.ui.learn.sequence-change.caveat" = "Illustration only, with an invented sequence starting at position 1. Dashes are alignment gaps, not VCF notation. For the insertion and deletion shown here, REF and ALT include the base immediately before the change. REF and ALT never contain a dash."
 "next.ui.learn.sequence-change.changed-row" = "Changed"
 "next.ui.learn.sequence-change.deletion-description" = "Deletion: C is removed. The changed sequence is one base shorter, so its row has a gap where C was."
 "next.ui.learn.sequence-change.deletion-label" = "Deletion"

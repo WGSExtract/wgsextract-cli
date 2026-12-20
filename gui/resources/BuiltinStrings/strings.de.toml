@@ -5876,7 +5876,7 @@
 "next.ui.learn.genotype.result" = "Veranschaulichter Genotyp:"  # i18n-source-hash:e09eddaa
 "next.ui.learn.genotype.support" = "A: %{reference}; G: %{alternate}; insgesamt: %{total}."  # i18n-source-hash:dbb61438
 "next.ui.learn.genotype.title" = "Leseunterstützung und Genotyp"  # i18n-source-hash:677dd242
-"next.ui.learn.sequence-change.caveat" = "Nur zur Veranschaulichung, mit einer erfundenen Sequenz ab Position 1. Striche sind Lücken im Alignment, keine VCF-Schreibweise. Hier enthalten REF und ALT die Base unmittelbar vor der Änderung. REF und ALT enthalten nie einen Strich."  # i18n-source-hash:5ea59ff2
+"next.ui.learn.sequence-change.caveat" = "Nur zur Veranschaulichung, mit einer erfundenen Sequenz ab Position 1. Striche sind Lücken im Alignment, keine VCF-Schreibweise. Bei der hier gezeigten Insertion und Deletion enthalten REF und ALT die Base unmittelbar vor der Änderung. REF und ALT enthalten nie einen Strich."  # i18n-source-hash:3a0587e7
 "next.ui.learn.sequence-change.changed-row" = "Geändert"  # i18n-source-hash:cb5424f6
 "next.ui.learn.sequence-change.deletion-description" = "Deletion: C wird entfernt. Die geänderte Sequenz ist eine Base kürzer, daher hat ihre Zeile eine Lücke, wo C stand."  # i18n-source-hash:d34b605e
 "next.ui.learn.sequence-change.deletion-label" = "Deletion"  # i18n-ignore
