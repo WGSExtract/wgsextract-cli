@@ -37,6 +37,7 @@ from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
     build_hint,
+    default_reference_library,
     fasta_build,
     fasta_index_build,
     find_fasta_by_signature,
@@ -130,6 +131,24 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
         ):
             return LibraryRoots(library, root, str(fasta_dir))
     return LibraryRoots(str(fasta_dir), root)
+
+
+# Commands that search the default library, where `ref get` installs and
+# which `ref list` shows, when config.toml sets no reference_library (#2859).
+# Every other worker searches no library then (#2291). Preflight and job
+# admission resolve these commands' references from the same root.
+DEFAULT_LIBRARY_OPERATIONS = frozenset({"inspect", "qc/coverage"})
+
+
+def default_library_root(specified: PathInput | None) -> PathInput | None:
+    """The reference root a ``DEFAULT_LIBRARY_OPERATIONS`` command resolves
+    from: ``specified``, else the default library when no reference_library
+    is configured (else None, which ``library_roots`` reads as that library)."""
+    from wgsextract_cli.core.config import settings
+
+    if specified is not None or settings.get("reference_library"):
+        return specified
+    return default_reference_library()
 
 
 def reference_search_dirs(
