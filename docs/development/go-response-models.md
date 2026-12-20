@@ -387,7 +387,11 @@ there, rather than arbitrary persisted response maps. library._add_facts,
 apply_observed_sex and summarize_person_sex explicitly construct those four sex
 fields. apply_coverage_enrichment attaches normalized coverage summaries.
 Native jobs/coverage.go extracts the same summary/chromosome fields; jobs/sex.go
-normalizes observed evidence from coverage, detection and microarray receipts.
+normalizes observed evidence from whole-file coverage and verified
+library/facts/detect-sex receipts. Detection evidence can use a microarray-derived
+method; standalone microarray/identify receipts are not promoted to library sex
+evidence (jobs/sex.go:401–407, sex_test.go:201–226 and
+server/library_sex_test.go:276–282).
 server/library_coverage.go converts these types without adding properties.
 library/mygenomes.go:factToSexEvidence constructs catalog evidence,
 people.go:SummarizePersonSex constructs person evidence, and types.go clones and
@@ -399,21 +403,24 @@ using full git-show source captures and per-tag inventories. Independent readers
 
 | Reader | Core fields consumed |
 | --- | --- |
+| coverage/JobCoverage.svelte | scope, region, sampled, depth_method, breadth_method, n_gaps_excluded directly; facts/chromosome display delegates to the components below |
 | coverage/CoverageFacts.svelte | mean_depth, depth_method, mapped_pct, read_length, paired |
 | coverage/ChromosomeDepth.svelte and model.ts | chromosomes (name/depth/breadth_pct), depth_method, breadth_method, mean_depth, scope |
-| routes/library/PersonCoverage.svelte | sampled, chromosomes; separate file/person sex evidence for value/confidence/declared |
+| routes/library/PersonCoverage.svelte | job_id (result link), sampled, chromosomes; separate file/person sex evidence for value/confidence/declared |
+| routes/library/file-detail.ts:matchFileJobs | coverage.job_id for lineage-linked job matching (v0.17.0/v0.17.2 and current; module absent in earlier tags) |
 | routes/library/FileRow.svelte and model.ts | mean_depth, depth_method, mapped_pct |
 | routes/library/person-summary.ts | mean_depth for ranking and display |
 | routes/library/PersonSex.svelte | observed_sex value/method/confidence/declared and declared sex_evidence |
 | sample-sex.ts and its library, guided, batch and Tools callers | person/file/y_sex_evidence value/method/confidence/declared |
-| jobs/JobRelatedness.svelte | person/file sex evidence via sample-sex helpers |
+| jobs/JobRelatedness.svelte | person/file sex_evidence.declared and .value directly, using relatednessSex rather than sample-sex helpers |
 | tools/source-properties.ts | observed/file/person sex-evidence value (v0.17.0/v0.17.2 and current; absent in earlier tags) |
 
 library.ts preserves nested coverage and sex evidence while projecting native
 file metadata to desktop display values. The presentation readers above are in
-all four releases except the noted Tools source-properties addition. The
-separate Tools receipt path hosts JobCoverage and its CoverageFacts/ChromosomeDepth
-components in all four releases; Tools source selection additionally uses the
+all four releases except the noted file-detail and Tools source-properties
+additions. The separate Tools receipt path hosts JobCoverage and its
+CoverageFacts/ChromosomeDepth components in all four releases; Tools source
+selection additionally uses the
 sample-sex helpers and, in later releases, source-properties. JobCoverage and its
 facts/chromosome presentation do not read summary.sex_evidence; later model
 declarations are not runtime consumption. Gene coverage and detection-job result
