@@ -197,6 +197,59 @@ test(
   }
 );
 
+test("#2907: matrix data note is keyboard accessible and missing targets stay inline", async (t) => {
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+  const page = await openPage(t);
+  let targetsMissing = false;
+  await page.route("**/api/next/references", (route) => {
+    const references = installedAadrReferences();
+    references.status.managedResources.hg38["microarray-targets"] = targetsMissing ? "missing" : "installed";
+    return route.fulfill({ json: references });
+  });
+  await page.goto(`${url}/next/task/microarray`);
+  const matrix = page.getByRole("group", { name: "Which formats do you need?" });
+  const help = matrix.getByRole("button", { name: "About reference data", exact: true });
+  const referenceLink = matrix.locator(".matrix-toolbar").getByRole("link", { name: "Reference data", exact: true });
+  const tooltip = page.getByRole("tooltip");
+  await matrix.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
+  assert.equal(await matrix.getByText(/Uses installed microarray target and AADR reference data/).count(), 0);
+  assert.equal(await referenceLink.getAttribute("href"), "/next/references/data");
+  const helpBounds = await help.boundingBox();
+  assert.ok(helpBounds.width >= 44 && helpBounds.height >= 44, "Reference-data help has a 44px target");
+  for (const theme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
+    await help.focus();
+    await tooltip.getByText(/Uses installed microarray target and AADR reference data/).waitFor();
+    assert.equal(await help.getAttribute("aria-expanded"), "true");
+    assert.equal(await help.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
+    await help.press("Escape");
+    await tooltip.waitFor({ state: "hidden" });
+    assert.equal(await help.getAttribute("aria-expanded"), "false");
+    assert.equal(await help.evaluate((element) => element === document.activeElement), true);
+    await help.press("Tab");
+    assert.equal(await referenceLink.evaluate((element) => element === document.activeElement), true);
+  }
+  targetsMissing = true;
+  await page.reload();
+  await matrix.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
+  const missingTargets = matrix.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
+  await missingTargets.waitFor();
+  assert.equal(await missingTargets.isVisible(), true);
+  assert.equal(
+    await missingTargets.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
+    "/next/references/data"
+  );
+  await help.focus();
+  await tooltip.getByText(/Uses installed microarray target and AADR reference data/).waitFor();
+  assert.equal(await tooltip.getByText(/Microarray target data is missing/).count(), 0);
+  assert.equal(await help.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
+  await help.press("Escape");
+  await help.press("Tab");
+  await referenceLink.press("Enter");
+  await page.waitForURL(`${url}/next/references/data`);
+});
+
 test(
   "#2201: DNA-test presets, full vendor matrix, and offline AADR opt-in submit expected formats",
   { timeout: 45_000 },
@@ -223,6 +276,7 @@ test(
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox").count(), 34);
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 3);
+    assert.equal(await matrix.getByText(/^Recommended:/).count(), 0); // #2907: recommendations are shown by the preset selection.
     assert.equal(await matrix.getByRole("region").count(), 0);
     const wgse = matrix.getByRole("group", { name: "WGSE", exact: true });
     await wgse.waitFor();
@@ -468,8 +522,9 @@ test(
     });
 
     await page.goto(`${url}/next/task/microarray`);
-    await page.getByText(/Microarray target data is missing/).waitFor();
-    const refLink = page.getByRole("link", { name: "Reference data" }).first();
+    const missingTargets = page.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
+    await missingTargets.waitFor();
+    const refLink = missingTargets.getByRole("link", { name: "Reference data", exact: true });
     assert.equal(await refLink.getAttribute("href"), "/next/references/data");
 
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
@@ -719,7 +774,7 @@ test(
     await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/shared-jobs.vcf.gz");
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const missingTargets = page.getByText(/Microarray target data is missing/);
+    const missingTargets = page.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
     const run = page.getByRole("button", { name: "Make the files" });
     await missingTargets.waitFor();
     assert.equal(await aadr2m.isDisabled(), true);
