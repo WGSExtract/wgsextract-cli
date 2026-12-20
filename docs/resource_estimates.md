@@ -549,10 +549,16 @@ genome-wide). The figures are bytes per byte of input CRAM (BAM inputs count
 | Output CRAM / BAM | 1.8 / 2.75 | slice CRAM 1.90 (1.91 bases per base); whole genome 1.79 (#431) |
 | Tagged bgzipped FASTQ (`reads realign`) | 1.45 | 1.39 |
 
-The final alignment's index is budgeted at 1/500 of the output (at least 64
-KiB) for long reads. #2838's HG002 ONT slice wrote a 2,133,848 B BAI for a
+The final BAM's index is budgeted at 1/500 of the output for minimap2's
+long-read presets. #2838's HG002 ONT slice wrote a 2,133,848 B BAI for a
 2,982,388,216 B BAM, about 1/1398, so 1/500 is about 2.8 times the measured
-index (#2870). Short-read and other commands keep the shared 1/100 allowance.
+index (#2870). A BAI's linear index holds 8 bytes for every 16 kb window up to
+the last read on each contig, however few reads the BAM holds. The allowance
+is therefore never less than a BAI that reaches the end of every contig in the
+reference's `.fai`, with one bin per window, and never less than 64 KiB. For
+GRCh38's primary chromosomes that floor is about 6.7 MB. Without the `.fai`,
+CRAM output, the `sr` preset, short reads and other commands keep the shared
+1/100 allowance.
 
 Chunked long-read realignment streams its sorted BAM into one reference group
 at a time when pysam 0.24.1 or newer is installed. It no longer writes a

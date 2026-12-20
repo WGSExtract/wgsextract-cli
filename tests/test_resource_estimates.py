@@ -3,6 +3,7 @@ import array
 import gzip
 import json
 import logging
+import math
 import platform as host_platform
 import random
 import shutil
@@ -1192,30 +1193,93 @@ def test_long_read_index_bounds_measured_ont_slice_bam_index_2870(
     input_name, input_bytes
 ):
     # #2838 source: wt-2838-final/out/2838/representative/measurements.json.
-    # The final BAM's BAI was 2,133,848 B for 2,982,388,216 B of BAM (1/1398).
-    # output/500 reserves about 3x that; 4x rejects the shared 1/100 (15x).
+    # The final BAM's BAI was 2,133,848 B for 2,982,388,216 B of BAM (1/1398)
+    # on hs38. output/500 or the GRCh38 floor reserves about 3x that; 4x
+    # rejects the shared 1/100 (15x).
     disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
-    index = resources.long_read_index_bytes(disk.output)
+    index = resources.long_read_index_bytes(disk.output, _GRCH38_PRIMARY_LENGTHS)
     measured = 2_133_848
     assert measured <= index <= measured * 4
+
+
+# GRCh38 chr1-22, X and Y.
+_GRCH38_PRIMARY_LENGTHS = (
+    248_956_422, 242_193_529, 198_295_559, 190_214_555, 181_538_259,
+    170_805_979, 159_345_973, 145_138_636, 138_394_717, 133_797_422,
+    135_086_622, 133_275_309, 114_364_328, 107_043_718, 101_991_189,
+    90_338_345, 83_257_441, 80_373_285, 58_617_616, 64_444_167,
+    46_709_983, 50_818_468, 156_040_895, 57_227_415,
+)  # fmt: skip
+
+
+def _reference_with_fai(tmp_path: Path, lengths: dict[str, int]) -> Path:
+    """A FASTA path whose .fai declares ``lengths``; estimates only read the
+    .fai, so the FASTA itself stays empty."""
+    ref = tmp_path / "ref.fa"
+    ref.write_bytes(b"")
+    Path(f"{ref}.fai").write_text(
+        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in lengths.items()),
+        encoding="utf-8",
+    )
+    return ref
+
+
+def _estimated_index(tmp_path, reads, reference, preset, output_format):
+    estimate = resources.estimate_resources(
+        "realign", input_paths=[str(reads)], output_dir=str(tmp_path),
+        reference=str(reference), aligner="minimap2", preset=preset,
+        output_format=output_format,
+    )  # fmt: skip
+    [disk] = [disk for disk in estimate.resources[1:] if disk.paths]
+    return disk.components["indexes"], disk.components["output"]
 
 
 def test_long_read_estimates_use_the_long_read_index_allowance_2870(tmp_path):
     reads = tmp_path / "ont.cram"
     with reads.open("wb") as handle:
         handle.truncate(10**9)
-    indexes = {}
-    for preset in ("map-ont", "sr"):
-        estimate = resources.estimate_resources(
-            "realign", input_paths=[str(reads)], output_dir=str(tmp_path),
-            aligner="minimap2", preset=preset, output_format="BAM",
-        )  # fmt: skip
-        [disk] = [disk for disk in estimate.resources[1:] if disk.paths]
-        indexes[preset] = (disk.components["indexes"], disk.components["output"])
-    index, output = indexes["map-ont"]
-    assert index == resources.long_read_index_bytes(output)
-    index, output = indexes["sr"]
+    lengths = {"chr1": 248_956_422}
+    ref = _reference_with_fai(tmp_path, lengths)
+    index, output = _estimated_index(tmp_path, reads, ref, "map-ont", "BAM")
+    assert index == resources.long_read_index_bytes(output, lengths.values())
+    assert index < resources.alignment_index_bytes(output)
+    index, output = _estimated_index(tmp_path, reads, ref, "sr", "BAM")
     assert index == resources.alignment_index_bytes(output)
+
+
+@needs_tools("samtools")
+def test_long_read_index_covers_a_sparse_bam_on_a_full_length_reference_2870(
+    tmp_path,
+):
+    """#2870 review: a BAI's linear index spans each contig through its last
+    read, however few reads the BAM holds. Output/500 with its 64 KiB floor
+    reserved less than samtools wrote for one read near chr1's end."""
+    lengths = {"chr1": 248_956_422}
+    ref = _reference_with_fai(tmp_path, lengths)
+    read = "ACGT" * 5
+    bam_path = tmp_path / "sparse.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:248956422",
+            f"r1\t0\tchr1\t240000001\t60\t20M\t*\t0\t0\t{read}\t{'I' * 20}",
+        ],
+        bam_path,
+    )
+    bai = Path(f"{bam_path}.bai").stat().st_size
+    index, output = _estimated_index(tmp_path, bam_path, ref, "map-ont", "BAM")
+    assert math.ceil(output / 500) < 64 * 1024 < bai <= index
+
+
+def test_long_read_cram_output_keeps_the_shared_index_allowance_2870(tmp_path):
+    """#2870 review: the 1/500 calibration measured a BAI; a CRAM's CRAI keeps
+    the shared 1/100 allowance."""
+    reads = tmp_path / "ont.cram"
+    with reads.open("wb") as handle:
+        handle.truncate(10**9)
+    ref = _reference_with_fai(tmp_path, {"chr1": 248_956_422})
+    index, output = _estimated_index(tmp_path, reads, ref, "map-ont", "CRAM")
+    assert index == resources.alignment_index_bytes(output) > 64 * 1024
 
 
 def test_native_deepvariant_gvcf_budgets_the_whole_call_set_863(

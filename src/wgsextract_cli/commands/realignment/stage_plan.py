@@ -8,11 +8,13 @@ from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core._resource_inputs import (
     _disk_space,
     alignment_index_bytes,
+    long_read_index_applies,
     long_read_index_bytes,
 )
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.remote_input import is_url, shown
 from wgsextract_cli.core.resource_estimates import GIB, estimate_resources
 from wgsextract_cli.core.results import current_result, human_output
@@ -62,19 +64,37 @@ def publication_path(path: str, *, atomic: bool) -> str:
     return str(Path(path).parent) if atomic else path
 
 
-def index_allowance(output: int | None, *, long_read: bool) -> int | None:
-    return (long_read_index_bytes if long_read else alignment_index_bytes)(output)
+def long_read_index_lengths(
+    aligner: str, preset: str, output_format: str, reference: str | None
+) -> tuple[int, ...] | None:
+    """The reference's contig lengths when a new index takes the long-read
+    allowance (the estimator's own predicate), else None."""
+    if not long_read_index_applies(aligner, preset, output_format):
+        return None
+    return tuple(read_fai_lengths(reference).values()) if reference else ()
+
+
+def index_allowance(
+    output: int | None, long_read_lengths: tuple[int, ...] | None
+) -> int | None:
+    if long_read_lengths is None:
+        return alignment_index_bytes(output)
+    return long_read_index_bytes(output, long_read_lengths)
 
 
 def new_alignment(
-    path: str, amount: int | None, *, atomic: bool, long_read: bool = False
+    path: str,
+    amount: int | None,
+    *,
+    atomic: bool,
+    long_read_lengths: tuple[int, ...] | None = None,
 ) -> list[Space]:
     return [
         Space(publication_path(path, atomic=atomic), "new_result", amount),
         Space(
             publication_path(_index_path(path), atomic=atomic),
             "new_result",
-            index_allowance(amount, long_read=long_read),
+            index_allowance(amount, long_read_lengths),
         ),
     ]
 
@@ -200,7 +220,7 @@ class StagePlan:
         *,
         new: bool,
         alignment_atomic: bool = False,
-        long_read: bool = False,
+        long_read_lengths: tuple[int, ...] | None = None,
     ) -> None:
         index_path = _index_path(out_path)
         if decision.run:
@@ -219,7 +239,7 @@ class StagePlan:
                     Space(
                         publication_path(index_path, atomic=atomic),
                         "new_result",
-                        index_allowance(output, long_read=long_read),
+                        index_allowance(output, long_read_lengths),
                     ),
                 ],
                 reason="index space allowance; usually written with alignment"
@@ -433,8 +453,7 @@ def plan_short_reads(
         spill = components.get("temporary", spill)
     elif job.platform == "ultima":
         spill = max(spill, components.get("temporary", 0))
-    long_read = bool(align_cmd.is_long_read(job) and job.r1)
-    if long_read and job.r1:
+    if align_cmd.is_long_read(job) and job.r1:
         disk = _long_read_disk(
             job.r1,
             output_format=job.format,
@@ -442,6 +461,9 @@ def plan_short_reads(
             memory=memory,
         )
         spill, output = disk.spill, disk.output
+    index_lengths = long_read_index_lengths(
+        selected, align_cmd._minimap2_preset(job), job.format, reference
+    )
     if need_extract:
         extraction_inputs = [source, *references, *cached, previous]
         collating = Space(scratch, "temporary", collate)
@@ -540,7 +562,9 @@ def plan_short_reads(
         alignment = [
             *align_inputs,
             Space(scratch, "temporary", spill),
-            *new_alignment(out_path, output, atomic=atomic, long_read=long_read),
+            *new_alignment(
+                out_path, output, atomic=atomic, long_read_lengths=index_lengths
+            ),
         ]
         phases = (
             [[*align_inputs, Space(scratch, "temporary", collate)], alignment]
@@ -560,6 +584,6 @@ def plan_short_reads(
         output,
         new=True,
         alignment_atomic=atomic,
-        long_read=long_read,
+        long_read_lengths=index_lengths,
     )
     plan.emit()

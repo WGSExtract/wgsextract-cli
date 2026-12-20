@@ -53,7 +53,13 @@ from .resources import (
     _Needs,
     _require,
 )
-from .stage_plan import Space, StagePlan, existing, new_alignment
+from .stage_plan import (
+    Space,
+    StagePlan,
+    existing,
+    long_read_index_lengths,
+    new_alignment,
+)
 
 
 def _tree_bytes(path: Path) -> int:
@@ -164,6 +170,9 @@ def _plan_long_reads(
         )
     )
     output = disk.output if disk else None
+    index_lengths = long_read_index_lengths(
+        selected_aligner, align_cmd._minimap2_preset(job), job.format, reference
+    )
     atomic = chunks is not None or atomic_outputs_enabled()
     previous = existing(out_path, "retained", replacement=atomic)
     if extract and extract.run:
@@ -237,7 +246,9 @@ def _plan_long_reads(
                     else assembling[0] - output,
                 ),
                 Space(scratch, "temporary", assembling[1]),
-                *new_alignment(out_path, output, atomic=atomic, long_read=True),
+                *new_alignment(
+                    out_path, output, atomic=atomic, long_read_lengths=index_lengths
+                ),
             ],
             reason="groups retire as the final alignment grows",
         )
@@ -250,13 +261,20 @@ def _plan_long_reads(
                 *refs,
                 previous,
                 Space(scratch, "temporary", disk.spill if disk else None),
-                *new_alignment(out_path, output, atomic=atomic, long_read=True),
+                *new_alignment(
+                    out_path, output, atomic=atomic, long_read_lengths=index_lengths
+                ),
             ],
             fused=("extract", "map", "sort") if not extract else ("map", "sort"),
             reason="no standalone extract boundary" if not extract else None,
         )
     plan.index(
-        index, out_path, output, new=True, alignment_atomic=atomic, long_read=True
+        index,
+        out_path,
+        output,
+        new=True,
+        alignment_atomic=atomic,
+        long_read_lengths=index_lengths,
     )
     plan.emit()
 

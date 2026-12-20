@@ -13,9 +13,11 @@ from ._resource_inputs import (
     GIB,
     SORT_BYTES_PER_READ,
     LongReadDisk,
+    long_read_index_applies,
 )
 from ._resource_operation import DiskDemand, OperationEstimate
 from .alignment import memory as alignment_memory
+from .ref_library.metadata_io import read_fai_lengths
 
 
 def estimate_alignment(
@@ -284,7 +286,11 @@ def estimate_alignment(
         temporary,
         demands,
         staged_phases,
-        long_read=long_read is not None,
+        long_read_index_lengths=(
+            tuple(read_fai_lengths(reference).values()) if reference else ()
+        )
+        if long_read_index_applies(aligner, preset, output_format)
+        else None,
     )
 
 

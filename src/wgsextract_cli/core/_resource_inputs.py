@@ -2,7 +2,7 @@
 
 import math
 import shutil
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -161,13 +161,61 @@ def alignment_index_bytes(output: int | None) -> int | None:
     return None if output is None else max(64 * 1024, math.ceil(output / 100))
 
 
-def long_read_index_bytes(output: int | None) -> int | None:
-    """Planning allowance for a long-read alignment's new index.
+# A BAI indexes positions below 2**29 (longer contigs need a CSI); its linear
+# index holds one 8-byte offset per 16 kb window, and bins halve 3 times per
+# level from 2**29 down to 2**14 bases.
+_BAI_MAX_LENGTH = 1 << 29
+_BAI_BIN_SHIFTS = (29, 26, 23, 20, 17, 14)
+
+
+def bai_reference_bytes(lengths: Iterable[int]) -> int | None:
+    """A BAI's size when reads reach the end of every contig: each contig's
+    linear index (8 B per 16 kb window through its end) and every bin of the
+    binning scheme with one chunk (24 B), plus the per-contig counts and
+    metadata pseudo-bin. The linear index grows with the reference however
+    sparse the alignment. None without lengths, or for a contig a BAI can't
+    index."""
+    lengths = list(lengths)
+    if not lengths or max(lengths) >= _BAI_MAX_LENGTH:
+        return None
+    total = 16  # magic, n_ref, n_no_coor
+    for length in lengths:
+        windows = max(1, -(-length // (1 << 14)))
+        bins = sum(-(-length // (1 << shift)) for shift in _BAI_BIN_SHIFTS)
+        # n_bin, n_intv, and pseudo-bin 37450 (bin, n_chunk, two chunks).
+        total += 8 + 40 + 24 * bins + 8 * windows
+    return total
+
+
+def long_read_index_applies(
+    aligner: str | None, preset: str | None, output_format: str | None
+) -> bool:
+    """Whether a new alignment's index takes long_read_index_bytes: minimap2's
+    long-read presets writing BAM. #2870 measured a BAI; a CRAM's CRAI and the
+    sr preset keep the shared allowance."""
+    return (
+        aligner == "minimap2"
+        and preset not in {None, "sr"}
+        and (output_format or "").upper() == "BAM"
+    )
+
+
+def long_read_index_bytes(
+    output: int | None, reference_lengths: Iterable[int] | None
+) -> int | None:
+    """Planning allowance for a long-read BAM's new BAI.
 
     #2870: #2838's HG002 ONT slice wrote a 2,133,848 B BAI for a
     2,982,388,216 B BAM, about 1/1398 of the output. 1/500 leaves 2.8x over
-    that; the shared 1/100 allowance stays for short reads and other commands."""
-    return None if output is None else max(64 * 1024, math.ceil(output / 500))
+    that. A sparse BAM's linear index still spans the reference, so the
+    allowance is at least bai_reference_bytes; without the reference's
+    lengths it keeps the shared 1/100 allowance."""
+    if output is None:
+        return None
+    floor = bai_reference_bytes(reference_lengths or ())
+    if floor is None:
+        return alignment_index_bytes(output)
+    return max(64 * 1024, math.ceil(output / 500), floor)
 
 
 @dataclass(frozen=True)

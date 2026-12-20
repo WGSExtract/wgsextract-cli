@@ -69,7 +69,11 @@ from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
-from wgsextract_cli.commands.realignment.stage_plan import new_alignment
+from wgsextract_cli.commands.realignment.stage_plan import (
+    index_allowance,
+    long_read_index_lengths,
+    new_alignment,
+)
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.alignment.memory import MappingMemory
 from wgsextract_cli.core.chunked_alignment import ChunkPlan
@@ -77,6 +81,7 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.resource_estimates import (
     alignment_index_bytes,
+    estimate_resources,
     long_read_index_bytes,
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -1062,11 +1067,40 @@ def test_2783_unchunked_long_read_disk_keeps_its_cram_output_estimate(
 
 def test_long_read_new_alignment_uses_the_long_read_index_allowance_2870(tmp_path):
     out = str(tmp_path / "x_aligned.bam")
-    output = 3 * 10**9
-    _, long_read = new_alignment(out, output, atomic=False, long_read=True)
+    output = 3 * 10**10
+    lengths = (248_956_422,)
+    _, long_read = new_alignment(out, output, atomic=False, long_read_lengths=lengths)
     _, short_read = new_alignment(out, output, atomic=False)
-    assert long_read.bytes == long_read_index_bytes(output) == 6 * 10**6
-    assert short_read.bytes == alignment_index_bytes(output) == 3 * 10**7
+    assert long_read.bytes == long_read_index_bytes(output, lengths) == 6 * 10**7
+    assert short_read.bytes == alignment_index_bytes(output) == 3 * 10**8
+
+
+@pytest.mark.parametrize(
+    ("preset", "output_format"),
+    [("map-ont", "BAM"), ("sr", "BAM"), ("map-ont", "CRAM")],
+)
+def test_dry_run_index_allowance_matches_the_estimator_2870(
+    tmp_path, preset, output_format
+):
+    """#2870 review: the dry-run chose the long-read index allowance by
+    platform, so --platform ont --preset sr planned 1/500 while the estimator
+    kept 1/100. Both now select by aligner, preset and output format."""
+    reads = tmp_path / "ont.cram"
+    with reads.open("wb") as handle:
+        handle.truncate(10**9)
+    ref = tmp_path / "ref.fa"
+    ref.write_bytes(b"")
+    Path(f"{ref}.fai").write_text("chr1\t248956422\t0\t60\t61\n", encoding="utf-8")
+    estimate = estimate_resources(
+        "realign", input_paths=[str(reads)], output_dir=str(tmp_path),
+        reference=str(ref), aligner="minimap2", preset=preset,
+        output_format=output_format,
+    )  # fmt: skip
+    [disk] = [disk for disk in estimate.resources[1:] if disk.paths]
+    output = disk.components["output"]
+    lengths = long_read_index_lengths("minimap2", preset, output_format, str(ref))
+    assert index_allowance(output, lengths) == disk.components["indexes"]
+    assert (lengths is not None) == (preset != "sr" and output_format == "BAM")
 
 
 # #2838's largest level-1 group held 369,774,049 of 3,188,073,744 group bytes

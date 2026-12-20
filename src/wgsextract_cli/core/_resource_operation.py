@@ -15,10 +15,12 @@ class OperationEstimate:
     demands: list[DiskDemand] = field(default_factory=list)
     staged_phases: list[list[DiskDemand]] | None = None
     memory_unknown: bool = False
-    long_read: bool = False
+    # Contig lengths for long_read_index_bytes when long_read_index_applies;
+    # None keeps the shared allowance.
+    long_read_index_lengths: tuple[int, ...] | None = None
 
     @property
     def indexes(self) -> int | None:
-        if self.long_read:
-            return long_read_index_bytes(self.output)
+        if self.long_read_index_lengths is not None:
+            return long_read_index_bytes(self.output, self.long_read_index_lengths)
         return alignment_index_bytes(self.output)
