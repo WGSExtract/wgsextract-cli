@@ -11,30 +11,54 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1] / "src/wgsextract_cli/commands"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize(
     ("helper", "backend"),
     [
-        ("alignment/short_reads", "psutil"),
-        ("alignment/short_reads", "wgsextract_cli.core.bwa_mem2"),
-        ("alignment/short_reads", "wgsextract_cli.core.dense_suffix_array"),
-        ("alignment/preparation", "wgsextract_cli.core.bwa_mem2"),
-        ("alignment/preparation", "wgsextract_cli.core.dense_suffix_array"),
-        ("alignment/reads", "wgsextract_cli.core.ultima"),
-        ("alignment/read_groups", "wgsextract_cli.core.ultima"),
-        ("alignment/backends", "wgsextract_cli.core.ultima"),
-        ("reads/align", "psutil"),
-        ("reads/align", "wgsextract_cli.core.bwa_mem2"),
-        ("reads/align", "wgsextract_cli.core.dense_suffix_array"),
-        ("reads/align", "wgsextract_cli.core.ultima"),
+        ("src/wgsextract_cli/commands/alignment/short_reads.py", "psutil"),
+        (
+            "src/wgsextract_cli/commands/alignment/short_reads.py",
+            "wgsextract_cli.core.bwa_mem2",
+        ),
+        (
+            "src/wgsextract_cli/commands/alignment/short_reads.py",
+            "wgsextract_cli.core.dense_suffix_array",
+        ),
+        (
+            "src/wgsextract_cli/commands/alignment/preparation.py",
+            "wgsextract_cli.core.bwa_mem2",
+        ),
+        (
+            "src/wgsextract_cli/commands/alignment/preparation.py",
+            "wgsextract_cli.core.dense_suffix_array",
+        ),
+        (
+            "src/wgsextract_cli/commands/alignment/reads.py",
+            "wgsextract_cli.core.ultima",
+        ),
+        (
+            "src/wgsextract_cli/commands/alignment/read_groups.py",
+            "wgsextract_cli.core.ultima",
+        ),
+        (
+            "src/wgsextract_cli/commands/alignment/backends.py",
+            "wgsextract_cli.core.ultima",
+        ),
+        ("src/wgsextract_cli/commands/reads/align.py", "psutil"),
+        ("src/wgsextract_cli/commands/reads/align.py", "wgsextract_cli.core.bwa_mem2"),
+        (
+            "src/wgsextract_cli/commands/reads/align.py",
+            "wgsextract_cli.core.dense_suffix_array",
+        ),
+        ("src/wgsextract_cli/commands/reads/align.py", "wgsextract_cli.core.ultima"),
     ],
 )
 def test_alignment_backend_import_has_pep810_declaration(
     helper: str, backend: str
 ) -> None:
-    tree = ast.parse((ROOT / f"{helper}.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / helper).read_text(encoding="utf-8"))
     lazy_modules: set[str] = set()
     imports: set[str] = set()
     for statement in tree.body:
