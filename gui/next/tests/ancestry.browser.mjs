@@ -1001,7 +1001,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
         await page.getByText("Sex evidence by file", { exact: true }).click();
         // #2887: SexValue splits the row's text nodes; assert the complete evidence row.
         const sexEvidence = page.locator(".person-sex-details li").filter({
-          has: page.getByText("sample.bam", { exact: true }),
+          has: page.getByText("sample.bam", { exact: true }), // locator-guard: dynamic — fixture file name (#2887)
         });
         await expect(sexEvidence).toHaveText("sample.bam: Female (from chrX/chrY depth ; medium confidence).");
         const correction = page.getByRole("link", { name: "Correct sample sex" });
