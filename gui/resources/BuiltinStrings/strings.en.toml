@@ -664,7 +664,7 @@
 "gene.summary" = "%{gene} on %{build}, %{locus}"
 "gene.symbol" = "Gene symbol"
 "gene.symbolHelp" = "An NCBI RefSeq symbol or alias, such as BRCA1."
-"gene.title" = "Gene Analysis"
+"gene.title" = "Gene Analyzer"
 "gene.transcript" = "Transcript"
 "gene.transcriptOption" = "%{accession}, %{coding}, %{exons} exons, %{strand} strand"
 "gene.transcriptSource" = "Models: %{source}"

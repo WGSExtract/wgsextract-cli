@@ -216,19 +216,34 @@ func installedRsidIndexWithMetadata(
 	if sawInvalid {
 		code = "rsidIndexInvalid"
 	}
+	var fallbackIndex *RsidIndex
+	if findMicroarrayAllSitesPath(build, []string{referenceRoot}) != "" {
+		fallbackIndex = &RsidIndex{
+			Build:     build,
+			Reference: metadata.Reference,
+		}
+	}
 	return RsidStatus{
 		Available: false,
 		FileName:  fileName,
 		Build:     build,
 		Notices:   []RsidNotice{{Code: code, FileName: fileName, Build: displayBuild}},
-	}, nil, nil
+	}, fallbackIndex, nil
 }
 
-// LookupRsid looks up a single rsID in the session's verified local SQLite index
-// and returns a 100 bp locus window in the reference's contig naming.
+// LookupRsid looks up a single rsID (in the verified local dbSNP SQLite index, falling back
+// to microarray vendor all_sites tables) or a microarray vendor marker ID (such as 23andMe
+// iXXXX, GSA-..., ilmnseq_..., etc.) and returns a 100 bp locus window.
 func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLookupResult {
-	m := rsidLookupRe.FindStringSubmatch(strings.TrimSpace(query))
+	trimmed := strings.TrimSpace(query)
+	m := rsidLookupRe.FindStringSubmatch(trimmed)
 	if m == nil {
+		if index != nil && vendorMarkerRe.MatchString(trimmed) && strings.ContainsAny(trimmed, "0123456789_.:-") {
+			res := LookupMicroarrayID(index.Build, index.Reference, trimmed, referenceRoots)
+			if res.Problem == "" || findMicroarrayAllSitesPath(index.Build, referenceRoots) != "" {
+				return res
+			}
+		}
 		return RsidLookupResult{Problem: "invalidLocus"}
 	}
 	numericID, err := strconv.ParseInt(m[1], 10, 64)
@@ -237,6 +252,9 @@ func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLoo
 	}
 	if index == nil {
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
+	}
+	if index.Path == "" {
+		return LookupMicroarrayID(index.Build, index.Reference, trimmed, referenceRoots)
 	}
 	var expectedRoot *dirIdentity
 	if index.hasRootID {
@@ -270,6 +288,9 @@ func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLoo
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
 	if row == nil || len(row.cols) < 3 || row.cols[1].kind != sqliteInt || row.cols[2].kind != sqliteInt {
+		if micro := LookupMicroarrayID(index.Build, index.Reference, trimmed, referenceRoots); micro.Problem == "" {
+			return micro
+		}
 		return RsidLookupResult{Problem: "rsidNotFound"}
 	}
 	cid := row.cols[1].i

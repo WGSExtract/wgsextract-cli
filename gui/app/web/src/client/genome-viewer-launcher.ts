@@ -3,7 +3,9 @@ import type { LibraryViewerResult, RsidLookupResult } from "./genome-viewer-libr
 import { api } from "./api.js";
 import { isViewerBuild } from "../../../shared/viewer-rows.js";
 import { postViewerRemote, type RemoteViewerResult } from "./genome-viewer-remote.js";
+import { clearDataSourceCache } from "./operations-data.js";
 import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert } from "./operations-state.js";
+import { scheduleRender } from "./rerender.js";
 
 let pane: HTMLElement | undefined;
 let closeOpenViewer: ((restoreFocus?: boolean) => void) | undefined;
@@ -157,6 +159,24 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
             })
                 .catch((): RsidLookupResult => ({ problem: "rsidIndexInvalid" }))
                 .then(send);
+        }
+        if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "genomeViewerInstallResource"
+            && typeof event.data.requestID === "string" && typeof event.data.resource === "string") {
+            const send = (result: { ok: boolean; error?: string }) => {
+                if (!closed) frame.contentWindow?.postMessage({ type: "genomeViewerInstallResult", requestID: event.data.requestID, result }, location.origin);
+            };
+            void api<{ ok: boolean; error?: string }>("/api/viewer/install", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: { resource: event.data.resource, build: typeof event.data.build === "string" ? event.data.build : "" },
+            })
+                .catch((err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : "Install failed." }))
+                .then((result) => {
+                    if (result.ok) {
+                        clearDataSourceCache();
+                        scheduleRender();
+                    }
+                    send(result);
+                });
         }
     };
     window.addEventListener("message", onMessage);

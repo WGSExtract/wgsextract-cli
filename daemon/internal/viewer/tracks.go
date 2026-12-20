@@ -84,7 +84,7 @@ func supplementalTracksWithReference(
 		case vcfBgzipRe.MatchString(lower):
 			format = "vcf"
 		case cfastaFileRe.MatchString(lower):
-			if strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") {
+			if strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") || strings.HasSuffix(lower, ".bfa.bgz") {
 				format = "bfa"
 			} else {
 				format = "cfasta"
@@ -114,7 +114,7 @@ func supplementalTracksWithReference(
 				}
 				indexVF = ivf
 			}
-			if strings.HasSuffix(lower, ".gz") {
+			if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
 				gvf, gerr := openLocalViewerFile(ctx, file+".gzi", nil, false, false, checkOnlineOnly)
 				if gerr != nil {
 					_ = dataVF.Close()

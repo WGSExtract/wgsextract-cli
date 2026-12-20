@@ -15,7 +15,7 @@ const maxTerminalTabs = 40;
 const maxPersistedBodyChars = 131_072;
 
 function sessionTerminalKey(): string {
-    return `wgsextractGui.sessionTerminal:${state.manifest?.id ?? "default"}`;
+    return `wgsextractGui.sessionTerminal:${state.manifest?.id ?? "default"}:${state.bundlePath ?? ""}:${state.usersWorkspace ?? ""}`;
 }
 
 export function saveSessionTerminalState(): void {
@@ -56,7 +56,16 @@ export function restoreSessionTerminalState(): void {
         if (parsed.mainBody && state.terminalEntries[0]?.kind === "main") {
             state.terminalEntries[0].body = parsed.mainBody;
         }
-        state.jobHistory = parsed.jobHistory;
+        state.jobHistory = parsed.jobHistory.map((job): TerminalEntry => {
+            if (job.kind !== "command") return job;
+            const sev = job.status?.severity;
+            const unfinished = !sev || sev === "running" || sev === "queued";
+            return {
+                ...job,
+                kind: "history",
+                ...(unfinished ? { status: { severity: "info", title: "Status unknown" } } : {}),
+            };
+        });
         const byID = new Map(state.jobHistory.map((job) => [job.id, job]));
         const openTabs: TerminalEntry[] = [state.terminalEntries[0]!];
         for (const id of parsed.openTabIDs ?? []) {

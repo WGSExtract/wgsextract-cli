@@ -221,7 +221,8 @@
         "logical_cpus",
         "memory_bytes",
         "gpu"
-      ]
+      ],
+      "additionalProperties": false
     },
     "RepairTarget": {
       "type": "object",
@@ -629,7 +630,8 @@
         "reference_download_bytes": {
           "type": "integer"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "LibrarySelection": {
       "type": "object",
@@ -675,7 +677,8 @@
         "method",
         "confidence",
         "declared"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageChromosome": {
       "type": "object",
@@ -692,7 +695,8 @@
       },
       "required": [
         "name"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageSummary": {
       "type": "object",
@@ -755,7 +759,8 @@
         "scope",
         "sampled",
         "chromosomes"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageBandRow": {
       "type": "object",
@@ -773,7 +778,8 @@
       "required": [
         "name",
         "fractions"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageBands": {
       "type": "object",
@@ -791,7 +797,8 @@
       "required": [
         "n_gaps_excluded",
         "rows"
-      ]
+      ],
+      "additionalProperties": false
     },
     "CoverageOutcome": {
       "type": "object",
@@ -808,7 +815,8 @@
       },
       "required": [
         "summary"
-      ]
+      ],
+      "additionalProperties": false
     },
     "LibraryFile": {
       "type": "object",
@@ -828,6 +836,7 @@
             "FASTQ",
             "RAW",
             "cFASTA",
+            "hFASTA",
             "unknown"
           ]
         },
@@ -938,7 +947,8 @@
         "kind",
         "size_bytes",
         "status"
-      ]
+      ],
+      "additionalProperties": false
     },
     "LibraryAvatar": {
       "type": "object",
@@ -1170,6 +1180,7 @@
                 "FASTQ",
                 "RAW",
                 "cFASTA",
+                "hFASTA",
                 "unknown"
               ]
             },
@@ -1814,7 +1825,8 @@
         "certification",
         "command",
         "params"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Operations": {
       "type": "object",
@@ -1944,7 +1956,8 @@
         "bytes",
         "last_used",
         "in_use"
-      ]
+      ],
+      "additionalProperties": false
     },
     "WorkingCopies": {
       "type": "object",
@@ -1970,7 +1983,8 @@
         "idle_hours",
         "max_size_gib",
         "copies"
-      ]
+      ],
+      "additionalProperties": false
     },
     "WorkingCopyRemoved": {
       "type": "object",
@@ -1981,7 +1995,8 @@
       },
       "required": [
         "removed"
-      ]
+      ],
+      "additionalProperties": false
     },
     "WorkingCopyUsage": {
       "type": "object",

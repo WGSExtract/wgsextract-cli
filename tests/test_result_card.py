@@ -203,7 +203,7 @@ def test_card_shows_result_and_provenance_beside_the_manifest(tmp_path):
         results.human_output(f"Wrote {output}\nVariants: 1234")
 
     assert dispatch(command, outdir, card=True) == 0
-    card = outdir / "sample_snps.vcf.card.html"
+    card = outdir / "reports" / "sample_snps.vcf.card.html"
     html = card.read_text(encoding="utf-8")
     assert_self_contained(html)
     assert "test cmd" in html and "Completed" in html
@@ -241,8 +241,9 @@ def test_failed_attempt_card_shows_the_error_and_keeps_the_manifest_name(tmp_pat
 
     assert dispatch(command, tmp_path, card=True) == 1
     manifest = tmp_path / "manifests" / "s.vcf.failed.manifest.json"
-    card = tmp_path / "s.vcf.failed.card.html"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["manifests", card.name]
+    card = tmp_path / "reports" / "s.vcf.failed.card.html"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["manifests", "reports"]
+    assert sorted(p.name for p in (tmp_path / "reports").iterdir()) == [card.name]
     assert manifest.is_file()
     html = card.read_text(encoding="utf-8")
     assert "Failed" in html and manifest.name in html
@@ -263,7 +264,7 @@ def test_directory_output_keeps_its_manifest_name(tmp_path):
         results.current_result().add_output(folder, "cache")
 
     assert dispatch(command, tmp_path, card=True) == 0
-    assert (folder / "vep.card.html").is_file()
+    assert (folder / "reports" / "vep.card.html").is_file()
     document = json.loads(
         (folder / "manifests" / "vep.manifest.json").read_text(encoding="utf-8")
     )
@@ -284,7 +285,7 @@ def test_an_output_folder_named_manifests_keeps_its_card_inside(tmp_path):
 
     assert dispatch(command, outdir, card=True) == 0
     assert sorted(p.name for p in (tmp_path / "proj").iterdir()) == ["manifests"]
-    assert (outdir / "s.vcf.card.html").is_file()
+    assert (outdir / "reports" / "s.vcf.card.html").is_file()
     assert (outdir / "manifests" / "s.vcf.manifest.json").is_file()
 
 
@@ -328,7 +329,7 @@ def test_card_hides_other_folders_and_url_secrets(tmp_path):
         )
 
     assert dispatch(command, tmp_path, card=True, reflib=str(library)) == 0
-    html = (tmp_path / "out.txt.card.html").read_text(encoding="utf-8")
+    html = (tmp_path / "reports" / "out.txt.card.html").read_text(encoding="utf-8")
     assert str(tmp_path / "private") not in html
     assert "Library reflib" in html and "Scratch x.tmp" in html
     assert "s3cret" not in html
@@ -374,7 +375,9 @@ def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path, sample_bam_dir)
         ]
     )
     assert rc == 0, stderr
-    html = (tmp_path / "fake.bam_inspect.card.html").read_text(encoding="utf-8")
+    html = (tmp_path / "reports" / "fake.bam_inspect.card.html").read_text(
+        encoding="utf-8"
+    )
     assert_self_contained(html)
     # The printed summary is on the card, and so is the tool that made it.
     first_line = stdout.strip().splitlines()[0]
@@ -405,13 +408,13 @@ def test_cli_result_card_setting_and_no_card_override(tmp_path, sample_bam_dir):
         [*base, "--outdir", str(tmp_path / "on")], timeout=120
     )
     assert rc == 0, stderr
-    assert (tmp_path / "on" / "fake_mtDNA.bam.card.html").is_file()
+    assert (tmp_path / "on" / "reports" / "fake_mtDNA.bam.card.html").is_file()
 
     rc, _, stderr = smoke_utils.run_cli(
         [*base, "--outdir", str(tmp_path / "off"), "--no-card"], timeout=120
     )
     assert rc == 0, stderr
-    assert not list((tmp_path / "off").glob("*.card.html"))
+    assert not list((tmp_path / "off").rglob("*.card.html"))
 
 
 def test_serve_jobs_write_a_card_when_the_request_asks(
@@ -428,7 +431,7 @@ def test_serve_jobs_write_a_card_when_the_request_asks(
     work.mkdir()
     other.mkdir()
     other2.mkdir()
-    card = work / "fake.bam_inspect.card.html"
+    card = work / "reports" / "fake.bam_inspect.card.html"
 
     def run_default_server():
         with _serve(tmp_path, [work, other, sample_bam_dir], max_jobs=2) as client:
@@ -494,7 +497,7 @@ def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(
     rc, _, stderr = run_cli(["inspect", "--input", str(lab / "fake.bam"), "--card"])
     assert rc == 0, stderr
     assert "No result card written" not in stderr
-    card = lab / "WGSEv6" / "fake.bam_inspect.card.html"
+    card = lab / "WGSEv6" / "reports" / "fake.bam_inspect.card.html"
     assert "Avg Read Length" in card.read_text(encoding="utf-8")
     manifest = json.loads(
         (lab / "WGSEv6" / "manifests" / "fake.bam_inspect.manifest.json").read_text(
@@ -580,7 +583,7 @@ def test_server_job_card_stays_inside_the_allowed_folders(tmp_path):
         assert result.manifest_path() is None
         assert (
             result_card.card_path(result, allowed / "WGSEv6")
-            == allowed / "WGSEv6" / "s.bam_inspect.card.html"
+            == allowed / "WGSEv6" / "reports" / "s.bam_inspect.card.html"
         )
 
 
@@ -604,7 +607,8 @@ def test_read_only_mcp_with_card_still_saves_nothing(
 def test_cli_card_never_replaces_the_run_log(tmp_path, sample_bam_dir):
     """PR #1143 review: a --log-file named like the card was replaced by the
     card while the run still wrote to it."""
-    log = tmp_path / "fake.bam_inspect.card.html"
+    (tmp_path / "reports").mkdir()
+    log = tmp_path / "reports" / "fake.bam_inspect.card.html"
     rc, _, stderr = run_cli(
         [
             "inspect",
@@ -643,7 +647,9 @@ def test_card_hides_missing_relative_inputs_and_url_layout(tmp_path, monkeypatch
         )
         == 1
     )
-    html = (tmp_path / "out.vcf.failed.card.html").read_text(encoding="utf-8")
+    html = (tmp_path / "reports" / "out.vcf.failed.card.html").read_text(
+        encoding="utf-8"
+    )
     assert "Input file not found: sample.bam (other.bam)" in html
     assert "From remote.bam." in html
     for leak in ("run7", "/srv/secret", "host.example", "patient", "sig=1"):
@@ -697,7 +703,9 @@ def test_cli_missing_input_still_gets_a_failed_card(tmp_path):
         ]
     )
     assert rc != 0
-    html = (outdir / "missing.bam_inspect.card.html").read_text(encoding="utf-8")
+    html = (outdir / "reports" / "missing.bam_inspect.card.html").read_text(
+        encoding="utf-8"
+    )
     assert "Failed" in html and str(tmp_path) not in html
 
 
@@ -775,10 +783,13 @@ def test_a_successful_retry_retires_the_failed_card(tmp_path):
         results.current_result().add_output(output, "snps")
 
     assert dispatch(failing, tmp_path, card=True) == 1
-    assert (tmp_path / "s.vcf.failed.card.html").is_file()
+    assert (tmp_path / "reports" / "s.vcf.failed.card.html").is_file()
     assert dispatch(succeeding, tmp_path, card=True) == 0
     names = sorted(p.name for p in tmp_path.iterdir())
-    assert names == ["manifests", "s.vcf.card.html", "s.vcf.gz"]
+    assert names == ["manifests", "reports", "s.vcf.gz"]
+    assert sorted(p.name for p in (tmp_path / "reports").iterdir()) == [
+        "s.vcf.card.html"
+    ]
     assert (tmp_path / "manifests" / "s.vcf.manifest.json").is_file()
 
 
@@ -820,7 +831,7 @@ def test_card_hides_paths_with_spaces(tmp_path):
         results.human_output(f"Read {sample}; skipped {tool}.")
 
     assert dispatch(command, tmp_path, card=True) == 0
-    html = (tmp_path / "out.txt.card.html").read_text(encoding="utf-8")
+    html = (tmp_path / "reports" / "out.txt.card.html").read_text(encoding="utf-8")
     assert "Read sample one.bam; skipped wgse bwa." in html
     assert "Private Ward" not in html and "Clinical Study" not in html
 

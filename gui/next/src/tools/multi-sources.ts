@@ -183,7 +183,7 @@ const pathFormats = {
   VCF: /\.vcf(?:\.(?:gz|bgz))?$/i,
   GVCF: /(?:\.g\.vcf|\.gvcf)(?:\.(?:gz|bgz))?$|\.g\.bcf$/i,
   BCF: /\.bcf$/i,
-  CFASTA: /\.cfa(?:\.(?:gz|bgz))?$/i,
+  CFASTA: /\.(?:cfa|bfa)(?:\.(?:gz|bgz))?$/i,
   SOMALIER: /\.somalier$/i,
   RAW: rawKit,
   KIT: rawKit,

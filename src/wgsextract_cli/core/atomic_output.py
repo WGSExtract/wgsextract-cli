@@ -265,9 +265,7 @@ def publication_lock(
     name = unicodedata.normalize("NFC", final.name.casefold())
     key = hashlib.sha256(os.fsencode(name)).hexdigest()[:32]
     lock_dir = final.parent
-    if lock_dir.name != "manifests" and (
-        lock_dir.name.lower() in _OUTPUT_FOLDERS or (lock_dir / "manifests").is_dir()
-    ):
+    if lock_dir.name != "manifests" and lock_dir.name.lower() in _OUTPUT_FOLDERS:
         lock_dir = lock_dir / "manifests"
         lock_dir.mkdir(parents=True, exist_ok=True)
     return exclusive_lock(

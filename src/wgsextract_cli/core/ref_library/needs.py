@@ -772,7 +772,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
             if build not in trees.BUILDS and is_vcf_path(input_path):
                 build = canonical_build(get_vcf_build(input_path))
             if build not in trees.BUILDS:
-                from wgsextract_cli.core.cfasta import (
+                from wgsextract_cli.core.raw.reader import (
                     ConsensusFastaReader,
                     is_cfasta_path,
                 )

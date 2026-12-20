@@ -81,7 +81,7 @@
 "actions.info-bam.realign-commands.realign.tooltip" = "Réaligne le BAM/CRAM chargé sur la référence sélectionnée. Réutilise les FASTQ extraits si disponibles, sinon les extrait à la demande. L'espace disque est vérifié en amont."  # i18n-source-hash:433a9b5e
 "pages.extract.title" = "Extraire & transformer"  # i18n-source-hash:6201136f
 "pages.extract.summary" = "BAM et CRAM sont des fichiers compressés contenant des séquences d’ADN alignées sur un génome de référence. Utilisez cette page pour les extraire ou les transformer : trier, indexer ou convertir, prendre l’ADN mitochondrial, les lectures du chromosome Y ou non alignées, des sous-ensembles aléatoires ou des régions personnalisées, réaligner sur une autre référence ou appeler des variants."  # i18n-source-hash:dde3b52d
-"pages.dna-test-files.title" = "Fichiers microarray"  # i18n-source-hash:351e71b6
+"pages.dna-test-files.title" = "Microarray RAW"  # i18n-ignore
 "sidebar.groups.tasks" = "Tâches courantes"  # i18n-source-hash:1da08172
 "sidebar.groups.fileTypes" = "Par type de fichier"  # i18n-source-hash:bd0c6038
 "pages.dna-test-files.summary" = "Créez des fichiers pour des sites d’analyse de génotype comme Gene Inspector, Genvue, PatientUser, Genomelink, DNAGenics et GEDmatch. Choisissez un fichier BAM, CRAM ou gVCF. Les références à des entreprises ou services tiers sont fournies à titre d’information uniquement et ne constituent ni une approbation ni une recommandation."  # i18n-source-hash:9bbb4ca4
@@ -147,6 +147,7 @@
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simuler des fichiers microarray grand public à partir de données WGS pour des formats tels que 23andMe, AncestryDNA et FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Sélectionnez le fichier de données BAM ou CRAM, pas son index .bai ou .crai."  # i18n-source-hash:2d5c2c4d
 "sections.ancestry.haplogroup-analysis.title" = "Analyse des haplogroupes"  # i18n-source-hash:0c5dd003
+"sections.ancestry.haplogroup-analysis-mt.title" = "Haplogroupe maternel (ADNmt)"  # i18n-source-hash:145db2e7
 "sections.ancestry.y-str.title" = "Nombres de répétitions Y-STR"  # i18n-source-hash:7fb45a33
 "controls.ancestry.ancestry-inputs.bam_path.label" = "BAM/CRAM"  # i18n-ignore i18n-source-hash:9516dd2d
 "controls.ancestry.ancestry-inputs.bam_path.tooltip" = "Fichier BAM ou CRAM d’entrée."  # i18n-source-hash:1165be08
@@ -524,7 +525,15 @@
 "actions.library.row.delete" = "Supprimer"  # i18n-source-hash:f6fdbe48
 "actions.library.row.verify" = "Vérifier"  # i18n-source-hash:dda6ac27
 "actions.library.databases-tools.cytobands-hg38-download.tooltip" = "Télécharger les bandes cytogénétiques UCSC GRCh38 (~40 Ko) pour l’idéogramme du visualiseur de génome."  # i18n-source-hash:06c53561
+"actions.library.databases-tools.cytobands-hg38-delete.tooltip" = "Supprimer la table des bandes cytogénétiques GRCh38 installée des données de référence sélectionnées."  # i18n-source-hash:1c14a69e
+"actions.library.databases-tools.cytobands-hg38-delete.confirm.title" = "Supprimer les bandes cytogénétiques installées (GRCh38) ?"  # i18n-source-hash:def2b33d
+"actions.library.databases-tools.cytobands-hg38-delete.confirm.message" = "Cela supprime la table des bandes cytogénétiques GRCh38 des données de référence sélectionnées. Elle pourra être téléchargée à nouveau plus tard."  # i18n-source-hash:c0d5d8de
 "actions.library.databases-tools.cytobands-hg19-download.tooltip" = "Télécharger les bandes cytogénétiques UCSC GRCh37 (~40 Ko) pour l’idéogramme du visualiseur de génome."  # i18n-source-hash:586fdee3
+"actions.library.databases-tools.cytobands-hg19-delete.tooltip" = "Supprimer la table des bandes cytogénétiques GRCh37 installée des données de référence sélectionnées."  # i18n-source-hash:6a5aeabe
+"actions.library.databases-tools.cytobands-hg19-delete.confirm.title" = "Supprimer les bandes cytogénétiques installées (GRCh37) ?"  # i18n-source-hash:6e2e1bd9
+"actions.library.databases-tools.cytobands-hg19-delete.confirm.message" = "Cela supprime la table des bandes cytogénétiques GRCh37 des données de référence sélectionnées. Elle pourra être téléchargée à nouveau plus tard."  # i18n-source-hash:5b622fae
+"actions.library.databases-tools.cytobands-delete.confirm.confirmButtonTitle" = "Supprimer"  # i18n-source-hash:f6fdbe48
+"actions.library.databases-tools.cytobands-delete.confirm.cancelButtonTitle" = "Annuler"  # i18n-source-hash:77dfd213
 "actions.library.databases-tools.dbsnp-hg38-download.tooltip" = "Télécharger environ 37 M de rsID humains courants pour GRCh38 (NCBI dbSNP b151, ~1,5 Go) et créer un index de recherche rsID hors ligne pour le visualiseur de génome."  # i18n-source-hash:074359c5
 "actions.library.databases-tools.dbsnp-hg38-download.confirm.title" = "Télécharger les rsID courants dbSNP (GRCh38) ?"  # i18n-source-hash:ce528540
 "actions.library.databases-tools.dbsnp-hg38-download.confirm.message" = "Télécharge environ 37 M de rsID humains courants depuis NCBI dbSNP b151 pour GRCh38 (~1,5 Go) et crée un index de recherche rsID hors ligne (~640 Mo) chargé automatiquement par le visualiseur de génome."  # i18n-source-hash:fb66b588
@@ -1342,10 +1351,10 @@
 "controls.cli.lineage_build.tooltip" = "Remplacer la version de référence détectée pour cette exécution."  # i18n-source-hash:714d89f6
 "controls.cli.haplogrep_tree.label" = "Arbre Haplogrep"  # i18n-source-hash:936f6b37
 "controls.cli.haplogrep_tree.tooltip" = "Par défaut : PhyloTree 17 Forensic Update. mitotree-rcrs est le Mitotree de FamilyTreeDNA (usage non commercial). Chaque analyse utilise aussi l'arbre YFull MTree."  # i18n-source-hash:3b23c51a
-"options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu-rcrs"  # i18n-ignore i18n-source-hash:98eefb47
-"options.cli.value.phylotree-rcrs.title" = "phylotree-rcrs"  # i18n-ignore i18n-source-hash:7ba8f751
-"options.cli.value.mitotree-rcrs.title" = "mitotree-rcrs"  # i18n-ignore i18n-source-hash:0ce2758b
-"controls.cli.haplogrep_contamination.label" = "Vérifier la contamination de l’ADNmt"  # i18n-source-hash:fac1b75d
+"options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu"  # i18n-ignore
+"options.cli.value.phylotree-rcrs.title" = "phylotree"  # i18n-ignore
+"options.cli.value.mitotree-rcrs.title" = "FTDNA mitotree"  # i18n-ignore
+"controls.cli.haplogrep_contamination.label" = "Vérifier la contamination ADNmt avec haplocheck"  # i18n-source-hash:3e38c656
 "controls.cli.haplogrep_contamination.tooltip" = "Vérifier aussi la contamination avec haplocheck."  # i18n-source-hash:1ac0ba2e
 "controls.cli.haplocheck_path.label" = "Exécutable haplocheck"  # i18n-source-hash:0cda9c68
 "controls.cli.haplocheck_path.tooltip" = "Chemin de haplocheck (facultatif : installé avec WGS Extract)."  # i18n-source-hash:743eaa20
@@ -1583,6 +1592,8 @@
 "actions.cli.raw-from-fasta.tooltip" = "Reconstruire un gVCF standard compressé bgzip et indexé tabix (.g.vcf.gz + .tbi) à partir du fichier consensus diploïde .cfa sélectionné."  # i18n-source-hash:e5bdd6ef
 "pages.admixture.title" = "Ancestral Roots"  # i18n-ignore i18n-source-hash:6ecd0708
 "pages.admixture.summary" = "Ancestral Roots, un calculateur d'admixture, estime la part de votre génome attribuée à des composantes de référence apprises à partir des échantillons HGDP et 1000 Genomes. Choisissez un fichier BAM/CRAM, FASTA diploïde (.cfa.gz), VCF ou de données brutes de puce comme entrée."  # i18n-source-hash:c9e3cb06
+"pages.origins.title" = "Origines"  # i18n-source-hash:0ce7f440
+"pages.origins.summary" = "Ancestral Roots, un calculateur d'admixture, estime les parts de votre génome issues des composantes de référence HGDP et 1000 Genomes. L'analyse des haplogroupes retrace vos lignées paternelle (chromosome Y) et maternelle (ADN mitochondrial) et génère les fichiers Y et MT pour yFull. Choisissez un fichier BAM/CRAM, FASTA consensus (.cfa.gz), VCF ou données brutes de microarray."  # i18n-source-hash:284f113b
 "options.admixture.source.cfasta.title" = "FASTA diploïde (.cfa)"  # i18n-source-hash:44694eb4
 "controls.admixture.cfasta_path.tooltip" = "FASTA consensus diploïde (.cfa ou .cfa.gz) pour exécuter Ancestral Roots directement."  # i18n-source-hash:608c10b5
 "controls.admixture.source.label" = "Type de fichier d'entrée"  # i18n-source-hash:bb3503fe
@@ -1656,6 +1667,10 @@
 "actions.cli.raw-phase.tooltip" = "Phaser le .cfa de l'enfant à l'aide du .cfa de la mère et/ou du père en fichiers .hfna.gz maternel et paternel avec rapports TSV et HTML."  # i18n-source-hash:e8395479
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip" = "FamilyTreeDNA Y-DNA Haplotree — usage non commercial uniquement (politique de droits d’auteur FamilyTreeDNA)."  # i18n-source-hash:dcf9782b
 "options.cli.value.mitotree-rcrs.tooltip" = "FamilyTreeDNA Mitotree — usage non commercial uniquement (CC-BY-NC-ND-4.0)."  # i18n-source-hash:088ad43a
+"options.cli.value.yfull-mtree-rcrs.title" = "YFull MTree"  # i18n-ignore
+"options.cli.value.yfull-mtree-rcrs.tooltip" = "YFull MTree est toujours inclus dans chaque analyse d'haplogroupe ADNmt."  # i18n-source-hash:6a93b20c
+"controls.cli.haplogrep_closest.label" = "Mitogénomes publiés les plus proches"  # i18n-source-hash:02fa67b6
+"controls.cli.haplogrep_closest.tooltip" = "Classe les N mitogénomes publiés les plus proches dans mitoLEAF Table S4 (10 par défaut ; nécessite la vérification de contamination sur BAM/CRAM)."  # i18n-source-hash:af52782b
 "actions.library.yleaf-tables-install.tooltip" = "Télécharger et vérifier tous les arbres Y-ADN Yleaf (YFull, FamilyTreeDNA, ISOGG) avec leurs tables de prédiction et de marqueurs pour toutes les versions (~170 Mo) dans les données de référence."  # i18n-source-hash:e677bd2e
 "actions.library.yleaf-tables-delete.tooltip" = "Supprimer tous les arbres et tables Y-ADN Yleaf installés des données de référence."  # i18n-source-hash:ebca7f28
 "actions.library.yleaf-tables-delete.confirm.title" = "Supprimer les tables Y-ADN Yleaf ?"  # i18n-source-hash:d40c68b9

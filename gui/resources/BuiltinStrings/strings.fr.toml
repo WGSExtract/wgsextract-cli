@@ -664,7 +664,7 @@
 "gene.summary" = "%{gene} sur %{build}, %{locus}"  # i18n-source-hash:762cf7e5
 "gene.symbol" = "Symbole du gène"  # i18n-source-hash:ca9eb1ce
 "gene.symbolHelp" = "Un symbole ou alias NCBI RefSeq, comme BRCA1."  # i18n-source-hash:b21c40ef
-"gene.title" = "Analyse de gène"  # i18n-source-hash:d9d97dd4
+"gene.title" = "Analyseur de gènes"  # i18n-source-hash:33753b28
 "gene.transcript" = "Transcrit"  # i18n-source-hash:5bcd6022
 "gene.transcriptOption" = "%{accession}, %{coding}, %{exons} exons, brin %{strand}"  # i18n-source-hash:644b811e
 "gene.transcriptSource" = "Modèles : %{source}"  # i18n-source-hash:fe3a2405

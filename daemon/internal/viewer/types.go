@@ -26,10 +26,10 @@ var (
 	locusRe      = regexp.MustCompile(`^([A-Za-z0-9_.-]+):([\d,]+)-([\d,]+)$`)
 	geneSymbolRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./-]{0,63}$`)
 	rsidQueryRe  = regexp.MustCompile(`(?i)^rs(\d+)$`)
-	viewerTrkRe  = regexp.MustCompile(`(?i)\.(bam|cram|(g\.?vcf|vcf)\.(gz|bgz)|(cfa|bfa)(\.gz)?)$`)
+	viewerTrkRe  = regexp.MustCompile(`(?i)\.(bam|cram|(g\.?vcf|vcf)\.(gz|bgz)|(cfa|bfa)(\.(gz|bgz))?)$`)
 	bamOrCramRe  = regexp.MustCompile(`(?i)\.(bam|cram)$`)
 	vcfBgzipRe   = regexp.MustCompile(`(?i)\.(g\.?vcf|vcf)\.(gz|bgz)$`)
-	cfastaFileRe = regexp.MustCompile(`(?i)\.(cfa|bfa)(\.gz)?$`)
+	cfastaFileRe = regexp.MustCompile(`(?i)\.(cfa|bfa)(\.(gz|bgz))?$`)
 	fastaFileRe  = regexp.MustCompile(`(?i)\.(fa|fasta|fna)(\.gz)?$`)
 )
 

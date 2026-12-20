@@ -571,8 +571,8 @@ func ReadCfastaSlice(
 	start, end int64,
 ) (*CfastaSliceResponse, error) {
 	lower := strings.ToLower(fileName)
-	isGz := strings.HasSuffix(lower, ".gz")
-	isBfa := strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz")
+	isGz := strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz")
+	isBfa := strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") || strings.HasSuffix(lower, ".bfa.bgz")
 
 	var reader uncompressedReader
 	if isGz {

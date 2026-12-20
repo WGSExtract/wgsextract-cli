@@ -14,16 +14,20 @@ export function renderCheckboxGroup(control: ControlSpec, context: CommandContex
     const optionSuffix = optionNamesGroup ? renderTooltip(control.tooltip) : "";
     const notes = usedFootnotes(control, options);
     const checkbox = (option: ControlOption) => {
+        // A locked option stays permanently checked and cannot be unchecked (e.g. always-on YFull MTree).
+        const locked = option.locked === true;
         // A disabled option shows unchecked and says on hover what makes it available.
-        const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
+        const disabled = locked ? "" : optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
         const title = displayOption(option);
         const group = String(option.group ?? "").trim();
         const label = group && !sameLabel(group, title) ? ` aria-label="${escapeAttribute(`${group} ${title}`)}"` : "";
         const note = notes.find((candidate) => candidate.id === option.footnote);
         const description = note ? ` aria-describedby="${escapeAttribute(footnoteID(control, note))}"` : "";
+        const isChecked = locked || (selected.has(option.id) && !disabled);
+        const isDisabled = locked || Boolean(disabled);
         return `
               <label${disabled ? ` class="disabled" data-tooltip="${escapeAttribute(disabled)}" tabindex="0"` : ""}>
-                <input type="checkbox" data-check-group="${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}"${label}${description} ${selected.has(option.id) && !disabled ? "checked" : ""}${disabled ? " disabled" : ""}>
+                <input type="checkbox" data-check-group="${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}"${label}${description} ${isChecked ? "checked" : ""}${isDisabled ? " disabled" : ""}>
                 <span>${option.iconName || option.textIcon ? renderIconTitle(title, option.iconName, option.textIcon) : escapeHTML(title)}${footnoteMark(note)}${renderTooltip(option.tooltip)}${optionSuffix}</span>
               </label>`;
     };

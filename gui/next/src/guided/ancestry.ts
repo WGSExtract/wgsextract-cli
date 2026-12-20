@@ -1,5 +1,5 @@
 export const isVcf = (path: string) => /\.vcf(?:\.(?:gz|bgz))?$/i.test(path.trim());
-const isCfastaPath = (path: string) => /\.cfa(?:\.(?:gz|bgz))?$/i.test(path.trim());
+const isCfastaPath = (path: string) => /\.(?:cfa|bfa)(?:\.(?:gz|bgz))?$/i.test(path.trim());
 
 export function ancestrySource(path: string) {
   const value = path.trim();

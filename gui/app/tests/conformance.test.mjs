@@ -73,7 +73,7 @@ function assertWgsExtractReleaseCompatible(tag, pages) {
   ]);
   const newSettings = new Set(["atomic_outputs", "keep_awake", "temp_directory", "log_dir"]);
   const newFlags = new Set([
-    "--poz", "--ybrowse", "--fastq", "--bins", "--tree-links", "--scatter", "--indel-manifest", "--keep-fastq",
+    "--poz", "--ybrowse", "--fastq", "--bins", "--scatter", "--indel-manifest", "--keep-fastq",
     "--min-gq", "--min-dp", "--strand-ambiguous", "--resolve-rsids", "--no-assume-hom-ref",
     "--exclude-filtered", "--call-reasons", "--aadr-sample-id", "--aadr-sex",
   ]);
@@ -127,7 +127,7 @@ test("WGSExtract v0.17.2 controls start unset and platform-limited sections hide
   assert.match(yTree.options.find((option) => option.id === "ftdna")?.tooltip ?? "", /non-commercial/i);
   const mitoTree = controls.find((candidate) => candidate.id === "haplogrep_tree");
   assert.equal(mitoTree.kind, "checkboxGroup");
-  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs"]);
+  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs", "yfull-mtree-rcrs"]);
   assert.match(mitoTree.options.find((option) => option.id === "mitotree-rcrs")?.tooltip ?? "", /non-commercial/i);
   assert.ok(controls.find((control) => control.id === "deepvariant_model").options.some((option) => option.id === "ONT_R104"));
 
@@ -339,14 +339,13 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(pageOrder[0], "datasets", "My Genomes sits first");
   // Common Tasks (including Explore/Workflows) come before By File Type, followed by Reference/Tools/Settings.
   assert.deepEqual(pageOrder.slice(1, pageOrder.indexOf("reference-genomes")), [
-    "admixture", "yfull", "dna-test-files", "cfasta", "workflows",
+    "origins", "dna-test-files", "cfasta", "workflows",
     "fastq", "extract-fastq", "info-bam", "extract", "vcf", "extract-vcf", "raw", "extract-raw",
   ]);
   const taskAndFilePages = bundle.manifest.pages.slice(1, pageOrder.indexOf("reference-genomes"));
   assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.tabGroupTitle ?? page.title, page.title]), [
-    ["Common Tasks", "Ancestral Roots", "Ancestral Roots"],
-    ["Common Tasks", "Haplogroups", "Haplogroups"],
-    ["Common Tasks", "Microarray Files", "Microarray Files"],
+    ["Common Tasks", "Origins", "Origins"],
+    ["Common Tasks", "Microarray RAW", "Microarray RAW"],
     ["Common Tasks", "Consensus FASTA", "Consensus FASTA"],
     ["Common Tasks", "Workflows", "Workflows"],
     ["By File Type", "FASTQ", "Analyze & Report"], ["By File Type", "FASTQ", "Extract & Transform"],
@@ -643,7 +642,7 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
   const bundle = await loadReadOnlyWgsExtractBundle();
   const extract = bundle.manifest.pages.find((page) => page.id === "extract");
   const microarray = bundle.manifest.pages.find((page) => page.id === "dna-test-files");
-  assert.equal(microarray.title, "Generate Microarray files");
+  assert.equal(microarray.title, "Microarray RAW");
   assert.ok(extract.sections.some((section) => section.pageLink === microarray.id));
   // Owner request: a RAW file already in hand opens RAW: Analyze & Report, not Extract & Transform.
   assert.ok(microarray.sections.some((section) => section.pageLink === "raw"));

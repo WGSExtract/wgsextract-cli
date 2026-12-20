@@ -194,7 +194,7 @@ func resolveLibraryTrack(
 	case vcfBgzipRe.MatchString(lower):
 		format = "vcf"
 	case cfastaFileRe.MatchString(lower):
-		if strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") {
+		if strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") || strings.HasSuffix(lower, ".bfa.bgz") {
 			format = "bfa"
 		} else {
 			format = "cfasta"
@@ -219,7 +219,7 @@ func resolveLibraryTrack(
 			}
 			index = found
 		}
-		if strings.HasSuffix(lower, ".gz") {
+		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
 			found, err := firstExistingFile([]string{input + ".gzi"})
 			if err != nil {
 				return nil, nil, err

@@ -36,18 +36,7 @@
     }
   }
 
-  $effect(() => {
-    try {
-      if (sessionStorage.getItem("wgse-from-classic") === "1") {
-        sessionStorage.removeItem("wgse-from-classic");
-        if (!settings.allowedRootsAccessOnly && !settings.remote) {
-          void toggleAccessOnly(true);
-        }
-      }
-    } catch {
-      // sessionStorage may be unavailable.
-    }
-  });
+  // Preserve the user's saved access-only preference across UI switches; only the checkbox changes it.
 
   async function pick() {
     busy = true;

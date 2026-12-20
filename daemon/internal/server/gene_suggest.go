@@ -314,6 +314,87 @@ func (s *Server) handleGeneFix(w http.ResponseWriter, r *http.Request, info requ
 	}
 }
 
+func (s *Server) handleViewerInstall(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !s.requireDesktopRoute(w, r, info) {
+		return
+	}
+	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	var body map[string]any
+	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	resource, _ := body["resource"].(string)
+	build, _ := body["build"].(string)
+	build = strings.ToLower(strings.TrimSpace(build))
+	if build != "hg19" && build != "hg38" {
+		build = ""
+	}
+	var args []string
+	switch resource {
+	case "gene-map", "transcripts":
+		args = []string{"data", "get", "gene-map"}
+	case "dbsnp":
+		args = []string{"data", "get", "dbsnp"}
+		if build != "" {
+			args = append(args, "--build", build)
+		}
+	case "cytobands":
+		args = []string{"data", "get", "cytobands"}
+		if build != "" {
+			args = append(args, "--build", build)
+		}
+	default:
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Unsupported viewer annotation resource.", Code: "usage"}, false)
+		return
+	}
+
+	_, cfgFile := s.loadConfiguredOutputDir(snap.manifest, snap.bundleRoot)
+	extraEnv := map[string]string{}
+	if cfgFile != "" {
+		extraEnv["WGSEXTRACT_GUI_CONFIG_PATH"] = cfgFile
+	}
+	script, err := runner.ResolvePlatformScriptPath(filepath.Join(snap.bundleRoot, "scripts", "run-wgsextract.sh"), snap.bundleRoot)
+	if err != nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: err.Error()}, false)
+		return
+	}
+	procRes, err := s.pm.Run(r.Context(), script, args, runner.RunOptions{
+		Cwd:            snap.bundleRoot,
+		Env:            runner.MergeEnvironment(nil, runner.BundleEnvironment(snap.bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir), s.classicCLIExtraEnv(r.Context(), extraEnv)),
+		Timeout:        30 * time.Minute,
+		MaxOutputBytes: 16 << 20,
+		MaxErrorBytes:  64 << 10,
+	})
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		writeHTTPError(w, err, false)
+		return
+	}
+	if procRes.ExitCode == nil || *procRes.ExitCode != 0 {
+		msg := strings.TrimSpace(procRes.Stderr)
+		if msg == "" {
+			msg = strings.TrimSpace(procRes.Stdout)
+		}
+		if len(msg) > 400 {
+			msg = msg[len(msg)-400:]
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": msg})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) loadGeneSymbolCatalog(snap bundleSnapshot) *geneSymbolCatalog {
 	geneCatalogMu.Lock()
 	defer geneCatalogMu.Unlock()

@@ -208,8 +208,8 @@ test("WGS Extract's Basic mode offers Unmapped beside the region buttons, Detail
   assert.ok(more.controls.some((control) => control.id === "extract_wes"));
   assert.ok(!more.actions.some((action) => action.id === "unmapped"));
   assert.ok(visibleActions(section("info-bam", "coverage").actions, "basic").some((a) => a.id === "detailed-wes-coverage"));
-  assert.ok(visiblePages(manifest, "basic").some((p) => p.id === "yfull"));
-  assert.deepEqual(visibleActions(section("yfull", "yfull-bam").actions, "basic").map((a) => a.id), ["yfull-generate"]);
+  assert.ok(visiblePages(manifest, "basic").some((p) => p.id === "origins"));
+  assert.deepEqual(visibleActions(section("origins", "yfull-bam").actions, "basic").map((a) => a.id), ["yfull-generate"]);
 });
 
 test("the CLI features added for Advanced mode stay out of Basic", () => {
@@ -245,10 +245,10 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "raw/compare_file1",
     "raw/compare_file2",
     "raw/compare-files",
-    // Ancestral Roots and yFull read a microarray or cFASTA file through RAW's inputs.
-    "admixture/chip_file",
-    "admixture/cfasta_path",
-    "yfull/cfasta_path",
+    // Origins (Ancestral Roots + Haplogroups) reads a microarray or cFASTA file and selects mito trees in Basic mode.
+    "origins/chip_file",
+    "origins/cfasta_path",
+    "origins/haplogrep_tree",
     // Owner request: Y Tree and Mito tree selectors are available in Basic mode.
     "info-bam/haplogrep_tree",
   ]);
@@ -264,12 +264,13 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     }
   }
   assert.deepEqual(leaks.filter((leak) => !promoted.has(leak)), []);
-  const haplogroupSection = manifest.pages
-    .find((page) => page.id === "info-bam")
-    .sections.find((sec) => sec.id === "haplogroup-analysis");
-  const basicAncestryIds = visibleControls(haplogroupSection, "basic").map((control) => control.id);
-  assert.ok(basicAncestryIds.includes("yleaf_tree"), "Y Tree is visible in Basic mode");
-  assert.ok(basicAncestryIds.includes("haplogrep_tree"), "Mito tree is visible in Basic mode");
+  const infoBam = manifest.pages.find((page) => page.id === "info-bam");
+  const haplogroupSection = infoBam.sections.find((sec) => sec.id === "haplogroup-analysis");
+  const mtdnaSection = infoBam.sections.find((sec) => sec.id === "haplogroup-analysis-mt");
+  const basicYIds = visibleControls(haplogroupSection, "basic").map((control) => control.id);
+  const basicMtIds = visibleControls(mtdnaSection, "basic").map((control) => control.id);
+  assert.ok(basicYIds.includes("yleaf_tree"), "Y Tree is visible in Basic mode");
+  assert.ok(basicMtIds.includes("haplogrep_tree"), "Mito tree is visible in Basic mode");
   const workflows = manifest.pages.find((page) => page.id === "workflows");
   assert.equal(workflows.advancedOnly, true);
   assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "workflows"));
