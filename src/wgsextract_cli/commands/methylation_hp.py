@@ -6,6 +6,7 @@ from itertools import groupby
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
+from wgsextract_cli.commands.call.setup import plain_reference
 from wgsextract_cli.commands.methylation import (
     MODKIT,
     PileupOptions,
@@ -17,7 +18,6 @@ from wgsextract_cli.commands.methylation import (
     populated_reference,
     require_modification_platform,
 )
-from wgsextract_cli.commands.vcf.basic import plain_reference
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,

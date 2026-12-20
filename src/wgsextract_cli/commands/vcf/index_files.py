@@ -16,6 +16,7 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfSortParams,
     VcfUnindexParams,
 )
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.atomic_output import publish_new_output_set, publish_output_set
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.operation_signals import checkpoint, report
@@ -57,7 +58,6 @@ from wgsextract_cli.core.vcf_repair import (
     vcf_sort_memory,
 )
 
-from .basic import require_vcf_input, vcf_input_handler
 from .prepare_header import plan_header, scan_records
 from .repair import input_compression
 

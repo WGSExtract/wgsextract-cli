@@ -44,7 +44,9 @@ from tests.vcf_pipeline_helpers import (
 )
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import basic
+from wgsextract_cli.commands.annotate import custom
+from wgsextract_cli.commands.call import bcftools, setup
+from wgsextract_cli.commands.vcf import inputs
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
@@ -629,7 +631,7 @@ def test_982_heuristic_baq_refuses_old_or_unknown_bcftools(
     from wgsextract_cli.core.utils import MissingDependencyError
 
     # Boundary: the installed tool's reported version, not its command execution.
-    monkeypatch.setattr(basic, "get_tool_version", lambda tool: version)
+    monkeypatch.setattr(bcftools, "get_tool_version", lambda tool: version)
     output = tmp_path / "rejected"
     with pytest.raises(MissingDependencyError, match="bcftools 1.13"):
         _call(kind, sample, output, "--baq", "--reference-evidence", "gvcf")
@@ -744,7 +746,7 @@ def test_vcf_input_selection(monkeypatch, vcf_input, input_path, explicit, expec
     args = argparse.Namespace(
         input=input_path, vcf_input=vcf_input, _explicit_dests=explicit
     )
-    assert basic._select_vcf_input(args) == expected
+    assert inputs._select_vcf_input(args) == expected
 
 
 @needs_htslib
@@ -753,10 +755,10 @@ def test_plain_reference_uses_and_indexes_the_uncompressed_sibling(tmp_path):
     plain.write_text(">chr1\nACGT\n", encoding="utf-8")
     with gzip.open(tmp_path / "ref.fa.gz", "wt", encoding="utf-8") as f:
         f.write(">chr1\nACGT\n")
-    with basic.plain_reference(str(tmp_path / "ref.fa.gz"), str(tmp_path)) as ref:
+    with setup.plain_reference(str(tmp_path / "ref.fa.gz"), str(tmp_path)) as ref:
         assert ref == str(plain)
         assert Path(f"{plain}.fai").is_file()
-    with basic.plain_reference(str(plain), str(tmp_path)) as ref:
+    with setup.plain_reference(str(plain), str(tmp_path)) as ref:
         assert ref == str(plain)
 
 
@@ -764,7 +766,7 @@ def test_plain_reference_reports_a_corrupt_gzip(tmp_path):
     bad = tmp_path / "ref.fa.gz"
     bad.write_bytes(b"not gzip")
     with pytest.raises(WGSExtractError, match="uncompressed reference"):
-        with basic.plain_reference(str(bad), str(tmp_path)):
+        with setup.plain_reference(str(bad), str(tmp_path)):
             pass
     assert [p.name for p in tmp_path.iterdir()] == ["ref.fa.gz"]
 
@@ -781,14 +783,14 @@ def test_annotation_columns_from_a_tab_header(tmp_path, header, expected):
     tab = tmp_path / "ann.tab.gz"
     with gzip.open(tab, "wt", encoding="utf-8") as f:
         f.write(header)
-    assert basic._annotation_columns(str(tab)) == expected
+    assert custom._annotation_columns(str(tab)) == expected
 
 
 @needs_htslib
 def test_annotation_columns_of_an_unreadable_vcf_default_to_id(tmp_path):
     vcf = tmp_path / "ann.vcf"
     vcf.write_text("not a vcf\n", encoding="utf-8")
-    assert basic._annotation_columns(str(vcf)) == "ID"
+    assert custom._annotation_columns(str(vcf)) == "ID"
 
 
 def _vcf(path: Path, records: list[str], info: str = "") -> str:
@@ -1157,3 +1159,68 @@ def test_1231_failed_refresh_stops_annotation(rewritten_vcf, tmp_path, capsys, p
     finally:
         if problem == "read-only":
             vcf.parent.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/wgsextract_cli/commands/call/bcftools.py", "tests/test_vcf_basic.py"),
+        ("src/wgsextract_cli/commands/call/setup.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/annotate/custom.py", "tests/test_vcf_basic.py"),
+        ("src/wgsextract_cli/commands/vcf/inputs.py", "tests/test_vcf_commands.py"),
+    ],
+)
+def test_2836_mixed_vcf_task_modules_use_absolute_imports_and_select_tests(
+    path: str, expected: str
+) -> None:
+    import ast
+
+    from scripts.ci_select_tests import select_tests
+
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / path).read_text(encoding="utf-8"))
+    assert not [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level
+    ], path
+    selected = select_tests([path], repository=root)
+    assert selected == "all" or expected in selected
+
+
+def test_2836_mixed_vcf_runner_annotations_resolve() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.annotate import AnnotateCustomParams
+    from wgsextract_cli.api._specs.call_variants import VcfIndelParams, VcfSnpParams
+    from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
+
+    assert get_type_hints(bcftools.run_small_variants)["params"] == (
+        VcfSnpParams | VcfIndelParams
+    )
+    assert get_type_hints(custom.run_annotate)["params"] is AnnotateCustomParams
+    assert get_type_hints(setup.caller_setup)["return"] is setup.CallerSetup
+    assert get_type_hints(setup.CallerSetup)["lib"] is setup.ReferenceLibrary
+    assert get_type_hints(inputs.require_vcf_input)["params"] is _VcfFileParams
+
+
+def test_2836_mixed_vcf_task_imports_do_not_load_other_runners() -> None:
+    code = """
+import importlib
+import sys
+importlib.import_module(sys.argv[1])
+assert 'wgsextract_cli.commands.vcf.basic' not in sys.modules
+assert sys.argv[2] not in sys.modules
+"""
+    for module, forbidden in (
+        (
+            "wgsextract_cli.commands.annotate.custom",
+            "wgsextract_cli.commands.call.bcftools",
+        ),
+        (
+            "wgsextract_cli.commands.call.bcftools",
+            "wgsextract_cli.commands.annotate.custom",
+        ),
+        ("wgsextract_cli.commands.vcf.inputs", "wgsextract_cli.commands.call.setup"),
+    ):
+        subprocess.run([os.sys.executable, "-c", code, module, forbidden], check=True)

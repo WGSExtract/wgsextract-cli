@@ -16,7 +16,7 @@ from typing import IO
 
 from wgsextract_cli.api.vcf_specs.files import VcfExportParams
 from wgsextract_cli.commands.health.pharmcat import summarize
-from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.commands.vcf.panel_slice import indexed_vcf, resolve_panel_slice
 from wgsextract_cli.core import _variant_table_protein as protein
 from wgsextract_cli.core import acmg

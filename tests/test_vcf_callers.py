@@ -694,7 +694,7 @@ def test_gatk_and_freebayes_runner_annotations_resolve() -> None:
     )
     from wgsextract_cli.commands.call.freebayes import run_freebayes
     from wgsextract_cli.commands.call.gatk import _gatk_gpu, run_gatk
-    from wgsextract_cli.commands.vcf.basic import CallerSetup
+    from wgsextract_cli.commands.call.setup import CallerSetup
 
     assert get_type_hints(run_gatk)["params"] is VcfGatkParams
     assert get_type_hints(run_freebayes)["params"] is VcfFreebayesParams

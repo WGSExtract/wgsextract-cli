@@ -25,7 +25,9 @@ from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
 from wgsextract_cli.commands._messages.vep import CLI_HELP as VEP_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 
-cmd_annotate = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_annotate")
+cmd_annotate = command_handler(
+    "wgsextract_cli.commands.annotate.custom", "cmd_annotate"
+)
 cmd_clinvar = command_handler(
     "wgsextract_cli.commands.annotate.clinvar_revel", "cmd_clinvar"
 )

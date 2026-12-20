@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api._specs.call_variants import VcfFreebayesParams
-from wgsextract_cli.commands.vcf.basic import (
+from wgsextract_cli.commands.call.setup import (
     plain_reference,
     record_variants,
     setup_caller,
