@@ -686,6 +686,7 @@ def test_757_diff_routes_both_sides_of_a_cross_area_rename(
         (["README.md", "docs/developer_setup.md", "gui/docs/CHANGELOG.md"], False),
         (["site_src/index.md", "site_src/install.md"], True),
         (["gui/site_src/index.md"], True),
+        (["docs/installation.md"], True),
         (["native/deepvariant/README.md"], False),
     ],
 )
@@ -1373,3 +1374,28 @@ def test_2292_ready_router_keeps_arm64_for_unproven_product_module_deletion(
     assert arm64_tests == json.loads(selected["ubuntu_tests"])
     assert "tests/test_table_writer.py" in arm64_tests
     assert "linux-arm64" in json.loads(selected["required_layers"])
+
+
+@pytest.mark.parametrize("path", ["docs/installation.md", "gui/site_src/index.md"])
+def test_2787_install_and_gui_sources_select_precommit_validation(path: str) -> None:
+    import yaml
+
+    config = yaml.safe_load(
+        (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    )
+    hook = next(
+        hook
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+        if hook["id"] == "validate-site-sources"
+    )
+
+    assert re.search(hook["files"], path)
+
+
+def test_2787_installation_only_changes_select_site_validation() -> None:
+    paths = ["docs/installation.md"]
+    assert site_validation(paths)
+    selected = routes(paths)
+    assert selected["docs"]
+    assert not selected["cli"]
