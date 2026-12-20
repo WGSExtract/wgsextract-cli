@@ -171,22 +171,25 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
   const { renderActions } = await clientView();
   const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", wgsExtractRoot), "utf8"));
   const manifest = localizeManifest(await loadWgsExtractManifest(), table);
-  const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
+  const infoBam = manifest.pages.find(({ id }) => id === "info-bam");
+  const ySection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis");
+  const mtSection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis-mt");
+  const admSection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis-admixture");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, admixture, y, mt, dnaFiles] of [
     ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate"],
     ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate"],
   ]) {
-    const ancestry = renderActions(visibleActions(haplogroups.actions, mode), {}, { pageID: "info-bam", sectionID: haplogroups.id });
+    const yHtml = renderActions(visibleActions(ySection.actions, mode), {}, { pageID: "info-bam", sectionID: ySection.id });
+    const mtHtml = renderActions(visibleActions(mtSection.actions, mode), {}, { pageID: "info-bam", sectionID: mtSection.id });
+    const admHtml = renderActions(visibleActions(admSection.actions, mode), {}, { pageID: "info-bam", sectionID: admSection.id });
     const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "dna-test-files", sectionID: microarray.id });
-    // Ancestral Roots (the admixture calculator) leads the pane (owner decision); Yleaf and Haplogrep follow it.
-    assert.match(ancestry, /class="action-button primary[^"]*" data-action-id="run-admixture"/);
-    assert.match(ancestry, /class="action-button secondary[^"]*" data-action-id="run-yleaf"/);
-    assert.match(ancestry, /class="action-button secondary[^"]*" data-action-id="run-haplogrep"/);
-    assert.ok(ancestry.indexOf("run-admixture") < ancestry.indexOf("run-yleaf"));
-    assert.ok(ancestry.includes(`<span>${admixture}</span>`));
-    assert.ok(ancestry.includes(`<span>${y}</span>`));
-    assert.ok(ancestry.includes(`<span>${mt}</span>`));
+    assert.match(admHtml, /class="action-button primary[^"]*" data-action-id="run-admixture"/);
+    assert.match(yHtml, /class="action-button secondary[^"]*" data-action-id="run-yleaf"/);
+    assert.match(mtHtml, /class="action-button secondary[^"]*" data-action-id="run-haplogrep"/);
+    assert.ok(admHtml.includes(`<span>${admixture}</span>`));
+    assert.ok(yHtml.includes(`<span>${y}</span>`));
+    assert.ok(mtHtml.includes(`<span>${mt}</span>`));
     assert.ok(formats.includes(`<span>${dnaFiles}</span>`));
   }
 });
