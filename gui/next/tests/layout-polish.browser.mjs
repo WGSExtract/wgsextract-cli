@@ -223,11 +223,11 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.equal(cell.verticalAlign, "top");
     }
 
-    // Opening the Install disclosure keeps its prose left-aligned even inside the right-aligned Actions cell.
+    // Opening the Install disclosure keeps its prose left-aligned in a full-width expansion row.
     const bwaRow = table.getByRole("row", { name: /bwa-mem2/ });
-    await bwaRow.locator("details.tool-action > summary").click();
-    const disclosureAlign = await bwaRow
-      .locator(".tool-disclosure")
+    await bwaRow.getByRole("button", { name: "Install bwa-mem2", exact: true }).click();
+    const disclosureAlign = await table
+      .locator("#tool-bwa-mem2-install-disclosure .tool-disclosure")
       .evaluate((el) => globalThis.getComputedStyle(el).textAlign);
     assert.ok(
       isStartAligned(disclosureAlign),
