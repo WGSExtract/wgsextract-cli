@@ -343,9 +343,6 @@
 .lineage-term {
   font-size: var(--fs-sm);
 }
-.guided-proportions th[scope="row"] {
-  text-transform: capitalize;
-}
 .guided-proportions td,
 .guided-proportions th {
   font-variant-numeric: tabular-nums;

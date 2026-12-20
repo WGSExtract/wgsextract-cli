@@ -61,10 +61,10 @@ test("ancestry shows only proportions reported for the selected level, without i
     ancestry_k12_west: 0.5,
   };
   assert.deepEqual(ancestryRows(metrics, 7), [
-    { key: "ancestry_k7_west", label: "west", share: 0.6, interval: [0.4, 0.7] },
-    { key: "ancestry_k7_east", label: "east", share: 0.4, interval: [] },
+    { key: "ancestry_k7_west", label: "West", share: 0.6, interval: [0.4, 0.7] },
+    { key: "ancestry_k7_east", label: "East", share: 0.4, interval: [] },
   ]);
-  assert.deepEqual(ancestryRows(metrics, 12), [{ key: "ancestry_k12_west", label: "west", share: 0.5, interval: [] }]);
+  assert.deepEqual(ancestryRows(metrics, 12), [{ key: "ancestry_k12_west", label: "West", share: 0.5, interval: [] }]);
 });
 
 test("ancestry colours follow the reported region when two people's shares sort differently", () => {
@@ -87,8 +87,8 @@ test("ancestry colours follow the reported region when two people's shares sort 
     7
   );
   const colours = (rows: typeof alex) => Object.fromEntries(rows.map(({ key }) => [key, ancestryColour(key)]));
-  assert.equal(alex[0]?.label, "european");
-  assert.equal(riley[0]?.label, "middle eastern");
+  assert.equal(alex[0]?.label, "European");
+  assert.equal(riley[0]?.label, "Middle Eastern");
   assert.deepEqual(colours(alex), colours(riley));
   assert.equal(new Set(Object.values(colours(alex))).size, 4);
   assert.equal(ancestryColour("ancestry_k7_new_component"), ancestryColour("ancestry_k12_new_component"));
@@ -134,8 +134,8 @@ test("#2349: the regional view lists named regions, not the reference file's ver
     ancestry_k7_european: 1,
   };
   assert.deepEqual(ancestryRows(metrics, "regions"), [
-    { key: "ancestry_regions_levantine", label: "levantine", share: 0.7, interval: [] },
-    { key: "ancestry_regions_italian", label: "italian", share: 0.3, interval: [0.2, 0.4] },
+    { key: "ancestry_regions_levantine", label: "Levantine", share: 0.7, interval: [] },
+    { key: "ancestry_regions_italian", label: "Italian", share: 0.3, interval: [0.2, 0.4] },
   ]);
   assert.deepEqual(ancestryRows({ ancestry_regions_version: 1 }, "regions"), []);
 });
