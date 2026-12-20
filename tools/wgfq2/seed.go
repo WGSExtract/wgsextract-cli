@@ -1,6 +1,9 @@
 package main
 
-import "slices"
+import (
+	"slices"
+	"sort"
+)
 
 // One sampled 31-mer per 18 bases. A collision just replaces a hint;
 // candidates are always extended and compared to the original bytes.
@@ -139,4 +142,171 @@ func (r *reference) predict(seq, dst []byte) (prediction, error) {
 		}
 	}
 	return prediction{}, nil
+}
+
+// Mate rescue searches near the predicted mate when seeds missed a read,
+// on both strands, so one sampled table miss need not cost an escape. The
+// position is cheap next to the mate, so it accepts more substitutions than
+// a seed hit: on HG002 pairs, a quarter of the read measured smaller than
+// a tenth or a fifth (out/1432/perf2/tune*.log).
+const rescueWindow = 1024
+const rescueK = 12
+const rescueBuckets = 1 << 12
+
+type rescueIndex struct {
+	window, reversed []byte
+	head             [rescueBuckets]int32
+	stamp            [rescueBuckets]uint32
+	generation       uint32
+	next             []int32
+	codes            []uint32
+	votes            []int32
+	touched          []int32
+}
+
+func rescueBucket(code uint32) int { return int(code * 0x9e3779b1 >> 20) }
+
+// Find the best diagonal of seq against the indexed window by 12-mer votes,
+// keeping the few most supported diagonals for an exact mismatch count.
+func (x *rescueIndex) best(seq []byte) (int, int) {
+	n, w := len(seq), len(x.window)
+	if cap(x.votes) < n+w {
+		x.votes = make([]int32, n+w)
+	}
+	votes := x.votes[:n+w]
+	x.touched = x.touched[:0]
+	var code uint32
+	valid := 0
+	for k, c := range seq {
+		v := baseRank[c]
+		if v >= 4 {
+			valid = 0
+			continue
+		}
+		code = (code<<2 | uint32(v)) & (1<<(2*rescueK) - 1)
+		if valid++; valid < rescueK {
+			continue
+		}
+		b := rescueBucket(code)
+		if x.stamp[b] != x.generation {
+			continue
+		}
+		for at, chain := x.head[b], 0; at >= 0 && chain < 16; at, chain = x.next[at], chain+1 {
+			if x.codes[at] != code {
+				continue
+			}
+			d := int(at) - (k + 1 - rescueK) + n
+			if votes[d] == 0 {
+				x.touched = append(x.touched, int32(d))
+			}
+			votes[d]++
+		}
+	}
+	var top [4]int32
+	for i := range top {
+		top[i] = -1
+	}
+	for _, d := range x.touched {
+		for i := range top {
+			if top[i] < 0 || votes[d] > votes[top[i]] {
+				copy(top[i+1:], top[i:])
+				top[i] = d
+				break
+			}
+		}
+	}
+	bestDiagonal, bestMismatches := -1, n+1
+	for _, d := range top {
+		if d < 0 {
+			break
+		}
+		start := int(d) - n
+		if start < 0 || start+n > w {
+			continue
+		}
+		mismatches := 0
+		for k, b := range seq {
+			if x.window[start+k] != b {
+				if mismatches++; mismatches >= bestMismatches {
+					break
+				}
+			}
+		}
+		if mismatches < bestMismatches {
+			bestDiagonal, bestMismatches = start, mismatches
+		}
+	}
+	for _, d := range x.touched {
+		votes[d] = 0
+	}
+	return bestDiagonal, bestMismatches
+}
+
+// Rescue seq near the one-based position of its predicted mate. The window
+// stays inside the mate's contig, so the decoder's interval check holds.
+func (r *reference) rescue(seq, dst []byte, anchor int) (prediction, error) {
+	n := len(seq)
+	if n < 2*rescueK || n > maxPrediction || anchor <= 0 {
+		return prediction{}, nil
+	}
+	pos := anchor - 1
+	contig := sort.SearchInts(r.ends, pos+1)
+	if contig == len(r.ends) {
+		return prediction{}, nil
+	}
+	low := 0
+	if contig > 0 {
+		low = r.ends[contig-1]
+	}
+	from, to := max(low, pos-rescueWindow), min(r.ends[contig], pos+rescueWindow+n)
+	if to-from < n {
+		return prediction{}, nil
+	}
+	x := &r.rescueIndex
+	x.window = slices.Grow(x.window[:0], to-from)[:to-from]
+	if err := r.copyAt(x.window, from); err != nil {
+		return prediction{}, err
+	}
+	x.generation++
+	x.next = slices.Grow(x.next[:0], len(x.window))[:len(x.window)]
+	x.codes = slices.Grow(x.codes[:0], len(x.window))[:len(x.window)]
+	var code uint32
+	valid := 0
+	for k, c := range x.window {
+		v := baseRank[c]
+		x.next[k] = -1
+		if v >= 4 {
+			valid = 0
+			continue
+		}
+		code = (code<<2 | uint32(v)) & (1<<(2*rescueK) - 1)
+		if valid++; valid < rescueK {
+			continue
+		}
+		at := k + 1 - rescueK
+		x.codes[at] = code
+		b := rescueBucket(code)
+		if x.stamp[b] != x.generation {
+			x.stamp[b] = x.generation
+			x.head[b] = -1
+		}
+		x.next[at] = x.head[b]
+		x.head[b] = int32(at)
+	}
+	forward, forwardMismatches := x.best(seq)
+	x.reversed = append(x.reversed[:0], seq...)
+	reverseComplement(x.reversed)
+	backward, backwardMismatches := x.best(x.reversed)
+	start, mismatches, reverse := forward, forwardMismatches, false
+	if backwardMismatches < forwardMismatches {
+		start, mismatches, reverse = backward, backwardMismatches, true
+	}
+	if start < 0 || mismatches > n/4 {
+		return prediction{}, nil
+	}
+	copy(dst, x.window[start:start+n])
+	if reverse {
+		reverseComplement(dst)
+	}
+	return prediction{from + start + 1, reverse}, nil
 }

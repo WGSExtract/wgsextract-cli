@@ -49,7 +49,9 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 	var ns nameState
 	var loc location
 	var first []byte
-	var guess [maxPrediction]byte
+	var guesses [2][maxPrediction]byte
+	var seqs, guess [2][]byte
+	var predicted [2]prediction
 	headers := cursor{b: batch.names}
 	offset := 0
 	for i, length := range batch.lengths {
@@ -60,16 +62,36 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 		name := headers.line()
 		ns.encode(&raw, name, first)
 		first = name
-		if ref != nil {
-			seq := batch.bases[offset : offset+length]
-			offset += length
-			buf := guess[:min(length, len(guess))]
-			p, err := ref.predict(seq, buf)
-			if err != nil {
-				return nil, err
-			}
-			loc.encode(&raw, seq, buf, p, second)
+		if ref == nil {
+			continue
 		}
+		// Predict both mates before encoding either, so a missed mate can
+		// be rescued near the other one.
+		if !second {
+			at := offset
+			for m := range mates {
+				n := batch.lengths[i+m]
+				seqs[m] = batch.bases[at : at+n]
+				guess[m] = guesses[m][:min(n, maxPrediction)]
+				at += n
+				var err error
+				if predicted[m], err = ref.predict(seqs[m], guess[m]); err != nil {
+					return nil, err
+				}
+			}
+			for m := range mates {
+				other := 1 - m
+				if mates == 2 && predicted[m].position == 0 && predicted[other].position != 0 {
+					var err error
+					if predicted[m], err = ref.rescue(seqs[m], guess[m], predicted[other].position); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+		offset += length
+		m := i % mates
+		loc.encode(&raw, seqs[m], guess[m], predicted[m], second)
 	}
 	b.choose(z, &raw, names, bases, tokenNames)
 	if ref != nil {

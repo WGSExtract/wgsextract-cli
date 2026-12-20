@@ -31,6 +31,7 @@ type reference struct {
 	seeds   []uint64 // encode only
 	// Reused (hash, slot value) pairs for one batch of sampled windows.
 	pendingSeeds []uint64
+	rescueIndex  rescueIndex
 }
 
 func openReference(path string, index bool) (*reference, error) {

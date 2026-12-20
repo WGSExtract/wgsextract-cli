@@ -119,3 +119,50 @@ func TestAddSeedsMatchesWindowRecomputation(t *testing.T) {
 		t.Fatalf("only %d seeds sampled", filled)
 	}
 }
+
+// A mate with a substitution every 20 bases has no exact 31-mer seed, so
+// only the window search around its predicted mate can place it, on either
+// strand, and only inside the mate's contig.
+func TestRescueMissedMate(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 9))
+	genome := make([]byte, 30000)
+	for i := range genome {
+		genome[i] = "ACGT"[rng.IntN(4)]
+	}
+	ref := testRef(t, ">first\n"+string(genome[:9000])+"\n>second\n"+string(genome[9000:])+"\n", true)
+	var mates [2]strings.Builder
+	for i := range 200 {
+		start := 9000 + rng.IntN(20000)
+		r1 := bytes.Clone(genome[start : start+151])
+		r2 := bytes.Clone(genome[start+250 : start+401])
+		for k := 7; k < len(r2); k += 20 {
+			r2[k] = "CGTA"[baseRank[r2[k]]]
+		}
+		if i%2 == 0 {
+			reverseComplement(r2)
+		}
+		guess := make([]byte, len(r2))
+		if p, err := ref.predict(r2, guess); err != nil || p.position != 0 {
+			t.Fatalf("seeded a mutated mate: %+v %v", p, err)
+		}
+		p, err := ref.rescue(r2, guess, start+1)
+		if err != nil || p.position != start+251 || p.reverse != (i%2 == 0) {
+			t.Fatalf("rescue %d: %+v %v, want %d", i, p, err, start+251)
+		}
+		for m, seq := range [][]byte{r1, r2} {
+			fmt.Fprintf(&mates[m], "@r%d/%d\n%s\n+\n%s\n", i, m+1, seq, strings.Repeat("I", len(seq)))
+		}
+	}
+	// The window must not cross into the previous contig.
+	r2 := bytes.Clone(genome[8900:9051])
+	if p, err := ref.rescue(r2, make([]byte, len(r2)), 9001); err != nil || p.position != 0 {
+		t.Fatalf("rescued across a contig: %+v %v", p, err)
+	}
+	data := archive(t, ref, mates[0].String(), mates[1].String())
+	frame := data[len(magic)+2+32:]
+	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref)
+	if err != nil || b.opts&mappedBases == 0 || b.cols[bases].size != 0 {
+		t.Fatalf("mates escaped: opts %d, escaped bytes %d, %v", b.opts, b.cols[bases].size, err)
+	}
+	roundTrip(t, data, ref, mates[0].String(), mates[1].String())
+}
