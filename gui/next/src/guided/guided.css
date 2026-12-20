@@ -93,12 +93,11 @@
   color: var(--c-text-2);
   font-size: 12px;
 }
-.guided-more {
+.guided-disclosure {
   border-block-start: 1px solid var(--c-border);
   padding: 8px 0 0;
 }
-.guided-more summary,
-.guided-source-change summary,
+.guided-disclosure summary,
 .lineage-run summary {
   cursor: pointer;
   font-size: 13px;
@@ -157,6 +156,12 @@
   gap: var(--sp-2) var(--sp-3);
   margin-block-end: var(--sp-3);
 }
+.guided-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
 .guided-source-picker-btn {
   flex: none;
 }
@@ -180,14 +185,14 @@
 .guided-source-card > :last-child {
   margin-block-end: 0;
 }
-.guided-source-change {
+.guided-source-fallback {
   margin-block-start: var(--sp-2);
 }
-.guided .guided-source-change .guided-choices {
+.guided .guided-source-fallback .guided-choices {
   margin-block: 8px;
   border-block: 1px solid var(--c-border);
 }
-.guided-source-change .guided-choice {
+.guided-source-fallback .guided-choice {
   min-height: 0;
   padding-block: 8px;
 }
@@ -272,4 +277,17 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+
+.guided-source-depth,
+.guided-source-caveat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .guided-source-caveat button.term-link {
+    min-inline-size: var(--touch-target);
+    justify-content: center;
+  }
 }

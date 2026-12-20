@@ -642,8 +642,11 @@ test(
     await page.getByText("All options", { exact: true }).click();
     const depth = page.getByRole("spinbutton", { name: "Minimum depth", exact: true });
     await depth.fill("12");
-    await source.getByText("Change source", { exact: true }).click();
-    await source.getByRole("radio", { name: `VCF · ${vcf.name}`, exact: true }).click();
+    await source.getByRole("button", { name: "Change person or file…" }).click();
+    await page
+      .getByRole("dialog", { name: "Choose a person and file" })
+      .getByRole("button", { name: new RegExp(vcf.name.replaceAll(".", "\\.")) })
+      .click();
     await page.waitForURL(`${taskUrl}/helen-vcf-gz-${slugFor(vcf.id)}`);
     await source.getByText(vcf.name, { exact: true }).waitFor();
     assert.equal(await format.isChecked(), true);

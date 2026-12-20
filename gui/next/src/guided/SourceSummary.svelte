@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SourceCaveat from "./SourceCaveat.svelte";
   import Avatar from "../components/Avatar.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { buildName, fileDepth } from "../routes/library/model.ts";
@@ -9,20 +10,16 @@
     file,
     person,
     label = "Made from",
+    caveat,
   }: {
     file: GenomeFile;
     person?: Pick<Person, "id" | "name" | "avatar">;
     label?: string;
+    caveat?: string;
   } = $props();
   const build = $derived(buildName(file.build));
   const mean = $derived(fileDepth(file));
-  const facts = $derived(
-    [
-      build && file.ref && file.ref !== build ? `${build} (${file.ref})` : build || file.ref,
-      mean ? message("next.coverage.sourceMean", { depth: mean }) : undefined,
-      file.size_gb > 0 ? bytes(file.size_gb * 1e9) : undefined,
-    ].filter(Boolean)
-  );
+  const reference = $derived(build && file.ref && file.ref !== build ? `${build} (${file.ref})` : build || file.ref);
 </script>
 
 <div class="guided-source-summary" class:with-person={Boolean(person)}>
@@ -36,9 +33,16 @@
       <span class="tag" data-kind="plain">{file.tag}</span>
       <code><bdi>{file.name}</bdi></code>
     </div>
-    {#if facts.length}
+    {#if reference || mean || caveat || file.size_gb > 0}
       <ul class="guided-source-facts" role="list">
-        {#each facts as fact, index (index)}<li>{fact}</li>{/each}
+        {#if reference}<li>{reference}</li>{/if}
+        {#if mean || caveat}
+          <li class="guided-source-depth">
+            {#if mean}{message("next.coverage.sourceMean", { depth: mean })}{/if}
+            {#if caveat}<SourceCaveat {caveat} />{/if}
+          </li>
+        {/if}
+        {#if file.size_gb > 0}<li>{bytes(file.size_gb * 1e9)}</li>{/if}
       </ul>
     {/if}
   </div>

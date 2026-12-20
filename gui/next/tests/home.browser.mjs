@@ -3067,10 +3067,14 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(strEstimate.postDataJSON().params.input, fixtureLocation);
 
   await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(foreignId)}`);
-  await source.getByText("Change source", { exact: true }).click();
-  const ownedAlignment = source.getByRole("radio", { name: /fixture\.cram/ });
-  assert.equal(await ownedAlignment.isChecked(), false);
-  assert.equal(await source.getByRole("radio", { name: /other\.bam/ }).count(), 0);
+  await source.getByRole("button", { name: "Change person or file…" }).click();
+  const sourceDialog = page.getByRole("dialog", { name: "Choose a person and file" });
+  const ownedAlignment = sourceDialog.getByRole("button", { name: /fixture\.cram/ });
+  assert.notEqual(await ownedAlignment.getAttribute("aria-pressed"), "true");
+  const foreignAlignment = sourceDialog.getByRole("button", { name: /other\.bam/ });
+  assert.equal(await foreignAlignment.count(), 1);
+  assert.notEqual(await foreignAlignment.getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
 
   await page.goto(ancestryUrl);
   await page.getByRole("link", { name: /Relatedness/ }).click();

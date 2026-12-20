@@ -113,8 +113,11 @@ test(
     await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
     const source = page.getByRole("region", { name: "Source file" });
-    await source.getByText("Change source", { exact: true }).click();
-    await source.getByRole("radio", { name: /second-source/ }).check();
+    await source.getByRole("button", { name: "Change person or file…" }).click();
+    await page
+      .getByRole("dialog", { name: "Choose a person and file" })
+      .getByRole("button", { name: /second-source/ })
+      .click();
     await page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     const qualifiedNote = page.getByText(
       "CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.",

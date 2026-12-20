@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { positionFloatingPanel } from "../../components/position-floating-panel.ts";
   import { message } from "../../locale.ts";
   import type { Snippet } from "svelte";
   import glossary from "./content/glossary.json";
@@ -30,20 +31,7 @@
 
   function position() {
     if (!trigger || !tooltip) return;
-    const rect = trigger.getBoundingClientRect();
-    const barHeight = __WGSE_DEV_BUILD__
-      ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0
-      : 0;
-    const margin = 8;
-    const availableBottom = window.innerHeight - barHeight - margin;
-    const maxHeight = Math.max(48, availableBottom - margin);
-    tooltip.style.maxBlockSize = `${maxHeight}px`;
-    const { offsetWidth, offsetHeight } = tooltip;
-    const viewportWidth = document.documentElement.clientWidth;
-    const left = Math.max(margin, Math.min(rect.left, viewportWidth - offsetWidth - margin));
-    const top = rect.bottom + offsetHeight <= availableBottom ? rect.bottom : rect.top - offsetHeight;
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${Math.max(margin, Math.min(top, availableBottom - offsetHeight))}px`;
+    positionFloatingPanel(trigger, tooltip);
   }
 
   function toggleTooltip() {
