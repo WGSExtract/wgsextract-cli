@@ -215,3 +215,16 @@ VCF naming, ploidy and reference-evidence helpers stay under `commands/vcf/`,
 including function-local imports. Runtime parameter annotations remain bound,
 ARM64 selection follows the moved paths, and CLI and public parameter declarations
 are unchanged.
+
+
+## bcftools calling helpers (part 21)
+
+`commands/call/contig_calling.py` owns bcftools worker allocation, calling
+pipelines and deep-site replay, beside the existing bcftools task runner.
+`commands/call/call_cleanup.py` owns shared indel-call cleanup. The two former
+VCF modules retain only import-only compatibility exports for all moved
+functions and classes and their own constants.
+Calling, read-region extraction, annotation and reference-evidence consumers
+use the task-owned implementations; direct tests patch those real bindings.
+VCF naming, ploidy and reference-evidence orchestration remain format-owned.
+No algorithms, runtime annotations, CLI registration or public parameters change.

@@ -1195,3 +1195,139 @@ def test_2836_deepvariant_runners_keep_runtime_parameter_bindings() -> None:
     assert (
         get_type_hints(stages.compatibility_staging)["params"] is VcfDeepvariantParams
     )
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_cram_contigs",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_bam_contigs",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_parallel_contigs",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "populated_contigs",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_pipeline",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_single_sample",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_dense_listing",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_Stretch",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_read_stretches",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_pump",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_tee",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_pos",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_split_by_contig",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_Splice",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_ContigCaller",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_split_drawing_batches",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_split_batches",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "_then_report",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "calling_contigs",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "calling_jobs",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "mpileup_region_args",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.contig_calling",
+            "wgsextract_cli.commands.call.contig_calling",
+            "call_small_variants",
+        ),
+        (
+            "wgsextract_cli.commands.vcf.call_cleanup",
+            "wgsextract_cli.commands.call.call_cleanup",
+            "indel_cleanup_pipeline",
+        ),
+    ],
+)
+def test_2836_former_bcftools_definition_pickles_resolve_and_round_trip(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.call import call_cleanup, contig_calling
+
+    modules = {
+        "wgsextract_cli.commands.call.contig_calling": contig_calling,
+        "wgsextract_cli.commands.call.call_cleanup": call_cleanup,
+    }
+    moved = getattr(modules[new_module], name)
+    legacy = pickle.loads(("c" + old_module + "\n" + name + "\n.").encode())
+    assert legacy is moved
+    assert moved.__module__ == new_module
+    assert pickle.loads(pickle.dumps(moved)) is moved

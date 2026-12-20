@@ -26,6 +26,8 @@ from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, BinaryIO
 
+from wgsextract_cli.commands.call.call_cleanup import indel_cleanup_pipeline
+from wgsextract_cli.commands.call.contig_calling import mpileup_region_args
 from wgsextract_cli.commands.call.setup import plain_reference
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
@@ -45,9 +47,6 @@ from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 from wgsextract_cli.core.vcf_input import _read_header
 from wgsextract_cli.core.vcf_output import publish_called_vcf
-
-from .call_cleanup import indel_cleanup_pipeline
-from .contig_calling import mpileup_region_args
 
 if TYPE_CHECKING:
     from .caller_ploidy import PloidyInterval

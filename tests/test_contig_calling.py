@@ -25,7 +25,7 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import contig_calling
+from wgsextract_cli.commands.call import contig_calling
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
@@ -1203,7 +1203,7 @@ import argparse, sys
 from pathlib import Path
 from wgsextract_cli.cli.bootstrap import signal_handlers
 from wgsextract_cli.cli.dispatch import dispatch_command
-from wgsextract_cli.commands.vcf.contig_calling import _pump, _tee
+from wgsextract_cli.commands.call.contig_calling import _pump, _tee
 
 def command(args):
     child = (
