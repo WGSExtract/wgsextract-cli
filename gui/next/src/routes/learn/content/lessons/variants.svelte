@@ -1,7 +1,9 @@
 <script lang="ts">
   import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
+  import AlleleGenotype from "../../AlleleGenotype.svelte";
   import GenotypeSupport from "../../GenotypeSupport.svelte";
+  import SequenceChange from "../../SequenceChange.svelte";
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
@@ -71,79 +73,9 @@
       "next.ui.routes.variants.not"
     )} <code>1/1</code>).
   </p>
+  <AlleleGenotype />
   <GenotypeSupport />
-  <figure data-diagram="genotypes" class="v2-diagram">
-    <svg
-      viewBox="0 0 360 480"
-      width="360"
-      height="480"
-      class=""
-      role="img"
-      aria-labelledby="v2-diagram-7-title"
-      aria-describedby="v2-diagram-7-desc"
-      focusable="false"
-    >
-      <title id="v2-diagram-7-title">{message("next.ui.routes.variants.two-chromosome-copies-one-position")}</title>
-      <desc id="v2-diagram-7-desc">
-        {message("next.ui.routes.variants.at-a-two-copy-site-with")}
-      </desc>
-      <text x="18" y="27" class="dg-heading">{message("next.ui.routes.variants.two-copies-ref-a-alt-g")}</text>
-      <text x="68" y="66" class="dg-center dg-heading">0/0</text>
-      <path d="M32 112 L54 112" class="dg-chromosome-line"></path>
-      <path d="M82 112 L104 112" class="dg-chromosome-line"></path>
-      <rect x="55" y="99" width="26" height="26" rx="5" class="dg-panel"></rect>
-      <text x="68" y="118" class="dg-center dg-base">{message("next.ui.routes.variants.a")}</text>
-      <path d="M32 142 L54 142" class="dg-chromosome-line"></path>
-      <path d="M82 142 L104 142" class="dg-chromosome-line"></path>
-      <rect x="55" y="129" width="26" height="26" rx="5" class="dg-panel"></rect>
-      <text x="68" y="148" class="dg-center dg-base">{message("next.ui.routes.variants.a")}</text>
-      <text x="68" y="180" class="dg-center">{message("next.ui.routes.variants.a-a")}</text>
-      <text x="180" y="66" class="dg-center dg-heading">0/1</text>
-      <path d="M144 112 L166 112" class="dg-chromosome-line"></path>
-      <path d="M194 112 L216 112" class="dg-chromosome-line"></path>
-      <rect x="167" y="99" width="26" height="26" rx="5" class="dg-panel"></rect>
-      <text x="180" y="118" class="dg-center dg-base">{message("next.ui.routes.variants.a")}</text>
-      <path d="M144 142 L166 142" class="dg-chromosome-line"></path>
-      <path d="M194 142 L216 142" class="dg-chromosome-line"></path>
-      <rect x="167" y="129" width="26" height="26" rx="5" class="dg-highlight"></rect>
-      <text x="180" y="148" class="dg-center dg-base">{message("next.ui.routes.variants.g")}</text>
-      <text x="180" y="180" class="dg-center">{message("next.ui.routes.variants.a-g")}</text>
-      <text x="292" y="66" class="dg-center dg-heading">1/1</text>
-      <path d="M256 112 L278 112" class="dg-chromosome-line"></path>
-      <path d="M306 112 L328 112" class="dg-chromosome-line"></path>
-      <rect x="279" y="99" width="26" height="26" rx="5" class="dg-highlight"></rect>
-      <text x="292" y="118" class="dg-center dg-base">{message("next.ui.routes.variants.g")}</text>
-      <path d="M256 142 L278 142" class="dg-chromosome-line"></path>
-      <path d="M306 142 L328 142" class="dg-chromosome-line"></path>
-      <rect x="279" y="129" width="26" height="26" rx="5" class="dg-highlight"></rect>
-      <text x="292" y="148" class="dg-center dg-base">{message("next.ui.routes.variants.g")}</text>
-      <text x="292" y="180" class="dg-center">{message("next.ui.routes.variants.g-g")}</text>
-      <text x="18" y="211" class="dg-muted">{message("next.ui.routes.variants.heterozygous-one-of-each-allele")}</text>
-      <text x="18" y="230" class="dg-muted">{message("next.ui.routes.variants.means-no-complete-call-not-a")}</text>
-      <text x="18" y="275" class="dg-heading">{message("next.ui.routes.variants.three-small-sequence-changes")}</text>
-      <text x="152" y="306" class="dg-center dg-muted">{message("next.ui.routes.variants.reference")}</text>
-      <text x="285" y="306" class="dg-center dg-muted">{message("next.ui.routes.variants.changed")}</text>
-      <text x="18" y="339" class="">SNV</text>
-      <text x="152" y="339" class="dg-center dg-base">{message("next.ui.routes.variants.a-c-t")}</text>
-      <text x="220" y="339" class="dg-center dg-muted">→</text>
-      <text x="285" y="339" class="dg-center dg-base">{message("next.ui.routes.variants.a-g-t")}</text>
-      <text x="18" y="382" class="">{message("next.ui.routes.variants.insertion")}</text>
-      <text x="152" y="382" class="dg-center dg-base">{message("next.ui.routes.variants.a-c-t-2")}</text>
-      <text x="220" y="382" class="dg-center dg-muted">→</text>
-      <text x="285" y="382" class="dg-center dg-base">{message("next.ui.routes.variants.a-c-g-t")}</text>
-      <text x="18" y="425" class="">{message("next.ui.routes.variants.deletion")}</text>
-      <text x="152" y="425" class="dg-center dg-base">{message("next.ui.routes.variants.a-c-t")}</text>
-      <text x="220" y="425" class="dg-center dg-muted">→</text>
-      <text x="285" y="425" class="dg-center dg-base">{message("next.ui.routes.variants.a-t")}</text>
-      <text x="18" y="466" class="dg-muted">
-        {message("next.ui.routes.variants.dashes-show-gaps-in-this-alignment")}
-      </text>
-    </svg>
-    <figcaption>
-      <strong>{message("next.ui.routes.variants.illustration")}</strong>
-      {message("next.ui.routes.variants.in-a-vcf-genotype-means-ref")}
-    </figcaption>
-  </figure>
+  <SequenceChange />
 </section>
 <section class="v2-section" id="missing" tabindex="-1">
   <SectionHeading anchor="missing" title={message("next.ui.routes.variants.why-an-unlisted-site-in-a")} />
