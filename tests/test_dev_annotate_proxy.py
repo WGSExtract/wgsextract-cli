@@ -1610,15 +1610,32 @@ class El {
     this.id = "";
     this.type = "";
   }
+  // #2893: overlay reparenting reads parentElement and moves existing nodes.
+  get parentElement() { return this.parentNode; }
   setAttribute(k, v) { this.attributes.set(k, String(v)); }
   getAttribute(k) { return this.attributes.get(k) ?? null; }
   append(...nodes) {
     for (const n of nodes) {
-      if (typeof n === "object" && n) { n.parentNode = this; this.children.push(n); }
+      if (typeof n === "object" && n) this.appendChild(n);
     }
   }
-  appendChild(n) { this.append(n); return n; }
+  appendChild(n) {
+    if (n.parentNode) n.parentNode.removeChild(n);
+    n.parentNode = this;
+    this.children.push(n);
+    return n;
+  }
+  removeChild(n) {
+    const idx = this.children.indexOf(n);
+    if (idx < 0) throw new Error("Node is not a child");
+    this.children.splice(idx, 1);
+    n.parentNode = null;
+    return n;
+  }
   insertBefore(n, ref) {
+    if (n === ref) return n;
+    if (ref && !this.children.includes(ref)) throw new Error("Reference is not a child");
+    if (n.parentNode) n.parentNode.removeChild(n);
     const idx = ref ? this.children.indexOf(ref) : -1;
     n.parentNode = this;
     if (idx >= 0) this.children.splice(idx, 0, n);

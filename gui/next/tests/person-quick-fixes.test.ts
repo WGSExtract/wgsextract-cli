@@ -3,6 +3,7 @@ import test from "node:test";
 import { analyses, analysisPeople } from "../src/batch/analyses.ts";
 import { JobRequestError } from "../src/jobs/api.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
+import type { RepairHint } from "../src/repair.ts";
 import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
 import * as repairPlan from "../src/routes/library/repair-plan.ts";
 import { fixReviewRepairs, indexRepair, showReviewAddIndex } from "../src/routes/library/repair-plan.ts";
@@ -186,7 +187,7 @@ test("canInlineRepair, isInPlaceRepair, repairKey, and inlineRepairLabel gate ex
   assert.equal(inlineRepairQueuedMessage(sortHint), "Repair job queued.");
 });
 
-test("fixReviewRepairs restricts synthesized vcf/sort to compressed-sibling conflicts, never synthesizes reads/sort, and preserves AddIndex", () => {
+test("fixReviewRepairs offers only server repair hints for copy-name conflicts, never synthesizes reads/sort, and preserves AddIndex", () => {
   const existingCopyBlocker = "A compressed file with this name already exists. It won't be replaced.";
   const existingCopyIndexBlocker = "An existing index uses the compressed copy's name. It won't be replaced.";
   const existingSortedBlocker = "A sorted file with this name already exists. It won't be replaced.";
@@ -206,10 +207,15 @@ test("fixReviewRepairs restricts synthesized vcf/sort to compressed-sibling conf
       readiness: { index_blocker: blocker },
     });
     assert.equal(showReviewAddIndex(blocked), false);
-    const repairs = fixReviewRepairs(blocked);
-    assert.deepEqual(repairs, [
-      { op: "vcf/sort", path: `/fixture/mahyar/${name}`, params: { input: `/fixture/mahyar/${name}`, new_copy: true } },
-    ]);
+    // #2888: never synthesize a sorted copy; its name may be taken too, so only server hints are offered.
+    assert.deepEqual(fixReviewRepairs(blocked), []);
+    const hint: RepairHint = {
+      op: "vcf/sort",
+      path: `/fixture/mahyar/${name}`,
+      params: { input: `/fixture/mahyar/${name}`, new_copy: true },
+    };
+    const repairs = fixReviewRepairs({ ...blocked, readiness: { index_blocker: blocker, repairs: [hint] } });
+    assert.deepEqual(repairs, [hint]);
     const [firstRepair] = repairs;
     assert.ok(firstRepair);
     assert.equal(canInlineRepair(firstRepair), true);

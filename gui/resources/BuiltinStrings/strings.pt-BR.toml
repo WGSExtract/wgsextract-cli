@@ -4008,7 +4008,6 @@
 "next.libraryMeta.deleteOutputsToggle.other" = "Também excluir %{count} arquivos de saída gerados"  # i18n-source-hash:2a1d4b10
 "next.libraryMeta.firstTested" = "Primeiro teste"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "ex.: 2021 ou 2021-06"  # i18n-source-hash:176beaf7
-"next.libraryMeta.firstTestedValue" = "Primeiro teste %{date}"  # i18n-source-hash:ef223f4c
 "next.libraryMeta.loadingOutputs" = "Verificando saídas geradas…"  # i18n-source-hash:01c873ca
 "next.libraryMeta.noGeneratedOutputs" = "Nenhuma saída gerada será excluída. Arquivos de laboratório e originais nunca são excluídos."  # i18n-source-hash:72a3d63e
 "next.libraryMeta.originGeneratedSaved" = "Marcado como saída gerada."  # i18n-source-hash:17168389
@@ -5843,6 +5842,17 @@
 "next.ui.jobs.statesPage.review-jobs" = "Trabalhos de revisão"  # i18n-source-hash:71890d1f
 "next.ui.jobs.statesPage.search-when-no-library-items-match" = "Pesquisar, quando não houver itens da Biblioteca"  # i18n-source-hash:2203a943
 "next.ui.jobs.statesPage.try-a-different-name-or-part" = "Tente um nome ou parte diferente do nome do arquivo."  # i18n-source-hash:af85773d
+"next.ui.learn.alleles.alternate-option" = "G, alternativo (1)"  # i18n-source-hash:f921646b
+"next.ui.learn.alleles.caveat" = "Apenas uma ilustração. O GT usa números de alelos, não bases. Em um genótipo não faseado, 0/1 e 1/0 significam a mesma coisa: um A e um G. Este exemplo mostra 0/1, seja qual for a cópia com G. A barra não indica qual genitor passou cada alelo, e um genótipo ausente (./.) não é A/A."  # i18n-source-hash:0aaa8be2
+"next.ui.learn.alleles.copy-1" = "Cópia 1"  # i18n-source-hash:39a952ae
+"next.ui.learn.alleles.copy-2" = "Cópia 2"  # i18n-source-hash:1d3f373f
+"next.ui.learn.alleles.heterozygous" = "Heterozigoto (A/G): uma cópia tem A e a outra tem G."  # i18n-source-hash:2b41bf9c
+"next.ui.learn.alleles.homozygous-alternate" = "Homozigoto alternativo (G/G): as duas cópias têm G."  # i18n-source-hash:4cf47ef5
+"next.ui.learn.alleles.homozygous-reference" = "Homozigoto de referência (A/A): as duas cópias têm A."  # i18n-source-hash:9354812d
+"next.ui.learn.alleles.instructions" = "Escolha a base de cada cópia do cromossomo em uma posição. O alelo de referência é A (0); o alelo alternativo é G (1)."  # i18n-source-hash:ad2699b5
+"next.ui.learn.alleles.reference-option" = "A, referência (0)"  # i18n-source-hash:61f7d5bd
+"next.ui.learn.alleles.result" = "Genótipo no VCF (GT):"  # i18n-source-hash:1597ea61
+"next.ui.learn.alleles.title" = "Alelos em duas cópias"  # i18n-source-hash:e04ff66c
 "next.ui.learn.coverage.breadth" = "Abrangência ilustrativa no genoma (pelo menos uma leitura): %{breadth}%."  # i18n-source-hash:6b9adc11
 "next.ui.learn.coverage.caveat" = "Apenas uma ilustração. As 24 barras decorativas não calculam as porcentagens de abrangência nem preveem os resultados de uma amostra. A profundidade e a abrangência reais variam com o experimento, a qualidade da amostra e a análise."  # i18n-source-hash:e6a05ce2
 "next.ui.learn.coverage.exome-description" = "Sequenciamento do exoma: cobertura profunda de regiões codificadoras selecionadas, com média de cerca de 30 leituras nesses alvos, não no genoma inteiro."  # i18n-source-hash:06d203bd
@@ -5866,6 +5876,18 @@
 "next.ui.learn.genotype.result" = "Genótipo ilustrativo:"  # i18n-source-hash:e09eddaa
 "next.ui.learn.genotype.support" = "A: %{reference}; G: %{alternate}; total: %{total}."  # i18n-ignore
 "next.ui.learn.genotype.title" = "Suporte das leituras e genótipo"  # i18n-source-hash:677dd242
+"next.ui.learn.sequence-change.caveat" = "Apenas uma ilustração, com uma sequência inventada que começa na posição 1. Os traços são lacunas do alinhamento, não notação VCF. Na inserção e na deleção mostradas aqui, REF e ALT incluem a base imediatamente antes da alteração. REF e ALT nunca têm traço."  # i18n-source-hash:3a0587e7
+"next.ui.learn.sequence-change.changed-row" = "Alterada"  # i18n-source-hash:cb5424f6
+"next.ui.learn.sequence-change.deletion-description" = "Deleção: C é removido. A sequência alterada fica uma base mais curta; por isso, a linha dela tem uma lacuna onde estava C."  # i18n-source-hash:d34b605e
+"next.ui.learn.sequence-change.deletion-label" = "Deleção"  # i18n-source-hash:e5760a88
+"next.ui.learn.sequence-change.insertion-description" = "Inserção: G é acrescentado depois de C. A sequência alterada fica uma base mais longa; por isso, a linha de referência precisa de uma lacuna e T anda uma coluna para a direita."  # i18n-source-hash:7e8cf880
+"next.ui.learn.sequence-change.insertion-label" = "Inserção"  # i18n-source-hash:6ffaeff1
+"next.ui.learn.sequence-change.instructions" = "Escolha uma alteração na sequência de referência ACT e compare as linhas alinhadas. Um traço marca uma lacuna onde a outra linha tem uma base."  # i18n-source-hash:528151e6
+"next.ui.learn.sequence-change.reference-row" = "Referência"  # i18n-source-hash:db1c7845
+"next.ui.learn.sequence-change.snv-description" = "SNV: C passa a ser G. O comprimento continua com três bases, então as outras bases mantêm a posição."  # i18n-source-hash:683f9303
+"next.ui.learn.sequence-change.snv-label" = "SNV"  # i18n-ignore
+"next.ui.learn.sequence-change.title" = "Três pequenas alterações na sequência"  # i18n-source-hash:5b1c37d2
+"next.ui.learn.sequence-change.vcf" = "Como registro VCF: POS %{position}, REF %{reference}, ALT %{alternate}."  # i18n-source-hash:2dc2ce18
 "next.ui.references.references.bwa" = "bwa"  # i18n-ignore
 "next.ui.references.references.bwa-mem2" = "bwa-mem2"  # i18n-ignore
 "next.ui.references.vepCache.embl-ebi" = "EMBL-EBI"  # i18n-ignore
@@ -6532,18 +6554,11 @@
 "next.ui.routes.sequencing.waves-of-dna-testing" = "ondas de ensaio DNA"  # i18n-source-hash:137a7873
 "next.ui.routes.sequencing.whole-genome-sequencing-companies" = "empresas de sequenciamento de genoma inteiro"  # i18n-source-hash:7ddb28f8
 "next.ui.routes.variants.a" = "A"  # i18n-ignore
-"next.ui.routes.variants.a-a" = "A / A"  # i18n-ignore
 "next.ui.routes.variants.a-a-homozygous-reference" = "= A/A, referência homozigótica."  # i18n-source-hash:5507a521
-"next.ui.routes.variants.a-c-g-t" = "A C G T"  # i18n-ignore
-"next.ui.routes.variants.a-c-t" = "A C T"  # i18n-ignore
-"next.ui.routes.variants.a-c-t-2" = "A C - T"  # i18n-source-hash:7421eba4
 "next.ui.routes.variants.a-call-removed-by-filtering" = "Uma chamada removida filtrando?"  # i18n-source-hash:c0b0adf8
-"next.ui.routes.variants.a-g" = "A / G"  # i18n-ignore
 "next.ui.routes.variants.a-g-heterozygous-one-of-each" = "= A/G, heterozigotos (um de cada)."  # i18n-source-hash:dbdb5842
-"next.ui.routes.variants.a-g-t" = "A G T"  # i18n-ignore
 "next.ui.routes.variants.a-missing-vcf-row-is-not" = "Uma linha VCF em falta não é uma chamada de referência"  # i18n-source-hash:8bcffaed
 "next.ui.routes.variants.a-simplified-variant-only-vcf-has" = "Um VCF simplificado só com variantes tem linhas nas posições 99 e 101, mas nenhuma linha na posição 100. Seguem- se três explicações possíveis: nenhuma leitura utilizável, uma chamada removida filtrando ou evidência que realmente suportava a referência A/A. A linha em falta sozinha não pode escolher entre estas possibilidades. A posição 100 é, portanto, desconhecida deste arquivo, não é automaticamente o genótipo 0/0; os blocos gVCF avaliados ou as leituras adequadas podem fornecer provas adicionais."  # i18n-source-hash:1e4feab3
-"next.ui.routes.variants.a-t" = "A – T"  # i18n-ignore
 "next.ui.routes.variants.a-variant-only-vcf" = "Um VCF apenas para variantes"  # i18n-source-hash:cab7563a
 "next.ui.routes.variants.actually-reference-a-a" = "Referência real (A/A)?"  # i18n-source-hash:c73c43ca
 "next.ui.routes.variants.add-or-remove-short-stretches-under" = ") adicionar ou remover trechos curtos sob ~50 bases (~800.000 no arquivo de Helen)."  # i18n-source-hash:94702dff
@@ -6553,11 +6568,9 @@
 "next.ui.routes.variants.an-empty-lookup-does-not-mean" = ". Uma pesquisa vazia não significa"  # i18n-source-hash:307d0438
 "next.ui.routes.variants.and-alternate-alleles-as" = "e alelos alternados como"  # i18n-source-hash:3bc3d6e0
 "next.ui.routes.variants.and-so-on-with-reference-a" = "e assim por diante. Com referência A e G alternativo em um autossomo:"  # i18n-source-hash:fc21364c
-"next.ui.routes.variants.at-a-two-copy-site-with" = "Em um local de duas cópias com referência A e primeiro G alternativo, as duas cópias ilustradas do cromossomo carregam A e A para o genótipo 0/0, A e G para 0/1, ou G e G para 1/1. Uma barra não identifica qual dos pais forneceu um alelo. Um genótipo em falta, ponto ponto de corte, não é A/A. Abaixo, exemplos de sequência comparam a referência ACT com uma SNV AGT, uma inserção ACGT, e uma deleção AT; traços mostram lacunas de alinhamento para ensino, não literal VCF alelo notação."  # i18n-source-hash:9b0f3756
 "next.ui.routes.variants.c" = "C"  # i18n-ignore
 "next.ui.routes.variants.calls-usually-split-reads-near-not" = "chamadas geralmente divididas lê perto de 50/50, não 2 de 35."  # i18n-source-hash:6b1f9eb2
 "next.ui.routes.variants.catalogued-sites-have-a-reference-snp" = "Os sítios catalogados têm um identificador de cluster SNP de referência ("  # i18n-source-hash:62e33225
-"next.ui.routes.variants.changed" = "Alterado"  # i18n-source-hash:cb5424f6
 "next.ui.routes.variants.checking-the-reads-behind-a-call" = "Verificando as leituras por trás de uma chamada"  # i18n-source-hash:a811f79c
 "next.ui.routes.variants.clinical-variation-database-entries-because-clinvar" = "(Clinical Variation database) entradas, porque as estrelas ClinVar taxam a literatura publicada em uma variante, não se suas leituras desembarcou no lugar certo. Da mesma forma, um aparente"  # i18n-source-hash:391e9af8
 "next.ui.routes.variants.clinvar" = "ClinVar"  # i18n-ignore
@@ -6566,10 +6579,8 @@
 "next.ui.routes.variants.compare-the" = "Comparar o"  # i18n-source-hash:2e94cab5
 "next.ui.routes.variants.copy-number-variants" = "Variantes de número de cópia ("  # i18n-source-hash:ff29377e
 "next.ui.routes.variants.counts-chromosome-copies-at-that-locus" = "conta as cópias cromossômicas nesse locus. Fora das pontas pseudo-autossômicas X/Y compartilhadas, Reginald tem um X e um Y, então chamadas existem haploides (escritos"  # i18n-source-hash:d8d9e2a1
-"next.ui.routes.variants.dashes-show-gaps-in-this-alignment" = "Os traços mostram lacunas neste alinhamento."  # i18n-source-hash:3b3d05e7
 "next.ui.routes.variants.de-novo" = "de novo"  # i18n-ignore
 "next.ui.routes.variants.delete-or-duplicate-whole-segments-altering" = ") apagar ou duplicar segmentos inteiros, alterando a contagem de cópias."  # i18n-source-hash:b4df93f5
-"next.ui.routes.variants.deletion" = "Supressão"  # i18n-source-hash:e5760a88
 "next.ui.routes.variants.do-not-fill-the-gap-with" = "Não preencher a lacuna com 0/0."  # i18n-source-hash:89b15827
 "next.ui.routes.variants.estimates-untyped-common-markers-on-microarrays" = "estima marcadores comuns não digitados em microarrays ou corridas passa-baixas de painéis de referência da população. Como esses genótipos são inferidos estatisticamente a partir de haplótipos compartilhados, a imputação falha variantes pessoais raras e pode adivinhar errado em sites individuais."  # i18n-source-hash:3dedc171
 "next.ui.routes.variants.example-three-patterns-in-aligned-reads" = "Exemplo: três padrões em leituras alinhadas"  # i18n-source-hash:c296b580
@@ -6580,7 +6591,6 @@
 "next.ui.routes.variants.from-dbsnp-single-nucleotide-polymorphism-database" = "a partir do dbSNP (Banco Único de Polímorfos Nucleotídeos). Um rsID significa apenas que a posição foi catalogada: milhões de variantes comuns inofensivas têm uma, e raras mudanças pessoais muitas vezes não."  # i18n-source-hash:6b702971
 "next.ui.routes.variants.from-single-letter-swaps-to-large" = "De trocas de letras únicas a grandes rearranjos"  # i18n-source-hash:ba4373f4
 "next.ui.routes.variants.g" = "G"  # i18n-ignore
-"next.ui.routes.variants.g-g" = "G / G"  # i18n-ignore
 "next.ui.routes.variants.g-g-homozygous-alternate" = "= G/G, alternativa homozigótica."  # i18n-source-hash:1d883054
 "next.ui.routes.variants.genome-viewer" = "Visualizador de genoma"  # i18n-source-hash:ea19d818
 "next.ui.routes.variants.genomic-vcf-nothing-in-her-mb" = "(Genomic VCF), nada em seu arquivo 148 MB diz uma chamada de referência limpa além de um ponto cego."  # i18n-source-hash:0fa8ac80
@@ -6589,20 +6599,16 @@
 "next.ui.routes.variants.guide-to-inspecting-reads" = "guia para inspecionar leituras"  # i18n-source-hash:40e93202
 "next.ui.routes.variants.gvcf" = "gVCF"  # i18n-ignore
 "next.ui.routes.variants.have-zero-read-coverage-at-that" = "), ter cobertura de leitura zero naquela base ou ter tido uma chamada ruidosa filtrada para fora. Sem seu BAM (Binary Alinhamento Map), CRAM (Compressed Reference-oriented Alinhamento Map) ou um bloco de referência"  # i18n-source-hash:a61e1456
-"next.ui.routes.variants.heterozygous-one-of-each-allele" = "0/1: heterozigotos (um de cada alelo)."  # i18n-source-hash:cc83f113
 "next.ui.routes.variants.if-position-is-absent-from-helen" = "Se a posição 100 estiver ausente do VCF apenas variante de Helen, ela pode corresponder à referência ("  # i18n-source-hash:7d8e72f2
 "next.ui.routes.variants.illustration" = "Ilustração."  # i18n-source-hash:b6df1b35
 "next.ui.routes.variants.imputation" = "Imputação"  # i18n-source-hash:558f82b1
-"next.ui.routes.variants.in-a-vcf-genotype-means-ref" = "Em um genótipo VCF, 0 significa REF e 1 significa o primeiro ALT. Os alinhamentos de sequência mostram como cada pequena mudança se compara com a referência."  # i18n-source-hash:d734566b
 "next.ui.routes.variants.indels" = "indels"  # i18n-ignore
-"next.ui.routes.variants.insertion" = "Inserção"  # i18n-source-hash:6ffaeff1
 "next.ui.routes.variants.insertions-and-deletions" = "Inserções e exclusões ("  # i18n-source-hash:006bee86
 "next.ui.routes.variants.inside-phase-blocks-built-from-long" = "dentro de blocos de fase construídos a partir de longas leituras ou comparações trio entre Gordon, Helen e Reginald."  # i18n-source-hash:de503e38
 "next.ui.routes.variants.key-terms" = "Termos-chave"  # i18n-source-hash:b1fd76d6
 "next.ui.routes.variants.lays-local-reads-out-under-the" = "apresenta leituras locais sob a referência."  # i18n-source-hash:a28658d1
 "next.ui.routes.variants.links-variants-onto-individual-parental-chromosomes" = "liga variantes aos cromossomos parentais individuais, escrevendo"  # i18n-source-hash:c5b647fa
 "next.ui.routes.variants.long-expansions-outgrow-short-reads-and" = "; === Expansões longas crescem curtos leituras e precisam de especialistas chamadores ou ensaios de laboratório."  # i18n-source-hash:4bc11c79
-"next.ui.routes.variants.means-no-complete-call-not-a" = "./. significa nenhuma chamada completa, não A/A."  # i18n-source-hash:f717f8f0
 "next.ui.routes.variants.next" = "Próximo:"  # i18n-source-hash:69a52c6d
 "next.ui.routes.variants.no-usable-reads" = "Nenhuma leitura utilizável?"  # i18n-source-hash:535d27e5
 "next.ui.routes.variants.not" = ", não"  # i18n-source-hash:48a0cd24
@@ -6620,7 +6626,6 @@
 "next.ui.routes.variants.reads-from-repetitive-dna-can-misalign" = "As leituras do DNA repetitivo podem desalinhar-se em coordenadas que transportam graves"  # i18n-source-hash:2c800c04
 "next.ui.routes.variants.rearrange-bases-via-deletions-duplications-inversions" = ") reorganizar mais de 50 bases através de deleções, duplicações, inversões ou translocações."  # i18n-source-hash:c9219b39
 "next.ui.routes.variants.ref" = "REF"  # i18n-ignore
-"next.ui.routes.variants.reference" = "Referência"  # i18n-source-hash:db1c7845
 "next.ui.routes.variants.repeat-motifs-like" = ") repetir motivos como"  # i18n-source-hash:507cc0e6
 "next.ui.routes.variants.rsid" = "rsID"  # i18n-ignore
 "next.ui.routes.variants.short-tandem-repeats" = "Repetições em tandem curtas ("  # i18n-source-hash:f7e419fc
@@ -6637,12 +6642,9 @@
 "next.ui.routes.variants.the" = "A"  # i18n-source-hash:93ef0dd8
 "next.ui.routes.variants.the-alternate-base-appears-in-of" = "A base alternativa aparece em 2 de 35 leituras, ambas na mesma faixa perto das extremidades de leitura. Procure viés de cadeia ou um erro de sequenciamento antes de confiar na chamada."  # i18n-source-hash:408564f0
 "next.ui.routes.variants.the-child-has-alternate-reads-of" = "A criança tem 16 leituras alternativas de 34 em ambas as vertentes. Ambos os pais têm cobertura utilizável e apenas leituras de referência. Isso apoia um candidato, mas não prova uma nova variante."  # i18n-source-hash:d639742d
-"next.ui.routes.variants.three-small-sequence-changes" = "Três pequenas mudanças de sequência"  # i18n-source-hash:5b1c37d2
 "next.ui.routes.variants.to-inspect-the-fields-your-vcf" = "para inspecionar os campos que o seu VCF contém."  # i18n-source-hash:156429d0
 "next.ui.routes.variants.to-inspect-your-own-aligned-reads" = "para inspecionar suas próprias leituras alinhadas."  # i18n-source-hash:b23baa29
 "next.ui.routes.variants.try-it" = "Experimenta."  # i18n-source-hash:7ddd66b6
-"next.ui.routes.variants.two-chromosome-copies-one-position" = "Duas cópias cromossômicas, uma posição"  # i18n-source-hash:9bc387dd
-"next.ui.routes.variants.two-copies-ref-a-alt-g" = "Duas cópias · REF = A · ALT = G"  # i18n-source-hash:d42e696f
 "next.ui.routes.variants.two-plausible-placements" = "Dois estágios plausíveis"  # i18n-source-hash:fa49992c
 "next.ui.routes.variants.uncalled-due-to-missing-or-weak" = "= falta de leitura ou de leitura fraca."  # i18n-source-hash:f789f136
 "next.ui.routes.variants.use-the" = "Utilizar o"  # i18n-source-hash:340d33e2

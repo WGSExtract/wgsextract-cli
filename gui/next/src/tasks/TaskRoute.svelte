@@ -1,4 +1,7 @@
 <script lang="ts">
+  import BatchTasks from "../batch/BatchTasks.svelte";
+  import type { BatchPlan } from "../batch/plan.ts";
+  import type { createBatchRun } from "../batch/run.svelte.ts";
   import type { ResolvedAppRoute } from "../app-routing.ts";
   import LazyView from "../LazyView.svelte";
   import { makeLazy } from "../route-loaders.ts";
@@ -26,6 +29,9 @@
     loading,
     tools,
     guided,
+    batch,
+    batchRequest,
+    confirmAnalysis,
   }: {
     route: string;
     parsed: ParsedRoute;
@@ -33,6 +39,9 @@
     loading: boolean;
     tools: ToolContext;
     guided: GuidedState;
+    batch: ReturnType<typeof createBatchRun>;
+    batchRequest: number;
+    confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
   } = $props();
   const section = $derived(parsed.task ?? (parsed.gene ? { id: "gene", ...parsed.gene } : undefined));
 </script>
@@ -143,5 +152,17 @@
     <a class="back" href={tasksHref()}>{taskText.showAll}</a>
   {/if}
 {:else}
-  <TasksPage person={resolved.tasksPerson} />
+  <TasksPage person={resolved.tasksPerson}>
+    {#snippet batchTasks()}
+      {#if confirmAnalysis && tools.library && tools.jobs && !resolved.tasksPerson}
+        <BatchTasks
+          people={tools.library.people}
+          jobs={tools.jobs}
+          {batch}
+          confirm={confirmAnalysis}
+          openRequest={parsed.query.get("batch") === "1" ? batchRequest : undefined}
+        />
+      {/if}
+    {/snippet}
+  </TasksPage>
 {/if}

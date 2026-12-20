@@ -310,7 +310,7 @@ test(
 );
 
 test(
-  "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
+  "#2102: Tasks batch analysis shares Y eligibility, checks the best files, and links outcomes",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -403,6 +403,7 @@ test(
       page.goto(`${url}/next/`),
     ]);
     assert.ok(library.ok());
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     const opener = page.getByRole("button", { name: "Run for several people…" });
     const analysis = page.getByLabel("Analysis", { exact: true });
     await opener.focus();
@@ -439,7 +440,7 @@ test(
     const batchBar = page.getByRole("progressbar", { name: /Quick coverage estimate 1 of 3/ });
     await batchBar.waitFor();
     assert.equal(await batchBar.count(), 1);
-    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
+    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 1);
     await page.getByText("Batch results · 0 of 3 finished").click(); // locator-guard: dynamic — fixture batch count
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
@@ -565,6 +566,7 @@ for (const cancel of [false, true])
         return route.fulfill({ status: 202, json: { id } });
       });
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
       await page.getByRole("button", { name: "Run for several people…" }).click();
       await page.getByLabel("Analysis", { exact: true }).selectOption(op);
       await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -666,6 +668,7 @@ test(
       return route.fulfill({ status: 202, json: { id } });
     });
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     await page.getByRole("button", { name: "Run for several people…" }).click();
     await page.getByLabel("Analysis", { exact: true }).selectOption(op);
     await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -773,6 +776,7 @@ for (const reload of [false, true])
         return route.fulfill({ status: 202, json: { ids: jobs.map(({ id }) => id) } });
       });
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
       await page.getByRole("button", { name: "Run for several people…" }).click();
       await page.getByLabel("Analysis", { exact: true }).selectOption(op);
       await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -1390,31 +1394,51 @@ test(
   }
 );
 
-test(
-  "#1993: hash navigation and the skip link focus the landmark without outlining the whole page",
-  { timeout: 25_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const browser = await openBrowser(t);
-    const page = await browser.newPage();
-    await page.goto(`${url}/next/`);
-    const main = page.getByRole("main");
-    await page.getByRole("link", { name: "Tasks", exact: true }).click();
-    await main.and(page.locator(":focus")).waitFor();
-    await main.getByRole("heading", { name: "Tasks" }).waitFor();
-    assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+for (const width of [1512, 390]) {
+  test(
+    `#1993, #2887: route navigation and the skip link skip the top bar at ${width}px without outlining the whole page`,
+    { timeout: 25_000 },
+    async (t) => {
+      const url = await startPreview(t);
+      const browser = await openBrowser(t);
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      await page.goto(`${url}/next/`);
+      const main = page.getByRole("main");
+      if (width === 390) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await page.getByRole("link", { name: "Tasks", exact: true }).click();
+      await main.getByRole("heading", { name: "Tasks" }).waitFor();
+      const focusTarget = main.and(page.locator(":focus")).or(main.locator(":focus"));
+      await focusTarget.waitFor({ state: "attached" });
+      assert.equal(await focusTarget.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+      await page.keyboard.press("Tab");
+      const firstControl = main.getByRole("searchbox", { name: "Find a task", exact: true });
+      assert.equal(
+        await firstControl.evaluate((element) => element === document.activeElement),
+        true,
+        "The first Tab after route navigation must focus Find a task, not a top-bar control"
+      );
+      assert.equal(await page.getByRole("banner").locator(":focus").count(), 0);
 
-    const skip = page.getByRole("link", { name: "Skip to content" });
-    await skip.focus();
-    await page.keyboard.press("Enter");
-    await main.and(page.locator(":focus")).waitFor();
-    assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
-    await page.keyboard.press("Tab");
-    const control = main.locator(":focus-visible");
-    await control.waitFor();
-    assert.notEqual(await control.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
-  }
-);
+      const skip = page.getByRole("link", { name: "Skip to content" });
+      await skip.focus();
+      await page.keyboard.press("Enter");
+      await focusTarget.waitFor({ state: "attached" });
+      assert.equal(await focusTarget.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+      await page.keyboard.press("Tab");
+      assert.equal(
+        await firstControl.evaluate((element) => element === document.activeElement),
+        true,
+        "The first Tab after Skip to content must focus Find a task, not a top-bar control"
+      );
+      await firstControl.and(page.locator(":focus-visible")).waitFor();
+      assert.equal(await page.getByRole("banner").locator(":focus").count(), 0);
+      assert.notEqual(
+        await firstControl.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle),
+        "none"
+      );
+    }
+  );
+}
 
 test("#1993: compact desktop Library keeps filenames and actions on screen", async (t) => {
   const url = await startPreview(t);
@@ -4100,7 +4124,8 @@ test(
     await top.getByRole("link", { name: "Library", exact: true }).click();
     await page.getByRole("heading", { name: "Library" }).waitFor();
     assert.equal(await main.evaluate((element) => element.scrollTop), departure);
-    assert.equal((await top.boundingBox()).y, 0);
+    // #2887: the top bar scrolls with the page, so the restored scroll moves it up.
+    assert.equal((await top.boundingBox()).y, -departure);
 
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search people, files and tools" });
@@ -4304,13 +4329,13 @@ test(
     await alexRow.getByText("1 gVCF", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await alexRow.getByText("T2T CHM13", { exact: true }).waitFor();
 
-    // Unassigned, unlisted, batch analysis, quick fix, and Add files stay reachable.
+    // Library inventory and quick fixes remain; batch analysis belongs in Tasks.
     await page
       .getByRole("region", { name: "Not assigned", exact: true })
       .getByText("incoming_mystery.vcf.gz", { exact: true }) // locator-guard: dynamic — fixture filename
       .waitFor();
     await page.getByText("Unlisted files (1)", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived count
-    await page.getByRole("button", { name: "Run for several people…" }).waitFor();
+    assert.equal(await page.locator("section.batch-analysis").count(), 0);
     await page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" }).waitFor();
     await assertMainFits(page);
 

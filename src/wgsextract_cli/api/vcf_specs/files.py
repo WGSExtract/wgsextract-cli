@@ -116,14 +116,12 @@ class VcfCompressParams(_VcfFileParams):
                 yield "output", path
 
     def preflight(self) -> None:
-        import os
-
         from wgsextract_cli.core.bgzf import is_bgzf
         from wgsextract_cli.core.paths import file_generation, is_cloud_offline_path
         from wgsextract_cli.core.vcf_repair import (
             COPY_SUFFIXES,
-            copy_conflict,
             copy_destination,
+            copy_refusal,
             probe_vcf_header,
             vcf_order_problem,
         )
@@ -142,9 +140,7 @@ class VcfCompressParams(_VcfFileParams):
             raise UsageError(
                 f"The new copy must be written beside the original as {final.name}."
             )
-        if not os.access(final.parent, os.W_OK):
-            raise UsageError("The file's folder isn't writable.")
-        if problem := copy_conflict(final):
+        if problem := copy_refusal(final):
             raise UsageError(problem)
         if is_cloud_offline_path(source):
             return
@@ -195,14 +191,12 @@ class VcfSortParams(_VcfFileParams):
                 yield "output", path
 
     def preflight(self) -> None:
-        import os
-
         from wgsextract_cli.core.paths import is_cloud_offline_path
         from wgsextract_cli.core.vcf_repair import (
             SORT_SUFFIXES,
             probe_vcf_header,
-            sort_conflict,
             sort_destination,
+            sorted_copy_refusal,
             vcf_sort_memory_bytes,
         )
 
@@ -224,9 +218,7 @@ class VcfSortParams(_VcfFileParams):
             raise UsageError(
                 f"The sorted copy must be written beside the original as {final.name}."
             )
-        if not os.access(final.parent, os.W_OK):
-            raise UsageError("The file's folder isn't writable.")
-        if problem := sort_conflict(final):
+        if problem := sorted_copy_refusal(final):
             raise UsageError(problem)
         if is_cloud_offline_path(source):
             return

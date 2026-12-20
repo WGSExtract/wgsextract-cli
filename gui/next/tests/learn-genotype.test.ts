@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveGenotypeSupport, formatGenotypeSupport } from "../src/routes/learn/genotype.ts";
+import { deriveAlleleGenotype, deriveGenotypeSupport, formatGenotypeSupport } from "../src/routes/learn/genotype.ts";
 import { activeLocale, setLocale } from "../src/locale.ts";
 
 for (const [locale, singular, several] of [
@@ -37,5 +37,18 @@ for (const [reference, alternate, genotype] of [
     assert.equal(result.total, reference + alternate);
     assert.equal(result.alternateFraction, reference + alternate === 0 ? 0 : alternate / (reference + alternate));
     assert.match(result.explanationKey, /^next\.ui\.learn\.genotype\./);
+  });
+}
+
+for (const [firstCopy, secondCopy, genotype] of [
+  ["A", "A", "0/0"],
+  ["A", "G", "0/1"],
+  ["G", "A", "0/1"],
+  ["G", "G", "1/1"],
+] as const) {
+  test(`allele genotype: ${firstCopy} and ${secondCopy} on two copies give ${genotype}`, () => {
+    const result = deriveAlleleGenotype(firstCopy, secondCopy);
+    assert.equal(result.genotype, genotype);
+    assert.match(result.explanationKey, /^next\.ui\.learn\.alleles\./);
   });
 }

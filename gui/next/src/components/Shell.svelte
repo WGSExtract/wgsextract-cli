@@ -19,7 +19,7 @@
     bareSetup: boolean;
     focusMain: () => void;
     navigation: Snippet<[compact: boolean]>;
-    children: Snippet;
+    children: Snippet<[topBar: Snippet]>;
   } = $props();
 
   const compact = new MediaQuery("(max-width: 800px)");
@@ -36,7 +36,7 @@
 
 <a
   class="skip"
-  href="#main"
+  href="#main-content"
   onclick={(event) => {
     event.preventDefault();
     focusMain();
@@ -51,13 +51,17 @@
     {:else}
       {@render navigation(false)}
     {/if}
-    <TopBar
-      {...header}
-      bind:closeButton
-      bind:parentLink
-      showMenu={compact.current ? () => (menuOpen = true) : undefined}
-      {menuOpen}
-    />
   {/if}
-  {@render children()}
+  {#snippet topBar()}
+    {#if !bareSetup}
+      <TopBar
+        {...header}
+        bind:closeButton
+        bind:parentLink
+        showMenu={compact.current ? () => (menuOpen = true) : undefined}
+        {menuOpen}
+      />
+    {/if}
+  {/snippet}
+  {@render children(topBar)}
 </div>
