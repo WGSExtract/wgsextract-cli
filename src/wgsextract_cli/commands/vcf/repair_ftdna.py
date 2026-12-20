@@ -18,7 +18,7 @@ from wgsextract_cli.commands._repair_common import (
     _tail,
 )
 from wgsextract_cli.commands.vcf._ftdna import repair_vcf_stream
-from wgsextract_cli.commands.vcf.basic import require_vcf_input
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import input_stem

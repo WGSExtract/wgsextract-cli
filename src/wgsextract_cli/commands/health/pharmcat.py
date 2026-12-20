@@ -27,7 +27,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from wgsextract_cli.api._specs.health import HealthPgxParams
-from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core import reference_evidence, runtime, variant_confidence
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.atomic_output import atomic_output, publication_lock

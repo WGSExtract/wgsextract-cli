@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.files import VcfFilterParams, VcfTrioParams
+from wgsextract_cli.commands.call.setup import record_variants
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -38,7 +40,6 @@ from wgsextract_cli.core.vcf_input import (
 )
 
 from .._extract_helpers import cleanup_files
-from .basic import record_variants, require_vcf_input, vcf_input_handler
 from .panel_slice import indexed_vcf, resolve_panel_slice
 from .trio_alignments import (
     CLUSTER_DISTANCE,

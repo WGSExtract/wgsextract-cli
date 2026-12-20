@@ -31,7 +31,7 @@ from typing import IO
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api._specs.health import HealthAcmgParams
 from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context, resource
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import acmg_data, acmg_sites, read_scope
 from wgsextract_cli.core.acmg import DISCLAIMER, require_opt_in
 from wgsextract_cli.core.acmg_regions import region_tracks

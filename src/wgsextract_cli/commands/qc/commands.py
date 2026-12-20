@@ -16,6 +16,7 @@ from wgsextract_cli.api._specs.qc import (
 )
 from wgsextract_cli.commands._messages.qc import LOG_MESSAGES
 from wgsextract_cli.commands.reads.align import reads_stem
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc, run_variantqc
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -42,7 +43,6 @@ from wgsextract_cli.core.utils import (
 )
 
 from .._extract_helpers import cleanup_files
-from ..vcf.basic import vcf_input_handler
 
 # The MultiQC modules `qc multiqc` runs: FastQC reports, `bcftools stats` from
 # `qc vcf`, and custom content (the WGS Extract metrics).

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._specs.annotate import AnnotateGnomadSvParams
 from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context, resource
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core import sv_frequency as svf
 from wgsextract_cli.core.atomic_output import safe_output

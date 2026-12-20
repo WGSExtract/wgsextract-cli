@@ -997,14 +997,14 @@ def test_missing_annotation_resource_raises():
 
 
 def test_cmd_annotate_reads_vcf_header_columns(tmp_path):
-    from wgsextract_cli.commands.vcf import basic
+    from wgsextract_cli.commands.annotate import custom
 
     def fake_run_command(cmd, **kwargs):
         assert kwargs.get("capture_output") is True
         return subprocess.CompletedProcess(cmd, 0, "##INFO=<ID=HG,Number=1>\n", "")
 
-    with patch.object(basic, "run_command", side_effect=fake_run_command):
-        assert basic._annotation_columns("ann.vcf.gz") == "ID,INFO/HG"
+    with patch.object(custom, "run_command", side_effect=fake_run_command):
+        assert custom._annotation_columns("ann.vcf.gz") == "ID,INFO/HG"
 
 
 # --- callers --------------------------------------------------------------------
@@ -1012,13 +1012,13 @@ def test_cmd_annotate_reads_vcf_header_columns(tmp_path):
 
 def test_plain_reference_decompresses_to_removed_temp_dir(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("work")
-    from wgsextract_cli.commands.vcf.basic import plain_reference
+    from wgsextract_cli.commands.call.setup import plain_reference
 
     ref = tmp_path / "ref.fa.gz"
     with gzip.open(ref, "wt", encoding="utf-8") as f:
         f.write(">chr1\nACGT\n")
     with patch(
-        "wgsextract_cli.commands.vcf.basic.run_command",
+        "wgsextract_cli.commands.call.setup.run_command",
         side_effect=lambda cmd, **_k: Path(cmd[-1] + ".fai").write_text(
             "chr1\t4\n", encoding="utf-8"
         ),

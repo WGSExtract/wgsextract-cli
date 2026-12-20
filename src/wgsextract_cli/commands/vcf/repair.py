@@ -21,10 +21,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import VcfRepairParams
-from wgsextract_cli.commands.vcf.basic import (
-    require_vcf_input,
-    vcf_input_handler,
-)
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.commands.vcf.prepare_header import (
     HeaderPlan,
     Scan,

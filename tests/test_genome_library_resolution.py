@@ -20,7 +20,7 @@ except ImportError:
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
 from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.commands.vcf.basic import resolve_vcf_input
+from wgsextract_cli.commands.vcf.inputs import resolve_vcf_input
 from wgsextract_cli.core import exon_callability, panel
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import (

@@ -77,7 +77,7 @@ def custom(
     check: bool = True,
 ) -> CommandResult:
     """Annotate; output role ``annotated``, with the record count in its metrics."""
-    from wgsextract_cli.commands.vcf.basic import run_annotate
+    from wgsextract_cli.commands.annotate.custom import run_annotate
 
     return execute(params, run_annotate, progress=progress, cancel=cancel, check=check)
 

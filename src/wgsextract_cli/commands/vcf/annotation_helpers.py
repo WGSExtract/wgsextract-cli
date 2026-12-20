@@ -10,6 +10,8 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
+from wgsextract_cli.commands.call.setup import record_variants
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -59,7 +61,6 @@ from wgsextract_cli.core.variant_files import (
 from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import uppercase_vcf
 
-from .basic import record_variants, require_vcf_input
 from .resource_ref_check import check_annotation_build_concordance
 
 

@@ -130,7 +130,11 @@ def restore_cram_paths(cram: str, real_paths: Mapping[str, str], work: str) -> N
     header_file.write_text(restored, encoding="utf-8", newline="\n")
     fixed = str(header_file)
     if run_command(["samtools", "reheader", "-i", fixed, cram], check=False).returncode:
-        copy = str(Path(work, "restored.cram"))
-        with open(copy, "wb") as out:
-            run_command(["samtools", "reheader", fixed, cram], stdout=out)
-        Path(copy).replace(cram)
+        # The alignment may be staged on a different volume from scratch.
+        with tempfile.TemporaryDirectory(
+            dir=Path(cram).parent, prefix=".wgse_reheader_"
+        ) as destination_work:
+            copy = Path(destination_work, "restored.cram")
+            with open(copy, "wb") as out:
+                run_command(["samtools", "reheader", fixed, cram], stdout=out)
+            copy.replace(cram)

@@ -8,7 +8,7 @@ from typing import BinaryIO
 
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.consensus import ConsensusApplyParams
-from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import is_bgzf

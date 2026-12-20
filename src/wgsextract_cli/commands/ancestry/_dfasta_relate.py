@@ -11,7 +11,7 @@ from wgsextract_cli.commands.ancestry._relate_vcf import (
     is_sex_contig,
     read_sites,
 )
-from wgsextract_cli.commands.vcf.basic import plain_reference
+from wgsextract_cli.commands.call.setup import plain_reference
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.online_only import (

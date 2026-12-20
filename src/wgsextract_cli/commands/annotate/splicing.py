@@ -15,7 +15,7 @@ from wgsextract_cli.commands.vcf.annotation_helpers import (
     resource,
     run_min_score_filter,
 )
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import is_hg38_build
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES

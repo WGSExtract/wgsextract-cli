@@ -4,7 +4,7 @@ from pathlib import Path
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api._specs.annotate import AnnotateGtexParams
 from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import gtex_data, gtex_matches, resource_releases
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import canonical_build

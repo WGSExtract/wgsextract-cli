@@ -11,7 +11,7 @@ from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.call_variants import CallCnvParams, CallSvParams
-from wgsextract_cli.commands.vcf.basic import (
+from wgsextract_cli.commands.call.setup import (
     plain_reference,
     record_variants,
     setup_caller,
