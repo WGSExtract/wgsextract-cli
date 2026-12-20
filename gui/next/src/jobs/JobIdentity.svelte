@@ -41,7 +41,6 @@
     height: 22px;
     background: var(--job-avatar-surface, var(--c-surface-3));
     color: var(--job-identity-ink, var(--c-text));
-    font-size: 11px;
     font-weight: 650;
   }
 </style>

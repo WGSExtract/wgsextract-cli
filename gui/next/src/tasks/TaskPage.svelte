@@ -371,7 +371,6 @@
   .task-heading-title :global(.task-avatar) {
     width: 28px;
     height: 28px;
-    font-size: 12px;
     font-weight: 650;
   }
   .task-parts ul {
@@ -425,7 +424,6 @@
   .task-person-identity :global(.task-person-avatar) {
     width: 28px;
     height: 28px;
-    font-size: 11px;
   }
   .linked-options {
     margin-block-start: var(--sp-4);

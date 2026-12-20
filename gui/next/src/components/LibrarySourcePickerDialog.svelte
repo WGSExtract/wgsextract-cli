@@ -436,7 +436,6 @@
   .source-picker-group-head :global(.source-picker-avatar) {
     width: 32px;
     height: 32px;
-    font-size: 12px;
   }
   .source-picker-unassigned-icon {
     display: inline-grid;

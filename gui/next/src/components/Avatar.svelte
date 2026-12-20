@@ -25,6 +25,13 @@
     onImageReady?: (ready: boolean) => void;
   } = $props();
 
+  const text = $derived.by(() => {
+    const letters = initials(person.name);
+    // Wide East Asian glyphs use one initial so small avatars retain readable clearance.
+    return /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(letters)
+      ? (Array.from(letters)[0] ?? "")
+      : letters;
+  });
   const location = desktopLocation();
   const avatarKey = $derived(person.avatar ? photoCacheKey(person.id, person.avatar, size) : "");
   let photoUrl = $state<string | null>(null);
@@ -98,7 +105,7 @@
 </script>
 
 <span class={className ? `avatar ${className}` : "avatar"} aria-hidden="true">
-  {#if !imageReady}{initials(person.name)}{/if}
+  {#if !imageReady}<span class="avatar-initials" data-glyphs={Array.from(text).length}>{text}</span>{/if}
   {#if showImage && photoUrl}
     <img class="avatar-img" class:ready={imageReady} src={photoUrl} alt="" onload={handleLoad} onerror={handleError} />
   {/if}
