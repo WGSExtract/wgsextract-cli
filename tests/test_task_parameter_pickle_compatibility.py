@@ -9,8 +9,16 @@ from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs import call_variants
 from wgsextract_cli.api._specs._extract_common import _ExtractParams
-from wgsextract_cli.api._specs._ref_library import _ConfiguredLibrary, _InLibrary
+from wgsextract_cli.api._specs._ref_library import (
+    _ConfiguredLibrary,
+    _InLibrary,
+    _library_named,
+)
 from wgsextract_cli.api._specs.ref import (
+    _fasta_param,
+    _library_ref_param,
+    _mygenomes_library_param,
+    _status_ref_param,
     mygenomes_library_for,
     resolve_mygenomes_library,
 )
@@ -199,6 +207,11 @@ def test_2836_former_mixed_vcf_definition_pickles_resolve(
         ("_ref_genomes", resolve_mygenomes_library),
         ("_ref_library", _InLibrary),
         ("_ref_library", _ConfiguredLibrary),
+        ("_ref_library", _library_named),
+        ("_ref_genomes", _fasta_param),
+        ("_ref_genomes", _library_ref_param),
+        ("_ref_genomes", _status_ref_param),
+        ("_ref_genomes", _mygenomes_library_param),
     ],
 )
 def test_2836_former_reference_support_pickle_names_resolve(
