@@ -3,6 +3,7 @@
   import { text } from "../strings.ts";
   import { untrack } from "svelte";
   import { watchJob, type GenomeFile, type Person } from "../library.ts";
+  import { sharedJobsStore } from "../jobs/store.svelte.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import type { TaskHeading } from "../tasks/guided-state.ts";
   import type { Draft } from "../tools/schema.ts";
@@ -39,6 +40,8 @@
   import { navigate } from "../router.ts";
   import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
+
+  const jobsStore = sharedJobsStore();
 
   let {
     header,
@@ -203,7 +206,7 @@
     const source = input.trim();
     const job = submission;
     if (job?.state !== "submitted" || job.terminal) return;
-    return watchJob(
+    return (jobsStore?.watchJob ?? watchJob)(
       job.id,
       () => {},
       (terminal) => {

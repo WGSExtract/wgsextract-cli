@@ -60,7 +60,6 @@
     orderPeople,
     readDisks,
     readLibrary,
-    watchJob,
     type Disk,
     type GenomeFile,
     type JobUpdate,
@@ -161,6 +160,8 @@
   let viewerBack = $state<HTMLButtonElement>();
   let parentLink = $state<HTMLAnchorElement>();
   const beingMadeWatchers = createBeingMadeWatchers({
+    watch: (id, update, finished, options) =>
+      jobs.watchJob(id, update, finished, typeof options === "function" ? options : options?.onStopped),
     onProgress: (id, update) => {
       progress[id] = update;
     },
@@ -399,7 +400,7 @@
       stopped = true;
       if (libraryJobWatchers.get(id) === handle) libraryJobWatchers.delete(id);
     };
-    handle = watchJob(
+    handle = jobs.watchJob(
       id,
       () => {},
       (status) => {
