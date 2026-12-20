@@ -330,7 +330,7 @@ test(
       "chrUn tooltip stays clamped inside plot right edge"
     );
     assert.equal(
-      await tooltip.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      await tooltip.locator(".bar-tooltip").evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
       true,
       "Long contig identifier wraps without horizontal overflow inside tooltip"
     );
