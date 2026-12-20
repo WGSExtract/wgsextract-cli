@@ -4,6 +4,8 @@ library ``ref list`` shows. A value that is neither a path nor an installed,
 indexed genome ID is an error, so a run never goes ahead without the
 reference the user chose."""
 
+import os
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +85,20 @@ def _signature_genome(header: str, signature: str) -> dict[str, Any] | None:
     return genomes[0] if genomes else None
 
 
+def _bgzf_index_is_valid(gzi: Path) -> bool:
+    """Whether ``gzi`` has the structure samtools writes: a little-endian
+    entry count, then 16 bytes per entry."""
+    from wgsextract_cli.core.online_only import reference_read
+
+    try:
+        with reference_read(gzi), gzi.open("rb") as handle:
+            header = handle.read(8)
+            size = os.fstat(handle.fileno()).st_size
+    except OSError:
+        return False
+    return len(header) == 8 and size == 8 + 16 * struct.unpack("<Q", header)[0]
+
+
 def check_genome_matches(
     genome_id: str, fasta: str, signature: str | None, header: str, input_name: str
 ) -> None:
@@ -101,6 +117,15 @@ def check_genome_matches(
             "reference_missing",
             f"--ref {genome_id}: the index {fasta}.fai is empty or can't be "
             f"read. Index it again with 'wgsextract ref index --ref {fasta}'.",
+        )
+    # The BGZF index `ref list` requires, checked before cached metrics are used.
+    if Path(fasta).suffix.lower() in {".gz", ".bgz"} and not _bgzf_index_is_valid(
+        Path(f"{fasta}.gzi")
+    ):
+        raise CodedError(
+            "reference_missing",
+            f"--ref {genome_id}: the BGZF index {fasta}.gzi is empty or damaged. "
+            f"Index it again with 'wgsextract ref index --ref {fasta}'.",
         )
     if not signature or signature == UNKNOWN_SIGNATURE:
         return

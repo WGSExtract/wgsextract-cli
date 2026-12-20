@@ -468,6 +468,38 @@ def test_ref_genome_id_with_an_empty_fai_is_missing_even_with_cached_metrics(
     assert "ref index" in result["error"]["message"]
 
 
+@pytest.mark.parametrize(
+    "gzi_bytes", [b"", b"\x01" + b"\x00" * 7], ids=["empty", "short"]
+)
+def test_ref_genome_id_with_a_damaged_gzi_is_missing_even_with_cached_metrics(
+    hs37_cram, capsys, gzi_bytes
+):
+    """A valid .fai doesn't make the genome usable when its BGZF index is
+    empty or shorter than its entry count says: that is a missing reference
+    to re-index, even when cached metrics would let the run go ahead."""
+    root = hs37_cram.parent.parent
+    own = root / "data" / "hs37.fa.gz"
+    bam = hs37_cram.with_suffix(".bam")
+    subprocess.run(
+        [
+            get_tool_path("samtools"),
+            *("view", "-b", "-T", str(own), "-o", str(bam), str(hs37_cram)),
+        ],
+        check=True,
+    )
+    code, result = _inspect(capsys, bam, "--ref", str(own))
+    assert code == 0, result
+    gzi = root / "app" / "genomes" / "hs37d5.fa.gz.gzi"
+    gzi.write_bytes(gzi_bytes)
+
+    code, result = _inspect(capsys, bam, "--ref", "hs37d5")
+
+    assert code == 3, result
+    assert result["error"]["code"] == "reference_missing"
+    assert str(gzi) in result["error"]["message"]
+    assert "ref index" in result["error"]["message"]
+
+
 def test_ref_genome_id_with_an_empty_fai_is_missing_for_an_unaligned_bam(
     hs37_cram, capsys
 ):
