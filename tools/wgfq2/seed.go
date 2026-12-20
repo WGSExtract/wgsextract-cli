@@ -242,12 +242,15 @@ func (f shiftFit) prediction(origin int, reverse bool) prediction {
 
 // fitShift finds the fewest mismatches of read (reference orientation) with
 // one shift of up to shiftRadius, where the prefix or the suffix stays on
-// the diagonal at base. Both diagonals must lie inside win. Ties keep the
-// smaller shift, then positive before negative, then the earlier position.
+// the diagonal at base. Both diagonals must lie inside win. A shifted
+// diagonal is scored only when an exact anchor at the matching read end
+// lies on it, which skips most of the work for reads without an indel.
+// Ties keep the smaller shift, then positive before negative, then the
+// earlier position.
 func fitShift(read, win []byte, base int) shiftFit {
 	n := len(read)
 	best := shiftFit{mismatches: n + 1}
-	if base < 0 || base+n > len(win) {
+	if base < 0 || base+n > len(win) || n < 2*shiftAnchor {
 		return best
 	}
 	var onBase, onOther [maxPrediction + 1]int16
@@ -258,15 +261,21 @@ func fitShift(read, win []byte, base int) shiftFit {
 			if d < 0 || d+n > len(win) {
 				continue
 			}
-			prefixMismatches(read, win[d:], onOther[:n+1])
+			other := win[d : d+n]
+			suffix := anchored(read, other, n-shiftAnchor) || anchored(read, other, n-2*shiftAnchor)
+			prefix := anchored(read, other, 0) || anchored(read, other, shiftAnchor)
+			if !suffix && !prefix {
+				continue
+			}
+			prefixMismatches(read, other, onOther[:n+1])
 			// Prefix on base, suffix on d: shift s at k, needs k+s >= 0.
-			for k := max(1, -s); k < n; k++ {
+			for k := max(1, -s); suffix && k < n; k++ {
 				if m := int(onBase[k] + onOther[n] - onOther[k]); m < best.mismatches {
 					best = shiftFit{base, k, s, m}
 				}
 			}
 			// Prefix on d, suffix on base: shift -s at k, needs k-s >= 0.
-			for k := max(1, s); k < n; k++ {
+			for k := max(1, s); prefix && k < n; k++ {
 				if m := int(onOther[k] + onBase[n] - onBase[k]); m < best.mismatches {
 					best = shiftFit{d, k, -s, m}
 				}
@@ -274,6 +283,13 @@ func fitShift(read, win []byte, base int) shiftFit {
 		}
 	}
 	return best
+}
+
+// Exact bases at one read end that propose a shifted diagonal.
+const shiftAnchor = 10
+
+func anchored(read, ref []byte, from int) bool {
+	return string(read[from:from+shiftAnchor]) == string(ref[from:from+shiftAnchor])
 }
 
 // prefixMismatches sets counts[k] to the mismatches in read[:k] against ref.
