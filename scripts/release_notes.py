@@ -19,6 +19,7 @@ the change since REF is a release but fragments remain.
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import subprocess
 import sys
@@ -26,7 +27,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 if TYPE_CHECKING or __package__:
     from scripts.maintainer_git import git_text
@@ -192,13 +196,15 @@ def previous(notes: Path, version: tuple[int, ...]) -> str | None:
     return ".".join(map(str, max(older))) if older else None
 
 
-def grouped(fragments: list[Fragment], sections: tuple[str, ...]) -> dict[str, str]:
+def grouped(
+    fragments: list[Fragment], sections: tuple[str, ...], destination: Path
+) -> dict[str, str]:
     return {
         section: "\n".join(bodies)
         for section in sections
         if (
             bodies := [
-                fragment.sections[section]
+                rebase_links(fragment.sections[section], fragment.path, destination)
                 for fragment in fragments
                 if section in fragment.sections
             ]
@@ -211,9 +217,10 @@ def render(
     fragments: list[Fragment],
     before: str | None,
     desktop: dict[str, str],
+    output: Path,
 ) -> str:
     parts = [f"# WGS Extract {version}"]
-    sections = grouped(fragments, SECTIONS)
+    sections = grouped(fragments, SECTIONS, output)
     if desktop:
         sections["Desktop app"] = "\n\n".join(
             f"### {section}\n\n{body}" for section, body in desktop.items()
@@ -318,20 +325,21 @@ def assemble(notes: Path, requested: str, changelog: Path | None) -> Path:
     if not fragments and changelog is None:
         raise ValueError("no release-note fragments in unreleased/")
     before = previous(notes, tuple(int(part) for part in version.split(".")))
-    desktop = grouped(app_fragments, GUI_SECTIONS)
+    desktop = grouped(app_fragments, GUI_SECTIONS, output)
     if changelog is not None:
-        history = render_gui(history, version, desktop)
+        history = render_gui(
+            history, version, grouped(app_fragments, GUI_SECTIONS, changelog)
+        )
     write_release(
-        output, render(version, fragments, before, desktop), changelog, history
+        output, render(version, fragments, before, desktop, output), changelog, history
     )
     for fragment in fragments + app_fragments:
         fragment.path.unlink()
     return output
 
 
-def github_body(body: str, tag: str) -> str:
-    """Pin note links to the release tree, without altering Markdown sources."""
-    base = REPOSITORY_URL + "/blob/" + tag + "/"
+def map_relative_links(body: str, transform: Callable[[str], str]) -> str:
+    """Transform link destinations outside code, preserving other Markdown text."""
     destination = re.compile(
         r"(?P<prefix>\]\(\s*<?|^\s*\[[^\]\n]+\]:\s*<?|(?:href|src)=[\"'])"
         r"(?P<target>(?<=<)[^>\n]+|(?:[^\s)>\"'(]|\([^()\n]*\))+)",
@@ -342,14 +350,12 @@ def github_body(body: str, tag: str) -> str:
         target = match["target"]
         if target.startswith(("#", "//")) or urlsplit(target).scheme:
             return match[0]
-        relative = urljoin("docs/release-notes/", target)
-        absolute = base + quote(relative.lstrip("/"), safe="/%#?=&:+,@!~*'()")
-        return match["prefix"] + absolute
+        return match["prefix"] + transform(target)
 
     # Code examples are text, not links. Preserve fenced and inline code verbatim.
     code = re.compile(
-        r"(^`{3,}[^\n]*\n.*?^`{3,}[^\n]*(?:\n|$)"
-        r"|^~{3,}[^\n]*\n.*?^~{3,}[^\n]*(?:\n|$)|`+[^`\n]*`+)",
+        r"(^[ \t]*`{3,}[^\n]*\n.*?^[ \t]*`{3,}[^\n]*(?:\n|$)"
+        r"|^[ \t]*~{3,}[^\n]*\n.*?^[ \t]*~{3,}[^\n]*(?:\n|$)|`+[^`\n]*`+)",
         re.MULTILINE | re.DOTALL,
     )
     parts = code.split(body)
@@ -357,6 +363,39 @@ def github_body(body: str, tag: str) -> str:
         part if index % 2 else destination.sub(replace, part)
         for index, part in enumerate(parts)
     )
+
+
+def rebase_links(body: str, source: Path, destination: Path) -> str:
+    """Keep fragment links pointing at the same files after assembly."""
+    source_url = source.resolve().as_uri()
+    directory = urlsplit(destination.parent.resolve().as_uri()).path
+
+    def rebase(target: str) -> str:
+        if target.startswith("/"):
+            return target
+        resolved = urlsplit(urljoin(source_url, target))
+        relative = posixpath.relpath(resolved.path, directory)
+        return urlunsplit(("", "", relative, resolved.query, resolved.fragment))
+
+    return map_relative_links(body, rebase)
+
+
+def github_body(body: str, tag: str, *, notes: Path | None = None) -> str:
+    """Pin links to the release tree; publication also checks local targets."""
+    base = REPOSITORY_URL + "/blob/" + tag + "/"
+
+    def publish(target: str) -> str:
+        relative = urljoin("docs/release-notes/", target).lstrip("/")
+        if notes is not None:
+            path = notes.parents[1] / unquote(urlsplit(relative).path)
+            if not path.exists():
+                raise ValueError(
+                    f"{notes / (tag + '.md')}: link target {target!r} "
+                    f"does not exist in the checked-out tree: {path}"
+                )
+        return base + quote(relative, safe="/%#?=&:+,@!~*'()")
+
+    return map_relative_links(body, publish)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -390,7 +429,9 @@ def main(argv: list[str] | None = None) -> int:
                     "GitHub body output must not overwrite the notes source"
                 )
             args.output.write_text(
-                github_body(source.read_text(encoding="utf-8"), args.tag),
+                github_body(
+                    source.read_text(encoding="utf-8"), args.tag, notes=args.notes_dir
+                ),
                 encoding="utf-8",
             )
         except (OSError, ValueError) as error:
