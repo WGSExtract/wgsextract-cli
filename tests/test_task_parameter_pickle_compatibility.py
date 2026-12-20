@@ -1331,3 +1331,14 @@ def test_2836_former_bcftools_definition_pickles_resolve_and_round_trip(
     assert legacy is moved
     assert moved.__module__ == new_module
     assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+def test_2836_former_test_genome_runner_pickle_resolves_and_round_trips() -> None:
+    from wgsextract_cli.commands.library.mini_genome import run_test_genome
+
+    legacy = pickle.loads(
+        b"cwgsextract_cli.commands.ref.mini_genome\nrun_test_genome\n."
+    )
+    assert legacy is run_test_genome
+    assert run_test_genome.__module__ == "wgsextract_cli.commands.library.mini_genome"
+    assert pickle.loads(pickle.dumps(run_test_genome)) is run_test_genome

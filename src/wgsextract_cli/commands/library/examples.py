@@ -312,7 +312,7 @@ def run_download(params: LibraryExamplesParams) -> None:
 def run_examples(params: LibraryExamplesParams) -> None:
     """Dispatch ``library examples`` to test-genome, download or catalog listing."""
     if params.test_genome:
-        from wgsextract_cli.commands.ref.mini_genome import run_test_genome
+        from wgsextract_cli.commands.library.mini_genome import run_test_genome
 
         run_test_genome(params)
     elif params.download:

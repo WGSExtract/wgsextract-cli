@@ -4289,3 +4289,18 @@ def test_2836_bcftools_helpers_select_real_consumers(
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "behavior_test",
+    ["tests/test_ref_test_genome.py", "tests/test_examples_genome_config.py"],
+)
+def test_2836_library_test_genome_module_selects_real_consumers(
+    behavior_test: str,
+) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/library/mini_genome.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
