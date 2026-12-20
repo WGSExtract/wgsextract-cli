@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import SexValue from "../../components/SexValue.svelte";
   import { Info } from "@lucide/svelte";
   import { active } from "../../jobs/api.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
@@ -299,7 +300,7 @@
   <div class="person-sex-row">
     <p class="person-sex-fact">
       <strong>{message("next.ui.routes.personSex.sample-sex")}</strong>
-      <span class="person-sex-value">{sexValue}</span>
+      <span class="person-sex-value"><SexValue value={sexValue} /></span>
       <span
         class="person-sex-source-wrap"
         role="presentation"
@@ -406,12 +407,12 @@
       <ul>
         {#each reported as file (file.id)}
           <li>
-            <bdi>{file.name}</bdi>: {file.observed_sex?.value} ({sexSource(file.observed_sex)}
+            <bdi>{file.name}</bdi>: <SexValue value={file.observed_sex?.value} /> ({sexSource(file.observed_sex)}
             {#if file.observed_sex && file.observed_sex.value !== "Unknown"}; {`${file.observed_sex.confidence} ${message(
                 "next.ui.routes.personSex.confidence"
               )}`}{/if}).
             {#if file.sex_evidence?.declared}
-              {message("next.ui.routes.personSex.declared")} {file.sex_evidence.value}.{/if}
+              {message("next.ui.routes.personSex.declared")} <SexValue value={file.sex_evidence.value} />.{/if}
           </li>
         {/each}
       </ul>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SexValue from "../../components/SexValue.svelte";
   import StateSpinner from "../../components/StateSpinner.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
@@ -230,7 +231,9 @@
         {#each facts as fact (fact.key)}
           <div class:microarray-stats-fact-wide={fact.key === "chip"}>
             <dt>{fact.label}</dt>
-            <dd>{fact.value}</dd>
+            <dd>
+              {#if fact.key === "sex"}<SexValue value={fact.value} />{:else}{fact.value}{/if}
+            </dd>
           </div>
         {/each}
       </dl>

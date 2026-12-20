@@ -50,7 +50,7 @@
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
   import StorageBreakdown from "./StorageBreakdown.svelte";
-  import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
+  import { metaText, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
@@ -191,14 +191,6 @@
       .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? ""))
   );
   const kinds = $derived(new Set(files.map((file) => file.tag)));
-  const sourceTypes = $derived([
-    ...(files.some(isAlignment) ? [text.alignmentSource] : []),
-    ...(files.some(isVariant) ? [text.callsSource] : []),
-    ...(files.some(isDfasta) ? ["dFASTA"] : []),
-    ...(files.some(isHfasta) ? ["hFASTA"] : []),
-    ...(kinds.has("RAW") ? [text.chipSource] : []),
-    ...(kinds.has("FASTQ") ? [text.readsSource] : []),
-  ]);
   const fixes = $derived(files.filter(fileIssue));
   const realign = $derived(work?.op === "reads/realign" && active(work) ? work : undefined);
   const realignSource = $derived(realign && files.find((file) => file.active_job === realign.id));
@@ -539,7 +531,6 @@
   </div>
   <div class="person-summary">
     <h1>{person.name}</h1>
-    <p class="person-meta-line">{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
     {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
     <PersonSex
@@ -770,13 +761,6 @@
     margin: 0;
     line-height: 1.2;
     overflow-wrap: anywhere;
-  }
-  .person-meta-line {
-    margin: 4px 0 0;
-    color: var(--c-text-2);
-    line-height: 1.45;
-    text-wrap: pretty;
-    max-width: none;
   }
   @container main (max-width: 560px) {
     .person-heading {

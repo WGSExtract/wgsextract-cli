@@ -366,7 +366,8 @@ test(
 
     await page.goto(`${url}${personRoute}`);
     await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
-    await page.getByText("First tested 2020", { exact: false }).waitFor();
+    assert.equal(await page.locator(".person-meta-line").count(), 0);
+    assert.equal(await page.getByText("First tested 2020", { exact: false }).count(), 0);
 
     // 1. Edit first_tested metadata in LibraryDialog.
     await page.getByRole("button", { name: "Rename, notes, remove" }).click();
@@ -374,7 +375,12 @@ test(
     assert.equal(await dialog.getByLabel("First tested").inputValue(), "2020");
     await dialog.getByLabel("First tested").fill("2021-06");
     await dialog.getByRole("button", { name: "Done" }).click();
-    await page.getByText("First tested 2021-06", { exact: false }).waitFor();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    assert.equal(await dialog.getByLabel("First tested").inputValue(), "2021-06");
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.getByText("First tested 2021-06", { exact: false }).count(), 0);
 
     // 2. Primary/default file selector via row overflow menu.
     const bamRow = page.locator(".source-files > li").filter({ hasText: "alice_realigned.bam" });

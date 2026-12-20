@@ -1,6 +1,6 @@
 import { destructiveDisabledCode, isDeletableOrigin, labFileProtectedCode } from "../../../../app/shared/policy.ts";
 import { LibraryError, type FileOrigin } from "../../library-edit.ts";
-import type { GenomeFile, Person } from "../../library.ts";
+import type { GenomeFile } from "../../library.ts";
 import { message, plural } from "../../locale.ts";
 import { text } from "../../strings.ts";
 import { isAlignment } from "./model.ts";
@@ -63,17 +63,6 @@ export function nextFileOrigin(origin?: FileOrigin): FileOrigin {
   return isDeletableOrigin(origin) ? "lab" : "generated";
 }
 
-export function personSummaryLine(person: Person, fileCountLabel: string, sourceTypes: string[]): string {
-  return [
-    person.relationship,
-    person.first_tested ? metaText.firstTestedValue(person.first_tested) : undefined,
-    fileCountLabel,
-    ...sourceTypes,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 export function removeOutputsErrorMessage(reason: unknown): { stale: boolean; message: string } {
   if (reason instanceof LibraryError) {
     if (reason.code === "library_changed") return { stale: true, message: text.libraryChanged };
@@ -91,7 +80,6 @@ export const metaText = {
   get firstTestedPlaceholder() {
     return message("next.libraryMeta.firstTestedPlaceholder");
   },
-  firstTestedValue: (date: string) => message("next.libraryMeta.firstTestedValue", { date }),
   get primaryBadge() {
     return message("next.libraryMeta.primaryBadge");
   },

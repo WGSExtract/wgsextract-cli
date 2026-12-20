@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SexValue from "../components/SexValue.svelte";
   import Avatar from "../components/Avatar.svelte";
   import type { Person } from "../library.ts";
   import { formatNumber, message } from "../locale.ts";
@@ -66,9 +67,9 @@
               </span>
             </span>
           </th>
-          <td>{sexLabel(sample.sex)}</td>
+          <td><SexValue value={sample.sex} label={sexLabel(sample.sex)} /></td>
           <td>
-            {sexLabel(sample.recorded)}
+            <SexValue value={sample.recorded} label={sexLabel(sample.recorded)} />
             {#if sample.sex && sample.recorded && sample.sex !== sample.recorded}
               <small><strong>{message("next.relatedness.sexMismatch")}</strong></small>
             {/if}
