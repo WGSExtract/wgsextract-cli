@@ -101,7 +101,11 @@ def check_genome_matches(
     verify_reference_fasta(Path(fasta))
     fasta_sig = fasta_signature(fasta)
     if fasta_sig is None:
-        return  # An unreadable .fai can't show a mismatch; resolution reports it.
+        raise CodedError(
+            "reference_missing",
+            f"--ref {genome_id}: the index {fasta}.fai is empty or can't be "
+            f"read. Index it again with 'wgsextract ref index --ref {fasta}'.",
+        )
     # An MD5 embedded in @CO or @RG keeps its case; FASTA signatures are lower.
     signature = signature.lower()
     if fasta_sig == signature:
@@ -125,21 +129,26 @@ def check_genome_matches(
 
 def run_info_reference(ref: str | None, md5_sig: str | None, header: str) -> str | None:
     """The FASTA ``inspect`` and ``qc coverage`` read ``header``'s input with:
-    ``resolve_reference`` from ``ref``, else from the default library `ref get`
-    installs into when no reference_library is configured, as preflight and
+    ``resolve_reference`` from ``ref`` or the configured reference_library.
+    With neither, the default library `ref get` installs into gives only a
+    FASTA whose signature matches the input, never a guess, as preflight and
     job admission resolve it (``DEFAULT_LIBRARY_OPERATIONS``), with the
-    signature lowercased (``default_library_signature``). A --ref folder
-    with no matching FASTA comes back as given."""
+    signature lowercased (``default_library_signature``)."""
     from wgsextract_cli.core.ref_library.resolver import (
+        ReferenceLibrary,
         default_library_root,
         default_library_signature,
     )
     from wgsextract_cli.core.variant_files import resolve_reference
 
-    library_root = default_library_root(ref)
-    resolved = resolve_reference(
-        library_root, default_library_signature(md5_sig), header=header
-    )
-    if ref is None and resolved == library_root:
-        return None  # The default library has no FASTA for it.
-    return resolved
+    library_root, matching_only = default_library_root(ref)
+    md5_sig = default_library_signature(md5_sig)
+    if not matching_only:
+        return resolve_reference(library_root, md5_sig, header=header)
+    return ReferenceLibrary(
+        library_root,
+        md5_sig,
+        skip_full_search=True,
+        header=header,
+        matching_only=True,
+    ).fasta

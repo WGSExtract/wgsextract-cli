@@ -365,7 +365,13 @@ def _cram_without_reference(genome, tmp_path: Path) -> Path:
 
 
 @needs_htslib
-def test_cram_without_reference(genome, tmp_path, no_remote_refs, capsys):
+def test_cram_without_reference(genome, tmp_path, no_remote_refs, capsys, monkeypatch):
+    from wgsextract_cli.core import runtime
+
+    # An empty default library, so no installed genome can decode the CRAM.
+    empty_default = tmp_path / "empty-default-library"
+    empty_default.mkdir()
+    monkeypatch.setattr(runtime, "shared_data_root", lambda: empty_default)
     cram = _cram_without_reference(genome, tmp_path)
     # The header needs no reference; the reads do.
     text = _info(cram)

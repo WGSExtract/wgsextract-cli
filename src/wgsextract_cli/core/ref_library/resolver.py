@@ -140,15 +140,23 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
 DEFAULT_LIBRARY_OPERATIONS = frozenset({"inspect", "qc/coverage"})
 
 
-def default_library_root(specified: PathInput | None) -> PathInput | None:
+class DefaultLibraryRoot(NamedTuple):
     """The reference root a ``DEFAULT_LIBRARY_OPERATIONS`` command resolves
-    from: ``specified``, else the default library when no reference_library
-    is configured (else None, which ``library_roots`` reads as that library)."""
+    from, and whether it is the unconfigured default library, which selects
+    a FASTA only on a signature match (``ReferenceLibrary(matching_only=True)``)."""
+
+    root: PathInput | None
+    matching_only: bool
+
+
+def default_library_root(specified: PathInput | None) -> DefaultLibraryRoot:
+    """``specified``, else the default library when no reference_library is
+    configured (else None, which ``library_roots`` reads as that library)."""
     from wgsextract_cli.core.config import settings
 
     if specified is not None or settings.get("reference_library"):
-        return specified
-    return default_reference_library()
+        return DefaultLibraryRoot(specified, False)
+    return DefaultLibraryRoot(default_reference_library(), True)
 
 
 def default_library_signature(md5_sig: str | None) -> str | None:
@@ -428,6 +436,7 @@ def resolve_metadata_reference(
     probe: ReferenceProbe = _PREFLIGHT_PROBE,
     use_online_approvals: bool = False,
     warn_build_mismatch: bool = False,
+    matching_only: bool = False,
 ) -> ReferenceSelection:
     """``ReferenceLibrary``'s FASTA in probe mode: no samtools, sample-fact
     writes or reads beyond ``probe``'s bounds. Only a worker may use the
@@ -448,6 +457,7 @@ def resolve_metadata_reference(
                 header=header,
                 probe=probe,
                 warn_build_mismatch=warn_build_mismatch,
+                matching_only=matching_only,
             )
         except ReferenceProbeLimit as limit:
             return ReferenceSelection(None, limit.path)
@@ -481,9 +491,12 @@ class ReferenceLibrary:
         header: str | None = None,
         probe: ReferenceProbe | None = None,
         warn_build_mismatch: bool = False,
+        matching_only: bool = False,
     ) -> None:
         """``header`` is the input's, when the caller has read it; ``probe``
-        bounds every read, for preflight."""
+        bounds every read, for preflight. With ``matching_only``, the FASTA
+        is one whose signature (and CHM13 v2.0 chrY M5) matches the input,
+        or none: never a default FASTA or a build guess."""
         from wgsextract_cli.core.config import settings
 
         root_path = expand_path(root_path) if root_path is not None else None
@@ -578,6 +591,9 @@ class ReferenceLibrary:
             unresolved_chm13 = (
                 not self.fasta and self.md5 == "ed9f80c8e04c461cba35dd1b85a2e2e8"
             )
+        if matching_only and not signature_match:
+            self.fasta = None
+            return
         if not self.fasta and not unresolved_chm13:
             self.fasta = self._default_fasta(root_path)
 

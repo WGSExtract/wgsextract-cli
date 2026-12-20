@@ -117,8 +117,9 @@ def local_reference(
         ref_spec = specified
         # run_info's alignment reference; a dFASTA is inspected elsewhere.
         run_info = alignment and not dfasta and operation in DEFAULT_LIBRARY_OPERATIONS
+        matching_only = False
         if run_info:
-            root = default_library_root(specified)
+            root, matching_only = default_library_root(specified)
             ref_spec = Path(root) if root is not None else None
             md5_sig = default_library_signature(md5_sig)
         if dfasta:
@@ -147,6 +148,7 @@ def local_reference(
             header=header,
             input_path=input_path if beside else None,
             probe=probe,
+            matching_only=matching_only,
         )
         if unconfirmed is not None:
             return ProbedReference(None, {}, [], unconfirmed)
