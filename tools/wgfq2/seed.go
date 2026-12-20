@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 // One sampled 31-mer per 18 bases. A collision just replaces a hint;
 // candidates are always extended and compared to the original bytes.
 const seedLength = 31
@@ -79,6 +81,9 @@ func (r *reference) predict(seq, dst []byte) (prediction, error) {
 	}
 	var fwd, rev uint64
 	valid, attempts := 0, 0
+	// Seeds along one read usually repeat a rejected candidate; skip those
+	// rather than reading and comparing the same span again.
+	var tried [32]int
 	for i, c := range seq {
 		v := baseRank[c]
 		if v >= 4 {
@@ -105,9 +110,14 @@ func (r *reference) predict(seq, dst []byte) (prediction, error) {
 			if p <= 0 {
 				continue
 			}
+			key := p<<1 | strand
+			if slices.Contains(tried[:attempts], key) {
+				continue
+			}
 			if attempts == 32 {
 				return prediction{}, nil
 			}
+			tried[attempts] = key
 			attempts++
 			if err := r.copyAt(dst, p-1); err == errCoordinate {
 				continue
