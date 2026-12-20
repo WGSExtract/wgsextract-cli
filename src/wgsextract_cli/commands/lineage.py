@@ -520,6 +520,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                     Path(outdir),
                     params.closest,
                     Path(reference_library_for(params.ref)),
+                    int(get_resource_threads(params.threads)),
                 )
 
     _print_haplogrep_result(

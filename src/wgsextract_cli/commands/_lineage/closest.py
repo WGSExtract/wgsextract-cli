@@ -40,6 +40,7 @@ def rank(
     outdir: Path,
     top: int,
     library: Path | None,
+    workers: int = 1,
 ) -> tuple[dict[str, object], list[tuple[Path, str]]]:
     """Rank the kept mutserve evidence; returns ``details.closest_mitogenomes``
     and the written outputs with their roles."""
@@ -86,7 +87,7 @@ def rank(
         writer.writerow(["accession", "reason"])
         writer.writerows((s.accession, s.reason) for s in published.skipped_records)
     written.append((skipped_path, SKIPPED_ROLE))
-    report = rank_closest(sample, published.records, top)
+    report = rank_closest(sample, published.records, top, workers=workers)
     matches_path = outdir / MATCHES
     with matches_path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")

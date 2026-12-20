@@ -16,11 +16,12 @@ sides. An indel run is dropped only when its whole footprint is excluded.
 
 from __future__ import annotations
 
-import bisect
 import math
+import multiprocessing
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from functools import cache
+from functools import lru_cache
 from itertools import pairwise
 from typing import Literal
 
@@ -455,124 +456,6 @@ def require_enough_evidence(sample: MtSampleHaplotype) -> float:
     return callable_positions / unmasked
 
 
-# Shifts up to this are checked for repeats; a record whose event-by-event
-# cost exceeds it gets no lower bound and is always aligned.
-_REPEAT_SHIFT_LIMIT = 1024
-
-
-@cache
-def repeat_span() -> int:
-    """P: the longest stretch of rCRS that matches itself, allowing one
-    mismatch, at any shift from 1 to _REPEAT_SHIFT_LIMIT bases."""
-    import numpy as np
-
-    bases = np.frombuffer(pinned_sequences()[0].encode("ascii"), dtype=np.uint8)
-    longest = 0
-    for shift in range(1, _REPEAT_SHIFT_LIMIT + 1):
-        mismatches = np.flatnonzero(bases[:-shift] != bases[shift:])
-        bounds = np.concatenate(([-1], mismatches, [len(bases) - shift]))
-        if len(bounds) > 2:
-            longest = max(longest, int((bounds[2:] - bounds[:-2] - 1).max()))
-        else:
-            longest = max(longest, len(bases) - shift)
-    return longest
-
-
-def _event_cost(variant: MtVariant) -> int:
-    """WFA cost of applying one event on its own (an upper bound)."""
-    ref, alt = variant.ref, variant.alt
-    common = min(len(ref), len(alt))
-    changed = sum(x != y for x, y in zip(ref[:common], alt[:common], strict=True))
-    gap = abs(len(ref) - len(alt))
-    return _WFA_MISMATCH * changed + (
-        _WFA_GAP_OPEN + _WFA_GAP_EXTEND * gap if gap else 0
-    )
-
-
-def _rebuild_range(
-    reference: str, variants: Sequence[MtVariant], start: int, end: int
-) -> str:
-    """rCRS positions start..end of a haplotype whose events there lie inside."""
-    pieces: list[str] = []
-    position = start
-    for variant in variants:
-        first, last = _event_span(variant)
-        if last < start or first > end:
-            continue
-        pieces.append(reference[position - 1 : first - 1])
-        pieces.append(variant.alt)
-        position = last + 1
-    pieces.append(reference[position - 1 : end])
-    return "".join(pieces)
-
-
-def distance_lower_bound(
-    sample_events: Sequence[MtVariant], published_events: Sequence[MtVariant]
-) -> int:
-    """A lower bound on the counted distance between two filtered haplotypes.
-
-    U, the cost of applying the differing events one by one, bounds the
-    optimal alignment cost. Differing events are clustered when closer than
-    U + 2R + 1 bases, with R = P + 1 and P from repeat_span(). Each cluster's
-    window reaches R bases beyond it, grown until no event straddles its
-    edge. Where the two haplotypes differ inside a window, an optimal
-    alignment has a counted difference there: on the diagonal at both edges
-    with none inside, the windows would be equal; off the diagonal at an
-    edge, the path has a gap within R bases or aligns more than P bases of
-    rCRS against a shifted copy, which must mismatch. A gap run long enough
-    to reach two windows would cost more than U. See
-    docs/mitochondrial-comparison.md.
-    """
-    sample_set, published_set = set(sample_events), set(published_events)
-    differing = sorted(sample_set ^ published_set)
-    if not differing:
-        return 0
-    upper = sum(map(_event_cost, differing))
-    if upper > _REPEAT_SHIFT_LIMIT:
-        return 0
-    reference = pinned_sequences()[0]
-    near = repeat_span() + 1
-    separation = upper + 2 * near + 1
-    spans = sorted(_event_span(v) for v in sample_set | published_set)
-    windows: list[list[int]] = []
-    for variant in differing:
-        first, last = _event_span(variant)
-        if windows and first - windows[-1][1] <= separation:
-            windows[-1][1] = max(windows[-1][1], last)
-        else:
-            windows.append([first, last])
-    for window in windows:
-        window[0] = max(1, window[0] - near)
-        window[1] = min(len(reference), window[1] + near)
-        changed = True
-        while changed:
-            changed = False
-            for first, last in spans:
-                if (
-                    first <= window[1]
-                    and last >= window[0]
-                    and (first < window[0] + near or last > window[1] - near)
-                ):
-                    start = max(1, min(window[0], first - near))
-                    end = min(len(reference), max(window[1], last + near))
-                    if [start, end] != window:
-                        window[0], window[1] = start, end
-                        changed = True
-    merged: list[list[int]] = []
-    for window in sorted(windows):
-        if merged and window[0] - merged[-1][1] <= upper + 1:
-            merged[-1][1] = max(merged[-1][1], window[1])
-        else:
-            merged.append(window)
-    sample_sorted = sorted(sample_set)
-    published_sorted = sorted(published_set)
-    return sum(
-        _rebuild_range(reference, sample_sorted, start, end)
-        != _rebuild_range(reference, published_sorted, start, end)
-        for start, end in merged
-    )
-
-
 def _filtered(
     reference: str,
     variants: Sequence[MtVariant],
@@ -590,19 +473,45 @@ def _filtered(
     return tuple(kept)
 
 
+@lru_cache(maxsize=64)
+def _rebuild_cached(events: tuple[MtVariant, ...]) -> str:
+    """The sample's filtered events repeat across groups; rebuild them once."""
+    return _rebuild(pinned_sequences()[0], events)
+
+
+def _align_group(
+    key: tuple[tuple[MtVariant, ...], tuple[MtVariant, ...]],
+) -> tuple[MtDifference, ...]:
+    """Exact WFA differences for one group of records (picklable for pools)."""
+    sample_events, published_events = key
+    if sample_events == published_events:
+        return ()
+    sample_sequence = _rebuild_cached(sample_events)
+    published_sequence = _rebuild(pinned_sequences()[0], published_events)
+    _, columns = wfa_align(sample_sequence, published_sequence)
+    return tuple(
+        _differences(
+            sample_sequence,
+            published_sequence,
+            sample_events,
+            published_events,
+            columns,
+        )
+    )
+
+
 def rank_closest(
     sample: MtSampleHaplotype,
     published: Iterable[MtPublishedMitogenome],
     top: int = MT_CLOSEST_DEFAULT_TOP,
     *,
-    prune: bool = True,
+    workers: int = 1,
 ) -> MtClosestReport:
     """Top ``top`` records by distance, keeping every tie at the cutoff.
 
-    Records with the same filtered events are aligned once. Groups are
-    taken in order of their number of differing events, and a group whose
-    lower bound exceeds the current Nth distance is not aligned: it can't
-    enter the result, so pruning never changes it.
+    Every record gets the exact WFA distance. Records whose filtered events
+    match are one group and are aligned once, since identical event sets
+    rebuild identical sequences; groups run on ``workers`` processes.
     """
     if top < 1:
         raise ValueError("--closest needs a positive number of records")
@@ -637,32 +546,31 @@ def rank_closest(
             ),
         )
         groups.setdefault(key, []).append(record)
-    ordered = sorted(
-        groups.items(),
-        key=lambda item: (len(set(item[0][0]) ^ set(item[0][1])), item[0]),
-    )
-    best: list[int] = []  # the `top` smallest distances found, with repeats
-    matches: list[MtClosestMatch] = []
-    for (sample_kept, published_kept), records in ordered:
-        if (
-            prune
-            and len(best) >= top
-            and distance_lower_bound(sample_kept, published_kept) > best[top - 1]
-        ):
-            continue
-        differences = _compare_filtered(reference, sample_kept, published_kept)
-        for record in records:
-            matches.append(
-                MtClosestMatch(
-                    record.accession,
-                    record.haplogroup,
-                    len(differences),
-                    len(compared) - len(compared & record.uncalled_positions),
-                    differences,
+    keys = list(groups)
+    if workers > 1 and len(keys) > 1:
+        # spawn: the same start method on every platform, and no fork of a
+        # multi-threaded parent.
+        with ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+        ) as pool:
+            results = list(
+                pool.map(
+                    _align_group, keys, chunksize=max(1, len(keys) // (workers * 8))
                 )
             )
-            bisect.insort(best, len(differences))
-        del best[top:]
+    else:
+        results = [_align_group(key) for key in keys]
+    matches = [
+        MtClosestMatch(
+            record.accession,
+            record.haplogroup,
+            len(differences),
+            len(compared) - len(compared & record.uncalled_positions),
+            differences,
+        )
+        for key, differences in zip(keys, results, strict=True)
+        for record in groups[key]
+    ]
     matches.sort(key=lambda match: (match.distance, match.accession))
     if len(matches) > top:
         cutoff = matches[top - 1].distance
