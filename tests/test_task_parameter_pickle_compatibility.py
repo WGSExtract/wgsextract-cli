@@ -234,3 +234,93 @@ def test_2836_reference_parameter_runtime_annotations_resolve(
 
     assert params.__module__ == "wgsextract_cli.api._specs.ref"
     assert get_type_hints(params)["ref"] == Path | None
+
+
+@pytest.mark.parametrize(
+    ("name", "kwargs"),
+    [
+        ("_ServerParams", {}),
+        ("VerifyConversionParams", {"conversion_job_id": "conversion-1"}),
+        (
+            "RemoveSourceParams",
+            {"verification_job_id": "verification-1", "confirmed": True},
+        ),
+    ],
+)
+def test_2836_former_server_read_parameter_pickles_resolve_and_round_trip(
+    name: str, kwargs: dict[str, str | bool]
+) -> None:
+    from wgsextract_cli.api._specs import _server_reads
+
+    params = getattr(_server_reads, name)
+    legacy = pickle.loads(
+        f"cwgsextract_cli.api._specs._server_bam\n{name}\n.".encode("ascii")
+    )
+    assert legacy is params
+    assert params.__module__ == "wgsextract_cli.api._specs._server_reads"
+    instance = legacy(**kwargs)
+    assert pickle.loads(pickle.dumps(instance)) == instance
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        ("_server_bam", "_server_reads", "verify_conversion"),
+        ("_server_bam", "_server_reads", "remove_source"),
+        ("_specs._server_bam", "_specs._server_reads", "_check_job_id"),
+    ],
+)
+def test_2836_former_server_read_function_pickles_resolve_and_round_trip(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.api import _server_reads
+    from wgsextract_cli.api._specs import _server_reads as server_read_specs
+
+    modules = {
+        "_server_reads": _server_reads,
+        "_specs._server_reads": server_read_specs,
+    }
+    function = getattr(modules[new_module], name)
+    legacy = pickle.loads(
+        f"cwgsextract_cli.api.{old_module}\n{name}\n.".encode("ascii")
+    )
+    assert legacy is function
+    assert function.__module__ == f"wgsextract_cli.api.{new_module}"
+    assert pickle.loads(pickle.dumps(function)) is function
+
+
+def test_2836_server_read_runners_keep_runtime_parameter_bindings() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api import _server_reads
+    from wgsextract_cli.api._specs._server_reads import (
+        RemoveSourceParams,
+        VerifyConversionParams,
+    )
+    from wgsextract_cli.core.results import CommandResult
+    from wgsextract_cli.server.operation_specs import get_operation_spec
+    from wgsextract_cli.server.operations import find
+
+    for name, params, runner in (
+        (
+            "bam/verify-conversion",
+            VerifyConversionParams,
+            _server_reads.verify_conversion,
+        ),
+        ("bam/remove-source", RemoveSourceParams, _server_reads.remove_source),
+    ):
+        hints = get_type_hints(runner)
+        assert hints["params"] is params
+        assert hints["return"] is CommandResult
+        assert find(name).run is runner
+        spec = get_operation_spec(name)
+        assert spec is not None
+        assert spec.params is params
+
+
+@pytest.mark.parametrize("name", ["VerifyConversionParams", "RemoveSourceParams"])
+def test_2836_former_server_read_facade_parameter_pickles_resolve(name: str) -> None:
+    from wgsextract_cli.api._specs import _server_reads
+
+    legacy = pickle.loads(f"cwgsextract_cli.api._server_bam\n{name}\n.".encode("ascii"))
+    assert legacy is getattr(_server_reads, name)

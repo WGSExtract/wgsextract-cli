@@ -71,7 +71,7 @@ _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
     "tools": lambda: import_module("wgsextract_cli.api.tools"),
     "vcf": lambda: import_module("wgsextract_cli.api.vcf"),
     "workflow": lambda: import_module("wgsextract_cli.api.workflow"),
-    "_server_bam": lambda: import_module("wgsextract_cli.api._server_bam"),
+    "_server_reads": lambda: import_module("wgsextract_cli.api._server_reads"),
 }
 _OPERATION_GROUP_ALIASES: dict[str, str] = {}
 
@@ -119,7 +119,7 @@ def get_operation(path: str) -> Operation | None:
         if op := _module_operations(load()).get(path):
             return op
     if group == "bam":
-        return _module_operations(_OPERATION_GROUPS["_server_bam"]()).get(path)
+        return _module_operations(_OPERATION_GROUPS["_server_reads"]()).get(path)
     return None
 
 

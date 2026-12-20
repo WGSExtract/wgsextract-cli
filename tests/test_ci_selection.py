@@ -4103,3 +4103,21 @@ def test_2836_gatk_freebayes_task_modules_retain_behavior_dependencies(
     selected = select_tests([path])
     assert isinstance(selected, list)
     assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        ("src/wgsextract_cli/api/_server_reads.py", "tests/test_import_layers.py"),
+        (
+            "src/wgsextract_cli/api/_specs/_server_reads.py",
+            "tests/test_bam_digest.py",
+        ),
+    ],
+)
+def test_2836_private_server_read_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected

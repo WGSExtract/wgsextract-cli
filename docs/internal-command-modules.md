@@ -90,6 +90,12 @@ Public facades, root lazy exports, CLI registration and server spec-only
 loaders use the task-owned declarations. No workflow path filter or explicit
 platform-selector entry referred to these retired spec paths.
 
+Part 13 is complete: reference parameters live in `api/_specs/ref.py`, with
+shared library mechanics in `api/_specs/_ref_library.py`. Public facades, CLI
+registration, server spec-only loaders and reference consumers use these
+modules. The former `api/_ref_genomes.py` and `api/_ref_library.py` retain
+import-only pickle compatibility exports; runtime annotations still resolve.
+
 ## Remaining internal work
 
 These are not claimed complete by the single-domain move. They need a separate
@@ -100,7 +106,6 @@ split or move with import, API, selection and regeneration checks:
 | Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
 | `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |
-| `api/_server_bam.py`, `api/_specs/_server_bam.py`, `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private server/reference declarations against the task boundaries. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -115,3 +120,12 @@ bindings, scatter helper script lookup and function-local imports are preserved.
 The mixed VCF basic module now contains only import-only former-definition
 lookups for pickle compatibility. Caller setup and custom annotation retain
 runtime annotation bindings; CLI and API imports use the task-owned runners.
+
+Part 14 is complete: private server read-conversion operations live in
+`api/_server_reads.py`, with
+job parameters in `api/_specs/_server_reads.py`. Server runner discovery,
+spec-only loaders and path checks use these modules. The existing
+`bam/verify-conversion` and `bam/remove-source` operation names, validation and
+removal confirmation behavior are unchanged. Former `_server_bam` modules
+retain import-only class and function exports for pickle compatibility; runtime
+annotations still resolve in the task-owned modules.

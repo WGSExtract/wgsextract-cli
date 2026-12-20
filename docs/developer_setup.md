@@ -363,7 +363,10 @@ and shared library mechanics live in `api/_specs/ref.py` and
 shims. Update the responsible specification module when adding fields, and
 retain its explicit facade export. Parameter types keep their
 physical source modules for introspection; facade aliases keep pre-split
-pickle lookups working.
+pickle lookups working. Private server read-conversion runners and job
+parameters live in `api/_server_reads.py` and `api/_specs/_server_reads.py`;
+the former `_server_bam` modules retain import-only pickle exports, not public
+command aliases.
 
 ### Generated references and parallel PRs
 

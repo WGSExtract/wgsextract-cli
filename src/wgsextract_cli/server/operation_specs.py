@@ -16,7 +16,7 @@ from types import ModuleType
 from typing import Any
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._specs._server_bam import REMOVE
+from wgsextract_cli.api._specs._server_reads import REMOVE
 from wgsextract_cli.core.results import CommandResult
 
 from .path_guard import QUERIES, REFERENCE_REMOVAL, Operation, params_from_json
@@ -33,7 +33,7 @@ def _spec_only_run(*_args: Any, **_kwargs: Any) -> CommandResult:
 _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "ancestry": (lambda: import_module("wgsextract_cli.api._specs.ancestry"),),
     "annotate": (lambda: import_module("wgsextract_cli.api._specs.annotate"),),
-    "bam": (lambda: import_module("wgsextract_cli.api._specs._server_bam"),),
+    "bam": (lambda: import_module("wgsextract_cli.api._specs._server_reads"),),
     "call": (
         lambda: import_module("wgsextract_cli.api._specs.call"),
         lambda: import_module("wgsextract_cli.api._specs.call_variants"),
