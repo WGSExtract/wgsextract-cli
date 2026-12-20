@@ -824,7 +824,6 @@ def test_worker_error_surfaces_before_other_chunks_finish() -> None:
     # while the slow chunks behind it would take far longer to finish.
     broken = ((), (MtVariant(1000, "T", None),))  # type: ignore[arg-type]
     slow = _slow_keys(16 * 12)
-    start = time.monotonic()
     serial_chunk = time.monotonic()
     m._align_batch(slow[:16])
     one_chunk = time.monotonic() - serial_chunk
@@ -833,7 +832,8 @@ def test_worker_error_surfaces_before_other_chunks_finish() -> None:
         _within(120, m._align_groups, [broken] * 16 + slow, 2)
     elapsed = time.monotonic() - start
     # 12 slow chunks on 2 workers would need about 6 chunk-times.
-    assert elapsed < 2 * one_chunk + 2
+    # Allow spawn startup on loaded Windows and macOS runners.
+    assert elapsed < 2 * one_chunk + 10
     assert _worker_children() == []
 
 

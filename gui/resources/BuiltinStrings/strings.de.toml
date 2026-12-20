@@ -1718,7 +1718,7 @@
 "next.data.recipe.clinvar" = "ClinVar"  # i18n-ignore
 "next.data.recipe.clinvar-pathogenic-or-likely-pathogenic" = "ClinVar pathogen oder wahrscheinlich pathogen"  # i18n-source-hash:71c2caf0
 "next.data.recipe.closest-published-mitogenomes" = "Nächste veröffentlichte Mitogenome"  # i18n-source-hash:02fa67b6
-"next.data.recipe.closest-published-mitogenomes-help" = "Listet zusätzlich die nächsten veröffentlichten Mitogenome aus mitoLEAF Tabelle S4 auf, einschließlich aller Gleichstände auf dem letzten Platz. Benötigt die Kontaminationskontrolle an einer BAM- oder CRAM-Datei und die installierte Tabelle."  # i18n-source-hash:0a86f478
+"next.data.recipe.closest-published-mitogenomes-help" = "Geben Sie an, wie viele Datensätze aufgelistet werden sollen (10 ist üblich). Listet zusätzlich die nächsten veröffentlichten Mitogenome aus mitoLEAF Tabelle S4 auf, einschließlich aller Gleichstände auf dem letzten Platz. Benötigt die Kontaminationskontrolle an einer BAM- oder CRAM-Datei und die installierte Tabelle."  # i18n-source-hash:3566542e
 "next.data.recipe.collect-results-already-saved-for-a" = "Sammeln Sie bereits für eine Probe gespeicherte Ergebnisse in einem Bericht."  # i18n-source-hash:3ac5bc67
 "next.data.recipe.columns-to-copy" = "Spalten zu kopieren"  # i18n-source-hash:19bb372b
 "next.data.recipe.combine-both-cpg-strands" = "Kombinieren Sie beide CpG-Stränge"  # i18n-source-hash:92f31035

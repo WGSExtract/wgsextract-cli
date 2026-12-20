@@ -164,6 +164,7 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
         missing.append(ancestry)
     missing.extend(yleaf_need(command, args))
     missing.extend(haplogrep_need(command, args))
+    missing.extend(mitoleaf_need(command, args))
     if models := gene_models_need(command, args):
         missing.append(models)
     return missing
@@ -862,6 +863,38 @@ def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingRefere
                 "data",
                 "get",
                 "haplogrep",
+                *_library_option(explicit_lib),
+            ],
+        )
+    ]
+
+
+def mitoleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]:
+    """The verified mitoLEAF table ``lineage mt --closest`` needs offline."""
+    if (
+        command != "lineage mt"
+        or not getattr(args, "closest", None)
+        or getattr(args, "download", False)
+    ):
+        return []
+    from wgsextract_cli.core import mitoleaf
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+
+    ref = _given_path(args, "ref")
+    explicit_lib = (library_roots(ref).root if ref else None) or _explicit_library(ref)
+    library = Path(explicit_lib) if explicit_lib else None
+    if mitoleaf.verified(mitoleaf.table_path(library)):
+        return []
+    return [
+        MissingReference(
+            id="mitoleaf",
+            kind="annotation",
+            name="mitoLEAF Table S4",
+            reason=command,
+            install_arguments=[
+                "data",
+                "get",
+                "mitoleaf",
                 *_library_option(explicit_lib),
             ],
         )
