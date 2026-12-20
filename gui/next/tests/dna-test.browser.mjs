@@ -145,7 +145,7 @@ test(
     await preview.getByText(/23andMe · v5/).waitFor();
     await preview.getByText(/CombinedKit v5/).waitFor();
     await preview.getByText("2 microarray files", { exact: true }).waitFor();
-    await preview.getByText("Saves locally. Find the files and next steps in Jobs.").waitFor();
+    await preview.getByText("Results appear in Jobs.").waitFor();
     await run.and(page.locator(":enabled")).waitFor();
     assert.equal(await preview.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
     await mkdir(output, { recursive: true });
@@ -237,7 +237,7 @@ test(
           ["SelfDecode · v1", "Build 38 (GRCh38)"],
           [
             "AADR · 2M",
-            "AADR formats (HO, 1240K, 2M) are unavailable until the AADR v66.p1 SNP panels (~38 MB) are installed locally.",
+            "AADR formats (HO, 1240K, 2M) are unavailable until the AADR v66.p1 SNP panels (~38 MB) are installed.",
           ],
         ]) {
           assert.equal(await matrix.getByRole("checkbox", { name, exact: true }).count(), 1);
@@ -423,7 +423,7 @@ test(
             mode: consentMode,
             approval: consentMode === "blocked" ? undefined : "aadr-ticket-1",
             origins: ["https://dataverse.harvard.edu"],
-            folders: ["/fixtures/ref/aadr"],
+            folders: ["/fixtures/library/aadr"],
             files: ["v66.p1_2m.snp"],
             downloadBytes: 135_000_000,
           },
@@ -437,7 +437,16 @@ test(
     const submittedBodies = [];
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       submittedBodies.push(route.request().postDataJSON());
       await route.fulfill({ status: 202, json: { id: route.request().headers()["x-wgse-job-id"] } });
     });
@@ -468,7 +477,7 @@ test(
     // Once the install job finishes and inventory refreshes, AADR 2M unlocks.
     await aadr2m.and(page.locator(":enabled")).waitFor();
     assert.equal(await aadr2m.getAttribute("aria-describedby"), null);
-    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
 
     await page.getByRole("button", { name: "Select all" }).click();
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
@@ -536,7 +545,7 @@ test(
             mode: "low",
             approval: `ticket-${current.jobId}`,
             origins: ["https://dataverse.harvard.edu"],
-            folders: ["/fixtures/ref/aadr"],
+            folders: ["/fixtures/library/aadr"],
             files: ["v66.p1_2m.snp"],
             downloadBytes: 135_000_000,
           },
@@ -621,7 +630,7 @@ test(
       return route.fulfill({
         json: current ?? {
           id: "aadr-return-job",
-          op: "ref/aadr",
+          op: "data/get",
           lane: "download",
           status: "running",
           created: "2026-01-01",
@@ -633,7 +642,7 @@ test(
       if (payload.approval) {
         jobList.push({
           id: "aadr-return-job",
-          op: "ref/aadr",
+          op: "data/get",
           lane: "download",
           status: "running",
           created: "2026-01-01",
@@ -646,7 +655,7 @@ test(
             mode: "low",
             approval: "aadr-return-ticket",
             origins: ["https://dataverse.harvard.edu"],
-            folders: ["/fixtures/ref/aadr"],
+            folders: ["/fixtures/library/aadr"],
             files: ["v66.p1_2m.snp"],
             downloadBytes: 135_000_000,
           },
@@ -658,7 +667,16 @@ test(
       await route.abort();
     });
     await page.route("**/v1/ops/microarray/make", (route) =>
-      route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } })
+      route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "microarray/make",
+          params: { properties: {} },
+        },
+      })
     );
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
@@ -698,18 +716,18 @@ test(
     await missingTargets.waitFor();
     assert.equal(await aadr2m.isDisabled(), true);
 
-    // Complete the AADR install; JobsStore observes ref/aadr succeeding and refreshes inventory without reopening.
+    // Complete the AADR install; JobsStore observes data/get succeeding and refreshes inventory without reopening.
     jobList[0] = { ...jobList[0], status: "succeeded", finished: "2026-01-01T00:01:00Z" };
     aadrState = "installed";
     await triggerJobsPoll(page, () => jobsPolls);
     await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
-    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
 
     // A microarray-targets install started elsewhere finishes in JobsStore, clearing the missing notice and rechecking preflight.
     targetsState = "installed";
     jobList.push({
       id: "targets-install-elsewhere",
-      op: "ref/microarray-targets",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -764,7 +782,16 @@ test(
       return route.fulfill({ json: { jobs: jobList } });
     });
     await page.route("**/v1/ops/microarray/make", (route) =>
-      route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } })
+      route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "microarray/make",
+          params: { properties: {} },
+        },
+      })
     );
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
@@ -808,7 +835,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -909,7 +936,16 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
   const attempts = [];
   await page.route("**/v1/ops/microarray/make", async (route) => {
     if (route.request().method() === "GET")
-      return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "microarray/make",
+          params: { properties: {} },
+        },
+      });
     const id = route.request().headers()["x-wgse-job-id"];
     attempts.push({ id, body: route.request().postDataJSON() });
     if (attempts.length === 1) return route.abort();
@@ -960,7 +996,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1020,7 +1065,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -1041,7 +1086,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2238-b",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:03:00Z",
@@ -1093,7 +1138,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1197,7 +1251,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1225,7 +1288,7 @@ test(
     holdSlowRead = true;
     jobList.push({
       id: "aadr-bg-refresh-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",
@@ -1280,7 +1343,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1342,7 +1414,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-after-fail-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",

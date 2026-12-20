@@ -63,11 +63,11 @@ from __future__ import annotations
 from dataclasses import dataclass as dataclass
 from typing import Any as Any
 
-from wgsextract_cli.core.results import CommandResult
-
-from ._clair3_onnx import (
+from wgsextract_cli.api._specs.tools_model_clair3_onnx import (
     ToolsModelClair3OnnxParams as ToolsModelClair3OnnxParams,
 )
+from wgsextract_cli.core.results import CommandResult
+
 from ._params import Params as Params
 from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
@@ -88,7 +88,7 @@ def check(
     check: bool = True,
 ) -> CommandResult:
     """Check the installed tools (see ``ToolsCheckParams``)."""
-    from wgsextract_cli.commands._deps_status import run
+    from wgsextract_cli.commands.tools._status import run
 
     return execute(params, run, progress=progress, cancel=cancel, check=check)
 
@@ -101,7 +101,7 @@ def list(
     check: bool = True,
 ) -> CommandResult:
     """List every tool and its status (see ``ToolsListParams``)."""
-    from wgsextract_cli.commands._deps_status import run_list
+    from wgsextract_cli.commands.tools._status import run_list
 
     return execute(params, run_list, progress=progress, cancel=cancel, check=check)
 
@@ -140,7 +140,7 @@ def install(
     check: bool = True,
 ) -> CommandResult:
     """Install an optional tool's Pixi environment (see ``ToolsInstallParams``)."""
-    from wgsextract_cli.commands._deps_status import run_install
+    from wgsextract_cli.commands.tools._status import run_install
 
     return execute(params, run_install, progress=progress, cancel=cancel, check=check)
 
@@ -153,7 +153,7 @@ def remove(
     check: bool = True,
 ) -> CommandResult:
     """Remove an optional tool's Pixi environment (see ``ToolsRemoveParams``)."""
-    from wgsextract_cli.commands._deps_status import run_uninstall
+    from wgsextract_cli.commands.tools._status import run_uninstall
 
     return execute(params, run_uninstall, progress=progress, cancel=cancel, check=check)
 
@@ -166,7 +166,7 @@ def model_clair3_onnx(
     check: bool = True,
 ) -> CommandResult:
     """Export a pinned local Clair3 checkpoint to ONNX on Linux x64 (see ``ToolsModelClair3OnnxParams``)."""
-    from wgsextract_cli.commands.clair3_onnx import run_export
+    from wgsextract_cli.commands.tools.model_clair3_onnx import run_export
 
     return execute(params, run_export, progress=progress, cancel=cancel, check=check)
 

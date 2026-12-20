@@ -22,14 +22,6 @@ var legacySexMethods = map[string]string{
 	"insufficient DNA-test kit sex-chromosome markers": "insufficient microarray sex-chromosome markers",
 }
 
-// SexEvidence matches LibrarySex in src/wgsextract_cli/server/transport.py.
-type SexEvidence struct {
-	Value      string `json:"value"`
-	Method     string `json:"method"`
-	Confidence string `json:"confidence"`
-	Declared   bool   `json:"declared"`
-}
-
 // Clone returns a deep copy of s.
 func (s *SexEvidence) Clone() *SexEvidence {
 	if s == nil {

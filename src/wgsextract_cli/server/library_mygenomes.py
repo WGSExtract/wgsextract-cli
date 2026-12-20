@@ -16,7 +16,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
@@ -57,7 +57,7 @@ if sys.platform == "win32":
     from wgsextract_cli.core.windows_no_reparse import verify_windows_anchored_dir
 
 if TYPE_CHECKING:
-    from .library import FileKind, LibraryScan
+    from .library import FileKind
 
 
 def canonical_dir(path: Path) -> Path:
@@ -474,6 +474,7 @@ _INDEX_SUFFIXES: dict[str, tuple[str, ...]] = {
     "VCF": (".tbi", ".csi", ".idx"),
     "gVCF": (".tbi", ".csi", ".idx"),
     "cFASTA": (".fai", ".gzi"),
+    "hFASTA": (".fai", ".gzi"),
 }
 
 
@@ -523,7 +524,7 @@ def _catalogued_path_sets(
             allowed.add(str(canon_path))
             if kind in _INDEX_SUFFIXES:
                 indexable.add(str(canon_path))
-            if kind == "cFASTA":
+            if kind in ("cFASTA", "hFASTA"):
                 cfasta_sidecars: list[Path] = [Path(f"{canon_path}.fai")]
                 if canon_path.name.lower().endswith((".gz", ".bgz")):
                     cfasta_sidecars.append(Path(f"{canon_path}.gzi"))
@@ -564,49 +565,3 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
 def catalogued_indexable_paths(mygenomes_root: Path) -> frozenset[str]:
     """Exact canonical primary genome files eligible for adjacent index repair."""
     return _catalogued_path_sets(mygenomes_root)[1]
-
-
-def add_catalog_person_folders(
-    mygenomes_root: Path, scanned: LibraryScan, guard: PathGuard
-) -> None:
-    """Add active My Genomes entry folders to a scan's person folders."""
-    catalog = load_mygenomes_catalog(mygenomes_root, guard)
-    for person_id in catalog.active_people:
-        scanned.person_folders.setdefault(person_id, catalog.person_folders[person_id])
-
-
-def overlay_mygenomes(
-    mygenomes_root: Path,
-    scanned: LibraryScan,
-    registry: Any,
-    guard: PathGuard,
-    names: dict[str, str],
-    files: dict[str, tuple[LibraryFile, str | None]],
-    stamps: dict[str, tuple[int, ...]],
-    locations: dict[str, Path],
-) -> CatalogSnapshot:
-    """Layer My Genomes entries and catalogued files onto a filesystem scan."""
-    catalog = load_mygenomes_catalog(mygenomes_root, guard)
-    for folder, person_id, entry, workspace in catalog.folder_entries:
-        for file_id in list(files):
-            path = locations[file_id]
-            if not path.is_relative_to(folder):
-                continue
-            if entry.is_excluded(path):
-                if file_id not in catalog.files:
-                    catalog.hidden.add(file_id)
-                continue
-            file_item, _ = files[file_id]
-            files[file_id] = (file_item, person_id)
-            if workspace is not None and file_id not in scanned.workspaces:
-                scanned.workspaces[file_id] = workspace
-    for person_id, name in catalog.names.items():
-        names[person_id] = name
-        scanned.person_folders[person_id] = catalog.person_folders[person_id]
-    for file_id, (file_item, person_id) in catalog.files.items():
-        files[file_id] = (file_item, person_id)
-        stamps[file_id] = catalog.stamps[file_id]
-        locations[file_id] = catalog.locations[file_id]
-        if file_id in catalog.workspaces:
-            scanned.workspaces[file_id] = catalog.workspaces[file_id]
-    return catalog

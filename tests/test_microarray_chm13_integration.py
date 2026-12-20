@@ -21,7 +21,7 @@ from tests.microarray_helpers import microarray_params
 from tests.path_budget import utf16_len
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.commands._microarray import chm13 as command
+from wgsextract_cli.commands.microarray import chm13 as command
 from wgsextract_cli.core import aadr_resources, library_cache, process_registry
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -324,7 +324,7 @@ def test_2609_chm13_marker_ids_come_from_the_bootstrap_not_chains(
     ids = command._marker_ids(catalogue, SimpleNamespace(root=str(tmp_path)))
     assert ids == {("chr1", p): f"rs{p}" for p in range(10, 15)}
 
-    with pytest.raises(UsageError, match="ref bootstrap"):
+    with pytest.raises(UsageError, match="data get bootstrap"):
         all_sites.all_sites_target(str(tmp_path / "empty"), "GRCh37", None)
 
 

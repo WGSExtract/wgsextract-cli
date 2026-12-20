@@ -22,6 +22,7 @@ auto_hero: false
       <p class="lede">
         WGS Extract CLI is a modern, scriptable command-line recreation of WGS Extract. It wraps common bioinformatics tools so you can inspect BAM/CRAM files, build consumer microarray files, call variants, extract Y/MT reads, manage references, and automate repeatable genome work.
       </p>
+      <p class="callout"><strong>Under active development.</strong> WGS Extract CLI and the desktop app aren't ready for general release yet. You're welcome to try them, but expect instability, bugs and breaking changes between updates.</p>
       <div class="actions">
         <a class="btn primary" href="install.html">Install the CLI</a>
         <a class="btn" href="gui.html">Download the GUI</a>
@@ -70,7 +71,7 @@ Use the pages below as a map for installing the tool, understanding WGS file typ
 
 The [topic guide index](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/README.md){.inline-link} lists every detailed guide by task, including microarray calling rules, lineage/yBrowse, variant accuracy, configuration and resource planning.
 
-The current release is [v0.15.0](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.15.0){.inline-link}; its release notes say what it adds. Recent releases brought native Linux ARM64, Oxford Nanopore detection with Sniffles and optional Clair3 calling, CpG methylation pileups, Y-STR panels, queryable variant tables, result manifests (`--json`) and easier help, on top of native Windows tools and GATK acceleration, more microarray and AADR exports, resource preflight, and one-command developer setup. See [GitHub Releases](https://github.com/WGSExtract/wgsextract-cli/releases){.inline-link} for every release's notes.
+The current release is [v0.17.2](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.17.2){.inline-link}; its release notes say what it adds. Recent releases brought the v0.16 command reorganisation, personal reports (`report make`), end-to-end workflows (`workflow run`), Ancestral Roots (Admixture) and relatedness (`ancestry`), genotype imputation (`call impute`), the `library` workspace, `library examples`, prerequisite checks (`tools needs`, `tools ready`), native Linux ARM64, Oxford Nanopore detection with Sniffles and optional Clair3 calling, CpG methylation pileups, Y-STR panels, queryable variant tables, result manifests (`--json`) and native Windows tools with GATK acceleration. See [GitHub Releases](https://github.com/WGSExtract/wgsextract-cli/releases){.inline-link} for every release's notes.
 :::
 
 ::: grid three
@@ -93,7 +94,7 @@ Learn the major command families for info, BAM/CRAM, extraction, VCF calling, an
 ::: card
 {{ kicker: Workflows }}
 ### Go from a goal to commands
-Follow recipes for microarray simulation, Y-DNA and mtDNA extraction, variant calling, FASTQ to BAM, storage conversion, and testing.
+Follow recipes for personal reports, end-to-end workflows, Ancestral Roots (Admixture), relatedness, genotype imputation, microarray simulation, Y-DNA and mtDNA extraction, variant calling, FASTQ to BAM, and storage conversion.
 
 {{ link: Pick a workflow|workflows.html|inline-link }}
 :::

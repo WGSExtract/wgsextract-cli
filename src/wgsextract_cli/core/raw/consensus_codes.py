@@ -27,8 +27,11 @@ from dataclasses import dataclass, field
 from wgsextract_cli.core.utils import WGSExtractError
 
 CONSENSUS_FASTA_FORMAT_VERSION = "wgse-consensus-fasta/1"
+HAPLOID_FASTA_FORMAT_VERSION = "wgse-haploid-fasta/1"
 
 CANONICAL_BASES = frozenset({"A", "C", "G", "T"})
+HAPLOID_INSERTION_FLAG_UPPER = CANONICAL_BASES
+HAPLOID_INSERTION_FLAG_LOWER = frozenset(ch.lower() for ch in CANONICAL_BASES)
 HET_DELETION_CODES = frozenset({"B", "D", "H", "V"})
 DELETION_CHARS = frozenset({"-", "=", "B", "D", "H", "V"})
 INSERTION_FLAG_UPPER = frozenset(

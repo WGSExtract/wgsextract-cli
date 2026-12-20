@@ -5,6 +5,7 @@ import cfastaRaw from "./wgse/cfasta.svg?raw";
 import fastqRaw from "./wgse/fastq.svg?raw";
 import genomeRaw from "./wgse/genome.svg?raw";
 import haplogroupRaw from "./wgse/haplogroup.svg?raw";
+import hfastaRaw from "./wgse/hfasta.svg?raw";
 import microarrayRaw from "./wgse/microarray.svg?raw";
 import mtdnaRaw from "./wgse/mtdna.svg?raw";
 import personGenomeRaw from "./wgse/person-genome.svg?raw";
@@ -25,6 +26,7 @@ export const wgseIconElements: Readonly<Record<WgseIconName, readonly SvgPrimiti
   fastq: parseWgseSvg(fastqRaw),
   genome: parseWgseSvg(genomeRaw),
   haplogroup: parseWgseSvg(haplogroupRaw),
+  hfasta: parseWgseSvg(hfastaRaw),
   microarray: parseWgseSvg(microarrayRaw),
   mtdna: parseWgseSvg(mtdnaRaw),
   "person-genome": parseWgseSvg(personGenomeRaw),

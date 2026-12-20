@@ -6,8 +6,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { fileURLToPath } from "node:url";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const token = "scan-fixture-token";
 const scanId = "d".repeat(32);
@@ -351,6 +353,80 @@ async function startDeepAndPoll(page, state, trigger) {
   await (await started).finished();
   await advanceDeepPoll(page, state);
 }
+
+test("#2890: Library groups New person in the toolbar above storage at desktop and 390px", async (t) => {
+  const people = ["Alex Moreno", "Gordon McDonald", "Helen McDonald", "Reginald McDonald"].map((name, index) => ({
+    id: String(index + 1).repeat(32),
+    name,
+    files: [
+      {
+        id: String(index + 1).repeat(64),
+        name: `${name.split(" ")[0].toLowerCase()}.bam`,
+        kind: "BAM",
+        location: `/fixture/person-${index}.bam`,
+        status: "ready",
+        readiness: { index: "present" },
+        size_bytes: 42_000_000_000,
+        build: "GRCh38",
+      },
+    ],
+  }));
+  const { previewUrl } = await startFixtureServer(t, { people });
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  const output = new URL("../../../out/batch-tasks/", import.meta.url);
+  await mkdir(output, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${previewUrl}/next/`);
+    const toolbar = page.locator(".library-toolbar");
+    const newPerson = toolbar.getByRole("button", { name: "New person", exact: true });
+    await page.getByRole("table", { name: "Library", exact: true }).waitFor();
+    assert.equal(await newPerson.count(), 1, "New person belongs inside the Library toolbar");
+    const storage = page.getByRole("region", { name: "Storage by file type", exact: true });
+    const toolbarBox = await toolbar.boundingBox();
+    const storageBox = await storage.boundingBox();
+    const actionBox = await newPerson.boundingBox();
+    assert.ok(
+      toolbarBox && storageBox && storageBox.y >= toolbarBox.y + toolbarBox.height,
+      "Storage follows the whole wrapped toolbar"
+    );
+    assert.ok(
+      actionBox && actionBox.x >= toolbarBox.x && actionBox.x + actionBox.width <= toolbarBox.x + toolbarBox.width,
+      "New person stays within the toolbar width"
+    );
+    const allFiles = toolbar.getByRole("radio", { name: "All files", exact: true });
+    await allFiles.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(
+      await newPerson.evaluate((element) => element === document.activeElement),
+      true,
+      "Focus follows the toolbar's view controls into New person"
+    );
+    const outline = await newPerson.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle);
+    assert.notEqual(outline, "none", "Keyboard focus remains visible");
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Add a person", exact: true });
+    await dialog.waitFor();
+    assert.equal(
+      await dialog.evaluate((element) => element.contains(document.activeElement)),
+      true,
+      "Opening moves focus into the person dialog"
+    );
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(
+      await newPerson.evaluate((element) => element === document.activeElement),
+      true,
+      "Closing returns focus to the toolbar action"
+    );
+    await assertMainFits(page);
+    await page.screenshot({
+      path: fileURLToPath(new URL(`library-toolbar-${width}.png`, output)),
+      animations: "disabled",
+    });
+  }
+});
 
 test("#2198: create an empty person from the Library and from Add", async (t) => {
   const { previewUrl } = await startFixtureServer(t);
@@ -883,4 +959,62 @@ test("#2464: a large non-limited quick plan imports only the selected IDs", asyn
   assert.equal(sent.plan, undefined);
   assert.deepEqual(sent.decisions, [{ key: "s101", lab: [0], generated: [], name: "S101" }]);
   assert.ok(state.importBytes.every((bytes) => bytes < 512));
+});
+
+test("#2785: followDeep pauses hidden status reads and resumes without cancelling the scan", async (t) => {
+  const { previewUrl, state } = await startFixtureServer(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.addInitScript(() => {
+    globalThis.scanHidden = false;
+    globalThis.scanStatusReads = 0;
+    Object.defineProperty(document, "hidden", { get: () => globalThis.scanHidden });
+    const fetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (input, init) => {
+      const url = new URL(input instanceof globalThis.Request ? input.url : input, globalThis.location.href);
+      const method = init?.method ?? (input instanceof globalThis.Request ? input.method : "GET");
+      if (url.pathname.startsWith("/v1/library/scan/") && method === "GET") globalThis.scanStatusReads += 1;
+      return fetch(input, init);
+    };
+  });
+  await page.goto(`${previewUrl}/next/add`);
+  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByLabel("Results folder").fill("/data/family");
+  await page.getByRole("button", { name: "Scan folder", exact: true }).click();
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+  // Pause before starting: a real I/O wait must not schedule another visible poll.
+  await withPausedPollClock(page, 1_500, async () => {
+    const started = page.waitForResponse(
+      (reply) =>
+        reply.url().endsWith("/v1/library/scan") && reply.request().method() === "POST" && reply.status() === 202
+    );
+    await page.getByRole("button", { name: "Scan deeper" }).click();
+    await (await started).finished();
+    await page.getByText("Scanning deeper… 0 folders and 0 genome files so far.").waitFor();
+    const firstPoll = page.waitForResponse((reply) => new URL(reply.url()).pathname === `/v1/library/scan/${scanId}`);
+    await page.clock.fastForward(500);
+    await (await firstPoll).finished();
+    await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+    assert.equal(state.progressChecks, 1);
+    await page.evaluate(() => {
+      globalThis.scanHidden = true;
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+    });
+    const before = await page.evaluate(() => globalThis.scanStatusReads);
+    assert.equal(before, 1);
+    await page.clock.fastForward(5_000);
+    // Count fetch attempts synchronously in the page, before fixture-server I/O can arrive.
+    assert.equal(await page.evaluate(() => globalThis.scanStatusReads), before);
+    state.finish = true;
+    const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === `/v1/library/scan/${scanId}`);
+    await page.evaluate(() => {
+      globalThis.scanHidden = false;
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+    });
+    await (await response).finished();
+    await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+    assert.equal(state.progressChecks, before + 1);
+    assert.equal(state.cancelled, 0);
+  });
 });

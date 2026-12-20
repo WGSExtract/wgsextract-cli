@@ -38,8 +38,7 @@ type RefMetadata struct {
 }
 
 // ReferenceMetadata reads <fasta>.fai through a verified nonblocking regular-file handle
-// and identifies the reference contig dictionary and build strictly by sequence lengths
-// (never filenames), matching viewer-reference-metadata.ts.
+// and identifies the reference contig dictionary and build strictly by sequence lengths (never filenames).
 func ReferenceMetadata(fasta string) (*RefMetadata, error) {
 	vf, err := openLocalViewerFile(context.Background(), fasta+".fai", nil, false, false, nil)
 	if err != nil {

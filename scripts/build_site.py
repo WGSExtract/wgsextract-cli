@@ -7,10 +7,9 @@ import html
 import re
 import shlex
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-
-import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / "site_src"
@@ -18,6 +17,7 @@ OUTPUT_DIR = ROOT / "site"
 BASE_URL = "https://wgsextract.github.io/wgsextract-cli"
 GITHUB_URL = "https://github.com/WGSExtract/wgsextract-cli"
 ABBR_FILE = SOURCE_DIR / "abbr.toml"
+PYPROJECT_FILE = ROOT / "pyproject.toml"
 SOCIAL_IMAGE_URL = f"{BASE_URL}/assets/social-preview.webp"
 SOCIAL_IMAGE_ALT = "WGSExtract CLI social preview showing the desktop app screenshot."
 SOCIAL_IMAGE_WIDTH = 1200
@@ -63,8 +63,24 @@ def build_label_pattern(labels: set[str]) -> re.Pattern[str] | None:
     )
 
 
+def project_version() -> str:
+    """Read the current CLI version from pyproject.toml."""
+    if not PYPROJECT_FILE.is_file():
+        return ""
+    data = tomllib.loads(PYPROJECT_FILE.read_text(encoding="utf-8"))
+    project = data.get("project", {})
+    return str(project.get("version", "")).strip()
+
+
+PROJECT_VERSION = project_version()
 ABBREVIATIONS, LINKS = load_site_config()
 AUTOMARK_PATTERN = build_label_pattern(set(ABBREVIATIONS) | set(LINKS))
+
+
+def expand_project_tokens(text: str) -> str:
+    if not PROJECT_VERSION:
+        return text
+    return text.replace("{{ project_version }}", PROJECT_VERSION)
 
 
 @dataclass(frozen=True)
@@ -88,7 +104,8 @@ class Page:
 
 
 def load_page(source: Path) -> Page:
-    metadata, body = parse_front_matter(source.read_text(encoding="utf-8"))
+    raw_text = expand_project_tokens(source.read_text(encoding="utf-8"))
+    metadata, body = parse_front_matter(raw_text)
     output_name = require(metadata, "output")
     include_auto_hero = metadata.get("auto_hero", "true").lower() != "false"
     return Page(

@@ -22,6 +22,7 @@ from scripts.ci_codeql_scope import LANGUAGES as LANGUAGES
 from scripts.ci_github import GitHub as GitHub
 from scripts.ci_optional_tools import main as optional_main
 from scripts.ci_optional_tools import require_executed as require_executed
+from tests.ci_routing_helpers import stage_router
 
 
 @pytest.mark.skipif(
@@ -102,6 +103,95 @@ def test_1046_changed_resource_paths_retain_live_pr_behavior_checks(
 
 CI_POLICY = True
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+
+
+@pytest.mark.skipif(shutil.which("gofmt") is None, reason="requires the Go toolchain")
+@pytest.mark.parametrize(
+    ("source", "expected", "listed"),
+    [
+        ("package example\n\nvar answer = 42\n", 0, False),
+        ("package example\nvar answer=42\n", 1, True),
+        ("package example\nfunc {\n", 2, False),
+    ],
+)
+@pytest.mark.parametrize("changed_files", [False, True], ids=["ci", "hook"])
+@pytest.mark.parametrize(
+    "filename", ["example.go", ".example.go"], ids=["visible", "hidden"]
+)
+def test_2875_gofmt_check_rejects_unformatted_sources(
+    tmp_path: Path,
+    source: str,
+    expected: int,
+    listed: bool,
+    changed_files: bool,
+    filename: str,
+) -> None:
+    root = WORKFLOWS.parents[1]
+    script = tmp_path / "scripts" / "ci_gofmt.py"
+    script.parent.mkdir()
+    shutil.copyfile(root / "scripts" / "ci_gofmt.py", script)
+    go_file = tmp_path / "daemon" / "internal" / filename
+    go_file.parent.mkdir(parents=True)
+    go_file.write_bytes(source.encode("utf-8"))
+    before = go_file.read_bytes()
+    args = [str(go_file.relative_to(tmp_path))] if changed_files else []
+    result = subprocess.run(
+        [sys.executable, "scripts/ci_gofmt.py", *args],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected, result.stderr
+    assert (filename in result.stdout) is listed
+    assert go_file.read_bytes() == before
+
+
+def test_2875_gofmt_hook_and_go_job_use_the_shared_check() -> None:
+    root = WORKFLOWS.parents[1]
+    config = yaml.safe_load(
+        (root / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    )
+    hook = next(
+        hook
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+        if hook["id"] == "gofmt"
+    )
+    # contract: the hook must use Pixi's Go-bearing dev environment and shared checker.
+    assert shlex.split(hook["entry"]) == [
+        "pixi",
+        "run",
+        "-e",
+        "dev",
+        "-x",
+        "python",
+        "scripts/ci_gofmt.py",
+    ]
+    assert hook["language"] == "system"
+    assert hook.get("pass_filenames", True)
+    assert re.search(hook["files"], "daemon/internal/example.go")
+    assert re.search(hook["files"], "daemon/example.go")
+    assert not re.search(hook["files"], "other/example.go")
+    workflow = yaml.safe_load((WORKFLOWS / "gui-ci.yml").read_text(encoding="utf-8"))
+    assert "scripts/ci_gofmt.py" in workflow[True]["pull_request"]["paths"]
+    steps = workflow["jobs"]["checks"]["steps"]
+    setup = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/setup-gui"
+    )
+    check = next(
+        i for i, step in enumerate(steps) if step.get("name") == "Check Go formatting"
+    )
+    build = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name") == "Test and build wgsextractd"
+    )
+    assert setup < check < build
+    assert steps[check]["run"] == "python3 scripts/ci_gofmt.py"
+    assert steps[check]["working-directory"] == "."
 
 
 @pytest.mark.parametrize("result", ["skipped", "failure", "error", "empty"])
@@ -841,3 +931,260 @@ def test_weekly_pixi_refresh_sets_up_go_before_test_ci() -> None:
     )
     assert validate_idx is not None
     assert setup_idx is not None and setup_idx < validate_idx
+
+
+def test_sota10_workflow_hardening_rejects_injection_broad_perms_and_dangerous_checkout() -> (
+    None
+):
+    """SOTA-10: static workflow hardening catches template-injection,
+    excessive-permissions, dangerous-triggers, and missing Dependabot cooldowns."""
+    bad_injection = (
+        "on: pull_request\n"
+        "permissions: {}\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - run: echo ${{ github.event.pull_request.title }}\n"
+    )
+    assert any(
+        "template-injection" in err
+        for err in policy.validate_workflow(
+            Path(".github/workflows/t.yml"), bad_injection
+        )
+    )
+
+    good_env = (
+        "on: pull_request\n"
+        "permissions: {}\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - env:\n"
+        "          TITLE: ${{ github.event.pull_request.title }}\n"
+        '        run: echo "$TITLE"\n'
+    )
+    assert policy.validate_workflow(Path(".github/workflows/t.yml"), good_env) == []
+
+    bad_perms = (
+        "on: push\n"
+        "permissions: write-all\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - run: echo ok\n"
+    )
+    assert any(
+        "excessive-permissions" in err
+        for err in policy.validate_workflow(Path(".github/workflows/t.yml"), bad_perms)
+    )
+
+    bad_prt = (
+        "on:\n"
+        "  pull_request_target:\n"
+        "permissions: {}\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+        "        with:\n"
+        "          ref: ${{ github.event.pull_request.head.sha }}\n"
+        "          persist-credentials: false\n"
+    )
+    assert any(
+        "dangerous-triggers" in err
+        for err in policy.validate_workflow(Path(".github/workflows/t.yml"), bad_prt)
+    )
+
+    bad_dependabot = (
+        "version: 2\n"
+        "updates:\n"
+        "  - package-ecosystem: pip\n"
+        "    directory: /\n"
+        "    schedule:\n"
+        "      interval: weekly\n"
+    )
+    assert any(
+        "cooldown.default-days" in err
+        for err in policy.validate_dependabot(
+            Path(".github/dependabot.yml"), bad_dependabot
+        )
+    )
+
+
+def test_ci12_app_release_watch_polls_daily_as_backstop() -> None:
+    """CI-12: release.yml triggers app_release_watch.yml directly, so its cron
+    is a daily backstop rather than an hourly poll."""
+    workflow = yaml.safe_load(
+        (WORKFLOWS / "app_release_watch.yml").read_text(encoding="utf-8")
+    )
+    crons = [item["cron"] for item in workflow[True]["schedule"]]
+    assert crons
+    for expr in crons:
+        minute, hour, *_ = expr.split()
+        assert hour != "*", f"app_release_watch.yml should not poll hourly: {expr!r}"
+
+
+def test_2786_scan_cache_is_pr_only_but_queue_still_routes() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["changes"]["steps"]
+    cache_steps = [
+        step
+        for step in steps
+        if step.get("with", {}).get("path") == "out/ci-scan-cache"
+    ]
+    assert len(cache_steps) == 2
+    for step in cache_steps:
+        conditions = [part.strip() for part in step.get("if", "").split("&&")]
+        assert "github.event_name == 'pull_request'" in conditions
+        assert "||" not in step["if"]
+    route = next(step for step in steps if step.get("id") == "diff")
+    assert "if" not in route
+    assert "--queue" in route["run"]
+
+
+def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes(
+    tmp_path: Path,
+) -> None:
+    """Every --certified platform literal passed by pr_ci.yml must be accepted by
+    scripts/ci_changes.py (regression for linux_arm64 vs linux-arm64)."""
+    from scripts.ci_certifications import PLATFORMS
+
+    workflow = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["changes"]["steps"]
+    diff_step = next(step for step in steps if step.get("id") == "diff")
+    run_script = str(diff_step["run"])
+
+    certified = re.findall(
+        r'if \[ "\$CERT_[A-Z0-9_]+" = true \]; then flags\+\=\(([^)]+)\); fi',
+        run_script,
+    )
+    assert set(certified) == {
+        "generic",
+        "linux-x64",
+        "macos-arm64",
+        "windows-x64",
+        "linux-arm64",
+    }
+    valid_choices = {*PLATFORMS, "generic"}
+    assert set(certified) <= valid_choices
+
+    # Parser acceptance needs a real CLI and git diff, not the full source tree.
+    root = tmp_path / "repo"
+    root.mkdir()
+    stage_router(root)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=CI",
+            "-c",
+            "user.email=ci@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base",
+        ],
+        cwd=root,
+        check=True,
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/ci_changes.py",
+            "--base",
+            "HEAD",
+            "--head",
+            "HEAD",
+            "--ready",
+            "--certified",
+            *certified,
+            "--print-tests",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_2297_only_observation_producer_enables_context_coverage() -> None:
+    context_steps = set()
+    for path in WORKFLOWS.glob("*.yml"):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in workflow["jobs"].items():
+            for step in job.get("steps", []):
+                command = step.get("run", "")
+                if "--cov-context" in command or "coverage-impact.ini" in command:
+                    context_steps.add((path.name, job_name, step.get("id")))
+    # Contract: only the trusted backstop's regular pytest may trace contexts.
+    assert context_steps == {("os_tests.yml", "test", "regular-pytest")}
+
+
+def test_2841_ubuntu_nightly_runs_real_caller_stand_ins() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))
+    step = next(
+        step
+        for step in workflow["jobs"]["test"]["steps"]
+        if step.get("id") == "regular-pytest"
+    )
+    run = step["run"]
+    assert (
+        'if [ "$OS" = ubuntu ] && [ "$EVENT" = schedule ]; then\n  args+=(--real-stand-ins)'
+        in run
+    )
+    assert '"${args[@]}"' in run
+
+
+@pytest.mark.parametrize("event", ["schedule", "pull_request"])
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None, reason="Ubuntu workflow shell"
+)
+def test_2841_ubuntu_nightly_replay_preserves_originating_stand_in_mode(
+    event: str,
+    tmp_path: Path,
+) -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["test"]["steps"]
+    regular = next(step for step in steps if step.get("id") == "regular-pytest")
+    attribution = next(
+        step
+        for step in steps
+        if step.get("name") == "Attribute failed daily Linux tests"
+    )
+    output = tmp_path / "github-output"
+    environment = {
+        **os.environ,
+        "OS": "ubuntu",
+        "EVENT": event,
+        "TRUSTED_FULL_MAIN": "false",
+        "GITHUB_OUTPUT": str(output),
+    }
+    subprocess.run(
+        ["bash", "-ec", regular["run"].split("main_cache=(", 1)[0]],
+        env=environment,
+        check=True,
+    )
+    mode = dict(line.split("=", 1) for line in output.read_text().splitlines())[
+        "stand-in-mode"
+    ]
+    assert (
+        attribution["env"]["REAL_STAND_INS"]
+        == "${{ steps.regular-pytest.outputs.stand-in-mode == 'subprocess' }}"
+    )
+    result = subprocess.run(
+        ["bash", "-ec", 'pixi() { printf "%s\\n" "$@"; };\n' + attribution["run"]],
+        env={**environment, "REAL_STAND_INS": str(mode == "subprocess").lower()},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "scripts.ci_impact_backstop" in result.stdout.splitlines()
+    assert ("--real-stand-ins" in result.stdout.splitlines()) == (event == "schedule")

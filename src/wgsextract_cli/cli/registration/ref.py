@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from functools import wraps
 
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
-from wgsextract_cli.api._ref_genomes import (
+from wgsextract_cli.api._specs.ref import (
     RefCheckParams,
     RefGetParams,
     RefIndexParams,
@@ -15,277 +13,36 @@ from wgsextract_cli.api._ref_genomes import (
     RefRemoveParams,
     RefStatusParams,
 )
-from wgsextract_cli.api._ref_recheck import RefRecheckParams
-from wgsextract_cli.api._ref_resources import (
-    RefAlphamissenseParams,
-    RefCaddParams,
-    RefClinvarParams,
-    RefDbsnpParams,
-    RefGerpParams,
-    RefGnomadParams,
-    RefGtexParams,
-    RefPharmgkbParams,
-    RefPhylopParams,
-    RefRevelParams,
-    RefSpliceaiParams,
-)
-from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
-from wgsextract_cli.api._specs.ref import (
-    RefAadrParams,
-    RefAncestryParams,
-    RefBootstrapParams,
-    RefCytobandsParams,
-    RefGeneMapParams,
-    RefGnomadSvParams,
-    RefHaplogrepParams,
-    RefImputationParams,
-    RefMicroarrayTargetsParams,
-    RefRegulatoryParams,
-    RefSomalierParams,
-    RefYleafParams,
-)
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.ref import CLI_HELP
-from wgsextract_cli.core.utils import UsageError
 
-cmd_aadr = command_handler("wgsextract_cli.commands.ref.library_commands", "cmd_aadr")
-cmd_acmg_data = command_handler(
-    "wgsextract_cli.commands.ref.acmg_data", "cmd_acmg_data"
-)
-cmd_ancestry_reference = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_ancestry_reference"
-)
-cmd_yleaf_reference = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_yleaf_reference"
-)
-cmd_haplogrep_reference = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_haplogrep_reference"
-)
-cmd_bootstrap = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_bootstrap"
-)
 cmd_check = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_check")
-cmd_cytobands = command_handler(
-    "wgsextract_cli.commands.ref.cytobands", "cmd_cytobands"
-)
-cmd_regulatory = command_handler(
-    "wgsextract_cli.commands.ref.regulatory", "cmd_regulatory"
-)
-cmd_gtex = command_handler("wgsextract_cli.commands.ref.gtex", "cmd_gtex")
-cmd_gene_map = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_gene_map"
-)
 cmd_get = command_handler("wgsextract_cli.commands.ref.library_commands", "cmd_get")
-cmd_gnomad_sv = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_gnomad_sv"
-)
-cmd_imputation = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_imputation"
-)
 cmd_index = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_index")
 cmd_list = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_list")
-cmd_microarray_targets = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_microarray_targets"
-)
 cmd_ref_status = command_handler("wgsextract_cli.commands.ref.status", "cmd_ref_status")
-cmd_recheck = command_handler(
-    "wgsextract_cli.commands.ref.recheck", "run_recheck", RefRecheckParams
-)
 cmd_remove = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_remove"
 )
-cmd_somalier = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_somalier"
-)
-cmd_ybrowse = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_ybrowse"
-)
-RESOURCE_COMMANDS = (
-    (
-        RefClinvarParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands",
-            "run_clinvar",
-            RefClinvarParams,
-        ),
-    ),
-    (
-        RefDbsnpParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands",
-            "run_dbsnp",
-            RefDbsnpParams,
-        ),
-    ),
-    (
-        RefRevelParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands", "run_revel", RefRevelParams
-        ),
-    ),
-    (
-        RefPhylopParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands",
-            "run_phylop",
-            RefPhylopParams,
-        ),
-    ),
-    (
-        RefGnomadParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands",
-            "run_gnomad",
-            RefGnomadParams,
-        ),
-    ),
-    (
-        RefSpliceaiParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands",
-            "run_spliceai",
-            RefSpliceaiParams,
-        ),
-    ),
-    (
-        RefAlphamissenseParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands",
-            "run_alphamissense",
-            RefAlphamissenseParams,
-        ),
-    ),
-    (
-        RefPharmgkbParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands",
-            "run_pharmgkb",
-            RefPharmgkbParams,
-        ),
-    ),
-    (
-        RefCaddParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands", "run_cadd", RefCaddParams
-        ),
-    ),
-    (
-        RefGerpParams,
-        command_handler(
-            "wgsextract_cli.commands.ref.library_commands", "run_gerp", RefGerpParams
-        ),
-    ),
-)
 Handler = Callable[[argparse.Namespace], None]
-
-
-def _install_or_delete(func: Handler) -> Handler:
-    """These downloads are asked for explicitly: --install, or --delete."""
-
-    @wraps(func)
-    def handler(args: argparse.Namespace) -> None:
-        if args.install == args.delete:
-            raise UsageError("Give one of --install or --delete.")
-        func(args)
-
-    return handler
-
-
-_RESOURCE_HELP = {
-    "clinvar": "Download official ClinVar hg19/hg38 VCFs.",
-    "dbsnp": "Download NCBI dbSNP b151 common human rsIDs (~37M SNPs, VCF + offline rsID search index) for hg38 and hg19, or delete them.",
-    "revel": "Download REVEL hg19/hg38 pathogenicity scores.",
-    "phylop": "Download UCSC PhyloP 100-way bigWig (~10 GB).",
-    "gnomad": "Download gnomAD population allele frequencies.",
-    "spliceai": "Download SpliceAI scores for hg38 (Ensembl, MANE SNVs); index a manual hg19 download.",
-    "alphamissense": "Download AlphaMissense scores for hg19 and hg38.",
-    "pharmgkb": "Download PharmGKB annotations.",
-    "cadd": CLI_HELP["cmd_ref-cadd"],
-    "gerp": CLI_HELP["cmd_ref-gerp"],
-}
 
 
 def register(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     base_parser: argparse.ArgumentParser,
 ) -> None:
-    parser = subparsers.add_parser("ref", help="Reference Data Management commands.")
+    parser = subparsers.add_parser("ref", help="Reference Genome Management commands.")
     ref_subs = parser.add_subparsers(dest="ref_cmd", required=True)
 
     def add(
-        name: str, cls: type[Params] | None, func: Handler, help: str
+        name: str, cls: type[Params], func: Handler, help: str
     ) -> argparse.ArgumentParser:
         sub = ref_subs.add_parser(name, parents=[base_parser], help=help)
-        if name in (
-            "aadr",
-            "ybrowse",
-            "somalier",
-            "ancestry",
-            "yleaf",
-            "haplogrep",
-            "gnomad-sv",
-            "imputation",
-        ):
-            sub.add_argument("--install", action="store_true", help="Install it.")
-            func = _install_or_delete(func)
-        if cls is not None:
-            add_arguments(sub, cls)
+        add_arguments(sub, cls)
         sub.set_defaults(func=func)
         return sub
 
-    add(
-        "aadr",
-        RefAadrParams,
-        cmd_aadr,
-        "Explicitly fetch the hash-pinned CC0 AADR v66.p1 2M SNP panel.",
-    )
-    add(
-        "ybrowse",
-        RefYbrowseParams,
-        cmd_ybrowse,
-        "Explicitly install a verified, sites-only GRCh38 yBrowse snapshot.",
-    )
-    add(
-        "somalier",
-        RefSomalierParams,
-        cmd_somalier,
-        "Explicitly fetch somalier's hash-pinned sites and 1000 Genomes sketches for ancestry relate.",
-    )
-    add(
-        "ancestry",
-        RefAncestryParams,
-        cmd_ancestry_reference,
-        "Fetch the hash-pinned ancestry reference for ancestry admixture.",
-    )
-    add(
-        "yleaf",
-        RefYleafParams,
-        cmd_yleaf_reference,
-        "Fetch hash-pinned Yleaf Y-DNA trees and prediction tables for lineage y.",
-    )
-    add(
-        "haplogrep",
-        RefHaplogrepParams,
-        cmd_haplogrep_reference,
-        "Fetch hash-pinned Haplogrep 3 mtDNA trees for lineage mt.",
-    )
-    add(
-        "gnomad-sv",
-        RefGnomadSvParams,
-        cmd_gnomad_sv,
-        "Explicitly fetch hash-pinned gnomAD SV tables for annotate gnomad-sv.",
-    )
-    add(
-        "imputation",
-        RefImputationParams,
-        cmd_imputation,
-        "Explicitly install the hash-pinned GRCh38 imputation panel, per chromosome.",
-    )
     add("list", RefListParams, cmd_list, CLI_HELP["cmd_ref-list"])
-    add("get", RefGetParams, cmd_get, CLI_HELP["cmd_ref-get"])
-    add("remove", RefRemoveParams, cmd_remove, CLI_HELP["cmd_ref-remove"])
-    add("index", RefIndexParams, cmd_index, CLI_HELP["cmd_ref-index"])
-    add("check", RefCheckParams, cmd_check, CLI_HELP["cmd_ref-check"])
     status = add(
         "status",
         RefStatusParams,
@@ -297,46 +54,7 @@ def register(
         action="store_true",
         help="Compact values JSON for the GUI.",
     )
-    add(
-        "recheck",
-        RefRecheckParams,
-        cmd_recheck,
-        "Compare the resource releases result manifests recorded with the newest: from --answers FILE, or ask NCBI with --online. Downloads and reruns nothing.",
-    )
-    add("gene-map", RefGeneMapParams, cmd_gene_map, CLI_HELP["cmd_ref-gene-map"])
-    add(
-        "cytobands",
-        RefCytobandsParams,
-        cmd_cytobands,
-        "Validate installed hg19/hg38 UCSC cytobands; download missing data only with --download.",
-    )
-    add(
-        "regulatory",
-        RefRegulatoryParams,
-        cmd_regulatory,
-        "Check, download or import the GRCh38 SCREEN cCRE track.",
-    )
-    add("gtex", RefGtexParams, cmd_gtex, "Check or download the GTEx v10 eQTL track.")
-    for cls, run in RESOURCE_COMMANDS:
-        name = cls.COMMAND.removeprefix("ref ")
-        add(name, cls, run, _RESOURCE_HELP[name])
-    add(
-        "bootstrap",
-        RefBootstrapParams,
-        cmd_bootstrap,
-        "Download and initialize the reference library bootstrap.",
-    )
-    add(
-        "acmg-data",
-        RefAcmgDataParams,
-        cmd_acmg_data,
-        "Prepare fastVEP's ACMG databases, region tracks and Ensembl GFF3; "
-        "fetch public sources only with --download.",
-    )
-    add(
-        "microarray-targets",
-        RefMicroarrayTargetsParams,
-        cmd_microarray_targets,
-        "Check the microarray targets reference bootstrap v1 ships, or delete "
-        "the targets older releases built in the library.",
-    )
+    add("get", RefGetParams, cmd_get, CLI_HELP["cmd_ref-get"])
+    add("check", RefCheckParams, cmd_check, CLI_HELP["cmd_ref-check"])
+    add("index", RefIndexParams, cmd_index, CLI_HELP["cmd_ref-index"])
+    add("remove", RefRemoveParams, cmd_remove, CLI_HELP["cmd_ref-remove"])

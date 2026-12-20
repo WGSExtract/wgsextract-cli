@@ -104,7 +104,7 @@ func IsCacheOrDigest(name string) bool {
 }
 
 // IsCategory reports whether a directory name describes contents, provenance,
-// or processing rather than a person, matching library_people.py:is_category().
+// or processing rather than a person.
 func IsCategory(name string) bool {
 	key := FolderKey(name)
 	if key == "" {
@@ -116,7 +116,7 @@ func IsCategory(name string) bool {
 	return categoryPatternRe.MatchString(key) || cacheOrDigestRe.MatchString(key)
 }
 
-// UnownedProcessingFolder matches library_people.py:unowned_processing_folder().
+// UnownedProcessingFolder reports whether a directory name is an unowned processing folder.
 func UnownedProcessingFolder(name string) bool {
 	if IsCacheOrDigest(name) {
 		return true
@@ -125,15 +125,14 @@ func UnownedProcessingFolder(name string) bool {
 	return ok
 }
 
-// IsPeopleContainer matches library_people.py:is_people_container().
+// IsPeopleContainer reports whether folderPath is a container holding per-person folders.
 func IsPeopleContainer(folderPath string) bool {
 	_, ok := peopleContainers[FolderKey(filepath.Base(folderPath))]
 	return ok
 }
 
 // PersonFolder returns the nearest ancestor from folder up to root that names
-// a person, or ("", false) when every candidate is a category folder,
-// matching library_people.py:person_folder().
+// a person, or ("", false) when every candidate is a category folder.
 func PersonFolder(folder, root string) (string, bool) {
 	cleanFolder := filepath.Clean(folder)
 	cleanRoot := filepath.Clean(root)
@@ -178,7 +177,7 @@ func PersonFolder(folder, root string) (string, bool) {
 }
 
 // DisplayName formats a person folder name for display (e.g. "ken-mcdonald" -> "Ken McDonald"),
-// preserving names that already contain mixed case, matching library_people.py:display_name().
+// preserving names that already contain mixed case.
 func DisplayName(folder string) string {
 	words := strings.Fields(separatorsRe.ReplaceAllString(folder, " "))
 	if len(words) == 0 {
@@ -220,26 +219,56 @@ func capitalizeWord(word string) string {
 // IsReferenceFolder reports whether dirFD (named folderName) is a reference library
 // or raw template folder using strictly confined child-stat lookups (no symlinks followed).
 func IsReferenceFolder(dirFD *os.File, folderName string) bool {
+	isRef, _, _ := isReferenceFolderChecked(dirFD, folderName, nil)
+	return isRef
+}
+
+// isReferenceFolderChecked is like IsReferenceFolder, except it calls allowChild(childName)
+// before statting any child marker ("genomes", "downloads", "ref", "microarray").
+// If allowChild returns (false, nil), that child is not statted and blocked=true is returned.
+func isReferenceFolderChecked(
+	dirFD *os.File,
+	folderName string,
+	allowChild func(childName string) (bool, error),
+) (isRef bool, blocked bool, err error) {
 	key := FolderKey(folderName)
 	if key == "raw_file_templates" {
-		return true
+		return true, false, nil
 	}
 	if _, ok := referenceFolderNames[key]; !ok {
-		return false
+		return false, false, nil
 	}
 	if dirFD == nil {
-		return false
+		return false, false, nil
 	}
-	genomesMeta, err := confined.StatChildNoFollow(dirFD, "genomes")
-	if err != nil || !genomesMeta.IsDir || genomesMeta.IsSymlink {
-		return false
-	}
-	for _, marker := range []string{"downloads", "ref", "microarray"} {
-		if m, err := confined.StatChildNoFollow(dirFD, marker); err == nil && m.IsDir && !m.IsSymlink {
-			return true
+	if allowChild != nil {
+		ok, aerr := allowChild("genomes")
+		if aerr != nil {
+			return false, false, aerr
+		}
+		if !ok {
+			return false, true, nil
 		}
 	}
-	return false
+	genomesMeta, serr := confined.StatChildNoFollow(dirFD, "genomes")
+	if serr != nil || !genomesMeta.IsDir || genomesMeta.IsSymlink {
+		return false, false, nil
+	}
+	for _, marker := range []string{"downloads", "ref", "microarray"} {
+		if allowChild != nil {
+			ok, aerr := allowChild(marker)
+			if aerr != nil {
+				return false, false, aerr
+			}
+			if !ok {
+				return false, true, nil
+			}
+		}
+		if m, merr := confined.StatChildNoFollow(dirFD, marker); merr == nil && m.IsDir && !m.IsSymlink {
+			return true, false, nil
+		}
+	}
+	return false, false, nil
 }
 
 // MayBeHeaderTemplate reports whether a file in parentName is named like a shipped
@@ -318,8 +347,8 @@ func sexEvidenceSupported(s LibrarySex) bool {
 	return (s.Value == "Male" || s.Value == "Female") && (s.Declared || s.Confidence != "low")
 }
 
-// SummarizePersonSex computes person-level sex evidence across a person's files,
-// matching combine_sex() in quick_sex.py and summarize_person_sex() in library_sex.py.
+// SummarizePersonSex computes person-level sex evidence across a person's files
+// (using the combine_sex rules from src/wgsextract_cli/core/quick_sex.py).
 func SummarizePersonSex(person *LibraryPerson) {
 	if person == nil {
 		return

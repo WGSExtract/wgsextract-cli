@@ -8,14 +8,18 @@
   it against the sex already recorded for the file.
 - **Are these samples from relatives?** It estimates the relatedness of every pair
   of inputs: about 1 for the same person, 0.5 for parent and child or full
-  siblings, 0.25 for second-degree relatives and about 0 for unrelated people.
+  siblings, 0.25 for second-degree relatives, ~0.125 for third-degree
+  relatives (such as first cousins), and about 0 for unrelated people.
+  somalier's ~17,800-SNP kinship estimate is reliable out to about
+  **third-degree** relatives; detecting fourth-degree and more distant
+  relationships requires an IBD-segment method beside somalier.
 - **Which continental group?** It predicts one of the five 1000 Genomes
   superpopulations (AFR, AMR, EAS, EUR, SAS). This is a coarse continental
   estimate, not an ancestry breakdown.
 
 ```sh
 pixi install -e somalier                 # once: the optional somalier tool
-wgsextract ref somalier --install        # once: sites and 1000 Genomes sketches (~85 MB)
+wgsextract data get somalier        # once: sites and 1000 Genomes sketches (~85 MB)
 wgsextract ancestry relate me.cram
 wgsextract ancestry relate child.cram mother.cram father.cram --ped trio.ped
 wgsextract ancestry relate me.cram somalier/cousin.somalier
@@ -87,7 +91,7 @@ In `--outdir`, else beside the first input (for sketches in an earlier run's
 
 | Code | Meaning |
 | :--- | :--- |
-| `sex_mismatch` | somalier's sex disagrees with the sex recorded for the file: your override, a sex detected earlier, or for a BAM its chrX/chrY read counts (a CRAM is compared only once `info` or another command has recorded its sex) |
+| `sex_mismatch` | somalier's sex disagrees with the sex recorded for the file: your override, a sex detected earlier, or for a BAM its chrX/chrY read counts (a CRAM is compared only once `inspect` or another command has recorded its sex) |
 | `vcf_called_sites_only` | A VCF sample isn't a whole-genome variant call set: its pairs are `uncertain` |
 | `same_person` | Two inputs are the same person |
 | `relationship_mismatch` | With `--ped`: a pair is more than 0.1 away from the relatedness the pedigree implies, for example a swapped file |
@@ -106,7 +110,7 @@ The sex and superpopulation of each BAM or CRAM are recorded in its
 
 ## Resources and licences
 
-`ref somalier --install` downloads, and checks against pinned SHA-256
+`data get somalier` downloads, and checks against pinned SHA-256
 digests:
 
 - somalier's sites files (MIT), from the brentp/somalier release attachments;
@@ -117,7 +121,7 @@ digests:
   Brent Pedersen).
 
 They go in `<library>/somalier/`. Each sketch's SHA-256 is recorded when the
-archive is unpacked and checked before every use (well under a second); `ref somalier --delete` removes them.
+archive is unpacked and checked before every use (well under a second); `data remove somalier` removes them.
 Ancestry runs when they are installed, unless `--sites` gives another panel
 (`--no-ancestry` skips it).
 

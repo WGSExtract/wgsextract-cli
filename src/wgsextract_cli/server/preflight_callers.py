@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.vcf_specs.calling import (
+from wgsextract_cli.api._specs.call_variants import (
+    CallCnvParams,
     CallSmallParams,
     CallSvParams,
     VcfClair3Params,
@@ -116,12 +117,12 @@ def caller_diagnostics(
 ) -> list[Diagnostic]:
     """Use the CLI's caller/backend probes without launching a variant call."""
     options = Namespace(**params.to_dict(), _command=params.COMMAND)
-    tools = command_tools(options)
     if isinstance(params, CallSmallParams):
         params = params.backend_params()
     reads = next(iter(checked.get("input", ())), None)
     issues = []
     with read_scope.limited_to(guard.allows):
+        tools = command_tools(options)
         if isinstance(params, VcfGatkParams) and params.gpu:
             from wgsextract_cli.core.parabricks import verify_parabricks
 
@@ -189,6 +190,45 @@ def caller_diagnostics(
                     )
                 else:
                     tools.append("delly")
+        elif isinstance(params, CallCnvParams):
+            from wgsextract_cli.commands.call.structural import (
+                _validate_cnvpytor_bin_size,
+            )
+            from wgsextract_cli.core.utils import UsageError
+
+            if params.pacbio and params.ont:
+                issues.append(
+                    _issue(
+                        "caller_input_incompatible",
+                        "input",
+                        "--pacbio and --ont cannot be combined.",
+                    )
+                )
+            elif (
+                params.pacbio or params.ont or params.long_read
+            ) and params.caller in ("delly", "cnvpytor"):
+                flag = (
+                    "--pacbio"
+                    if params.pacbio
+                    else "--ont"
+                    if params.ont
+                    else "--long-read"
+                )
+                issues.append(
+                    _issue(
+                        "caller_input_incompatible",
+                        "caller",
+                        f"{flag} selects the long-read CNV caller (spectre) "
+                        f"and cannot be combined with --caller {params.caller}.",
+                    )
+                )
+            if params.caller == "cnvpytor" and params.bin_size is not None:
+                try:
+                    _validate_cnvpytor_bin_size(params.bin_size)
+                except UsageError as error:
+                    issues.append(
+                        _issue("caller_input_incompatible", "bin_size", str(error))
+                    )
     return issues + _tool_diagnostics(tools, options)
 
 

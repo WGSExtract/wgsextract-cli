@@ -30,7 +30,7 @@ var credentialFileMode = parsePolicyFileMode(policy.Default().Limits.Auth.Creden
 // simulate directory fsync failures during durable revocation and marker writes.
 var syncDirectoryFn = syncDirectory
 
-// RemoteAccessConfig mirrors RemoteAccessConfig in gui/app/web/src/server/remote-access-config.ts.
+// RemoteAccessConfig stores persisted [remote_access] settings from config.toml.
 type RemoteAccessConfig struct {
 	Enabled      bool
 	PasswordHash string
@@ -126,7 +126,7 @@ func extractStringList(raw any) []string {
 }
 
 // WriteRemoteAccessConfig atomically updates the [remote_access] section in configFilePath
-// while holding the shared canonical-target settings lock (matching settings-lock.ts and file_lock.py),
+// while holding the shared canonical-target settings lock (shared with src/wgsextract_cli/core/file_lock.py),
 // preserving symlinks, unrelated tables, and arrays-of-tables. Refuses to overwrite malformed TOML.
 // When enabled is true, the file mode is enforced to 0600 on non-Windows systems.
 func WriteRemoteAccessConfig(configFilePath string, enabled bool, passwordHash string) error {

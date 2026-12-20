@@ -484,6 +484,8 @@ def test_cfasta_header_tag_discloses_index_without_cfa_suffix(
     [
         ("inspect", {"verify_md5": True}, "hg38.fa", "sample.cfa"),
         ("consensus/to-gvcf", {}, "hg38.fa", "sample.cfa"),
+        ("consensus/hfasta", {"target": "mt"}, "hg38.fa", "sample.cfa"),
+        ("consensus/hfasta", {"target": "mt"}, "hg38.fa.fai", "sample.fa"),
         ("microarray/make", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.cfa"),
         ("microarray/make", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.txt"),
         ("lineage/y-private", {}, "hg38.fa", "sample.cfa"),

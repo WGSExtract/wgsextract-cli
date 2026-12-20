@@ -26,7 +26,7 @@ from tests.server_helpers import work as work
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
-from wgsextract_cli.commands import _extract_hirisplex as export
+from wgsextract_cli.commands.report import hirisplex as export
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.hirisplex_panel import PANEL, Marker

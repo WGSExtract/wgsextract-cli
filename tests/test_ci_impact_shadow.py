@@ -70,6 +70,12 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_impact_symbols",
         "ci_run_tests",
         "ci_scan_cache",
+        "_ci_select_ast",
+        "_ci_select_cli_groups",
+        "_ci_select_constants",
+        "_ci_select_graph",
+        "_ci_select_scan",
+        "_ci_select_verifiers",
         "ci_select_tests",
         "ci_test_cache",
         "ci_test_dependencies",
@@ -333,8 +339,8 @@ def test_selection_keeps_observed_interface_users(
     src = "src/wgsextract_cli/info.py"
     target = tmp_path / src
     target.parent.mkdir(parents=True)
-    caller = "src/wgsextract_cli/commands/lookup.py"
-    (tmp_path / caller).parent.mkdir()
+    caller = "src/wgsextract_cli/commands/lookup/variant.py"
+    (tmp_path / caller).parent.mkdir(parents=True)
     default = edit == "changed external default"
     target.write_text(
         "VALUE = 1\n" if default else "def lookup():\n    return 1\n", encoding="utf-8"

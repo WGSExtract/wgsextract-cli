@@ -31,7 +31,7 @@ from tests.tool_version_cache import (
 )
 from wgsextract_cli import api
 from wgsextract_cli.api.reads import ReadsRealignParams
-from wgsextract_cli.commands import realign
+from wgsextract_cli.commands.reads import realign
 from wgsextract_cli.core import dependency_checks
 from wgsextract_cli.core.dependencies import (
     clear_tool_caches,

@@ -92,6 +92,8 @@ export const batchText = {
   },
   download: (parts: string) => message("next.batch.download", { parts }),
   downloadPart: (files: string, origins: string) => message("next.batch.downloadPart", { files, origins }),
+  downloadPartInto: (files: string, origins: string, folders: string) =>
+    message("next.batch.downloadPartInto", { files, origins, folders }),
   get missingData() {
     return message("next.batch.missingData");
   },

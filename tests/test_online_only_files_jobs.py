@@ -25,7 +25,7 @@ from tests.online_only_helpers import (
 )
 from tests.server_preflight_client import _serve
 from tests.server_preflight_helpers import estimate_adapter
-from wgsextract_cli.api._specs.extract import ReadsExtractParams
+from wgsextract_cli.api._specs.reads.extract import ReadsExtractParams
 from wgsextract_cli.core import quick_sex
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.paths import (
@@ -615,3 +615,41 @@ def test_2181_reads_extract_online_only_bed_admission_and_controls(
         assert preset_entries.entries == ()
 
         assert attempts == []
+
+
+def test_consensus_hfasta_discovers_online_only_dfasta_header_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.api._specs.consensus import ConsensusHfastaParams
+
+    library = tmp_path / "ref"
+    library.mkdir()
+    ref_fa = library / "hg38.fa"
+    ref_fa.write_bytes(b">chrM\nACGTACGTAC\n")
+    ref_fai = library / "hg38.fa.fai"
+    ref_fai.write_bytes(b"chrM\t10\t6\t10\t11\n")
+
+    for input_name, offline_target in (
+        ("sample.dfna", ref_fa),
+        ("sample.fa", ref_fai),
+    ):
+        source = tmp_path / input_name
+        source.write_text(
+            ">chrM [LN=10] [M5=45aff2fecf7615d56bc0567dffab9fa8] "
+            "[format=wgse-diploid-fasta/1] [assembly_type=diploid] [reference=hg38]\n"
+            "ACGTACGTAC\n",
+            encoding="ascii",
+            newline="\n",
+        )
+        monkeypatch.setattr(
+            "wgsextract_cli.server.online_only_inputs.is_cloud_offline_path",
+            lambda p, target=offline_target: Path(p).resolve() == target.resolve(),
+        )
+        params = ConsensusHfastaParams(input=source, target="mt", ref=library)
+        entries = online_only_input_entries(
+            "consensus/hfasta",
+            params,
+            {"input": str(source), "target": "mt", "ref": str(library)},
+            None,
+        )
+        assert entries.entries == (("ref", offline_target),)

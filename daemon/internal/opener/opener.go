@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// DefaultImmediateFailureWindow matches system-browser.ts's 500ms grace window
+	// DefaultImmediateFailureWindow is the 500ms grace window
 	// for catching immediate launcher spawn/exit errors without waiting for long-lived apps.
 	DefaultImmediateFailureWindow = 500 * time.Millisecond
 )
@@ -276,8 +276,7 @@ func OpenURL(ctx context.Context, rawURL string, opts Options) error {
 	return Launch(ctx, cmd, opts)
 }
 
-// ResultPaths tracks a bounded FIFO set of absolute file paths authorized for open/reveal,
-// mirroring ResultPaths in gui/app/web/src/server/result-paths.ts.
+// ResultPaths tracks a bounded FIFO set of absolute file paths authorized for open/reveal.
 type ResultPaths struct {
 	mu    sync.Mutex
 	order []string

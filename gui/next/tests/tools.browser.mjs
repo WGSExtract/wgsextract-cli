@@ -148,6 +148,9 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
   const operation = {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "reads/merge",
     kind: "job",
     params: {
@@ -174,6 +177,9 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
   const recipes = ["call/all", "call/small", "call/sv", "call/cnv"].map((op) => ({
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op,
     kind: "job",
     params: { properties: { input: { type: "string", format: "path" } } },
@@ -332,7 +338,15 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
   const describe = Object.fromEntries(
     cases.map(([, op, , , fields]) => [
       op,
-      { op, kind: "job", destructive: op === "vcf/unindex", params: { properties: { ...fields, outdir: path } } },
+      {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
+        op,
+        kind: "job",
+        destructive: op === "vcf/unindex",
+        params: { properties: { ...fields, outdir: path } },
+      },
     ])
   );
   const chunks = [cases.slice(0, 4), cases.slice(4)];
@@ -443,6 +457,9 @@ test(
         ? route.fulfill({ status: 202, json: { id: `relatedness-${++relatednessRuns}` } })
         : route.fulfill({
             json: {
+              summary: "Fixture operation",
+              certification: "Tested",
+              command: "fixture",
               op: "ancestry/relate",
               kind: "job",
               params: {
@@ -616,6 +633,10 @@ async function coverageFixture(page, { status = "ready" } = {}) {
   const describe = (op) =>
     op === coverage
       ? {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op,
           params: {
             required: [],
@@ -638,6 +659,10 @@ async function coverageFixture(page, { status = "ready" } = {}) {
           },
         }
       : {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op,
           params: {
             required: ["input"],
@@ -752,6 +777,9 @@ test(
     await page.route("**/v1/ops/reads/index", (route) =>
       route.fulfill({
         json: {
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "reads/index",
           kind: "job",
           params: {
@@ -852,18 +880,33 @@ test(
     const jobs = new Map();
     let count = 0;
     let stops = 0;
-    let cannotRefresh = false;
+    let listUnavailable = false;
     let logRequests = 0;
     const releaseLog = Promise.withResolvers();
+    const recorded = "wgsextract --network off qc coverage --quick --input '/resolved/reads file.bam'";
     await page.route(`**/v1/ops/${coverage}`, (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       const id = `sample-${++count}`;
       const created = new Date(Date.now() - 10_000).toISOString();
-      const job = { id, op: coverage, status: "running", started: created, created };
+      const invocation = { shell: "posix", command: recorded };
+      const job = { id, op: coverage, status: "running", started: created, created, invocation };
       jobs.set(id, job);
       return route.fulfill({ status: 202, json: job });
     });
-    await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
+    // #2785: the strip follows the shared jobs store, so job state arrives through the
+    // global event stream and the jobs list instead of per-job polls.
+    await page.route("**/v1/jobs?detail=1", (route) =>
+      listUnavailable ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { jobs: [...jobs.values()] } })
+    );
+    const frames = [];
+    await page.route("**/v1/jobs/events", (route) =>
+      route.fulfill({ contentType: "text/event-stream", body: frames.splice(0).join("") })
+    );
+    const sendFrame = async (type, data) => {
+      frames.push(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+      await advanceJobPoll(page, url, "/v1/jobs/events", 5_000);
+    };
+    const advanceJobsList = () => advanceJobPoll(page, url, "/v1/jobs", 5_000);
     await page.route(/\/v1\/jobs\/sample-\d+(?:\/log\?.*)?$/, async (route) => {
       const path = new URL(route.request().url()).pathname;
       const id = path.split("/")[3];
@@ -879,8 +922,6 @@ test(
         stops++;
         job.status = "cancelled";
         job.finished = new Date().toISOString();
-      } else if (cannotRefresh) {
-        return route.fulfill({ status: 503, json: {} });
       }
       return route.fulfill({ json: job });
     });
@@ -920,10 +961,9 @@ test(
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const recorded = "wgsextract --network off qc coverage --quick --input '/resolved/reads file.bam'";
-    jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
-    jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
-    await advanceJobPoll(page, url, "/v1/jobs/sample-1", 1_200);
+    const progress = { fraction: 0.5, fraction_scope: "job" };
+    jobs.get("sample-1").progress = progress;
+    await sendFrame("progress", { job_id: "sample-1", op: coverage, seq: 1, progress });
     await strip.getByText("50%", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(
       await nav.getByRole("progressbar").count(),
@@ -934,7 +974,7 @@ test(
     jobs.get("sample-1").status = "succeeded";
     jobs.get("sample-1").finished = new Date().toISOString();
     jobs.get("sample-1").result = { metrics: { ard_mapped: 29.4 } };
-    await advanceJobPoll(page, url, "/v1/jobs/sample-1", 1_200);
+    await sendFrame("status", { job_id: "sample-1", op: coverage, status: "succeeded" });
     await status.getByText("Done", { exact: true }).waitFor();
     await status.getByText(/29.4× mean depth/).waitFor();
     await strip.getByRole("link", { name: "View result" }).waitFor();
@@ -949,19 +989,17 @@ test(
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByRole("progressbar").waitFor();
     assert.equal(await nav.getByRole("progressbar").count(), 0);
-    cannotRefresh = true;
-    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 1_200);
+    listUnavailable = true;
+    await advanceJobsList();
     await status.getByText("Could not refresh job status").waitFor();
-    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
     assert.equal(await strip.getByRole("progressbar").count(), 0);
-    cannotRefresh = false;
-    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 2_500);
+    listUnavailable = false;
+    await advanceJobsList();
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByRole("progressbar").waitFor();
-    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor({ state: "hidden" });
     jobs.get("sample-2").status = "failed";
     jobs.get("sample-2").error = { message: "Could not read the alignment." };
-    await advanceJobPoll(page, url, "/v1/jobs/sample-2", 1_200);
+    await advanceJobsList();
     await status.getByText("Failed", { exact: true }).waitFor();
     await status.getByText("Could not read the alignment.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     try {
@@ -1002,12 +1040,15 @@ test(
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     jobs.get("sample-4").status = "interrupted";
-    await advanceJobPoll(page, url, "/v1/jobs/sample-4", 1_200);
+    await sendFrame("status", { job_id: "sample-4", op: coverage, status: "interrupted" });
     await status.getByText("Interrupted", { exact: true }).waitFor();
   }
 );
 
 const microarrayOpFixture = {
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op: "microarray/make",
   kind: "job",
   params: {
@@ -1188,7 +1229,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -1349,6 +1390,8 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   await page.clock.install();
   const samplePath = "/fixture/sample.bam";
   const bamUnindex = {
+    certification: "Tested",
+    command: "fixture",
     op: "reads/unindex",
     kind: "job",
     destructive: true,
@@ -1495,6 +1538,9 @@ test(
     const url = await startPreview(t);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "reads/align",
       kind: "job",
       params: {
@@ -1639,7 +1685,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-tool-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -1660,7 +1706,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-tool-2238-b",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:03:00Z",
@@ -1867,7 +1913,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-tool-after-fail-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -1976,6 +2022,9 @@ test(
     await page.clock.install();
     const op = "annotate/chain";
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op,
       kind: "job",
       params: {
@@ -2087,6 +2136,9 @@ test(
     await page.clock.install();
     const op = "annotate/chain";
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op,
       kind: "job",
       params: {
@@ -2381,6 +2433,9 @@ test(
     await page.clock.install();
     const op = "annotate/chain";
     const operation = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op,
       kind: "job",
       params: {
@@ -2612,6 +2667,9 @@ test(
         },
       ];
       const multiqcDesc = {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "qc/multiqc",
         kind: "job",
         params: {

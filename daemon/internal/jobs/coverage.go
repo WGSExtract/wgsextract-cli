@@ -26,13 +26,6 @@ const (
 
 var coverageDigestRe = regexp.MustCompile(`^wgse-fp1:[0-9a-f]{64}$`)
 
-// CoverageChromosome matches CoverageChromosome in src/wgsextract_cli/server/transport.py.
-type CoverageChromosome struct {
-	Name       string   `json:"name"`
-	Depth      *float64 `json:"depth,omitempty"`
-	BreadthPct *float64 `json:"breadth_pct,omitempty"`
-}
-
 // Clone returns a deep copy of c.
 func (c CoverageChromosome) Clone() CoverageChromosome {
 	cp := c
@@ -45,23 +38,6 @@ func (c CoverageChromosome) Clone() CoverageChromosome {
 		cp.BreadthPct = &v
 	}
 	return cp
-}
-
-// CoverageSummary matches CoverageSummary in src/wgsextract_cli/server/transport.py.
-type CoverageSummary struct {
-	JobID         string               `json:"job_id"`
-	Scope         string               `json:"scope"`
-	Region        string               `json:"region,omitempty"`
-	Sampled       bool                 `json:"sampled"`
-	DepthMethod   string               `json:"depth_method,omitempty"`
-	BreadthMethod string               `json:"breadth_method,omitempty"`
-	NGapsExcluded *bool                `json:"n_gaps_excluded,omitempty"`
-	MeanDepth     *float64             `json:"mean_depth,omitempty"`
-	MappedPct     *float64             `json:"mapped_pct,omitempty"`
-	ReadLength    *float64             `json:"read_length,omitempty"`
-	Paired        *bool                `json:"paired,omitempty"`
-	SexEvidence   *SexEvidence         `json:"sex_evidence,omitempty"`
-	Chromosomes   []CoverageChromosome `json:"chromosomes"`
 }
 
 // Clone returns a deep copy of s.

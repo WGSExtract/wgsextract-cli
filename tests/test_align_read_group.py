@@ -10,7 +10,7 @@ import pytest
 
 
 def _rg(*args: Any, **kwargs: Any) -> str:
-    from wgsextract_cli.commands.align import read_group
+    from wgsextract_cli.commands.reads.align import read_group
 
     return read_group(*args, **kwargs)
 

@@ -1,7 +1,7 @@
 """Vendor raw-data files written from a CombinedKit, and the hg38->hg19 liftover.
 
 Templates here mirror the layout and quirks of the reference library's real ones
-(`ref bootstrap`): AncestryDNA numbers chrX/Y/PAR/MT as 23/24/25/26, 23andMe's
+(`data get bootstrap`): AncestryDNA numbers chrX/Y/PAR/MT as 23/24/25/26, 23andMe's
 API list is chrom, position, rsID, CSV bodies are quoted, and multi-part chips
 are split into numbered bodies.
 """
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.microarray_helpers import kit_text, microarray_params
-from wgsextract_cli.commands import microarray
+from wgsextract_cli.commands.microarray import make as microarray
 from wgsextract_cli.core.microarray.coordinates import project_coordinates
 from wgsextract_cli.core.microarray.templates import (
     convert_to_vendor_format,

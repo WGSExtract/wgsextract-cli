@@ -7,11 +7,11 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
-import tomllib
 import yaml
 
 from scripts.ci_changes import routes
@@ -47,6 +47,9 @@ def _run_pytest_with_conftest(
             "--no-header",
             "-c",
             str(PYPROJECT_TOML),
+            # Keep the repository config without collecting shared temp ancestors.
+            f"--rootdir={test_file.parent}",
+            f"--confcutdir={test_file.parent}",
             "-p",
             "tests.conftest",
             "-o",
@@ -60,6 +63,42 @@ def _run_pytest_with_conftest(
         encoding="utf-8",
         timeout=timeout,
     )
+
+
+def test_2819_run_pytest_with_conftest_does_not_collect_shared_temp_ancestors(
+    tmp_path: Path,
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tmp_path / "bugfix-red-green-sibling").mkdir()
+    (tree / "conftest.py").write_text(
+        "from pathlib import Path\n"
+        "\n"
+        "class CollectionBoundary:\n"
+        "    def pytest_collect_directory(self, path, parent):\n"
+        "        assert path.is_relative_to(Path(__file__).parent), "
+        "f'collection escaped replay tree: {path}'\n"
+        "\n"
+        "def pytest_configure(config):\n"
+        "    config.pluginmanager.register(CollectionBoundary())\n",
+        encoding="utf-8",
+    )
+    test_file = tree / "test_sample.py"
+    test_file.write_text(
+        "import pytest\n"
+        "\n"
+        "@pytest.mark.timeout(0)\n"
+        "def test_config(request):\n"
+        f"    assert str(request.config.inipath) == {str(PYPROJECT_TOML)!r}\n"
+        "    assert any(m.startswith('timeout:') "
+        "for m in request.config.getini('markers'))\n",
+        encoding="utf-8",
+    )
+
+    result = _run_pytest_with_conftest(test_file, "--strict-markers")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
 
 
 def test_2762_gui_next_package_scripts_bound_node_test_timeout() -> None:
@@ -554,9 +593,24 @@ def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> No
     ), escalated_combined
 
 
+@pytest.mark.parametrize("user_config_delay", [0.0, 0.6], ids=["normal", "slow-config"])
 def test_2762_late_debugger_attach_and_detach_disables_item_teardown_timeout(
     tmp_path: Path,
+    user_config_delay: float,
 ) -> None:
+    # contract: 0.6s exceeds the unchanged 0.4s item budget, reproducing #2856
+    # if the guard-only module accidentally uses per-test config isolation.
+    # The warmup's 30s budget still allows session fixtures to initialize.
+    (tmp_path / "conftest.py").write_text(
+        "import time\n"
+        "from tests import conftest as shared\n"
+        "\n"
+        "def pytest_fixture_setup(fixturedef, request):\n"
+        "    if (fixturedef.argname == '_isolate_user_config'\n"
+        "            and fixturedef.func.__module__ == shared.__name__):\n"
+        f"        time.sleep({user_config_delay!r})\n",
+        encoding="utf-8",
+    )
     teardown_marker = tmp_path / "debugger_teardown_ok.txt"
     test_file = tmp_path / "test_debugger_attach_detach.py"
     test_file.write_text(
@@ -566,6 +620,12 @@ def test_2762_late_debugger_attach_and_detach_disables_item_teardown_timeout(
         "import time\n"
         "import pytest\n"
         "from tests.timeout_guard import active_timeout_count\n"
+        "\n"
+        "# Reuse the session-isolated home: these tests only exercise guards.\n"
+        "# Creating another config directory can exhaust the short budget.\n"
+        "@pytest.fixture(scope='module', autouse=True)\n"
+        "def _isolate_user_config(_isolate_session_config):\n"
+        "    yield\n"
         "\n"
         "@pytest.mark.timeout(30)\n"
         "def test_warmup_session_fixtures() -> None:\n"

@@ -507,7 +507,7 @@ def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(
 def test_analyze_does_not_take_its_steps_cards(tmp_path):
     """PR #1143 review: analyze copied each step's result_card into its own
     outputs, so the app showed a step's card instead of the analyze card."""
-    from wgsextract_cli.commands._analyze_workflows import record_step_result
+    from wgsextract_cli.commands.workflow._workflows import record_step_result
 
     step = tmp_path / "step.json"
     step.write_text(
@@ -866,3 +866,50 @@ def test_card_shows_model_tag_or_major_build_for_reference(
     assert expected_badge in html
     assert f'{fasta_name} <span class="muted">hg19</span>' not in html
     assert f'{fasta_name} <span class="muted">t2t</span>' not in html
+
+
+@pytest.mark.parametrize(
+    "status,score,candidates",
+    [
+        ("called", 3, [{"haplogroup": "R1b1a1b", "derived_markers": ["M269"]}]),
+        (
+            "tie",
+            0,
+            [
+                {"haplogroup": "R1b1a1b", "derived_markers": ["M269"]},
+                {"haplogroup": "R1b1a1b1a1", "derived_markers": ["U106"]},
+            ],
+        ),
+        ("no_positive_evidence", None, []),
+    ],
+)
+def test_clade_finder_tree_card_shows_score_candidates_and_terminal_links(
+    status, score, candidates
+):
+    result = results.CommandResult(command="lineage y", status="ok")
+    result.set_details(
+        {
+            "algorithm": "clade-finder",
+            "tree_calls": [
+                {
+                    "id": "yfull",
+                    "name": "YFull YTree",
+                    "status": status,
+                    "haplogroup": candidates[0]["haplogroup"]
+                    if status == "called"
+                    else "NA",
+                    "score": score,
+                    "candidates": candidates,
+                }
+            ],
+        }
+    )
+    html = result_card.render_card(result)
+    assert "QC Score" not in html
+    assert '<th class="num">Score</th>' in html
+    assert f'<td class="num">{score if score is not None else "—"}</td>' in html
+    for candidate in candidates:
+        assert candidate["haplogroup"] in html
+        assert f"https://www.yfull.com/tree/{candidate['derived_markers'][0]}/" in html
+    if not candidates:
+        assert "data-lineage-link href=" not in html

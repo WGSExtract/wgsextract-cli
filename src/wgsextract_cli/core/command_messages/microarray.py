@@ -1,6 +1,7 @@
 """Shared messages for the microarray commands."""
 
 CLI_HELP = {
+    "cmd_microarray-to-vcf": "Export a build-checked SNP VCF and site audit offline.",
     "cmd_microarray": "Make, identify, compare, merge and lift microarray files.",
     "cmd_microarray-make": "Simulate a consumer microarray (23andMe, AncestryDNA, ...) from WGS data.",
     "cmd_microarray-identify": "Identify a microarray file's vendor, chip and revision with confidence and matching --formats template.",
@@ -34,7 +35,7 @@ Available formats:
     selfdecode, nucleus
   AADR v66.p1 (GRCh37 outputs, PLINK .bed/.bim/.fam AND EIGENSTRAT .geno/.snp/.ind):
     aadr_1240k, aadr_ho, aadr_1240k+ho (HO is a subset of 1240K in this release)
-    aadr_2m (opt-in; first run 'ref aadr --install'; v66.p1 genetic distances
+    aadr_2m (opt-in; first run 'data get aadr'; v66.p1 genetic distances
       differ from legacy 1240K/HO at 1,200,251 sites; maps are never mixed)
 """,
 }

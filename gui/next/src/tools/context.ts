@@ -11,6 +11,7 @@ const alignment = ["BAM", "CRAM"];
 const variants = ["VCF", "GVCF", "BCF"];
 const kit = ["RAW", "KIT"];
 const cfasta = ["CFASTA", "CFA"];
+const hfasta = ["HFASTA", "HFNA"];
 const reads = ["FASTQ"];
 const alignmentOrVariants = [...alignment, ...variants];
 const alignmentInputs = new Set([
@@ -93,6 +94,7 @@ const mixedInputs = new Set([
 ]);
 
 export function sourceFormats(op: string, field: string, slug?: string): readonly string[] {
+  if (op === "qc/segments" && ["input", "input2"].includes(field)) return ["VCF"];
   if (field === "input" || field === "vcf_input") {
     if (op === "vcf/compress") return ["VCF", "GVCF"];
     if (op === "vcf/convert") return ["GVCF"];
@@ -108,8 +110,10 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (op === "vcf/trio" && ["proband", "mother", "father"].includes(field)) return alignmentOrVariants;
   if (op === "reads/align" && field === "r1") return slug === "pet-align" ? reads : [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
-  if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...cfasta, ...reads];
+  if (op === "sign/create" && field === "paths")
+    return [...alignmentOrVariants, ...kit, ...cfasta, ...hfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
+  if (op === "consensus/hfasta") return [...alignmentOrVariants, ...cfasta];
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...cfasta];
   if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
     return [...alignmentOrVariants, ...cfasta];
@@ -118,7 +122,7 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
     return [...variants, ...cfasta];
   if (op === "microarray/make") return [...alignmentOrVariants, ...cfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
-  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...cfasta];
+  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...cfasta, ...hfasta];
   if (op === "reads/merge") return field === "input" ? reads : alignment;
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;

@@ -8,19 +8,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api.vcf_specs.calling import (
+from wgsextract_cli.api._specs.call_variants import (
     CallAllParams,
+    CallImputeParams,
     CallSmallParams,
     VcfClair3Params,
     VcfDeepvariantParams,
     VcfGatkParams,
     call_types,
 )
-from wgsextract_cli.api.vcf_specs.files import (
-    CallImputeParams,
-    VcfCompressParams,
-    VcfSortParams,
-)
+from wgsextract_cli.api.vcf_specs.files import VcfCompressParams, VcfSortParams
 from wgsextract_cli.core._resource_inputs import _disk_space
 from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import sort_memory
@@ -582,7 +579,7 @@ def _single(
             )
             return None
         if params.scatter and reference is not None:
-            from wgsextract_cli.commands.vcf.gatk_scatter import scatter_intervals
+            from wgsextract_cli.commands.call.gatk_scatter import scatter_intervals
 
             kwargs["gatk_workers"] = len(
                 scatter_intervals(reference, region, str(threads))

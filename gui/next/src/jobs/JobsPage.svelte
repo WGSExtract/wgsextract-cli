@@ -537,7 +537,7 @@
                 {@const inputs = inputLabel(subject.paths, job.batch_member, nameFor)}
                 {@const attentionJob = job.status === "failed" || job.status === "interrupted"}
                 {@const timestamp = jobTimestamp(job)}
-                <li class="sheet-row">
+                <li class="sheet-row" data-job-id={job.id}>
                   {#if canRemoveHistory}
                     <input
                       type="checkbox"
@@ -650,7 +650,7 @@
                   {@const subject = subjectFor(job)}
                   {@const action = job.status === "succeeded" ? text.viewResult : uiText("next.context.viewJob")}
                   {@const timestamp = jobTimestamp(job)}
-                  <li class="sheet-row">
+                  <li class="sheet-row" data-job-id={job.id}>
                     <JobIdentity people={subject.people} download={job.lane === "download"} op={job.op} />
                     <div class="sheet-row-main">
                       <strong>{titleFor(job)}</strong>

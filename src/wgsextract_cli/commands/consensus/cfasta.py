@@ -78,6 +78,9 @@ def _strip_raw_suffixes(path: str | Path) -> str:
         ".bfa.gz",
         ".bfa.bgz",
         ".bfa",
+        ".hfna.gz",
+        ".hfna.bgz",
+        ".hfna",
     ):
         if name.lower().endswith(ext):
             return name[: -len(ext)]
@@ -495,10 +498,10 @@ def _call_gvcf(params: ConsensusCfastaParams, ref: str, outdir: str) -> str:
     (falling back to SNP+InDel gVCF only when ``delly`` is unavailable or the
     target span is too small for Delly's CNV windowing)."""
     from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api.vcf_specs.calling import CallAllParams, VcfSnpParams
+    from wgsextract_cli.api._specs.call_variants import CallAllParams, VcfSnpParams
     from wgsextract_cli.commands.call.all import run_call
+    from wgsextract_cli.commands.call.bcftools import run_small_variants
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
-    from wgsextract_cli.commands.vcf.basic import run_small_variants
     from wgsextract_cli.core.dependencies import get_tool_path
 
     expected_name = vcf_output_name(params.input, ("snp", "indel", "cnv"), gvcf=True)

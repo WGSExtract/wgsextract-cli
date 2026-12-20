@@ -805,7 +805,7 @@ def test_1287_missing_mane_reference_requires_explicit_download(tmp_path: Path) 
         ),
         check=False,
     )
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert result.error and "mane-grch38-v1.tsv.gz" in result.error.message
     assert "--download" in result.error.message
     assert not list(library.iterdir())

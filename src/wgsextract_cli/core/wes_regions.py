@@ -114,7 +114,7 @@ def find_wes_bed(build: str | None, reference: str | None = None) -> Path:
     raise UsageError(
         f"The {WES_BUILD_NAMES[build]} exome BED ({WES_BEDS[build][0]}) is not in "
         "the reference library. Install the library's support files with "
-        "'wgsextract ref bootstrap'."
+        "'wgsextract data get bootstrap'."
     )
 
 

@@ -38,6 +38,21 @@ const buildOverride = { label: [/build override/i], help: [/use the detected bui
 const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
+  "call/cnv.vcf_input": {
+    label: [/^Variant file$/],
+    help: [
+      /^Optionally choose an SNV VCF for allele-frequency and loss-of-heterozygosity analysis with CNVpytor or Spectre\.$/,
+    ],
+  },
+  "call/cnv.long_read": {
+    label: [/^Long-read data$/],
+    help: [/^Uses Spectre for copy-number calling on long-read data\.$/],
+  },
+  "call/cnv.bin_size": {
+    label: [/^Bin size \(bases\)$/],
+    help: [/^Applies only to CNVpytor\. Defaults to 10,000 bases; must be a positive multiple of 100\.$/],
+  },
+  "call/all.cnv_caller": { label: [/^Copy-number caller$/] },
   "reads/merge.sample": outputSample,
   "reads/convert.sample": outputSample,
   "reads/convert.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
@@ -102,9 +117,9 @@ from pathlib import Path
 from wgsextract_cli.api._specs.reads import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayMakeParams
-from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
-from wgsextract_cli.commands.microarray import _output_units
-from wgsextract_cli.commands._microarray import reuse
+from wgsextract_cli.api._specs.call_variants import CALL_TYPES
+from wgsextract_cli.commands.microarray.make import _output_units
+from wgsextract_cli.commands.microarray import reuse
 from wgsextract_cli.commands.annotate.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
 from wgsextract_cli.core.microarray.aadr import aadr_panel, validate_aadr_sample_id
@@ -412,6 +427,15 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
           `Live API enum ${op}.${field.name}=${value} is missing a humanised label`
         );
         checkLabel(choiceLabel(value, { op, field: field.name }), `enum ${op}.${field.name}=${value}`);
+        if ((op === "call/cnv" && field.name === "caller") || (op === "call/all" && field.name === "cnv_caller")) {
+          const expectedLabels = { cnvpytor: "CNVpytor", spectre: "Spectre" };
+          if (Object.hasOwn(expectedLabels, value))
+            assert.equal(
+              choiceLabel(value, { op, field: field.name }),
+              expectedLabels[value],
+              `${op}.${field.name}=${value}`
+            );
+        }
       }
     }
     const compat = recipeCompatibility(op, description.params);

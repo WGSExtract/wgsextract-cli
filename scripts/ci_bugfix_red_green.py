@@ -21,12 +21,11 @@ import sys
 import tempfile
 import time
 import tokenize
+import tomllib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from io import StringIO
 from pathlib import Path, PurePosixPath
-
-import tomllib
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -480,6 +479,8 @@ def run_pytest(
         "-c",
         str(config_path),
         f"--rootdir={tree}",
+        # rootdir controls node IDs; confcutdir also bounds ancestor collection.
+        f"--confcutdir={tree}",
         f"--basetemp={basetemp}",
         f"--junitxml={junit_path}",
     ]

@@ -48,7 +48,7 @@ Public access alone is not permission to redistribute.
 | CADD v1.7 SNVs, indels, indexes, MD5 files | Upstream only | SNVs ~85 GB/build | [CADD downloads](https://cadd.gs.washington.edu/download): non-commercial applications; commercial use requires a licence. Do not copy even the ancillary files into the new release. |
 | PharmGKB / ClinPGx clinical annotations and variants | Upstream only | ZIP snapshots | [ClinPGx policy](https://www.clinpgx.org/page/dataUsagePolicy): CC BY-SA 4.0 **plus research/no-sale restrictions**, not an unrestricted CC grant. Preserve existing download provenance handling. |
 | ACMG SF 3.2 / 3.3 gene lists | No new copying; existing release only | Small TSVs | [Lee et al. source](https://pmc.ncbi.nlm.nih.gov/articles/PMC12318660/); underlying Elsevier/table-expression review remains in #864 (licence and provenance review). Existing GitHub URLs and explicit pins are unchanged, not re-cleared by this audit. |
-| Ensembl GRCh38->GRCh37 chain | Upstream only, on `--download` | 730 KB | [Ensembl data disclaimer](https://www.ensembl.org/info/about/legal/disclaimer.html): no restrictions on access to, or use of, the data. Used by `ref ybrowse --grch37` (#1186); fetched from the pinned Ensembl URL rather than mirrored, by owner decision. |
+| Ensembl GRCh38->GRCh37 chain | Upstream only, on `--download` | 730 KB | [Ensembl data disclaimer](https://www.ensembl.org/info/about/legal/disclaimer.html): no restrictions on access to, or use of, the data. Used by `data get ybrowse --grch37` (#1186); fetched from the pinned Ensembl URL rather than mirrored, by owner decision. |
 | CPIC database export v1.61.0 (`report --pgx-context`) | Upstream only (CPIC's versioned, SHA-256-pinned export) | ~3.7 MB | [CPIC licence](https://github.com/cpicpgx/cpic-data/blob/v1.61.0/LICENSE.md): CC0 1.0; CPIC asks for attribution (www.clinpgx.org, the guideline publication, the release and access date), which the report gives. Only CPIC content is used, not PharmGKB/ClinPGx annotations (BY-SA plus restrictions). |
 | Reference bootstrap | No new copying; existing release only | ~188 MB | Already on GitHub. Mixed component rights (vendor lists, chains, presets) remain under #864 (licence and provenance review); do not duplicate based on the repository code licence. |
 | Mini benchmark archive | Existing release and SHA-256 only | See inventory | Already on GitHub `v0.1.0`, explicitly pinned. No second archive or expanded source-rights claim. |
@@ -61,7 +61,7 @@ Retry the upstream download or supply a licensed local copy. WGS Extract does
 not bypass authentication, accept terms on the user's behalf, or install
 download dependencies automatically.
 
-`wgsextract ref gnomad --release 4.1 --download` builds the schema 4
+`wgsextract data get gnomad --release 4.1` builds the schema 4
 `gnomad_hg38.tsv.gz` table from the same pinned joint sites VCFs. It appends
 the per-ALT ancestry-group maximum FAF95 (`fafmax_faf95_max_joint`). The
 mirror files and hashes are unchanged. The build resumes from schema 4

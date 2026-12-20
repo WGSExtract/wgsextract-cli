@@ -145,3 +145,65 @@ test("#2282: call/sv caller override keeps pbsv PacBio-only limit without changi
     }
   });
 });
+
+test("#1889: site-evidence copy describes point evidence instead of a marker panel or genotype call", (t) => {
+  withLocales(t, (locale) => {
+    const sites = fieldHelp("sites", "vcf/site-evidence");
+    assert.ok(sites, locale);
+    assert.ok(sites.trim() && !sites.startsWith("next."), locale);
+    assert.notEqual(sites, fieldHelp("sites", "ancestry/relate"), locale);
+    assert.notEqual(sites, fieldHelp("sites", "qc/contamination"), locale);
+    const reference = fieldHelp("alignment_reference", "vcf/site-evidence");
+    assert.ok(reference, locale);
+    assert.ok(reference.trim() && !reference.startsWith("next."), locale);
+    assert.equal(reference, fieldHelp("alignment_reference", "health/panel/audit"), locale);
+    assert.doesNotMatch(reference, /GRCh38/, locale);
+    assert.match(fieldHelp("alignment_reference", "health/pgx") ?? "", /GRCh38/, locale);
+    if (locale === "en") {
+      assert.match(fieldLabel("sites", "vcf/site-evidence"), /sites to inspect/i);
+      assert.match(sites, /single-base BED.*TSV with 1-based positions.*VCF/);
+      assert.match(fieldHelp("alignment", "vcf/site-evidence") ?? "", /no genotype is called/i);
+      assert.match(fieldHelp("sample", "vcf/site-evidence") ?? "", /gVCF.*alignment.*SM tag must match/);
+      assert.match(reference, /exact indexed FASTA.*matching reference from the local library/);
+    }
+  });
+});
+
+test("#1892: microarray to-vcf target copy keeps the source build unless a local liftOver is selected", (t) => {
+  withLocales(t, (locale) => {
+    assert.equal(fieldLabel("target", "microarray/to-vcf"), fieldLabel("target", "microarray/liftover"), locale);
+    const help = fieldHelp("target", "microarray/to-vcf");
+    assert.ok(help, locale);
+    assert.ok(help.trim() && !help.startsWith("next."), locale);
+    assert.notEqual(help, fieldHelp("target", "microarray/liftover"), locale);
+    if (locale === "en") {
+      assert.match(help, /leave blank to keep the source build/i);
+      assert.match(help, /installed local liftOver chain/);
+    }
+  });
+});
+
+test("#2165: lineage/y engine help describes scoring, not a VEP cache", (t) => {
+  withLocales(t, (locale) => {
+    assert.ok(hasFieldLabel("engine", "lineage/y"), locale);
+    assert.doesNotMatch(fieldHelp("engine", "lineage/y") ?? "", /VEP|cache/i, locale);
+  });
+  setLocale("en");
+  assert.match(fieldLabel("engine", "lineage/y"), /Y-DNA scoring engine/);
+  assert.match(fieldHelp("engine", "lineage/y") ?? "", /not a parity claim with YSEQ's tool/);
+  assert.match(fieldHelp("engine", "lineage/y") ?? "", /missing calls count as zero/);
+  assert.match(fieldHelp("engine", "annotate/vep") ?? "", /cache/i);
+});
+
+test("#2161: segment comparison labels its second input as a single-sample VCF in every locale", (t) => {
+  const expected = {
+    en: "Second single-sample VCF",
+    de: "Zweite Einzelproben-VCF",
+    fr: "Deuxième VCF à échantillon unique",
+    "pt-BR": "Segundo VCF de amostra única",
+  };
+  withLocales(t, (locale) => {
+    assert.equal(fieldLabel("input2", "qc/segments"), expected[locale]);
+    assert.notEqual(fieldLabel("input2", "qc/segments"), fieldLabel("input2", "microarray/compare"));
+  });
+});

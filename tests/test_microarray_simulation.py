@@ -1,7 +1,7 @@
 """`microarray` end to end on a tiny library: genotypes, no-calls, sex
 chromosomes, --parallel, --region, VCF input and hg38 liftover.
 
-The library has the `ref bootstrap` layout (genomes/<build>.fa and chip
+The library has the `data get bootstrap` layout (genomes/<build>.fa and chip
 templates), so the genome-wide target is built from the templates. Every marker
 is an A in the reference.
 """
@@ -506,7 +506,7 @@ def test_hg38_without_a_liftover_chain_fails_before_calling(tmp_path):
     bam = _bam(tmp_path / "male.bam", seqs, MALE)
     targets = _target_tab(tmp_path / "targets.tab")
 
-    with pytest.raises(WGSExtractError, match="GRCh38_to_GRCh37.*ref bootstrap"):
+    with pytest.raises(WGSExtractError, match="GRCh38_to_GRCh37.*data get bootstrap"):
         _microarray(bam, fasta, tmp_path / "out", "--ref-vcf-tab", targets)
     assert not list(tmp_path.glob("out/*.vcf.gz"))
 
@@ -784,7 +784,7 @@ def test_vcf_legacy_opt_in_fills_absent_targets_with_the_reference(tmp_path, lib
 def test_vcf_with_no_variant_at_any_target_warns(
     tmp_path, library, monkeypatch, caplog
 ):
-    from wgsextract_cli.commands._microarray import combined
+    from wgsextract_cli.commands.microarray import combined
 
     # A kit this small can be all reference; the warning is for a whole chip's.
     monkeypatch.setattr(combined, "MIN_TARGETS_TO_EXPECT_A_VARIANT", 1)
@@ -1083,7 +1083,7 @@ def test_duplicate_vcf_record_cannot_restore_a_strand_mask(
 def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
     tmp_path, quality_library, _base_male_bam, monkeypatch, kind
 ):
-    from wgsextract_cli.commands import microarray
+    from wgsextract_cli.commands.microarray import make as microarray
     from wgsextract_cli.core.microarray import identity as microarray_identity
 
     fasta, _ = quality_library

@@ -120,7 +120,7 @@ class TestExamplesDownload(unittest.TestCase):
 
     def test_dry_run_plans_downloads_without_creating_files(self):
         from wgsextract_cli import api
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         params = api.LibraryExamplesParams(
             download=True,
@@ -142,7 +142,7 @@ class TestExamplesDownload(unittest.TestCase):
 
     def test_download_writes_genome_config_for_vcf(self):
         from wgsextract_cli import api
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         params = api.LibraryExamplesParams(
             download=True,
@@ -178,7 +178,7 @@ class TestExamplesDownload(unittest.TestCase):
         # PR #494 review: the HTTPS transfer never saw the cancel token and the
         # file loop never checked it, so a cancelled job kept downloading.
         from wgsextract_cli import api
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         token = api.CancelToken()
         transfers = []
@@ -215,7 +215,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertIn("not-real", str(ctx.exception))
 
     def test_aspera_source_uses_1000genomes_fasp_server(self):
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         source = examples._source_for("release/20130502/example.vcf.gz", "aspera")
 
@@ -225,7 +225,7 @@ class TestExamplesDownload(unittest.TestCase):
         )
 
     def test_https_source_uses_1000genomes_https_root(self):
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         source = examples._source_for("release/20130502/example.vcf.gz", "https")
 
@@ -253,7 +253,7 @@ class TestExamplesDownload(unittest.TestCase):
 
     def test_write_genome_config_for_fastq_pair(self):
         from wgsextract_cli.api._specs import _examples_catalog as catalog
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         example = catalog.EXAMPLES_BY_ID["na12878-lowcov-fastq"]
         example_dir = Path(self.test_dir)
@@ -284,7 +284,7 @@ class TestExamplesDownload(unittest.TestCase):
         self.assertTrue(all("pacbio" in example.tags for example in selected))
 
     def test_absolute_example_source_is_used_as_is(self):
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         url = "https://example.test/sample.bam"
 
@@ -292,7 +292,7 @@ class TestExamplesDownload(unittest.TestCase):
 
     def test_absolute_example_uses_declared_transfer_method(self):
         from wgsextract_cli.api._specs import _examples_catalog as catalog
-        from wgsextract_cli.commands import examples
+        from wgsextract_cli.commands.library import examples
 
         example = catalog.EXAMPLES_BY_ID["hgsvc2-hg00732-pacbio-hifi-bam-smallest"]
 
@@ -352,18 +352,30 @@ class TestSamtoolsCommands(unittest.TestCase):
             patch.object(samtools_commands.platform, "system", return_value="Linux"),
         ):
             gb_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1GB", fmt="BAM"
+                "out.bam", "2", "1GB", fmt="BAM", prefer_sambamba=True
             )
             decimal_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1.5G", fmt="BAM"
+                "out.bam", "2", "1.5G", fmt="BAM", prefer_sambamba=True
             )
             mb_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "512MB", fmt="BAM"
+                "out.bam", "2", "512MB", fmt="BAM", prefer_sambamba=True
             )
 
         self.assertEqual(gb_cmd[gb_cmd.index("-m") + 1], "2G")
         self.assertEqual(decimal_cmd[decimal_cmd.index("-m") + 1], "3G")
         self.assertEqual(mb_cmd[mb_cmd.index("-m") + 1], "1024M")
+
+    def test_default_sort_uses_samtools_even_when_sambamba_available(self):
+        from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
+
+        with (
+            patch.object(samtools_commands, "get_tool_path", return_value="sambamba"),
+            patch.object(samtools_commands.platform, "system", return_value="Linux"),
+        ):
+            cmd = samtools_commands.get_sam_sort_cmd("out.bam", "2", "1G", fmt="BAM")
+
+        self.assertEqual(cmd[0], "samtools")
+        self.assertEqual(cmd[1], "sort")
 
     def test_sam_input_sort_never_uses_sambamba(self):
         from wgsextract_cli.core.alignment import samtools_commands as samtools_commands

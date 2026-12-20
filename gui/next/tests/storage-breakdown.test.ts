@@ -40,6 +40,11 @@ test("#2741: classifyStorageCategory maps all six file-type categories from tag 
   assert.equal(classifyStorageCategory({ tag: "CFA" }), "cfasta");
   assert.equal(classifyStorageCategory({ kind: "cfasta" }), "cfasta");
 
+  assert.equal(classifyStorageCategory({ tag: "hFASTA" }), "hfasta");
+  assert.equal(classifyStorageCategory({ tag: "HFASTA" }), "hfasta");
+  assert.equal(classifyStorageCategory({ tag: "HFNA" }), "hfasta");
+  assert.equal(classifyStorageCategory({ kind: "hfasta" }), "hfasta");
+
   assert.equal(classifyStorageCategory({ tag: "BAI" }), "other");
   assert.equal(classifyStorageCategory({ tag: "BED" }), "other");
   assert.equal(classifyStorageCategory({ tag: "unknown" }), "other");
@@ -88,6 +93,7 @@ test("#2741: summarizeStorageBreakdown aggregates all six categories, sorts by b
 test("#2741: summarizeStorageBreakdown breaks equal-byte ties deterministically by canonical order", () => {
   const files: StorageFileInput[] = [
     makeFile({ id: "other-1", tag: "BED", size_gb: 2 }),
+    makeFile({ id: "hfasta-1", tag: "hFASTA", size_gb: 2 }),
     makeFile({ id: "cfasta-1", tag: "cFASTA", size_gb: 2 }),
     makeFile({ id: "raw-1", tag: "RAW", size_gb: 2 }),
     makeFile({ id: "vcf-1", tag: "VCF", size_gb: 2 }),
@@ -100,7 +106,7 @@ test("#2741: summarizeStorageBreakdown breaks equal-byte ties deterministically 
     breakdown.categories.map(({ id }) => id),
     [...STORAGE_CATEGORY_ORDER]
   );
-  assert.equal(breakdown.totalBytes, 12_000_000_000);
+  assert.equal(breakdown.totalBytes, 14_000_000_000);
 });
 
 test("#2741: summarizeStorageBreakdown deduplicates ids, skips being_made, tracks online_only, and handles zero/invalid sizes without NaN", () => {

@@ -132,7 +132,6 @@ func ValidateTrackRecord(columns []string, format string, reference map[string]i
 }
 
 // ValidateViewerTrack performs bounded metadata validation for a user-supplied BED, bedGraph, or bigWig track.
-// Matches validateViewerTrack in gui/app/web/src/server/viewer-track-metadata.ts.
 func ValidateViewerTrack(file, format, index string, reference map[string]int64) error {
 	vf, err := openLocalViewerFile(context.Background(), file, nil, false, false, nil)
 	if err != nil {
@@ -199,7 +198,7 @@ func ValidateViewerTrackHandles(handle *os.File, size int64, format string, inde
 }
 
 // ValidateReferenceAnnotation performs bounded validation for auto-discovered reference library
-// annotations (allowing chr/no-chr contig aliases). Matches validateReferenceAnnotation in viewer-track-metadata.ts.
+// annotations (allowing chr/no-chr contig aliases).
 func ValidateReferenceAnnotation(file, format, index string, reference map[string]int64) bool {
 	vf, err := openLocalViewerFile(context.Background(), file, nil, false, false, nil)
 	if err != nil {

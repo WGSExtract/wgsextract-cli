@@ -34,6 +34,8 @@ export interface ControlledTimerTask {
 export interface ControlledTimers {
   readonly api: TimerApi;
   readonly delays: number[];
+  setInterval(callback: () => void, ms?: number): ReturnType<typeof setInterval>;
+  clearInterval(id?: ReturnType<typeof setInterval>): void;
   pending(): ControlledTimerTask[];
   fireNext(): boolean;
   fireAll(): number;
@@ -48,41 +50,81 @@ export interface ControlledTimers {
  */
 export function createControlledTimers(): ControlledTimers {
   let nextId = 1;
-  const tasks: { id: number; delayMs: number; callback: () => void; cleared: boolean }[] = [];
+  const tasks: { id: number; delayMs: number; callback: () => void; cleared: boolean; interval: boolean }[] = [];
   const delays: number[] = [];
+
+  const enqueue = (callback: () => void, ms: number | undefined, interval: boolean) => {
+    const delayMs = Number(ms ?? 0);
+    const id = nextId++;
+    delays.push(delayMs);
+    tasks.push({ id, delayMs, callback, cleared: false, interval });
+    return id;
+  };
+
+  const clearById = (id: unknown) => {
+    const numeric = id as number;
+    const task = tasks.find((entry) => entry.id === numeric);
+    if (task) task.cleared = true;
+  };
 
   const api: TimerApi = {
     setTimeout(callback, ms) {
-      const delayMs = Number(ms ?? 0);
-      const id = nextId++;
-      delays.push(delayMs);
-      tasks.push({ id, delayMs, callback, cleared: false });
-      return id as unknown as ReturnType<typeof setTimeout>;
+      return enqueue(callback, ms, false) as unknown as ReturnType<typeof setTimeout>;
     },
     clearTimeout(id) {
-      const numeric = id as unknown as number;
-      const task = tasks.find((entry) => entry.id === numeric);
-      if (task) task.cleared = true;
+      clearById(id);
     },
   };
 
+  const setIntervalControlled = (callback: () => void, ms?: number) =>
+    enqueue(callback, ms, true) as unknown as ReturnType<typeof setInterval>;
+
+  const clearIntervalControlled = (id?: ReturnType<typeof setInterval>) => {
+    clearById(id);
+  };
+
   const fireNext = () => {
-    const next = tasks.find((entry) => !entry.cleared);
+    const index = tasks.findIndex((entry) => !entry.cleared);
+    if (index === -1) return false;
+    const next = tasks[index];
     if (!next) return false;
-    next.cleared = true;
-    next.callback();
+    if (next.interval) {
+      tasks.splice(index, 1);
+      tasks.push(next);
+      next.callback();
+    } else {
+      next.cleared = true;
+      next.callback();
+    }
     return true;
   };
 
   return {
     api,
     delays,
+    setInterval: setIntervalControlled,
+    clearInterval: clearIntervalControlled,
     pending: () =>
       tasks.filter((entry) => !entry.cleared).map(({ id, delayMs, cleared }) => ({ id, delayMs, cleared })),
     fireNext,
     fireAll() {
       let fired = 0;
-      while (fireNext()) fired += 1;
+      const seenIntervals = new Set<number>();
+      while (true) {
+        const index = tasks.findIndex((entry) => !entry.cleared && (!entry.interval || !seenIntervals.has(entry.id)));
+        if (index === -1) break;
+        const next = tasks[index];
+        if (!next) break;
+        if (next.interval) {
+          seenIntervals.add(next.id);
+          tasks.splice(index, 1);
+          tasks.push(next);
+        } else {
+          next.cleared = true;
+        }
+        next.callback();
+        fired += 1;
+      }
       return fired;
     },
     clearAll() {
@@ -93,20 +135,29 @@ export function createControlledTimers(): ControlledTimers {
   };
 }
 
-/** Installs `createControlledTimers()` onto `globalThis.setTimeout`/`clearTimeout` with automatic restore. */
+/** Installs `createControlledTimers()` onto `globalThis.setTimeout`/`clearTimeout` and `setInterval`/`clearInterval` with automatic restore. */
 export function installControlledTimers(t: test.TestContext): ControlledTimers {
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
   const timers = createControlledTimers();
   globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) =>
     timers.api.setTimeout(() => callback(...args), Number(delay ?? 0))) as typeof setTimeout;
   globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
     timers.api.clearTimeout(id);
   }) as typeof clearTimeout;
+  globalThis.setInterval = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) =>
+    timers.setInterval(() => callback(...args), Number(delay ?? 0))) as typeof setInterval;
+  globalThis.clearInterval = ((id?: ReturnType<typeof setInterval>) => {
+    timers.clearInterval(id);
+  }) as typeof clearInterval;
   t.after(() => {
     timers.clearAll();
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
   });
   return timers;
 }

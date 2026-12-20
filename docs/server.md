@@ -76,7 +76,7 @@ you start yourself:
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `reads unindex`, `library facts unset`,
-  `bam remove-source`, `ref remove`, and `ref gene-map`,
+  `bam remove-source`, `ref remove`, and `data get gene-map`,
   `ref index --dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `reads_unindex`, `library_facts_unset`,
   `bam_remove_source` and `ref_remove` are offered only then, and their tools carry
   `destructiveHint`.
@@ -97,7 +97,7 @@ you start yourself:
   outputs elsewhere. See the [output location rules](standards/output-locations.md).
   Other host-only config defaults stay trusted execution settings;
   they do not become client-supplied paths.
-- `ref get --url`, which fetches any URL, and `ref bootstrap`, which saves
+- `ref get --url`, which fetches any URL, and `data get bootstrap`, which saves
   config.toml, aren't offered.
 - Request bodies are limited to 1 MB and must be `application/json`. Unknown
   parameters are rejected rather than ignored.
@@ -151,7 +151,8 @@ which have their own sessions. The separate review preview remains read-only.
 Routes the installed CLI does not implement still return its normal 404.
 
 For a first-time transfer in Next, the desktop host uses the guarded
-`POST /v1/downloads` contract. It covers catalog genomes, public examples
+`POST /v1/ref/downloads` contract for catalog genomes and
+`POST /v1/data/downloads` for public examples
 (one, by tag, or all), and selected annotation, VEP, and test-genome installers.
 Review is offline and binds the selected files, origins, destination, and
 transfer options to the request. The generic `/v1/ops/*` desktop bridge stays
@@ -202,7 +203,8 @@ external locations or replace config values.
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
 | `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
-| `POST /v1/downloads` | Review a scoped catalog or public resource download offline, or start the reviewed transfer |
+| `POST /v1/ref/downloads` | Review a catalog reference-genome download offline, or start the reviewed transfer (`kind: reference`) |
+| `POST /v1/data/downloads` | Review a public dataset, example or analysis download offline, or start the reviewed transfer (all other download kinds) |
 | `POST /v1/jobs/{id}/alternate-output` | Check (`?check=1`) or submit an offline attempt with `{"outdir": "..."}`. Submission requires `X-WGSE-Job-ID`. |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf export` output; see [Lookups](#lookups) |
@@ -1032,8 +1034,8 @@ curl -H "Authorization: ******" \
   downloads have independent limits (`--max-jobs`, default 1, and
   `--max-downloads`, default 3). The job response and both job listings mark
   dedicated downloads with `"lane": "download"`. These include explicit catalog
-  installs (`ref/get`, `vep/download`, `library/examples`) and
-  dedicated resource fetches (for example `ref/cytobands` with `download: true`).
+  installs (`ref/get`, `data/get`, `library/examples`) and
+  dedicated resource fetches (for example `data/get` with `download: true`).
   Local indexing, imports, deletion and analysis that may fetch prerequisites
   stay in the analysis lane. An install can still verify and prepare its own
   download locally. Jobs that save to the same folder run one after another

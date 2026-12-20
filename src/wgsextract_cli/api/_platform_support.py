@@ -106,7 +106,7 @@ _SUBCOMMAND_ATTRS = {
     "methylation": "methylation_cmd",
     "qc": "qc_cmd",
     "ref": "ref_cmd",
-    "vep": "vep_cmd",
+    "data": "data_cmd",
 }
 
 
@@ -255,9 +255,11 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
     tool = None
     # The tool is unsupported only because an option chose it.
     chosen_by_option = False
-    if (command == "vep" and subcommand != "delete") or (
-        command == "annotate" and subcommand == "vep"
-    ):
+    if (
+        command == "data"
+        and subcommand in ("get", "check")
+        and getattr(args, "dataset", None) == "vep"
+    ) or (command == "annotate" and subcommand == "vep"):
         from wgsextract_cli.core.config import settings
         from wgsextract_cli.core.vep_engines import vep_engine
 
@@ -306,10 +308,12 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
     elif command == "health":
         tool = _WINDOWS_HEALTH_TOOLS.get(subcommand or "")
     elif (
-        command == "ref"
-        and subcommand in ("phylop", "gerp")
-        and not getattr(args, "delete", False)
+        command == "data"
+        and subcommand == "get"
+        and getattr(args, "dataset", None) in ("phylop", "gerp")
     ):
+        # Only the bigWig download needs pyBigWig; `data check` also verifies
+        # tabix-indexed PhyloP tables, which work on Windows.
         tool = "pyBigWig"
     elif is_align_cmd and getattr(args, "aligner", None) == "pbmm2":
         tool = "pbmm2"

@@ -6,7 +6,7 @@ the full CLI matrix; mixed PRs run the union of their areas.
 
 When moving modules, audit workflow `paths` filters as well as the import graph
 and ownership/review path lists. The remote-resource/real-chip concordance
-workflow covers `commands/microarray.py`, `commands/_microarray/**`, the
+workflow covers `commands/microarray/**`, the
 remaining flat `core/microarray_*.py` modules, and `core/microarray/**`;
 Markdown exclusions still apply.
 
@@ -501,6 +501,39 @@ pixi install --locked -e default -e dev
 just certify-setup
 ```
 
+When it prepares environments beyond `default` and `dev`, setup checks host
+prerequisites before downloading wheels; generic-only setup skips them. On Windows, the
+certification session (including non-interactive SSH) must resolve Git Bash
+(or another native MSYS2/Cygwin bash), not the WSL launcher, and PowerShell
+7.x's `pwsh` on PATH. Install/configure these explicitly. The bounded Bash
+probe accepts Bash's own `OSTYPE` starting with `msys` or `cygwin`: current
+Git for Windows builds can report `cygwin`. It rejects WSL's `linux-gnu` and
+unknown values. Host probes close stdin
+and capture output in a temporary file rather than pipes, so descendants
+retaining output handles cannot extend the launcher's timeout.
+Windows PowerShell 5.1 is not a substitute. No tools are installed by preflight.
+All native test hosts need the daemon's Go modules cached for offline builds.
+With network access explicitly enabled, prepare them using the locked Go:
+
+```sh
+cd daemon
+pixi run --no-install -e dev go mod download
+```
+
+Unset offline `GOPROXY`/`GOSUMDB` overrides for that preparation command. Setup
+and native certification (including remote `--prepared-only`) check the cache
+using `pixi run --locked --no-install -e dev go list -mod=readonly -deps -test
+./...` in `daemon/`, with `GOPROXY=off`, `GONOPROXY=none`, `GOSUMDB=off`,
+`GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local` and `GOWORK=off` (this repository
+has no Go workspace). It loads the daemon's source and test dependencies,
+not just module metadata. It does not modify the checkout, including `go.mod`
+and `go.sum`. The certifier's clean-tree checks also guard the checkout before
+and after execution. Go may extract cached archives and perform its normal
+maintenance inside its own module cache; the check does not promise cache
+immutability. Module and toolchain downloads remain disabled. Missing shell
+and Go prerequisites are reported together with repair commands before tests,
+including optional-only Linux x64 native tests.
+
 `certify-setup` downloads the exact PyPI wheels in `pixi list --locked`, checks
 their lockfile SHA-256, retains them under `out/certify/inputs/wheels/`, and
 validates the installed environments against them. It does not install tools,
@@ -556,6 +589,15 @@ scratch on each certification.
 is an offline way to replace an individual ignored FASTA in a linked checkout:
 it checks the full SHA-256, leaves nonmatching files and sidecars alone, and
 should be run only while nothing is writing to that path.
+
+A new exact-head `scratch/certify-<sha>` worktree needs its own locked
+environments, retained wheels and `reference` link, even when the shared store
+validates. Run setup in that exact worktree; use `--link-reference` for an
+already verified store or `--reference` to prepare missing shared inputs.
+The shared bootstrap archive stays in the store, not in every worktree's
+`out/certify/inputs/`. An absent link selects legacy per-checkout validation,
+which reports a missing bootstrap archive; repair the link rather than copying
+the shared archive into the worktree.
 
 Each checkout still needs its wheel archives. Generic-only and CI-policy-only
 certifications do not need reference setup.
@@ -750,7 +792,10 @@ alias = "mac-host"
 platform = "macos-arm64"
 ```
 
-Push the branch, then run on the controller:
+Push the branch, then run from its clean **branch checkout** on the controller,
+at the pushed PR head (not a detached checkout). The certifier finds the PR
+from the current branch. Keep that checkout and its tools in place until the
+controller finishes publication and cleanup:
 
 ```sh
 just certify --remote windows-x64 --remote-config /path/to/config.toml --platform-only
@@ -775,13 +820,17 @@ Workers need neither `gh` nor a GitHub token; configure the worker checkout
 for public HTTPS, without credential-bearing remotes or extra Git hooks.
 
 Prepare an isolated clone at `~/src/wgsextract-cli` on each registered machine
-and ensure Git and locked-compatible Pixi are on the SSH user's PATH. POSIX
-workers need `python3`; Windows uses OpenSSH and PowerShell with Python from
-`pixi install --locked -e dev` in that clone. No administrator access is
-needed. Check the worker's resource coordinator before preparing inputs. If
-`agent-coord` is present on the worker, the test invocation uses its resource
-lease and a worker-side `wgsextract-certification` lock. On hosts without it,
-coordinate explicitly with anyone else using the machine.
+and ensure Git and locked-compatible Pixi are on the SSH user's PATH. Use a
+dedicated **real directory** at that path, not a junction or symlink to another
+checkout: editable-package provenance compares resolved paths with the installed
+package URI. Pixi environments are not relocatable; after moving a checkout,
+reinstall its locked environments and rerun setup rather than editing prefixes.
+POSIX workers need `python3`; Windows uses OpenSSH and PowerShell with Python
+from `pixi install --locked -e dev` in that clone. No administrator access is
+needed for certification. Check the worker's resource coordinator before
+preparing inputs. If `agent-coord` is present on the worker, the test invocation
+uses its resource lease and a worker-side `wgsextract-certification` lock.
+On hosts without it, coordinate explicitly with anyone else using the machine.
 
 The bootstrap fetches the exact pushed head and base SHAs over public HTTPS
 and creates `~/src/wgsextract-cli/scratch/certify-<head-sha>` as a detached
@@ -792,6 +841,70 @@ from ready admission; if required inputs are absent, fall back to hosted
 checks rather than provisioning or retrying for that head. Use
 `--prepared-only` for coordinated remote attempts; the test phase uses
 `--no-install`.
+
+##### Persistent Windows and macOS guests
+
+A persistent native VM can be a registered SSH host just like a physical
+machine; it is **not** an Install Lab clean-install guest. Keep its checkout,
+prepared inputs and SSH identity separate from disposable Lab clones. Start
+and stop it through a private launcher holding a host resource lease for its
+whole lifetime. On macOS, share the
+[Install Lab VM lock](install_testing.md#local-vms-on-owned-hosts) and use guest
+shutdown before releasing it: `tart stop` can lose recent writes, including
+setup receipts and remote cleanup acknowledgements.
+
+Size the host lease above the guest's assigned RAM to cover QEMU/Tart overhead
+(for example, a 16 GiB Windows guest may need a 20 GiB host lease). If the guest
+runs its own coordinator, leave enough guest memory for the certification lease
+**plus that coordinator's reserve and the guest OS**; an 8 GiB guest cannot
+admit an 8 GiB test lease with a reserve. Check admission before preparing a
+head. Without a guest coordinator, the lifetime host lease covers the workload;
+coordinate guest access explicitly.
+
+Check free space **inside the guest at the checkout**, not only on the physical
+host. On Windows inspect the checkout's volume; on macOS use `df -h` at the
+checkout and `diskutil list` / `diskutil apfs list`. A larger Tart virtual disk
+does not imply a larger APFS container: a clone can retain its original small
+filesystem with unused space after a recovery partition. If expansion is
+needed, follow [Tart's disk-resizing procedure](https://tart.run/faq/) under the
+shared VM lock, confirm current disk identifiers, then boot normally and check
+free space again. Do not delete caches or lower the reserve to pass admission.
+
+Before ready admission, prepare **each new pushed head** inside the guest:
+
+1. Fetch the full head SHA over public HTTPS in the dedicated clone. Create
+   `scratch/certify-<head-sha>` as a detached worktree, or inspect the existing
+   worktree for that SHA; verify exact HEAD and a clean tree.
+2. In that worktree, run `pixi install --locked` for default/dev and the native
+   selection's required environments. Do not copy environments from the
+   primary clone or an older head.
+3. Prepare offline build inputs and host prerequisites **before** setup, because
+   setup checks them whenever it prepares native environments: run
+   `pixi run --no-install -e dev go mod download` in `daemon/` and
+   `pixi run --no-install -e dev npm ci --ignore-scripts --no-audit --no-fund`
+   in `gui/next/` (`npm.cmd` on Windows). On Windows, verify fresh
+   noninteractive SSH sessions find Git Bash's `bash` and `sh` and
+   PowerShell 7's `pwsh`. Certification never installs these tools.
+4. Run `just certify-setup` with the same repeated `-e` list to retain and
+   validate wheels. For macOS product suites, also prepare `--reference` or
+   reuse the verified shared library with `--link-reference`, then run
+   `pixi run --no-install python scripts/ci_certify_inputs.py --reference` in
+   the exact-head worktree. Windows x64 certification does **not** need the
+   reference library or `--link-reference`.
+5. Revalidate prepared inputs, exact HEAD and clean status before the
+   controller's `--platform-only --prepared-only` invocation. Preparation is
+   not certification; a prepared primary clone or old head is insufficient.
+   Afterward retain logs/results and the real remote cleanup acknowledgement,
+   then shut down the guest gracefully. Verify newly prepared state survives
+   a shutdown/reboot before relying on it for later runs.
+
+Resource-coordinator leases may give commands a small, quota-limited private
+temporary directory. Large pytest trees can exhaust it despite ample checkout
+disk space. For preparation and manual test drivers, set per-run `TMPDIR`
+(and `TMP`/`TEMP` where used) **inside the lease** to an absolute directory under
+`out/`, and put explicit pytest `--basetemp` there too. Keep paths short on
+Windows for native tools' path limits. Do not redirect tracked outputs or
+change the certifier's own temporary-path handling to bypass its checks.
 
 The worker's filesystem must start with 30 GiB free. A one-second watchdog
 stops the worker below 26 GiB to preserve the 25 GiB reserve. Loss of SSH or
@@ -1298,7 +1411,10 @@ regular suite,
 then executes the selected tests without a pass cache. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 
-Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
+Ubuntu scheduled regular pytest also passes `--real-stand-ins`, exercising caller
+stand-in scripts as subprocesses. Caller parity tests compare those scripts with
+forced in-process execution in the same suite. Other lanes retain the faster
+in-process default. Nightly regular pytest runs are uncached. ARM64 runs its selection in one job.
 Ordinary local pytest collects everything. `--ci-tier` narrows collection;
 `--ci-shard INDEX/COUNT` is the local stable-hash fallback.
 
@@ -1364,9 +1480,28 @@ minutes, until cold lockfile-change runs establish a safe tighter budget.
 
 Per-test timing XML and the slowest 60 durations remain available on **every**
 run, separately named by OS. Non-gating line coverage is collected on
-nightly and manual runs, not PRs; each report covers the all-tier suite.
-It uses coverage's `sysmon` core (Python 3.12+ `sys.monitoring`): the default C
-tracer added 35–55% to a sampled subset's time locally, sysmon about 5%.
+nightly and manual runs, not PRs or merge groups; each report covers the
+all-tier suite. Coverage mode follows the report's consumer:
+
+- Ordinary full runs (macOS, Windows, Linux ARM64, Ubuntu balanced dispatches
+  and dispatches off main) explicitly use `pyproject.toml`: plain line coverage
+  with no per-test contexts and the `sysmon` core on Python 3.12+. Older Python
+  versions fall back to the C tracer without contexts. The XML is published
+  with test timings; no gate or selector consumes this line-coverage report.
+  Real-data smoke coverage uses the same plain defaults.
+- The trusted Ubuntu daily run and default full manual dispatch on exact
+  `refs/heads/main` publish the Linux observation map. Only these runs use
+  `.github/coverage-impact.ini`, `--cov-context=test` and the observations
+  plugin. They retain the C tracer (`ctrace`), because `sysmon` cannot record
+  per-test contexts, including inherited subprocess attribution. Their XML
+  line report is still published alongside the selector data.
+
+The routing regressions execute the coverage argument builder and check its
+selected config, alongside the trusted-main export/upload guards. Changing
+which runs publish observation maps must change both contracts together;
+plain coverage must never be published as per-test selector evidence.
+The default C tracer added 35–55% to a sampled subset's time locally, sysmon
+about 5%; attribution is reserved for the runs whose selector data needs it.
 
 `CLI package and benchmark smoke` runs the existing package-smoke and real-data
 smoke benchmark commands sequentially in one job on each of the three x64 OSes.
@@ -1535,6 +1670,51 @@ exponential backoff, polling a last time at `--timeout` seconds; `--json`
 prints the counts. The check reserves nothing: each supervisor waits until
 its previous admission is visible before checking the next one. Concurrent
 supervisors can overshoot `--max-ready` by at most one run each.
+
+#### Admission wait evidence
+
+Every `--wait` invocation writes local JSONL evidence to
+`out/ci-admission.jsonl` (#2848): a synced request event before API calls,
+then an admitted, timeout, error or interrupted event with a UTC timestamp
+and monotonic elapsed seconds. The record includes a unique request token,
+repository, ready/dispatch mode, PR number and the PR head SHA read at request
+start (when available). A killed process leaves a pending request rather than
+disappearing from the count. One-shot checks without `--wait` do not record
+requests. This changes neither admission rules nor GitHub state.
+
+Use `--admission-log PATH` for a per-run destination. For a persistent path
+shared across worktrees, configure the local `config.toml` (or `--config PATH`):
+
+```toml
+[ci_admission]
+log = "out/ci-admission.jsonl"
+```
+
+Relative configured paths resolve beside the config file; `~` is expanded.
+Keep the log untracked and retain it when retiring a worktree, or choose a
+shared destination outside disposable worktrees. Do not rely on an Actions
+artifact alone: requests that never became runs would be missing.
+
+The command prints `Admission request: TOKEN` to stderr, preserving JSON
+stdout. After ready/dispatch produces a run, attach its ID explicitly:
+
+```sh
+python scripts/ci_admission.py --link-request TOKEN --run-id RUN_ID
+python scripts/ci_admission.py --since 2026-12-01T00:00:00Z --until 2026-12-15T00:00:00Z
+```
+
+Both commands accept the same `--config` and `--admission-log` options. Linking
+adds a local event, not an Actions change; operators must verify the run belongs
+to the recorded repository/PR/head. Dispatch records have no PR head. A link
+cannot turn a timeout into an admission or replace an existing different run.
+The report groups requests by their request time in the half-open window,
+counts admitted, timeout, error, interrupted and pending requests, and reports
+nearest-rank pre-admission p50/p90 in seconds **among admitted requests only**
+(null if none). `never_admitted` includes all other outcomes as observed when
+the report runs; pending requests may still admit later. Do not treat their
+wait as zero or mix these percentiles with runner-assignment waits. Local
+records cover only operators using this command and retained logs; they cannot
+reconstruct historical waits or automatic retries that bypass the precheck.
 
 #### macOS runner budget
 
@@ -1728,8 +1908,22 @@ observations.
 The [CI consolidation audit (#1929)](https://github.com/WGSExtract/wgsextract-cli/issues/1929#issuecomment-7366471068)
 found 52 observed test-file failures across 215 retained receipts. Decisive,
 symbol, tight and wide each included 48, with no unique hits; the legacy safety
-net included all 52. The line arm had no eligible comparisons. Hosted PRs no
-longer recompute those advisory sets or run the advisory import probe. Nightly
+net included all 52. The line arm had no eligible comparisons.
+
+The four advisory symbol omissions involved three files across three runs.
+The legacy fallback selected all of them. The count is per file per run,
+so one file appears twice:
+
+| Run | Failing files omitted by the advisory selector | Why the legacy selection ran |
+| --- | --- | --- |
+| [45873363199](https://github.com/WGSExtract/wgsextract-cli/actions/runs/45873363199) | `test_ci_selection.py` | Test harness changed since the map was recorded |
+| [46119657171](https://github.com/WGSExtract/wgsextract-cli/actions/runs/46119657171) | `test_command_certification.py` | Unmatched fixture metadata |
+| [46124440862](https://github.com/WGSExtract/wgsextract-cli/actions/runs/46124440862) | `test_command_certification.py`, `test_ref_acmg_data.py` | Unmatched GUI inputs and an empty advisory selection |
+
+None of these observations establishes a missed failure in the enforced
+selection. The receipts alone do not identify what caused the failures.
+
+Hosted PRs no longer recompute those advisory sets or run the advisory import probe. Nightly
 no longer exports or scores an advisory line map. The retired offline
 comparison tools have since been removed from `scripts/`; check out a
 pre-removal revision in Git history (before
@@ -1772,7 +1966,9 @@ Main pushes do not run the OS pytest suite. If the cron run is delayed or missin
 Both triggers run the full regular suite without skipping from either result
 cache. A passing run refreshes main's test cache and exports the Linux
 observation map as a seven-day workflow artifact, separate from the
-evictable Actions cache. Dispatches on other refs cannot publish that map.
+evictable Actions cache. These map-producing runs retain per-test contexts
+and the C tracer; other full runs use the plain coverage mode described
+above. Balanced dispatches and dispatches on other refs cannot publish that map.
 The Ubuntu jobs and activation canary use a read-only Actions token to find
 the latest compatible artifact from a successful scheduled or full manual
 Ubuntu run on main. The artifact digest, run and attempt, source ancestry,
@@ -1792,3 +1988,71 @@ the legacy selection must have included the test. A receipt can come from an
 earlier attempt of the same run when only failed jobs reran. Logs explain
 unverified outcomes and the stable case marker deduplicates a confirmed miss
 across nights.
+
+The replay report uses schema 1 with a versioned `coverage` object. Its
+`failures` manifest lists every observed failing file and case; `receipts`
+records each case's failure signature, passing baseline, nightly head,
+reproduced first-bad commit and Git tree, matching PR head/run, embedded
+successful PR selection receipt, effective selector mode and `included`
+boolean. `included` means membership in the effective PR selection, not
+proof of local execution (cached passes may satisfy selected tests).
+Cases without reproducible replay or matching selection evidence remain
+unresolved. The derived `files` map distinguishes `confirmed-escape`,
+`verified-non-escape` and `unresolved`: one confirmed omission establishes
+a file escape; otherwise every observed failing case needs verified
+inclusion to establish a non-escape. First-bad replay alone never clears a
+file. Interrupted reports remain partial.
+
+The nightly summary divides the number of distinct files with a confirmed
+miss by the number of failing files observed that night. It reports a lower
+bound when replay is incomplete and no rate when attribution is unavailable.
+A replay can locate a first bad commit without finding a matching PR receipt,
+so zero confirmed misses does not prove that every failure was covered.
+The summary compares the unrounded fraction with the threshold (5% by
+default). Exceeding it prints a warning and identifies the repository
+variable to set. The summary does not change that variable or calculate a
+rolling rate.
+
+### Weekly selector evidence and record gaps
+
+The efficiency comment on #764 names missing weeks in that issue's published
+weekly CI series, starting at its first recognized Monday-to-Monday record.
+It excludes the week being generated; it cannot inspect supervisors' local
+`out/efficiency/` token/AIU files. Without a supervisor-supplied receipt it says
+**Token data missing**. To carry a receipt when regenerating a week's report,
+add `- Token/AIU evidence: https://...` to that week's published comment.
+
+The same report publishes one dated row per scheduled Ubuntu nightly in the
+previous completed UTC week, linking the nightly, replay artifact (when present)
+and confirmed misses' PR selection receipts. Counts are distinct failing files
+within a nightly, not deduplicated incidents across a rolling window. Missing,
+expired or legacy artifacts without a denominator are **unavailable**, not zero.
+Replay completion alone does not prove negative PR coverage: without complete
+verified receipts, 0/N is a partial lower bound, not a measured zero. A measured
+zero requires a nonzero failing-file denominator and verified inclusion for
+every observed failing case. Mixed confirmed escapes and verified non-escapes
+can also establish a measured rate when every failing file is resolved; N/N
+with confirmed receipts remains measured. Missing or incompatible coverage
+receipts retain lower-bound or unavailable states; 0/0 has no rate. The report
+links both escape and non-escape PR selection receipts. These figures do not
+change the nightly kill-switch calculation (confirmed files / observed failing
+files, compared unrounded with the same threshold).
+
+Reproduce the previous completed week's full report with
+`python -m scripts.ci_efficiency_report --repository WGSExtract/wgsextract-cli --as-of 2026-12-19`.
+The date fixes the window, not GitHub artifact retention or later comment edits.
+On 2026-12-19 the 2026-12-07–2026-12-14 window contained seven scheduled Ubuntu
+runs: two had legacy receipt lists without denominators and five had no available
+replay report. The attributable rate for that window is **unavailable**, not a
+measured zero. The [first nightly's artifact](https://github.com/WGSExtract/wgsextract-cli/actions/runs/47928829398/artifacts/16112151315)
+and [second legacy artifact](https://github.com/WGSExtract/wgsextract-cli/actions/runs/49044651266/artifacts/16647811112)
+are the denominator-less receipts. The four advisory omissions in 215 historical
+selection receipts ran under legacy fallback and are **not confirmed escapes**;
+see the [parent reconciliation](https://github.com/WGSExtract/wgsextract-cli/issues/2786#issuecomment-7828512241).
+
+CI-1 hosted timing, recorded 2026-12-19: the successful
+[PR routing step](https://github.com/WGSExtract/wgsextract-cli/actions/runs/50449772026/job/155665004365)
+ran from 05:37:08 to 05:37:33 UTC (**25 seconds**, GitHub step timestamps).
+This is one hosted observation, not a before/after savings measurement. The
+router's `Route time` summary is instrumentation; local unit-test durations do
+not establish hosted speedup.

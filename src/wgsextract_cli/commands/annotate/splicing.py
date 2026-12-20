@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import (
+from wgsextract_cli.api._specs.annotate import (
     AnnotateAlphamissenseParams,
     AnnotatePharmgkbParams,
     AnnotateSpliceaiParams,
@@ -15,7 +15,7 @@ from wgsextract_cli.commands.vcf.annotation_helpers import (
     resource,
     run_min_score_filter,
 )
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import is_hg38_build
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -133,7 +133,7 @@ def run_pharmgkb(params: AnnotatePharmgkbParams) -> None:
     # Without a library, the build comes from the VCF's own header.
     build = lib.build or get_vcf_build(input_file)
     if not pharmgkb_file and build and not is_hg38_build(build):
-        # `ref pharmgkb` builds GRCh38 positions only; running it won't help.
+        # `data get pharmgkb` builds GRCh38 positions only; running it won't help.
         raise WGSExtractError(
             LOG_MESSAGES["vcf_pharmgkb_grch38_only"].format(build=build)
         )
@@ -154,7 +154,7 @@ def run_pharmgkb(params: AnnotatePharmgkbParams) -> None:
             annotation_source=pharmgkb_file,
         )
     else:
-        # The table `ref pharmgkb` builds: #CHROM, POS, REF, ALT, PHARMGKB.
+        # The table `data get pharmgkb` builds: #CHROM, POS, REF, ALT, PHARMGKB.
         table = prepare_tabix_annotation(pharmgkb_file, "PharmGKB")
         source = table_provenance(table)
         if source:
@@ -164,7 +164,7 @@ def run_pharmgkb(params: AnnotatePharmgkbParams) -> None:
             warn(
                 "pharmgkb_provenance_missing",
                 f"{pharmgkb_file} records no ClinPGx licence or retrieval date; "
-                "rebuild it with 'wgsextract ref pharmgkb' to keep them.",
+                "rebuild it with 'wgsextract data get pharmgkb' to keep them.",
             )
         annotate_vcf(
             ensure_vcf_prepared(input_file),

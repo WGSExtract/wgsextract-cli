@@ -17,7 +17,7 @@ from tests.consent_worker import recorded_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
 from tests.server_helpers import _serve
-from wgsextract_cli.api.vcf_specs.annotations import AnnotateCaddParams
+from wgsextract_cli.api._specs.annotate import AnnotateCaddParams
 from wgsextract_cli.core import (
     aadr_resources,
     annotation_resources,
@@ -230,10 +230,12 @@ def test_2224_aadr_prerequisites_only_gate_2m(
             ]
 
         # Without the bootstrap's chain a GRCh38 AADR run is blocked, with
-        # no download offered: the chain comes with `ref bootstrap`.
+        # no download offered: the chain comes with `data get bootstrap`.
         for fmt in ("aadr_ho", "aadr_2m"):
             blocked = [
-                d for d in missing(calls_38, fmt) if "ref bootstrap" in d["message"]
+                d
+                for d in missing(calls_38, fmt)
+                if "data get bootstrap" in d["message"]
             ]
             assert len(blocked) == 1 and "download" not in blocked[0], fmt
         (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
@@ -388,7 +390,7 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
             "id": "clinvar",
             "options": {"ref": str(custom_lib)},
         }
-        status, plan = client.request("POST", "/downloads", selector)
+        status, plan = client.request("POST", "/data/downloads", selector)
         assert status == 200 and plan["folders"] == [str(custom_lib / "downloads")]
         with monkeypatch.context() as changed_url:
             changed_url.setitem(
@@ -396,14 +398,14 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
                 "hg38",
                 source.url_for("other/clinvar38.vcf.gz"),
             )
-            status, changed_plan = client.request("POST", "/downloads", selector)
+            status, changed_plan = client.request("POST", "/data/downloads", selector)
         assert status == 200 and changed_plan["plan"] != plan["plan"]
         assert {**changed_plan, "plan": plan["plan"]} == plan
 
         # Unguarded destination is refused with 403.
         status, refused = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {"kind": "resource", "id": "clinvar", "options": {"ref": str(outside_lib)}},
         )
         assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
@@ -411,7 +413,7 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         # Switching destination after review invalidates the plan.
         status, changed = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {
                 "kind": "resource",
                 "id": "clinvar",
@@ -429,7 +431,7 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         job_id = str(uuid4())
         status, launched = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {
                 **selector,
                 "plan": plan["plan"],
@@ -462,7 +464,7 @@ def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
         # gnomAD 4.1 sums all 24 per-contig part transfers.
         status, plan = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
         )
         assert status == 200
@@ -485,7 +487,7 @@ def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
         )
         status, unknown_plan = client.request(
             "POST",
-            "/downloads",
+            "/data/downloads",
             {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
         )
         assert status == 200 and unknown_plan["download_bytes"] is None
@@ -499,7 +501,7 @@ def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
             "wgsextract_cli.server.catalog_sizes.resources", lambda: pharm_catalog
         )
         status, pharm_plan = client.request(
-            "POST", "/downloads", {"kind": "resource", "id": "pharmgkb"}
+            "POST", "/data/downloads", {"kind": "resource", "id": "pharmgkb"}
         )
         assert status == 200
         expected_keys = pharmgkb.source_manifest_keys(library / "downloads")
@@ -544,7 +546,7 @@ def test_2609_vendor_kits_and_raw_liftover_are_blocked_until_bootstrap_v1(
     (vendor,) = blocked(kit)
     assert "bootstrap v0.4.0" in vendor
     (chains,) = blocked(lift)
-    assert "GRCh37_to_GRCh38.chain.gz" in chains and "ref bootstrap" in chains
+    assert "GRCh37_to_GRCh38.chain.gz" in chains and "data get bootstrap" in chains
 
     (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("", encoding="utf-8")
     (library / "GRCh37_to_GRCh38.chain.gz").write_bytes(b"chain")
@@ -562,7 +564,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
     guard = PathGuard([library])
 
     aadr_plan = public_download_plan(
-        params_from_json(find_spec("ref/aadr"), {"ref": str(library)}), guard
+        params_from_json(
+            find_spec("data/get"), {"dataset": "aadr", "ref": str(library)}
+        ),
+        guard,
     )
     assert set(aadr_plan["origins"]) == {
         "https://api.github.com",
@@ -572,7 +577,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
     }
 
     pharmgkb_plan = public_download_plan(
-        params_from_json(find_spec("ref/pharmgkb"), {"ref": str(library)}), guard
+        params_from_json(
+            find_spec("data/get"), {"dataset": "pharmgkb", "ref": str(library)}
+        ),
+        guard,
     )
     assert set(pharmgkb_plan["origins"]) == {
         "https://api.clinpgx.org",
@@ -580,7 +588,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
     }
 
     bootstrap_plan = public_download_plan(
-        params_from_json(find_spec("ref/bootstrap"), {"ref": str(library)}), guard
+        params_from_json(
+            find_spec("data/get"), {"dataset": "bootstrap", "ref": str(library)}
+        ),
+        guard,
     )
     assert set(bootstrap_plan["origins"]) == {
         "https://github.com",
@@ -591,7 +602,7 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
 
     regulatory_plan = public_download_plan(
         params_from_json(
-            find_spec("ref/regulatory"), {"ref": str(library), "download": True}
+            find_spec("data/get"), {"dataset": "regulatory", "ref": str(library)}
         ),
         guard,
     )

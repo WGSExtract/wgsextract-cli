@@ -124,7 +124,7 @@ def _hg38_sample(tmp_path) -> tuple[str, str]:
     # Its unrelated Yleaf tables don't make it the marker library (review).
     reference = tmp_path / "other-library/genomes/ref.fa"
     reference.parent.mkdir(parents=True)
-    (tmp_path / "other-library/yleaf/v4.1.6/hg_prediction_tables").mkdir(parents=True)
+    (tmp_path / "other-library/yleaf/v4.1.9/hg_prediction_tables").mkdir(parents=True)
     full_chunks, remainder = divmod(ybrowse.Y_LENGTH, 100_000)
     chunk = b"A" * 100_000 + b"\n"
     with reference.open("wb") as stream:
@@ -246,7 +246,7 @@ def test_grch38_needs_the_installed_ybrowse_snapshot(tmp_path, monkeypatch):
     monkeypatch.setitem(settings, "reference_library", str(library))
     _install_yfull(library, monkeypatch, "")
     vcf = _vcf(tmp_path / "kit.vcf", ybrowse.Y_LENGTH, [])
-    with pytest.raises(CommandFailed, match="ref ybrowse --install"):
+    with pytest.raises(CommandFailed, match="wgsextract data get ybrowse"):
         _private(input=Path(vcf), outdir=tmp_path / "out")
 
 
@@ -345,7 +345,7 @@ def test_missing_yfull_markers_need_download_consent(tmp_path, monkeypatch):
     vcf = _vcf(tmp_path / "kit.vcf", T2T_Y, [])
     with pytest.raises(CommandFailed, match="--download") as refused:
         _private(input=Path(vcf), outdir=tmp_path / "out")
-    assert refused.value.exit_code == 2
+    assert refused.value.exit_code == 3
 
 
 def test_incomplete_or_shared_allele_depths_fail_the_af_filter(tmp_path, library):

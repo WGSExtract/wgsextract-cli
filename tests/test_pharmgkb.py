@@ -10,8 +10,9 @@ import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.htslib_helpers import needs_htslib, reference_for_vcf
+from tests.htslib_helpers import needs_htslib
 from tests.http_server import serving
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import (
@@ -116,17 +117,17 @@ def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
 
     clinical = archive("clinical_annotations.tsv", CLINICAL)
     variants = archive("variants.tsv", VARIANTS)
-    params = api.RefPharmgkbParams(ref=tmp_path)
+    params = api.DataGetParams(dataset="pharmgkb", ref=tmp_path)
     dest = tmp_path / "downloads" / pharmgkb.DEST_NAME
     with serving(None) as server:
         server.files.update({"clinical.zip": clinical, "variants.zip": variants})
         monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
         monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("variants.zip"))
-        result = api.ref.pharmgkb(params)
+        result = api.data.get(params)
         previous = dest.read_bytes()
         server.files["variants.zip"] = archive("variants.tsv", VARIANTS + "\n")
         with pytest.raises(api.CommandFailed, match="PharmGKB"):
-            api.ref.pharmgkb(params)
+            api.data.get(params)
 
     assert dest.read_bytes() == previous
     index = Path(f"{dest}.tbi")
@@ -148,7 +149,7 @@ def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
         if path.parent == dest.parent
     } == {hashlib.sha256(body).hexdigest() for body in (clinical, variants)}
 
-    api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="pharmgkb", ref=tmp_path))
     assert not dest.exists()
     assert not any(path.exists() for path in (*manifests, *installed_records))
 
@@ -350,7 +351,7 @@ def test_vcf_pharmgkb_on_grch37_says_the_data_is_grch38(tmp_path):
 
     assert rc != 0
     assert "placed on GRCh38" in stderr
-    assert "run 'ref pharmgkb'" not in stderr
+    assert "run 'data get pharmgkb'" not in stderr
 
 
 def test_vcf_pharmgkb_on_grch37_without_a_library_says_the_data_is_grch38(tmp_path):

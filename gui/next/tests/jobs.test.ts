@@ -26,8 +26,23 @@ import {
   recordStreamFailure,
   type StreamBackoffEntry,
 } from "../src/jobs/polling.ts";
+import type {
+  Capabilities as GeneratedCapabilities,
+  Estimate as GeneratedEstimate,
+  Job as GeneratedJob,
+  JobDetail as GeneratedJobDetail,
+  OnlineOnlyDisclosure as GeneratedOnlineOnlyDisclosure,
+} from "../../app/shared/generated/server-transport.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
-import { readLogSnapshot } from "../src/jobs/log.ts";
+import {
+  appendLogChunk,
+  isCompatibleAppendGeneration,
+  nextLogPollDelayMs,
+  parseContentRangeTotal,
+  parseLogOffset,
+  readLogSnapshot,
+} from "../src/jobs/log.ts";
+import type { Capabilities, Estimate } from "../src/tools/api.ts";
 import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
 import { offlineRefHref } from "../src/tools/context.ts";
@@ -209,7 +224,7 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
     { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
     { id: "paused", op: "ref/get", lane: "download", status: "cancelled", created: "2026-01-01" },
     { id: "fetch", op: "ref/get", lane: "download", status: "running", created: "2026-01-02" },
-    { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
+    { id: "missing", op: "data/get", lane: "download", status: "failed", created: "2026-01-03" },
   ];
   const groups = groupJobs(jobs);
   assert.deepEqual(
@@ -265,7 +280,7 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(needsPublicData(cancelledMicroarray), true);
   assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
   assert.equal(publicDataHref({ op: "health/pgs" }), "/next/references/data");
-  assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
+  assert.equal(publicDataHref({ op: "data/get" }), "/next/references/data");
   assert.equal(publicDataHref({ op: "ref/get" }), "/next/references/genomes");
   assert.equal(
     publicDataHref({ op: "ref/get", reference_download: { code: "hs38", library: "/ref" } }),
@@ -327,9 +342,10 @@ test("#2181: jobTitle distinguishes ref/index dense-sa and ref/check count-ns mo
   );
 });
 
-test("#2223: onlineOnlyName extracts filename from server message and falls back cleanly", () => {
-  assert.equal(onlineOnlyName("Make cloud.bam available on this device first.", "fallback"), "cloud.bam");
-  assert.equal(onlineOnlyName("Make a.bam, a.bam.bai available on this device first.", "fallback"), "a.bam, a.bam.bai");
+test("#2223: onlineOnlyName formats structured disclosed filenames and falls back cleanly without parsing English text", () => {
+  assert.equal(onlineOnlyName(undefined, "fallback", ["cloud.bam"]), "cloud.bam");
+  assert.equal(onlineOnlyName(undefined, "fallback", ["a.bam", "a.bam.bai"]), "a.bam, a.bam.bai");
+  assert.equal(onlineOnlyName("Make cloud.bam available on this device first.", "fallback"), "fallback");
   assert.equal(onlineOnlyName("Unexpected error", "fallback"), "fallback");
   assert.equal(onlineOnlyName(undefined, "fallback"), "fallback");
 });
@@ -797,4 +813,595 @@ test("#2181: compact library/examples list views title and classify every mode w
   assert.equal(isBackgroundProbe(downloadJob), false);
   assert.equal(isBackgroundProbe(installJob), false);
   assert.equal(isBackgroundProbe(deleteJob), false);
+});
+
+test("#2785: incremental job log helpers parse byte offsets, append bounded chunks, and back off when unchanged", () => {
+  assert.equal(parseContentRangeTotal("bytes 0-9/10"), 10);
+  assert.equal(parseContentRangeTotal("bytes */42"), 42);
+  assert.equal(parseContentRangeTotal("invalid"), undefined);
+  assert.equal(parseLogOffset(new Response("", { headers: { "x-wgse-log-offset": "128" } })), 128);
+  assert.equal(parseLogOffset(new Response("", { headers: { "content-range": "bytes 10-19/20" } })), 20);
+  assert.equal(parseLogOffset(new Response("")), undefined);
+
+  const appended = appendLogChunk("line 1\n", "line 2\n", false);
+  assert.deepEqual(appended, { text: "line 1\nline 2\n", truncated: false });
+  assert.equal(nextLogPollDelayMs(0, 1_200, 8_000), 1_200);
+  assert.equal(nextLogPollDelayMs(1, 1_200, 8_000), 2_400);
+  assert.equal(nextLogPollDelayMs(2, 1_200, 8_000), 4_800);
+  assert.equal(nextLogPollDelayMs(4, 1_200, 8_000), 8_000);
+});
+
+test("#2785: createJobsApi().log uses Range incremental tail (206 append, 416 unchanged) and list() honors ETag 304", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  const ranges: Array<string | null> = [];
+  const ifNoneMatches: Array<string | null> = [];
+  let logCall = 0;
+  let listCall = 0;
+  globalThis.fetch = (input, init) => {
+    const url =
+      input instanceof URL ? `${input.pathname}${input.search}` : typeof input === "string" ? input : input.url;
+    const headers = new Headers(init?.headers);
+    if (url.includes("/log")) {
+      ranges.push(headers.get("range"));
+      logCall += 1;
+      if (logCall === 1) {
+        return Promise.resolve(
+          new Response("first\n", {
+            status: 200,
+            headers: { "x-wgse-log-offset": "6" },
+          })
+        );
+      }
+      if (logCall === 2) {
+        return Promise.resolve(
+          new Response(null, {
+            status: 416,
+            headers: { "content-range": "bytes */6", "x-wgse-log-offset": "6" },
+          })
+        );
+      }
+      return Promise.resolve(
+        new Response("second\n", {
+          status: 206,
+          headers: { "content-range": "bytes 6-12/13", "x-wgse-log-offset": "13" },
+        })
+      );
+    }
+    ifNoneMatches.push(headers.get("if-none-match"));
+    listCall += 1;
+    if (listCall === 1) {
+      return Promise.resolve(
+        Response.json(
+          { jobs: [{ id: "j1", op: "qc/coverage", status: "succeeded", created: "2026-01-01" }], complete: true },
+          { status: 200, headers: { etag: '"rev-1"' } }
+        )
+      );
+    }
+    return Promise.resolve(new Response(null, { status: 304 }));
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  const snap1 = await api.log("j1", new AbortController().signal);
+  assert.equal(snap1.text, "first\n");
+  assert.equal(snap1.offset, 6);
+  assert.equal(snap1.unchanged, false);
+
+  const snap2 = await api.log("j1", new AbortController().signal, snap1);
+  assert.equal(snap2.text, "first\n");
+  assert.equal(snap2.offset, 6);
+  assert.equal(snap2.unchanged, true);
+
+  const snap3 = await api.log("j1", new AbortController().signal, snap2);
+  assert.equal(snap3.text, "first\nsecond\n");
+  assert.equal(snap3.offset, 13);
+  assert.equal(snap3.unchanged, false);
+  assert.deepEqual(ranges, [null, "bytes=6-", "bytes=6-"]);
+
+  const jobs1 = await api.list(new AbortController().signal, false);
+  assert.equal(jobs1.length, 1);
+  assert.equal(api.lastListUnchanged(), false);
+  assert.equal(api.lastListComplete(), true);
+
+  const jobs2 = await api.list(new AbortController().signal, false);
+  assert.equal(jobs2.length, 1);
+  assert.equal(api.lastListUnchanged(), true);
+  assert.deepEqual(ifNoneMatches, [null, '"rev-1"']);
+});
+
+test("#2785: createJobsApi().followGlobal decodes global SSE progress, status and removal updates and detects unsupported endpoints", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  let requestedPath = "";
+  let call = 0;
+  const encoder = new TextEncoder();
+  globalThis.fetch = (input) => {
+    call += 1;
+    requestedPath = input instanceof URL ? input.pathname : typeof input === "string" ? input : input.url;
+    if (call === 2) {
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `id: 11\nevent: progress\ndata: ${JSON.stringify({
+              job_id: "job-42",
+              op: "qc/coverage",
+              stage: "Running",
+              fraction: 0.5,
+            })}\n\n` +
+              `id: 12\nevent: status\ndata: ${JSON.stringify({
+                job_id: "job-42",
+                op: "qc/coverage",
+                status: "succeeded",
+              })}\n\n` +
+              `id: 13\nevent: removed\ndata: ${JSON.stringify({
+                job_id: "job-42",
+                op: "",
+                type: "removed",
+              })}\n\n`
+          )
+        );
+        controller.close();
+      },
+    });
+    return Promise.resolve(new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  let opened = 0;
+  const events: Array<{ type: string; jobId: string; seq?: number }> = [];
+  const res1 = await api.followGlobal(
+    new AbortController().signal,
+    (update) => events.push({ type: update.type, jobId: update.jobId, seq: update.seq }),
+    () => {
+      opened += 1;
+    }
+  );
+  assert.equal(requestedPath, "/api/next/jobs/events");
+  assert.equal(opened, 1);
+  assert.deepEqual(res1, {});
+  assert.deepEqual(events, [
+    { type: "progress", jobId: "job-42", seq: 11 },
+    { type: "status", jobId: "job-42", seq: 12 },
+    { type: "removed", jobId: "job-42", seq: 13 },
+  ]);
+
+  const res2 = await api.followGlobal(new AbortController().signal, () => undefined);
+  assert.deepEqual(res2, { unsupported: true });
+});
+
+test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay aligned with generated transport types", () => {
+  const generatedJob: GeneratedJob = {
+    id: "j-gen",
+    op: "qc/coverage",
+    kind: "job",
+    status: "running",
+    created: "2026-12-16T00:00:00Z",
+    queue: { position: 1, reason: "analysis_slot" },
+    invocation: { argv: ["wgsextract", "qc", "coverage"], shell: "posix", command: "wgsextract qc coverage" },
+    working_copy: { bytes: 1024, idle_hours: 12 },
+  };
+  const guiJob: Job = {
+    ...generatedJob,
+    error: undefined,
+    result: undefined,
+  };
+  assert.equal(guiJob.queue?.position, 1);
+  assert.equal(guiJob.invocation?.shell, "posix");
+  assert.equal(guiJob.working_copy?.bytes, 1024);
+
+  const generatedDetail: GeneratedJobDetail = {
+    id: "j-gen",
+    op: "qc/coverage",
+    kind: "job",
+    status: "succeeded",
+    created: "2026-12-16T00:00:00Z",
+    supports_step_resume: true,
+    warning_count: 1,
+    output_count: 2,
+    analysis_key: "coverage:hg38",
+    reference_download: { code: "hs38", library: "/refs" },
+  };
+  const guiDetail: Job = { ...generatedDetail, error: undefined };
+  assert.equal(guiDetail.supports_step_resume, true);
+  assert.equal(guiDetail.output_count, 2);
+  assert.equal(guiDetail.analysis_key, "coverage:hg38");
+  assert.equal(guiDetail.reference_download?.code, "hs38");
+
+  const disclosure: GeneratedOnlineOnlyDisclosure = {
+    files: ["cloud.bam"],
+    references: [],
+    digest: "b".repeat(64),
+  };
+  assert.deepEqual(readOnlineOnlyDisclosure(disclosure), disclosure);
+
+  const checkCapabilities = (value: GeneratedCapabilities): Capabilities => value;
+  const checkEstimate = (value: GeneratedEstimate): Estimate => ({ ...value, diagnostics: value.diagnostics });
+  assert.equal(typeof checkCapabilities, "function");
+  assert.equal(typeof checkEstimate, "function");
+});
+
+test("#2785: createJobsApi().log preserves split partial lines, held-back UTF-8, and split CRLF without synthetic newlines", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  const seenRanges: Array<string | null> = [];
+  const seenGens: Array<string | null> = [];
+  let call = 0;
+  const gen = "v1-3-0123456789abcdef0123456789abcdef";
+
+  globalThis.fetch = (_input, init) => {
+    const headers = new Headers(init?.headers);
+    seenRanges.push(headers.get("range"));
+    seenGens.push(headers.get("x-wgse-log-generation"));
+    call += 1;
+    if (call === 1) {
+      // Partial line "hel" (NO synthetic trailing newline) with byte 3 held back for incomplete UTF-8.
+      return Promise.resolve(
+        new Response("hel", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "3", "x-wgse-log-generation": gen },
+        })
+      );
+    }
+    if (call === 2) {
+      // Server still holds back trailing incomplete UTF-8 byte (size=4, offset=3) -> 416 must NOT skip byte 3!
+      return Promise.resolve(
+        new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */4", "x-wgse-log-offset": "3", "x-wgse-log-generation": gen },
+        })
+      );
+    }
+    if (call === 3) {
+      // UTF-8 rune completed ("élo") while trailing '\r' at byte 7 is held back.
+      return Promise.resolve(
+        new Response("élo", {
+          status: 206,
+          headers: { "content-range": "bytes 3-6/8", "x-wgse-log-offset": "7", "x-wgse-log-generation": gen },
+        })
+      );
+    }
+    // Split "\r" + "\nnext\n" normalized into single "\nnext\n".
+    return Promise.resolve(
+      new Response("\nnext\n", {
+        status: 206,
+        headers: { "content-range": "bytes 7-13/14", "x-wgse-log-offset": "14", "x-wgse-log-generation": gen },
+      })
+    );
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  const s1 = await api.log("j-split", new AbortController().signal);
+  assert.equal(s1.text, "hel");
+  assert.equal(s1.offset, 3);
+  assert.equal(s1.generation, gen);
+
+  const s2 = await api.log("j-split", new AbortController().signal, s1);
+  assert.equal(s2.unchanged, true);
+  assert.equal(s2.offset, 3, "416 with held-back trailing byte must not advance offset to Content-Range total");
+
+  const s3 = await api.log("j-split", new AbortController().signal, s2);
+  assert.equal(s3.text, "helélo");
+  assert.equal(s3.offset, 7);
+
+  const s4 = await api.log("j-split", new AbortController().signal, s3);
+  assert.equal(s4.text, "helélo\nnext\n");
+  assert.equal(s4.offset, 14);
+  assert.deepEqual(seenRanges, [null, "bytes=3-", "bytes=3-", "bytes=7-"]);
+  assert.deepEqual(seenGens, [null, gen, gen, gen]);
+});
+
+test("#2785: createJobsApi().log resets cleanly on equal-size and larger log rotation via X-WGSE-Log-Generation", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  const genA = "v1-10-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const genB = "v1-10-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const genC = "v1-25-cccccccccccccccccccccccccccccccc";
+  const sentGenerations: Array<string | null> = [];
+  let call = 0;
+
+  globalThis.fetch = (_input, init) => {
+    const headers = new Headers(init?.headers);
+    sentGenerations.push(headers.get("x-wgse-log-generation"));
+    call += 1;
+    if (call === 1) {
+      return Promise.resolve(
+        new Response("old-log-1\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "10", "x-wgse-log-generation": genA },
+        })
+      );
+    }
+    if (call === 2) {
+      // Equal-size rotation: server detects generation mismatch and answers 200 OK with fresh file.
+      return Promise.resolve(
+        new Response("new-log-2\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "10", "x-wgse-log-generation": genB },
+        })
+      );
+    }
+    if (call === 3) {
+      // Defense-in-depth: even if a server answers 206 for a larger rotated file with a new generation,
+      // client rejects the mismatched delta and falls back to a clean full snapshot GET.
+      return Promise.resolve(
+        new Response("stale-tail-only\n", {
+          status: 206,
+          headers: { "content-range": "bytes 10-24/25", "x-wgse-log-offset": "25", "x-wgse-log-generation": genC },
+        })
+      );
+    }
+    return Promise.resolve(
+      new Response("larger rotated log file!\n", {
+        status: 200,
+        headers: { "x-wgse-log-offset": "25", "x-wgse-log-generation": genC },
+      })
+    );
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  const s1 = await api.log("j-rot", new AbortController().signal);
+  assert.equal(s1.text, "old-log-1\n");
+  assert.equal(s1.generation, genA);
+
+  const s2 = await api.log("j-rot", new AbortController().signal, s1);
+  assert.equal(s2.text, "new-log-2\n");
+  assert.equal(s2.offset, 10);
+  assert.equal(s2.generation, genB);
+  assert.equal(s2.unchanged, false);
+
+  const s3 = await api.log("j-rot", new AbortController().signal, s2);
+  assert.equal(s3.text, "larger rotated log file!\n");
+  assert.equal(s3.offset, 25);
+  assert.equal(s3.generation, genC);
+  assert.equal(s3.unchanged, false);
+  assert.deepEqual(sentGenerations, [null, genA, genB, null]);
+});
+
+test("#2785: createJobsApi().log handles v2 cursor-bound generations across same-inode overwrites, appends, and 416 unchanged", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  const fileA = "11111111111111111111111111111111";
+  const fileB = "22222222222222222222222222222222";
+  const genInitial = `v2:${fileA}:11:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:11:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
+  const genEqual = `v2:${fileA}:11:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:11:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`;
+  const genLarger = `v2:${fileA}:23:cccccccccccccccccccccccccccccccc:23:cccccccccccccccccccccccccccccccc`;
+  const genAppend = `v2:${fileA}:28:dddddddddddddddddddddddddddddddd:28:dddddddddddddddddddddddddddddddd`;
+  const genRotated206 = `v2:${fileB}:33:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee:33:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`;
+
+  // Unit-check v2 append compatibility directly (including 256-byte prefix mismatch and fileId change).
+  assert.equal(isCompatibleAppendGeneration(genLarger, genAppend, 23, 28), true);
+  assert.equal(isCompatibleAppendGeneration(genAppend, genRotated206, 28, 33), false);
+  assert.equal(
+    isCompatibleAppendGeneration(
+      `v2:${fileA}:256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:300:11111111111111111111111111111111`,
+      `v2:${fileA}:256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:310:22222222222222222222222222222222`,
+      300,
+      310
+    ),
+    true
+  );
+  assert.equal(
+    isCompatibleAppendGeneration(
+      `v2:${fileA}:256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:300:11111111111111111111111111111111`,
+      `v2:${fileA}:256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:310:22222222222222222222222222222222`,
+      300,
+      310
+    ),
+    false
+  );
+
+  const sentRanges: Array<string | null> = [];
+  const sentGenerations: Array<string | null> = [];
+  let call = 0;
+
+  globalThis.fetch = (_input, init) => {
+    const headers = new Headers(init?.headers);
+    sentRanges.push(headers.get("range"));
+    sentGenerations.push(headers.get("x-wgse-log-generation"));
+    call += 1;
+    if (call === 1) {
+      return Promise.resolve(
+        new Response("header\nold\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "11", "x-wgse-log-generation": genInitial },
+        })
+      );
+    }
+    if (call === 2) {
+      // Unchanged -> 416 with matching v2 token.
+      return Promise.resolve(
+        new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */11", "x-wgse-log-offset": "11", "x-wgse-log-generation": genInitial },
+        })
+      );
+    }
+    if (call === 3) {
+      // 1. Same-inode, same-prefix, equal-size overwrite ("header\nold\n" -> "header\nnew\n") -> 200 OK reset.
+      return Promise.resolve(
+        new Response("header\nnew\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "11", "x-wgse-log-generation": genEqual },
+        })
+      );
+    }
+    if (call === 4) {
+      // 2. Same-inode, same-prefix, larger overwrite ("header\nnew\n" -> "header\nnew-longer-line\n") -> 200 OK reset.
+      return Promise.resolve(
+        new Response("header\nnew-longer-line\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "23", "x-wgse-log-generation": genLarger },
+        })
+      );
+    }
+    if (call === 5) {
+      // 3. Normal append ("more\n") -> 206 with advanced v2 cursor token MUST be accepted incrementally (no full GET!).
+      return Promise.resolve(
+        new Response("more\n", {
+          status: 206,
+          headers: { "content-range": "bytes 23-27/28", "x-wgse-log-offset": "28", "x-wgse-log-generation": genAppend },
+        })
+      );
+    }
+    if (call === 6) {
+      // Unchanged after append -> 416 with the advanced v2 token.
+      return Promise.resolve(
+        new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */28", "x-wgse-log-offset": "28", "x-wgse-log-generation": genAppend },
+        })
+      );
+    }
+    if (call === 7) {
+      // Defense-in-depth: 206 with different v2 fileId triggers fallback full GET.
+      return Promise.resolve(
+        new Response("tail\n", {
+          status: 206,
+          headers: {
+            "content-range": "bytes 28-32/33",
+            "x-wgse-log-offset": "33",
+            "x-wgse-log-generation": genRotated206,
+          },
+        })
+      );
+    }
+    return Promise.resolve(
+      new Response("header\nreplaced-file-full-content\n", {
+        status: 200,
+        headers: { "x-wgse-log-offset": "33", "x-wgse-log-generation": genRotated206 },
+      })
+    );
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  const s1 = await api.log("j-v2", new AbortController().signal);
+  assert.equal(s1.text, "header\nold\n");
+  assert.equal(s1.offset, 11);
+  assert.equal(s1.generation, genInitial);
+
+  const s2 = await api.log("j-v2", new AbortController().signal, s1);
+  assert.equal(s2.unchanged, true);
+  assert.equal(s2.text, "header\nold\n");
+  assert.equal(s2.offset, 11);
+  assert.equal(s2.generation, genInitial);
+
+  const s3 = await api.log("j-v2", new AbortController().signal, s2);
+  assert.equal(s3.unchanged, false);
+  assert.equal(s3.text, "header\nnew\n");
+  assert.equal(s3.offset, 11);
+  assert.equal(s3.generation, genEqual);
+
+  const s4 = await api.log("j-v2", new AbortController().signal, s3);
+  assert.equal(s4.unchanged, false);
+  assert.equal(s4.text, "header\nnew-longer-line\n");
+  assert.equal(s4.offset, 23);
+  assert.equal(s4.generation, genLarger);
+
+  const s5 = await api.log("j-v2", new AbortController().signal, s4);
+  assert.equal(s5.unchanged, false);
+  assert.equal(s5.text, "header\nnew-longer-line\nmore\n");
+  assert.equal(s5.offset, 28);
+  assert.equal(s5.generation, genAppend);
+
+  const s6 = await api.log("j-v2", new AbortController().signal, s5);
+  assert.equal(s6.unchanged, true);
+  assert.equal(s6.text, "header\nnew-longer-line\nmore\n");
+  assert.equal(s6.offset, 28);
+  assert.equal(s6.generation, genAppend);
+
+  const s7 = await api.log("j-v2", new AbortController().signal, s6);
+  assert.equal(s7.unchanged, false);
+  assert.equal(s7.text, "header\nreplaced-file-full-content\n");
+  assert.equal(s7.offset, 33);
+  assert.equal(s7.generation, genRotated206);
+
+  assert.deepEqual(sentRanges, [
+    null,
+    "bytes=11-",
+    "bytes=11-",
+    "bytes=11-",
+    "bytes=23-",
+    "bytes=28-",
+    "bytes=28-",
+    null,
+  ]);
+  assert.deepEqual(sentGenerations, [null, genInitial, genInitial, genEqual, genLarger, genAppend, genAppend, null]);
 });

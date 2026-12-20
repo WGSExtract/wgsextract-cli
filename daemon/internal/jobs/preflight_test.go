@@ -373,7 +373,7 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DescribeOperation via plan_helper: %v", err)
 	}
-	if desc["op"] != "tools/list" {
+	if desc.Op != "tools/list" {
 		t.Fatalf("unexpected DescribeOperation result: %+v", desc)
 	}
 
@@ -395,15 +395,34 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Capabilities via plan_helper: %v", err)
 	}
-	if _, ok := caps["logical_cpus"]; !ok {
-		t.Fatalf("expected logical_cpus in capabilities: %+v", caps)
+	if caps == nil {
+		t.Fatalf("expected capabilities from plan_helper")
+	}
+	capsJSON, err := json.Marshal(caps)
+	if err != nil {
+		t.Fatalf("marshal capabilities: %v", err)
+	}
+	var capsFields map[string]json.RawMessage
+	if err := json.Unmarshal(capsJSON, &capsFields); err != nil {
+		t.Fatalf("decode capabilities: %v", err)
+	}
+	if _, ok := capsFields["logical_cpus"]; !ok {
+		t.Fatalf("expected logical_cpus in capabilities: %s", capsJSON)
 	}
 	wc, err := eval.ListWorkingCopies(context.Background(), pctx)
 	if err != nil {
 		t.Fatalf("ListWorkingCopies via plan_helper: %v", err)
 	}
-	if _, ok := wc["copies"]; !ok {
-		t.Fatalf("expected copies in ListWorkingCopies: %+v", wc)
+	wcJSON, err := json.Marshal(wc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wcFields map[string]json.RawMessage
+	if err := json.Unmarshal(wcJSON, &wcFields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wcFields["copies"]; !ok {
+		t.Fatalf("expected copies in ListWorkingCopies: %s", wcJSON)
 	}
 }
 

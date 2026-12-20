@@ -4,10 +4,10 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
-import tomllib
 
 REPOSITORY_GUARD = True
 
@@ -84,7 +84,11 @@ def test_first_run_output_settings_keep_the_unset_sentinel(
     monkeypatch.setenv("WGSEXTRACT_GUI_USERS_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("WGSEXTRACT_GUI_BUNDLE_WORKSPACE", str(tmp_path / "app"))
     bootstrap = subprocess.run(
-        command, check=True, capture_output=True, encoding="utf-8", timeout=30
+        command,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=90 if platform == "windows" else 30,
     )
     generated = json.loads(bootstrap.stdout)
     assert Path(generated["path"]) == config

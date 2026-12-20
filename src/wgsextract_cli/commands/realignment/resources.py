@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
     least_mapping_memory,
@@ -40,7 +41,6 @@ from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.warnings import get_free_space_needed
 
-from .. import align as align_cmd
 from .preparation import (
     RealignJob,
 )
@@ -140,15 +140,24 @@ def _long_read_disk(
 ) -> _LongReadDisk:
     amount, unit = parse_memory(memory)
     sort_buffer = int(threads) * amount * (GIB if unit == "G" else 1024**2)
-    disk = long_read_disk(
-        input_path, input_size(input_path), output_format, sort_buffer
-    )
+    size = input_size(input_path)
+    disk = long_read_disk(input_path, size, output_format, sort_buffer)
     spill, output_peak = disk.spill, disk.output
     phases: tuple[tuple[int, int], ...] = ()
     if plan:
         chunk = long_read_disk(input_path, max(plan.sizes), output_format, sort_buffer)
+
+        def group_spill(share: float) -> int:
+            group = math.ceil(size * share)
+            return long_read_disk(input_path, group, output_format, sort_buffer).spill
+
         phases = chunked_disk_phases(
-            disk.output, disk.spill, chunk.spill, plan, sequences or []
+            disk.output,
+            disk.chunk_groups,
+            group_spill,
+            chunk.spill,
+            plan,
+            sequences or [],
         )
         output_peak = max(phase[0] for phase in phases)
         spill = max(phase[1] for phase in phases)
@@ -171,10 +180,10 @@ def _long_read_disk_requirements(
 ) -> list[tuple[str, int]]:
     """Long reads stream into the aligner without a collate: the peak is the
     sorter's spills beside its output, and an extracted FASTQ when kept. A
-    chunked alignment (``plan``) spills one chunk at a time, but keeps the
-    aligner's index of ``reference`` and, while it assembles the output, one
-    group beside it; ``done_bytes`` of that are already in its work
-    directory."""
+    chunked alignment (``plan``) spills one chunk at a time, but keeps level-1
+    BAM groups of every chunk and the aligner's index of ``reference`` beside
+    the output, then sorts one group at a time into the output's format;
+    ``done_bytes`` of that are already in its work directory."""
     disk = _long_read_disk(
         input_path,
         output_format=output_format,

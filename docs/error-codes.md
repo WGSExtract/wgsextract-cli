@@ -21,12 +21,23 @@ format and any extra options under [Advanced mode](../gui/docs/modes.md).
 
 ### `missing_dependency`
 
-A required program isn't available to WGS Extract. Use the program name in
-the message to find the right [installation instructions](installation.md).
-In the app, open [Tools](../gui/docs/tools.md) and check whether it is
-installed and available to the app. A missing reference file is different:
-check [Reference Genomes](reference-genomes.md) or
-[Reference Data](../gui/docs/reference-data.md).
+Exit code 3 means WGS Extract identified a missing prerequisite, such as
+an external program, a matching reference genome (`reference_missing`), or
+public data (`public_data_missing`). This includes missing data for
+`annotate clinvar`, `annotate revel`, `annotate cadd`, `annotate gerp`,
+`annotate phylop`, `annotate gnomad`, `annotate spliceai`,
+`annotate alphamissense` and `annotate pharmgkb`, missing gnomAD SV tables
+during `annotate gnomad-sv`, and a missing cache for either VEP engine
+(`vep_cache_missing`) during `data check vep`.
+Some missing data still cause exit 1, including missing tracks during
+`annotate regulatory` or `annotate gtex`, and a missing table during
+`data check gnomad-sv`. An unreadable or damaged VEP cache, or an installed
+gnomAD SV table that changed or became unreadable since install, also
+causes exit 1.
+Follow the installation instructions in the error or run
+`wgsextract tools needs --check -- ...` to check the command’s requirements. In the app, open
+[Tools](../gui/docs/tools.md) for programs or
+[Reference Data](../gui/docs/reference-data.md) for references and public data.
 
 ### `output_not_writable`
 
@@ -67,8 +78,11 @@ See [calling reference](calling-reference.md).
 
 ### `reference_missing`
 
-Variant calling could not find a local reference FASTA. Select the FASTA
-that matches the input or check the installed references with `ref list`.
+The command could not find a local reference FASTA (exit code 3). When the
+input header identifies a catalogued genome, the error prints its exact
+`wgsextract ref get <CODE>` install command. Otherwise list available
+references with `wgsextract ref list`, install the matching one, or pass its
+FASTA with `--ref`.
 
 ### `public_data_missing`
 
@@ -94,7 +108,7 @@ sample declaration.
 
 VEP can't find a complete local annotation cache for the selected engine,
 species, build and release. Correct the cache path if it is already
-installed. Otherwise use the `vep download` command named in the error or
+installed. Otherwise use the `data get vep` command named in the error or
 install the matching cache in [Reference Data](../gui/docs/reference-data.md).
 See [VEP engines and caches](vep-engines.md).
 

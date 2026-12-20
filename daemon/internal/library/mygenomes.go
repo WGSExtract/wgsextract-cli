@@ -318,7 +318,7 @@ type recordedFact struct {
 	HasVersion bool
 }
 
-// RegistrationReplay mirrors RegistrationReplay in library_registry.py for idempotent register().
+// RegistrationReplay stores an idempotent registration replay entry in library.json.
 type RegistrationReplay struct {
 	Request  string `json:"request"`
 	PersonID string `json:"person_id"`
@@ -343,7 +343,7 @@ type RegistryFile struct {
 	Registration *RegistrationReplay           `json:"registration"`
 }
 
-// RegistryAssignment mirrors Assignment in library_registry.py.
+// RegistryAssignment stores a persisted file-to-person assignment in library.json.
 type RegistryAssignment struct {
 	Person      string `json:"person"`
 	Name        string `json:"name"`
@@ -371,7 +371,7 @@ type RegistryReadResult struct {
 	Err    error
 }
 
-// RegistryPerson mirrors PersonEdit in library_registry.py.
+// RegistryPerson stores persisted person metadata edits in library.json.
 type RegistryPerson struct {
 	Name         string            `json:"name,omitempty"`
 	Note         string            `json:"note,omitempty"`
@@ -382,7 +382,7 @@ type RegistryPerson struct {
 	Removed      bool              `json:"removed,omitempty"`
 }
 
-// RegistryVisEntry mirrors Visibility in library_registry.py.
+// RegistryVisEntry stores persisted file visibility state in library.json.
 type RegistryVisEntry struct {
 	Location  string                `json:"location"`
 	Hidden    bool                  `json:"hidden"`
@@ -419,7 +419,7 @@ func withExtensionReplaced(base, newSuffix string) string {
 // filenames for a verified genomic FileKind (matching library_mygenomes.py:520-533).
 func companionIndexNamesForFile(base string, kind FileKind) []string {
 	lower := strings.ToLower(base)
-	if kind == KindCFASTA {
+	if kind == KindCFASTA || kind == KindHFASTA {
 		out := []string{base + ".fai"}
 		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
 			out = append(out, base+".gzi")
@@ -1332,8 +1332,7 @@ func IsGeneratedPath(filePath string) bool {
 	return false
 }
 
-// EffectiveOrigin computes whether a file is "lab" or "generated",
-// matching library_catalog_sync.py:effective_origin().
+// EffectiveOrigin computes whether a file is "lab" or "generated".
 func EffectiveOrigin(
 	fileID, filePath string,
 	registryOrigins map[string]Origin,
@@ -2686,7 +2685,7 @@ func roleForFileKind(kind FileKind) string {
 		return "fastq"
 	case KindRAW:
 		return "microarray"
-	case KindCFASTA:
+	case KindCFASTA, KindHFASTA:
 		return "fasta"
 	default:
 		return ""

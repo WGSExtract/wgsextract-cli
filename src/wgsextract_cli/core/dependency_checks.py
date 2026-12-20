@@ -1,12 +1,15 @@
 import errno
+import json
 import logging
 import os
+import platform
 import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import as_completed
 from pathlib import Path
@@ -21,7 +24,11 @@ from wgsextract_cli.core.native_support import (
 )
 from wgsextract_cli.core.operation_signals import report as report_progress
 from wgsextract_cli.core.pixi_lock import file_stamp
-from wgsextract_cli.core.pixi_tools import pixi_install_command, pixi_run_install_stamp
+from wgsextract_cli.core.pixi_tools import (
+    current_pixi_prefix_info,
+    pixi_install_command,
+    pixi_run_install_stamp,
+)
 from wgsextract_cli.core.windows_app_control import blocked_child, blocked_launch
 from wgsextract_cli.core.windows_arm64 import (
     assert_native_windows_command,
@@ -58,17 +65,29 @@ def _pixi_alt_env(tool: str, path: str | None) -> str | None:
 _VERSION_LIKE_RE = re.compile(r"version|release|\bv\d", re.IGNORECASE)
 
 
-def _optional_pixi_env(command: list[str]) -> str | None:
-    """The environment of a `pixi run ... -e <env> <tool>` command, unless default."""
+def _pixi_run_env(command: list[str]) -> str | None:
+    """The environment of a `pixi run ...` command (including `default`)."""
     if not command or "run" not in command[:2]:
         return None
     if not re.split(r"[\\/]", command[0])[-1].lower().startswith("pixi"):
         return None
-    try:
-        env = command[command.index("-e") + 1]
-    except (ValueError, IndexError):
-        return None
-    return None if env == "default" else env
+    run_idx = command.index("run")
+    for index in range(run_idx + 1, len(command)):
+        token = command[index]
+        if token == "--":
+            break
+        if token in ("-e", "--environment"):
+            return command[index + 1] if index + 1 < len(command) else None
+        if token.startswith("--environment="):
+            value = token.partition("=")[2]
+            return value or None
+    return "default"
+
+
+def _optional_pixi_env(command: list[str]) -> str | None:
+    """The environment of a `pixi run ... -e <env> <tool>` command, unless default."""
+    env = _pixi_run_env(command)
+    return None if env in (None, "default") else env
 
 
 # Windows' exit codes for a process the system ended (NTSTATUS errors).
@@ -172,6 +191,8 @@ VERSION_ARGS = {
     "bwa-mem3": "version",
     "vep-cache-builder": "--help",
     "granite": "--help",
+    "cnvpytor": "--help",
+    "spectre": "version",
 }
 # samtools 1.10 added --write-index and the file##idx##index output name.
 MINIMUM_VERSIONS = {"bcftools": (1, 0), "samtools": (1, 10)}
@@ -195,13 +216,120 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
+_VERSION_CACHE_SCHEMA = 2
+_VERSION_CACHE_LOCK = threading.Lock()
+_SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _persistent_version_cache_path() -> Path:
+    from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
+
+    info = current_pixi_prefix_info()
+    lock_key = (
+        info.lock_hash
+        if info is not None
+        and info.lock_hash is not None
+        and _SAFE_LOCK_HASH_RE.match(info.lock_hash)
+        else "host"
+    )
+    return wgsextract_cache_root() / "tool-versions" / f"{lock_key}.json"
+
+
+def _persistent_version_key(key: tuple[str, ...]) -> str:
+    """The on-disk entry key: the probe command plus the platform identity.
+
+    Unlike the in-memory cache, the file is shared by every process that uses
+    this cache root, which can run under another architecture (Rosetta, x64
+    emulation on Windows on Arm)."""
+    return json.dumps([sys.platform, platform.machine(), *key], separators=(",", ":"))
+
+
+def _serialize_fingerprint(fingerprint: tuple[object, ...]) -> list[object]:
+    def _encode(value: object) -> object:
+        if isinstance(value, Path):
+            return str(value)
+        if isinstance(value, tuple):
+            return [_encode(item) for item in value]
+        return value
+
+    return [_encode(item) for item in fingerprint]
+
+
+def _load_persistent_version(
+    key: tuple[str, ...], fingerprint: tuple[object, ...]
+) -> str | None:
+    path = _persistent_version_cache_path()
+    try:
+        with _VERSION_CACHE_LOCK:
+            if not path.is_file():
+                return None
+            payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict) or payload.get("schema") != _VERSION_CACHE_SCHEMA:
+        return None
+    entries = payload.get("entries")
+    if not isinstance(entries, dict):
+        return None
+    serialized_key = _persistent_version_key(key)
+    entry = entries.get(serialized_key)
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("fp") != _serialize_fingerprint(fingerprint):
+        return None
+    version = entry.get("version")
+    return (
+        version
+        if isinstance(version, str) and not version.startswith("Error:")
+        else None
+    )
+
+
+def _store_persistent_version(
+    key: tuple[str, ...], fingerprint: tuple[object, ...], version: str
+) -> None:
+    from wgsextract_cli.core.atomic_output import atomic_write
+
+    path = _persistent_version_cache_path()
+    serialized_key = _persistent_version_key(key)
+    serialized_fp = _serialize_fingerprint(fingerprint)
+    try:
+        with _VERSION_CACHE_LOCK:
+            entries: dict[str, object] = {}
+            if path.is_file():
+                try:
+                    existing = json.loads(path.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(existing, dict)
+                        and existing.get("schema") == _VERSION_CACHE_SCHEMA
+                        and isinstance(existing.get("entries"), dict)
+                    ):
+                        entries = dict(existing["entries"])
+                except (OSError, ValueError):
+                    entries = {}
+            entries[serialized_key] = {"fp": serialized_fp, "version": version}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = (
+                json.dumps(
+                    {"schema": _VERSION_CACHE_SCHEMA, "entries": entries},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                + "\n"
+            ).encode("utf-8")
+            atomic_write(path, data)
+    except OSError:
+        pass
+
+
 def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> str:
     full_cmd = _tool_command_parts(cmd_base)
     try:
         assert_native_windows_command(full_cmd)
     except (OSError, ValueError) as error:
         return f"Error: {error}"
-    optional_env = _optional_pixi_env(full_cmd)
+    pixi_env = _pixi_run_env(full_cmd)
+    optional_env = None if pixi_env in (None, "default") else pixi_env
     install_stamp = None
     if optional_env:
         # With --no-install, Pixi can run the wrong tool from PATH when its
@@ -219,27 +347,52 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
             full_cmd.insert(full_cmd.index("run") + 1, "--no-install")
         if "--frozen" not in full_cmd:
             full_cmd.insert(full_cmd.index("--no-install") + 1, "--frozen")
+    elif pixi_env is not None:
+        install_stamp = pixi_run_install_stamp(full_cmd, pixi_env)
 
     key = (tool, *full_cmd)
     executable = Path(shutil.which(full_cmd[0]) or full_cmd[0])
+    exe_stamp = file_stamp(executable)
+    abs_arg_stamps = tuple(
+        (arg, file_stamp(Path(arg))) for arg in full_cmd[1:] if Path(arg).is_absolute()
+    )
     fingerprint = (
         executable,
-        file_stamp(executable),
+        exe_stamp,
         install_stamp,
-        *(
-            (arg, file_stamp(Path(arg)))
-            for arg in full_cmd[1:]
-            if Path(arg).is_absolute()
-        ),
+        *abs_arg_stamps,
+    )
+    # Persist across runs only when the underlying tool binary can be resolved
+    # and fingerprinted (for `pixi run` wrappers, including `default`, require
+    # both the environment install marker and the wrapped executable stamp).
+    can_persist = (
+        exe_stamp is not None
+        and all(stamp is not None for _, stamp in abs_arg_stamps)
+        and (
+            pixi_env is None
+            or (
+                install_stamp is not None
+                and len(install_stamp) >= 5
+                and install_stamp[4] is not None
+            )
+        )
     )
     cached = tool_versions.get(key)
     if cached is not None and cached[0] == fingerprint:
         version = cached[1]
+    elif (
+        can_persist
+        and (persisted := _load_persistent_version(key, fingerprint)) is not None
+    ):
+        tool_versions[key] = fingerprint, persisted
+        version = persisted
     else:
         version = _probe_version(tool, full_cmd)
         if version.startswith("Error:"):
             return version
         tool_versions[key] = fingerprint, version
+        if can_persist:
+            _store_persistent_version(key, fingerprint, version)
     return version if full_banner else version.partition("\n")[0]
 
 

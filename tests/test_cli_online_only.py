@@ -18,11 +18,11 @@ from tests.online_only_helpers import _forbid_reads, _offline
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import (
     AncestryRelateParams,
+    DataCheckParams,
     InspectParams,
     ReadsConvertParams,
     RefCheckParams,
     RefIndexParams,
-    RefStatusParams,
     WorkflowRunParams,
 )
 from wgsextract_cli.api._params import Params
@@ -836,7 +836,7 @@ def test_ref_status_inventory_only_with_verify_resource_keeps_reference_admissio
 
     with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
         cli_online_only.check_reference_inputs(
-            RefStatusParams(ref=fasta, inventory_only=True, verify_resource="gene-map")
+            DataCheckParams(dataset="gene-map", ref=fasta)
         )
 
 
@@ -884,7 +884,7 @@ def test_ref_gene_map_delete_uses_online_only_fasta_only_as_library_locator(
     _offline(monkeypatch, fasta, fai)
     attempts = _forbid_reads(monkeypatch, {fasta, fai})
 
-    main(["ref", "gene-map", "--delete", "--ref", str(fasta), "--network", "off"])
+    main(["data", "remove", "gene-map", "--ref", str(fasta), "--network", "off"])
 
     assert not gene_map.exists()
     assert fasta.is_file()

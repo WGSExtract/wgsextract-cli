@@ -29,7 +29,8 @@ const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
 ]);
 
 const ALIGNMENT_PATH_RE = /\.(?:bam|cram|sam)$/i;
-const CFASTA_PATH_RE = /\.(?:fa|fasta|fna|cfa)(?:\.(?:gz|bgz))?$/i;
+const CFASTA_PATH_RE = /\.(?:fa|fasta|fna|cfa|bfa)(?:\.(?:gz|bgz))?$/i;
+const HFASTA_PATH_RE = /\.hfna(?:\.(?:gz|bgz))?$/i;
 
 export type PersonCalcOnlineOnly = RepairOnlineOnly;
 
@@ -67,9 +68,10 @@ export function onlineOnlyFromPlan(
 export function personCalcParams(op: PersonCalcOp, inputPath: string, extraParams?: Params): Params {
   const input = inputPath.trim();
   if (op === "inspect") {
-    if (ALIGNMENT_PATH_RE.test(input)) return { input, detailed: false, cache: false };
-    if (CFASTA_PATH_RE.test(input)) return { input, detailed: false };
-    return { input };
+    if (ALIGNMENT_PATH_RE.test(input)) return { input, detailed: false, cache: false, ...(extraParams ?? {}) };
+    if (HFASTA_PATH_RE.test(input)) return { input, detailed: true, ...(extraParams ?? {}) };
+    if (CFASTA_PATH_RE.test(input)) return { input, detailed: false, ...(extraParams ?? {}) };
+    return { input, ...(extraParams ?? {}) };
   }
   if (op === "qc/coverage") return { input };
   if (op === "qc/fastqc") return { input, ...(extraParams ?? {}) };

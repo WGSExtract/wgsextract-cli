@@ -125,6 +125,35 @@ const RETIRED_OPS = new Set([
   "vcf/clair3-onnx",
   "raw/compare",
   "raw/phase",
+  "ref/aadr",
+  "ref/acmg-data",
+  "ref/alphamissense",
+  "ref/ancestry",
+  "ref/bootstrap",
+  "ref/cadd",
+  "ref/clinvar",
+  "ref/cytobands",
+  "ref/dbsnp",
+  "ref/gene-map",
+  "ref/gerp",
+  "ref/gnomad",
+  "ref/gnomad-sv",
+  "ref/gtex",
+  "ref/haplogrep",
+  "ref/imputation",
+  "ref/microarray-targets",
+  "ref/pharmgkb",
+  "ref/phylop",
+  "ref/recheck",
+  "ref/regulatory",
+  "ref/revel",
+  "ref/somalier",
+  "ref/spliceai",
+  "ref/ybrowse",
+  "ref/yleaf",
+  "vep/download",
+  "vep/verify",
+  "vep/delete",
 ]);
 
 function loadApiSpec(): MockSchema {
@@ -395,5 +424,49 @@ test("#2632: bcftools uses a caller-neutral label for call/small and BCFtools St
       "BCFtools Stats",
       `qc/vcf engine selector must keep BCFtools Stats [${locale}]`
     );
+  }
+});
+
+test("batch #48: new API operations and dataset and Y-STR choices have translated labels", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    for (const op of ["microarray/to-vcf", "vcf/site-evidence"]) {
+      assert.ok(hasOperationLabel(op), `${op} [${locale}]`);
+      assertHumanisedLabel(operationLabel(op), `${op} [${locale}]`);
+    }
+    for (const op of ["data/get", "data/check", "data/remove"]) {
+      const context = { op, field: "dataset" };
+      assert.ok(hasChoiceLabel("mitoleaf", context), `${op} [${locale}]`);
+      assert.match(choiceLabel("mitoleaf", context), /mitoLEAF/, `${op} [${locale}]`);
+      assert.equal(operationLabel(op, "mitoleaf"), choiceLabel("mitoleaf", context), locale);
+    }
+    const context = { op: "lineage/y-str", field: "panel" };
+    assert.ok(hasChoiceLabel("extended", context), locale);
+    assertHumanisedLabel(choiceLabel("extended", context), `extended Y-STR [${locale}]`);
+    if (locale === "en") {
+      assert.equal(choiceLabel("mitoleaf"), "mitoLEAF published mitogenomes");
+      assert.match(choiceLabel("extended", context), /uncalibrated/i);
+    }
+  }
+});
+
+test("#2165: lineage/y scoring choices keep the approved independent-method label in every locale", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const context = { op: "lineage/y", field: "engine" };
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    assert.ok(hasChoiceLabel("yleaf", context), locale);
+    assert.match(choiceLabel("yleaf", context), /Yleaf/, locale);
+    if (locale === "en") assert.equal(choiceLabel("yleaf", context), "Yleaf scoring");
+    assert.ok(hasChoiceLabel("clade-finder", context), locale);
+    assert.equal(
+      choiceLabel("clade-finder", context),
+      "Clade Finder-style scoring (independent implementation; formula documented here; not a parity claim with YSEQ's tool)",
+      locale
+    );
+    assert.notEqual(choiceLabel("yleaf", context), choiceLabel("yleaf"), locale);
   }
 });

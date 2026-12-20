@@ -4,7 +4,14 @@ import test from "node:test";
 import { isUseAllowed, resourceLicenseSummary, usePolicyDecision } from "../../app/shared/policy.ts";
 import type { Job } from "../src/jobs/api.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
-import { cachedReferences, clearReferencesCache, readReferences, type Inventory } from "../src/references/api.ts";
+import {
+  cachedReferences,
+  clearReferencesCache,
+  downloadReference,
+  readReferences,
+  type DownloadSelection,
+  type Inventory,
+} from "../src/references/api.ts";
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
 import { buildDataRows, compareBuildKey, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
@@ -181,7 +188,7 @@ test("#2180: buildDataRows builds unified reference data rows with viewer tags a
         hg19: { dbsnp: "unindexed", "gene-map": "missing", cytobands: "missing" },
       },
       bootstrap: { installedVersion: "1.0", availableVersion: "2.0", updateAvailable: true },
-      ancestry: { installed: false, file: "/fixtures/ref/ancestry.npz" },
+      ancestry: { installed: false, file: "/fixtures/library/ancestry.npz" },
       vepCache: { versions: ["116_GRCh38"], states: { "116_GRCh38": "installed" }, path: "/fixtures/vep" },
     },
     listing: { genomes: [] },
@@ -192,7 +199,8 @@ test("#2180: buildDataRows builds unified reference data rows with viewer tags a
   const jobs: Job[] = [
     {
       id: "dl-gm",
-      op: "ref/gene-map",
+      op: "data/get",
+      recipe_selector: "gene-map",
       lane: "download",
       status: "running",
       created: "2026-01-01",
@@ -229,8 +237,22 @@ test("#2180: buildDataRows leaves build-specific transfers in fallback and deriv
     downloadsAvailable: true,
   });
   const jobs: Job[] = [
-    { id: "dl-dbsnp", op: "ref/dbsnp", lane: "download", status: "running", created: "2026-01-01" },
-    { id: "dl-cyto", op: "ref/cytobands", lane: "download", status: "running", created: "2026-01-01" },
+    {
+      id: "dl-dbsnp",
+      op: "data/get",
+      recipe_selector: "dbsnp",
+      lane: "download",
+      status: "running",
+      created: "2026-01-01",
+    },
+    {
+      id: "dl-cyto",
+      op: "data/get",
+      recipe_selector: "cytobands",
+      lane: "download",
+      status: "running",
+      created: "2026-01-01",
+    },
   ];
 
   const unindexedRows = buildDataRows(
@@ -304,7 +326,7 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
         updateAvailable: true,
         downloadBytes: 193_219_540,
       },
-      ancestry: { installed: true, file: "/fixtures/ref/ancestry/wgsextract-ancestry-hgdp1kg-v1.npz" },
+      ancestry: { installed: true, file: "/fixtures/library/ancestry/wgsextract-ancestry-hgdp1kg-v1.npz" },
       vepCache: { versions: [] },
     },
     listing: { genomes: [] },
@@ -312,7 +334,16 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
     resourceRemovalAllowed: true,
     downloadsAvailable: true,
   };
-  const jobs: Job[] = [{ id: "dl-revel", op: "ref/revel", lane: "download", status: "running", created: "2026-01-01" }];
+  const jobs: Job[] = [
+    {
+      id: "dl-revel",
+      op: "data/get",
+      recipe_selector: "revel",
+      lane: "download",
+      status: "running",
+      created: "2026-01-01",
+    },
+  ];
   const rows = buildDataRows(inventory, jobs);
 
   const bootstrap = rows.find((row) => row.id === "bootstrap");
@@ -1154,4 +1185,33 @@ test("hg18 (NCBI36) legacy reference builds valid catalog row ordered after GRCh
     rows.map((row) => row.code),
     ["hg19", "GRCh37-", "hg18"]
   );
+});
+
+test("#2835: desktop downloads retain the wrapper and selector for resource routing", async (t) => {
+  const calls: { path: string; body: unknown }[] = [];
+  installDesktopGlobals(
+    t,
+    () => (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), "http://local.invalid");
+      const path = url.pathname + url.search;
+      calls.push({ path, body: JSON.parse(typeof init?.body === "string" ? init.body : "null") });
+      return Promise.resolve(Response.json({ job: { id: "download-job" } }));
+    },
+    "tok-1"
+  );
+  for (const kind of [
+    "reference",
+    "resource",
+    "analysis",
+    "example",
+    "example-tag",
+    "example-all",
+  ] satisfies DownloadSelection["kind"][]) {
+    const result = await downloadReference({ kind, id: "selected", label: "Selected" }, "approval", undefined);
+    assert.deepEqual(result, { kind: "started", id: "download-job" });
+    assert.deepEqual(calls.at(-1), {
+      path: "/api/next/references/download",
+      body: { kind, id: "selected", approval: "approval" },
+    });
+  }
 });

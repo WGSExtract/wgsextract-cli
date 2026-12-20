@@ -64,6 +64,8 @@ async function setupRoutes(page, { people, getJobs, getSaved, onEstimate, onStar
       const desc = onDescribe
         ? await onDescribe(op)
         : {
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             summary: op,
@@ -163,7 +165,7 @@ test(
                 approval: "approval-token-yfull",
                 origins: ["https://github.com"],
                 files: ["yfull-ybrowse-positions-14.06.0.tar.gz"],
-                folders: ["/ref/yleaf/modules"],
+                folders: ["/library/yleaf/modules"],
                 downloadBytes: 25_588_707,
                 licences: ["CC-BY-SA (Thomas Krahn / YSEQ)"],
               },
@@ -580,7 +582,7 @@ test(
                 approval: "ancestry-batch-approval",
                 origins: ["https://github.com"],
                 files: ["wgsextract-ancestry-hgdp1kg-v1.npz"],
-                folders: ["/ref/ancestry"],
+                folders: ["/library/ancestry"],
                 downloadBytes: 12_000_000,
               },
             },
@@ -598,6 +600,7 @@ test(
     });
 
     await page.goto(`${url}/next/`);
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     await page.getByRole("button", { name: "Run for several people…", exact: true }).click();
     await page.getByLabel("Analysis", { exact: true }).selectOption("ancestry/admixture");
     await page.getByRole("checkbox", { name: /Ken McDonald/ }).check(); // locator-guard: dynamic — fixture person name
@@ -1278,7 +1281,7 @@ test(
 );
 
 test(
-  "#2737: Review fix queues vcf/sort (new_copy: true) inline for multiple uncompressed VCFs whose compressed copy already exists without navigating away",
+  "#2737/#2888: Review fix queues the server vcf/sort (new_copy: true) repair inline for uncompressed VCFs whose compressed copy name is taken, and offers no refusing fix",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -1320,7 +1323,42 @@ test(
         location: "/fixture/readonly/readonly_folder.vcf",
         blocker: unwritableBlocker,
       },
+      {
+        // #2888: a compressed-copy conflict without a server repair must not get a synthesized sort button.
+        id: "e".repeat(63) + "1",
+        name: "compressed_name_taken.vcf",
+        location: "/fixture/mahyar/compressed_name_taken.vcf",
+        blocker,
+      },
+      {
+        // #2888: both copy names taken by unconfirmed files; readiness sends guidance and no repair.
+        id: "b".repeat(64),
+        name: "both_names_taken.vcf",
+        location: "/fixture/mahyar/both_names_taken.vcf",
+        blocker:
+          "Other files or indexes already use this file's compressed and sorted copy names, and none could be confirmed as a copy of it. Move or rename them to make a new copy.",
+      },
     ];
+    // #2888: a verified compressed copy covers its plain source, so Review fix doesn't list the source.
+    const coveredVcf = {
+      id: "c".repeat(64),
+      name: "covered.vcf",
+      location: "/fixture/mahyar/covered.vcf",
+      kind: "VCF",
+      size_bytes: 120_000,
+      status: "ready",
+      compressed_copy_id: "d".repeat(64),
+      readiness: { plain_vcf: true },
+    };
+    const coveredCopy = {
+      id: "d".repeat(64),
+      name: "covered.vcf.gz",
+      location: "/fixture/mahyar/covered.vcf.gz",
+      kind: "VCF",
+      size_bytes: 40_000,
+      status: "ready",
+      readiness: { index: "present" },
+    };
     const onlineDigest = "f".repeat(64);
     const refUnconfirmedDigest = "e".repeat(64);
     let jobs = [];
@@ -1343,8 +1381,11 @@ test(
                 status: "needs_fix",
                 readiness: {
                   index_blocker: blocker,
+                  repairs: [{ op: "vcf/sort", path: file.location, params: { input: file.location, new_copy: true } }],
                 },
               })),
+              coveredVcf,
+              coveredCopy,
               ...fallbackVcfFiles.map((file) => ({
                 id: file.id,
                 name: file.name,
@@ -1415,6 +1456,8 @@ test(
             },
           };
         }
+        // The ready covered.vcf.gz copy gets the person's automatic sex check; it isn't a repair.
+        if (op === "library/facts/detect-sex") return { status: 202, json: { id } };
         started.push({
           op,
           body,
@@ -1444,6 +1487,7 @@ test(
       assert.equal(await fallbackRow.getByRole("button", { name: "Sort and index", exact: true }).count(), 0);
       await fallbackRow.getByRole("link", { name: "Sort & index", exact: true }).waitFor();
     }
+    assert.equal(await fixDialog.locator("li", { hasText: coveredVcf.name }).count(), 0);
 
     // Queue file 1 inline: stays inside Review fix, queues vcf/sort with new_copy: true, shows queued -> running -> Done.
     const row1 = fixDialog.locator("li", { hasText: vcfFiles[0].name });

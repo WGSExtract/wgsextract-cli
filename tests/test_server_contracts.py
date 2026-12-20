@@ -1138,7 +1138,10 @@ def test_2062_served_schema_identifies_exclusive_inputs_not_companions(
 ) -> None:
     client, _ = _readonly_daemon
     for op, choices in (
-        ("call/impute", [[["input"], ["vcf_input", "sample"]]]),
+        (
+            "call/impute",
+            [[["input"], ["vcf_input", "sample"], ["raw_input", "build"]]],
+        ),
         ("qc/coverage", [[["with_bins"], ["bins"], ["by"]]]),
         ("call/phase", None),
     ):
@@ -1413,11 +1416,13 @@ def test_2526_cfasta_retention_follows_its_reference_header(
         "consensus/cfasta",
     ],
 )
+@pytest.mark.parametrize("wait", [0, 15], ids=["async", "sync-wait"])
 def test_1998_estimate_and_job_admission_use_the_same_params(
     tmp_path: Path,
     _indexed_sample_template: tuple[Path, Path],
     _yleaf_tables_template: Path,
     op: str,
+    wait: int,
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -1498,8 +1503,21 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not destination.exists()
 
-        status, job = client.request("POST", f"/ops/{op}?wait=15&full=1", params)
+        status, job = client.request("POST", f"/ops/{op}?wait={wait}&full=1", params)
+        if status == 202:
+            # A POST wait budget can expire before the admitted job finishes (#2806).
+            assert job["status"] in {"queued", "running"}, job
+            job_id = job["id"]
+            status, job = client.request("GET", f"/jobs/{job_id}?wait=60&full=1")
+            assert job["id"] == job_id, job
         assert status == 200, job
+        # GET returns 200 even if its own wait budget expires.
+        assert job["status"] in {
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted",
+        }, job
         if op == "lineage/y":
             job_out = Path(job["params"][destination_field])
             assert (
@@ -1976,3 +1994,132 @@ def test_2181_job_detail_emits_recipe_selector_for_consolidated_ref_modes() -> N
         detail = job.detail()
         validate(detail, "JobDetail")
         assert detail.get("recipe_selector") == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "kinds"),
+    [
+        ("/v1/ref/downloads", ["reference"]),
+        (
+            "/v1/data/downloads",
+            ["example", "example-tag", "example-all", "resource", "analysis"],
+        ),
+    ],
+)
+def test_2835_download_resource_contracts(path: str, kinds: list[str]) -> None:
+    paths = openapi_document()["paths"]
+    assert "/v1/downloads" not in paths
+    contract = paths[path]["post"]
+    request = contract["requestBody"]["content"]["application/json"]["schema"]
+    validator = Draft202012Validator(request)
+    for kind in kinds:
+        validator.validate({"kind": kind, "id": "example"})
+        validator.validate(
+            {
+                "kind": kind,
+                "id": "example",
+                "plan": "a" * 64,
+                "network": "full",
+                "allow_large_download": False,
+            }
+        )
+    other = "resource" if kinds == ["reference"] else "reference"
+    assert not validator.is_valid({"kind": other, "id": "example"})
+    assert contract["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/DownloadRerun"
+    }
+    assert contract["responses"]["202"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/Job"
+    }
+
+
+@pytest.mark.parametrize("allow_destructive", [False, True])
+def test_operation_description_producers_match_closed_schema(
+    allow_destructive: bool,
+) -> None:
+    for operation in operations().values():
+        validate(operation.describe_http(allow_destructive), "OperationDescription")
+
+
+def test_library_file_python_catalog_producer_matches_closed_schema(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+    from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+    from wgsextract_cli.server.library_mygenomes import load_mygenomes_catalog
+    from wgsextract_cli.server.path_guard import PathGuard
+
+    managed = tmp_path / "managed"
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t10\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    entry = create_entry("Alice", "genome", managed)
+    add_files(entry, [catalog_file(sample, managed)])
+    entry.save()
+    snapshot = load_mygenomes_catalog(managed, PathGuard([managed, tmp_path]))
+    [(file, _)] = snapshot.files.values()
+    assert file["name"] == sample.name
+    assert file["kind"] == "VCF"
+    validate(file, "LibraryFile")
+
+
+def test_library_readiness_python_catalog_producer_matches_closed_schema(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.ref_library.models import CHM13_CHRY_MASKED_MD5
+    from wgsextract_cli.server.library_catalog import catalog_readiness, match_catalog
+
+    (tmp_path / "genomes").mkdir()
+    header = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\n"
+    match = match_catalog("ed9f80c8e04c461cba35dd1b85a2e2e8", header)
+    assert match is not None and match.named is not None
+    model = match.named
+    assert model.urls
+    code, readiness = catalog_readiness(
+        match, str(tmp_path), {model.urls[0]: 4294967296}
+    )
+    assert code == "T2Tv20"
+    assert readiness["catalog_reference"] == "missing"
+    assert readiness["reference_download_bytes"] == 4294967296
+    validate(readiness, "LibraryReadiness")
+
+
+def test_coverage_core_python_producers_match_closed_schema() -> None:
+    from wgsextract_cli.server.coverage_results import _chromosomes, _sex_evidence
+    from wgsextract_cli.server.library import (
+        apply_coverage_enrichment,
+        apply_observed_sex,
+        summarize_person_sex,
+    )
+
+    chromosomes = _chromosomes({"breadth": {"chr1": 0}}, False)
+    assert chromosomes == [{"name": "chr1", "breadth_pct": 0}]
+    validate(chromosomes[0], "CoverageChromosome")
+    evidence = _sex_evidence({"sex": "Male", "sex_confidence": "high"}, {})
+    assert evidence is not None and evidence["declared"] is False
+    validate(evidence, "LibrarySex")
+    file = {
+        "id": "f",
+        "name": "a.bam",
+        "kind": "BAM",
+        "size_bytes": 0,
+        "status": "ready",
+    }
+    assert apply_observed_sex(file, evidence)
+    validate(file["observed_sex"], "LibrarySex")
+    validate(file["sex_evidence"], "LibrarySex")
+    person = {"id": "p", "name": "Alice", "files": [file]}
+    summarize_person_sex(person)
+    validate(person["sex_evidence"], "LibrarySex")
+    summary = {
+        "job_id": "j",
+        "scope": "whole_file",
+        "sampled": False,
+        "chromosomes": chromosomes,
+        "sex_evidence": evidence,
+    }
+    apply_coverage_enrichment([person], [], {"f": summary})
+    assert file["coverage"] is summary
+    validate(file["coverage"], "CoverageSummary")

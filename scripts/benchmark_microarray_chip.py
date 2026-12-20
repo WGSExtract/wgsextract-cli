@@ -7,7 +7,7 @@ import argparse
 import json
 from pathlib import Path
 
-from wgsextract_cli.commands.benchmark.chip import read_chip_export, score_chip
+from wgsextract_cli.commands.dev.benchmark.chip import read_chip_export, score_chip
 
 
 def main() -> None:

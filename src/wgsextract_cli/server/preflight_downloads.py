@@ -5,7 +5,7 @@ from functools import cache
 from pathlib import Path
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._ref_resources import RefGtexParams
+from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.library import LibraryExamplesParams
 from wgsextract_cli.api._specs.ref import RefGetParams
 from wgsextract_cli.core import annotation_resources, gtex_data, online_only, read_scope
@@ -74,13 +74,15 @@ def _installer_assets(
             for url, path in files
             if params.force or not path.is_file()
         }
-    if isinstance(params, RefGtexParams):
-        return _gtex_assets(params, str(root))
-    urls = annotation_resources.annotation_download_urls(params.COMMAND, str(root))
-    return {Asset(url, (url,)) for url in urls} if urls is not None else None
+    if isinstance(params, DataGetParams):
+        if params.dataset == "gtex":
+            return _gtex_assets(params, str(root))
+        urls = annotation_resources.annotation_download_urls(params.dataset, str(root))
+        return {Asset(url, (url,)) for url in urls} if urls is not None else None
+    return None
 
 
-def _gtex_assets(params: RefGtexParams, root: str) -> set[Asset] | None:
+def _gtex_assets(params: DataGetParams, root: str) -> set[Asset] | None:
     table = gtex_data.path(root, params.pairs)
     gtex_data.require_allowed(table)
     receipt_path = gtex_data.receipt_path(table)

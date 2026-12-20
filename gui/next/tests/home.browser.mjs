@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -30,21 +31,66 @@ async function advancePoll(
   const before = getCount();
   const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
   try {
-    let advanced = 0;
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(1_000, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    await response;
+    await withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+      while (getCount() === before && advanced < maxBudgetMs) {
+        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+        if (getCount() > before) break;
+        const step = Math.min(1_000, maxBudgetMs - advanced);
+        await page.clock.fastForward(step);
+        advanced += step;
+      }
+      // Fake time drives the timer, not the real network hop to the fixture server.
+      // Let the armed response wait finish before checking its server-side counter.
+      await response;
+      assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    });
   } catch (error) {
     void response.catch(() => undefined);
     throw error;
   }
 }
+
+test(
+  "#2873: bounded poll clock rejects late timers but permits delayed real delivery",
+  { timeout: 20_000 },
+  async (t) => {
+    for (const intervalMs of [5_000, 8_000]) {
+      await t.test(`timer interval ${intervalMs}ms`, async (t) => {
+        let reads = 0;
+        const server = createHttpServer((request, response) => {
+          if (request.url !== "/poll") return response.end("<html><body></body></html>");
+          setTimeout(() => {
+            reads += 1;
+            response.end("polled");
+          }, 250);
+        });
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        t.after(() => server.close());
+        const url = `http://127.0.0.1:${server.address().port}`;
+        const browser = await openBrowser(t);
+        const page = await browser.newPage();
+        await page.clock.install();
+        await page.goto(url);
+        await page.evaluate((interval) => {
+          globalThis.setTimeout(() => void fetch("/poll"), interval);
+        }, intervalMs);
+        if (intervalMs === 5_000) {
+          await advancePoll(page, () => reads, `${url}/poll`);
+          assert.equal(reads, 1);
+        } else {
+          await assert.rejects(
+            advancePoll(page, () => reads, `${url}/poll`),
+            /Timeout 5000ms exceeded/
+          );
+          assert.equal(reads, 0, "An over-budget timer must not fire while waiting for real I/O");
+        }
+        // Both success and failure must resume the clock for subsequent UI work.
+        await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 25)));
+      });
+    }
+  }
+);
 
 test(
   "#2009: the New UI fits touch viewports and keeps navigation keyboard accessible",
@@ -264,7 +310,7 @@ test(
 );
 
 test(
-  "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
+  "#2102: Tasks batch analysis shares Y eligibility, checks the best files, and links outcomes",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -306,6 +352,9 @@ test(
       if (route.request().method() === "GET")
         return route.fulfill({
           json: {
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             params: {
@@ -354,6 +403,7 @@ test(
       page.goto(`${url}/next/`),
     ]);
     assert.ok(library.ok());
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     const opener = page.getByRole("button", { name: "Run for several people…" });
     const analysis = page.getByLabel("Analysis", { exact: true });
     await opener.focus();
@@ -390,7 +440,7 @@ test(
     const batchBar = page.getByRole("progressbar", { name: /Quick coverage estimate 1 of 3/ });
     await batchBar.waitFor();
     assert.equal(await batchBar.count(), 1);
-    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
+    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 1);
     await page.getByText("Batch results · 0 of 3 finished").click(); // locator-guard: dynamic — fixture batch count
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
@@ -498,6 +548,9 @@ for (const cancel of [false, true])
         if (route.request().method() === "GET")
           return route.fulfill({
             json: {
+              summary: "Fixture operation",
+              certification: "Tested",
+              command: "fixture",
               op,
               kind: "job",
               params: {
@@ -513,6 +566,7 @@ for (const cancel of [false, true])
         return route.fulfill({ status: 202, json: { id } });
       });
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
       await page.getByRole("button", { name: "Run for several people…" }).click();
       await page.getByLabel("Analysis", { exact: true }).selectOption(op);
       await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -596,6 +650,9 @@ test(
       if (route.request().method() === "GET")
         return route.fulfill({
           json: {
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             params: {
@@ -611,6 +668,7 @@ test(
       return route.fulfill({ status: 202, json: { id } });
     });
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
     await page.getByRole("button", { name: "Run for several people…" }).click();
     await page.getByLabel("Analysis", { exact: true }).selectOption(op);
     await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -698,6 +756,9 @@ for (const reload of [false, true])
       await page.route(`${url}/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             params: {
@@ -715,6 +776,7 @@ for (const reload of [false, true])
         return route.fulfill({ status: 202, json: { ids: jobs.map(({ id }) => id) } });
       });
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
       await page.getByRole("button", { name: "Run for several people…" }).click();
       await page.getByLabel("Analysis", { exact: true }).selectOption(op);
       await page.getByRole("button", { name: "Select all", exact: true }).click();
@@ -1332,31 +1394,51 @@ test(
   }
 );
 
-test(
-  "#1993: hash navigation and the skip link focus the landmark without outlining the whole page",
-  { timeout: 25_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const browser = await openBrowser(t);
-    const page = await browser.newPage();
-    await page.goto(`${url}/next/`);
-    const main = page.getByRole("main");
-    await page.getByRole("link", { name: "Tasks", exact: true }).click();
-    await main.and(page.locator(":focus")).waitFor();
-    await main.getByRole("heading", { name: "Tasks" }).waitFor();
-    assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+for (const width of [1512, 390]) {
+  test(
+    `#1993, #2887: route navigation and the skip link skip the top bar at ${width}px without outlining the whole page`,
+    { timeout: 25_000 },
+    async (t) => {
+      const url = await startPreview(t);
+      const browser = await openBrowser(t);
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      await page.goto(`${url}/next/`);
+      const main = page.getByRole("main");
+      if (width === 390) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await page.getByRole("link", { name: "Tasks", exact: true }).click();
+      await main.getByRole("heading", { name: "Tasks" }).waitFor();
+      const focusTarget = main.and(page.locator(":focus")).or(main.locator(":focus"));
+      await focusTarget.waitFor({ state: "attached" });
+      assert.equal(await focusTarget.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+      await page.keyboard.press("Tab");
+      const firstControl = main.getByRole("searchbox", { name: "Find a task", exact: true });
+      assert.equal(
+        await firstControl.evaluate((element) => element === document.activeElement),
+        true,
+        "The first Tab after route navigation must focus Find a task, not a top-bar control"
+      );
+      assert.equal(await page.getByRole("banner").locator(":focus").count(), 0);
 
-    const skip = page.getByRole("link", { name: "Skip to content" });
-    await skip.focus();
-    await page.keyboard.press("Enter");
-    await main.and(page.locator(":focus")).waitFor();
-    assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
-    await page.keyboard.press("Tab");
-    const control = main.locator(":focus-visible");
-    await control.waitFor();
-    assert.notEqual(await control.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
-  }
-);
+      const skip = page.getByRole("link", { name: "Skip to content" });
+      await skip.focus();
+      await page.keyboard.press("Enter");
+      await focusTarget.waitFor({ state: "attached" });
+      assert.equal(await focusTarget.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+      await page.keyboard.press("Tab");
+      assert.equal(
+        await firstControl.evaluate((element) => element === document.activeElement),
+        true,
+        "The first Tab after Skip to content must focus Find a task, not a top-bar control"
+      );
+      await firstControl.and(page.locator(":focus-visible")).waitFor();
+      assert.equal(await page.getByRole("banner").locator(":focus").count(), 0);
+      assert.notEqual(
+        await firstControl.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle),
+        "none"
+      );
+    }
+  );
+}
 
 test("#1993: compact desktop Library keeps filenames and actions on screen", async (t) => {
   const url = await startPreview(t);
@@ -1529,6 +1611,10 @@ test(
       await page.route(`**/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             params: {
               properties: {
@@ -1595,6 +1681,10 @@ test(
       await page.route(`**/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             params: {
               properties: { [field]: pathField(label), ...(field === "ref" ? { r1: pathField("Read 1") } : {}) },
@@ -1661,6 +1751,10 @@ test(
     await page.route("**/v1/ops/call/impute", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "call/impute",
           params: {
             "x-ui-input-alternatives": [[["input"], ["vcf_input", "sample"]]],
@@ -1705,6 +1799,10 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   await page.route("**/v1/ops/lineage/y", (route) =>
     route.fulfill({
       json: {
+        kind: "job",
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "lineage/y",
         params: {
           "x-ui-input-alternatives": [
@@ -1746,6 +1844,10 @@ test(
     await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "qc/coverage",
           params: {
             "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
@@ -1803,6 +1905,10 @@ test(
     await page.route("**/v1/ops/reads/extract", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "reads/extract",
           params: {
             required: ["input"],
@@ -1855,6 +1961,10 @@ test(
     await page.route("**/v1/ops/annotate/chain", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "annotate/chain",
           params: {
             properties: {
@@ -1922,6 +2032,10 @@ test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2
   await page.route("**/v1/ops/annotate/vep", (route) =>
     route.fulfill({
       json: {
+        kind: "job",
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "annotate/vep",
         params: {
           properties: { input: { type: "string", format: "path" } },
@@ -1938,7 +2052,7 @@ test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2
   );
   await page.goto(`${url}/next/task/annotate?tool=vep`);
   await page.getByRole("combobox", { name: "Library file" }).selectOption("chm13");
-  const readiness = page.getByRole("region", { name: "Local reference data" });
+  const readiness = page.getByRole("region", { name: "Reference data" });
   await readiness.getByText("116_T2T-CHM13v2.0", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   assert.equal(await readiness.getByText(/No matching cache|116_GRCh38/).count(), 0);
 });
@@ -1960,6 +2074,10 @@ test(
       await page.route(`**/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             params: {
               required: ["input"],
@@ -2006,6 +2124,10 @@ test(
       route.request().method() === "GET"
         ? route.fulfill({
             json: {
+              kind: "job",
+              summary: "Fixture operation",
+              certification: "Tested",
+              command: "fixture",
               op,
               params: {
                 properties: {
@@ -2082,6 +2204,10 @@ test(
     await page.route("**/v1/ops/vcf/trio", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "vcf/trio",
           params: {
             properties: {
@@ -2610,7 +2736,7 @@ test(
       },
       { times: 1 }
     );
-    await page.getByRole("button", { name: "Compare locally" }).click();
+    await page.getByRole("button", { name: "Compare genotypes" }).click();
     await page.getByText("Couldn’t compare files.", { exact: false }).waitFor();
     const pending = page.waitForRequest(
       (request) => request.method() === "POST" && request.url().endsWith("/library/suggest")
@@ -2627,7 +2753,7 @@ test(
       },
       { times: 1 }
     );
-    await page.getByRole("button", { name: "Compare locally" }).click();
+    await page.getByRole("button", { name: "Compare genotypes" }).click();
     const posted = await pending;
     const cancelled = page.waitForResponse(
       (response) =>
@@ -2639,7 +2765,7 @@ test(
     await page.getByText("Comparison cancelled.", { exact: false }).waitFor();
     hold.resolve();
     await routeFinished.promise;
-    await page.getByRole("button", { name: "Compare locally" }).click();
+    await page.getByRole("button", { name: "Compare genotypes" }).click();
     await page.getByText("875 shared sites", { exact: false }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(await page.getByLabel("Whose is it?").inputValue(), "");
     const choice = page.getByRole("button", { name: "Choose Example Sample" });
@@ -2722,7 +2848,7 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   assert.equal(await review.getByRole("listitem").filter({ hasText: "new.vcf" }).count(), 1);
   const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
   await gvcf.getByText("Comparison is available for small single-sample VCFs", { exact: false }).waitFor();
-  assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
+  assert.equal(await gvcf.getByRole("button", { name: "Compare genotypes" }).count(), 0);
 });
 
 test(
@@ -2885,6 +3011,8 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
       route.fulfill({
         json: {
           ...operation,
+          certification: "Tested",
+          command: "",
           params: { properties: { [field]: { ...schema, "x-ui-label": label } } },
         },
       })
@@ -3198,7 +3326,10 @@ test(
     );
     await page.route("**/api/next/jobs?detail=1", (route) =>
       route.fulfill({
-        json: { jobs: [{ id: "align", op: "reads/align", status: "queued", created: "2026-01-01T10:00:00Z" }] },
+        json: {
+          complete: true,
+          jobs: [{ id: "align", op: "reads/align", status: "queued", created: "2026-01-01T10:00:00Z" }],
+        },
       })
     );
 
@@ -3993,7 +4124,8 @@ test(
     await top.getByRole("link", { name: "Library", exact: true }).click();
     await page.getByRole("heading", { name: "Library" }).waitFor();
     assert.equal(await main.evaluate((element) => element.scrollTop), departure);
-    assert.equal((await top.boundingBox()).y, 0);
+    // #2887: the top bar scrolls with the page, so the restored scroll moves it up.
+    assert.equal((await top.boundingBox()).y, -departure);
 
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search people, files and tools" });
@@ -4197,13 +4329,13 @@ test(
     await alexRow.getByText("1 gVCF", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await alexRow.getByText("T2T CHM13", { exact: true }).waitFor();
 
-    // Unassigned, unlisted, batch analysis, quick fix, and Add files stay reachable.
+    // Library inventory and quick fixes remain; batch analysis belongs in Tasks.
     await page
       .getByRole("region", { name: "Not assigned", exact: true })
       .getByText("incoming_mystery.vcf.gz", { exact: true }) // locator-guard: dynamic — fixture filename
       .waitFor();
     await page.getByText("Unlisted files (1)", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived count
-    await page.getByRole("button", { name: "Run for several people…" }).waitFor();
+    assert.equal(await page.locator("section.batch-analysis").count(), 0);
     await page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" }).waitFor();
     await assertMainFits(page);
 
@@ -4507,6 +4639,24 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
                 build: "GRCh37",
               },
               {
+                id: "7".repeat(64),
+                name: "ada.dfna.gz",
+                location: "/fixture/ada.dfna.gz",
+                kind: "DFASTA",
+                size_bytes: 50_000_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+              {
+                id: "8".repeat(64),
+                name: "ada_chrM.hfna.gz",
+                location: "/fixture/ada_chrM.hfna.gz",
+                kind: "HFASTA",
+                size_bytes: 8_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+              {
                 id: "d".repeat(64),
                 name: "ada_R1.fastq.gz",
                 location: "/fixture/ada_R1.fastq.gz",
@@ -4612,6 +4762,20 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
   await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
   await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
   await fileRow("ada_R1.fastq.gz").locator('svg[data-wgse-icon="fastq"][aria-hidden="true"]').waitFor();
+  // #2780: diploid and haploid consensus must render distinct members of the rail family.
+  await fileRow("ada.dfna.gz").locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
+  await fileRow("ada_chrM.hfna.gz").locator('svg[data-wgse-icon="hfasta"][aria-hidden="true"]').waitFor();
+  assert.equal(await fileRow("ada_chrM.hfna.gz").locator('svg[data-wgse-icon="dfasta"]').count(), 0);
+  await mkdir(output, { recursive: true });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await page.screenshot({ path: `${output}/file-type-icons-${theme}.png`, animations: "disabled" });
+  }
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "light";
+  });
 
   const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
   await unassigned

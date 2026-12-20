@@ -11,7 +11,7 @@ _GROUP_HELP = (
     "Inspect a sample's variants at an rsID, locus or gene, or summarise one gene."
 )
 _VARIANT_HELP = "Genotype and evidence at an rsID, locus or gene, with report findings."
-gene_handler = command_handler("wgsextract_cli.commands.info.gene", "run")
+gene_handler = command_handler("wgsextract_cli.commands.lookup.gene", "run")
 
 
 def register(
@@ -30,7 +30,7 @@ def register(
     add_arguments(variant_parser, LookupVariantParams)
     variant_parser.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.lookup", "run_lookup", LookupVariantParams
+            "wgsextract_cli.commands.lookup.variant", "run_lookup", LookupVariantParams
         )
     )
 

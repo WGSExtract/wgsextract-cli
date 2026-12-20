@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -30,18 +31,20 @@ async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
   const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
   const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
   void response.catch(() => undefined);
-  let advanced = 0;
-  while (getCount() === before && advanced < maxBudgetMs) {
-    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-    if (getCount() > before) break;
-    const step = Math.min(tickMs, maxBudgetMs - advanced);
-    await page.clock.fastForward(step);
-    advanced += step;
-  }
-  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-  const settled = await response;
-  await settled.finished();
-  return settled;
+  return withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(tickMs, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    // Fake time drives the timer, not real request/response delivery.
+    const settled = await response;
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    await settled.finished();
+    return settled;
+  });
 }
 
 async function triggerDebouncedEstimate(page, trigger, matchRequest, expectedDelayMs = 400) {
@@ -113,6 +116,9 @@ async function setupHarness(t, schemas) {
     Object.entries(schemas).map(([op, properties]) => [
       op,
       {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op,
         kind: "job",
         // microarray has no download option since #2609.
@@ -280,12 +286,12 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       await page.locator("#tool-field-pgs_ids").fill("PGS000018\nPGS000002");
       await page.getByRole("button", { name: "Move PGS000002 earlier" }).click();
       assert.equal(await page.locator("#tool-field-pgs_ids").inputValue(), "PGS000002\nPGS000018");
-      await chooseRadio(page, "Local file");
+      await chooseRadio(page, "Custom file");
       assert.ok(await page.locator("#tool-field-scoring_file").isVisible());
       assert.equal(await page.getByRole("list", { name: "Processing order" }).count(), 0);
       await page.locator("#tool-field-scoring_file").fill("https://example.invalid/score.tsv");
       await page.getByRole("button", { name: "Check inputs" }).click();
-      await page.getByText("Choose a local file or folder for an offline check.").first().waitFor();
+      await page.getByText("Enter a full file or folder path, not a URL.", { exact: true }).first().waitFor();
       await page.locator("#tool-field-scoring_file").fill("/allowed/link/../score.tsv");
       await page.getByRole("button", { name: "Check inputs" }).click();
       await page.getByText("Use the file's direct path, without `..`.", { exact: true }).first().waitFor();
@@ -426,7 +432,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
           .waitFor();
         assert.equal(aadr2mEstimates.length, 0);
 
-        // Completing a background ref/aadr install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
+        // Completing a background data/get (aadr) install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
         aadrState = "installed";
         let jobsPolls = 0;
         await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
@@ -436,7 +442,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
               jobs: [
                 {
                   id: "aadr-bg-install",
-                  op: "ref/aadr",
+                  op: "data/get",
                   lane: "download",
                   status: "succeeded",
                   created: "2026-01-01",

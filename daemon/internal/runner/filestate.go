@@ -51,7 +51,7 @@ func ContextWithFileState(ctx context.Context, cmdCtx CommandContext, bundleRoot
 }
 
 // FileStateValues computes per-path metadata flags (pathExtension, exists, fileSize, fileSizeGB,
-// parentDir, isIndexed, isSorted, isUnaligned, isGvcf, isBgzf, isOnlineOnly) matching action-runner.ts.
+// parentDir, isIndexed, isSorted, isUnaligned, isGvcf, isBgzf, isOnlineOnly).
 // It ALWAYS checks online-only cloud placeholder status BEFORE opening any file so inspecting
 // iCloud / OneDrive placeholders can never trigger unintended file downloads.
 func FileStateValues(ctx context.Context, cmdCtx CommandContext, bundleRoot string, isOnlineOnly OnlineOnlyCheckFunc) (map[string]string, error) {

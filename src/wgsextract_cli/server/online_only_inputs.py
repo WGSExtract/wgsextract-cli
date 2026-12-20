@@ -16,7 +16,12 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.folder_scope import FolderScope, is_network_path
 from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.raw._io import resolve_ref_for_cfa
-from wgsextract_cli.core.raw.reader import is_cfasta_file, is_cfasta_path
+from wgsextract_cli.core.raw.reader import (
+    is_cfasta_file,
+    is_cfasta_path,
+    is_consensus_fasta_path,
+    is_hfasta_file,
+)
 from wgsextract_cli.core.ref_library.assets import (
     DISCLOSURE_PROBE,
     ReferenceProbe,
@@ -33,6 +38,7 @@ from wgsextract_cli.core.ref_library.bounded import (
     realign_library_reference,
     resolve_bounded_realign_source,
 )
+from wgsextract_cli.core.ref_library.catalog import genome_id_fasta
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import (
@@ -83,6 +89,7 @@ _CFASTA_INPUT_FIELDS = {
     "inspect": ("input",),
     "microarray/make": ("input",),
     "consensus/compare": ("input", "input2"),
+    "consensus/hfasta": ("input",),
     "consensus/phase": ("input", "mother", "father"),
 }
 
@@ -90,6 +97,10 @@ _CFASTA_INPUT_FIELDS = {
 _CFASTA_LIBRARY_FIRST_OPERATIONS = frozenset(
     {"ancestry/relate", "reads/region", "lineage/y-private"}
 )
+
+
+# Commands whose explicit --ref may be a genome ID from `ref list` (#2859).
+_GENOME_ID_REF_OPERATIONS = frozenset({"inspect", "qc/coverage"})
 
 
 def _disclosed_reference(
@@ -258,7 +269,9 @@ def _has_local_cfasta_header(path: Path) -> bool:
         online_only.local_reads_only(),
         online_only.reference_read(path),
     ):
-        return is_cfasta_file(path)  # Only the bounded first-header probe.
+        return is_cfasta_file(path) or is_hfasta_file(
+            path
+        )  # Only the bounded first-header probe.
     return False
 
 
@@ -329,7 +342,10 @@ def online_only_input_entries(
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if skips_reference_input(op_name, params, values):
         skipped.add("ref")
-    if references_only and params.COMMAND == "ref gene-map":
+    if references_only and (
+        params.COMMAND in {"data get", "data remove"}
+        and getattr(params, "dataset", None) == "gene-map"
+    ):
         # --ref locates the library. Checksum discovery below handles installs.
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
@@ -387,10 +403,10 @@ def online_only_input_entries(
         )
         # A header can identify a microarray reference dependency even when
         # there are no new online-only indexes to disclose.
-        identified = is_cfasta_path(path) or (
+        identified = is_consensus_fasta_path(path) or (
             not source_online_only
             and (
-                op_name == "microarray/make"
+                op_name in {"microarray/make", "consensus/hfasta"}
                 or any(
                     path_key(idx) not in seen and is_disclosable(idx) for idx in indexes
                 )
@@ -424,6 +440,14 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
+                if (
+                    field.name == "ref"
+                    and op_name in _GENOME_ID_REF_OPERATIONS
+                    and params.explicitly_set("ref")
+                ):
+                    # The worker reads a genome ID's FASTA as an explicit one.
+                    named = genome_id_fasta(str(path))
+                    path = named.fasta if named else path
                 if (
                     field.name == "ref"
                     and params.COMMAND == "ref index"
@@ -500,10 +524,12 @@ def online_only_input_entries(
                 )
                 check_cfasta = field.name in cfasta_fields and not (
                     (op_name == "microarray/make" and is_vcf_path(path))
-                    or (op_name == "inspect" and non_cfasta_suffix)
+                    or (
+                        op_name in {"inspect", "consensus/hfasta"} and non_cfasta_suffix
+                    )
                 )
                 cfasta = from_cfasta or (
-                    (check_cfasta or is_cfasta_path(path))
+                    (check_cfasta or is_consensus_fasta_path(path))
                     and record_cfasta_indexes(field.name, path)
                 )
                 needs_cfasta_ref = (
@@ -512,6 +538,12 @@ def online_only_input_entries(
                         from_cfasta
                         or verify_cfasta_md5
                         or (cfasta and op_name == "lineage/y-private")
+                        or (
+                            op_name == "consensus/hfasta"
+                            and (
+                                cfasta or (check_cfasta and is_cloud_offline_path(path))
+                            )
+                        )
                         or (
                             cfasta
                             and op_name == "reads/region"
@@ -557,7 +589,8 @@ def online_only_input_entries(
                         for bound in unlisted:
                             unconfirmed_references.setdefault(bound)
                 if cfasta or (
-                    check_cfasta and op_name in {"inspect", "consensus/compare"}
+                    check_cfasta
+                    and op_name in {"inspect", "consensus/compare", "consensus/hfasta"}
                 ):
                     continue
                 suffix = path.suffix.casefold()

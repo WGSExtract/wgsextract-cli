@@ -1,4 +1,4 @@
-# Recorded resource releases, `ref recheck` and `report diff`
+# Recorded resource releases, `data recheck` and `report diff`
 
 A finding rests on the public data it was annotated with. ClinVar
 reclassifies variants every week, so the same calls can give a different
@@ -24,11 +24,11 @@ resources of the runs its sections show, so a report's manifest keeps the
 releases its findings rest on. Manifests written before this have no
 `resources` field: their releases are unknown.
 
-## `ref recheck`: are newer releases out?
+## `data recheck`: are newer releases out?
 
 ```sh
-wgsextract ref recheck HG002/HG002_personal_report.manifest.json --answers answers.json
-wgsextract ref recheck HG002/HG002_personal_report.manifest.json --online --save-answers answers.json
+wgsextract data recheck HG002/HG002_personal_report.manifest.json --answers answers.json
+wgsextract data recheck HG002/HG002_personal_report.manifest.json --online --save-answers answers.json
 ```
 
 It reads the manifests' recorded releases and compares each with the newest
@@ -63,7 +63,7 @@ folders). Copies of the same release at different paths are checked separately.
 the newer release yourself (for ClinVar from NCBI, then pass it with
 `annotate clinvar --clinvar-file`), then rerun those commands, the analyses before
 the report. If the installed file already has that release, rerun without
-downloading it again. `wgsextract ref <resource>` installs the release this WGS Extract
+downloading it again. `wgsextract data get <resource>` installs the release this WGS Extract
 pins, often an audited mirror snapshot, which may be older than the newest. A
 truncated or failed listing is a `lookup_error`. The result has the warnings
 `newer_release_available`, `release_differs` (for `different_release`),

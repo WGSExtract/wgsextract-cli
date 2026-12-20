@@ -111,8 +111,8 @@ type fakePreflight struct {
 func (f *fakePreflight) ListOperations(_ context.Context, _ jobs.PreflightContext) ([]jobs.OperationSpec, error) {
 	return f.ops, nil
 }
-func (f *fakePreflight) DescribeOperation(_ context.Context, opName string, _ jobs.PreflightContext) (map[string]any, error) {
-	return map[string]any{"op": opName}, nil
+func (f *fakePreflight) DescribeOperation(_ context.Context, opName string, _ jobs.PreflightContext) (*jobs.OperationDescription, error) {
+	return &jobs.OperationDescription{Op: opName, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 func (f *fakePreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {
 	return map[string]any{"ready": true}, nil

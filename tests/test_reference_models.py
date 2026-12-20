@@ -243,7 +243,7 @@ def test_1167_rcrs_start_anchor_does_not_confirm_a_compensating_indel_reference(
 
 
 def test_info_reads_the_model_name_with_or_without_a_naming():
-    from wgsextract_cli.commands.info.runner import reference_model_name
+    from wgsextract_cli.commands.inspect.runner import reference_model_name
 
     human = _identify(_header(HG38, chr_prefix=True, pad_to=30))
     cat = _identify(_header({"chrA1": 239_367_248, "chrA2": 169_388_855}, pad_to=71))
@@ -446,7 +446,7 @@ def test_2626_chm13_v2_disambiguates_unmasked_cram_and_preserves_ambiguity():
 def test_2626_yfull_t2t_reference_matches_masked_install_and_legacy_fallback(tmp_path):
     """Installing T2Tv20 creates chm13v2.0_maskedY.fa.gz; find_t2t_reference
     finds it first and still accepts a legacy chm13v2.0.fa.gz install."""
-    from wgsextract_cli.commands import _extract_yfull
+    from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 
     genomes = tmp_path / "genomes"
     genomes.mkdir()

@@ -343,6 +343,7 @@ func TestInterleavingSnapshotAndResolveVsWorkspaceRootSwitch(t *testing.T) {
 			return false, nil
 		},
 	})
+	useSettledObservationClock(svc)
 
 	// Capture fileA's ID from an initial snapshot before enabling the mid-scan pause.
 	initSnap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})

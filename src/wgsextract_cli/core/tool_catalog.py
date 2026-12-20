@@ -30,6 +30,9 @@ OPTIONAL_TOOLS = [
     "fastqc",
     "multiqc",
     "delly",
+    "cnvpytor",
+    "spectre",
+    "mosdepth",
     "freebayes",
     "vep",
     "vep-rs",
@@ -187,6 +190,9 @@ UNAVAILABLE_WHY = {
     "verifybamid2": _BIOCONDA_ONLY,
     "somalier": _BIOCONDA_ONLY,
     "delly": _BIOCONDA_ONLY,
+    "cnvpytor": _NEEDS_PYSAM,
+    "spectre": _NEEDS_PYSAM,
+    "mosdepth": _BIOCONDA_ONLY,
     "freebayes": _BIOCONDA_ONLY,
     "pbmm2": "PacBio publishes it on Bioconda for Linux x64 only",
     "pbsv": "PacBio publishes it on Bioconda for Linux x64 only",
@@ -234,6 +240,9 @@ PLATFORM_ONLY_TOOLS = {
     "GLIMPSE2_chunk": ("linux", "darwin", "win32"),
     "GLIMPSE2_split_reference": ("linux", "darwin", "win32"),
     "granite": ("linux", "darwin"),
+    "cnvpytor": ("linux", "darwin"),
+    "spectre": ("linux", "darwin"),
+    "mosdepth": ("linux", "darwin"),
 }
 
 
@@ -323,6 +332,9 @@ PIXI_TOOL_ENVS = {
     "haplocheck": "default",
     "gatk": "gatk",
     "delly": "delly",
+    "cnvpytor": "cnvpytor",
+    "spectre": "spectre",
+    "mosdepth": "spectre",
     "freebayes": "freebayes",
     "samtools": "default",
     "bcftools": "default",
@@ -410,6 +422,7 @@ PIXI_TOOL_PACKAGES = {
     "GLIMPSE2_chunk": "glimpse-bio",
     "GLIMPSE2_split_reference": "glimpse-bio",
     "granite": "granite_suite",
+    "spectre": "spectre_cnv",
 }
 
 

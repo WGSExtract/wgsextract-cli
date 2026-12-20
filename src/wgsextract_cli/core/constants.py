@@ -319,7 +319,7 @@ REF_GENOME_FILENAMES = {
 }
 
 # Reference library bootstrap, built by scripts/build_reference_bootstrap.py.
-# Since v0.2.0 it carries no YBrowse data (#509); `ref ybrowse --install` fetches it.
+# Since v0.2.0 it carries no YBrowse data (#509); `data get ybrowse` fetches it.
 # Since v0.3.0 it expands CombinedKit v3 with the CombinedKit v5 microarray templates (#1107).
 # v0.4.0 updates 23andMe v4 (v4a-c) and FTDNA v2 (v2a-d), drops minor date/size variants,
 # and keeps CombinedKit v3 frozen via 23andMe_V4_v3 / FTDNA_V2_v3 deltas.

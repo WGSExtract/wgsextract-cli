@@ -13,7 +13,7 @@ from tests.microarray_template_cache import (
 )
 from wgsextract_cli.api import microarray
 from wgsextract_cli.api.microarray import MicroarrayLiftoverParams
-from wgsextract_cli.commands import microarray_liftover
+from wgsextract_cli.commands.microarray import liftover as microarray_liftover
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.microarray.raw_liftover import lift_raw_file
 from wgsextract_cli.core.microarray.raw_liftover_chains import LiftStep
@@ -289,7 +289,7 @@ def test_2609_liftover_never_downloads_a_missing_chain(tmp_path, monkeypatch, li
     refused = lift(input=raw, target="38", ref=lib)
     assert refused.status == "failed"
     assert "GRCh37_to_GRCh38.chain.gz" in refused.error.message
-    assert "wgsextract ref bootstrap" in refused.error.message
+    assert "wgsextract data get bootstrap" in refused.error.message
     assert "--download" not in refused.error.message
 
 

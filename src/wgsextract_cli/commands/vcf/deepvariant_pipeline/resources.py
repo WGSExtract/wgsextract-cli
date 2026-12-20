@@ -73,7 +73,7 @@ def _selected_share(
             return None if selected is None or not size else min(1.0, selected / size)
         if not alignment_index(reads):
             return None
-        from wgsextract_cli.commands.info.metrics import parse_idxstats
+        from wgsextract_cli.commands.inspect.metrics import parse_idxstats
 
         stats, *_ = parse_idxstats(reads)
     except (OSError, ValueError, subprocess.SubprocessError, WGSExtractError):

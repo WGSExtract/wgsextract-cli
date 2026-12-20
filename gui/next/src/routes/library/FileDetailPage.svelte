@@ -45,6 +45,7 @@
     isAlignment,
     isCfasta,
     isGeneratedFile,
+    isHfasta,
     isMicroarray,
     isVariant,
     onlineOnlyReason,
@@ -57,6 +58,7 @@
   import PersonCoverage from "./PersonCoverage.svelte";
   import PersonFileOrigin from "./PersonFileOrigin.svelte";
   import PersonMicroarrayStats from "./PersonMicroarrayStats.svelte";
+  import { classifyStorageCategory } from "./storage-breakdown.ts";
 
   let {
     file,
@@ -328,7 +330,7 @@
     </div>
 
     <div class="file-header-badges">
-      <span class="tag">
+      <span class="tag" data-category={classifyStorageCategory(file)}>
         {#if formatBadge.term}
           <TermLink mode="tooltip" term={formatBadge.term}>{formatBadge.label}</TermLink>
         {:else}
@@ -449,6 +451,7 @@
       {person}
       select={() => {}}
       saved={savedForMicroarray}
+      loading={isHistoryChecking}
       {installed}
       showSource={false}
       {calc}
@@ -552,6 +555,20 @@
   {#if isCfasta(file)}
     <FileQualityCard
       kind="cfasta"
+      {file}
+      {person}
+      results={savedJobs}
+      loading={isHistoryChecking}
+      {installed}
+      {calc}
+      {api}
+      {onSubmitted}
+    />
+  {/if}
+
+  {#if isHfasta(file)}
+    <FileQualityCard
+      kind="hfasta"
       {file}
       {person}
       results={savedJobs}

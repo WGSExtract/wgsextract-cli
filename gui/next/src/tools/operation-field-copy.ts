@@ -14,7 +14,6 @@ const lineageBuild: FieldCopy = [
   "next.data.recipe.reference-build-override",
   "next.data.recipe.leave-blank-to-use-the-detected-build",
 ];
-const downloadBuild: FieldCopy = ["next.data.field.download-build"];
 const onlyThisBuild: FieldCopy = ["next.data.field.download-build", "next.data.field.only-this-build-help"];
 const inputBuild: FieldCopy = ["next.data.recipe.reference-build", "next.data.field.input-build-help"];
 const yForce: FieldCopy = ["next.data.field.y-force", "next.data.field.y-force-help"];
@@ -49,39 +48,49 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   alignment: {
     "health/pgx": ["next.data.recipe.matching-alignment", "next.data.recipe.use-an-indexed-bam-or-cram"],
+    ...forOps(
+      ["health/panel/audit", "vcf/site-evidence"],
+      ["next.data.field.evidence-alignment", "next.data.field.evidence-alignment-help"]
+    ),
     "reads/basecall": ["next.data.field.basecall-alignment", "next.data.field.basecall-alignment-help"],
   },
   bed: {
     ...forOps(["annotate/chain", "vcf/compare"], ["next.data.field.bed"]),
     ...forOps(["vcf/filter", "vcf/export"], ["next.data.field.bed", "next.data.field.filter-bed-help"]),
     "health/target-cnv": ["next.data.field.target-intervals-bed", "next.data.field.target-intervals-bed-help"],
-    "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
+    "data/get": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
   build: {
     ...forOps(["ancestry/admixture", "ancestry/roh", "report/hirisplex-s", "lookup/variant"], inputBuild),
+    "call/impute": ["next.data.field.raw-input-build", "next.data.field.raw-input-build-help"],
     ...forOps(
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
     ),
     ...forOps(["lineage/y", "lineage/y-str"], lineageBuild),
-    ...forOps(["ref/gerp", "ref/phylop", "ref/cytobands"], downloadBuild),
-    ...forOps(["ref/dbsnp", "ref/gnomad-sv", "ref/yleaf"], onlyThisBuild),
+    ...forOps(["data/get", "data/check", "data/remove"], onlyThisBuild),
     "health/panel/bed": ["next.data.recipe.reference-build", "next.data.recipe.choose-the-build-used-by-your"],
     "health/pgs": ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
     "lookup/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],
     "lineage/y-private": ["next.data.recipe.reference-build", "next.data.field.y-private-build-help"],
     "methylation/regions": ["next.data.recipe.reference-build", "next.data.field.methylation-build-help"],
     "dev/fake-data": ["next.data.field.naming-build"],
-    "ref/cadd": ["next.data.field.download-build", "next.data.field.cadd-build-help"],
-    "ref/regulatory": ["next.data.field.bed-build"],
   },
   chain: {
-    "ref/ybrowse": ["next.data.field.chain", "next.data.field.liftover-chain-help"],
+    "data/get": ["next.data.field.chain", "next.data.field.liftover-chain-help"],
     "consensus/apply": ["next.data.field.write-chain", "next.data.field.write-chain-help"],
   },
   chromosomes: {
-    ...forOps(["ref/acmg-data", "ref/imputation"], ["next.data.recipe.chromosomes"]),
+    ...forOps(["data/get", "data/check", "data/remove"], ["next.data.recipe.chromosomes"]),
     "call/impute": ["next.data.recipe.chromosomes", "next.data.recipe.leave-blank-to-use-all-installed"],
+  },
+  engine: {
+    ...forOps(
+      ["annotate/vep", "data/get", "data/check", "data/remove"],
+      ["next.data.recipe.engine", "next.data.recipe.the-matching-local-cache-must-use"]
+    ),
+    "qc/vcf": ["next.data.recipe.engine", "next.data.field.vcf-report-engine-help"],
+    "lineage/y": ["next.data.field.y-scoring-engine", "next.data.field.y-scoring-engine-help"],
   },
   extra_vcf: {
     "vcf/merge": ["next.data.recipe.other-variant-files", "next.data.recipe.use-calls-from-the-same-sample"],
@@ -117,6 +126,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "library/examples": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
   },
   long_read: {
+    "call/cnv": ["next.data.field.long-read-data", "next.data.field.cnv-long-read-help"],
     ...forOps(["reads/align", "reads/realign"], ["next.data.field.long-read"]),
     ...forOps(["call/all", "call/sv"], svLongRead),
   },
@@ -132,7 +142,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   min_dp: {
     "report/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
     "microarray/make": ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
-    "consensus/cfasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
+    ...forOps(
+      ["consensus/cfasta", "consensus/hfasta"],
+      ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"]
+    ),
   },
   min_score: {
     ...forOps(
@@ -201,6 +214,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "lookup/variant",
         "microarray/make",
         "consensus/cfasta",
+        "consensus/hfasta",
         "report/make",
         "annotate/chain",
         "annotate/clinvar",
@@ -220,6 +234,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["next.data.recipe.sample-name", "next.data.recipe.written-to-the-read-group-of"]
     ),
     "reads/convert": readGroupSample,
+    "vcf/site-evidence": ["next.data.field.evidence-sample", "next.data.field.evidence-sample-help"],
     "consensus/to-gvcf": [
       "next.data.recipe.output-vcf-sample-name",
       "next.data.recipe.name-the-genotype-column-written-to",
@@ -239,20 +254,25 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   sites: {
     "ancestry/relate": ["next.data.recipe.marker-panel", "next.data.recipe.choose-a-marker-vcf-for-this"],
     "qc/contamination": ["next.data.field.contamination-sites", "next.data.field.contamination-sites-help"],
+    "qc/segments": ["next.data.recipe.marker-panel"],
+    "vcf/site-evidence": ["next.data.field.evidence-sites", "next.data.field.evidence-sites-help"],
   },
   species: {
-    ...forOps(["vep/delete", "vep/download", "vep/verify"], ["next.data.recipe.species"]),
+    ...forOps(["data/get", "data/check", "data/remove"], ["next.data.recipe.species"]),
     "reads/align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
   },
   target: {
+    "consensus/hfasta": ["next.data.field.haploid-target", "next.data.field.haploid-target-help"],
     "reads/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],
     "microarray/liftover": ["next.data.recipe.target-build", "next.data.recipe.choose-the-build-to-write-the"],
+    "microarray/to-vcf": ["next.data.recipe.target-build", "next.data.field.microarray-vcf-target-help"],
   },
   types: {
     "dev/fake-data": ["next.data.field.fake-data-types"],
     "call/all": ["next.data.recipe.what-to-call"],
   },
   vcf_input: {
+    "call/cnv": ["next.data.recipe.variant-file", "next.data.field.cnv-vcf-help"],
     ...forOps(
       [
         "health/acmg",
@@ -301,6 +321,18 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
 
 // Operation-specific detail for field names that mean the same in every operation.
 export const operationRefinements: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  "call/cnv": {
+    bin_size: ["next.data.field.bin-size", "next.data.field.cnv-bin-size-help"],
+  },
+  "qc/segments": {
+    input2: ["next.data.recipe.second-single-sample-vcf"],
+  },
+  ...Object.fromEntries(
+    ["health/panel/audit", "vcf/site-evidence"].map((op) => [
+      op,
+      { alignment_reference: ["next.data.field.alignment-reference", "next.data.field.evidence-reference-help"] },
+    ])
+  ),
   "reads/extract": {
     gene: geneMap,
     t2t: ["next.yfull.t2tLabel", "next.yfull.t2tHelp"],

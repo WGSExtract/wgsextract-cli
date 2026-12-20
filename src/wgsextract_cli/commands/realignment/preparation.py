@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core.alignment.metadata import cram_encoded_with, get_bam_header
 from wgsextract_cli.core.alignment.read_counts import (
     classify_pairing,
@@ -30,8 +31,6 @@ from wgsextract_cli.core.variant_files import (
     resolve_reference,
     verify_paths_exist,
 )
-
-from .. import align as align_cmd
 
 # Patterns used to locate previously extracted FASTQ files next to a BAM/CRAM.
 # Each entry is (suffix_for_r1, suffix_for_r2). Order is preference.

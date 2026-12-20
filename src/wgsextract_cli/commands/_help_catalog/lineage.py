@@ -5,7 +5,8 @@ from . import CommandHelp, _h
 ENTRIES: dict[str, CommandHelp] = {
     "lineage y": _h(
         "yleaf/: hg_prediction.hg, the per-sample .out/.fmf/.info reports and "
-        "run.json; prints the haplogroup and the tree's name and version.",
+        "run.json; prints the haplogroup and tree version. --engine clade-finder: "
+        "clade_finder/clade_finder.json, tied candidates and branch evidence.",
         "wgsextract lineage y --input sample.cram",
     ),
     "lineage y-private": _h(
@@ -24,7 +25,8 @@ ENTRIES: dict[str, CommandHelp] = {
     "lineage mt": _h(
         "haplogrep_results.txt; prints the mtDNA haplogroup and Haplogrep 3 tree. "
         "With --contamination, also haplocheck_contamination.txt (+ .raw.txt, "
-        ".html).",
+        ".html); with --closest, closest_mitogenomes.tsv and "
+        "closest_mitogenomes_skipped.tsv.",
         "wgsextract lineage mt --input sample.cram",
         "wgsextract lineage mt --input sample.cram --contamination",
         "wgsextract lineage mt --input sample.vcf.gz --tree mitotree-rcrs",

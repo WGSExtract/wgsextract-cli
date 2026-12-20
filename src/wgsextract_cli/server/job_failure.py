@@ -41,11 +41,6 @@ def advice_for(
         ]
         if tools:
             return {"reason": "missing_tool", "tools": list(dict.fromkeys(tools))[:8]}
-    if (
-        code in {"missing_dependency", "tool_missing"}
-        or error.get("kind") == "missing_dependency"
-    ):
-        return {"reason": "missing_tool"}
     if code in {
         "reference_missing",
         _ONLINE_ONLY_POLICY.reference_unconfirmed_code,
@@ -53,6 +48,13 @@ def advice_for(
         "vep_cache_missing",
     }:
         return {"reason": "reference_missing"}
+    if code == "public_data_missing":
+        return {"reason": "public_data"}
+    if (
+        code in {"missing_dependency", "tool_missing"}
+        or error.get("kind") == "missing_dependency"
+    ):
+        return {"reason": "missing_tool"}
     if code in {"reference_mismatch", "assembly_mismatch"}:
         return {"reason": "reference_mismatch"}
     if code in {
@@ -113,8 +115,6 @@ def advice_for(
         for phrase in ("network access is off", "network mode is off", "network=off")
     ):
         return {"reason": "offline"}
-    if code == "public_data_missing":
-        return {"reason": "public_data"}
     return None
 
 

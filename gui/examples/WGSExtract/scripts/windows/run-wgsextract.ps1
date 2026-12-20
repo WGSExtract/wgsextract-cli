@@ -68,7 +68,7 @@ if ($args.Count -gt 1 -and [string]$args[0] -eq "microarray" -and [string]$args[
 # Refusals above exit 2, the CLI's usage-error code, so the app shows them next to the form.
 
 # The bundle's settings file, in the users workspace, is this runtime's config.toml,
-# so what the CLI saves (ref bootstrap's reference_library, for one) goes there.
+# so what the CLI saves (data get bootstrap's reference_library, for one) goes there.
 $workspace = if ($env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE) { $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE } else { Split-Path -Parent (Split-Path -Parent $scriptDir) }
 $usersWorkspace = if ($env:WGSEXTRACT_GUI_USERS_WORKSPACE) { $env:WGSEXTRACT_GUI_USERS_WORKSPACE } else { $workspace }
 $configPath = if ($env:WGSEXTRACT_GUI_CONFIG_PATH) { $env:WGSEXTRACT_GUI_CONFIG_PATH } else { Join-Path $usersWorkspace "config.toml" }

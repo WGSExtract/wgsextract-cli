@@ -252,7 +252,7 @@ def _share_normalized_resource_cache(
 
 @pytest.fixture(scope="module")
 def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
-    from tests.htslib_helpers import reference_for_vcf
+    from tests.reference_fixture_helpers import reference_for_vcf
 
     root = tmp_path_factory.mktemp("two-alts-res")
     _, pos = _mid("MUTYH")
@@ -272,7 +272,7 @@ def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, 
 
 @pytest.fixture(scope="module")
 def _mutyh_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
-    from tests.htslib_helpers import reference_for_vcf
+    from tests.reference_fixture_helpers import reference_for_vcf
 
     root = tmp_path_factory.mktemp("mutyh-res")
     info = "".join(
@@ -418,7 +418,7 @@ def test_1052_report_missing_gene_list_requires_download(
 ):
     monkeypatch.setitem(settings, "allow_reference_downloads", False)
     refused = api.report.make(api.ReportMakeParams(workspace=sample), check=False)
-    assert refused.exit_code == 2
+    assert refused.exit_code == 3
     assert refused.error and "gene list" in refused.error.message
     assert "--download" in refused.error.message
     assert not served_lists.downloads

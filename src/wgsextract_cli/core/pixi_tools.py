@@ -17,6 +17,21 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.core import pixi_lock, runtime
+from wgsextract_cli.core._pixi_env import (
+    PixiPrefixInfo as PixiPrefixInfo,
+)
+from wgsextract_cli.core._pixi_env import (
+    _env_bin_dirs as _env_bin_dirs,
+)
+from wgsextract_cli.core._pixi_env import (
+    _is_relative_to as _is_relative_to,
+)
+from wgsextract_cli.core._pixi_env import (
+    current_pixi_prefix_info as current_pixi_prefix_info,
+)
+from wgsextract_cli.core._pixi_env import (
+    pixi_subprocess_env as pixi_subprocess_env,
+)
 from wgsextract_cli.core.paths import absolute_path, expand_path, java_local_path
 from wgsextract_cli.core.pixi_lock import (
     FileStamp,
@@ -63,10 +78,16 @@ def is_pixi_tool_path(path: str) -> bool:
     if pixi_prefix and _is_relative_to(expanded_path, pixi_prefix):
         return True
     conda_prefix = os.environ.get("CONDA_PREFIX")
-    return bool(
+    if (
         conda_prefix
         and _is_pixi_environment_active()
         and _is_relative_to(expanded_path, conda_prefix)
+    ):
+        return True
+    prefix_info = current_pixi_prefix_info()
+    return bool(
+        prefix_info is not None
+        and _is_relative_to(expanded_path, str(prefix_info.prefix))
     )
 
 
@@ -80,14 +101,6 @@ def _is_pixi_environment_active() -> bool:
         "PIXI_PROJECT_VERSION",
     )
     return any(os.environ.get(env_var) for env_var in pixi_env_vars)
-
-
-def _is_relative_to(path: str, parent: str) -> bool:
-    # resolve() can fail on broken Windows paths or symlink loops.
-    try:
-        return Path(path).resolve().is_relative_to(Path(parent).resolve())
-    except (OSError, RuntimeError):
-        return False
 
 
 def _resolve_pixi_command() -> str | None:
@@ -330,8 +343,41 @@ def _app_workspace(pixi_cmd: str) -> _Workspace:
     return _workspace(pixi_cmd, Path(manifest[1]) if manifest else None)
 
 
+_PIXI_RUN_VALUE_FLAGS = frozenset(
+    {
+        "-e",
+        "--environment",
+        "--manifest-path",
+        "--working-directory",
+        "--executable",
+    }
+)
+
+
+def _pixi_run_command_start(command: list[str]) -> int | None:
+    """Index of the wrapped executable inside a ``pixi run ...`` argv."""
+    if not command or "run" not in command[:2]:
+        return None
+    index = command.index("run") + 1
+    while index < len(command):
+        token = command[index]
+        if token == "--":
+            index += 1
+            break
+        if token in _PIXI_RUN_VALUE_FLAGS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        break
+    return index if index < len(command) else None
+
+
 def _pixi_run_workspace(command: list[str]) -> _Workspace:
-    options = command[command.index("run") + 1 : command.index("-e")]
+    start = _pixi_run_command_start(command)
+    end = start if start is not None else len(command)
+    options = command[command.index("run") + 1 : end]
     manifest = None
     for index, option in enumerate(options):
         if option == "--manifest-path" and index + 1 < len(options):
@@ -341,6 +387,33 @@ def _pixi_run_workspace(command: list[str]) -> _Workspace:
             manifest = Path(option.partition("=")[2])
             break
     return _workspace(command[0], manifest)
+
+
+def pixi_run_tool_stamp(
+    command: list[str], prefix: Path
+) -> tuple[str, FileStamp] | None:
+    """Resolve and fingerprint the underlying executable of a ``pixi run`` command."""
+    start = _pixi_run_command_start(command)
+    if start is None:
+        return None
+    inner = command[start]
+    candidate = Path(inner)
+    if candidate.is_absolute():
+        stamp = file_stamp(candidate)
+        return (str(candidate), stamp) if stamp is not None else None
+    env_bin = os.pathsep.join(
+        str(d) for d in _env_bin_dirs(prefix, runtime.is_windows_host()) if d.is_dir()
+    )
+    if not env_bin:
+        return None
+    try:
+        resolved = shutil.which(inner, path=env_bin)
+    except TypeError:
+        resolved = None
+    if not resolved:
+        return None
+    stamp = file_stamp(Path(resolved))
+    return (resolved, stamp) if stamp is not None else None
 
 
 def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] | None:
@@ -353,7 +426,13 @@ def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] |
     marker = prefix / "conda-meta" / "pixi"
     if not marker.is_file():
         return None
-    return workspace, prefix, file_stamp(prefix), file_stamp(marker)
+    return (
+        workspace,
+        prefix,
+        file_stamp(prefix),
+        file_stamp(marker),
+        pixi_run_tool_stamp(command, prefix),
+    )
 
 
 def clear_pixi_caches() -> None:
@@ -735,15 +814,15 @@ def _host_pixi_tool_command(tool: str) -> str | None:
         return None
 
     env = PIXI_TOOL_ENVS[tool]
-    pixi_cmd = _resolve_pixi_command()
-    if not pixi_cmd:
-        return None
-
     executable_names = _tool_executable_names(tool)
     # Look in the environment the CLI runs in first (`dev` has all of
-    # `default`), and run from it directly: `pixi run` takes seconds on Windows.
+    # `default`), and run from it directly: `pixi run` takes seconds on Windows
+    # and adds wrapper overhead on every call outside an activated shell.
     # Interpreter aliases need their dedicated environment's Python packages.
-    current = os.environ.get("PIXI_ENVIRONMENT_NAME")
+    prefix_info = current_pixi_prefix_info()
+    current = os.environ.get("PIXI_ENVIRONMENT_NAME") or (
+        prefix_info.name if prefix_info is not None else None
+    )
     found = (
         _probe_environment(
             sys.prefix,
@@ -755,42 +834,41 @@ def _host_pixi_tool_command(tool: str) -> str | None:
         else None
     )
     in_env = bool(found) or current == env
-    if not in_env and env in PIXI_ENVS_WITHOUT_PYTHON:
-        prefix = pixi_env_prefix(env)
-        if prefix and (prefix / "conda-meta" / "pixi").is_file():
-            found = _probe_environment(
-                str(prefix), list(executable_names), runtime.is_windows_host()
-            )
-    elif not in_env:
-        info = _pixi_environments(_app_workspace(pixi_cmd)).get(env)
-        if info and info.prefix and not (info.prefix / "conda-meta" / "pixi").is_file():
+    pixi_cmd: str | None = None
+    if not in_env:
+        pixi_cmd = _resolve_pixi_command()
+        if not pixi_cmd:
             return None
-        result = _probe_environment_with_pixi(pixi_cmd, env, list(executable_names))
-        if result is None:
-            return None
-        lines = result.stdout.strip().splitlines()
-        found = lines[-1] if result.returncode == 0 and lines else None
+        if env in PIXI_ENVS_WITHOUT_PYTHON:
+            prefix = pixi_env_prefix(env)
+            if prefix and (prefix / "conda-meta" / "pixi").is_file():
+                found = _probe_environment(
+                    str(prefix), list(executable_names), runtime.is_windows_host()
+                )
+        else:
+            info = _pixi_environments(_app_workspace(pixi_cmd)).get(env)
+            if (
+                info
+                and info.prefix
+                and not (info.prefix / "conda-meta" / "pixi").is_file()
+            ):
+                return None
+            result = _probe_environment_with_pixi(pixi_cmd, env, list(executable_names))
+            if result is None:
+                return None
+            lines = result.stdout.strip().splitlines()
+            found = lines[-1] if result.returncode == 0 and lines else None
 
     def command(args: list[str]) -> str:
         if not in_env:
+            assert pixi_cmd is not None
             return _pixi_run_command(pixi_cmd, env, args)
         if args[0] == "python":
             program: str | None = sys.executable
         else:
             env_bin = os.pathsep.join(
                 str(d)
-                for d in (
-                    (
-                        Path(sys.prefix),
-                        Path(sys.prefix, "Library", "mingw-w64", "bin"),
-                        Path(sys.prefix, "Library", "usr", "bin"),
-                        Path(sys.prefix, "Library", "bin"),
-                        Path(sys.prefix, "Scripts"),
-                        Path(sys.prefix, "bin"),
-                    )
-                    if runtime.is_windows_host()
-                    else (Path(sys.prefix, "bin"),)
-                )
+                for d in _env_bin_dirs(Path(sys.prefix), runtime.is_windows_host())
                 if d.is_dir()
             )
             try:

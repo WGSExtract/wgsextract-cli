@@ -41,7 +41,7 @@ from tests.vcf_pipeline_helpers import (
 )
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.api import CallAllParams, CallSvParams
+from wgsextract_cli.api import CallAllParams, CallCnvParams, CallSvParams
 from wgsextract_cli.commands.call import structural
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
@@ -1235,3 +1235,353 @@ def test_explicit_delly_on_long_reads_warns(tmp_path, long_read, platform):
     (warning,) = [w for w in result.warnings if w.code == "short_read_sv_caller"]
     assert "not validated" in warning.message
     assert callers.calls == []
+
+
+_FAKE_CNV_VCF = (
+    "##fileformat=VCFv4.2\n"
+    "##contig=<ID=chr1,length=60000>\n"
+    '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+    '##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Type">\n'
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+    "chr1\t30000\tCNV1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=32000\tGT\t0/1\n"
+)
+
+
+def _install_fake_cnv_callers(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    """Put fake cnvpytor, spectre, and mosdepth tools on PATH and return the log path."""
+    log_path = tmp_path / "cnv_calls.jsonl"
+    bin_dir = only_tools(request, "samtools", "bcftools", "bgzip", "tabix")
+
+    python_tool(
+        bin_dir,
+        "cnvpytor",
+        f"""\
+import json, pathlib, sys
+args = sys.argv[1:]
+if args == ["--help"]:
+    print("usage: cnvpytor [-h]")
+    raise SystemExit(0)
+stdin_text = ""
+if "-view" in args:
+    stdin_text = sys.stdin.read()
+    for line in stdin_text.splitlines():
+        if line.startswith("set print_filename "):
+            out = pathlib.Path(line.split("set print_filename ", 1)[1].strip())
+            out.write_text({_FAKE_CNV_VCF!r}, encoding="utf-8")
+with open({str(log_path)!r}, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"tool": "cnvpytor", "args": args, "stdin": stdin_text}}) + "\\n")
+""",
+    )
+    python_tool(
+        bin_dir,
+        "mosdepth",
+        f"""\
+import gzip, json, pathlib, sys
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("mosdepth 0.3.14")
+    raise SystemExit(0)
+prefix = args[-2]
+with gzip.open(prefix + ".regions.bed.gz", "wt", encoding="utf-8") as fh:
+    fh.write("chr1\\t0\\t1000\\t30.0\\n")
+pathlib.Path(prefix + ".regions.bed.gz.csi").write_bytes(b"CSI")
+with open({str(log_path)!r}, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"tool": "mosdepth", "args": args}}) + "\\n")
+""",
+    )
+    python_tool(
+        bin_dir,
+        "spectre",
+        f"""\
+import gzip, json, pathlib, sys
+args = sys.argv[1:]
+if args == ["version"]:
+    print("Spectre version: 0.2.1")
+    raise SystemExit(0)
+out_dir = pathlib.Path(args[args.index("--output-dir") + 1])
+sample_id = args[args.index("--sample-id") + 1]
+out_dir.mkdir(parents=True, exist_ok=True)
+with gzip.open(out_dir / f"{{sample_id}}_cnv.vcf.gz", "wt", encoding="utf-8") as fh:
+    fh.write({_FAKE_CNV_VCF!r} + "\\n\\n")
+with open({str(log_path)!r}, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"tool": "spectre", "args": args}}) + "\\n")
+""",
+    )
+    return log_path
+
+
+def _read_cnv_log(log_path: Path) -> list[dict[str, Any]]:
+    if not log_path.is_file():
+        return []
+    return [
+        json.loads(line)
+        for line in log_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _cnv(bam: str, ref: str, outdir: Path, check: bool = True, **options: Any):
+    params = CallCnvParams(
+        input=Path(bam), ref=Path(ref), outdir=outdir, threads=1, **options
+    )
+    return api.call.cnv(params, check=check)
+
+
+def _write_indexed_snv_vcf(
+    path: Path, samples: tuple[str, ...] = ("S",), *, contig_len: int = 60000
+) -> Path:
+    plain = path.with_suffix("")
+    header = (
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chr1,length={contig_len}>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+        + "\t".join(samples)
+        + "\n"
+        + "chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t"
+        + "\t".join(["0/1"] * len(samples))
+        + "\n"
+    )
+    plain.write_text(header, encoding="utf-8", newline="\n")
+    with path.open("wb") as out_fh:
+        run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
+    run_command(["tabix", "-f", "-p", "vcf", str(path)])
+    plain.unlink()
+    return path
+
+
+@needs_htslib
+def test_call_cnv_cnvpytor_rd_and_baf_vcf(
+    tmp_path: Path, request: pytest.FixtureRequest
+):
+    log_path = _install_fake_cnv_callers(tmp_path, request)
+    ref = str(_long_read_ref(tmp_path))
+    bam = _platform_bam(tmp_path, "ILLUMINA")
+    snv_vcf = _write_indexed_snv_vcf(tmp_path / "snps.vcf.gz", samples=("OTHER", "S"))
+
+    out_rd = tmp_path / "out with spaces"
+    result_rd = _cnv(bam, ref, out_rd, caller="cnvpytor", bin_size=5000)
+    assert result_rd.metrics["caller"] == "cnvpytor"
+    assert result_rd.metrics["caller_reason"] == "--caller"
+    (out_file,) = [o for o in result_rd.outputs if o.role == "copy_number_variants"]
+    assert Path(out_file.path).name.endswith("_cnv.cnvpytor.vcf.gz")
+    assert _records(Path(out_file.path)) == [("chr1", "30000", "32000")]
+    rd_calls = _read_cnv_log(log_path)
+    assert any("-rd" in c["args"] for c in rd_calls)
+    assert any("-gc" in c["args"] for c in rd_calls)
+    assert any("-call" in c["args"] and "5000" in c["args"] for c in rd_calls)
+    assert not any("-vcf" in c["args"] for c in rd_calls)
+
+    log_path.unlink()
+    out_baf = tmp_path / "out_baf"
+    result_baf = _cnv(
+        bam,
+        ref,
+        out_baf,
+        caller="cnvpytor",
+        vcf_input=snv_vcf,
+        region="chr1:25000-35000",
+    )
+    assert result_baf.metrics["caller"] == "cnvpytor"
+    baf_calls = _read_cnv_log(log_path)
+    rd_call = [c for c in baf_calls if "-rd" in c["args"]][0]
+    assert str(Path(bam).resolve()) in rd_call["args"]
+    vcf_call = [c for c in baf_calls if "-vcf" in c["args"]][0]
+    assert "-sample" in vcf_call["args"] and "S" in vcf_call["args"]
+    assert any("-baf" in c["args"] and "10000" in c["args"] for c in baf_calls)
+    assert any("-call" in c["args"] and "combined" in c["args"] for c in baf_calls)
+    view_call = [c for c in baf_calls if "-view" in c["args"]][-1]
+    assert "set callers combined_mosaic" in view_call["stdin"]
+    assert "set print_filename cnvpytor.vcf" in view_call["stdin"]
+
+
+def test_call_cnv_cnvpytor_rejects_bad_bin_size(tmp_path: Path):
+    bam = tmp_path / "reads.bam"
+    bam.write_bytes(b"")
+    with pytest.raises(UsageError, match="multiple of 100"):
+        _run(
+            "cnv",
+            str(bam),
+            str(tmp_path / "ref.fa"),
+            tmp_path / "out",
+            "--caller",
+            "cnvpytor",
+            "--bin-size",
+            "50",
+        )
+
+
+@needs_htslib
+@pytest.mark.parametrize("platform", ["ONT", "PACBIO"])
+def test_call_cnv_long_reads_auto_select_spectre(
+    tmp_path: Path, request: pytest.FixtureRequest, platform: str
+):
+    log_path = _install_fake_cnv_callers(tmp_path, request)
+    ref = str(_long_read_ref(tmp_path))
+    bam = _platform_bam(tmp_path, platform)
+    snv_vcf = _write_indexed_snv_vcf(tmp_path / "snps.vcf.gz", samples=("OTHER", "S"))
+
+    result = _cnv(
+        bam,
+        ref,
+        tmp_path / "out",
+        vcf_input=snv_vcf,
+        ploidy=2,
+        region="chr1:25000-35000",
+    )
+    assert result.metrics["caller"] == "spectre"
+    assert "detected" in result.metrics["caller_reason"]
+    (out_file,) = [o for o in result.outputs if o.role == "copy_number_variants"]
+    assert Path(out_file.path).name.endswith("_cnv.spectre.vcf.gz")
+    assert _records(Path(out_file.path)) == [("chr1", "30000", "32000")]
+
+    calls = _read_cnv_log(log_path)
+    assert [c["tool"] for c in calls] == ["mosdepth", "spectre"]
+    assert str(Path(bam).resolve()) in calls[0]["args"]
+    spectre_args = calls[1]["args"]
+    assert "CNVCaller" in spectre_args
+    snv_passed = spectre_args[spectre_args.index("--snv") + 1]
+    assert snv_passed != str(snv_vcf)
+    assert "--ploidy" in spectre_args and "2" in spectre_args
+    assert "--only-chr" in spectre_args and "chr1" in spectre_args
+
+
+@needs_htslib
+def test_call_cnv_unsanitized_sample_name_stays_inside_scratch(
+    tmp_path: Path, request: pytest.FixtureRequest
+):
+    log_path = _install_fake_cnv_callers(tmp_path, request)
+    ref = str(_long_read_ref(tmp_path))
+    bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:60000",
+            "@RG\tID:1\tSM:../escape/sample\tPL:ONT",
+            "r1\t0\tchr1\t100\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:1",
+        ],
+        tmp_path / "weird.bam",
+    )
+    result = _cnv(bam, ref, tmp_path / "out")
+    (out_file,) = [o for o in result.outputs if o.role == "copy_number_variants"]
+    samples = run_command(
+        ["bcftools", "query", "-l", out_file.path], capture_output=True
+    ).stdout.splitlines()
+    assert samples == ["../escape/sample"]
+    spectre_args = [c for c in _read_cnv_log(log_path) if c["tool"] == "spectre"][0][
+        "args"
+    ]
+    assert spectre_args[spectre_args.index("--sample-id") + 1] == "sample"
+
+
+@needs_htslib
+def test_call_cnv_empty_cnvpytor_vcf_keeps_sample_for_merge(
+    tmp_path: Path, request: pytest.FixtureRequest
+):
+    bin_dir = only_tools(request, "samtools", "bcftools", "bgzip", "tabix")
+    empty_vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    python_tool(
+        bin_dir,
+        "cnvpytor",
+        f"""\
+import pathlib, sys
+args = sys.argv[1:]
+if args == ["--help"]:
+    print("usage: cnvpytor [-h]")
+    raise SystemExit(0)
+if "-view" in args:
+    for line in sys.stdin.read().splitlines():
+        if line.startswith("set print_filename "):
+            out = pathlib.Path(line.split("set print_filename ", 1)[1].strip())
+            out.write_text({empty_vcf!r}, encoding="utf-8", newline="\\n")
+""",
+    )
+    from wgsextract_cli.commands.vcf.merge import merge_vcfs
+
+    ref = str(_long_read_ref(tmp_path))
+    bam = _platform_bam(tmp_path, "ILLUMINA")
+    snv_vcf = _write_indexed_snv_vcf(tmp_path / "snps.vcf.gz", samples=("S",))
+    result = _cnv(bam, ref, tmp_path / "out", caller="cnvpytor")
+    (cnv_out,) = [o for o in result.outputs if o.role == "copy_number_variants"]
+    merged = tmp_path / "merged.vcf.gz"
+    merge_vcfs([str(snv_vcf), cnv_out.path], str(merged))
+    samples = run_command(
+        ["bcftools", "query", "-l", str(merged)], capture_output=True
+    ).stdout.splitlines()
+    assert samples == ["S"]
+
+
+def test_call_cnv_and_call_all_tool_resolution():
+    import argparse
+
+    from wgsextract_cli.commands._readiness_tools import command_tools
+
+    assert "delly" in command_tools(argparse.Namespace(_command="call cnv"))
+    spectre_tools = command_tools(
+        argparse.Namespace(_command="call cnv", caller="spectre")
+    )
+    assert {"spectre", "mosdepth"}.issubset(spectre_tools)
+    all_spectre = command_tools(
+        argparse.Namespace(_command="call all", types="cnv", cnv_caller="spectre")
+    )
+    assert {"spectre", "mosdepth"}.issubset(all_spectre)
+    all_cnvpytor = command_tools(
+        argparse.Namespace(_command="call all", types="snp,cnv", cnv_caller="cnvpytor")
+    )
+    assert "cnvpytor" in all_cnvpytor
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (["--ont", "--pacbio"], "cannot be combined"),
+        (["--ont", "--caller", "delly"], "--ont selects the long-read"),
+        (["--pacbio", "--caller", "cnvpytor"], "--pacbio selects the long-read"),
+        (["--long-read", "--caller", "delly"], "--long-read selects the long-read"),
+        (["--long-read", "--caller", "cnvpytor"], "--long-read selects the long-read"),
+    ],
+)
+def test_call_cnv_contradictory_flags_rejected(
+    tmp_path: Path, flags: list[str], message: str
+):
+    bam = tmp_path / "reads.bam"
+    bam.write_bytes(b"")
+    with pytest.raises(WGSExtractError, match=message):
+        _run("cnv", str(bam), str(tmp_path / "ref.fa"), tmp_path / "out", *flags)
+
+
+@needs_htslib
+@pytest.mark.parametrize("caller", ["delly", "cnvpytor"])
+def test_call_cnv_explicit_short_read_caller_on_ont_warns(
+    tmp_path: Path, request: pytest.FixtureRequest, caller: str
+):
+    _install_fake_cnv_callers(tmp_path, request)
+    ref = str(_long_read_ref(tmp_path))
+    bam = _platform_bam(tmp_path, "ONT")
+    result = _cnv(bam, ref, tmp_path / "out", check=False, caller=caller)
+    assert (result.metrics["caller"], result.metrics["caller_reason"]) == (
+        caller,
+        "--caller",
+    )
+    (warning,) = [w for w in result.warnings if w.code == "short_read_cnv_caller"]
+    assert "not validated" in warning.message
+
+
+@needs_htslib
+def test_call_all_routes_cnv_caller(tmp_path: Path, request: pytest.FixtureRequest):
+    log_path = _install_fake_cnv_callers(tmp_path, request)
+    ref = str(_long_read_ref(tmp_path))
+    bam = _platform_bam(tmp_path, "ILLUMINA")
+    result = api.call.all(
+        CallAllParams(
+            input=Path(bam),
+            ref=Path(ref),
+            outdir=tmp_path / "out",
+            threads=1,
+            types="cnv",
+            cnv_caller="cnvpytor",
+        )
+    )
+    (out_file,) = [o for o in result.outputs if o.role == "copy_number_variants"]
+    assert Path(out_file.path).name.endswith("_cnv.cnvpytor.vcf.gz")
+    assert any(c["tool"] == "cnvpytor" for c in _read_cnv_log(log_path))

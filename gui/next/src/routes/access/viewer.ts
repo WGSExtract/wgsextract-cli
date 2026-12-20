@@ -92,7 +92,7 @@ export function resolveViewer(entry: ViewerEntry) {
 export function viewerFileProblem(error: unknown, strings: Record<string, string> | undefined) {
   const message =
     error instanceof ViewerFileError ? strings?.[error.code]?.replaceAll("%{file}", error.fileName) : undefined;
-  return message ?? strings?.loadFailed ?? "Could not open the local files.";
+  return message ?? strings?.loadFailed ?? "Could not open the selected files.";
 }
 
 export async function viewerLabels(signal?: AbortSignal) {

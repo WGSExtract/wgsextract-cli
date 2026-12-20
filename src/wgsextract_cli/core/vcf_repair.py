@@ -4,16 +4,21 @@ import argparse
 import gzip
 import os
 import re
+import stat
 import zlib
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
+from .alignment.splice import BGZF_EOF
 from .artifact_facts import HeaderLimit, _gzip_reader, _text_header
 from .paths import dataless_read_refused, file_generation
 from .variant_integrity import VariantProblem
 
 COPY_BYTES = 16 << 20
+# daemon/internal/library/scanner.go:vcfCopyMaxCompressedBytes
+_COPY_COMPRESSED_BYTES = COPY_BYTES + (COPY_BYTES >> 6) + (64 << 10)
 HEADER_BYTES = 16 << 20
 COPY_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
 _SORT_OUTPUT_SUFFIXES = (
@@ -32,6 +37,17 @@ SORT_SUFFIXES = tuple(suffix for suffix, _ in _SORT_OUTPUT_SUFFIXES)
 _DEFAULT_SORT_MAX_BYTES = 768 << 20
 _DEFAULT_SORT_MIN_BYTES = 64 << 20
 _MIN_EXPLICIT_SORT_BYTES = 1 << 20
+COPY_NAMES_TAKEN = (
+    "Other files or indexes already use this file's compressed and sorted copy names, "
+    "and none could be confirmed as a copy of it. Move or rename them to make a new copy."
+)
+FOLDER_NOT_WRITABLE = "The file's folder isn't writable."
+COPY_NOT_ALLOWED = (
+    "The compressed copy's location isn't allowed for writes by this app."
+)
+SORTED_COPY_NOT_ALLOWED = (
+    "The sorted copy's location isn't allowed for writes by this app."
+)
 UNSORTED_VCF = "This VCF isn't sorted by position within contiguous contig blocks. Sort it before making an indexed copy."
 _COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
 _GZIP_UNVERIFIED = VariantProblem(
@@ -265,6 +281,90 @@ def copy_conflict(destination: Path) -> str | None:
     return None
 
 
+def verified_compressed_copy(path: Path, allows: Callable[[Path], bool]) -> Path | None:
+    """The BGZF copy beside plain VCF ``path`` whose decompressed bytes equal it, or None.
+
+    ``allows`` says whether this app may read a path. Both must be regular files, not
+    symlinks, within the same limits as
+    daemon/internal/library/scanner.go:compareLocalVCFCopy (#2888). As in the native
+    relateVCFCopies, the copy also needs the BGZF end marker and an index state of
+    present or missing, never stale.
+    """
+    from ._bgzf_magic import is_bgzf_stream
+    from .paths import is_cloud_offline_path
+
+    copy = copy_destination(path)
+    if copy == path or not allows(copy):
+        return None
+    try:
+        source_info, copy_info = os.lstat(path), os.lstat(copy)
+        if not (stat.S_ISREG(source_info.st_mode) and stat.S_ISREG(copy_info.st_mode)):
+            return None
+        if not (
+            0 < source_info.st_size <= COPY_BYTES
+            and 0 < copy_info.st_size <= _COPY_COMPRESSED_BYTES
+        ):
+            return None
+        if is_cloud_offline_path(path) or is_cloud_offline_path(copy):
+            return None
+        if _copy_index_stale(copy, copy_info.st_mtime_ns, allows):
+            return None
+        before = file_generation(path), file_generation(copy)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with (
+            open(os.open(path, flags), "rb") as source,
+            open(os.open(copy, flags), "rb") as packed,
+        ):
+            opened = (os.fstat(source.fileno()), os.fstat(packed.fileno()))
+            if [(info.st_dev, info.st_ino) for info in opened] != [
+                (info.st_dev, info.st_ino) for info in (source_info, copy_info)
+            ] or not is_bgzf_stream(packed):
+                return None
+            packed.seek(-len(BGZF_EOF), os.SEEK_END)
+            if packed.read(len(BGZF_EOF)) != BGZF_EOF:
+                return None
+            packed.seek(0)
+            with _gzip_reader(packed, COPY_BYTES) as stream:
+                remaining = source_info.st_size
+                while remaining > 0:
+                    want = min(1 << 20, remaining)
+                    left = source.read(want)
+                    if len(left) != want or stream.read(want) != left:
+                        return None
+                    remaining -= want
+                # Reading to EOF checks every member's CRC and length.
+                if source.read(1) or stream.read(1):
+                    return None
+        if (file_generation(path), file_generation(copy)) != before:
+            return None
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+        return None
+    return copy
+
+
+def _copy_index_stale(
+    copy: Path, copy_mtime_ns: int, allows: Callable[[Path], bool]
+) -> bool:
+    """daemon/internal/library/hts_inspect.go:evaluateIndexReadiness: among the
+    regular, non-link indexes beside the copy, none is as new as the copy."""
+    found = fresh = False
+    for index in copy_companions(copy):
+        if not allows(index):
+            continue
+        try:
+            info = os.lstat(index)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            found = True
+            fresh = fresh or info.st_mtime_ns >= copy_mtime_ns
+    return found and not fresh
+
+
+def compressed_copy_in_use(copy: Path) -> str:
+    return f"{copy.name} is a compressed copy of this file. Use that copy instead."
+
+
 def ftdna_pipe_mode(args: argparse.Namespace) -> bool:
     return (
         getattr(args, "vcf_cmd", None) == "repair"
@@ -281,3 +381,57 @@ def sort_conflict(destination: Path) -> str | None:
     if any(os.path.lexists(candidate) for candidate in copy_companions(destination)):
         return "An existing index uses the sorted copy's name. It won't be replaced."
     return None
+
+
+def copy_refusal(destination: Path) -> str | None:
+    """Why ``vcf compress --new-copy`` refuses to write ``destination``; its preflight uses this."""
+    if problem := copy_conflict(destination):
+        return problem
+    return None if os.access(destination.parent, os.W_OK) else FOLDER_NOT_WRITABLE
+
+
+def sorted_copy_refusal(destination: Path) -> str | None:
+    """Why ``vcf sort --new-copy`` refuses to write ``destination``; its preflight uses this."""
+    if problem := sort_conflict(destination):
+        return problem
+    return None if os.access(destination.parent, os.W_OK) else FOLDER_NOT_WRITABLE
+
+
+def _writes_allowed(destination: Path, allows: Callable[[Path], bool]) -> bool:
+    return all(allows(item) for item in (destination, *copy_companions(destination)))
+
+
+def sorted_copy_plan(path: Path, allows: Callable[[Path], bool]) -> str | None:
+    """Why a sorted copy of ``path`` can't be offered, or None when ``vcf sort --new-copy`` will run.
+
+    Matches daemon/internal/library/vcf_readiness.go:applyVCFSortReadiness.
+    """
+    destination = sort_destination(path)
+    if not _writes_allowed(destination, allows):
+        return SORTED_COPY_NOT_ALLOWED
+    return sorted_copy_refusal(destination)
+
+
+def copy_conflict_repair(
+    path: Path, allows: Callable[[Path], bool]
+) -> tuple[str | None, bool]:
+    """Return the blocker for a plain VCF's quick copy and whether a sorted copy can be made instead.
+
+    ``allows`` says whether this app may write a path. Library readiness offers only a fix
+    whose preflight passes (#2888); this matches
+    daemon/internal/library/vcf_readiness.go:applyVCFCopyConflictReadiness.
+    """
+    copy = copy_destination(path)
+    if not _writes_allowed(copy, allows):
+        return COPY_NOT_ALLOWED, False
+    conflict = copy_conflict(copy)
+    if conflict is None:
+        return copy_refusal(copy), False
+    destination = sort_destination(path)
+    if not _writes_allowed(destination, allows):
+        return conflict, False
+    if sort_conflict(destination) is not None:
+        return COPY_NAMES_TAKEN, False
+    if problem := sorted_copy_refusal(destination):
+        return problem, False
+    return conflict, True

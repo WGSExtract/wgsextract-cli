@@ -16,7 +16,7 @@ from typing import IO
 
 from wgsextract_cli.api.vcf_specs.files import VcfExportParams
 from wgsextract_cli.commands.health.pharmcat import summarize
-from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.commands.vcf.panel_slice import indexed_vcf, resolve_panel_slice
 from wgsextract_cli.core import _variant_table_protein as protein
 from wgsextract_cli.core import acmg
@@ -149,7 +149,7 @@ def _warn_missing_gnomad(
 ) -> None:
     """Say so when no row has a gnomAD frequency, so an empty gnomad_af isn't
     read as rare (#1354). The data can't always tell a cache without gnomAD
-    (a vep-rs cache from `vep download` gives VEP 1000 Genomes frequencies
+    (a vep-rs cache from `data get vep` gives VEP 1000 Genomes frequencies
     only) from variants gnomAD lacks, so where VEP declares gnomAD fields
     the warning says both are possible."""
     if not rows or counts["gnomad_af"] or "GNOMAD_AF" in header.info_number:
@@ -159,7 +159,7 @@ def _warn_missing_gnomad(
         held = (
             f"VEP left every gnomAD field empty{kg if counts['kg_af'] else ''}. "
             "Either VEP's cache has no gnomAD frequencies (a vep-rs cache from "
-            "'vep download' has none) or no variant matched gnomAD, so an empty "
+            "'data get vep' has none) or no variant matched gnomAD, so an empty "
             "gnomad_af may mean not annotated rather than rare"
         )
     else:

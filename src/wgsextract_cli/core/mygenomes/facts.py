@@ -161,10 +161,15 @@ def _cfasta_facts_from_header(
     from wgsextract_cli.core.raw.reader import (
         infer_cfasta_build,
         is_cfasta_header,
-        is_cfasta_path,
+        is_consensus_fasta_path,
+        is_hfasta_header,
     )
 
-    if not (is_cfasta_path(path_or_name) or is_cfasta_header(header_obj)):
+    if not (
+        is_consensus_fasta_path(path_or_name)
+        or is_cfasta_header(header_obj)
+        or is_hfasta_header(header_obj)
+    ):
         return None
     cfasta_facts: dict[str, Any] = {}
     meta = header_obj.modifiers if header_obj is not None else {}

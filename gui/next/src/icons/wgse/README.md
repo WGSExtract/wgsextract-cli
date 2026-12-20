@@ -26,8 +26,8 @@ exactly:
 - Prefer one clear silhouette to detail. Check every icon at 16, 20 and 24 px
   on light and dark backgrounds, next to the Lucide icons it sits beside.
 - Reuse shared motifs so the set reads as a family: the two-strand helix
-  (`genome`, `reference-genome`, `person-genome`) and the outlined chromatid
-  (`chromosome`, `y-chromosome`, `cfasta`). Compositions built on a Lucide
+  (`reference-genome`, `person-genome`), the outlined chromatid
+  (`chromosome`, `y-chromosome`), and consensus rails (`cfasta`, `hfasta`). Compositions built on a Lucide
   shape (`reference-genome` on `book`, `person-genome` on `user-plus`,
   `yfull-upload` on `upload`) keep Lucide's outline geometry so they match
   their neighbours.
@@ -36,17 +36,18 @@ exactly:
 
 | File                   | Concept                                                    |
 | ---------------------- | ---------------------------------------------------------- |
-| `genome.svg`           | Whole genome, DNA in general, BAM/CRAM rows                |
+| `genome.svg`           | Aligned reads: reference rail and BAM/CRAM pileup          |
 | `chromosome.svg`       | Chromosome, autosomal DNA                                  |
 | `y-chromosome.svg`     | Y chromosome, paternal line                                |
 | `mtdna.svg`            | Mitochondrial DNA (a circular double helix), maternal line |
 | `haplogroup.svg`       | Haplogroup tree with your branch circled                   |
 | `reference-genome.svg` | Reference genome (book and helix)                          |
 | `vcf.svg`              | Variants: VCF files and variant calling                    |
-| `cfasta.svg`           | Diploid consensus (cFASTA)                                 |
+| `cfasta.svg`           | Consensus FASTA (cFASTA)                                   |
+| `hfasta.svg`           | Haploid consensus (hFASTA)                                 |
 | `fastq.svg`            | Unaligned raw sequencing reads (FASTQ)                     |
 | `yfull-upload.svg`     | Send to YFull                                              |
-| `microarray.svg`       | Microarray chip: DNA-test files                            |
+| `microarray.svg`       | Microarray: sparse diploid genotype loci                   |
 | `coverage.svg`         | Read depth and coverage                                    |
 | `ancestry.svg`         | Ancestry and admixture                                     |
 | `relatives.svg`        | Relatives (pedigree)                                       |

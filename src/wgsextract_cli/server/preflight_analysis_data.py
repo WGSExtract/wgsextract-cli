@@ -6,16 +6,16 @@ from typing import Any, Literal, NamedTuple
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateChainParams,
+    AnnotateGtexParams,
+    AnnotateRegulatoryParams,
+)
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayMakeParams,
-)
-from wgsextract_cli.api.vcf_specs.annotations import (
-    AnnotateChainParams,
-    AnnotateGtexParams,
-    AnnotateRegulatoryParams,
 )
 from wgsextract_cli.core import haplogrep_trees, online_only, read_scope
 from wgsextract_cli.core.builds import build_from_path, canonical_build
@@ -82,6 +82,27 @@ def _present(path: Path, size: int | None = None) -> bool:
 
 def _cached(root: Path, files: dict[str, Any]) -> bool:
     return all(_present(root / name, meta["size"]) for name, meta in files.items())
+
+
+def _mitoleaf_missing(params: LineageMtParams, library: str) -> list[Asset]:
+    """The verified mitoLEAF table ``--closest`` reads, whatever tree is used."""
+    if params.closest is None:
+        return []
+    from wgsextract_cli.core import mitoleaf
+
+    path = mitoleaf.table_path(Path(library))
+    if _present(path, mitoleaf.SIZE) and mitoleaf.verified(path):
+        return []
+    return [
+        Asset(
+            "mitoLEAF Table S4",
+            (mitoleaf.URL,),
+            library,
+            "analysis",
+            "lineage/mt",
+            "mitoLEAF Table S4",
+        )
+    ]
 
 
 def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
@@ -248,7 +269,7 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
     params = with_config_defaults(params)
     if params.targets or not params.input or not params.target:
         return []
-    from wgsextract_cli.commands.microarray_liftover import (
+    from wgsextract_cli.commands.microarray.liftover import (
         liftover_library,
         resolve_source_build,
     )
@@ -287,7 +308,7 @@ def _microarray_bootstrap_missing(
 ) -> list[Asset]:
     """A vendor-kit run needs reference bootstrap v1's templates, targets and
     chains, and an hg38 AADR run its GRCh37->GRCh38 chain. Nothing is
-    downloaded for them: the run is blocked until ``ref bootstrap`` (#2609)."""
+    downloaded for them: the run is blocked until ``data get bootstrap`` (#2609)."""
     from wgsextract_cli.core.liftover_chains import MISSING_CHAIN_HINT
     from wgsextract_cli.core.microarray.aadr import (
         aadr_panel,
@@ -317,7 +338,7 @@ def _microarray_bootstrap_missing(
 
 
 def _bootstrap_asset(label: str) -> Asset:
-    """Missing bootstrap data: the label says to run `ref bootstrap`; a
+    """Missing bootstrap data: the label says to run `data get bootstrap`; a
     microarray run never downloads it (#2609)."""
     return Asset(label.rstrip("."))
 
@@ -547,14 +568,14 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
     if isinstance(params, LineageMtParams):
         filled_mt = with_config_defaults(params)
+        library = haplogrep_trees.reference_library_for(filled_mt.ref)
+        missing_mt = _mitoleaf_missing(filled_mt, library)
         if filled_mt.tree_file is not None:
             try:
                 haplogrep_trees.file_tree(filled_mt.tree_file)
             except WGSExtractError as error:
                 return [Asset(str(error))]
-            return []
-        library = haplogrep_trees.reference_library_for(filled_mt.ref)
-        missing_mt: list[Asset] = []
+            return missing_mt
         try:
             for tid in haplogrep_trees.selected_tree_ids(filled_mt.tree):
                 if tid not in haplogrep_trees.MANIFEST["trees"]:
@@ -696,11 +717,9 @@ def analysis_data_diagnostics(
             hint = "Make the scoring file available on this device to check if these references are needed."
             severity: Literal["error", "warning"] = "warning"
         elif target and target["kind"] == "resource":
-            hint = (
-                f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
-            )
+            hint = f"Install {target['label']} first with 'wgsextract data get {target['id']}'."
             if name == "annotate/chain":
-                from wgsextract_cli.api.vcf_specs.annotations import (
+                from wgsextract_cli.api._specs.annotate import (
                     MANDATORY_CHAIN_TRACKS,
                 )
 

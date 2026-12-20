@@ -152,28 +152,30 @@ def test_1419_same_columns_do_not_make_old_gnomad_tables_current(
         "AF_joint=0.25,0;AF_grpmax_joint=0.5,0;nhomalt_joint=1,0\n",
         JOINT_INFO,
     )
-    check = api.RefGnomadParams(ref=tmp_path, release="4.1")
+    check = api.DataCheckParams(dataset="gnomad", ref=tmp_path, release="4.1")
     with serving(files={joint.name: joint.read_bytes()}) as server:
         monkeypatch.setattr(
             gnomad_af, "GNOMAD_V4_URL", server.url_for("{contig}.vcf.gz")
         )
         monkeypatch.setattr(gnomad_af, "GNOMAD_V4_CONTIGS", ["chr1"])
 
-        with pytest.raises(api.CommandFailed, match="needs rebuilding.*--download"):
-            api.ref.gnomad(check)
+        with pytest.raises(
+            api.CommandFailed, match=r"needs rebuilding.*data get gnomad --release 4\.1"
+        ):
+            api.data.check(check)
         result = api.annotate.gnomad(
             api.AnnotateGnomadParams(
                 vcf_input=sample, gnomad_file=table, outdir=tmp_path / "out"
             )
         )
         warning = next(w for w in result.warnings if w.code == "gnomad_table_stale")
-        assert "--release 4.1 --download" in warning.message
+        assert "data get gnomad --release 4.1" in warning.message
         assert not server.requests
 
-        api.ref.gnomad(api.RefGnomadParams(ref=tmp_path, release="4.1", download=True))
+        api.data.get(api.DataGetParams(dataset="gnomad", ref=tmp_path, release="4.1"))
         assert server.get_paths == [joint.name]
         server.requests.clear()
-        api.ref.gnomad(check)
+        api.data.check(check)
         assert not server.requests
 
     assert _tabix_region(table, "chr1", 100, 100) == [
@@ -214,8 +216,8 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
     downloads.mkdir(parents=True)
     table = downloads / "gnomad_hg38.tsv.gz"
     index = downloads / "gnomad_hg38.tsv.gz.tbi"
-    check = api.RefGnomadParams(ref=library, release="4.1")
-    rebuild = api.RefGnomadParams(ref=library, release="4.1", download=True, threads=2)
+    check = api.DataCheckParams(dataset="gnomad", ref=library, release="4.1")
+    rebuild = api.DataGetParams(dataset="gnomad", ref=library, release="4.1", threads=2)
 
     def annotate(path: Path, folder: str):
         return api.annotate.gnomad(
@@ -229,19 +231,21 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
             gnomad_af, "GNOMAD_V4_URL", server.url_for("{contig}.vcf.gz")
         )
         monkeypatch.setattr(gnomad_af, "GNOMAD_V4_CONTIGS", ["chr1", "chr2", "chr3"])
-        with pytest.raises(api.CommandFailed, match="not installed.*--download"):
-            api.ref.gnomad(check)
+        with pytest.raises(
+            api.CommandFailed, match=r"not installed.*data get gnomad --release 4\.1"
+        ):
+            api.data.check(check)
         fast_bgzip(
             table,
             "## gnomAD v4.1 joint exomes+genomes, PASS alleles with AF_joint > 0; table schema 3\n"
             "#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint\n"
             "chr1\t100\tC\tT\t0.25\t0.4\t0\n",
         )
-        usable = api.ref.gnomad(check)
+        usable = api.data.check(check)
         warning = next(
             w for w in usable.warnings if w.code == "gnomad_faf95_unavailable"
         )
-        assert "--release 4.1 --download" in warning.message
+        assert "data get gnomad --release 4.1" in warning.message
         original = table.read_bytes(), index.read_bytes()
         old_parts = downloads / ".gnomad_hg38_parts_v3"
         old_parts.mkdir()
@@ -263,7 +267,7 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
 
         server.get_errors["chr3.vcf.gz"] = [503] * 3
         with pytest.raises(api.CommandFailed, match="gnomAD v4.1 setup failed"):
-            api.ref.gnomad(rebuild)
+            api.data.get(rebuild)
         assert (table.read_bytes(), index.read_bytes()) == original
 
         original_replace = Path.replace
@@ -277,16 +281,16 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
         with monkeypatch.context() as locked:
             locked.setattr(Path, "replace", lock_table)
             with pytest.raises(api.CommandFailed, match="gnomAD v4.1 setup failed"):
-                api.ref.gnomad(rebuild)
+                api.data.get(rebuild)
         assert server.get_paths == ["chr3.vcf.gz"]
         assert (table.read_bytes(), index.read_bytes()) == original
 
         server.get_paths.clear()
-        api.ref.gnomad(rebuild)
+        api.data.get(rebuild)
         assert not server.get_paths
         server.requests.clear()
         index.unlink()
-        api.ref.gnomad(check)
+        api.data.check(check)
         assert not server.requests
 
     assert index.is_file()
@@ -406,8 +410,8 @@ def test_1419_gnomad_query_launch_failure_reaps_normalizer(tmp_path, monkeypatch
         monkeypatch.setattr(gnomad_af, "GNOMAD_V4_CONTIGS", ["chr1"])
         monkeypatch.setattr(subprocess.Popen, "__init__", fail_query)
         with pytest.raises(api.CommandFailed, match="gnomAD v4.1 setup failed"):
-            api.ref.gnomad(
-                api.RefGnomadParams(ref=tmp_path, release="4.1", download=True)
+            api.data.get(
+                api.DataGetParams(dataset="gnomad", ref=tmp_path, release="4.1")
             )
 
         assert not server.get_paths

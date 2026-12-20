@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	// MaxRegistryRecords matches MAX_RECORDS in library_registry.py.
+	// MaxRegistryRecords bounds total records permitted in library.json.
 	MaxRegistryRecords = 2_000
 	singletsFolderName = "Microarray Singlets"
 )
@@ -31,33 +31,6 @@ var (
 	unsafeFolderNameRe = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]+`)
 	multiSpaceRe       = regexp.MustCompile(`\s+`)
 )
-
-// Wire response types matching src/wgsextract_cli/server/transport.py.
-
-type LibraryRevision struct {
-	Version string `json:"version"`
-}
-
-type LibraryPersonCreated struct {
-	PersonID string `json:"person_id"`
-	Version  string `json:"version"`
-}
-
-type LibraryPersonRemoved struct {
-	Version string   `json:"version"`
-	Deleted []string `json:"deleted,omitempty"`
-}
-
-type LibraryRegistration struct {
-	PersonID string `json:"person_id"`
-	FileID   string `json:"file_id"`
-	Version  string `json:"version,omitempty"`
-}
-
-type LibraryFileMoved struct {
-	Version  string `json:"version"`
-	PersonID string `json:"person_id"`
-}
 
 // Request structs for native Go library mutations.
 
@@ -208,7 +181,7 @@ func kindToCatalogRole(kind FileKind) string {
 		return "fastq"
 	case KindRAW:
 		return "microarray"
-	case KindCFASTA:
+	case KindCFASTA, KindHFASTA:
 		return "fasta"
 	default:
 		return "other"
@@ -1828,7 +1801,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	}
 	fileID := PathID(selection.Path)
 
-	// Canonical request hash for idempotent registration replay (matching library_registry.py).
+	// Canonical request hash for idempotent registration replay.
 	reqMap := map[string]any{
 		"version":      req.Version,
 		"file_version": req.FileVersion,

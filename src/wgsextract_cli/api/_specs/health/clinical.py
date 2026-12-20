@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli.core.acmg import require_opt_in
-from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.utils import UsageError
 
 from ..._network import DownloadParams
@@ -216,27 +215,10 @@ class HealthPgxParams(_VcfFileParams, DownloadParams):
             )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        from wgsextract_cli.core.alignment.samtools_commands import (
-            alignment_index_candidates,
-        )
-        from wgsextract_cli.core.ref_library.assets import reference_dict_path
+        from ..._alignment_paths import alignment_implied_paths
 
         yield from super().implied_paths()
-        if self.alignment is not None:
-            path = self.alignment
-            if ".." in path.parts:
-                path = absolute_path(path)
-                yield "alignment", path
-            for index in alignment_index_candidates(path):
-                yield "alignment_index", index
-        if self.alignment_reference is not None:
-            path = self.alignment_reference
-            if ".." in path.parts:
-                path = absolute_path(path)
-                yield "alignment_reference", path
-            for suffix in (".fai", ".gzi"):
-                yield "alignment_reference_index", append_suffix(path, suffix)
-            yield "alignment_reference_dictionary", Path(reference_dict_path(path))
+        yield from alignment_implied_paths(self.alignment, self.alignment_reference)
 
 
 @dataclass(frozen=True, kw_only=True)

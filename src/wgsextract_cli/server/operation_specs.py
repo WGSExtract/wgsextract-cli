@@ -1,9 +1,10 @@
 """Spec-only server operation discovery (schemas, params, deletion checks).
 
-Loads only ``api._specs.*``, ``api.vcf_specs.*`` and ``api._ref_*`` parameter
-modules — never API runner facades or ``commands.*`` implementations — so
-OpenAPI generation, preflight, job planning and path checks stay decoupled from
-command execution.
+Loads only ``api._specs.*`` and ``api.vcf_specs.*`` parameter modules, including
+reference declarations in ``api/_specs/ref.py`` and shared library mechanics in
+``api/_specs/_ref_library.py`` — never the former ``api._ref_*`` compatibility
+shims, API runner facades or ``commands.*`` implementations. OpenAPI generation,
+preflight, job planning and path checks stay decoupled from command execution.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from types import ModuleType
 from typing import Any
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._specs._server_bam import REMOVE
+from wgsextract_cli.api._specs._server_reads import REMOVE
 from wgsextract_cli.core.results import CommandResult
 
 from .path_guard import QUERIES, REFERENCE_REMOVAL, Operation, params_from_json
@@ -31,22 +32,14 @@ def _spec_only_run(*_args: Any, **_kwargs: Any) -> CommandResult:
 
 _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "ancestry": (lambda: import_module("wgsextract_cli.api._specs.ancestry"),),
-    "annotate": (
-        lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
-        lambda: import_module("wgsextract_cli.api.vcf_specs.annotations"),
-        lambda: import_module("wgsextract_cli.api._specs.vep"),
-    ),
-    "bam": (lambda: import_module("wgsextract_cli.api._specs._server_bam"),),
+    "annotate": (lambda: import_module("wgsextract_cli.api._specs.annotate"),),
+    "bam": (lambda: import_module("wgsextract_cli.api._specs._server_reads"),),
     "call": (
-        lambda: import_module("wgsextract_cli.api._specs.extract"),
-        lambda: import_module("wgsextract_cli.api.vcf_specs.calling"),
-        lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
+        lambda: import_module("wgsextract_cli.api._specs.call"),
+        lambda: import_module("wgsextract_cli.api._specs.call_variants"),
     ),
-    "consensus": (
-        lambda: import_module("wgsextract_cli.api._specs.extract"),
-        lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
-        lambda: import_module("wgsextract_cli.api._specs.consensus"),
-    ),
+    "consensus": (lambda: import_module("wgsextract_cli.api._specs.consensus"),),
+    "data": (lambda: import_module("wgsextract_cli.api._specs.data"),),
     "dev": (lambda: import_module("wgsextract_cli.api._specs.dev"),),
     "health": (
         lambda: import_module("wgsextract_cli.api._specs.health.clinical"),
@@ -64,24 +57,17 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
         lambda: import_module("wgsextract_cli.api._specs.reads.align"),
         lambda: import_module("wgsextract_cli.api._specs.reads.files"),
         lambda: import_module("wgsextract_cli.api._specs.reads.region"),
-        lambda: import_module("wgsextract_cli.api._specs.extract"),
+        lambda: import_module("wgsextract_cli.api._specs.reads.extract"),
     ),
-    "ref": (
-        lambda: import_module("wgsextract_cli.api._specs.ref"),
-        lambda: import_module("wgsextract_cli.api._ref_resources"),
-        lambda: import_module("wgsextract_cli.api._ref_ybrowse"),
-        lambda: import_module("wgsextract_cli.api._ref_genomes"),
-        lambda: import_module("wgsextract_cli.api._ref_recheck"),
-        lambda: import_module("wgsextract_cli.api._ref_acmg"),
-    ),
+    "ref": (lambda: import_module("wgsextract_cli.api._specs.ref"),),
     "report": (lambda: import_module("wgsextract_cli.api._specs.report"),),
     "sign": (lambda: import_module("wgsextract_cli.api._specs.sign"),),
     "tools": (lambda: import_module("wgsextract_cli.api._specs.tools"),),
     "vcf": (
         lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
         lambda: import_module("wgsextract_cli.api.vcf_specs.compare"),
+        lambda: import_module("wgsextract_cli.api.vcf_specs.site_evidence"),
     ),
-    "vep": (lambda: import_module("wgsextract_cli.api._specs.vep"),),
     "workflow": (lambda: import_module("wgsextract_cli.api._specs.workflow"),),
 }
 _SPEC_GROUP_ALIASES: dict[str, str] = {}
@@ -118,9 +104,16 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "consensus/mt",
     "consensus/apply",
     "consensus/cfasta",
+    "consensus/hfasta",
     "consensus/to-gvcf",
     "consensus/compare",
     "consensus/phase",
+    "data/list",
+    "data/status",
+    "data/get",
+    "data/check",
+    "data/remove",
+    "data/recheck",
     "dev/fake-data",
     "health/acmg",
     "health/pgx",
@@ -161,12 +154,14 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "microarray/compare",
     "microarray/merge",
     "microarray/liftover",
+    "microarray/to-vcf",
     "qc/coverage",
     "qc/fastp",
     "qc/fastqc",
     "qc/multiqc",
     "qc/vcf",
     "qc/contamination",
+    "qc/segments",
     "reads/align",
     "reads/realign",
     "reads/basecall",
@@ -183,38 +178,12 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "reads/repair",
     "reads/archive",
     "reads/restore",
-    "ref/aadr",
-    "ref/somalier",
-    "ref/imputation",
-    "ref/ancestry",
-    "ref/gnomad-sv",
-    "ref/gtex",
-    "ref/regulatory",
-    "ref/ybrowse",
-    "ref/yleaf",
-    "ref/haplogrep",
-    "ref/index",
-    "ref/check",
-    "ref/get",
     "ref/list",
-    "ref/remove",
     "ref/status",
-    "ref/recheck",
-    "ref/cytobands",
-    "ref/gene-map",
-    "ref/clinvar",
-    "ref/dbsnp",
-    "ref/revel",
-    "ref/phylop",
-    "ref/gnomad",
-    "ref/spliceai",
-    "ref/alphamissense",
-    "ref/pharmgkb",
-    "ref/cadd",
-    "ref/gerp",
-    "ref/acmg-data",
-    "ref/bootstrap",
-    "ref/microarray-targets",
+    "ref/get",
+    "ref/check",
+    "ref/index",
+    "ref/remove",
     "report/make",
     "report/diff",
     "report/hirisplex-s",
@@ -224,6 +193,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "tools/list",
     "vcf/filter",
     "vcf/export",
+    "vcf/site-evidence",
     "vcf/compare",
     "vcf/repair",
     "vcf/trio",
@@ -233,9 +203,6 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "vcf/sort",
     "vcf/convert",
     "vcf/merge",
-    "vep/download",
-    "vep/verify",
-    "vep/delete",
     "workflow/run",
     "workflow/batch",
     "bam/verify-conversion",
@@ -305,7 +272,7 @@ def find_tool_spec(tool_name: str) -> Operation | None:
 def job_deletes_data(op_name: str, raw_params: Mapping[str, Any]) -> bool:
     """Whether a recorded job's operation or parameters delete data it didn't
     make. Fails closed when a ``may_delete`` op's saved params can't be parsed."""
-    if op_name in {REMOVE, REFERENCE_REMOVAL, "vep/delete"}:
+    if op_name in {REMOVE, REFERENCE_REMOVAL, "data/remove"}:
         return True
     op = get_operation_spec(op_name)
     if op is None:

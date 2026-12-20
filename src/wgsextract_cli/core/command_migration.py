@@ -77,6 +77,38 @@ LEGACY_LIBRARY_COMMANDS = frozenset(
 LEGACY_REF_LIBRARY = "ref library"
 LEGACY_REF_DENSE_SA = "ref dense-sa"
 LEGACY_VCF_INFO = "vcf info"
+LEGACY_DATA_COMMANDS: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        "ref aadr": ("aadr", "install_or_delete"),
+        "ref acmg-data": ("acmg-data", "acmg"),
+        "ref alphamissense": ("alphamissense", "get_or_delete"),
+        "ref ancestry": ("ancestry", "install_or_delete"),
+        "ref bootstrap": ("bootstrap", "get_only"),
+        "ref cadd": ("cadd", "get_or_delete"),
+        "ref clinvar": ("clinvar", "get_or_delete"),
+        "ref cytobands": ("cytobands", "opt_in"),
+        "ref dbsnp": ("dbsnp", "get_or_delete"),
+        "ref gene-map": ("gene-map", "get_or_delete"),
+        "ref gerp": ("gerp", "get_or_delete"),
+        "ref gnomad": ("gnomad", "opt_in"),
+        "ref gnomad-sv": ("gnomad-sv", "install_or_delete"),
+        "ref gtex": ("gtex", "opt_in_no_delete"),
+        "ref haplogrep": ("haplogrep", "install_or_delete"),
+        "ref imputation": ("imputation", "install_or_delete"),
+        "ref microarray-targets": ("microarray-targets", "check_or_delete"),
+        "ref pharmgkb": ("pharmgkb", "get_or_delete"),
+        "ref phylop": ("phylop", "get_or_delete"),
+        "ref regulatory": ("regulatory", "regulatory"),
+        "ref revel": ("revel", "get_or_delete"),
+        "ref somalier": ("somalier", "install_or_delete"),
+        "ref spliceai": ("spliceai", "get_or_delete"),
+        "ref ybrowse": ("ybrowse", "install_or_delete"),
+        "ref yleaf": ("yleaf", "install_or_delete"),
+        "vep download": ("vep", "get_only"),
+        "vep verify": ("vep", "check_only"),
+        "vep delete": ("vep", "remove_only"),
+    }
+)
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
@@ -231,6 +263,36 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         # Phase 5: microarray group
         "microarray": "microarray make",
         "info chip": "microarray identify",
+        # Phase 5: data group (annotation & analysis datasets, VEP cache, bootstrap)
+        "ref aadr": "data get",
+        "ref acmg-data": "data get",
+        "ref alphamissense": "data get",
+        "ref ancestry": "data get",
+        "ref bootstrap": "data get",
+        "ref cadd": "data get",
+        "ref clinvar": "data get",
+        "ref cytobands": "data get",
+        "ref dbsnp": "data get",
+        "ref gene-map": "data get",
+        "ref gerp": "data get",
+        "ref gnomad": "data get",
+        "ref gnomad-sv": "data get",
+        "ref gtex": "data get",
+        "ref haplogrep": "data get",
+        "ref imputation": "data get",
+        "ref microarray-targets": "data check",
+        "ref pharmgkb": "data get",
+        "ref phylop": "data get",
+        "ref recheck": "data recheck",
+        "ref regulatory": "data get",
+        "ref revel": "data get",
+        "ref somalier": "data get",
+        "ref spliceai": "data get",
+        "ref ybrowse": "data get",
+        "ref yleaf": "data get",
+        "vep download": "data get",
+        "vep verify": "data check",
+        "vep delete": "data remove",
     }
 )
 

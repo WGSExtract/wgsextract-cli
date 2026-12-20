@@ -38,6 +38,7 @@ GENOME_COMMANDS = frozenset(
         "microarray make",
         "qc contamination",
         "consensus cfasta",
+        "consensus hfasta",
         "health cyp2d6",
         "health repeats",
         "call all",
@@ -78,7 +79,7 @@ HEADER_ONLY_COMMANDS = frozenset(
 class Annotation:
     attribute: str  # ReferenceLibrary attribute holding the installed file
     option: str | None  # the command's own option naming a file instead
-    resource: str  # `wgsextract ref <resource>` installs it
+    resource: str  # `wgsextract data get <resource>` installs it
     name: str  # shown to people
     per_build: bool = False  # the install takes --build
     builds: tuple[str, ...] = ("hg19", "hg38")
@@ -163,6 +164,7 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
         missing.append(ancestry)
     missing.extend(yleaf_need(command, args))
     missing.extend(haplogrep_need(command, args))
+    missing.extend(mitoleaf_need(command, args))
     if models := gene_models_need(command, args):
         missing.append(models)
     return missing
@@ -296,7 +298,7 @@ def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
         not input_path
         or not input_path.lower().endswith((".bam", ".cram"))
         or not Path(input_path).is_file()
-        or command.split()[0] in {"ref", "help", "tools", "serve"}
+        or command.split()[0] in {"ref", "data", "help", "tools", "serve"}
         or reads_vcf(command, args)
     ):
         return None
@@ -598,13 +600,11 @@ def annotation_need(command: str, args: argparse.Namespace) -> AnnotationNeed | 
     build = canonical_build(reported_build) if reported_build else None
     if build not in annotation.builds:
         return None  # The command explains the build it can't annotate.
-    install = ["ref", annotation.resource, *_library_option(lib.root)]
+    install = ["data", "get", annotation.resource, *_library_option(lib.root)]
     if annotation.per_build:
         install += ["--build", build]
     if tissue is not None:
         install += ["--pairs", tissue]
-    if annotation.resource in {"gnomad", "regulatory", "gtex"}:
-        install.append("--download")
     return AnnotationNeed(
         annotation,
         vcf,
@@ -623,7 +623,7 @@ def annotation_need(command: str, args: argparse.Namespace) -> AnnotationNeed | 
 
 def gene_models_need(command: str, args: argparse.Namespace) -> MissingReference | None:
     """The RefSeq transcript and exon models ``lookup gene`` reads for hg19/hg38,
-    installed by ``wgsextract ref gene-map``, when the library lacks them."""
+    installed by ``wgsextract data get gene-map``, when the library lacks them."""
     if command != "lookup gene":
         return None
     from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -665,7 +665,7 @@ def gene_models_need(command: str, args: argparse.Namespace) -> MissingReference
         kind="annotation",
         name="Gene Maps",
         reason=command,
-        install_arguments=["ref", "gene-map", *_library_option(explicit_lib)],
+        install_arguments=["data", "get", "gene-map", *_library_option(explicit_lib)],
     )
 
 
@@ -673,7 +673,7 @@ def ancestry_reference_need(
     command: str, args: argparse.Namespace
 ) -> MissingReference | None:
     """The HGDP + 1KG reference ``ancestry admixture`` (Ancestral Roots) reads,
-    installed by ``wgsextract ref ancestry --install``, when the library lacks
+    installed by ``wgsextract data get ancestry``, when the library lacks
     it and the command line doesn't allow downloading it (``--download``)."""
     if command != "ancestry admixture" or getattr(args, "download", False):
         return None
@@ -692,9 +692,9 @@ def ancestry_reference_need(
         name="Ancestral Roots Reference (HGDP + 1KG)",
         reason=command,
         install_arguments=[
-            "ref",
+            "data",
+            "get",
             "ancestry",
-            "--install",
             *_library_option(_explicit_library(ref)),
         ],
     )
@@ -726,7 +726,7 @@ def _split_tree_ids(raw: object, default: str) -> list[str]:
 
 def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]:
     """The Yleaf prediction tables and tree data ``lineage y`` reads, installed
-    by ``wgsextract ref yleaf --install``, when the library lacks them and
+    by ``wgsextract data get yleaf``, when the library lacks them and
     ``--download`` is not set."""
     if (
         command != "lineage y"
@@ -813,9 +813,9 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
             name="Yleaf Y-DNA Trees & Tables",
             reason=command,
             install_arguments=[
-                "ref",
+                "data",
+                "get",
                 "yleaf",
-                "--install",
                 *_library_option(explicit_lib),
             ],
         )
@@ -824,7 +824,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
 
 def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingReference]:
     """The Haplogrep 3 mtDNA trees ``lineage mt`` reads, installed by
-    ``wgsextract ref haplogrep --install``, when the library lacks them and
+    ``wgsextract data get haplogrep``, when the library lacks them and
     ``--download`` is not set."""
     if (
         command != "lineage mt"
@@ -860,10 +860,123 @@ def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingRefere
             name="Haplogrep Mito Trees",
             reason=command,
             install_arguments=[
-                "ref",
+                "data",
+                "get",
                 "haplogrep",
-                "--install",
                 *_library_option(explicit_lib),
             ],
         )
     ]
+
+
+def mitoleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]:
+    """The verified mitoLEAF table ``lineage mt --closest`` needs offline."""
+    if (
+        command != "lineage mt"
+        or not getattr(args, "closest", None)
+        or getattr(args, "download", False)
+    ):
+        return []
+    from wgsextract_cli.core import mitoleaf
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+
+    ref = _given_path(args, "ref")
+    explicit_lib = (library_roots(ref).root if ref else None) or _explicit_library(ref)
+    library = Path(explicit_lib) if explicit_lib else None
+    if mitoleaf.verified(mitoleaf.table_path(library)):
+        return []
+    return [
+        MissingReference(
+            id="mitoleaf",
+            kind="annotation",
+            name="mitoLEAF Table S4",
+            reason=command,
+            install_arguments=[
+                "data",
+                "get",
+                "mitoleaf",
+                *_library_option(explicit_lib),
+            ],
+        )
+    ]
+
+
+def missing_reference_error(
+    task: str,
+    *,
+    input_path: str | Path | None = None,
+    header: str | None = None,
+    signature: str | None = None,
+    ref: str | Path | None = None,
+    message: str | None = None,
+) -> Any:
+    """Build a ``CodedError('reference_missing', ...)`` naming the needed
+    reference genome and how to install it whenever identifiable."""
+    import os
+    import shlex
+
+    from wgsextract_cli.core.errors import ArtifactProblem, CodedError
+
+    artifact_source = (
+        os.fspath(ref)
+        if ref is not None
+        else (os.fspath(input_path) if input_path is not None else "")
+    )
+    artifact = ArtifactProblem(artifact_source) if artifact_source else None
+    if message:
+        return CodedError("reference_missing", message, artifact=artifact)
+
+    ref_text = os.fspath(ref) if ref is not None else None
+    library_opt = _library_option(ref_text)
+    input_text = os.fspath(input_path) if input_path is not None else None
+
+    resolved_header = header or ""
+    resolved_sig = signature
+    if not resolved_header and input_text:
+        low = input_text.lower()
+        if low.endswith((".bam", ".cram")) and Path(input_text).is_file():
+            try:
+                from wgsextract_cli.core.alignment.metadata import get_bam_header
+
+                resolved_header = get_bam_header(input_text) or ""
+            except Exception:
+                resolved_header = ""
+    if resolved_header and not resolved_sig and input_text:
+        try:
+            from wgsextract_cli.core.variant_files import calculate_bam_md5
+
+            resolved_sig = calculate_bam_md5(input_text, header=resolved_header)
+        except Exception:
+            resolved_sig = None
+
+    genome: dict[str, Any] | None = None
+    model_name: str | None = None
+    if resolved_header:
+        from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
+        from wgsextract_cli.core.ref_library.models import identify_reference
+
+        genome = catalog_genome_for(resolved_header, resolved_sig or "")
+        if not genome:
+            model = identify_reference(resolved_header, resolved_sig or "")
+            model_name = model.name if model else None
+
+    if genome:
+        code = str(genome["code"])
+        install_cmd = shlex.join(["wgsextract", "ref", "get", code, *library_opt])
+        text = (
+            f"--ref is required for {task}: matching reference genome {code} is not "
+            f"installed. Install it with '{install_cmd}', or pass its FASTA with --ref."
+        )
+    elif model_name:
+        text = (
+            f"--ref is required for {task}: matching reference ({model_name}) is not "
+            "installed. List available genomes with 'wgsextract ref list', install "
+            "with 'wgsextract ref get <CODE>', or pass its FASTA with --ref."
+        )
+    else:
+        text = (
+            f"--ref is required for {task}. List available genomes with "
+            "'wgsextract ref list', install with 'wgsextract ref get <CODE>', "
+            "or pass a matching FASTA with --ref."
+        )
+    return CodedError("reference_missing", text, artifact=artifact)

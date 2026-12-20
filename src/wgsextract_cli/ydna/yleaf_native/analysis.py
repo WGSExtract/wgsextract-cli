@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Derived from genid/Yleaf v4.1.6, yleaf/Yleaf.py and predict_haplogroup.py.
+# Derived from genid/Yleaf v4.1.9, yleaf/Yleaf.py and predict_haplogroup.py.
 # Copyright Diego Montiel Gonzalez and Bram van Wersch, Erasmus MC.
 # Modified 2026-11-01 by WGS Extract contributors: native API, argv subprocesses only
 # for existing HTS tools; versioned result provenance. See provenance.json.
@@ -49,11 +49,13 @@ from .markers import (
 )
 from .predict import (
     PREDICTION_HEADER,
+    Haplotypes,
     Predictor,
     link_markers,
     prediction_marker_counts,
     prediction_row,
 )
+from .tree import Tree
 from .trees import YleafTree, ensure_tree
 from .vcf_calls import query_vcf as _query_vcf
 
@@ -265,6 +267,88 @@ def _tree_call_record(
     return record
 
 
+def _clade_finder_report(
+    output: Path,
+    selected: YleafTree,
+    haplotypes: Haplotypes,
+    extra_loaded: list[tuple[YleafTree, list[Marker]]],
+    calls: dict[int, Call],
+    *,
+    build: str,
+    marker_file: Path,
+    panel_source: str,
+    polarity: dict[str, Any] | None,
+    min_reads: int,
+    majority: int,
+    report_absence: bool,
+    quality: int,
+    ancient: bool,
+    reference_inference: bool,
+    assume_reference: bool,
+) -> Path:
+    from wgsextract_cli.ydna.clade_finder import CREDIT as CLADE_CREDIT
+    from wgsextract_cli.ydna.clade_finder import prediction as clade_prediction
+
+    # Assumed reference calls remain in the native evidence tables for Yleaf
+    # compatibility, but missing sites contribute zero to this independent score.
+    calls = {pos: call for pos, call in calls.items() if not call.assumed_reference}
+    tree_calls = []
+    for index, (tree, markers) in enumerate([(selected, []), *extra_loaded]):
+        native_tree = Tree(tree.tree_file)
+        evidence = haplotypes
+        if index:
+            passing, _ = match_markers(
+                markers,
+                calls,
+                min_reads=min_reads,
+                majority=majority,
+                report_absence=report_absence,
+            )
+            ordered = order_markers(native_tree, passing)
+            evidence = link_markers(
+                (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
+                for o in ordered
+            )
+        tree_calls.append(
+            {
+                **tree.provenance(),
+                "tree_sha256": file_sha256(tree.tree_file),
+                **clade_prediction(native_tree, evidence),
+            }
+        )
+    report = output / "clade_finder.json"
+    report.write_text(
+        json.dumps(
+            {
+                "algorithm": "clade-finder",
+                "citation": CLADE_CREDIT,
+                "formula": "terminal_positives - path_negatives",
+                "build": build,
+                "min_reads": min_reads,
+                "base_quality": quality,
+                "base_majority": majority,
+                "ancient": ancient,
+                "reference_inference": reference_inference,
+                "assume_reference": assume_reference,
+                "tree_calls": tree_calls,
+                "marker_panel": {
+                    "source": panel_source,
+                    "identifier": marker_file.name
+                    if panel_source == "custom"
+                    else selected.identifier(marker_file),
+                    "sha256": file_sha256(marker_file),
+                    **({"polarity": polarity} if polarity is not None else {}),
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return report
+
+
 def analyze(
     input_path: Path,
     output: Path,
@@ -283,12 +367,15 @@ def analyze(
     no_ref_inference: bool = False,
     assume_reference: bool = False,
     vcf_sample: str | None = None,
+    engine: str = "yleaf",
 ) -> Path:
-    """Write .out/.fmf/.info, hg_prediction.hg and run.json; never delete user data.
+    """Write native evidence and Yleaf predictions or Clade Finder-style JSON.
 
     ``tree`` is a registry id (built-in or config.toml ``[y_trees]``) or an
     already resolved tree, such as a ``--tree-file`` one.
     """
+    if engine not in ("yleaf", "clade-finder"):
+        raise WGSExtractError(f"Unknown Y scoring engine: {engine}.")
     if (
         min_reads < 1
         or not 10 <= quality <= 40
@@ -323,7 +410,9 @@ def analyze(
             "reference inference. For targeted VCF panels use --no-ref-inference."
         )
     output.mkdir(parents=True, exist_ok=True)
-    prediction = output / "hg_prediction.hg"
+    prediction = output / (
+        "hg_prediction.hg" if engine == "yleaf" else "clade_finder.json"
+    )
     prediction.unlink(missing_ok=True)
     metadata = manifest()
     version = metadata["upstream"]["tag"]
@@ -365,7 +454,9 @@ def analyze(
     all_positions = {m.pos for m in markers}
     for _, extra_markers in extra_loaded:
         all_positions.update(m.pos for m in extra_markers)
-    predictor = Predictor(selected.tree_file, selected.qc)
+    predictor = Predictor(
+        selected.tree_file, selected.qc if engine == "yleaf" else None
+    )
     sample = input_path.name
     for suffix in (*VCF_SUFFIXES, ".bcf", ".bam", ".cram", *CFASTA_SUFFIXES):
         if sample.lower().endswith(suffix):
@@ -454,7 +545,6 @@ def analyze(
             (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
             for o in ordered
         )
-        scores = predictor.predict(haplotypes, min_score)
         counts = Counter(o.description for o in failed)
         if is_vcf and failed:
             warn(
@@ -470,6 +560,31 @@ def analyze(
             encoding="utf-8",
             newline="\n",
         )
+        if engine == "clade-finder":
+            haplotypes = link_markers(
+                (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
+                for o in ordered
+                if not o.call.assumed_reference
+            )
+            return _clade_finder_report(
+                output,
+                selected,
+                haplotypes,
+                extra_loaded,
+                calls,
+                build=build,
+                marker_file=marker_file,
+                panel_source=panel_source,
+                polarity=polarity,
+                min_reads=min_reads,
+                majority=majority,
+                report_absence=is_vcf or is_dfasta,
+                quality=quality,
+                ancient=ancient,
+                reference_inference=is_vcf and not no_ref_inference,
+                assume_reference=assume_reference,
+            )
+        scores = predictor.predict(haplotypes, min_score)
         primary_row = prediction_row(sample, haplotypes, scores, total_reads)
         tree_calls = [_tree_call_record(selected, primary_row, report=prediction)]
         for extra_tree, extra_markers in extra_loaded:

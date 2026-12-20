@@ -30,7 +30,7 @@ window.WGSM_ICONS = {
  },
  "bam": {
   "set": "wgse",
-  "body": "<path d=\"M14 2.75H7.25a2 2 0 0 0-2 2v14.5a2 2 0 0 0 2 2h9.5a2 2 0 0 0 2-2V7.5z\"/><path d=\"M14 2.75V7.5h4.75\"/><path d=\"M8.25 10.25h7.5\"/><path d=\"M8.5 13.25h3.5\"/><path d=\"M12.5 16.25h3\"/><path d=\"M9.5 16.25h1\"/><circle cx=\"14\" cy=\"13.25\" r=\".9\" fill=\"currentColor\" stroke=\"none\"/>"
+  "body": "<path d=\"M3 4.5h18\"/><path d=\"M7 3v3\"/><path d=\"M17 3v3\"/><path d=\"M3 9.5h8\"/><path d=\"M14 9.5h7\"/><path d=\"M5 14h11\"/><path d=\"M3 18.5h6\"/><path d=\"M12 18.5h9\"/>"
  },
  "basecall": {
   "set": "wgse",
@@ -150,7 +150,7 @@ window.WGSM_ICONS = {
  },
  "fastq": {
   "set": "wgse",
-  "body": "<path d=\"M14 2.75H7.25a2 2 0 0 0-2 2v14.5a2 2 0 0 0 2 2h9.5a2 2 0 0 0 2-2V7.5z\"/><path d=\"M14 2.75V7.5h4.75\"/><path d=\"M8.5 11h3.5\"/><path d=\"M10.5 14.25h4.5\"/><path d=\"M8.5 17.5h4\"/>"
+  "body": "<path d=\"M3 6.5l7-2.5\"/><path d=\"M14 4l7 3.5\"/><path d=\"M3.5 13l7.5 2\"/><path d=\"M13.5 13l7.5-2\"/><path d=\"M6 20l9-2.5\"/>"
  },
  "file": {
   "set": "lucide",
@@ -290,7 +290,7 @@ window.WGSM_ICONS = {
  },
  "microarray": {
   "set": "wgse",
-  "body": "<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2.5\"/><circle cx=\"8.5\" cy=\"8.5\" r=\".6\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"8.5\" r=\".6\" fill=\"currentColor\"/><circle cx=\"15.5\" cy=\"8.5\" r=\".6\" fill=\"currentColor\"/><circle cx=\"8.5\" cy=\"12\" r=\".6\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"12\" r=\"1.6\"/><circle cx=\"15.5\" cy=\"12\" r=\".6\" fill=\"currentColor\"/><circle cx=\"8.5\" cy=\"15.5\" r=\".6\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"15.5\" r=\".6\" fill=\"currentColor\"/><circle cx=\"15.5\" cy=\"15.5\" r=\".6\" fill=\"currentColor\"/>"
+  "body": "<path d=\"M3 8.5h.01M11 8.5h.01M19 8.5h2\"/><path d=\"M7 8.5h.01M15 8.5h.01\"/><path d=\"M3 15.5h3M14 15.5h.01M21 15.5h.01\"/><path d=\"M10 15.5h.01M18 15.5h.01\"/>"
  },
  "monitor": {
   "set": "lucide",

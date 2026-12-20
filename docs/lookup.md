@@ -48,7 +48,7 @@ same `wgsextract.lookup/1` document as the result's `details`.
   (a merged ID follows to its current ID; a withdrawn one is refused), then
   placed by the reference library's genome-wide microarray targets
   (`microarray/All_SNPs_<build>_ref.tab.gz`, which
-  `wgsextract ref microarray-targets` builds offline from the `ref bootstrap`
+  `wgsextract data check microarray-targets` builds offline from the `data get bootstrap`
   chip templates). They list the sites of consumer genotyping chips, about
   2.3 million rsIDs on GRCh37 and GRCh38, not all of dbSNP: another rsID is
   an error that suggests `--locus`. A missing table is an error naming the

@@ -29,7 +29,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "inspect",
         CORE,
-        "Inspect a BAM/CRAM, FASTQ, VCF/BCF or cFASTA (.cfa) file.",
+        "Inspect BAM/CRAM, FASTQ, VCF/BCF, cFASTA or hFASTA files.",
     ),
     CommandTier(
         "microarray",
@@ -50,14 +50,16 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier("consensus", CORE, "Make consensus sequences or reconstruct a gVCF."),
     CommandTier("annotate", CORE, "Add evidence to variant calls."),
     CommandTier("vcf", CORE, "Filter, repair, compare and export variant files."),
-    CommandTier("vep", SETUP, "Download, verify and delete VEP caches."),
     CommandTier(
         "report",
         CORE,
         "Build or compare a sample's local HTML report.",
     ),
+    CommandTier("ref", SETUP, "Download, index and check reference genomes."),
     CommandTier(
-        "ref", SETUP, "Download and check reference genomes and annotation data."
+        "data",
+        SETUP,
+        "Download, check and remove annotation and analysis data.",
     ),
     CommandTier("tools", SETUP, "Check, install and remove external tools and models."),
     CommandTier(
@@ -102,7 +104,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "dev",
         ADVANCED,
         "Developer-only test data and benchmarking.",
-        hidden=True,
     ),
     CommandTier(
         "serve", ADVANCED, "Local HTTP/JSON and MCP server for apps and AI agents."
@@ -134,6 +135,7 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "vcf trio",
         "consensus apply",
         "consensus cfasta",
+        "consensus hfasta",
         "consensus to-gvcf",
         "consensus compare",
         "consensus phase",
@@ -189,7 +191,7 @@ JOURNEYS: tuple[Journey, ...] = (
         "Nothing yet (a first run)",
         (
             ("tools check", "check that the external tools are installed"),
-            ("ref bootstrap", "download the small shared files, e.g. liftover chains"),
+            ("data list", "list bootstrap and annotation datasets to install"),
             ("ref get", "download a reference genome"),
             (
                 "library examples",

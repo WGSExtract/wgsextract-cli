@@ -1,4 +1,4 @@
-"""`ref acmg-data`: the sources of `health acmg` and the
+"""`data get acmg-data`: the sources of `health acmg` and the
 Ensembl GFF3, fetched from a local server standing in for their publishers
 (the network is the boundary), checked, and built into fastVEP databases by
 the real fastVEP and bcftools. The sources are the one-gene fixtures of
@@ -41,8 +41,9 @@ from tests.tool_version_cache import (
 )
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index_text
 from wgsextract_cli import api
+from wgsextract_cli.api.data import DataGetParams
 from wgsextract_cli.api.health import HealthAcmgParams
-from wgsextract_cli.api.ref import RefAcmgDataParams, RefStatusParams
+from wgsextract_cli.api.ref import RefStatusParams
 from wgsextract_cli.core import _acmg_data_plan, _acmg_data_tools, acmg_data
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError
@@ -322,13 +323,13 @@ def _build_library_template(
         install_fast_htslib_queries(mp)
         for name, path in _PUBLISHER_ATTRS.items():
             mp.setattr(_acmg_data_plan, name, active_server.url_for(path))
-        api.ref.acmg_data(
-            RefAcmgDataParams(
+        api.data.get(
+            DataGetParams(
+                dataset="acmg-data",
                 ref=lib,
                 chromosomes="chr1",
                 spliceai_file=spliceai,
                 threads=2,
-                download=True,
                 site_data=site_data,
             )
         )
@@ -416,7 +417,7 @@ def _seed_library(
     drop_gff3: bool = False,
 ) -> None:
     """Copy a pre-built library template into ``library`` and remove only the
-    sources/databases a test wants ``ref acmg-data`` to rebuild or fail on."""
+    sources/databases a test wants ``data get acmg-data`` to rebuild or fail on."""
     lib, spliceai = library
     tpl_lib, tpl_spliceai, tpl_url = template
     copy_built_acmg_library(
@@ -452,15 +453,15 @@ def _seed_library(
     (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
-def _params(library, **extra) -> RefAcmgDataParams:
+def _params(library, **extra) -> DataGetParams:
     lib, spliceai = library
-    return RefAcmgDataParams(
+    return DataGetParams(
         **{
+            "dataset": "acmg-data",
             "ref": lib,
             "chromosomes": "chr1",
             "spliceai_file": spliceai,
             "threads": 2,
-            "download": True,
         }
         | extra
     )
@@ -531,13 +532,13 @@ def _per_run_no_spliceai_template(
         (_sa((lib, root / "unused_spliceai.vcf.gz")) / "acmg_data.json").write_text(
             json.dumps(manifest), encoding="utf-8"
         )
-        api.ref.acmg_data(
-            RefAcmgDataParams(
+        api.data.get(
+            DataGetParams(
+                dataset="acmg-data",
                 ref=lib,
                 chromosomes="chr1",
                 spliceai_file=None,
                 threads=2,
-                download=True,
                 site_data="per-run",
             )
         )
@@ -553,7 +554,7 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
     # A connection cut half-way through gnomAD's stream resumes where it stopped.
     publishers.drop_paths = {"gnomad/chr1.vcf.bgz"}
 
-    result = api.ref.acmg_data(_params(library))
+    result = api.data.get(_params(library))
 
     manifest = _manifest(library)
     built = {e["source"] for e in manifest["databases"].values()}
@@ -606,14 +607,14 @@ def test_a_download_that_fails_its_published_md5_is_removed(
     publishers.files["clinvar.vcf.gz.md5"] = b"0" * 32 + b"  clinvar_20261108.vcf.gz\n"
 
     with pytest.raises(api.CommandFailed, match="clinvar:.*MD5"):
-        api.ref.acmg_data(_params(library))
+        api.data.get(_params(library))
 
     assert not list((library[0] / "downloads" / "acmg" / "sources").glob("clinvar*"))
     assert "clinvar" not in _manifest(library)["databases"]
 
 
 def test_dry_run_shows_terms_and_sizes_and_writes_nothing(publishers, library):
-    result = api.ref.acmg_data(_params(library, dry_run=True))
+    result = api.data.get(_params(library, dry_run=True))
 
     assert not (library[0] / "downloads" / "acmg").exists()
     assert _gets(publishers) == 0
@@ -635,7 +636,7 @@ def test_too_little_free_space_is_refused_before_any_download(
     )
 
     with pytest.raises(api.CommandFailed, match="needs about .* free"):
-        api.ref.acmg_data(_params(library))
+        api.data.get(_params(library))
     assert _gets(publishers) == 0
 
 
@@ -655,14 +656,14 @@ def test_a_spliceai_vcf_of_another_assembly_is_refused(
     grch37 = _bgzf_indexed(tmp_path / "grch37.vcf.gz", text)
 
     with pytest.raises(api.CommandFailed, match="spliceai:.*hg19"):
-        api.ref.acmg_data(_params((library[0], grch37)))
+        api.data.get(_params((library[0], grch37)))
     assert not any(n.startswith("spliceai") for n in _manifest(library)["databases"])
 
 
 @pytest.mark.parametrize("chromosomes", ["chrM", "chr23", "1-25"])
 def test_chromosomes_other_than_1_to_22_x_and_y_are_refused(chromosomes, tmp_path):
     with pytest.raises(UsageError, match="chr1-22"):
-        RefAcmgDataParams(ref=tmp_path, chromosomes=chromosomes)
+        DataGetParams(dataset="acmg-data", ref=tmp_path, chromosomes=chromosomes)
 
 
 @pytest.mark.parametrize("chromosomes", ["22-1", "1-1000000000", "chr5-3"])
@@ -673,7 +674,7 @@ def test_a_descending_or_enormous_range_is_refused_before_it_is_expanded(
     (in a server's request handler), and 22-1 chose no chromosome at all,
     leaving every per-chromosome database unbuilt without a word."""
     with pytest.raises(UsageError, match="runs upwards within chr1-22"):
-        RefAcmgDataParams(ref=tmp_path, chromosomes=chromosomes)
+        DataGetParams(dataset="acmg-data", ref=tmp_path, chromosomes=chromosomes)
 
 
 @needs_fastvep
@@ -700,7 +701,7 @@ def test_files_an_interrupted_run_left_are_checked_and_recorded_again(
     for path in _sa(library).glob("revel_chr1*"):
         path.unlink()
 
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
 
     manifest = _manifest(library)
     assert manifest["gff3"]["verified"].startswith("Ensembl CHECKSUMS")
@@ -714,7 +715,7 @@ def test_copied_library_is_reused_without_redownload_including_root_receipts(
 ):
     """PR #2564 review: copy_built_acmg_library must rebase download receipts
     everywhere in the copied library (including root GFF3 receipts), so a second
-    `ref acmg-data` run against a new server reuses the copied files with no
+    `data get acmg-data` run against a new server reuses the copied files with no
     re-download."""
     lib, spliceai = library
     tpl_lib, tpl_spliceai, tpl_url = _full_library_template
@@ -755,12 +756,12 @@ def test_copied_library_is_reused_without_redownload_including_root_receipts(
         dest_url=publishers.url_for(""),
     )
 
-    # First: a no-op second `ref acmg-data` run reuses the copied library with
+    # First: a no-op second `data get acmg-data` run reuses the copied library with
     # zero downloads.
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
     assert _gets(publishers) == 0
 
-    # Second: force `ref acmg-data` to re-verify both the root GFF3 receipt and
+    # Second: force `data get acmg-data` to re-verify both the root GFF3 receipt and
     # a source receipt under `acmg/sources`; both must match the rebased server
     # URLs and be reused with no re-download of either file.
     manifest = _manifest(library)
@@ -770,7 +771,7 @@ def test_copied_library_is_reused_without_redownload_including_root_receipts(
     publishers.paths.clear()
     publishers.requests.clear()
 
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
 
     assert f"ensembl/{GFF3}" not in publishers.get_paths
     assert "clingen.csv" not in publishers.get_paths
@@ -796,7 +797,7 @@ def test_a_dry_run_leaves_the_last_builds_result_manifest(publishers, library):
     previous = acmg / "acmg_data.manifest.json"
     previous.write_text('{"outputs": ["the last build"]}\n', encoding="utf-8")
 
-    api.ref.acmg_data(_params(library, dry_run=True))
+    api.data.get(_params(library, dry_run=True))
 
     assert previous.read_text(encoding="utf-8") == '{"outputs": ["the last build"]}\n'
 
@@ -859,7 +860,7 @@ def test_spliceai_provenance_and_sha256_are_those_of_the_file_used(
         drop_sources=("spliceai",),
         drop_databases=("spliceai_chr1",),
     )
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
 
     recorded = _manifest(library)["sources"]["spliceai"]
     assert recorded["url"] == "" and "--spliceai-file" in recorded["label"]
@@ -885,7 +886,7 @@ def test_a_new_clinvar_release_is_fetched_with_the_download_cache_on(
     )
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
     newer = gzip.compress((FIXTURES / "clinvar.vcf").read_bytes() + b"\n", mtime=0)
     publishers.files["clinvar.vcf.gz"] = newer
     publishers.files["clinvar.vcf.gz.md5"] = (
@@ -895,7 +896,7 @@ def test_a_new_clinvar_release_is_fetched_with_the_download_cache_on(
     del manifest["databases"]["clinvar"]
     (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
 
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
 
     assert _manifest(library)["sources"]["clinvar"]["release"] == "20261115"
 
@@ -921,10 +922,10 @@ def test_a_phylop_download_whose_build_failed_is_kept_for_the_rerun(
     )
 
     with pytest.raises(api.CommandFailed, match="phylop_chr1"):
-        api.ref.acmg_data(_params(library))
+        api.data.get(_params(library))
     publishers.paths.clear()
     with pytest.raises(api.CommandFailed, match="phylop_chr1"):
-        api.ref.acmg_data(_params(library))
+        api.data.get(_params(library))
 
     # Only the plan's HEAD for its size: no second download.
     assert publishers.paths.count("phylop/chr1.phyloP100way.wigFix.gz") == 1
@@ -948,7 +949,7 @@ def test_the_library_drive_is_checked_when_the_databases_go_elsewhere(
     with pytest.raises(
         api.CommandFailed, match=rf"needs about .* free for {re.escape(str(lib))}"
     ):
-        api.ref.acmg_data(_params(library, sa_dir=tmp_path / "external"))
+        api.data.get(_params(library, sa_dir=tmp_path / "external"))
     assert _gets(publishers) == 0
 
 
@@ -988,7 +989,7 @@ def test_ctrl_c_stops_the_queued_builds_and_the_preparation(
     watcher.start()
     try:
         with pytest.raises(KeyboardInterrupt):
-            api.ref.acmg_data(_params(library, threads=1))
+            api.data.get(_params(library, threads=1))
         for path, event in started.items():
             assert event.is_set(), f"{path} did not start before Ctrl-C"
         for path, event in disconnected.items():
@@ -1028,23 +1029,29 @@ def test_a_server_checks_the_library_and_folders_ref_acmg_data_writes(
         params_from_json,
     )
 
-    op = find("ref/acmg-data")
+    op = find("data/get")
     allowed, outside = tmp_path / "allowed", tmp_path / "outside"
     allowed.mkdir()
     monkeypatch.setitem(settings, "reference_library", str(outside / "lib"))
     with pytest.raises(RequestError, match="outside the folders"):
-        PathGuard([allowed]).check(params_from_json(op, {}))
+        PathGuard([allowed]).check(params_from_json(op, {"dataset": "acmg-data"}))
 
     lib = allowed / "lib"
-    PathGuard([allowed]).check(params_from_json(op, {"ref": str(lib)}))
+    PathGuard([allowed]).check(
+        params_from_json(op, {"dataset": "acmg-data", "ref": str(lib)})
+    )
     _link(lib / "downloads" / "acmg", outside / "acmg")
     with pytest.raises(RequestError, match="outside the folders"):
-        PathGuard([allowed]).check(params_from_json(op, {"ref": str(lib)}))
+        PathGuard([allowed]).check(
+            params_from_json(op, {"dataset": "acmg-data", "ref": str(lib)})
+        )
 
     other = allowed / "other"
     _link(other / "downloads" / "acmg" / "sa", outside / "sa")
     with pytest.raises(RequestError, match="outside the folders"):
-        PathGuard([allowed]).check(params_from_json(op, {"ref": str(other)}))
+        PathGuard([allowed]).check(
+            params_from_json(op, {"dataset": "acmg-data", "ref": str(other)})
+        )
 
 
 def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path):
@@ -1161,7 +1168,7 @@ def test_per_run_gnomad_and_spliceai_classify_as_the_full_databases_do(
         drop_sources=("gnomad", "spliceai"),
         drop_databases=("gnomad_chr1", "spliceai_chr1"),
     )
-    api.ref.acmg_data(_params(library, site_data="per-run"))
+    api.data.get(_params(library, site_data="per-run"))
     manifest = _manifest(library)
     assert manifest["site_data"] == "per-run"
     built = {e["source"] for e in manifest["databases"].values()}
@@ -1198,7 +1205,7 @@ def test_per_run_gnomad_and_spliceai_classify_as_the_full_databases_do(
     assert again.exit_code == 0
 
     # Built whole, they give every record the same class and criteria.
-    api.ref.acmg_data(_params(library, site_data="library"))
+    api.data.get(_params(library, site_data="library"))
     full = _acmg_run(lib, vcf, tmp_path / "library")
     assert full.exit_code == 0, full.error
     assert _acmg(tmp_path / "library" / "acmg_annotated.vcf.gz") == per_run

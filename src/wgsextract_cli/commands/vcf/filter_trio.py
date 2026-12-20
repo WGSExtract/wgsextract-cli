@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.files import VcfFilterParams, VcfTrioParams
+from wgsextract_cli.commands.call.setup import record_variants
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -38,7 +40,6 @@ from wgsextract_cli.core.vcf_input import (
 )
 
 from .._extract_helpers import cleanup_files
-from .basic import record_variants, require_vcf_input, vcf_input_handler
 from .panel_slice import indexed_vcf, resolve_panel_slice
 from .trio_alignments import (
     CLUSTER_DISTANCE,
@@ -432,10 +433,9 @@ cmd_trio = vcf_input_handler(VcfTrioParams, run_trio)
 def _trio_from_alignments(
     params: VcfTrioParams, alignments: list[str], outdir: str, modes: list[str]
 ) -> None:
+    from wgsextract_cli.commands.inspect.metrics import sample_sex
     from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_dependent_ploidy
     from wgsextract_cli.core.utils import get_resource_threads
-
-    from ..info.metrics import sample_sex
 
     verify_dependencies(["bcftools", "tabix", "samtools"])
     proband = alignments[0]

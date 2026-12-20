@@ -30,6 +30,7 @@ from ._specs.microarray import MicroarrayIdentifyParams as MicroarrayIdentifyPar
 from ._specs.microarray import MicroarrayLiftoverParams as MicroarrayLiftoverParams
 from ._specs.microarray import MicroarrayMakeParams as MicroarrayMakeParams
 from ._specs.microarray import MicroarrayMergeParams as MicroarrayMergeParams
+from ._specs.microarray import MicroarrayToVcfParams as MicroarrayToVcfParams
 from ._specs.microarray import _check_formats as _check_formats
 from ._specs.microarray import _formats_type as _formats_type
 
@@ -39,6 +40,8 @@ __all__ = [
     "MicroarrayLiftoverParams",
     "MicroarrayMakeParams",
     "MicroarrayMergeParams",
+    "MicroarrayToVcfParams",
+    "to_vcf",
     "compare",
     "identify",
     "liftover",
@@ -55,7 +58,7 @@ def make(
     check: bool = True,
 ) -> CommandResult:
     """Generate the microarray files; each output carries its marker tallies in ``metrics``."""
-    from wgsextract_cli.commands.microarray import run_microarray
+    from wgsextract_cli.commands.microarray.make import run_microarray
 
     return execute(
         params, run_microarray, progress=progress, cancel=cancel, check=check
@@ -73,7 +76,7 @@ def identify(
     full per-chromosome, reference-comparison, ploidy, and allele summary.
     ``details`` holds the candidates (and summary tables in detailed mode) and
     ``metrics`` the headline counts and rates."""
-    from wgsextract_cli.commands.info.chip import run_chip
+    from wgsextract_cli.commands.microarray.identify import run_chip
 
     return execute(params, run_chip, progress=progress, cancel=cancel, check=check)
 
@@ -86,7 +89,7 @@ def compare(
     check: bool = True,
 ) -> CommandResult:
     """Compare two consumer microarray RAW files; writes mismatches TSV and optional HTML."""
-    from wgsextract_cli.commands.microarray_compare import run_microarray_compare
+    from wgsextract_cli.commands.microarray.compare import run_microarray_compare
 
     return execute(
         params, run_microarray_compare, progress=progress, cancel=cancel, check=check
@@ -101,7 +104,7 @@ def merge(
     check: bool = True,
 ) -> CommandResult:
     """Merge 2-10 consumer microarray RAW files into a superkit and optional vendor formats."""
-    from wgsextract_cli.commands.microarray_merge import run_microarray_merge
+    from wgsextract_cli.commands.microarray.merge import run_microarray_merge
 
     return execute(
         params, run_microarray_merge, progress=progress, cancel=cancel, check=check
@@ -116,8 +119,23 @@ def liftover(
     check: bool = True,
 ) -> CommandResult:
     """Lift one consumer microarray RAW file to another reference build."""
-    from wgsextract_cli.commands.microarray_liftover import run_microarray_liftover
+    from wgsextract_cli.commands.microarray.liftover import run_microarray_liftover
 
     return execute(
         params, run_microarray_liftover, progress=progress, cancel=cancel, check=check
+    )
+
+
+def to_vcf(
+    params: MicroarrayToVcfParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Export reference-checked SNP VCF, CSI and a site-audit TSV offline."""
+    from wgsextract_cli.commands.microarray.to_vcf import run_microarray_to_vcf
+
+    return execute(
+        params, run_microarray_to_vcf, progress=progress, cancel=cancel, check=check
     )

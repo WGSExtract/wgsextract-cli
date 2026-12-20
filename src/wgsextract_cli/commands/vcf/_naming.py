@@ -17,6 +17,12 @@ _COMPOUND_SUFFIXES = (
     ".cfa.gz",
     ".cfa.bgz",
     ".cfa",
+    ".bfa.gz",
+    ".bfa.bgz",
+    ".bfa",
+    ".hfna.gz",
+    ".hfna.bgz",
+    ".hfna",
 )
 
 

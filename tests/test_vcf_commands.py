@@ -13,12 +13,9 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_tools,
-    reference_for_vcf,
-    write_fasta,
-)
+from tests.htslib_helpers import needs_tools, write_fasta
 from tests.http_server import serving
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index as bgzip_index,
@@ -85,7 +82,7 @@ def _slow_bsd_sum(data: bytes) -> tuple[int, int]:
 
 @pytest.mark.parametrize("size", [0, 1, 1023, 1024, 1025, 70_001])
 def test_bsd_sum_matches_reference(tmp_path, size):
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     data = random.Random(size).randbytes(size)
     path = tmp_path / "blob"
@@ -109,7 +106,7 @@ def test_bsd_sum_matches_reference(tmp_path, size):
 
 
 def test_vep_checksums_parse_three_field_lines():
-    from wgsextract_cli.commands._vep_resources import _expected_bsd_sum
+    from wgsextract_cli.commands.data_resources.vep import _expected_bsd_sum
 
     checksums = (
         "44494 27192563 homo_sapiens_merged_vep_115_GRCh38.tar.gz\n"
@@ -161,7 +158,7 @@ def test_vep_requires_input():
 
 @needs_bcftools
 def test_discovery_spliceai_expression_matches_high_scores(tmp_path):
-    from wgsextract_cli.commands._analyze_results import SPLICEAI_HIGH_EXPR
+    from wgsextract_cli.commands.workflow._results import SPLICEAI_HIGH_EXPR
 
     vcf = _write_vcf(
         tmp_path / "s.vcf.gz",
@@ -995,19 +992,19 @@ def test_annotate_vcf_per_contig_threads_match_single_process(tmp_path):
 def test_missing_annotation_resource_raises():
     from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
 
-    with pytest.raises(WGSExtractError, match="wgsextract ref revel"):
+    with pytest.raises(WGSExtractError, match="wgsextract data get revel"):
         require_annotation_file(None, "vcf_revel_missing", "revel")
 
 
 def test_cmd_annotate_reads_vcf_header_columns(tmp_path):
-    from wgsextract_cli.commands.vcf import basic
+    from wgsextract_cli.commands.annotate import custom
 
     def fake_run_command(cmd, **kwargs):
         assert kwargs.get("capture_output") is True
         return subprocess.CompletedProcess(cmd, 0, "##INFO=<ID=HG,Number=1>\n", "")
 
-    with patch.object(basic, "run_command", side_effect=fake_run_command):
-        assert basic._annotation_columns("ann.vcf.gz") == "ID,INFO/HG"
+    with patch.object(custom, "run_command", side_effect=fake_run_command):
+        assert custom._annotation_columns("ann.vcf.gz") == "ID,INFO/HG"
 
 
 # --- callers --------------------------------------------------------------------
@@ -1015,13 +1012,13 @@ def test_cmd_annotate_reads_vcf_header_columns(tmp_path):
 
 def test_plain_reference_decompresses_to_removed_temp_dir(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("work")
-    from wgsextract_cli.commands.vcf.basic import plain_reference
+    from wgsextract_cli.commands.call.setup import plain_reference
 
     ref = tmp_path / "ref.fa.gz"
     with gzip.open(ref, "wt", encoding="utf-8") as f:
         f.write(">chr1\nACGT\n")
     with patch(
-        "wgsextract_cli.commands.vcf.basic.run_command",
+        "wgsextract_cli.commands.call.setup.run_command",
         side_effect=lambda cmd, **_k: Path(cmd[-1] + ".fai").write_text(
             "chr1\t4\n", encoding="utf-8"
         ),

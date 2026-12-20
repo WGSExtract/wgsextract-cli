@@ -1,0 +1,327 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { compileModule } from "svelte/compiler";
+import { JobRequestError, type GlobalStreamUpdate, type Job, type JobsApi } from "../src/jobs/api.ts";
+import { STREAM_RETRY_BASE_MS } from "../src/jobs/polling.ts";
+import type * as JobsStoreModule from "../src/jobs/store.svelte.ts";
+
+const SVELTE_MODULE_HOOK_KEY = Symbol.for("wgse.gui.next.svelteModuleTestHook");
+
+async function loadCompiledJobsStore(): Promise<typeof JobsStoreModule> {
+  const globalRecord = globalThis as Record<PropertyKey, unknown>;
+  if (!globalRecord[SVELTE_MODULE_HOOK_KEY]) {
+    globalRecord[SVELTE_MODULE_HOOK_KEY] = true;
+    registerHooks({
+      load(url, context, nextLoad) {
+        if (url.endsWith(".svelte.ts")) {
+          const filename = fileURLToPath(url);
+          const source = readFileSync(filename, "utf8");
+          const stripped = stripTypeScriptTypes(source);
+          const compiled = compileModule(stripped, { filename, generate: "client" });
+          return { format: "module", source: compiled.js.code, shortCircuit: true };
+        }
+        return nextLoad(url, context);
+      },
+    });
+  }
+  return await import("../src/jobs/store.svelte.ts");
+}
+
+function makeFakeApi(overrides: Partial<JobsApi> = {}): JobsApi {
+  return {
+    list: () => Promise.resolve([]),
+    lastListComplete: () => true,
+    lastListUnchanged: () => false,
+    get: (id) =>
+      Promise.resolve({
+        id,
+        op: "qc/coverage",
+        status: "succeeded",
+        created: "2026-12-16T00:00:00Z",
+      }),
+    coverage: () => Promise.reject(new Error("unused")),
+    relatedness: () => Promise.reject(new Error("unused")),
+    outputs: () => Promise.reject(new Error("unused")),
+    provenance: () => Promise.resolve(null),
+    reveal: () => Promise.resolve(),
+    reuseSource: () => Promise.reject(new Error("unused")),
+    checkAlternate: () => Promise.reject(new Error("unused")),
+    startAlternate: () => Promise.reject(new Error("unused")),
+    log: () => Promise.resolve({ text: "", truncated: false }),
+    cancel: () => Promise.reject(new Error("unused")),
+    removeHistoryEntry: () => Promise.resolve({ removed: [] }),
+    removeHistoryEntries: () => Promise.resolve({ removed: [] }),
+    rerun: () => Promise.reject(new Error("unused")),
+    followGlobal: () => Promise.resolve({ unsupported: true }),
+    follow: () => Promise.resolve(),
+    ...overrides,
+  };
+}
+
+function installFakeTimers(t: test.TestContext) {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const scheduled = new Map<number, { fn: () => void; delay: number }>();
+  let nextId = 1;
+
+  globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    const id = nextId++;
+    scheduled.set(id, { fn: () => callback(...args), delay: Number(delay ?? 0) });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+
+  globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    if (typeof id === "number") scheduled.delete(id);
+  }) as typeof clearTimeout;
+
+  t.after(() => {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  });
+
+  return {
+    entries: () => [...scheduled.entries()].map(([id, entry]) => ({ id, delay: entry.delay })),
+    fireByDelay(delay: number) {
+      let fired = false;
+      for (const [id, entry] of [...scheduled.entries()]) {
+        if (entry.delay === delay) {
+          scheduled.delete(id);
+          entry.fn();
+          fired = true;
+        }
+      }
+      return fired;
+    },
+    fireAll() {
+      const items = [...scheduled.entries()];
+      scheduled.clear();
+      for (const [, entry] of items) entry.fn();
+    },
+    flushMicrotasks: async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await Promise.resolve();
+      }
+    },
+  };
+}
+
+test("#2785: compiled Svelte jobs store marks global SSE healthy, cleans up on disconnect, and reconnects", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+
+  type StreamAttempt = {
+    signal: AbortSignal;
+    update: (event: GlobalStreamUpdate) => void;
+    onOpen?: () => void;
+    resolve: (result: { unsupported?: boolean }) => void;
+    reject: (error: Error) => void;
+  };
+  const attempts: StreamAttempt[] = [];
+  const api = makeFakeApi({
+    followGlobal(signal, update, onOpen) {
+      return new Promise<{ unsupported?: boolean }>((resolve, reject) => {
+        attempts.push({ signal, update, onOpen, resolve, reject });
+      });
+    },
+  });
+
+  const store = createJobsStore(api);
+  t.after(() => store.dispose());
+
+  store.start();
+  await timers.flushMicrotasks();
+
+  assert.equal(attempts.length, 1, "start() must open the global SSE stream");
+  assert.equal(store.globalStreamHealthy, false);
+
+  const firstAttempt = attempts[0];
+  assert.ok(firstAttempt, "expected first global SSE attempt");
+  // Calling onOpen/markHealthy MUST transition globalStreamHealthy to true even under Svelte 5 $state runtime.
+  firstAttempt.onOpen?.();
+  assert.equal(store.globalStreamHealthy, true, "markHealthy() must succeed against the real Svelte 5 runtime");
+
+  // Simulate an unexpected disconnect (network error).
+  firstAttempt.reject(new Error("stream reset"));
+  await timers.flushMicrotasks();
+  assert.equal(store.globalStreamHealthy, false, "disconnect must clean up globalStream health");
+
+  // Reconnect timer (STREAM_RETRY_BASE_MS) must open a second global SSE stream.
+  assert.equal(timers.fireByDelay(STREAM_RETRY_BASE_MS), true, "disconnect must schedule global SSE reconnect backoff");
+  await timers.flushMicrotasks();
+  assert.equal(attempts.length, 2, "global SSE must reconnect after disconnect cleanup");
+
+  // Second stream becomes healthy too.
+  const secondAttempt = attempts[1];
+  assert.ok(secondAttempt, "expected second global SSE attempt");
+  secondAttempt.onOpen?.();
+  assert.equal(store.globalStreamHealthy, true, "reconnected global SSE must become healthy again");
+});
+
+test("#2785: a global SSE removal drops a job another window removed without restarting polling", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+
+  const finishedJob: Job = {
+    id: "j-removed-elsewhere",
+    op: "qc/coverage",
+    status: "succeeded",
+    created: "2026-12-16T00:00:00Z",
+  };
+  let listed: Job[] = [finishedJob];
+  let listCalls = 0;
+  let pushGlobal: ((event: GlobalStreamUpdate) => void) | undefined;
+  let openGlobal: (() => void) | undefined;
+  const api = makeFakeApi({
+    list() {
+      listCalls += 1;
+      return Promise.resolve(listed);
+    },
+    followGlobal(_signal, update, onOpen) {
+      pushGlobal = update;
+      openGlobal = onOpen;
+      return new Promise<{ unsupported?: boolean }>(() => undefined);
+    },
+  });
+
+  const store = createJobsStore(api);
+  t.after(() => store.dispose());
+  store.start();
+  await timers.flushMicrotasks();
+  openGlobal?.();
+  assert.equal(store.globalStreamHealthy, true);
+  assert.deepEqual(
+    store.snapshot.map((job) => job.id),
+    [finishedJob.id]
+  );
+  assert.deepEqual(timers.entries(), [], "a healthy global stream replaces list polling");
+
+  const callsBeforeUnknownRemoval = listCalls;
+  pushGlobal?.({ type: "removed", jobId: "j-never-listed" });
+  await timers.flushMicrotasks();
+  assert.equal(listCalls, callsBeforeUnknownRemoval, "removing a job this window never listed needs no reconcile");
+
+  listed = [];
+  const callsBeforeRemoval = listCalls;
+  pushGlobal?.({ type: "removed", jobId: finishedJob.id });
+  await timers.flushMicrotasks();
+
+  assert.equal(listCalls, callsBeforeRemoval + 1, "a removal event reconciles the job list once");
+  assert.deepEqual(store.snapshot, [], "the removed job leaves the window");
+});
+
+test("#2785: waitForJob retries transient final fetch failures with bounded backoff and rejects persistent/4xx errors", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+
+  const terminalJob: Job = {
+    id: "j-transient",
+    op: "qc/coverage",
+    status: "succeeded",
+    created: "2026-12-16T00:00:00Z",
+    result: { metrics: { mean: 30 } },
+  };
+  let transientCalls = 0;
+  let persistentCalls = 0;
+  let notFoundCalls = 0;
+
+  const api = makeFakeApi({
+    list: () =>
+      Promise.resolve([
+        { id: "j-transient", op: "qc/coverage", status: "succeeded", created: "2026-12-16T00:00:00Z" },
+        { id: "j-fail", op: "qc/coverage", status: "failed", created: "2026-12-16T00:00:00Z" },
+        { id: "j-404", op: "qc/coverage", status: "succeeded", created: "2026-12-16T00:00:00Z" },
+      ]),
+    get(id) {
+      if (id === "j-transient") {
+        transientCalls += 1;
+        if (transientCalls <= 2) return Promise.reject(new Error("temporary network glitch"));
+        return Promise.resolve(terminalJob);
+      }
+      if (id === "j-fail") {
+        persistentCalls += 1;
+        return Promise.reject(new JobRequestError(503, "busy", undefined, "server unavailable"));
+      }
+      notFoundCalls += 1;
+      return Promise.reject(new JobRequestError(404, "not_found", undefined, "gone"));
+    },
+  });
+
+  const store = createJobsStore(api);
+  t.after(() => store.dispose());
+  store.start();
+  await timers.flushMicrotasks();
+
+  // Case 1: Already-terminal job recovers after 2 transient fetchFinal failures.
+  const transientPromise = store.waitForJob("j-transient", new AbortController().signal);
+  await timers.flushMicrotasks();
+  assert.equal(transientCalls, 1);
+  assert.equal(timers.fireByDelay(250), true, "first retry scheduled at 250ms");
+  await timers.flushMicrotasks();
+  assert.equal(transientCalls, 2);
+  assert.equal(timers.fireByDelay(500), true, "second retry scheduled at 500ms");
+  await timers.flushMicrotasks();
+  const resolved = await transientPromise;
+  assert.equal(transientCalls, 3);
+  assert.equal(resolved.id, "j-transient");
+
+  // Case 2: Persistent 503 rejects explicitly after bounded retries instead of hanging for 120s.
+  const persistentPromise = store.waitForJob("j-fail", new AbortController().signal);
+  persistentPromise.catch(() => undefined);
+  await timers.flushMicrotasks();
+  assert.equal(timers.fireByDelay(250), true);
+  await timers.flushMicrotasks();
+  assert.equal(timers.fireByDelay(500), true);
+  await timers.flushMicrotasks();
+  assert.equal(timers.fireByDelay(1_000), true);
+  await timers.flushMicrotasks();
+  await assert.rejects(persistentPromise, /server unavailable/);
+  assert.equal(persistentCalls, 4);
+
+  // Case 3: Non-retryable 404 rejects immediately without waiting for backoff retries.
+  const notFoundPromise = store.waitForJob("j-404", new AbortController().signal);
+  await assert.rejects(notFoundPromise, /gone/);
+  assert.equal(notFoundCalls, 1);
+});
+
+test("#2785: disposing the jobs store aborts and settles all pending waitForJob promises", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+
+  let getSignalAborted = false;
+  const api = makeFakeApi({
+    list: () =>
+      Promise.resolve([
+        { id: "j-running", op: "qc/coverage", status: "running", created: "2026-12-16T00:00:00Z" },
+        { id: "j-terminal", op: "qc/coverage", status: "succeeded", created: "2026-12-16T00:00:00Z" },
+      ]),
+    get(_id, signal) {
+      return new Promise<Job>((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          getSignalAborted = true;
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    },
+  });
+
+  const store = createJobsStore(api);
+  store.start();
+  await timers.flushMicrotasks();
+
+  const waitingRunning = store.waitForJob("j-running", new AbortController().signal);
+  const waitingInFlight = store.waitForJob("j-terminal", new AbortController().signal);
+  waitingRunning.catch(() => undefined);
+  waitingInFlight.catch(() => undefined);
+  await timers.flushMicrotasks();
+
+  store.dispose();
+  await assert.rejects(waitingRunning, { name: "AbortError" });
+  await assert.rejects(waitingInFlight, { name: "AbortError" });
+  assert.equal(getSignalAborted, true, "disposal must abort in-flight api.get requests");
+
+  // Calling waitForJob after disposal rejects immediately instead of hanging.
+  await assert.rejects(store.waitForJob("j-running", new AbortController().signal), { name: "AbortError" });
+});

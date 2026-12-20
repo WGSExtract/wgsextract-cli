@@ -197,7 +197,7 @@ logs when it does. To compare runs, pin the aligner with `--aligner bwa` (or
 
 ### bwa-mem3 on Linux
 
-[bwa-mem3](https://github.com/fulcrumgenomics/bwa-mem3) writes bwa's exact
+[bwa-mem3](https://github.com/fg-labs/bwa-mem3) writes bwa's exact
 records with `--compat=bwa-mem` and bwa-mem2's with `--compat=bwa-mem2`, from
 bwa-mem2's index without its `.0123` file, several times faster. Bioconda's
 build needs a newer htslib than the default environment's samtools, so it has
@@ -999,7 +999,7 @@ below 20) and 2.1% more kept their place with a different MAPQ. So it is
 never chosen automatically and the run raises the `bwa_mem3_fast` warning.
 
 Parity on the M1 Pro (SHA-256 of the records, `@PG` aside): `wgsextract
-align` gave the same BAM records with `wgse-bwa-mem3` standing in as with bwa
+reads align` gave the same BAM records with `wgse-bwa-mem3` standing in as with bwa
 and bwa-mem2 on the fake genome, on the same genome with three ALT contigs
 (ALT-aware through `<ref>.alt`) and on 5M HG002 read pairs on hs38; see
 [#542](https://github.com/WGSExtract/wgsextract-cli/issues/542).
@@ -1147,3 +1147,20 @@ give no meaningful benefit.
   Linux ARM64 has a
   [native CPU build](deepvariant-arm64.md); native Windows has no DeepVariant
   ([Windows](windows.md)).
+
+## Qualification benchmarks
+
+Variant calling qualification should not rest on autosomal GIAB v4.2.1 alone.
+Validate caller updates, ploidy changes, and native builds against three
+complementary truth sets:
+
+| Benchmark | Reference(s) | What it qualifies |
+| --- | --- | --- |
+| **GIAB HG002 v4.2.1** | GRCh37, GRCh38 | Autosomal small-variant baseline (SNPs and indels) and caller parity across CPU/GPU/native backends. |
+| **GIAB HG002 X/Y (v1.0)** | GRCh37, GRCh38 | Sex-chromosome calling directly: PAR1/PAR2 diploid boundaries and haploid non-PAR chrX/chrY ploidy handling ([caller ploidy](caller-ploidy.md)). |
+| **T2T-HG002 Q100 (v1.1)** | T2T-CHM13v2.0, GRCh38 | Challenging/repetitive regions, T2T-CHM13v2.0 small-variant accuracy, and structural variant calling beyond v4.2.1 confident regions. |
+
+When re-baselining a caller or native build, record the exact truth-set
+version, reference model, and per-region precision/recall (autosomes, chrX
+PAR/non-PAR, chrY) in the qualification notes alongside wall time and peak
+RSS.

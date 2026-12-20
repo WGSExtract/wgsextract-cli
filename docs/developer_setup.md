@@ -73,7 +73,7 @@ You may also run a whole command inside its installed environment.
 | :--- | :--- |
 | `default` | Standard commands |
 | `pacbio` | pbmm2, pbsv, Sniffles; `pixi run -e pacbio wgsextract call sv --pacbio` |
-| `vep-rs` | Default `annotate vep` / `vep download`, all platforms; [engines](vep-engines.md) |
+| `vep-rs` | Default `annotate vep` / `data get vep`, all platforms; [engines](vep-engines.md) |
 | `vep` | `annotate vep --engine ensembl`, not native Windows |
 | `cyrius`, `smn`, `t1k`, `expansionhunter`, `longtr`, `strkit` | CYP2D6, SMN, HLA and repeat typing, Linux/macOS; [requirements/licences](variants.md#pharmacogenomics-and-repeat-typing) |
 | `pharmcat` | PharmCAT Python/Java/bcftools runtime |
@@ -190,13 +190,14 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
 git switch -c my-change
 # edit code
 just run inspect --input sample.bam   # try the CLI from this checkout
-just check                         # format, lint, typecheck, test
-just ci                            # what CI runs; do this before opening a PR
+just test -n auto --dist loadgroup tests/test_my_area.py  # focused parallel tests
+just check                            # format, lint, typecheck, diff-selected tests (-n logical)
+just ci                               # read-only CI checks + parallel tests (-n logical) + fake e2e
 git commit -am "Describe the change"
 gh pr create --fill
 ```
 
-`just` lists every recipe. Each wraps a `pixi run` task, so `pixi run test` and friends work without `just`.
+`just` lists every recipe. Each wraps a `pixi run` task, so `pixi run test -n auto --dist loadgroup` and `pixi run test-ci` work without `just`. Avoid running the full suite serially with plain `pixi run test`; pass `-n auto --dist loadgroup` (or select only diff-affected files with `python scripts/ci_changes.py --base origin/main --head HEAD --print-tests`).
 
 Use `encoding="utf-8"` for project text files and text subprocess pipes. If an
 external format specifies a different encoding, use that encoding and document
@@ -209,30 +210,49 @@ Developer tasks select `dev` automatically:
 
 | Task | What it runs |
 | :--- | :--- |
-| `pixi run test` | Unit/integration tests, excluding end-to-end suites |
-| `pixi run test-ci` | Parallel tests, timings/JUnit and non-gating coverage under `out/` |
+| `pixi run test` | Unit/integration tests, excluding end-to-end suites (pass `-n auto --dist loadgroup` for full runs) |
+| `pixi run test-ci` | Parallel tests (`-n logical --dist loadgroup`), timings/JUnit and scratch under `out/` |
 | `pixi run smoke-test` | CLI smoke; `smoke-test-full` adds full-genome/pet tests |
 | `pixi run test-e2e` | Real-data end-to-end suites |
 | `pixi run test-e2e-fake` | Generated-data end-to-end (`pytest --fake-data`), also CI on Linux/macOS/Windows |
 | `pixi run test-remote` | Weekly live download availability, SpliceAI format and HG00096 kit/Omni concordance |
 | `pixi run lint` | Ruff, site-source and GitHub Actions validation |
 | `pixi run format` | `ruff format .` |
-| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli` and `scripts`, checked for each supported platform |
+| `pixi run typecheck` | Strict mypy on `src/wgsextract_cli`, `scripts` and the staged shared-fake list, checked for each supported platform |
 | `pixi run site-build` | Rebuild [site](site_generation.md) |
 | `pixi run benchmark-dataset` | Rebuild release-backed mini-genome |
 | `pixi run stats` | Statistics; install [cloc](https://github.com/AlDanial/cloc) separately |
 
 With [just](https://github.com/casey/just), `just run <args>` runs the CLI.
-`just test`, `lint`, `fmt`, `typecheck`
-and `check` (all four) are aliases; `just ci` runs lint/type checks,
-regular tests and generated small/full-genome integration without formatting,
-keeping pytest scratch under `out/`.
+`just test`, `lint`, `fmt` and `typecheck` are aliases; `just check` runs
+formatting, lint, typecheck and diff-selected tests (`-n logical --dist loadgroup`);
+`just ci` runs lint/type checks, parallel tests (`-n logical --dist loadgroup`)
+and generated small/full-genome integration without formatting,
+keeping pytest scratch under `out/`. `just check` uses the normal affected-test
+selector against the merge base with `origin/main`, including staged, unstaged
+and untracked files. Unknown inputs retain the full-suite fallback; an empty
+selection does not launch pytest. `test-ci` uses one worker per logical CPU and
+`loadgroup` scheduling for both local selections and hosted runs.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only
 environment runs Ruff, workflows and strict mypy without reference downloads;
 genomic jobs cache public hs38. A CI policy test keeps the mypy exemption
 baseline for `wgsextract_cli.core` empty: don't add overrides that match it
 or relax the global strict configuration in `pyproject.toml`.
+Shared-fake typing starts with ten leaf/helper modules explicitly listed in
+`[tool.mypy].files`; their imported helpers are checked too. The remaining
+orchestration fakes currently expose 31 errors across nine test/helper modules
+when all of `tests/fakes` is included (platform-only APIs, implicit re-exports,
+and older pysam stubs). Extend the list as those helpers are corrected, without
+relaxing strict mode or skipping imported modules.
+
+Ruff infers its Python target from `project.requires-python`. The initial
+modernization pass exposed 131 diagnostics across the repository. Import sorting
+was corrected; exact-file exemptions stage the remaining 111 modernization
+findings without changing runtime code. `scripts/ruff_modernization_baseline.json`
+and the tooling policy test require diagnostic counts to match, so new findings
+fail and fixes must remove stale counts/exemptions. Do not increase the baseline.
+
 Action updates retain full commit SHAs and
 version comments from allow-listed sources, not a duplicate validator SHA
 table. See [CI routing](ci_routing.md).
@@ -337,11 +357,23 @@ under `src/wgsextract_cli/api/_exports/`. This keeps `api.SomeParams`
 available to both Python callers and type checkers.
 
 Public API group modules are import and dispatch facades. Parameter
-declarations live in `api/_specs/`, `api/vcf_specs/` or the existing
-`api/_ref_*` modules. Update the responsible specification module when adding
-fields, and retain its explicit facade export. Parameter types keep their
+declarations live in `api/_specs/` or `api/vcf_specs/`; reference declarations
+and shared library mechanics live in `api/_specs/ref.py` and
+`api/_specs/_ref_library.py`. The former `api/_ref_*` modules are compatibility
+shims. Update the responsible specification module when adding fields, and
+retain its explicit facade export. Parameter types keep their
 physical source modules for introspection; facade aliases keep pre-split
-pickle lookups working.
+pickle lookups working. Private server read-conversion runners and job
+parameters live in `api/_server_reads.py` and `api/_specs/_server_reads.py`;
+the former `_server_bam` modules retain import-only pickle exports, not public
+command aliases.
+
+The annotation dataset runners for ACMG data, cytobands, GTEx and regulatory
+tracks live in `commands/data_resources/`, beside the VEP resources. Keep
+`data get`, `check` and `remove` imports there; their former `commands/ref/`
+modules hold only import-only pickle lookups. Reference-genome management and
+shared reference-library support stay separate. Parameter annotations retain
+runtime bindings, and moved functions retain tested former-module lookups.
 
 ### Generated references and parallel PRs
 
@@ -507,7 +539,7 @@ assembles reports and fits GitHub links; existing `core.issue_report` and
 
 ### Alignment pipeline
 
-The `commands/align.py` command retains orchestration and existing job/helper
+The `commands/reads/align.py` command retains orchestration and existing job/helper
 imports. Its `alignment/` package separates shared jobs/reference primitives
 (`common.py`), native BWA/memory planning (`short_reads.py`), read/reference
 preflight (`preparation.py`), Parabricks dispatch (`gpu.py`) and Ultima,
@@ -516,7 +548,7 @@ selection and output helpers remain in the same package.
 
 ### Realignment pipeline
 
-The `commands/realign.py` command retains orchestration and existing job/helper
+The `commands/reads/realign.py` command retains orchestration and existing job/helper
 imports. Its `realignment/` package separates job/input qualification and FASTQ
 discovery (`preparation.py`), memory/disk/time planning (`resources.py`), journaled
 alignment/index publication (`mapping.py`), single-pass/chunked long-read execution
@@ -540,6 +572,17 @@ variant caller estimates in `_resource_callers.py`, and conversion estimates
 in `conversion_resources.py`. Operation planners return ungrouped disk needs;
 staged alignment lists the files that coexist in each phase so the pipeline
 can report the peak rather than summing all phases.
+
+### VEP data-resource modules
+
+VEP cache installation and verification live in
+`commands/data_resources/vep.py` and `commands/data_resources/vep_rs_cache.py`.
+The `commands/data.py` runner and `commands/annotate/vep.py` import these modules
+directly; the former implementation modules are import-only pickle lookups.
+Keep parameter annotations evaluable at runtime and package initializers
+limited to a docstring. Shared reference dataset support remains in
+`commands/ref/managed_resources.py`. See the
+[internal task-module inventory](internal-command-modules.md) for remaining splits.
 
 ### Python import layers
 
@@ -581,7 +624,7 @@ mode permits bulk reads. Check any separate download consent before launch.
 
 | Tool | Offline analysis boundary |
 | --- | --- |
-| Ensembl VEP | Pass `--offline` and a validated local `--dir_cache`. Use a private subprocess home and drop inherited `VEP_*` options so neither `vep.ini` nor the environment can silently add a remote annotation. `vep download` remains the explicit public-data path. `vep-rs` uses only the local cache; WGSE stages public sources for its cache builder. |
+| Ensembl VEP | Pass `--offline` and a validated local `--dir_cache`. Use a private subprocess home and drop inherited `VEP_*` options so neither `vep.ini` nor the environment can silently add a remote annotation. `data get vep` remains the explicit public-data path. `vep-rs` uses only the local cache; WGSE stages public sources for its cache builder. |
 | Haplogrep 3 | For classification and version probes, write a private `haplogrep3.yaml` with no repositories. Classification points at the verified local tree; WGSE can fetch a missing tree only with download permission. |
 | PharmCAT | The upstream pipeline has no offline switch: it auto-fetches a missing JAR, positions VCF or FASTA. Refuse an incomplete extraction, prepare the local indexed FASTA before launch and run in private staging. `--download` lets WGSE fetch only the verified FASTA archive. |
 | MultiQC | Disable MegaQC upload, version checks and AI summary generation. For older releases, pass the equivalent `--cl-config` settings for flags they do not recognize. |

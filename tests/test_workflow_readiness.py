@@ -426,7 +426,8 @@ def test_1492_duration_matrix_leaves_queue_and_arm64_single_job() -> None:
     plan = _workflow_text(WORKFLOWS / "pr_ci.yml").split("id: shards", 1)[1]
     assert "if: github.event_name == 'pull_request'" in plan.split("env:", 1)[0]
     assert "writer: ${{ strategy.job-index == 0 }}" in suite
-    assert 'cache-job "os=$OS tier=all shard=all"' in suite
+    # #2841 partitions pass hashes by stand-in execution mode; the shard stays "all".
+    assert 'cache-job "os=$OS tier=all shard=all stand-ins=$stand_in_mode"' in suite
 
 
 @pytest.mark.parametrize(
@@ -590,10 +591,7 @@ def test_1464_ubuntu_dispatch_reaches_the_full_backstop_through_reusable_calls()
         in suite
     )
     assert "TRUSTED_FULL_MAIN: ${{ steps.backstop.outputs.trusted }}" in suite
-    assert (
-        'if [ "$TRUSTED_FULL_MAIN" = true ]; then\n            args+=(--cov-context=test'
-        in suite
-    )
+    assert "--cov-context=test --cov-config=.github/coverage-impact.ini" in suite
     for name in ("macos_ci.yml", "windows_ci.yml", "linux_arm64.yml", "cli_smoke.yml"):
         assert "main-backstop-candidate:" not in _workflow_text(WORKFLOWS / name)
 

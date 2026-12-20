@@ -106,6 +106,10 @@ class CfastaInfoSummary:
     totals: ContigStats | None
     contigs: tuple[ContigStats, ...]
     code_counts: dict[str, int]
+    is_haploid: bool = False
+    target: str | None = None
+    haplotype: str | None = None
+    contig_names: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -117,6 +121,9 @@ class CfastaInfoSummary:
             "sample": self.sample,
             "format": self.format_version,
             "assembly_type": self.assembly_type,
+            "haploid": self.is_haploid,
+            "target": self.target,
+            "haplotype": self.haplotype,
             "assembly_date": self.assembly_date,
             "reference_code": self.reference_code,
             "build": self.build,
@@ -128,6 +135,7 @@ class CfastaInfoSummary:
             "region": self.region,
             "detailed": self.detailed,
             "contig_count": self.contig_count,
+            "contig_names": list(self.contig_names),
             "total_bases": self.total_bases,
             "insertion_contig_count": self.insertion_contig_count,
             "inferred_sex": self.inferred_sex,
@@ -186,39 +194,63 @@ def _provenance_items(summary: CfastaInfoSummary) -> list[str]:
     return parts
 
 
+def _contigs_summary_text(summary: CfastaInfoSummary) -> str:
+    names_hint = (
+        f"{', '.join(summary.contig_names)}; "
+        if 0 < len(summary.contig_names) <= 4 and summary.is_haploid
+        else ""
+    )
+    return (
+        f"{summary.contig_count:,} reference ({names_hint}{summary.total_bases:,} bp), "
+        f"{summary.insertion_contig_count:,} insertion"
+    )
+
+
 def render_cfasta_info_text(summary: CfastaInfoSummary) -> str:
-    """Format a fast or detailed cFASTA summary as monospaced plain text."""
+    """Format a fast or detailed cFASTA/hFASTA summary as monospaced plain text."""
     build_label = display_build(summary.build) or summary.build or "Unknown"
     ref_text = (
         f"{build_label} ({summary.reference_code})"
         if summary.reference_code
         else build_label
     )
+    banner = (
+        "*** HAPLOID CONSENSUS FASTA (.hfna) SUMMARY ***"
+        if summary.is_haploid
+        else "*** DIPLOID CONSENSUS FASTA (.dfna) SUMMARY ***"
+    )
     lines = [
-        "*** DIPLOID CONSENSUS FASTA (.cfa) SUMMARY ***",
+        banner,
         f"File:        {summary.filename} ({_fmt_bytes(summary.size_bytes)}, {_compression_label(summary)})",
         f"Index:       {summary.index_state}",
         f"Sample:      {summary.sample}",
         f"Reference:   {ref_text}",
     ]
+    if summary.target:
+        lines.append(f"Target:      {summary.target}")
+    if summary.haplotype:
+        lines.append(f"Haplotype:   {summary.haplotype}")
     if summary.format_version:
         date_suffix = f" ({summary.assembly_date})" if summary.assembly_date else ""
         lines.append(f"Format:      {summary.format_version}{date_suffix}")
     prov = _provenance_items(summary)
     if prov:
         lines.append(f"Provenance:  {', '.join(prov)}")
-    lines.append(
-        f"Contigs:     {summary.contig_count:,} reference ({summary.total_bases:,} bp), "
-        f"{summary.insertion_contig_count:,} insertion"
-    )
+    lines.append(f"Contigs:     {_contigs_summary_text(summary)}")
     if summary.inferred_sex:
         lines.append(f"Sex:         {summary.inferred_sex}")
 
     if not summary.detailed or summary.totals is None:
-        lines.append(
-            "Run with --detailed for per-contig callability, heterozygosity, "
-            "indel stats, sex inference, and HTML report."
-        )
+        if summary.is_haploid:
+            lines.append(
+                "Run with --detailed for per-contig callability, N-count, "
+                "indel stats, integrity checks, and HTML report."
+            )
+        else:
+            lines.append(
+                "Run with --detailed for per-contig callability, heterozygosity, "
+                "indel stats, sex inference, and HTML report."
+            )
         return "\n".join(lines)
 
     if summary.integrity_issues:
@@ -231,32 +263,64 @@ def render_cfasta_info_text(summary: CfastaInfoSummary) -> str:
 
     all_rows = (summary.totals, *summary.contigs)
     name_w = min(24, max(10, *(len(row.name) for row in all_rows)))
-    lines += [
-        "",
-        f"Contigs ({len(summary.contigs)}):",
-        (
-            f"{'Contig':>{name_w}} {'Length':>12} {'Called':>12} {'Called%':>9} "
-            f"{'Het SNV':>10} {'Het%':>8} {'HetDel':>8} {'HomDel':>8} "
-            f"{'Ins':>8} {'Ploidy':>6}"
-        ),
-    ]
-    for row in all_rows:
-        lines.append(
-            f"{row.name[:name_w]:>{name_w}} "
-            f"{row.length:>12,d} "
-            f"{row.called:>12,d} "
-            f"{_fmt_pct(row.called_pct):>9} "
-            f"{row.het_snv:>10,d} "
-            f"{_fmt_pct(row.het_pct):>8} "
-            f"{row.het_del:>8,d} "
-            f"{row.hom_del:>8,d} "
-            f"{row.insertions:>8,d} "
-            f"{_fmt_ploidy(row.ploidy):>6}"
-        )
+    strict_haploid = (
+        summary.is_haploid
+        and summary.totals.het_snv == 0
+        and summary.totals.het_del == 0
+    )
+    if strict_haploid:
+        lines += [
+            "",
+            f"Contigs ({len(summary.contigs)}):",
+            (
+                f"{'Contig':>{name_w}} {'Length':>12} {'Called':>12} {'Called%':>9} "
+                f"{'Unread(N)':>12} {'Unread%':>9} {'Del':>8} {'Ins':>8} {'Ploidy':>6}"
+            ),
+        ]
+        for row in all_rows:
+            lines.append(
+                f"{row.name[:name_w]:>{name_w}} "
+                f"{row.length:>12,d} "
+                f"{row.called:>12,d} "
+                f"{_fmt_pct(row.called_pct):>9} "
+                f"{row.unread:>12,d} "
+                f"{_fmt_pct(row.unread_pct):>9} "
+                f"{row.hom_del:>8,d} "
+                f"{row.insertions:>8,d} "
+                f"{_fmt_ploidy(row.ploidy):>6}"
+            )
+    else:
+        lines += [
+            "",
+            f"Contigs ({len(summary.contigs)}):",
+            (
+                f"{'Contig':>{name_w}} {'Length':>12} {'Called':>12} {'Called%':>9} "
+                f"{'Het SNV':>10} {'Het%':>8} {'HetDel':>8} {'HomDel':>8} "
+                f"{'Ins':>8} {'Ploidy':>6}"
+            ),
+        ]
+        for row in all_rows:
+            lines.append(
+                f"{row.name[:name_w]:>{name_w}} "
+                f"{row.length:>12,d} "
+                f"{row.called:>12,d} "
+                f"{_fmt_pct(row.called_pct):>9} "
+                f"{row.het_snv:>10,d} "
+                f"{_fmt_pct(row.het_pct):>8} "
+                f"{row.het_del:>8,d} "
+                f"{row.hom_del:>8,d} "
+                f"{row.insertions:>8,d} "
+                f"{_fmt_ploidy(row.ploidy):>6}"
+            )
 
     non_zero = [(k, v) for k, v in summary.code_counts.items() if v > 0]
     if non_zero:
-        lines += ["", "IUPAC code counts (base positions, case-folded):"]
+        label = (
+            "Base code counts (base positions, case-folded):"
+            if strict_haploid
+            else "IUPAC code counts (base positions, case-folded):"
+        )
+        lines += ["", label]
         for offset in range(0, len(non_zero), 4):
             chunk = non_zero[offset : offset + 4]
             cells = "   ".join(f"{code:>2}: {count:>12,d}" for code, count in chunk)
@@ -283,19 +347,17 @@ def render_cfasta_info_body_html(summary: CfastaInfoSummary) -> str:
         ("Sample", summary.sample),
         ("Reference", ref_text),
     ]
+    if summary.target:
+        meta_rows.append(("Target", summary.target))
+    if summary.haplotype:
+        meta_rows.append(("Haplotype", summary.haplotype))
     if summary.format_version:
         date_suffix = f" ({summary.assembly_date})" if summary.assembly_date else ""
         meta_rows.append(("Format", f"{summary.format_version}{date_suffix}"))
     prov = _provenance_items(summary)
     if prov:
         meta_rows.append(("Provenance", ", ".join(prov)))
-    meta_rows.append(
-        (
-            "Contigs",
-            f"{summary.contig_count:,} reference ({summary.total_bases:,} bp), "
-            f"{summary.insertion_contig_count:,} insertion",
-        )
-    )
+    meta_rows.append(("Contigs", _contigs_summary_text(summary)))
     if summary.inferred_sex:
         meta_rows.append(("Inferred Sex", summary.inferred_sex))
     if summary.detailed:
@@ -313,9 +375,14 @@ def render_cfasta_info_body_html(summary: CfastaInfoSummary) -> str:
         for label, value in meta_rows
     )
 
+    heading = (
+        "Haploid Consensus FASTA (.hfna) Summary"
+        if summary.is_haploid
+        else "Diploid Consensus FASTA (.dfna) Summary"
+    )
     sections = [
         '<section class="cfa-card">',
-        "<h2>Consensus FASTA (.cfa) Summary</h2>",
+        f"<h2>{heading}</h2>",
         f'<table class="cfa-meta"><tbody>{meta_html}</tbody></table>',
     ]
 
@@ -324,31 +391,61 @@ def render_cfasta_info_body_html(summary: CfastaInfoSummary) -> str:
         sections.append(f'<div class="cfa-warn"><ul>{items}</ul></div>')
 
     if summary.detailed and summary.totals is not None:
-        rows_html = []
-        for idx, row in enumerate((summary.totals, *summary.contigs)):
-            cls = ' class="total-row"' if idx == 0 else ""
-            rows_html.append(
-                f"<tr{cls}>"
-                f"<td>{esc(row.name)}</td>"
-                f"<td class='num'>{row.length:,}</td>"
-                f"<td class='num'>{row.called:,}</td>"
-                f"<td class='num'>{esc(_fmt_pct(row.called_pct))}</td>"
-                f"<td class='num'>{row.het_snv:,}</td>"
-                f"<td class='num'>{esc(_fmt_pct(row.het_pct))}</td>"
-                f"<td class='num'>{row.het_del:,}</td>"
-                f"<td class='num'>{row.hom_del:,}</td>"
-                f"<td class='num'>{row.insertions:,}</td>"
-                f"<td class='num'>{esc(_fmt_ploidy(row.ploidy))}</td>"
-                "</tr>"
-            )
-        sections.append(
-            "<h3>Contigs</h3>"
-            '<table class="cfa-table"><thead><tr>'
-            "<th>Contig</th><th>Length</th><th>Called</th><th>Called %</th>"
-            "<th>Het SNV</th><th>Het %</th><th>Het Del</th><th>Hom Del</th>"
-            "<th>Insertions</th><th>Ploidy</th>"
-            f"</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
+        strict_haploid = (
+            summary.is_haploid
+            and summary.totals.het_snv == 0
+            and summary.totals.het_del == 0
         )
+        rows_html = []
+        if strict_haploid:
+            for idx, row in enumerate((summary.totals, *summary.contigs)):
+                cls = ' class="total-row"' if idx == 0 else ""
+                rows_html.append(
+                    f"<tr{cls}>"
+                    f"<td>{esc(row.name)}</td>"
+                    f"<td class='num'>{row.length:,}</td>"
+                    f"<td class='num'>{row.called:,}</td>"
+                    f"<td class='num'>{esc(_fmt_pct(row.called_pct))}</td>"
+                    f"<td class='num'>{row.unread:,}</td>"
+                    f"<td class='num'>{esc(_fmt_pct(row.unread_pct))}</td>"
+                    f"<td class='num'>{row.hom_del:,}</td>"
+                    f"<td class='num'>{row.insertions:,}</td>"
+                    f"<td class='num'>{esc(_fmt_ploidy(row.ploidy))}</td>"
+                    "</tr>"
+                )
+            sections.append(
+                "<h3>Contigs</h3>"
+                '<table class="dfna-table"><thead><tr>'
+                "<th>Contig</th><th>Length</th><th>Called</th><th>Called %</th>"
+                "<th>Unread (N)</th><th>Unread %</th><th>Deletions</th>"
+                "<th>Insertions</th><th>Ploidy</th>"
+                f"</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
+            )
+        else:
+            for idx, row in enumerate((summary.totals, *summary.contigs)):
+                cls = ' class="total-row"' if idx == 0 else ""
+                rows_html.append(
+                    f"<tr{cls}>"
+                    f"<td>{esc(row.name)}</td>"
+                    f"<td class='num'>{row.length:,}</td>"
+                    f"<td class='num'>{row.called:,}</td>"
+                    f"<td class='num'>{esc(_fmt_pct(row.called_pct))}</td>"
+                    f"<td class='num'>{row.het_snv:,}</td>"
+                    f"<td class='num'>{esc(_fmt_pct(row.het_pct))}</td>"
+                    f"<td class='num'>{row.het_del:,}</td>"
+                    f"<td class='num'>{row.hom_del:,}</td>"
+                    f"<td class='num'>{row.insertions:,}</td>"
+                    f"<td class='num'>{esc(_fmt_ploidy(row.ploidy))}</td>"
+                    "</tr>"
+                )
+            sections.append(
+                "<h3>Contigs</h3>"
+                '<table class="dfna-table"><thead><tr>'
+                "<th>Contig</th><th>Length</th><th>Called</th><th>Called %</th>"
+                "<th>Het SNV</th><th>Het %</th><th>Het Del</th><th>Hom Del</th>"
+                "<th>Insertions</th><th>Ploidy</th>"
+                f"</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
+            )
 
     sections.append("</section>")
     return "\n".join(sections)
@@ -358,11 +455,12 @@ def render_cfasta_info_html(summary: CfastaInfoSummary, *, version: str) -> str:
     """Wrap the body fragment in a self-contained offline HTML report."""
     esc = html.escape
     body = render_cfasta_info_body_html(summary)
+    prefix = "hFASTA" if summary.is_haploid else "cFASTA"
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>cFASTA Summary — {esc(summary.filename)}</title>
+<title>{prefix} Summary — {esc(summary.filename)}</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 24px; color: #1b222c; background: #fafbfd; }}
   h2, h3 {{ margin: 0 0 12px; }}

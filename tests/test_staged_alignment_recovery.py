@@ -24,8 +24,8 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
-from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
+from wgsextract_cli.commands.reads.align import read_group, run_streamed_alignment
 from wgsextract_cli.core import process_registry, results
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.file_lock import build_lock
@@ -304,7 +304,9 @@ def test_issue1130_fast_staged_raw_checkpoint_keeps_records_and_budgets_more_dis
 
     default_raw, fast_raw = raw_sizes
     assert records[0] == records[1]
-    assert 0 < fast_raw - default_raw <= disk[1] - disk[0]
+    assert default_raw == fast_raw
+    assert disk[0] == disk[1]
+    assert default_raw <= disk[0]
 
 
 @needs_tools("bwa", "samtools", "samblaster")

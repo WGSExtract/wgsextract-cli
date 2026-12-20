@@ -254,7 +254,7 @@ def test_802_queue_required_summary_accepts_its_small_matrix_but_not_missing_rou
         "ready-gate": {"result": "skipped"},
         **{
             job: {"result": "skipped"}
-            for job in ("draft-fast", "docs", "python-lint", "native-smoke", "pages")
+            for job in ("docs", "python-lint", "native-smoke", "pages")
         },
     }
     result = _run_required_step(

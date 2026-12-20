@@ -63,16 +63,27 @@ from tests.test_realign import (
 )
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.api.reads import realign as realign_api
-from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.alignment import short_reads
+from wgsextract_cli.commands.reads import realign
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
+from wgsextract_cli.commands.realignment.stage_plan import (
+    index_allowance,
+    long_read_index_lengths,
+    new_alignment,
+)
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.alignment.memory import MappingMemory
+from wgsextract_cli.core.chunked_alignment import ChunkPlan
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.resource_estimates import (
+    alignment_index_bytes,
+    estimate_resources,
+    long_read_index_bytes,
+)
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
@@ -936,3 +947,249 @@ def test_2642_streamed_realign_passes_non_oversubscribed_shares_to_mapper_and_so
     duplicates = realign.align_cmd.duplicate_marker(paired=True)
     extra_stage = 1 if duplicates == "samblaster" else 0
     assert upstream_eff + mapper_t + sort_t + extra_stage <= 8
+
+
+# #2783 review: chunked groups are level-1 BAM whatever the final format. A
+# 108 GB input CRAM's synthetic sizes: groups 108e9 x 2.75 x 125/108 =
+# 343.75e9 B; final CRAM 194.4e9 and BAM 297e9 B; whole-run spills 324e9 B plus
+# 33 x 0.65 x 100 MiB merging; a 54e9 B chunk's spills 162e9 B plus the same.
+_2783_INPUT_BYTES = 108_000_000_000
+_2783_GROUPS = 343_750_000_000
+_2783_INDEX = 7_200  # 2.4 bytes per base of the 3,000-base reference
+_2783_SPILL = 326_249_195_520
+_2783_CHUNK_SPILL = 164_249_195_520
+# #2898: the largest group's 2/3 of the input sorts with the whole merge
+# allowance, which doesn't shrink with the group.
+_2783_GROUP_SPILL = 218_249_195_520
+# chr1's group holds 2/3 of the input, chr2's 1/3, the unplaced reads none.
+_2783_PLAN = ChunkPlan(
+    [], [54_000_000_000] * 2, {"chr1": 72_000_000_000, "chr2": 36_000_000_000}
+)
+
+
+def _2783_chunked_disk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    output_format: str = "CRAM",
+    split_scratch: bool = False,
+    chunked: bool = True,
+    done_bytes: int = 0,
+) -> tuple[Path, Path, list[tuple[str, int]]]:
+    out, scratch = tmp_path / "out", tmp_path / "scratch"
+    out.mkdir()
+    scratch.mkdir()
+    source = out / "in.cram"
+    source.touch()
+    reference = tmp_path / "ref.fa"
+    (tmp_path / "ref.fa.fai").write_text(
+        "chr1\t2000\t6\t60\t61\nchr2\t1000\t2046\t60\t61\n", encoding="utf-8"
+    )
+    volumes = Volumes(monkeypatch)
+    volumes.free.update({out: 1024, scratch: 1024} if split_scratch else {out: 1024})
+    volumes.sizes[source] = _2783_INPUT_BYTES
+    monkeypatch.setitem(
+        settings, "temp_directory", str(scratch) if split_scratch else None
+    )
+    disk = realign_resources._long_read_disk_requirements(
+        str(source),
+        str(out),
+        output_format=output_format,
+        extract=False,
+        threads="1",
+        memory="100M",
+        plan=_2783_PLAN if chunked else None,
+        reference=str(reference) if chunked else None,
+        done_bytes=done_bytes,
+    )
+    return out, scratch, disk
+
+
+@pytest.mark.parametrize(
+    ("output_format", "assembling"),
+    [
+        # Merging the first group: every level-1 group plus 2/3 of the output.
+        ("CRAM", _2783_GROUPS + 129_600_000_000),
+        ("BAM", _2783_GROUPS + 198_000_000_000),
+    ],
+)
+def test_2783_chunked_disk_budgets_level1_bam_groups_beside_the_output(
+    tmp_path, monkeypatch, output_format, assembling
+):
+    out, _, disk = _2783_chunked_disk(
+        tmp_path, monkeypatch, output_format=output_format
+    )
+    assert disk == [(str(out), _2783_GROUP_SPILL + assembling)]
+
+    phases = realign_resources._long_read_disk(
+        str(out / "in.cram"),
+        output_format=output_format,
+        threads="1",
+        memory="100M",
+        plan=_2783_PLAN,
+        sequences=[("chr1", 2000), ("chr2", 1000)],
+    ).chunk_phases
+    assert phases == (
+        (_2783_GROUPS + _2783_INDEX, _2783_CHUNK_SPILL),
+        (assembling, _2783_GROUP_SPILL),
+    )
+
+
+def test_2783_split_volume_chunked_disk_keeps_groups_on_the_output_volume(
+    tmp_path, monkeypatch
+):
+    """The scratch volume holds only sort spills, so the output volume alone
+    must hold the level-1 groups; an interrupted run's work directory is
+    credited against them."""
+    out, scratch, disk = _2783_chunked_disk(
+        tmp_path, monkeypatch, split_scratch=True, done_bytes=100_000_000_000
+    )
+    assert disk == [
+        (str(out), _2783_GROUPS + 129_600_000_000 - 100_000_000_000),
+        (str(scratch), _2783_GROUP_SPILL),
+    ]
+
+
+@pytest.mark.parametrize("split_scratch", [False, True])
+def test_2783_unchunked_long_read_disk_keeps_its_cram_output_estimate(
+    tmp_path, monkeypatch, split_scratch
+):
+    out, scratch, disk = _2783_chunked_disk(
+        tmp_path, monkeypatch, split_scratch=split_scratch, chunked=False
+    )
+    cram = 194_400_000_000
+    assert disk == (
+        [(str(out), cram), (str(scratch), _2783_SPILL)]
+        if split_scratch
+        else [(str(out), _2783_SPILL + cram)]
+    )
+
+
+def test_long_read_new_alignment_uses_the_long_read_index_allowance_2870(tmp_path):
+    out = str(tmp_path / "x_aligned.bam")
+    output = 3 * 10**10
+    lengths = (248_956_422,)
+    _, long_read = new_alignment(out, output, atomic=False, long_read_lengths=lengths)
+    _, short_read = new_alignment(out, output, atomic=False)
+    assert long_read.bytes == long_read_index_bytes(output, lengths) == 6 * 10**7
+    assert short_read.bytes == alignment_index_bytes(output) == 3 * 10**8
+
+
+@pytest.mark.parametrize(
+    ("preset", "output_format"),
+    [("map-ont", "BAM"), ("sr", "BAM"), ("map-ont", "CRAM")],
+)
+def test_dry_run_index_allowance_matches_the_estimator_2870(
+    tmp_path, preset, output_format
+):
+    """#2870 review: the dry-run chose the long-read index allowance by
+    platform, so --platform ont --preset sr planned 1/500 while the estimator
+    kept 1/100. Both now select by aligner, preset and output format."""
+    reads = tmp_path / "ont.cram"
+    with reads.open("wb") as handle:
+        handle.truncate(10**9)
+    ref = tmp_path / "ref.fa"
+    ref.write_bytes(b"")
+    Path(f"{ref}.fai").write_text("chr1\t248956422\t0\t60\t61\n", encoding="utf-8")
+    estimate = estimate_resources(
+        "realign", input_paths=[str(reads)], output_dir=str(tmp_path),
+        reference=str(ref), aligner="minimap2", preset=preset,
+        output_format=output_format,
+    )  # fmt: skip
+    [disk] = [disk for disk in estimate.resources[1:] if disk.paths]
+    output = disk.components["output"]
+    lengths = long_read_index_lengths("minimap2", preset, output_format, str(ref))
+    assert index_allowance(output, lengths) == disk.components["indexes"]
+    assert (lengths is not None) == (preset != "sr" and output_format == "BAM")
+
+
+# Upper margins over measured assembly and mapping spills: the larger observed
+# estimate/measured ratio of #2838's HG002 slice (assembly 1.41x) and #2870's
+# HG003 slice (assembly 3.37x, mapping 2.98x), plus about 1% slack.
+_ASSEMBLY_SPILL_MARGIN = 3.4
+_MAPPING_SPILL_MARGIN = 3.0
+# #2838's largest level-1 group held 369,774,049 of 3,188,073,744 group bytes
+# (saved group sizes; its plan.contigs wasn't archived, so the input share is
+# approximated by the group share). Each contig here is a group of its own.
+_2898_LARGEST_GROUP = 369_774_049
+_2898_PLAN = ChunkPlan(
+    [],
+    [1],
+    {
+        "c0": _2898_LARGEST_GROUP,
+        **{f"c{n}": (3_188_073_744 - _2898_LARGEST_GROUP) // 9 for n in range(1, 10)},
+    },
+)
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes"),
+    [("slice.bam", 2_080_508_963), ("slice.cram", 1_150_647_117)],
+)
+def test_2898_assembly_reserves_the_measured_largest_group_spill(
+    tmp_path, monkeypatch, input_name, input_bytes
+):
+    # #2838 source: wt-2838-final/out/2838/representative/assemble-disk.json
+    # and comparison.json: 547,480,474 B of assembly spills (50 ms samples,
+    # samtools sort -@1 -m16M). Scaling the whole slice's spill, merge
+    # allowance included, by the group's share reserved about 0.44-0.45 GB.
+    source = tmp_path / input_name
+    source.touch()
+    Volumes(monkeypatch).sizes[source] = input_bytes
+    _, (_, assembly_spill) = realign_resources._long_read_disk(
+        str(source),
+        output_format="BAM",
+        threads="1",
+        memory="16M",
+        plan=_2898_PLAN,
+        sequences=[(f"c{n}", 100) for n in range(10)],
+    ).chunk_phases
+    measured = 547_480_474
+    assert measured <= assembly_spill <= measured * _ASSEMBLY_SPILL_MARGIN
+
+
+# #2870's HG003 ONT verification: ten 500 kb windows on chr2, chr6, chr11,
+# chr17 and chrX streamed into a 167,941,209 B BAM; plan.contigs as planned.
+_HG003_PLAN = ChunkPlan(
+    [],
+    [56_338_162, 59_888_940, 51_703_646],
+    {
+        "chr2": 38_771_901,
+        "chr6": 35_119_201,
+        "chr11": 37_649_441,
+        "chr17": 37_254_529,
+        "chrX": 19_135_676,
+    },
+)
+_GRCH38_PRIMARY = (
+    ("chr1", 248_956_422), ("chr2", 242_193_529), ("chr3", 198_295_559),
+    ("chr4", 190_214_555), ("chr5", 181_538_259), ("chr6", 170_805_979),
+    ("chr7", 159_345_973), ("chr8", 145_138_636), ("chr9", 138_394_717),
+    ("chr10", 133_797_422), ("chr11", 135_086_622), ("chr12", 133_275_309),
+    ("chr13", 114_364_328), ("chr14", 107_043_718), ("chr15", 101_991_189),
+    ("chr16", 90_338_345), ("chr17", 83_257_441), ("chr18", 80_373_285),
+    ("chr19", 58_617_616), ("chr20", 64_444_167), ("chr21", 46_709_983),
+    ("chr22", 50_818_468), ("chrX", 156_040_895), ("chrY", 57_227_415),
+)  # fmt: skip
+
+
+def test_2898_assembly_and_mapping_spills_bound_the_hg003_slice(tmp_path, monkeypatch):
+    # #2870 source: out/2870/verify-hg003/{plan.json,peaks.json,comparison.json}
+    # (50 ms samples, samtools sort -@1 -m16M, at 59c3ae91c). The largest
+    # group, chr2's (input share 0.23088), spilled 39,253,510 B; the largest
+    # group spill was chr11's 39,283,545 B; chunk 1 spilled 68,558,392 B.
+    # The whole input's spill is below the merge cap here, so the per-group
+    # reservation equals the pre-#2898 share-scaled one.
+    source = tmp_path / "slice.bam"
+    source.touch()
+    Volumes(monkeypatch).sizes[source] = 167_941_209
+    (_, mapping_spill), (_, assembly_spill) = realign_resources._long_read_disk(
+        str(source),
+        output_format="BAM",
+        threads="1",
+        memory="16M",
+        plan=_HG003_PLAN,
+        sequences=list(_GRCH38_PRIMARY),
+    ).chunk_phases
+    assert 39_283_545 <= assembly_spill <= 39_253_510 * _ASSEMBLY_SPILL_MARGIN
+    assert 68_558_392 <= mapping_spill <= 68_558_392 * _MAPPING_SPILL_MARGIN

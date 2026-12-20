@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+  import { pollWhileVisible } from "../poll-visible.ts";
   import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
@@ -98,26 +99,17 @@
     if (!id || refreshJob < 0 || untrack(() => terminal)) return;
     const jobId = id;
     const requestKey = key;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const update = async () => {
+    return pollWhileVisible(async (signal) => {
       try {
-        const value = await readJob(jobId, controller.signal);
-        if (controller.signal.aborted) return;
+        const value = await readJob(jobId, signal);
+        if (signal.aborted) return null;
         runs.set(requestKey, { state: "submitted", id: jobId, job: value });
-        if (!isTerminal(value))
-          timer = setTimeout(() => {
-            void update();
-          }, 2_000);
+        return isTerminal(value) ? null : 2_000;
       } catch {
-        if (!controller.signal.aborted) watchError = true;
+        if (!signal.aborted) watchError = true;
+        return null;
       }
-    };
-    void update();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+    }, 2_000);
   });
 
   function resetPlan() {

@@ -47,18 +47,22 @@ from .analysis_downloads import input_header_build
 from .reference_resources import resource_download_files
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
-    from wgsextract_cli.api._ref_genomes import (
-        RefGetParams,
-        RefStatusParams,
-    )
-    from wgsextract_cli.api._ref_resources import (
-        RefGnomadParams,
-        RefSpliceaiParams,
-    )
-    from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
-    from wgsextract_cli.api._specs.extract import CallYParams
+    from wgsextract_cli.api._specs.annotate import (
+        AnnotateChainParams,
+        AnnotateCustomParams,
+        AnnotateGnomadSvParams,
+    )
+    from wgsextract_cli.api._specs.call import CallYParams
+    from wgsextract_cli.api._specs.call_variants import (
+        VcfClair3Params,
+        VcfDeepvariantParams,
+    )
+    from wgsextract_cli.api._specs.data import (
+        DataCheckParams,
+        DataGetParams,
+        DataStatusParams,
+    )
     from wgsextract_cli.api._specs.health import (
         HealthAcmgParams,
         HealthPgsParams,
@@ -70,21 +74,10 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.reads import ExtractRegionParams
     from wgsextract_cli.api._specs.ref import (
-        RefGeneMapParams,
-        RefGnomadSvParams,
-        RefSomalierParams,
+        RefGetParams,
+        RefStatusParams,
     )
-    from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
     from wgsextract_cli.api._specs.workflow import WorkflowRunParams
-    from wgsextract_cli.api.vcf_specs.annotations import (
-        AnnotateChainParams,
-        AnnotateGnomadSvParams,
-    )
-    from wgsextract_cli.api.vcf_specs.calling import (
-        VcfClair3Params,
-        VcfDeepvariantParams,
-    )
-    from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
     from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 
 
@@ -94,28 +87,20 @@ def _mygenomes_library_for(library: Path | None) -> Path:
 
 _MANAGED_TRACK_COMMANDS = frozenset(
     {
-        "ref gtex",
-        "ref regulatory",
         "annotate gtex",
         "annotate regulatory",
     }
 )
-_STAGED_ANNOTATION_INSTALLER_COMMANDS = frozenset(
+_STAGED_ANNOTATION_DATASETS = frozenset({"alphamissense", "clinvar", "revel"})
+_CATALOG_INSTALLER_DATASETS = _STAGED_ANNOTATION_DATASETS | frozenset(
     {
-        "ref alphamissense",
-        "ref clinvar",
-        "ref revel",
-    }
-)
-_CATALOG_INSTALLER_COMMANDS = _STAGED_ANNOTATION_INSTALLER_COMMANDS | frozenset(
-    {
-        "ref bootstrap",
-        "ref cadd",
-        "ref dbsnp",
-        "ref gerp",
-        "ref pharmgkb",
-        "ref phylop",
-        "ref spliceai",
+        "bootstrap",
+        "cadd",
+        "dbsnp",
+        "gerp",
+        "pharmgkb",
+        "phylop",
+        "spliceai",
     }
 )
 
@@ -148,18 +133,14 @@ CHECKSUM_OPERATIONS = frozenset(
     cmd.replace(" ", "/")
     for cmd in (
         *_MANAGED_TRACK_COMMANDS,
-        *_CATALOG_INSTALLER_COMMANDS,
         *_GENE_LOOKUP_COMMANDS,
         *_INDEXED_ANNOTATION_COMMANDS,
-        "ref acmg-data",
-        "ref gnomad",
-        "ref gene-map",
+        "data get",
+        "data check",
+        "data status",
         "ref get",
-        "ref gnomad-sv",
-        "ref somalier",
         "ref status",
         "library examples",
-        "ref ybrowse",
         "workflow run",
         "ancestry relate",
         "call y",
@@ -175,8 +156,6 @@ CHECKSUM_OPERATIONS = frozenset(
         "annotate custom",
         "annotate gnomad-sv",
         "call small",
-        "vep download",
-        "vep verify",
     )
 )
 
@@ -490,7 +469,7 @@ def _genome_checksum_paths(params: RefGetParams) -> Iterator[Path]:
             yield manifest_path(genome_source_manifest_key(library, fasta.name, url))
 
 
-def _gene_map_checksum_paths(params: RefGeneMapParams) -> Iterator[Path]:
+def _gene_map_checksum_paths(params: DataGetParams) -> Iterator[Path]:
     from wgsextract_cli.core.gene_map import GENE_MAP_URLS, gene_map_source
     from wgsextract_cli.core.ref_library.layout import downloads_dir
 
@@ -783,7 +762,7 @@ def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
 
 def _y_input_build(path: Path) -> str | None:
     """Return hg19, hg38 or t2t from a local input's Y contig length, or None."""
-    from wgsextract_cli.commands._extract_poz import y_build
+    from wgsextract_cli.commands.reads._poz import y_build
     from wgsextract_cli.core.alignment.cram_header import read_cram_header
     from wgsextract_cli.core.artifact_facts import header_lengths, read_header
     from wgsextract_cli.core.y_contigs import primary_y
@@ -819,7 +798,7 @@ def _y_input_build(path: Path) -> str | None:
     return y_build(lengths, chr_y)
 
 
-def _ybrowse_install_paths(params: RefYbrowseParams) -> Iterator[tuple[str, Path]]:
+def _ybrowse_install_paths(params: DataGetParams) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core import ybrowse_grch37
     from wgsextract_cli.core.paths import append_suffix
     from wgsextract_cli.core.ref_library.assets import (
@@ -827,8 +806,6 @@ def _ybrowse_install_paths(params: RefYbrowseParams) -> Iterator[tuple[str, Path
         reference_genomes_dir,
     )
 
-    if params.delete:
-        return
     library = params.library()
     if params.snapshot is not None:
         yield "snapshot", params.snapshot
@@ -923,10 +900,33 @@ def _call_ybrowse_paths(
 
 
 def _status_checksum_paths(
-    params: RefStatusParams, report_unconfirmed: Callable[[Path], None]
+    params: RefStatusParams | DataStatusParams,
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.commands.ref.managed_resources import BUILDS
+    from wgsextract_cli.core import acmg_data, dbsnp
+    from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
+    from wgsextract_cli.core.ref_library.assets import resolve_status_library
+
+    if params.inventory_only:
+        return
+    library = resolve_status_library(params.ref)
+    for assembly in BUILDS:
+        if database := dbsnp.find_dbsnp_sqlite(library, assembly):
+            yield "ref", database
+        yield "ref", Path(library, "ybrowse", assembly, "current.json")
+    configured_sa = settings.get("acmg_sa_dir")
+    sa_dir = acmg_data.acmg_sa_dir(
+        library,
+        configured_sa if isinstance(configured_sa, str) and configured_sa else None,
+    )
+    if sa_dir is not None:
+        yield "ref", sa_dir / ACMG_MANIFEST
+
+
+def _data_check_checksum_paths(
+    params: DataCheckParams, report_unconfirmed: Callable[[Path], None]
 ) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.commands.ref.managed_resources import (
-        BUILDS,
         annotation_verification_files,
     )
     from wgsextract_cli.core import ancestry_reference, dbsnp
@@ -939,32 +939,43 @@ def _status_checksum_paths(
     from wgsextract_cli.core.microarray.targets import genome_wide_target_path
     from wgsextract_cli.core.ref_library.assets import resolve_status_library
 
-    kind, build, release = (
-        params.verify_resource,
-        params.resource_build,
-        params.resource_release,
-    )
-    if (not kind and params.inventory_only) or (
-        kind and release is not None and kind != "gnomad"
-    ):
+    kind = params.dataset
+    build = params.effective_build("hg38")
+    release = params.release
+    if kind == "vep":
+        if params.resolved_engine().name == "vep-rs":
+            yield from (
+                ("vep_cache", path)
+                for path in _vep_checksum_paths(params.version_dir())
+            )
+        return
+    if kind in {"gtex", "regulatory"}:
+        yield from params.implied_paths()
+        return
+    if kind == "acmg-data":
+        yield from _acmg_paths(params)
+        return
+    if kind == "gnomad" and params.build is None and release is not None:
+        if release == "2.1.1":
+            from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            for assembly in GNOMAD_URLS:
+                target = download_path(params.library(), f"gnomad_{assembly}.vcf.bgz")
+                if _candidate(target) and _candidate(Path(f"{target}.tbi")):
+                    yield from _indexed_verification_paths("ref", target)
+        else:
+            from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            target = download_path(params.library(), GNOMAD_AF_TABLE)
+            if _candidate(target):
+                yield "ref", target
+        return
+    if release is not None and kind != "gnomad":
         return
     library = resolve_status_library(params.ref)
-    if not kind:
-        from wgsextract_cli.core import acmg_data
-        from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
-
-        for assembly in BUILDS:
-            if database := dbsnp.find_dbsnp_sqlite(library, assembly):
-                yield "ref", database
-            yield "ref", Path(library, "ybrowse", assembly, "current.json")
-        configured_sa = settings.get("acmg_sa_dir")
-        sa_dir = acmg_data.acmg_sa_dir(
-            library,
-            configured_sa if isinstance(configured_sa, str) and configured_sa else None,
-        )
-        if sa_dir is not None:
-            yield "ref", sa_dir / ACMG_MANIFEST
-    elif kind == "gene-map":
+    if kind == "gene-map":
         if path := gene_map_path(library, build):
             yield "ref", path
             yield "ref", manifest_path(path)
@@ -998,6 +1009,8 @@ def _status_checksum_paths(
         yield "ref", ancestry_reference.path(library)
         yield "ref", ancestry_reference.regions_path(library)
         yield "ref", ancestry_reference.painting_path(library)
+    elif kind == "somalier":
+        yield from _ref_somalier_paths(params)
     else:
         try:
             for track, _ in annotation_verification_files(
@@ -1009,10 +1022,10 @@ def _status_checksum_paths(
                 else:
                     yield from _indexed_verification_paths("ref", track)
         except WGSExtractError:
-            return  # Verification reports invalid selections and missing tracks.
+            return
 
 
-def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
+def _acmg_paths(params: DataGetParams | DataCheckParams) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core import _acmg_data_plan as plan
     from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
     from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
@@ -1021,7 +1034,7 @@ def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
     yield "sa_dir", databases / ACMG_MANIFEST
     for flag in REGION_FLAGS:
         yield "sa_dir", databases / region_name(flag)
-    if params.dry_run:
+    if getattr(params, "dry_run", False):
         return
     root = plan.folder(library)
     gff3 = root / plan.GFF3_NAME.format(release=params.ensembl_release)
@@ -1124,10 +1137,12 @@ def _somalier_input_sites_key(path: Path) -> tuple[str, bool] | None:
     from wgsextract_cli.core.alignment.cram_header import read_cram_header
     from wgsextract_cli.core.artifact_facts import read_header
     from wgsextract_cli.core.builds import build_from_chr1_length
-    from wgsextract_cli.core.raw.reader import is_cfasta_path
+    from wgsextract_cli.core.raw.reader import is_consensus_fasta_path
     from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 
-    if not (_candidate(path) and online_only.may_read(path)) or is_cfasta_path(path):
+    if not (_candidate(path) and online_only.may_read(path)) or is_consensus_fasta_path(
+        path
+    ):
         return None
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
@@ -1197,11 +1212,11 @@ def _ancestry_relate_paths(params: AncestryRelateParams) -> Iterator[tuple[str, 
         yield from (("ref", path) for path in _somalier_ancestry_paths(base))
 
 
-def _ref_somalier_paths(params: RefSomalierParams) -> Iterator[tuple[str, Path]]:
+def _ref_somalier_paths(
+    params: DataGetParams | DataCheckParams,
+) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core import somalier_resources
 
-    if params.delete:
-        return
     base = somalier_resources.folder(str(params.library()))
     for resource in (*somalier_resources.SITES.values(), somalier_resources.LABELS):
         yield from (
@@ -1244,187 +1259,235 @@ def _vep_checksum_paths(version: Path) -> Iterator[Path]:
         yield from (version / name for _, name in entries)
 
 
-def reference_checksum_paths(
-    params: Params,
-    *,
-    report_unconfirmed: Callable[[Path], None],
-    report_unconfirmed_annotation: Callable[[Path], None],
+_ChecksumPathHandler = Callable[
+    [Params, Callable[[Path], None], Callable[[Path], None]],
+    Iterator[tuple[str, Path]],
+]
+
+
+def _catalog_installer_checksum_paths(
+    get_params: DataGetParams,
 ) -> Iterator[tuple[str, Path]]:
-    """Pairs of approval field and exact path; callers still apply path scope."""
-    if params.COMMAND == "call small" and hasattr(params, "backend_params"):
-        params = cast(Any, params).backend_params()
-    cmd = params.COMMAND
-    if cmd == "workflow run":
-        yield from _analyze_annotation_paths(cast("WorkflowRunParams", params))
-    elif cmd == "annotate custom":
-        yield from _custom_annotation_paths(
-            cast("AnnotateCustomParams", params), report_unconfirmed_annotation
-        )
-    elif cmd == "annotate chain":
-        yield from _indexed_annotation_paths(cast("_VcfFileParams", params))
-        yield from params.implied_paths()
-    elif cmd in _INDEXED_ANNOTATION_COMMANDS and hasattr(params, "vcf_input"):
-        yield from _indexed_annotation_paths(cast("_VcfFileParams", params))
-    elif cmd in _MANAGED_TRACK_COMMANDS:
-        yield from params.implied_paths()
-    elif cmd == "methylation regions":
-        yield from (
-            entry for entry in params.implied_paths() if entry[0] == "annotation"
-        )
-    elif cmd == "ref get":
-        yield from (
-            ("ref", path)
-            for path in _genome_checksum_paths(cast("RefGetParams", params))
-        )
-    elif cmd == "ref gene-map" and not getattr(params, "delete", False):
-        yield from (
-            ("ref", path)
-            for path in _gene_map_checksum_paths(cast("RefGeneMapParams", params))
-        )
-    elif cmd == "ref status":
-        yield from _status_checksum_paths(
-            cast("RefStatusParams", params), report_unconfirmed
-        )
-    elif cmd == "ref ybrowse":
-        yield from _ybrowse_install_paths(cast("RefYbrowseParams", params))
-    elif cmd == "lineage y-private":
-        yield from _y_private_ybrowse_paths(cast("YPrivateParams", params))
-    elif cmd in {"call y", "reads region"} and getattr(params, "ybrowse", False):
-        yield from _call_ybrowse_paths(
-            cast("CallYParams | ExtractRegionParams", params)
-        )
-    elif cmd in _CATALOG_INSTALLER_COMMANDS:
-        from wgsextract_cli.core.annotation_resources import annotation_source_key
+    from wgsextract_cli.core.annotation_resources import annotation_source_key
 
-        for url, path in resource_download_files(params):
-            yield from (("ref", item) for item in _download_paths(path, url))
-            if cmd in _STAGED_ANNOTATION_INSTALLER_COMMANDS:
-                yield "ref", manifest_path(annotation_source_key(path))
-            if (
-                cmd in {"ref cadd", "ref dbsnp"}
-                and _candidate(path)
-                and _candidate(Path(f"{path}.tbi"))
-            ):
-                yield from _indexed_verification_paths("ref", path)
-        if cmd == "ref spliceai" and not getattr(params, "delete", False):
-            # The hg19 track is installed from a manual copy, not a download.
-            from wgsextract_cli.core.ref_library.layout import download_path
-
-            sp_params = cast("RefSpliceaiParams", params)
-            manual = download_path(sp_params.library(), "spliceai_hg19.vcf.gz")
-            if _candidate(manual):
-                yield "ref", manual
-                yield "ref", manifest_path(manual)
-    elif cmd == "ref gnomad" and not getattr(params, "delete", False):
-        gn_params = cast("RefGnomadParams", params)
-        if gn_params.release == "2.1.1":
-            from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
-            from wgsextract_cli.core.ref_library.layout import download_path
-
-            for assembly, url in GNOMAD_URLS.items():
-                target = download_path(
-                    gn_params.library(), f"gnomad_{assembly}.vcf.bgz"
-                )
-                if gn_params.download:
-                    yield from (("ref", path) for path in _download_paths(target, url))
-                elif _candidate(target) and _candidate(Path(f"{target}.tbi")):
-                    yield from _indexed_verification_paths("ref", target)
-        elif gn_params.download:
-            yield from gn_params.implied_paths()
-        else:
-            from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE
-            from wgsextract_cli.core.ref_library.layout import download_path
-
-            target = download_path(gn_params.library(), GNOMAD_AF_TABLE)
-            if _candidate(target):
-                yield "ref", target
-    elif (
-        cmd == "library examples"
-        and getattr(params, "test_genome", False)
-        and not getattr(params, "delete", False)
-    ):
-        from wgsextract_cli.core import mini_genome
-
-        tg_params = cast("LibraryExamplesParams", params)
-        datasets = _mygenomes_library_for(tg_params.mygenomes_library)
-        yield "mygenomes_library", mini_genome.folder(datasets) / "manifest.json"
-        if tg_params.install:
-            yield from (
-                ("mygenomes_library", path)
-                for path in _download_paths(
-                    mini_genome.archive(datasets), mini_genome.URL
-                )
-            )
-    elif cmd == "health pgs":
-        from wgsextract_cli.core.pgs_reference import select_pgs_ids
-
-        filled = with_config_defaults(cast("HealthPgsParams", params))
-        if not filled.scoring_file and not filled.download:
-            pgs_dir = (filled.outdir or filled.input.parent) / "pgs_catalog"
-            for pgs_id in select_pgs_ids(
-                pgs_id=filled.pgs_id,
-                pgs_ids=filled.pgs_ids,
-                trait=filled.trait,
-                strict=False,
-            ):
-                yield "outdir", pgs_dir / f"{pgs_id}.json"
-                yield "outdir", pgs_dir / f"{pgs_id}_{filled.build}.txt.gz"
-    elif cmd == "ref acmg-data":
-        yield from _acmg_paths(cast("RefAcmgDataParams", params))
-    elif cmd == "health acmg":
-        yield from _health_acmg_paths(cast("HealthAcmgParams", params))
-    elif cmd == "ancestry relate":
-        yield from _ancestry_relate_paths(cast("AncestryRelateParams", params))
-    elif cmd == "ref somalier":
-        yield from _ref_somalier_paths(cast("RefSomalierParams", params))
-    elif cmd == "health target-cnv" and getattr(params, "download", False):
-        from wgsextract_cli.api._specs._target_cnv_data import (
-            ASSEMBLIES,
-            giab_tracks,
-            mask_cache,
-        )
-
-        cnv_params = cast("HealthTargetCnvParams", params)
-        build = canonical_build(input_header_build(cnv_params.input))
-        cache = mask_cache()
-        for candidate in (build,) if build in ASSEMBLIES else ASSEMBLIES:
-            assert candidate is not None
-            for name, _, _ in giab_tracks(candidate):
-                path = cache / name
-                yield "ref", path
-                yield "ref", manifest_path(path)
-                yield from (("ref", staged) for staged in partial_paths(path))
-    elif cmd == "health pgx":
-        from wgsextract_cli.core.pharmcat_resources import (
-            REFERENCE_ARCHIVE,
-            REFERENCE_FILES,
-        )
-
-        pgx_params = cast("HealthPgxParams", params)
-        directory = pgx_params.pharmcat_dir
-        if directory is None and (
-            root := library_roots(pgx_params.ref).resource_root("pharmcat")
+    ds = get_params.dataset
+    for url, path in resource_download_files(get_params):
+        yield from (("ref", item) for item in _download_paths(path, url))
+        if ds in _STAGED_ANNOTATION_DATASETS:
+            yield "ref", manifest_path(annotation_source_key(path))
+        if (
+            ds in {"cadd", "dbsnp"}
+            and _candidate(path)
+            and _candidate(Path(f"{path}.tbi"))
         ):
-            directory = Path(root, "pharmcat")
-        if directory is not None:
-            files = [directory / name for name in REFERENCE_FILES]
-            if all(path.is_file() for path in files):
-                yield from (("pharmcat_dir", path) for path in files)
-            # An incomplete (including a damaged) index set can fall back to
-            # the retained archive. Planning does not read the indexes.
-            archive = directory / REFERENCE_ARCHIVE
-            yield "pharmcat_dir", archive
-            yield "pharmcat_dir", manifest_path(archive)
-            yield from (("pharmcat_dir", staged) for staged in partial_paths(archive))
-    elif cmd == "call small" and type(params).__name__ == "VcfClair3Params":
+            yield from _indexed_verification_paths("ref", path)
+    if ds == "spliceai":
+        # The hg19 track is installed from a manual copy, not a download.
+        from wgsextract_cli.core.ref_library.layout import download_path
+
+        manual = download_path(get_params.library(), "spliceai_hg19.vcf.gz")
+        if _candidate(manual):
+            yield "ref", manual
+            yield "ref", manifest_path(manual)
+
+
+def _data_gnomad_checksum_paths(
+    get_params: DataGetParams,
+) -> Iterator[tuple[str, Path]]:
+    if get_params.effective_release() == "2.1.1":
+        from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
+        from wgsextract_cli.core.ref_library.layout import download_path
+
+        for assembly, url in GNOMAD_URLS.items():
+            target = download_path(get_params.library(), f"gnomad_{assembly}.vcf.bgz")
+            yield from (("ref", path) for path in _download_paths(target, url))
+    else:
+        yield from get_params.implied_paths()
+
+
+def _data_gnomad_sv_checksum_paths(
+    get_params: DataGetParams,
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core import gnomad_sv
+
+    directory = gnomad_sv.folder(library_roots(get_params.ref).root)
+    build = get_params.build
+    source = get_params.effective_source()
+    for catalogue in gnomad_sv.CATALOGUES.values():
+        if (build and catalogue.build != build) or (
+            source and catalogue.source != source
+        ):
+            continue
+        table = directory / catalogue.table
+        yield "ref", table
+        yield "ref", gnomad_sv.receipt_path(table)
+        yield from (("ref", index) for index in annotation_index_paths(table))
+        for pinned, part, stamp, download in gnomad_sv.part_paths(directory, catalogue):
+            yield "ref", part
+            yield "ref", stamp
+            yield from (("ref", item) for item in _download_paths(download, pinned.url))
+
+
+def _data_vep_checksum_paths(
+    get_params: DataGetParams,
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.vep_engines import VEP_MIRRORS
+    from wgsextract_cli.core.vep_rs_sources import (
+        staged_verification_paths_for,
+    )
+
+    engine = get_params.resolved_engine()
+    if get_params.assembly not in engine.assemblies:
+        return
+    if engine.name == "vep-rs":
+        yield from (
+            ("vep_cache", path)
+            for path in staged_verification_paths_for(
+                species=get_params.species,
+                vep_version=get_params.vep_version,
+                assembly=get_params.assembly,
+                variations=get_params.variations,
+                version_dir=get_params.version_dir(),
+                mirror=VEP_MIRRORS[get_params.mirror],
+            )
+        )
+    else:
+        for _, destination in resource_download_files(get_params):
+            yield "vep_cache", manifest_path(destination)
+            yield from (("vep_cache", staged) for staged in partial_paths(destination))
+
+
+def _data_get_checksum_paths(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    get_params = cast("DataGetParams", params)
+    ds = get_params.dataset
+    if ds in {"gtex", "regulatory"}:
+        yield from get_params.implied_paths()
+    elif ds == "gene-map":
+        yield from (("ref", path) for path in _gene_map_checksum_paths(get_params))
+    elif ds == "ybrowse":
+        yield from _ybrowse_install_paths(get_params)
+    elif ds in _CATALOG_INSTALLER_DATASETS:
+        yield from _catalog_installer_checksum_paths(get_params)
+    elif ds == "gnomad":
+        yield from _data_gnomad_checksum_paths(get_params)
+    elif ds == "acmg-data":
+        yield from _acmg_paths(get_params)
+    elif ds == "somalier":
+        yield from _ref_somalier_paths(get_params)
+    elif ds == "gnomad-sv":
+        yield from _data_gnomad_sv_checksum_paths(get_params)
+    elif ds == "vep":
+        yield from _data_vep_checksum_paths(get_params)
+
+
+def _library_examples_checksum_paths(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    if not getattr(params, "test_genome", False) or getattr(params, "delete", False):
+        return
+    from wgsextract_cli.core import mini_genome
+
+    tg_params = cast("LibraryExamplesParams", params)
+    datasets = _mygenomes_library_for(tg_params.mygenomes_library)
+    yield "mygenomes_library", mini_genome.folder(datasets) / "manifest.json"
+    if tg_params.install:
+        yield from (
+            ("mygenomes_library", path)
+            for path in _download_paths(mini_genome.archive(datasets), mini_genome.URL)
+        )
+
+
+def _health_pgs_checksum_paths(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.pgs_reference import select_pgs_ids
+
+    filled = with_config_defaults(cast("HealthPgsParams", params))
+    if not filled.scoring_file and not filled.download:
+        pgs_dir = (filled.outdir or filled.input.parent) / "pgs_catalog"
+        for pgs_id in select_pgs_ids(
+            pgs_id=filled.pgs_id,
+            pgs_ids=filled.pgs_ids,
+            trait=filled.trait,
+            strict=False,
+        ):
+            yield "outdir", pgs_dir / f"{pgs_id}.json"
+            yield "outdir", pgs_dir / f"{pgs_id}_{filled.build}.txt.gz"
+
+
+def _health_target_cnv_checksum_paths(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    if not getattr(params, "download", False):
+        return
+    from wgsextract_cli.api._specs._target_cnv_data import (
+        ASSEMBLIES,
+        giab_tracks,
+        mask_cache,
+    )
+
+    cnv_params = cast("HealthTargetCnvParams", params)
+    build = canonical_build(input_header_build(cnv_params.input))
+    cache = mask_cache()
+    for candidate in (build,) if build in ASSEMBLIES else ASSEMBLIES:
+        assert candidate is not None
+        for name, _, _ in giab_tracks(candidate):
+            path = cache / name
+            yield "ref", path
+            yield "ref", manifest_path(path)
+            yield from (("ref", staged) for staged in partial_paths(path))
+
+
+def _health_pgx_checksum_paths(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.pharmcat_resources import (
+        REFERENCE_ARCHIVE,
+        REFERENCE_FILES,
+    )
+
+    pgx_params = cast("HealthPgxParams", params)
+    pgx_dir = pgx_params.pharmcat_dir
+    if pgx_dir is None and (
+        root := library_roots(pgx_params.ref).resource_root("pharmcat")
+    ):
+        pgx_dir = Path(root, "pharmcat")
+    if pgx_dir is not None:
+        files = [pgx_dir / name for name in REFERENCE_FILES]
+        if all(path.is_file() for path in files):
+            yield from (("pharmcat_dir", path) for path in files)
+        # An incomplete (including a damaged) index set can fall back to
+        # the retained archive. Planning does not read the indexes.
+        archive = pgx_dir / REFERENCE_ARCHIVE
+        yield "pharmcat_dir", archive
+        yield "pharmcat_dir", manifest_path(archive)
+        yield from (("pharmcat_dir", staged) for staged in partial_paths(archive))
+
+
+def _call_small_checksum_paths(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    params_cls = type(params).__name__
+    if params_cls == "VcfClair3Params":
         yield from (
             ("model", path) for path in _clair3_paths(cast("VcfClair3Params", params))
         )
-    elif (
-        cmd == "call small"
-        and type(params).__name__ == "VcfDeepvariantParams"
-        and not getattr(params, "checkpoint", None)
-    ):
+        return
+    if params_cls == "VcfDeepvariantParams" and not getattr(params, "checkpoint", None):
         from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import (
             explicit_model_type,
         )
@@ -1444,82 +1507,140 @@ def reference_checksum_paths(
                 if selection is None or selection == model:
                     for filename in native_deepvariant.WEIGHTS_SHA256[model]:
                         yield "model", Path(folder).expanduser() / filename
-    elif cmd in {"ref gnomad-sv", "annotate gnomad-sv"}:
-        from wgsextract_cli.core import gnomad_sv
 
-        if cmd == "ref gnomad-sv":
-            ref_sv = cast("RefGnomadSvParams", params)
-            if ref_sv.delete:
-                return
-            build = ref_sv.build
-            source = ref_sv.source
-            ref_path = ref_sv.ref
-        else:
-            ann_sv = cast("AnnotateGnomadSvParams", params)
-            for field, table in (
-                ("gnomad_sv_file", ann_sv.gnomad_sv_file),
-                ("gnomad_lr_file", ann_sv.gnomad_lr_file),
-            ):
-                if table is not None:
-                    yield from _annotation_paths(field, table)
-            sample = ann_sv.vcf_input or ann_sv.input
-            build = canonical_build(input_header_build(sample)) if sample else None
-            source = None
-            ref_path = ann_sv.ref
-        directory = gnomad_sv.folder(library_roots(ref_path).root)
-        for catalogue in gnomad_sv.CATALOGUES.values():
-            if (build and catalogue.build != build) or (
-                source and catalogue.source != source
-            ):
-                continue
-            table = directory / catalogue.table
-            yield "ref", table
-            yield "ref", gnomad_sv.receipt_path(table)
-            yield from (("ref", index) for index in annotation_index_paths(table))
-            if cmd == "ref gnomad-sv":
-                for pinned, part, stamp, download in gnomad_sv.part_paths(
-                    directory, catalogue
-                ):
-                    yield "ref", part
-                    yield "ref", stamp
-                    yield from (
-                        ("ref", item) for item in _download_paths(download, pinned.url)
-                    )
-    elif cmd == "vep download":
-        from wgsextract_cli.core.vep_engines import VEP_MIRRORS
-        from wgsextract_cli.core.vep_rs_sources import staged_verification_paths_for
 
-        vep_dl = cast("VepDownloadParams", params)
-        engine = vep_dl.resolved_engine()
-        if vep_dl.assembly not in engine.assemblies:
-            return
-        if engine.name == "vep-rs":
-            yield from (
-                ("vep_cache", path)
-                for path in staged_verification_paths_for(
-                    species=vep_dl.species,
-                    vep_version=vep_dl.vep_version,
-                    assembly=vep_dl.assembly,
-                    variations=vep_dl.variations,
-                    version_dir=vep_dl.version_dir(),
-                    mirror=VEP_MIRRORS[vep_dl.mirror],
-                )
-            )
-        else:
-            for _, destination in resource_download_files(vep_dl):
-                yield "vep_cache", manifest_path(destination)
-                yield from (
-                    ("vep_cache", staged) for staged in partial_paths(destination)
-                )
-    elif (
-        cmd == "vep verify"
-        and cast("VepVerifyParams", params).resolved_engine().name == "vep-rs"
+def _annotate_gnomad_sv_checksum_paths(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core import gnomad_sv
+
+    ann_sv = cast("AnnotateGnomadSvParams", params)
+    for field, sv_table in (
+        ("gnomad_sv_file", ann_sv.gnomad_sv_file),
+        ("gnomad_lr_file", ann_sv.gnomad_lr_file),
     ):
-        vep_ver = cast("VepVerifyParams", params)
-        yield from (
-            ("vep_cache", path) for path in _vep_checksum_paths(vep_ver.version_dir())
+        if sv_table is not None:
+            yield from _annotation_paths(field, sv_table)
+    sample = ann_sv.vcf_input or ann_sv.input
+    build = canonical_build(input_header_build(sample)) if sample else None
+    sv_dir = gnomad_sv.folder(library_roots(ann_sv.ref).root)
+    for catalogue in gnomad_sv.CATALOGUES.values():
+        if build and catalogue.build != build:
+            continue
+        sv_table = sv_dir / catalogue.table
+        yield "ref", sv_table
+        yield "ref", gnomad_sv.receipt_path(sv_table)
+        yield from (("ref", index) for index in annotation_index_paths(sv_table))
+
+
+def _indexed_annotation_handler(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    if hasattr(params, "vcf_input"):
+        yield from _indexed_annotation_paths(cast("_VcfFileParams", params))
+
+
+def _annotate_chain_handler(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    yield from _indexed_annotation_paths(cast("_VcfFileParams", params))
+    yield from params.implied_paths()
+
+
+def _managed_track_handler(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    yield from params.implied_paths()
+
+
+def _call_ybrowse_handler(
+    params: Params,
+    _report_unconfirmed: Callable[[Path], None],
+    _report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    if getattr(params, "ybrowse", False):
+        yield from _call_ybrowse_paths(
+            cast("CallYParams | ExtractRegionParams", params)
         )
-    elif cmd in _GENE_LOOKUP_COMMANDS:
-        yield from _gene_lookup_paths(params)
-    elif cmd == "lookup gene":
-        yield from _info_gene_transcript_paths(cast("LookupGeneParams", params))
+
+
+def _build_command_checksum_handlers() -> dict[str, _ChecksumPathHandler]:
+    handlers: dict[str, _ChecksumPathHandler] = {
+        "workflow run": lambda p, _r, _ra: _analyze_annotation_paths(
+            cast("WorkflowRunParams", p)
+        ),
+        "annotate custom": lambda p, _r, ra: _custom_annotation_paths(
+            cast("AnnotateCustomParams", p), ra
+        ),
+        "annotate chain": _annotate_chain_handler,
+        "methylation regions": lambda p, _r, _ra: (
+            entry for entry in p.implied_paths() if entry[0] == "annotation"
+        ),
+        "ref get": lambda p, _r, _ra: (
+            ("ref", path) for path in _genome_checksum_paths(cast("RefGetParams", p))
+        ),
+        "ref status": lambda p, _r, _ra: _status_checksum_paths(
+            cast("RefStatusParams | DataStatusParams", p)
+        ),
+        "data status": lambda p, _r, _ra: _status_checksum_paths(
+            cast("RefStatusParams | DataStatusParams", p)
+        ),
+        "data check": lambda p, r, _ra: _data_check_checksum_paths(
+            cast("DataCheckParams", p), r
+        ),
+        "data get": _data_get_checksum_paths,
+        "lineage y-private": lambda p, _r, _ra: _y_private_ybrowse_paths(
+            cast("YPrivateParams", p)
+        ),
+        "call y": _call_ybrowse_handler,
+        "reads region": _call_ybrowse_handler,
+        "library examples": _library_examples_checksum_paths,
+        "health pgs": _health_pgs_checksum_paths,
+        "health acmg": lambda p, _r, _ra: _health_acmg_paths(
+            cast("HealthAcmgParams", p)
+        ),
+        "ancestry relate": lambda p, _r, _ra: _ancestry_relate_paths(
+            cast("AncestryRelateParams", p)
+        ),
+        "health target-cnv": _health_target_cnv_checksum_paths,
+        "health pgx": _health_pgx_checksum_paths,
+        "call small": _call_small_checksum_paths,
+        "annotate gnomad-sv": _annotate_gnomad_sv_checksum_paths,
+        "lookup gene": lambda p, _r, _ra: _info_gene_transcript_paths(
+            cast("LookupGeneParams", p)
+        ),
+    }
+    for cmd in _INDEXED_ANNOTATION_COMMANDS:
+        handlers.setdefault(cmd, _indexed_annotation_handler)
+    for cmd in _MANAGED_TRACK_COMMANDS:
+        handlers.setdefault(cmd, _managed_track_handler)
+    for cmd in _GENE_LOOKUP_COMMANDS:
+        handlers.setdefault(cmd, lambda p, _r, _ra: _gene_lookup_paths(p))
+    return handlers
+
+
+_COMMAND_CHECKSUM_HANDLERS: dict[str, _ChecksumPathHandler] = (
+    _build_command_checksum_handlers()
+)
+
+
+def reference_checksum_paths(
+    params: Params,
+    *,
+    report_unconfirmed: Callable[[Path], None],
+    report_unconfirmed_annotation: Callable[[Path], None],
+) -> Iterator[tuple[str, Path]]:
+    """Pairs of approval field and exact path; callers still apply path scope."""
+    if params.COMMAND == "call small" and hasattr(params, "backend_params"):
+        params = cast(Any, params).backend_params()
+    handler = _COMMAND_CHECKSUM_HANDLERS.get(params.COMMAND)
+    if handler is not None:
+        yield from handler(params, report_unconfirmed, report_unconfirmed_annotation)

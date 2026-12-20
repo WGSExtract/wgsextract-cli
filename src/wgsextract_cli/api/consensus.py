@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+from wgsextract_cli.api._runtime import CancelToken, ProgressCallback, execute
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusApplyParams as ConsensusApplyParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusCompareParams as ConsensusCompareParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusDfastaParams as ConsensusDfastaParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusHfastaParams as ConsensusHfastaParams,
+)
+from wgsextract_cli.api._specs.consensus import ConsensusMtParams as ConsensusMtParams
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusPhaseParams as ConsensusPhaseParams,
+)
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusToGvcfParams as ConsensusToGvcfParams,
+)
 from wgsextract_cli.core.results import CommandResult
 
-from ._runtime import CancelToken, ProgressCallback, execute
-from ._specs.consensus import ConsensusCfastaParams as ConsensusCfastaParams
-from ._specs.consensus import ConsensusCompareParams as ConsensusCompareParams
-from ._specs.consensus import ConsensusPhaseParams as ConsensusPhaseParams
-from ._specs.consensus import ConsensusToGvcfParams as ConsensusToGvcfParams
-from ._specs.extract import ConsensusMtParams as ConsensusMtParams
-from .vcf_specs.files import ConsensusApplyParams as ConsensusApplyParams
 
 
 def mt(
@@ -21,7 +34,7 @@ def mt(
     check: bool = True,
 ) -> CommandResult:
     """Write the mitochondrial consensus FASTA (output role ``mt_fasta``)."""
-    from wgsextract_cli.commands.extract import run_mito_fasta
+    from wgsextract_cli.commands.consensus.mt import run_mito_fasta
 
     return execute(
         params, run_mito_fasta, progress=progress, cancel=cancel, check=check
@@ -55,6 +68,19 @@ def cfasta(
     return execute(params, run_to_fasta, progress=progress, cancel=cancel, check=check)
 
 
+def hfasta(
+    params: ConsensusHfastaParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Build a guaranteed-haploid consensus FASTA (``.hfna.gz``) for chrM or chrY."""
+    from wgsextract_cli.commands.consensus.hfasta import run_hfasta
+
+    return execute(params, run_hfasta, progress=progress, cancel=cancel, check=check)
+
+
 def to_gvcf(
     params: ConsensusToGvcfParams,
     *,
@@ -78,7 +104,7 @@ def compare(
     check: bool = True,
 ) -> CommandResult:
     """Compare two ``.cfa`` files, or a ``.cfa`` and a microarray RAW file."""
-    from wgsextract_cli.commands.raw_compare import run_raw_compare
+    from wgsextract_cli.commands.consensus.compare import run_raw_compare
 
     return execute(
         params, run_raw_compare, progress=progress, cancel=cancel, check=check
@@ -93,6 +119,6 @@ def phase(
     check: bool = True,
 ) -> CommandResult:
     """Phase a child ``.cfa`` into maternal and paternal haploid FASTAs."""
-    from wgsextract_cli.commands.raw_phase import run_raw_phase
+    from wgsextract_cli.commands.consensus.phase import run_raw_phase
 
     return execute(params, run_raw_phase, progress=progress, cancel=cancel, check=check)

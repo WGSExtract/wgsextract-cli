@@ -1,6 +1,7 @@
 <script lang="ts">
   import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
+  import CoverageBreadth from "../../CoverageBreadth.svelte";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
   import TermLink from "../../TermLink.svelte";
@@ -117,6 +118,7 @@
   <p>
     {message("next.ui.routes.sequencing.coverage-can-mean-either-average-depth")}
   </p>
+  <CoverageBreadth />
   <figure id="diagram-read-pileup" tabindex="-1" data-diagram="read-pileup" class="v2-diagram">
     <svg
       viewBox="0 0 360 510"

@@ -2,7 +2,7 @@ import logging
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import (
+from wgsextract_cli.api._specs.annotate import (
     AnnotateCaddParams,
     AnnotateGerpParams,
 )
@@ -14,8 +14,8 @@ from wgsextract_cli.commands.vcf.annotation_helpers import (
     resource,
     run_min_score_filter,
 )
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.commands.vcf.bigwig_scores import annotate_from_bigwig
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (

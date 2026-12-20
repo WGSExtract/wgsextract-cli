@@ -9,48 +9,35 @@ instantiating ``JobManager`` or touching ``owner.guard``.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
-import re
+import signal
 import sys
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, TextIO, TypedDict, cast
+from typing import Any, TextIO, TypedDict, cast
 
-from wgsextract_cli.api._network import DownloadParams
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._runtime import use_config
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.config import scoped_config, settings
+from wgsextract_cli.core.config import scoped_config
+from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
-from wgsextract_cli.core.network_options import NETWORK_MODES
-from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.ref_library.assets import configured_reference_library
-from wgsextract_cli.core.result_files import (
-    _FINGERPRINT_BLOCK,
-    FINGERPRINT_PREFIX,
-    FULL_FINGERPRINT_LIMIT,
-)
 from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
 from . import (
-    analysis_downloads,
-    coverage_results,
-    download_jobs,
     job_paths,
-    job_record,
-    job_rerun_plan,
-    library_lineage,
     library_scan_helper,
     library_variant_facts,
     online_only_approval,
+    plan_helper_coverage,
+    plan_helper_downloads,
+    plan_helper_rerun,
     preflight,
     queries,
-    reference_resources,
     working_copies,
 )
 from .lookup_inputs import ManifestInputs, ReportInputs, VariantInputs
@@ -65,71 +52,57 @@ from .path_guard import (
 )
 from .preflight_callers import CALLER_OPERATIONS
 from .queries import QUERIES
-from .transport import CoverageOutcome, JobOrigin, Status
-from .transport import Job as JobView
+from .transport import JobOrigin
 
 # Bounds a single preflight request read from stdin (characters and UTF-8 bytes).
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 
-_BATCH_OPERATIONS = ("lineage/mt", "lineage/y", "microarray/make")
-_BATCH_MAX_JOBS = 128
-_REDIRECTABLE = frozenset(
-    {"reads/align", "reads/realign", "reads/sort", "microarray/make"}
-)
-_RESET = frozenset(
-    {
-        "network",
-        "download",
-        "allow_large_download",
-        "force",
-        "restart",
-        "force_steps",
-        "force_extract",
-        "no_preflight",
-        "no_gpu_memory_check",
-    }
-)
+# Canonical preflight bridge action names shared with daemon/internal/jobs/preflight_actions.go.
+ACTION_LIST_OPS = "list_ops"
+ACTION_OPENAPI = "openapi"
+ACTION_DESCRIBE_OP = "describe_op"
+ACTION_ESTIMATE = "estimate"
+ACTION_PREPARE = "prepare"
+ACTION_LIST_LOOKUPS = "list_lookups"
+ACTION_LOOKUP = "lookup"
+ACTION_CAPABILITIES = "capabilities"
+ACTION_LIST_WORKING_COPIES = "list_working_copies"
+ACTION_REMOVE_WORKING_COPY = "remove_working_copy"
+ACTION_JOB_COVERAGE = "job_coverage"
+ACTION_PREPARE_ANALYSIS_BATCH = "prepare_analysis_batch"
+ACTION_DESCRIBE_RERUN = "describe_rerun"
+ACTION_PREPARE_RERUN = "prepare_rerun"
+ACTION_PREPARE_ALTERNATE_OUTPUT = "prepare_alternate_output"
+ACTION_PREPARE_PUBLIC_DOWNLOAD = "prepare_public_download"
+ACTION_LIBRARY_SCAN = "library_scan"
+ACTION_LIBRARY_SCAN_VALIDATE = "library_scan_validate"
+ACTION_LIBRARY_IMPORT = "library_import"
 
+# Maps every canonical action to whether it is idempotent/safe to retry on a warm worker.
+PREFLIGHT_ACTIONS: dict[str, bool] = {
+    ACTION_LIST_OPS: True,
+    ACTION_OPENAPI: True,
+    ACTION_DESCRIBE_OP: True,
+    ACTION_ESTIMATE: True,
+    ACTION_PREPARE: True,
+    ACTION_LIST_LOOKUPS: True,
+    ACTION_LOOKUP: True,
+    ACTION_CAPABILITIES: True,
+    ACTION_LIST_WORKING_COPIES: True,
+    ACTION_REMOVE_WORKING_COPY: False,
+    ACTION_JOB_COVERAGE: True,
+    ACTION_PREPARE_ANALYSIS_BATCH: True,
+    ACTION_DESCRIBE_RERUN: True,
+    ACTION_PREPARE_RERUN: True,
+    ACTION_PREPARE_ALTERNATE_OUTPUT: True,
+    ACTION_PREPARE_PUBLIC_DOWNLOAD: True,
+    ACTION_LIBRARY_SCAN: True,
+    ACTION_LIBRARY_SCAN_VALIDATE: True,
+    ACTION_LIBRARY_IMPORT: False,
+}
 
-def _batch_usage() -> RequestError:
-    return RequestError(400, "usage", "Choose an analysis and 1–128 distinct jobs.")
-
-
-def _check_alternate_destination(
-    guard: PathGuard, original: str, requested: str
-) -> str:
-    original = os.path.expanduser(original)
-    guard.check_path("original outdir", original)
-    guard.check_path("outdir", requested)
-    destination = os.path.realpath(os.path.expanduser(requested))
-    guard.check_path("outdir", destination)
-    same = job_paths.folder_key(original) == os.path.normcase(destination)
-    if not same:
-        try:
-            same = os.path.samefile(original, destination)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            raise RequestError(
-                409, "output_folder_unavailable", "Couldn’t compare the output folders."
-            ) from None
-    if same:
-        raise RequestError(
-            409, "same_output_folder", "Choose a different output folder."
-        )
-    try:
-        occupied = next(Path(destination).iterdir(), None) is not None
-    except FileNotFoundError:
-        occupied = False
-    except OSError:
-        raise RequestError(
-            409, "output_folder_unavailable", "Couldn’t open the output folder."
-        ) from None
-    if occupied:
-        raise RequestError(
-            409, "output_folder_not_empty", "Choose an empty or new output folder."
-        )
-    return destination
+# Accepted legacy alias for ACTION_LOOKUP.
+_ACTION_ALIASES: dict[str, str] = {"run_lookup": ACTION_LOOKUP}
 
 
 class OnlineOnlyErrorPayload(TypedDict):
@@ -574,829 +547,85 @@ def _handle_prepare(
     )
 
 
-def _stream_fingerprint(
-    stream: BinaryIO, path: Path, expected: queries.ArtifactIdentity
-) -> str:
-    size = expected.size
-    digest = hashlib.sha256(b"wgse-fp1\0" + str(size).encode() + b"\0")
-    if size <= FULL_FINGERPRINT_LIMIT:
-        stream.seek(0)
-        data = stream.read(size + 1)
-        if len(data) != size:
-            raise RequestError(
-                409, "file_changed", "The saved file changed after this job finished."
-            )
-        digest.update(data)
-    else:
-        for offset in (
-            0,
-            (size - _FINGERPRINT_BLOCK) // 2,
-            size - _FINGERPRINT_BLOCK,
-        ):
-            stream.seek(offset)
-            block = stream.read(_FINGERPRINT_BLOCK)
-            if len(block) != _FINGERPRINT_BLOCK:
-                raise RequestError(
-                    409,
-                    "file_changed",
-                    "The saved file changed after this job finished.",
-                )
-            digest.update(block)
-    queries._verify_opened_identity(stream, path, expected)
-    return FINGERPRINT_PREFIX + digest.hexdigest()
-
-
-def _pinned_bands(
-    candidate: Mapping[str, object],
-    allowed: list[str],
-    bins_identity: queries.ArtifactIdentity,
-    region: str | None,
-) -> dict[str, Any] | None:
-    raw_path = candidate.get("canonical_path") or candidate.get("path")
-    digest = candidate.get("fingerprint")
-    if (
-        not isinstance(raw_path, str)
-        or not isinstance(digest, str)
-        or not 0 < bins_identity.size <= coverage_results._MAX_BANDS_BYTES
-    ):
-        return None
-    target_path = Path(os.path.normpath(os.path.expanduser(raw_path)))
-    try:
-        with queries.open_pinned_artifact(raw_path, allowed, bins_identity) as stream:
-            content = stream.read(coverage_results._MAX_BANDS_BYTES + 1)
-            if len(content) != bins_identity.size:
-                return None
-            queries._verify_opened_identity(stream, target_path, bins_identity)
-    except RequestError:
-        return None
-    computed = hashlib.sha256(
-        f"wgse-fp1\0{bins_identity.size}\0".encode() + content
-    ).hexdigest()
-    if digest != f"wgse-fp1:{computed}":
-        return None
-    parsed = coverage_results.parse_bands_bytes(content, region)
-    return dict(parsed) if parsed is not None else None
-
-
 def _handle_job_coverage(
     req: Mapping[str, Any], ctx: PreflightContext
 ) -> dict[str, Any]:
-    raw_job = _object_field(req, "job")
-    if not raw_job:
-        raise RequestError(400, "usage", "'job' must be a JSON object.")
-    op_name = raw_job.get("op")
-    if op_name not in coverage_results.OPERATIONS:
-        raise RequestError(
-            404, "no_coverage_result", "This job did not calculate coverage."
-        )
-    if ctx.allowed is None:
-        raise RequestError(
-            403, "path_not_allowed", "The saved file is no longer accessible."
-        )
-    resolve = library_lineage.lineage_path_resolver(ctx.allowed)
-    job = cast(JobView, raw_job)
-    receipt = coverage_results.coverage_receipt(job, resolve)
-    if receipt is None:
-        raise RequestError(
-            409,
-            "coverage_source_unverified",
-            "The alignment for this result could not be verified.",
-        )
-    source, summary = receipt
-    expected = ctx.expected_identity
-    if expected is None and req.get("expected_identity") is not None:
-        expected = _parse_expected_identity(req.get("expected_identity"))
-    if expected is None:
-        raise RequestError(
-            400,
-            "usage",
-            "Missing expected_identity pin for coverage source verification.",
-        )
-    bins_identity = _parse_expected_identity(req.get("bins_identity"))
-
-    with without_dataless_materialization():
-        source_path = Path(source.identity.path)
-        try:
-            with queries.open_pinned_artifact(
-                source.identity.path, ctx.allowed, expected
-            ) as stream:
-                computed = _stream_fingerprint(stream, source_path, expected)
-        except online_only_approval.OnlineOnlyRefused:
-            raise
-        except RequestError:
-            raise RequestError(
-                409,
-                "coverage_source_unverified",
-                "The alignment for this result could not be verified.",
-            ) from None
-        if computed != source.digest:
-            raise RequestError(
-                409,
-                "coverage_source_unverified",
-                "The alignment for this result could not be verified.",
-            )
-
-        outcome: CoverageOutcome = {"summary": summary}
-        params = raw_job.get("params")
-        params_map = params if isinstance(params, Mapping) else {}
-        if (
-            op_name == coverage_results.COVERAGE
-            and params_map.get("quick") is not True
-            and (params_map.get("bins") is True or params_map.get("with_bins") is True)
-            and not params_map.get("by")
-        ):
-            result_obj = raw_job.get("result")
-            outputs = (
-                result_obj.get("outputs") if isinstance(result_obj, Mapping) else None
-            )
-            candidates = (
-                [
-                    row
-                    for row in outputs
-                    if isinstance(row, Mapping) and row.get("role") == "coverage_bins"
-                ]
-                if isinstance(outputs, list)
-                else []
-            )
-            bands: dict[str, Any] | None = None
-            if (
-                len(candidates) == 1
-                and candidates[0].get("kind") == "tsv"
-                and (
-                    not isinstance(candidates[0].get("artifact"), Mapping)
-                    or cast(Mapping[str, Any], candidates[0]["artifact"]).get(
-                        "retained"
-                    )
-                    is not False
-                )
-            ):
-                if bins_identity is not None:
-                    bands = _pinned_bands(
-                        candidates[0], ctx.allowed, bins_identity, summary.get("region")
-                    )
-            if bands is not None:
-                outcome["bands"] = cast(Any, bands)
-            else:
-                outcome["bands_unavailable"] = True
-    return dict(outcome)
-
-
-def _snapshot_from_request(req: Mapping[str, Any]) -> job_record.JobSnapshot:
-    raw_job = _object_field(req, "job")
-    job_id = raw_job.get("id")
-    op_name = raw_job.get("op")
-    status = raw_job.get("status")
-    params = raw_job.get("params")
-    if (
-        not isinstance(job_id, str)
-        or not job_id
-        or not isinstance(op_name, str)
-        or not op_name
-        or not isinstance(status, str)
-        or not isinstance(params, Mapping)
-    ):
-        raise RequestError(400, "usage", "'job' must contain id, op, status, params.")
-    params_dict = dict(params)
-    view_dict: dict[str, Any] = {
-        "id": job_id,
-        "op": op_name,
-        "kind": raw_job.get("kind") or "job",
-        "status": cast(Status, status),
-        "created": str(raw_job.get("created") or ""),
-        "params": params_dict,
-    }
-    if isinstance(raw_job.get("started"), str) and raw_job["started"]:
-        view_dict["started"] = raw_job["started"]
-    if raw_job.get("lane") == "download" or download_jobs.is_download(
-        op_name, params_dict
-    ):
-        view_dict["lane"] = "download"
-    return job_record.JobSnapshot(_data=cast(JobView, view_dict), card=None)
+    return plan_helper_coverage.handle_job_coverage(
+        req,
+        ctx,
+        object_field=_object_field,
+        parse_expected_identity=_parse_expected_identity,
+    )
 
 
 def _handle_prepare_analysis_batch(
     req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
 ) -> dict[str, Any]:
-    body = req.get("body")
-    if not isinstance(body, Mapping) or set(body) not in ({"op", "jobs"}, {"jobs"}):
-        raise _batch_usage()
-    allow_online_only = bool(req.get("allow_online_only"))
-    mixed = "op" not in body
-    shared = body.get("op")
-    requested = body["jobs"]
-    if (
-        (not mixed and shared not in _BATCH_OPERATIONS)
-        or not isinstance(requested, list)
-        or not 1 <= len(requested) <= _BATCH_MAX_JOBS
-    ):
-        raise _batch_usage()
-
-    batch_guard = guard if guard is not None else _fail_closed_guard(ctx)
-    fields = {"id", "op", "params"} if mixed else {"id", "params"}
-    submissions: dict[str, tuple[Operation, Params, job_paths.Submission]] = {}
-
-    for entry in requested:
-        if not isinstance(entry, Mapping) or set(entry) != fields:
-            raise _batch_usage()
-        job_id = entry["id"]
-        params = entry["params"]
-        name = entry["op"] if mixed else shared
-        if (
-            not isinstance(job_id, str)
-            or job_id in submissions
-            or not isinstance(params, Mapping)
-            or not isinstance(name, str)
-            or (
-                mixed
-                and name not in CALLER_OPERATIONS
-                and name not in _BATCH_OPERATIONS
-            )
-        ):
-            raise _batch_usage()
-        op = find(name)
-        job_paths.require_uuid4(job_id)
-        offline_in: dict[str, Any] = {
-            **dict(params),
-            "network": "off",
-            "download": False,
-        }
-        if "allow_large_download" in offline_in:
-            offline_in["allow_large_download"] = False
-        offline = op.without_retired(offline_in)
-        try:
-            original = params_from_json(op, offline)
-            if guard is None:
-                _check_destructive_independent(original, ctx)
-            sub = job_paths.prepare_submission(
-                op,
-                offline,
-                batch_guard,
-                allowed=ctx.allowed,
-                network="off",
-                allow_large_download=False,
-                rerun=False,
-                default_outdir=ctx.default_outdir,
-                allow_online_only=allow_online_only,
-                batch_job_id=job_id,
-            )
-            if guard is None:
-                _check_destructive_independent(sub.params, ctx)
-            sub.require_valid()
-            if mixed and name in CALLER_OPERATIONS:
-                diagnostics = preflight.inspect_submission(
-                    name, sub, batch_guard, caller_checks=True
-                ).diagnostics
-                if issue := next(
-                    (row for row in diagnostics if row["severity"] == "error"), None
-                ):
-                    raise RequestError(400, issue["code"], issue["message"])
-        except RequestError as error:
-            if not mixed:
-                raise
-            raise RequestError(error.status, error.code, f"{name}: {error}") from error
-        submissions[job_id] = (op, original, sub)
-
-    members = [sub for _, _, sub in submissions.values()]
-    union_online = tuple(
-        dict.fromkeys(p for member in members for p in member.online_only)
+    return plan_helper_rerun.handle_prepare_analysis_batch(
+        req,
+        ctx,
+        guard,
+        fail_closed_guard=_fail_closed_guard,
+        check_destructive=_check_destructive_independent,
+        serialize_submission=_serialize_submission,
     )
-    union_refs = tuple(
-        dict.fromkeys(p for member in members for p in member.unconfirmed_references)
-    )
-    union_anns = tuple(
-        dict.fromkeys(p for member in members for p in member.unconfirmed_annotations)
-    )
-    union_digest = (
-        online_only_approval.online_only_digest(union_online, union_refs)
-        if union_online or union_refs
-        else ""
-    )
-
-    out_members: list[dict[str, Any]] = []
-    for job_id, (op, original, sub) in submissions.items():
-        item = _serialize_submission(op, original, sub, ctx)
-        item["id"] = job_id
-        out_members.append(item)
-
-    return {
-        "members": out_members,
-        "online_only_files": [p.name for p in union_online],
-        "online_only_keys": [
-            online_only_approval.approval_path_key(p) for p in union_online
-        ],
-        "unconfirmed_references": online_only_approval.reference_names(union_refs),
-        "unconfirmed_reference_keys": [
-            online_only_approval.approval_path_key(p) for p in union_refs
-        ],
-        "unconfirmed_annotations": [p.name for p in union_anns],
-        "online_only_digest": union_digest,
-    }
 
 
 def _handle_describe_rerun(
     req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
 ) -> dict[str, Any]:
-    snap = _snapshot_from_request(req)
-    rerun_guard = guard if guard is not None else _fail_closed_guard(ctx)
-    digest = _optional_str(req, "online_only_digest")
-    plan = job_rerun_plan.describe_rerun(
-        snap,
-        rerun_guard,
-        review=bool(req.get("review")),
-        allow_online_only=bool(req.get("allow_online_only")),
-        online_only_digest=digest,
+    return plan_helper_rerun.handle_describe_rerun(
+        req,
+        ctx,
+        guard,
+        object_field=_object_field,
+        optional_str=_optional_str,
+        fail_closed_guard=_fail_closed_guard,
     )
-    return dict(plan)
 
 
 def _handle_prepare_rerun(
     req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
 ) -> dict[str, Any]:
-    snap = _snapshot_from_request(req)
-    rerun_guard = guard if guard is not None else _fail_closed_guard(ctx)
-    job_rerun_plan.check_finished(snap)
-    op = find(snap.op)
-    values = op.without_retired(snap.params)
-
-    resume = bool(req.get("resume"))
-    offline = bool(req.get("offline"))
-    download = bool(req.get("download"))
-    plan = _optional_str(req, "plan")
-    mode = _optional_str(req, "network")
-    allow_large = bool(req.get("allow_large_download"))
-    allow_online_only = bool(req.get("allow_online_only"))
-    digest = _optional_str(req, "online_only_digest")
-
-    if plan is not None or mode is not None:
-        if not (resume == snap.is_download and download and not offline and plan) or (
-            mode not in {"low", "full"}
-        ):
-            raise RequestError(
-                400, "usage", "Expected an approved public download plan."
-            )
-        if not snap.is_download:
-            with local_reads_only():
-                job_paths.prepare_submission(
-                    op,
-                    {**values, "network": mode, "download": True},
-                    rerun_guard,
-                    allowed=ctx.allowed,
-                    network=mode,
-                    allow_large_download=allow_large,
-                    rerun=True,
-                    default_outdir=ctx.default_outdir,
-                    allow_online_only=allow_online_only,
-                ).require_admissible(
-                    allow_online_only=allow_online_only,
-                    online_only_digest=digest,
-                )
-        current = job_rerun_plan.describe_rerun(
-            snap,
-            rerun_guard,
-            review=not snap.is_download,
-            allow_online_only=allow_online_only,
-            online_only_digest=digest,
-        )
-        if current["kind"] != "public-download" or current["plan"] != plan:
-            raise RequestError(
-                409, "download_plan_changed", "Review the download again."
-            )
-        values["network"] = mode
-
-    if snap.is_download:
-        if not (resume and download) or offline:
-            raise RequestError(
-                403,
-                "download_confirmation_required",
-                "Resume this transfer with resume=1&download=1, without offline=1.",
-            )
-        if snap.status not in {"cancelled", "interrupted", "failed"}:
-            raise RequestError(409, "resume_unavailable", "This download finished.")
-        if values.get("force"):
-            raise RequestError(
-                409,
-                "resume_unavailable",
-                "A forced download may not have replaced every selected file; "
-                "start a new forced download to replace them all.",
-            )
-        values["allow_large_download"] = allow_large
-    else:
-        if (download or allow_large) and not plan:
-            raise RequestError(
-                400, "usage", "Expected an approved public download plan."
-            )
-        values["network"] = mode if plan else "off"
-        values["allow_large_download"] = bool(plan and allow_large)
-        if "download" in values or plan:
-            values["download"] = bool(plan)
-        if resume:
-            if snap.status != "interrupted" or not job_record.supports_step_resume(
-                values
-            ):
-                raise RequestError(
-                    409,
-                    "resume_unavailable",
-                    "This job does not support step resume.",
-                )
-            values.update(restart=False, force_steps=[])
-    if offline:
-        values["network"] = "off"
-
-    raw_job = _object_field(req, "job")
-    was_isolated = bool(raw_job.get("isolated_outdir"))
-    rerun_job_id = _optional_str(req, "job_id")
-    rerun_isolated = was_isolated
-    if not resume and not snap.is_download and was_isolated and rerun_job_id:
-        saved_outdir = values.get("outdir")
-        if isinstance(saved_outdir, str) and (
-            isolated := job_paths.isolated_outdir_parent_and_prefix(
-                op.name, saved_outdir
-            )
-        ):
-            root, prefix = isolated
-            job_paths.require_uuid4(rerun_job_id)
-            values["outdir"] = str(root / f"{prefix}-{rerun_job_id}")
-            rerun_isolated = True
-
-    original = params_from_json(op, values)
-    if guard is None:
-        _check_destructive_independent(original, ctx)
-    eff_net = values.get("network")
-    sub = job_paths.prepare_submission(
-        op,
-        values,
-        rerun_guard,
-        allowed=ctx.allowed,
-        network=eff_net if isinstance(eff_net, str) else "off",
-        allow_large_download=bool(values.get("allow_large_download")),
-        rerun=True,
-        default_outdir=ctx.default_outdir,
-        allow_online_only=allow_online_only,
-        isolated_job_id=(
-            rerun_job_id
-            if not resume and not snap.is_download and not values.get("outdir")
-            else None
-        ),
-    )
-    if guard is None:
-        _check_destructive_independent(sub.params, ctx)
-    return _serialize_submission(
-        op,
-        original,
-        sub,
+    return plan_helper_rerun.handle_prepare_rerun(
+        req,
         ctx,
-        approved_download_plan=plan,
-        isolated_outdir=bool(rerun_isolated or sub.isolated_outdir),
+        guard,
+        object_field=_object_field,
+        optional_str=_optional_str,
+        fail_closed_guard=_fail_closed_guard,
+        check_destructive=_check_destructive_independent,
+        serialize_submission=_serialize_submission,
     )
 
 
 def _handle_prepare_alternate_output(
     req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
 ) -> dict[str, Any]:
-    snap = _snapshot_from_request(req)
-    alt_guard = guard if guard is not None else _fail_closed_guard(ctx)
-    if (
-        snap.status not in {"failed", "interrupted"}
-        or snap.is_download
-        or snap.op not in _REDIRECTABLE
-    ):
-        raise RequestError(
-            409,
-            "alternate_output_unavailable",
-            "This job cannot change its output folder.",
-        )
-    outdir = req.get("outdir")
-    if not isinstance(outdir, str) or not outdir:
-        raise RequestError(400, "usage", "Expected an object with an output folder.")
-    op = find(snap.op)
-    saved = snap.params
-    original_dir = saved.get("outdir")
-    if not isinstance(original_dir, str) or not original_dir:
-        raise RequestError(
-            409, "original_output_unknown", "The original output folder is unknown."
-        )
-    destination = _check_alternate_destination(alt_guard, original_dir, outdir)
-    values = op.without_retired(
-        {key: value for key, value in saved.items() if key not in _RESET}
+    return plan_helper_rerun.handle_prepare_alternate_output(
+        req,
+        ctx,
+        guard,
+        object_field=_object_field,
+        fail_closed_guard=_fail_closed_guard,
+        check_destructive=_check_destructive_independent,
+        serialize_submission=_serialize_submission,
+        make_estimate_adapter=_EstimateAdapter,
     )
-    values.update(outdir=destination, network="off", allow_large_download=False)
-    if issubclass(op.params, DownloadParams):
-        values["download"] = False
-
-    if bool(req.get("check")):
-        offline_ctx = replace(ctx, network="off", allow_large_download=False)
-        adapter = _EstimateAdapter(offline_ctx)
-        est = preflight.estimate(
-            {"op": snap.op, "params": values},
-            alt_guard,
-            adapter,
-            rerun=True,
-        )
-        return {"check": True, "estimate": dict(est)}
-
-    original = params_from_json(op, values)
-    if guard is None:
-        _check_destructive_independent(original, ctx)
-    sub = job_paths.prepare_submission(
-        op,
-        values,
-        alt_guard,
-        allowed=ctx.allowed,
-        network="off",
-        allow_large_download=False,
-        rerun=True,
-        default_outdir=ctx.default_outdir,
-        allow_online_only=bool(req.get("allow_online_only")),
-    )
-    if guard is None:
-        _check_destructive_independent(sub.params, ctx)
-    return {
-        "check": False,
-        "submission": _serialize_submission(op, original, sub, ctx),
-    }
-
-
-_PUBLIC_DOWNLOAD_SELECTORS = {
-    "reference": ("ref/get", "genome"),
-    "example": ("library/examples", "example_ids"),
-    "example-tag": ("library/examples", "tag"),
-    "example-all": ("library/examples", "all"),
-}
-_PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
-_PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS = {
-    "network",
-    "download",
-    "allow_large_download",
-}
-_PUBLIC_DOWNLOAD_KEYS = {"kind", "id"}
-_PUBLIC_DOWNLOAD_APPROVAL = {"plan", "network", "allow_large_download"}
-_PUBLIC_DOWNLOAD_OP_PATTERN = re.compile(r"[a-z0-9-]+(?:/[a-z0-9-]+)*")
-_PUBLIC_DOWNLOAD_ID_PATTERN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
-_PUBLIC_DOWNLOAD_PLAN_PATTERN = re.compile(r"[0-9a-f]{64}")
-
-
-def _public_download_usage() -> RequestError:
-    return RequestError(
-        400, "usage", "Select a catalog reference, public resource or example."
-    )
-
-
-def _analysis_download_unavailable() -> RequestError:
-    return RequestError(
-        409,
-        "analysis_download_unavailable",
-        "Could not prepare a public download for these inputs. "
-        "Check the selected options and try again.",
-    )
-
-
-def _public_download_selection(
-    kind: str, identifier: str, options: object
-) -> tuple[str, dict[str, Any]]:
-    if not isinstance(options, Mapping):
-        raise _public_download_usage()
-    opts = dict(options)
-    if kind == "analysis":
-        cleaned = {
-            key: value
-            for key, value in opts.items()
-            if key not in _PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS
-        }
-        if identifier not in analysis_downloads.REVIEWABLE_ANALYSIS_OPS:
-            raise RequestError(
-                409,
-                "analysis_download_unavailable",
-                "This operation does not support reviewed public data downloads.",
-            )
-        return identifier, cleaned
-    if kind == "resource":
-        resource = reference_resources.RESOURCE_INSTALLS.get(identifier)
-        if not resource:
-            raise _public_download_usage()
-        op_name, values, allowed_opts = resource
-        if set(opts) - allowed_opts:
-            raise _public_download_usage()
-        return op_name, {**values, **opts}
-    op_name, field = _PUBLIC_DOWNLOAD_SELECTORS[kind]
-    if set(opts) - (_PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS if kind != "reference" else set()):
-        raise _public_download_usage()
-    if "aspera_key" in opts and opts.get("method") != "aspera":
-        raise _public_download_usage()
-    extra = {"download": True} if kind != "reference" else {}
-    if kind == "example-all":
-        if identifier != "all":
-            raise _public_download_usage()
-        return op_name, {**opts, **extra, field: True}
-    return op_name, {
-        **opts,
-        **extra,
-        field: identifier if kind == "reference" else [identifier],
-    }
-
-
-def _set_public_download_library_ref(
-    selection: dict[str, Any], kind: str, guard: PathGuard
-) -> None:
-    if kind == "resource" and "ref" in selection:
-        ref_value = selection["ref"]
-        if not isinstance(ref_value, str) or not ref_value:
-            raise _public_download_usage()
-        ref_path = Path(ref_value)
-        guard.check_path("ref", ref_path)
-        if ref_path.exists() and not ref_path.is_dir():
-            raise _public_download_usage()
-        return
-    selection["ref"] = configured_reference_library(settings)
-
-
-def _enforce_analysis_download_use_type(params: Params, guard: PathGuard) -> None:
-    """Enforce central use_type policy on selected analysis resources/scores/trees."""
-    from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api._specs.health import HealthPgsParams
-    from wgsextract_cli.api._specs.lineage import LineageMtParams
-    from wgsextract_cli.core import haplogrep_trees, online_only, pgs
-    from wgsextract_cli.policy import (
-        require_allowed_haplogrep_tree,
-        require_allowed_pgs_license_text,
-        require_allowed_pgs_score,
-    )
-
-    filled = with_config_defaults(params)
-    if isinstance(filled, LineageMtParams):
-        for tid in haplogrep_trees.selected_tree_ids(filled.tree):
-            require_allowed_haplogrep_tree(tid)
-        return
-    if isinstance(filled, HealthPgsParams):
-        from wgsextract_cli.commands.health.pgs import selected_pgs_ids
-
-        if filled.scoring_file:
-            if (
-                guard.refusal(filled.scoring_file) is None
-                and filled.scoring_file.is_file()
-                and online_only.may_read(filled.scoring_file)
-            ):
-                scoring = pgs.ScoringFile(filled.scoring_file, filled.build)
-                if score_id := scoring.metadata.get("pgs_id"):
-                    require_allowed_pgs_score(score_id)
-                if license_header := scoring.metadata.get("license"):
-                    require_allowed_pgs_license_text(
-                        license_header,
-                        score_id=scoring.metadata.get("pgs_id")
-                        or filled.scoring_file.name,
-                    )
-            return
-        ids = selected_pgs_ids(filled, strict=False)
-        catalog_dir = (filled.outdir or filled.input.parent) / "pgs_catalog"
-        for pgs_id in ids:
-            require_allowed_pgs_score(pgs_id)
-            metadata = catalog_dir / f"{pgs_id}.json"
-            if (
-                guard.refusal(metadata) is None
-                and metadata.is_file()
-                and online_only.may_read(metadata)
-            ):
-                try:
-                    info = json.loads(metadata.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
-                if isinstance(info, Mapping) and isinstance(info.get("license"), str):
-                    require_allowed_pgs_license_text(
-                        info["license"],
-                        score_id=pgs_id,
-                        license_url=f"{pgs.CATALOG_ORIGIN}/score/{pgs_id}/",
-                    )
 
 
 def _handle_prepare_public_download(
     req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
 ) -> dict[str, Any]:
-    body = req.get("body")
-    if not isinstance(body, Mapping) or set(body) - {"options"} not in (
-        _PUBLIC_DOWNLOAD_KEYS,
-        _PUBLIC_DOWNLOAD_KEYS | _PUBLIC_DOWNLOAD_APPROVAL,
-    ):
-        raise _public_download_usage()
-    kind, identifier = body["kind"], body["id"]
-    if not isinstance(kind, str) or not isinstance(identifier, str):
-        raise _public_download_usage()
-    if kind == "analysis":
-        if not _PUBLIC_DOWNLOAD_OP_PATTERN.fullmatch(identifier):
-            raise _public_download_usage()
-    elif (
-        kind not in {*_PUBLIC_DOWNLOAD_SELECTORS, "resource"}
-        or not _PUBLIC_DOWNLOAD_ID_PATTERN.fullmatch(identifier)
-        or identifier.isdigit()
-    ):
-        raise _public_download_usage()
-
-    op_name, selection = _public_download_selection(
-        kind, identifier, body.get("options", {})
+    return plan_helper_downloads.handle_prepare_public_download(
+        req,
+        ctx,
+        guard,
+        optional_str=_optional_str,
+        fail_closed_guard=_fail_closed_guard,
+        check_destructive=_check_destructive_independent,
+        serialize_submission=_serialize_submission,
     )
-    op = find(op_name)
-    review = "plan" not in body
-    mode = "off" if review else body["network"]
-    if not review:
-        if (
-            not isinstance(mode, str)
-            or mode not in ("low", "full")
-            or not isinstance(body["plan"], str)
-            or not _PUBLIC_DOWNLOAD_PLAN_PATTERN.fullmatch(body["plan"])
-            or type(body["allow_large_download"]) is not bool
-        ):
-            raise _public_download_usage()
-        listener_net = ctx.network if ctx.network in NETWORK_MODES else None
-        effective = max(listener_net or mode, mode, key=NETWORK_MODES.index)
-        if effective == "off" or (
-            effective == "low" and not body["allow_large_download"]
-        ):
-            raise RequestError(
-                403,
-                "download_network_blocked",
-                "Network policy blocks this download.",
-            )
-
-    dl_guard = guard if guard is not None else _fail_closed_guard(ctx)
-    config_path = Path(ctx.config_path) if ctx.config_path else None
-    workspace_dir = Path(ctx.workspace_dir) if ctx.workspace_dir else None
-    with scoped_config(config_path, workspace_dir=workspace_dir):
-        if kind == "resource":
-            from wgsextract_cli.core.utils import UsageError
-            from wgsextract_cli.policy import require_allowed_use_if_listed
-
-            try:
-                require_allowed_use_if_listed(identifier)
-            except UsageError as error:
-                raise RequestError(403, "use_type_disallowed", str(error)) from None
-        if kind == "reference" or (
-            kind == "resource"
-            and op_name.startswith("ref/")
-            and identifier != "test-genome"
-        ):
-            _set_public_download_library_ref(selection, kind, dl_guard)
-        allow_large = False if review else bool(body["allow_large_download"])
-        extra: dict[str, Any] = {
-            "network": mode,
-            "allow_large_download": allow_large,
-        }
-        if kind == "analysis":
-            extra["download"] = not review
-        raw_values = {**selection, **extra}
-        launch_job_id = _optional_str(req, "job_id")
-        with local_reads_only():
-            original = params_from_json(op, raw_values)
-            if guard is None:
-                _check_destructive_independent(original, ctx)
-            sub = job_paths.prepare_submission(
-                op,
-                raw_values,
-                dl_guard,
-                allowed=ctx.allowed,
-                network=mode,
-                allow_large_download=allow_large,
-                rerun=False,
-                default_outdir=ctx.default_outdir,
-                allow_online_only=False,
-                isolated_job_id=(
-                    launch_job_id if not review and kind == "analysis" else None
-                ),
-            )
-            if guard is None:
-                _check_destructive_independent(sub.params, ctx)
-            # Consent for public downloads never approves online-only inputs.
-            sub.require_approved(frozenset())
-            if kind == "analysis":
-                from wgsextract_cli.core.utils import UsageError
-
-                try:
-                    _enforce_analysis_download_use_type(sub.params, dl_guard)
-                except UsageError as error:
-                    raise RequestError(403, "use_type_disallowed", str(error)) from None
-        if kind == "analysis" and not analysis_downloads.can_review(
-            identifier, selection
-        ):
-            raise RequestError(
-                409,
-                "analysis_download_unavailable",
-                "This operation does not support reviewed public data downloads.",
-            )
-        plan = job_rerun_plan.public_download_plan(
-            sub.params,
-            dl_guard,
-            unavailable=_analysis_download_unavailable if kind == "analysis" else None,
-        )
-        if review:
-            return {"review": True, "plan": dict(plan)}
-        if plan["plan"] != body["plan"]:
-            raise RequestError(
-                409, "download_plan_changed", "Review the download again."
-            )
-        return {
-            "review": False,
-            "plan": dict(plan),
-            "submission": _serialize_submission(
-                op, original, sub, ctx, approved_download_plan=plan["plan"]
-            ),
-        }
 
 
 def _handle_list_lookups() -> list[dict[str, Any]]:
@@ -1532,6 +761,51 @@ def _error_response(
     return {"ok": False, "error": error}
 
 
+_ActionHandler = Callable[[Mapping[str, Any], PreflightContext, PathGuard | None], Any]
+
+_ACTION_HANDLERS: dict[str, _ActionHandler] = {
+    ACTION_LIST_OPS: lambda _req, _ctx, _guard: _handle_list_ops(),
+    ACTION_OPENAPI: lambda _req, _ctx, _guard: _handle_openapi(),
+    ACTION_DESCRIBE_OP: lambda req, ctx, _guard: _handle_describe_op(req, ctx),
+    ACTION_ESTIMATE: lambda req, ctx, guard: _handle_estimate(req, ctx, guard),
+    ACTION_PREPARE: lambda req, ctx, guard: _handle_prepare(req, ctx, guard),
+    ACTION_LIST_LOOKUPS: lambda _req, _ctx, _guard: _handle_list_lookups(),
+    ACTION_LOOKUP: lambda req, ctx, guard: _handle_lookup(req, ctx, guard),
+    ACTION_CAPABILITIES: lambda _req, _ctx, _guard: _handle_capabilities(),
+    ACTION_LIST_WORKING_COPIES: lambda _req, ctx, _guard: _handle_list_working_copies(
+        ctx
+    ),
+    ACTION_REMOVE_WORKING_COPY: lambda req, ctx, _guard: _handle_remove_working_copy(
+        req, ctx
+    ),
+    ACTION_JOB_COVERAGE: lambda req, ctx, _guard: _handle_job_coverage(req, ctx),
+    ACTION_PREPARE_ANALYSIS_BATCH: lambda req, ctx, guard: (
+        _handle_prepare_analysis_batch(req, ctx, guard)
+    ),
+    ACTION_DESCRIBE_RERUN: lambda req, ctx, guard: _handle_describe_rerun(
+        req, ctx, guard
+    ),
+    ACTION_PREPARE_RERUN: lambda req, ctx, guard: _handle_prepare_rerun(
+        req, ctx, guard
+    ),
+    ACTION_PREPARE_ALTERNATE_OUTPUT: lambda req, ctx, guard: (
+        _handle_prepare_alternate_output(req, ctx, guard)
+    ),
+    ACTION_PREPARE_PUBLIC_DOWNLOAD: lambda req, ctx, guard: (
+        _handle_prepare_public_download(req, ctx, guard)
+    ),
+    ACTION_LIBRARY_SCAN: lambda req, _ctx, _guard: (
+        library_scan_helper.handle_library_scan_quick(req)
+    ),
+    ACTION_LIBRARY_SCAN_VALIDATE: lambda req, _ctx, _guard: (
+        library_scan_helper.handle_library_scan_validate(req)
+    ),
+    ACTION_LIBRARY_IMPORT: lambda req, _ctx, _guard: (
+        library_scan_helper.handle_library_import(req)
+    ),
+}
+
+
 def handle_request(req: Mapping[str, Any]) -> HelperResponse:
     """Dispatch one decoded JSON preflight request and return the response envelope."""
     try:
@@ -1539,61 +813,18 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
         if ctx.config_path or ctx.workspace_dir:
             use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
         guard = _make_guard(ctx)
-        action = req.get("action")
-        if action == "list_ops":
-            return {"ok": True, "data": _handle_list_ops()}
-        if action == "openapi":
-            return {"ok": True, "data": _handle_openapi()}
-        if action == "describe_op":
-            return {"ok": True, "data": _handle_describe_op(req, ctx)}
-        if action == "estimate":
-            return {"ok": True, "data": _handle_estimate(req, ctx, guard)}
-        if action == "prepare":
-            return {"ok": True, "data": _handle_prepare(req, ctx, guard)}
-        if action == "list_lookups":
-            return {"ok": True, "data": _handle_list_lookups()}
-        if action in {"lookup", "run_lookup"}:
-            return {"ok": True, "data": _handle_lookup(req, ctx, guard)}
-        if action == "capabilities":
-            return {"ok": True, "data": _handle_capabilities()}
-        if action == "list_working_copies":
-            return {"ok": True, "data": _handle_list_working_copies(ctx)}
-        if action == "remove_working_copy":
-            return {"ok": True, "data": _handle_remove_working_copy(req, ctx)}
-        if action == "job_coverage":
-            return {"ok": True, "data": _handle_job_coverage(req, ctx)}
-        if action == "prepare_analysis_batch":
-            return {"ok": True, "data": _handle_prepare_analysis_batch(req, ctx, guard)}
-        if action == "describe_rerun":
-            return {"ok": True, "data": _handle_describe_rerun(req, ctx, guard)}
-        if action == "prepare_rerun":
-            return {"ok": True, "data": _handle_prepare_rerun(req, ctx, guard)}
-        if action == "prepare_alternate_output":
-            return {
-                "ok": True,
-                "data": _handle_prepare_alternate_output(req, ctx, guard),
-            }
-        if action == "prepare_public_download":
-            return {
-                "ok": True,
-                "data": _handle_prepare_public_download(req, ctx, guard),
-            }
-        if action == "library_scan":
-            return {
-                "ok": True,
-                "data": library_scan_helper.handle_library_scan_quick(req),
-            }
-        if action == "library_scan_validate":
-            return {
-                "ok": True,
-                "data": library_scan_helper.handle_library_scan_validate(req),
-            }
-        if action == "library_import":
-            return {
-                "ok": True,
-                "data": library_scan_helper.handle_library_import(req),
-            }
-        raise RequestError(400, "usage", f"Unknown preflight action {action!r}.")
+        raw_action = req.get("action")
+        action = (
+            _ACTION_ALIASES.get(raw_action, raw_action)
+            if isinstance(raw_action, str)
+            else None
+        )
+        handler = _ACTION_HANDLERS.get(action) if action is not None else None
+        if handler is None:
+            raise RequestError(
+                400, "usage", f"Unknown preflight action {raw_action!r}."
+            )
+        return {"ok": True, "data": handler(req, ctx, guard)}
     except RequestError as err:
         online_only: OnlineOnlyErrorPayload | None = None
         if isinstance(err, online_only_approval.OnlineOnlyRefused):
@@ -1825,7 +1056,9 @@ def run_serve_loop(
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--serve":
-        return run_serve_loop()
+        code = run_serve_loop()
+        _ignore_sigterm_after_stdin_eof()
+        return code
     if len(sys.argv) > 1 and sys.argv[1] == "--stream-scan":
         return run_scan_stream()
     if len(sys.argv) > 1 and sys.argv[1] == "--library-import":
@@ -1834,6 +1067,18 @@ def main() -> int:
             allowed_actions=frozenset({"library_import"}),
         )
     return run_stream()
+
+
+def _ignore_sigterm_after_stdin_eof() -> None:
+    """Let a ``--serve`` helper finish its normal exit after stdin EOF.
+
+    The daemon closes stdin and signals SIGTERM at once; a SIGTERM landing during
+    interpreter teardown interrupted atexit work such as coverage saves (#2846).
+    The daemon's SIGKILL after its grace period still bounds a hung helper.
+    """
+    if sys.platform != "win32":
+        # A thread-local mask leaves native/background threads exposed to SIGTERM.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
 def _exit_process(code: int) -> None:

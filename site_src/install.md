@@ -4,7 +4,7 @@ title: 'Install | WGS Extract CLI'
 description: 'Install WGS Extract CLI with the standalone macOS/Linux installer, native Windows installer, or developer Pixi workflow.'
 eyebrow: 'Setup guide'
 heading: 'Install once, then run repeatable genome workflows.'
-lede: 'WGS Extract CLI v0.15.0 uses Pixi to manage Python, the app itself, and many external bioinformatics tools. macOS and Linux use the standalone terminal installer; Windows uses `install_windows.bat` from PowerShell, which installs native Windows builds of the tools through Pixi. Linux x86_64 and native Linux ARM64 both use the terminal installer.'
+lede: 'WGS Extract CLI v0.17.2 uses Pixi to manage Python, the app itself, and many external bioinformatics tools. macOS and Linux use the standalone terminal installer; Windows uses `install_windows.bat` from PowerShell, which installs native Windows builds of the tools through Pixi. Run v0.17.2 user-scope installs with `pixi run wgsextract` from the install folder; use `.\wgsextract.cmd` instead if the installer created that launcher. Linux x86_64 and native Linux ARM64 both use the terminal installer.'
 toc: 'macOS/Linux|quickstart; Running the CLI|running; Windows|windows; Developer Pixi setup|developer; Platforms|platforms; References|references; Download checks|checksums; Configuration|config; Verify|verify'
 footer_title: 'WGS Extract CLI'
 footer_text: 'Install guide and environment reference.'
@@ -34,13 +34,13 @@ The installer resolves the latest published GitHub release (not the `main` branc
 :::
 
 ::: step
-### Bootstrap references
-Download the metadata and reference-library structure WGS Extract uses to find FASTA, VCF, ploidy, liftover, and annotation assets.
+### Install a matching reference
+Identify your file's reference with `inspect build --input`, then use `ref list` and `ref get` to download that exact model.
 :::
 
 ::: step
 ### Run a small test
-Use `info` and region-limited commands first. Whole-genome jobs can take hours and hundreds of gigabytes of working space.
+Use `inspect` and region-limited commands first. Whole-genome jobs can take hours and hundreds of gigabytes of working space.
 :::
 :::
 
@@ -54,12 +54,13 @@ curl -fsSL https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/inst
 # Put the launcher on PATH for this shell (see "Running the CLI")
 export PATH="$PWD/wgsextract-cli:$PATH"
 
-# Initialize reference library data
-wgsextract ref bootstrap
+# Identify and install a matching reference (download needs internet)
+wgsextract inspect build --input /data/sample.cram
+# Download the exact model your file needs (hs38 is an example)
 wgsextract ref list
 wgsextract ref get hs38
 
-# Verify the environment (exits 1 if a mandatory tool is missing)
+# Verify the environment (exits 3 if a mandatory tool is missing)
 wgsextract tools check
 
 # Uninstall the app if needed. Interactive runs ask whether to remove Pixi too.
@@ -80,7 +81,7 @@ Use the Windows installer from a normal Windows PowerShell window. The tools run
 ::: grid two style="margin-top: 22px"
 ::: card
 ### Run the BAT installer
-No Git needed: download `wgsextract-cli-source.zip` from the [latest release](https://github.com/WGSExtract/wgsextract-cli/releases/latest){.inline-link} and unzip it, then open PowerShell in that folder and run `install_windows.bat`. If Pixi is missing, the installer installs it first.
+No Git needed: download `wgsextract-cli-source.zip` from the [latest release](https://github.com/WGSExtract/wgsextract-cli/releases/latest){.inline-link} and unzip it, then open PowerShell in that folder and run `install_windows.bat`. If Pixi is missing, the installer installs it first. For v0.17.2 user-scope installs, run the CLI with `pixi run wgsextract` from that folder. If the installer created a user-scope `wgsextract.cmd` launcher, you can run `.\wgsextract.cmd` instead. The [source installer](https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat){.inline-link} installs the latest published CLI release by default.
 :::
 
 ::: card
@@ -92,19 +93,21 @@ No Git needed: download `wgsextract-cli-source.zip` from the [latest release](ht
 
 ::: code-panel title=install_windows.bat subtitle="recommended on Windows"
 ```
-# Download wgsextract-cli-source.zip from the latest release
-# and unzip it (no Git needed), or clone it with Git:
+# Download the current install_windows.bat from main into an empty local folder
+# (it downloads and verifies the latest release), or unzip wgsextract-cli-source.zip,
+# or clone with Git:
 #   git clone https://github.com/WGSExtract/wgsextract-cli.git
-# Then open PowerShell in the unzipped (or cloned) folder.
+# Then open PowerShell in that folder.
 
 # Recommended Windows install path: run the BAT installer.
 .\install_windows.bat
 
 # If Pixi was just installed, reopen PowerShell first.
-# Verify the tools.
+# Verify from the install folder (works with the v0.17.2 installer too).
 pixi run wgsextract tools check
+# With the current source installer, you can also use .\wgsextract.cmd tools check.
 
-# Uninstall the app-local environment and config defaults.
+# Uninstall the app-local environment, launcher and config defaults.
 .\uninstall_windows.bat
 
 # Also remove the Pixi the installer set up.
@@ -131,7 +134,10 @@ Commands on this site are written as plain `wgsextract`. Use the form that match
 | Install type | How to run | Notes |
 | --- | --- | --- |
 | Standalone installer (macOS/Linux) | `./wgsextract-cli/wgsextract`, or `wgsextract` after adding `wgsextract-cli/` to `PATH` | Relative paths resolve against your current directory. |
-| Windows installer or source checkout | `pixi run wgsextract`, from the project folder | |
+| Published v0.17.2 Windows installer (user scope) | `pixi run wgsextract`, from the install folder | Works whether or not a user-scope launcher is present. |
+| Windows installer with a user-scope launcher | `.\wgsextract.cmd`, or `wgsextract` after adding the install folder to `PATH` | Written beside `install_windows.bat`. |
+| Windows installer (`--scope machine`) | `wgsextract` | Added to every user's `PATH` automatically. |
+| Source checkout | `pixi run wgsextract`, from the project folder | |
 | Specialized Pixi environments | `pixi run -e pacbio wgsextract ...` (also `vep`), from the app or project folder | See [Pixi environments](cli.html#environments){.inline-link}. |
 :::
 
@@ -235,15 +241,15 @@ Most genome operations need a reference genome and companion files. The referenc
 ::: grid two
 ::: card
 ### Bootstrap data
-`ref bootstrap` initializes the library scaffolding and common metadata. Its archive is checked against a SHA-256 pinned in the program. A finished install leaves a `.bootstrap-<version>` marker in the library. If a run is interrupted, the archive stays in the library and the next run re-extracts it. Then use the library commands to list and install supported builds such as hs38.
+In the current source checkout (for the next release), `wgsextract data get bootstrap` initializes the library scaffolding and common metadata. On v0.17.2, follow the [v0.17.2 README](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/README.md#quick-start) instead. The bootstrap archive is checked against a SHA-256 pinned in the program. A finished install leaves a `.bootstrap-<version>` marker in the library. If a run is interrupted, the archive stays in the library and the next run re-extracts it. Then use the library commands to list and install supported builds such as hs38.
 
 ```
-wgsextract ref bootstrap
+# List references, then download the exact model your file needs (hs38 is an example)
 wgsextract ref list
 wgsextract ref get hs38
 ```
 
-Annotation data comes from `ref clinvar`, `ref gnomad`, `ref revel`, `ref phylop`, `ref gerp`, `ref spliceai`, `ref alphamissense`, `ref pharmgkb`, and `ref gene-map`. `ref phylop` and `ref gerp` download one build's per-base scores (about 10 GB each; `--build hg19` for hg19). `ref spliceai` downloads Ensembl's open hg38 scores (28.9 GB); hg19 scores need an Illumina BaseSpace login, so it explains where to put a manually downloaded file.
+Annotation data comes from `data get clinvar`, `data get gnomad`, `data get revel`, `data get phylop`, `data get gerp`, `data get spliceai`, `data get alphamissense`, `data get pharmgkb`, and `data get gene-map`. `data get phylop` and `data get gerp` download one build's per-base scores (about 10 GB each; `--build hg19` for hg19). `data get spliceai` downloads Ensembl's open hg38 scores (28.9 GB); hg19 scores need an Illumina BaseSpace login, so it explains where to put a manually downloaded file.
 :::
 
 ::: card
@@ -326,15 +332,17 @@ haplogrep_tree = "phylotree-fu-rcrs"
 ::: section-head
 ## Verify before running full genomes
 Start with environment checks and tiny regions. It is much cheaper to catch missing references, unsorted BAMs, or command syntax errors on chrM than halfway through a full-genome job.
+For CRAM examples, pass the exact reference FASTA used to create your file
+as `--ref /path/to/matching.fa`.
 :::
 
 ::: code-panel title=verification-recipes.sh subtitle="safe first commands"
 ```
 wgsextract tools check
-wgsextract --input /data/sample.cram inspect --detailed
-wgsextract --input /data/sample.cram call mt
-wgsextract --input /data/sample.cram call small --region chrM
-wgsextract --input /data/sample.cram microarray --formats 23andme_v5 --region chrM
+wgsextract --input /data/sample.cram inspect --detailed --ref /path/to/matching.fa
+wgsextract --input /data/sample.cram call mt --ref /path/to/matching.fa
+wgsextract --input /data/sample.cram call small --ref /path/to/matching.fa --region chrM
+wgsextract --input /data/sample.cram microarray make --ref /path/to/matching.fa --formats 23andme_v5 --region chrM
 ```
 :::
 :::

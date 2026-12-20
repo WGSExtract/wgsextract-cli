@@ -18,8 +18,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract call all --input sample.cram --types snp,indel,sv,cnv",
     ),
     "call cnv": _h(
-        "cnv.vcf.gz (+ .tbi).",
+        "cnv.vcf.gz (Delly), cnv.cnvpytor.vcf.gz or cnv.spectre.vcf.gz (+ .tbi).",
         "wgsextract call cnv --input sample.cram",
+        "wgsextract call cnv --caller cnvpytor --input sample.cram --vcf-input snps.vcf.gz",
+        "wgsextract call cnv --input ont.bam --ont",
     ),
     "call sv": _h(
         "sv.vcf.gz (Delly), pbsv.vcf.gz or sniffles.vcf.gz (+ .tbi).",

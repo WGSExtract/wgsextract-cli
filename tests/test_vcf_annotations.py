@@ -20,9 +20,10 @@ import pytest
 from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_tools, reference_for_vcf
+from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
 from tests.prepared_data import cacheable_tool
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_annotation_helpers import (
     AM_HEADER as AM_HEADER,
@@ -235,7 +236,7 @@ def test_1901_spliceai_annotation_rejects_modified_managed_scores(
         server.files["scores.vcf.gz"] = source.read_bytes()
         server.files["scores.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
         monkeypatch.setitem(ar.SPLICEAI_URLS, "hg38", server.url_for("scores.vcf.gz"))
-        api.ref.spliceai(api.RefSpliceaiParams(ref=library))
+        api.data.get(api.DataGetParams(dataset="spliceai", ref=library))
 
     dest = library / "downloads" / "spliceai_hg38.vcf.gz"
     dest.write_bytes(scores(tmp_path / "other.vcf.gz", "0.1").read_bytes())
@@ -293,7 +294,7 @@ def test_spliceai_uses_the_library_file_of_the_vcfs_build(tmp_path):
 def test_spliceai_without_scores_names_the_ref_command(tmp_path):
     sample = _sample(tmp_path, SAMPLE_ROWS)
     (tmp_path / "lib" / "downloads").mkdir(parents=True)
-    with pytest.raises(WGSExtractError, match="wgsextract ref spliceai"):
+    with pytest.raises(WGSExtractError, match="wgsextract data get spliceai"):
         run_wgsextract("annotate", "spliceai", "--input", sample,
                        "--ref", str(tmp_path / "lib"))  # fmt: skip
     assert sorted(os.listdir(tmp_path / "in")) == ["sample.vcf.gz", "sample.vcf.gz.tbi"]
@@ -1159,3 +1160,233 @@ def test_issue_894_missing_configured_resource_names_its_setting(tmp_path):
     assert rc == 2, stderr
     assert f"--clinvar-file file not found: {missing}" in stderr
     assert "clinvar_vcf_path in config.toml" in stderr
+
+
+@needs_bcftools
+def test_cli7_normalize_query_streams_without_intermediates_and_skips_ref_blocks(
+    tmp_path,
+):
+    from wgsextract_cli.commands.vcf.matching import _normalize_query
+    from wgsextract_cli.core import clinical_evidence as ce
+    from wgsextract_cli.core.utils import run_command
+
+    ref_seq = "A" * 20 + "CACACACAGT" + "G" * 70
+    ref = tmp_path / "ref.fa"
+    ref.write_text(f">chr1\n{ref_seq}\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(ref)], capture_output=True)
+
+    rows = [
+        "5 ref_dot A . . PASS END=10 GT 0/0",
+        "12 ref_nonref A <NON_REF> . PASS END=15 GT 0/0",
+        "16 ref_star A <*> . PASS END=18 GT 0/0",
+        # Right-aligned deletion in CA repeat (pos 25 CAC->c left-aligns to pos 20 ACA->A).
+        "25 indel_right CAC c 50 PASS . GT 0/1",
+        "35 multi_nonref G a,<NON_REF> 50 PASS . GT 0/1",
+    ]
+    sample = _sample(tmp_path, rows, contig="chr1", length=len(ref_seq))
+    work = tmp_path / "work"
+    work.mkdir()
+
+    normalized = _normalize_query(sample, str(ref), str(work), threads=2)
+
+    assert Path(normalized).is_file()
+    assert not (work / "query.vcf").exists()
+    assert not list(work.glob("*.split.gz"))
+    assert not list(work.glob("*.norm.gz"))
+
+    with gzip.open(normalized, "rt", encoding="utf-8") as handle:
+        records = [
+            line.rstrip("\n").split("\t") for line in handle if not line.startswith("#")
+        ]
+
+    by_id = {(r[2], r[4]): r for r in records}
+    # gVCF reference blocks are passed through without WGSE_ORIGINAL tagging.
+    assert ce.ORIGIN not in by_id[("ref_dot", ".")][7]
+    assert ce.ORIGIN not in by_id[("ref_nonref", "<NON_REF>")][7]
+    assert ce.ORIGIN not in by_id[("ref_star", "<*>")][7]
+    # Variant alleles are tagged, uppercased, split, and left-aligned.
+    indel = by_id[("indel_right", "A")]
+    assert indel[1] == "19" and indel[3] == "AAC"
+    assert ce.ORIGIN in indel[7]
+    assert ce.ORIGIN in by_id[("multi_nonref", "A")][7]
+
+
+@needs_bcftools
+def test_cli7_annotate_vcf_drops_second_split_and_normalizes_once_across_steps(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.commands.vcf import annotation_helpers, matching
+    from wgsextract_cli.core.utils import run_command
+
+    ref_seq = "A" * 20 + "CACACACAGT" + "G" * 70
+    ref = tmp_path / "ref.fa"
+    ref.write_text(f">chr1\n{ref_seq}\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(ref)], capture_output=True)
+
+    sample = _sample(
+        tmp_path,
+        [
+            "25 indel1 CAC C 50 PASS . GT 0/1",
+            "40 snv1 G A,C 50 PASS . GT 1/2",
+        ],
+        contig="chr1",
+        length=len(ref_seq),
+    )
+    clinvar_vcf = _vcf(
+        tmp_path / "clinvar.vcf.gz",
+        [
+            "20 cv1 ACA A . . CLNSIG=Pathogenic GT 0/1",
+            "40 cv2 G A . . CLNSIG=Likely_pathogenic GT 0/1",
+        ],
+        contig="chr1",
+        length=len(ref_seq),
+        info=("CLNSIG",),
+    )
+    revel_tsv = _tsv(
+        tmp_path / "revel.tsv.gz",
+        "chr\thg19_pos\tref\talt\tREVEL",
+        [
+            "chr1 40 G A 0.91",
+            "chr1 40 G C 0.12",
+        ],
+    )
+    run_command(
+        ["tabix", "-f", "-S", "1", "-s", "1", "-b", "2", "-e", "2", revel_tsv],
+        capture_output=True,
+    )
+
+    norm_pipelines = 0
+    real_matching_pipeline = matching.run_pipeline
+
+    def spy_matching_pipeline(stages, **kwargs):
+        nonlocal norm_pipelines
+        if kwargs.get("description") == "Normalize annotation query alleles":
+            norm_pipelines += 1
+        return real_matching_pipeline(stages, **kwargs)
+
+    pipeline_descriptions: list[str] = []
+    real_run_pipeline = annotation_helpers.run_pipeline
+
+    def spy_run_pipeline(stages, **kwargs):
+        pipeline_descriptions.append(str(kwargs.get("description", "")))
+        return real_run_pipeline(stages, **kwargs)
+
+    monkeypatch.setattr(matching, "run_pipeline", spy_matching_pipeline)
+    monkeypatch.setattr(annotation_helpers, "run_pipeline", spy_run_pipeline)
+
+    step1 = str(tmp_path / "step1.vcf.gz")
+    step2 = str(tmp_path / "step2.vcf.gz")
+    annotation_helpers.annotate_vcf(
+        sample,
+        clinvar_vcf,
+        "INFO/CLNSIG",
+        step1,
+        str(tmp_path),
+        "ClinVar",
+        reference=str(ref),
+    )
+    annotation_helpers.annotate_vcf(
+        step1,
+        revel_tsv,
+        "CHROM,POS,REF,ALT,INFO/REVEL",
+        step2,
+        str(tmp_path),
+        "REVEL",
+        header_lines=[
+            '##INFO=<ID=REVEL,Number=A,Type=Float,Description="REVEL score">'
+        ],
+        reference=str(ref),
+    )
+
+    # First step normalized once; second step reused the normalized query.
+    assert norm_pipelines == 1
+    assert "Split VCF for allele annotation" not in pipeline_descriptions
+    assert _query(Path(step2), "%ID:%POS:%REF:%ALT:%CLNSIG:%REVEL\n") == [
+        "indel1:19:AAC:A:Pathogenic:.",
+        "snv1:40:G:A:Likely_pathogenic:0.91",
+        "snv1:40:G:C:.:0.12",
+    ]
+
+    # Modifying step1 invalidates the normalized-query marker so normalization runs again.
+    step1_path = Path(step1)
+    st = step1_path.stat()
+    os.utime(step1_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    step3 = str(tmp_path / "step3.vcf.gz")
+    annotation_helpers.annotate_vcf(
+        step1,
+        revel_tsv,
+        "CHROM,POS,REF,ALT,INFO/REVEL",
+        step3,
+        str(tmp_path),
+        "REVEL",
+        header_lines=[
+            '##INFO=<ID=REVEL,Number=A,Type=Float,Description="REVEL score">'
+        ],
+        reference=str(ref),
+    )
+    assert norm_pipelines == 2
+
+
+def test_cli7_normalized_query_cache_requires_nonzero_inode_and_windows_change_time(
+    tmp_path, monkeypatch
+):
+    """Normalized-query markers reject st_ino == 0 and on Windows bind to NTFS
+    FileBasicInfo.ChangeTime, bypassing cache reuse when unavailable."""
+    from wgsextract_cli.commands.vcf import matching
+
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    monkeypatch.setattr(matching, "get_tool_version", lambda _t: "bcftools 1.24")
+
+    vcf = tmp_path / "sample.vcf.gz"
+    ref = tmp_path / "ref.fa"
+    fai = tmp_path / "ref.fa.fai"
+    for p, content in (
+        (vcf, b"v"),
+        (ref, b">chr1\nACGT\n"),
+        (fai, b"chr1\t4\t6\t4\t5\n"),
+    ):
+        p.write_bytes(content)
+
+    # 1. Zero inode must bypass cache reuse on every platform.
+    real_lstat = Path.lstat
+
+    def zero_inode_lstat(self: Path) -> os.stat_result:
+        st = real_lstat(self)
+        if self == vcf.resolve():
+            return os.stat_result(
+                (
+                    st.st_mode,
+                    0,
+                    st.st_dev,
+                    st.st_nlink,
+                    st.st_uid,
+                    st.st_gid,
+                    st.st_size,
+                    st.st_atime,
+                    st.st_mtime,
+                    st.st_ctime,
+                )
+            )
+        return st
+
+    monkeypatch.setattr(Path, "lstat", zero_inode_lstat)
+    assert matching._normalized_query_marker(str(vcf), str(ref)) is None
+    assert not matching.is_query_normalized(str(vcf), str(ref))
+    monkeypatch.setattr(Path, "lstat", real_lstat)
+
+    # 2. On Windows, unavailable NTFS ChangeTime must bypass cache reuse.
+    monkeypatch.setattr(matching.sys, "platform", "win32")
+    monkeypatch.setattr(matching, "fd_change_time", lambda _fd: None)
+    assert matching._normalized_query_marker(str(vcf), str(ref)) is None
+    assert not matching.is_query_normalized(str(vcf), str(ref))
+
+    # 3. On Windows, changing NTFS ChangeTime invalidates the cache even when
+    # mtime, ctime, size, and inode are unchanged.
+    current_change_time = 10_000
+    monkeypatch.setattr(matching, "fd_change_time", lambda _fd: current_change_time)
+    matching.mark_query_normalized(str(vcf), str(ref))
+    assert matching.is_query_normalized(str(vcf), str(ref))
+
+    current_change_time = 20_000
+    assert not matching.is_query_normalized(str(vcf), str(ref))

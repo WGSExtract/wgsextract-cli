@@ -66,6 +66,7 @@ CFASTA_SUFFIXES: tuple[str, ...] = (
     ".bfa.gz",
     ".bfa.bgz",
 )
+HFASTA_SUFFIXES: tuple[str, ...] = (".hfna", ".hfna.gz", ".hfna.bgz")
 _GZI_READ_CHUNK = 65_536
 _HEADER_LOOKBACK = 4096
 _DEFAULT_MERGE_GAP = 65_536
@@ -77,11 +78,34 @@ def is_cfasta_path(path: str | Path) -> bool:
     return str(path).lower().endswith(CFASTA_SUFFIXES)
 
 
+def is_hfasta_path(path: str | Path) -> bool:
+    """Whether ``path`` carries a haploid consensus FASTA suffix."""
+    return str(path).lower().endswith(HFASTA_SUFFIXES)
+
+
+def is_consensus_fasta_path(path: str | Path) -> bool:
+    """Whether ``path`` carries a ``.cfa``/``.bfa`` or ``.hfna`` consensus FASTA suffix."""
+    return is_cfasta_path(path) or is_hfasta_path(path)
+
+
+def is_hfasta_header(header: FastaHeader | str | None) -> bool:
+    """Whether a parsed header (or raw ``>`` line) declares the ``.hfna`` format."""
+    if header is None:
+        return False
+    parsed = parse_fasta_header(header) if isinstance(header, str) else header
+    fmt = parsed.modifiers.get("format", "")
+    if fmt.startswith("wgse-haploid-fasta/"):
+        return True
+    return parsed.modifiers.get("assembly_type", "").lower() == "haploid"
+
+
 def is_cfasta_header(header: FastaHeader | str | None) -> bool:
     """Whether a parsed header (or raw ``>`` line) declares the ``.cfa`` / ``.bfa`` format."""
     if header is None:
         return False
     parsed = parse_fasta_header(header) if isinstance(header, str) else header
+    if is_hfasta_header(parsed):
+        return False
     fmt = parsed.modifiers.get("format", "")
     if fmt.startswith(("wgse-consensus-fasta/", "wgse-consensus-fasta/")):
         return True
@@ -92,12 +116,26 @@ def is_cfasta_file(path: str | Path) -> bool:
     """Recognize a ``.cfa`` / ``.bfa`` file by suffix, magic, or first-line header tags."""
     if is_cfasta_path(path):
         return True
+    if is_hfasta_path(path):
+        return False
     target = Path(path)
     if not target.is_file():
         return False
     if is_bfa_file(target):
         return True
     return is_cfasta_header(peek_cfa_header(target))
+
+
+def is_hfasta_file(path: str | Path) -> bool:
+    """Recognize a ``.hfna`` file by suffix or first-line haploid header tags."""
+    if is_hfasta_path(path):
+        return True
+    if is_cfasta_path(path):
+        return False
+    target = Path(path)
+    if not target.is_file():
+        return False
+    return is_hfasta_header(peek_cfa_header(target))
 
 
 def infer_cfasta_build(

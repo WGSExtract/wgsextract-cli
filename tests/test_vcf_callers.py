@@ -36,7 +36,8 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.commands.vcf import callers
+from wgsextract_cli.commands.call import freebayes
+from wgsextract_cli.commands.call import gatk as command_gatk
 from wgsextract_cli.core import paths
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -143,7 +144,7 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
     genome, tmp_path
 ):
     bed = tmp_path / "regions.bed"
-    callers.write_region_bed(
+    freebayes.write_region_bed(
         "chr1:1,000-1,050, HLA-A*01:01:2-10",
         {"chr1": 5000, "HLA-A*01:01": 100},
         str(bed),
@@ -155,7 +156,7 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
     assert _call(
         "freebayes", genome, genome.cram, tmp_path, "-r", "chr1:1,000-1,050"
     ) == [genome.call]
-    callers.write_region_bed(
+    freebayes.write_region_bed(
         "chr1:1,000,chr2:2,000-,chr3:-3,000",
         {"chr1": 5000, "chr2": 5000, "chr3": 5000},
         str(bed),
@@ -166,7 +167,7 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
         "chr3\t0\t3000",
     ]
     with pytest.raises(UsageError, match="Ambiguous interval"):
-        callers.write_region_bed(
+        freebayes.write_region_bed(
             "chr1:100-200", {"chr1": 5000, "chr1:100-200": 101}, str(bed)
         )
 
@@ -242,7 +243,7 @@ def _calling_cram(genome, cram):
 @needs_tools("gatk", "samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("gvcf", [False, True], ids=["vcf", "gvcf"])
 def test_1125_gatk_whole_contig_cram_matches_staged_bam(genome, tmp_path, caplog, gvcf):
-    if callers._gatk_version() != "4.6.2.0":
+    if command_gatk._gatk_version() != "4.6.2.0":
         pytest.skip("requires the qualified GATK version")
     cram = tmp_path / "calling.cram"
     _calling_cram(genome, cram)
@@ -636,7 +637,7 @@ def test_gatk_on_windows_gets_native_paths_and_a_numeric_warning(
     GATK can't start from a temp dir with a space, which every Windows user with
     a space in their name has, so it gets the dir's 8.3 short path there."""
     monkeypatch.setattr(paths, "sys", Namespace(platform=platform))
-    monkeypatch.setattr(callers, "sys", Namespace(platform=platform))
+    monkeypatch.setattr(command_gatk, "sys", Namespace(platform=platform))
     gatk.set(windows=platform == "win32")
     scratch = tmp_path / "scratch"
     if platform == "win32":
@@ -678,3 +679,72 @@ def test_small_caller_rejects_options_for_another_caller(tmp_path):
         api.UsageError, match="--variants does not apply to --caller freebayes"
     ):
         params.preflight()
+
+
+# #2836: GATK and FreeBayes runners retain task-owned runtime imports.
+_TASK_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_gatk_and_freebayes_runner_annotations_resolve() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.call_variants import (
+        VcfFreebayesParams,
+        VcfGatkParams,
+    )
+    from wgsextract_cli.commands.call.freebayes import run_freebayes
+    from wgsextract_cli.commands.call.gatk import _gatk_gpu, run_gatk
+    from wgsextract_cli.commands.call.setup import CallerSetup
+
+    assert get_type_hints(run_gatk)["params"] is VcfGatkParams
+    assert get_type_hints(run_freebayes)["params"] is VcfFreebayesParams
+    assert get_type_hints(_gatk_gpu)["setup"] == CallerSetup | None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/call/freebayes.py",
+        "src/wgsextract_cli/commands/call/gatk.py",
+        "src/wgsextract_cli/commands/call/gatk_scatter.py",
+        "src/wgsextract_cli/commands/call/_gatk_gather.py",
+    ],
+)
+def test_gatk_and_freebayes_task_modules_use_absolute_imports(path: str) -> None:
+    import ast
+
+    tree = ast.parse((_TASK_ROOT / path).read_text(encoding="utf-8"))
+    assert not [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level
+    ], path
+
+
+def test_retired_gatk_and_freebayes_module_references_are_absent() -> None:
+    retired = tuple(
+        "wgsextract_cli.commands.vcf." + name
+        for name in ("callers", "gatk_scatter", "_gatk_gather")
+    )
+    for name in (
+        "src/wgsextract_cli/commands/call/small.py",
+        "src/wgsextract_cli/server/preflight_resources.py",
+    ):
+        import ast
+
+        path = _TASK_ROOT / name
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                names = [node.value]
+            else:
+                continue
+            assert not any(
+                name == old or name.startswith(old + ".")
+                for name in names
+                for old in retired
+            ), path.relative_to(_TASK_ROOT)

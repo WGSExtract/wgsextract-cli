@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SexValue from "../components/SexValue.svelte";
   import { message } from "../locale.ts";
   import type { libraryPedigree } from "./pedigree.ts";
 
@@ -49,11 +50,14 @@
                 {row.mother ?? message("next.ui.tools.libraryPedigree.unknown")}
               </td>
               <td>
-                {row.sex === 1
-                  ? message("next.ui.tools.libraryPedigree.male")
-                  : row.sex === 2
-                    ? message("next.ui.tools.libraryPedigree.female")
-                    : message("next.ui.tools.libraryPedigree.unknown")}
+                <SexValue
+                  value={row.sex === 1 ? "Male" : row.sex === 2 ? "Female" : undefined}
+                  label={row.sex === 1
+                    ? message("next.ui.tools.libraryPedigree.male")
+                    : row.sex === 2
+                      ? message("next.ui.tools.libraryPedigree.female")
+                      : message("next.ui.tools.libraryPedigree.unknown")}
+                />
               </td>
             </tr>
           {/each}

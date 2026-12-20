@@ -178,15 +178,17 @@ def test_path_guard_covers_every_ref_path(op, field, value):
     assert refused.value.code in ("usage", "path_not_allowed")
 
 
-@pytest.mark.parametrize("op", ["ref/regulatory", "ref/gtex"])
-def test_fixed_track_checks_configured_unc_ref_before_library_lookup(monkeypatch, op):
+@pytest.mark.parametrize("dataset", ["regulatory", "gtex"])
+def test_fixed_track_checks_configured_unc_ref_before_library_lookup(
+    monkeypatch, dataset
+):
     unc = r"\\host\share\evil.fa"
     monkeypatch.setitem(settings, "reference_fasta", unc)
     filesystem = _RecordingFlavour()
     guard = PathGuard([_DATA], pathmod=filesystem)
     filesystem.opened.clear()
     with pytest.raises(RequestError) as refused:
-        guard.check(params_from_json(find(op), {}))
+        guard.check(params_from_json(find("data/get"), {"dataset": dataset}))
     assert refused.value.code == "path_not_allowed"
     assert not filesystem.opened
 
@@ -523,26 +525,26 @@ def test_caller_paths_cover_every_file():
     )
 
 
-@pytest.mark.parametrize("op", ["vep/download", "vep/verify"])
+@pytest.mark.parametrize("op", ["data/get", "data/check"])
 @pytest.mark.parametrize("field", ["vep_cache", "ref"])
 @pytest.mark.parametrize(
     "value", ["D:evil", r"D:\evil", r"\\host\share\evil", r"sub\evil"]
 )
 def test_path_guard_covers_every_vep_cache_path(op, field, value):
-    # #478: `vep download` and `vep verify` became server operations; the
+    # #478/#2181: `data get vep` and `data check vep` are server operations; the
     # cache folder and the library naming it must be inside an allowed folder.
     guard = _WINDOWS_GUARD
-    allowed = {"vep_cache": r"C:\data\vep", "ref": r"C:\data\lib"}
+    allowed = {"dataset": "vep", "vep_cache": r"C:\data\vep", "ref": r"C:\data\lib"}
     _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
 
 
-@pytest.mark.parametrize("op", ["vep/download", "vep/verify"])
+@pytest.mark.parametrize("op", ["data/get", "data/check"])
 def test_vep_cache_paths_cover_every_file(op):
     guarded = {f.name for f in find(op).fields() if f.spec.path or f.spec.may_name_file}
-    assert guarded == {"vep_cache", "ref"}
+    assert {"vep_cache", "ref"} <= guarded
 
 
 @pytest.mark.parametrize("field", [item.name for item in _METHYLATION_PATHS])
@@ -602,8 +604,11 @@ def test_1293_methylation_regions_server_cannot_download_or_follow_an_external_i
         ("ref.dict", "alignment_reference_dictionary"),
     ],
 )
+@pytest.mark.parametrize(
+    "operation", ["health/pgx", "vcf/site-evidence", "health/panel/audit"]
+)
 def test_1477_server_rejects_external_pharmcat_alignment_sidecars(
-    tmp_path: Path, name: str, role: str
+    tmp_path: Path, name: str, role: str, operation: str
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -613,11 +618,20 @@ def test_1477_server_rejects_external_pharmcat_alignment_sidecars(
         (allowed / name).symlink_to(outside)
     except OSError:
         pytest.skip("can't create symlinks here")
-    op = find("health/pgx")
+    op = find(operation)
     params = params_from_json(
         op,
         {
-            "vcf_input": str(allowed / "sample.vcf"),
+            **(
+                {"sites": str(allowed / "sites.tsv")}
+                if operation == "vcf/site-evidence"
+                else {"vcf_input": str(allowed / "sample.vcf")}
+            ),
+            **(
+                {"panel": str(allowed / "panel.toml"), "research_panel": True}
+                if operation == "health/panel/audit"
+                else {}
+            ),
             "alignment": str(allowed / "reads.bam"),
             "alignment_reference": str(allowed / "ref.fa.gz"),
         },
@@ -641,6 +655,19 @@ def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
         guard = PathGuard([allowed], allow_destructive=True)
         body = {"paths": [str(allowed / "sample.bam")], "outdir": str(allowed)}
         outside_path = str(tmp_path / "outside.vcf.gz")
+        guard.check(params_from_json(find(op), body))
+    elif (op, field) == ("data/get", "chain"):
+        # ybrowse --grch37 inspects the library's genomes folder natively.
+        allowed = tmp_path / "allowed"
+        allowed.mkdir()
+        guard = PathGuard([allowed], allow_destructive=True)
+        body = {
+            "dataset": "ybrowse",
+            "grch37": True,
+            "ref": str(allowed),
+            "chain": str(allowed / "chain.gz"),
+        }
+        outside_path = str(tmp_path / "outside.chain.gz")
         guard.check(params_from_json(find(op), body))
     else:
         guard = _WINDOWS_DESTRUCTIVE_GUARD

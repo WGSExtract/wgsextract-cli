@@ -49,6 +49,7 @@ _FASTA = (
     ".fna",
     ".cfa",
     ".bfa",
+    ".hfna",
     ".fa.gz",
     ".fasta.gz",
     ".fna.gz",
@@ -56,6 +57,8 @@ _FASTA = (
     ".cfa.bgz",
     ".bfa.gz",
     ".bfa.bgz",
+    ".hfna.gz",
+    ".hfna.bgz",
 )
 _MICROARRAY_CANDIDATES = (".txt", ".csv", ".tsv", ".zip", ".txt.gz", ".csv.gz", ".gz")
 INDEX_SUFFIXES = (".bai", ".crai", ".csi", ".tbi", ".fai", ".gzi")

@@ -512,6 +512,10 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         return "dense-sa"
     if op == "ref/check" and params.get("count_ns"):
         return "count-ns"
+    if op in ("data/get", "data/check", "data/remove"):
+        dataset = params.get("dataset")
+        if isinstance(dataset, str) and dataset:
+            return dataset
     return None
 
 

@@ -8,7 +8,7 @@ import typing
 from collections.abc import Callable
 from typing import Any
 
-from ._params import Params, fixed_length, param_fields
+from ._params import UNSET, Params, fixed_length, param_fields
 
 _COMMAND_PARAMS: dict[str, type[Params]] = {}
 
@@ -107,6 +107,8 @@ def add_arguments(
                 kwargs["choices"] = spec.choices
             if spec.metavar is not None:
                 kwargs["metavar"] = spec.metavar
+            if spec.bare_value is not UNSET:
+                kwargs.update(nargs="?", const=spec.bare_value)
         target.add_argument(*item.flags, **kwargs)
         if spec.hidden_flags:
             target.add_argument(

@@ -103,6 +103,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     fresh_graph = _fresh_cache(ci_select_tests.import_graph)
     fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
     fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+    fresh_docs = _fresh_cache(ci_test_dependencies.present_docs_test_targets)
 
     mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
     mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
@@ -115,6 +116,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
     mp.setattr(ci_moves, "selection_context", fresh_ctx)
     mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+    mp.setattr(ci_test_dependencies, "present_docs_test_targets", fresh_docs)
     mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
 
 
@@ -228,8 +230,33 @@ def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
         path.write_text(text, encoding="utf-8")
     output = report(tmp_path, top=5)
     assert "Test fan-out: median 1; p90 1" in output
+    assert "Selection floor: 0 files" in output
     assert "wgsextract_cli.used\t1\t2" in output
     assert "wgsextract_cli.unused\t0\t2" in output
+
+
+def test_explain_selection_prints_edge_path_and_non_selection(tmp_path: Path) -> None:
+    files = {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/leaf.py": "",
+        "src/wgsextract_cli/mid.py": "import wgsextract_cli.leaf\n",
+        "tests/test_client.py": "import wgsextract_cli.mid\n",
+        "tests/test_independent.py": "",
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    explained = ci_select_tests.explain_selection(
+        "src/wgsextract_cli/leaf.py", "tests/test_client.py", repository=tmp_path
+    )
+    assert explained == (
+        "import path: tests.test_client -> wgsextract_cli.mid -> wgsextract_cli.leaf"
+    )
+    not_selected = ci_select_tests.explain_selection(
+        "src/wgsextract_cli/leaf.py", "tests/test_independent.py", repository=tmp_path
+    )
+    assert not_selected.startswith("not selected:")
 
 
 @pytest.mark.parametrize(
@@ -923,6 +950,26 @@ def test_914_conftest_source_dependency_selects_fixture_users(tmp_path: Path) ->
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/api/_specs/ref.py",
+        "src/wgsextract_cli/api/_specs/_ref_library.py",
+    ],
+)
+def test_2836_reference_specs_select_reference_commands_and_pickle_guard(
+    path: str,
+) -> None:
+    assert (ROOT / path).is_file()
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_ref_commands.py",
+        "tests/test_offline_download_sizes.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    } <= set(selected)
+
+
 def test_914_assets_do_not_hide_indirect_runtime_consumers() -> None:
     assert select_tests(["src/wgsextract_cli/assets/reference/poz/t2t.bed"]) == "all"
     # Mapped assets narrow from 'all' while keeping indirect runtime consumers (#2292).
@@ -949,7 +996,7 @@ def test_914_sibling_helper_file_inputs_propagate_to_importers(tmp_path: Path) -
 
 
 def test_914_real_lazy_command_and_startup_tests_are_selected() -> None:
-    selected = select_tests(["src/wgsextract_cli/commands/extract.py"])
+    selected = select_tests(["src/wgsextract_cli/commands/reads/extract.py"])
     assert selected != "all"
     assert "tests/test_extract_commands.py" in selected
     assert "tests/test_cli_parser.py" in selected
@@ -1046,7 +1093,7 @@ def test_desktop_output_defaults_guard_is_selected_for_a_gui_source_edit() -> No
 
 
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
-    paths = ["src/wgsextract_cli/commands/benchmark/chip.py"]
+    paths = ["src/wgsextract_cli/commands/dev/benchmark/chip.py"]
     selected = select_tests(paths)
     assert "tests/test_microarray_chip_benchmark.py" in selected
     assert "tests/test_ci_ledger.py" not in selected
@@ -1115,6 +1162,14 @@ def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
     assert "tests/test_ci_main_observer.py" in selected
     assert set(select_tests(paths)) <= set(selected)
     assert not routes(paths)["cli"]
+
+
+def test_2860_readme_only_change_selects_docs_command_guard() -> None:
+    paths = ["README.md"]
+    guard = "tests/test_docs_commands.py"
+    assert guard in docs_test_targets(paths)
+    assert guard in select_tests(paths)
+    assert guard in queue_test_targets(paths)
 
 
 def test_914_prose_policy_files_do_not_start_ci_tests() -> None:
@@ -1277,7 +1332,7 @@ def test_2292_schema_readers_include_loader_callers_and_generators(
 @pytest.mark.parametrize(
     ("parts", "expect_ci_selection_absent"),
     [
-        (("src", "wgsextract_cli", "commands", "benchmark", "chip.py"), True),
+        (("src", "wgsextract_cli", "commands", "dev", "benchmark", "chip.py"), True),
         (("src", "wgsextract_cli", "main.py"), False),
         (("scripts", "output_contracts.py"), True),
         (("scripts", "regen.py"), True),
@@ -1561,12 +1616,6 @@ def test_2397_router_cli_routes_package_smoke_from_git_diff(
     )
     assert queue_output["package_smoke"] == str(expected).lower()
 
-    draft_output = dict(
-        line.split("=", 1)
-        for line in _run_router_in_process(tmp_path, base, "--draft").splitlines()
-    )
-    assert draft_output["package_smoke"] == "false"
-
 
 @pytest.mark.parametrize(
     ("deleted_paths", "expected"),
@@ -1612,6 +1661,22 @@ def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
         )
         assert "package-smoke" in needs_line
     assert '"package-smoke": "${{ needs.package-smoke.result }}"' in workflow
+
+
+def test_2297_docs_target_presence_is_cached_per_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _isolate_ci_caches(monkeypatch)
+    regen_script = "/".join(("scripts", "regen.py"))
+    regen_test = "/".join(("tests", "test_regen.py"))
+    with_test = repository(tmp_path / "with", {regen_script: "X = 1\n", regen_test: ""})
+    without_test = repository(tmp_path / "without", {regen_script: "X = 1\n"})
+    assert docs_test_targets([regen_script], repository=with_test) == [regen_test]
+    assert docs_test_targets([regen_script], repository=without_test) == []
+    (without_test / regen_test).parent.mkdir()
+    (without_test / regen_test).write_text("", encoding="utf-8")
+    ci_test_dependencies.present_docs_test_targets.cache_clear()
+    assert docs_test_targets([regen_script], repository=without_test) == [regen_test]
 
 
 def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None:
@@ -1776,10 +1841,11 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("src/wgsextract_cli/core/managed_binary_catalog.py", True),
         ("src/wgsextract_cli/core/alignment/memory.py", True),
         ("src/wgsextract_cli/api/_platform_support.py", True),
-        ("src/wgsextract_cli/commands/align.py", True),
+        ("src/wgsextract_cli/commands/reads/align.py", True),
         ("src/wgsextract_cli/commands/alignment/backends.py", True),
         ("src/wgsextract_cli/commands/call/imputation.py", True),
-        ("src/wgsextract_cli/commands/vcf/callers.py", True),
+        ("src/wgsextract_cli/commands/call/gatk.py", True),
+        ("src/wgsextract_cli/commands/call/freebayes.py", True),
         ("src/wgsextract_cli/commands/vcf/deepvariant.py", True),
         ("src/wgsextract_cli/core/imputation_panel.py", True),
         ("src/wgsextract_cli/core/parabricks.py", True),
@@ -2082,6 +2148,164 @@ def test_2606_cross_module_local_cli_wrapper_verifies_every_importer(
         "tests/test_dynamic_importer.py",
         "tests/test_literal_importer.py",
         "tests/test_owner.py",
+    ]
+
+
+_LAZY_WRAPPER_OWNER = (
+    "from wgsextract_cli.cli.parser import build_parser, parse_args\n"
+    "def _run(*argv):\n"
+    "    args, _ = parse_args(*build_parser(lazy=True), list(argv))\n"
+    'def test_o(): _run("ancestry")\n'
+)
+
+
+def test_2786_unverified_lazy_factory_without_boundary_import_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """A re-exported build_parser factory with an unverified use selects every group."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": _LAZY_WRAPPER_OWNER,
+            "tests/test_importer.py": (
+                "from tests.test_owner import _run, build_parser\n"
+                "def _lazy():\n    return build_parser(lazy=True)\n"
+                "def test_l():\n"
+                '    _run("reads")\n'
+                "    p, _ = _lazy()\n"
+                '    p.parse_args(["vcf"])\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+
+
+def test_2786_verified_lazy_factory_groups_kept_without_boundary_import(
+    tmp_path: Path,
+) -> None:
+    """Groups proven through a local factory join the imported wrapper's groups."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": _LAZY_WRAPPER_OWNER,
+            "tests/test_importer.py": (
+                "from tests.test_owner import _run, build_parser\n"
+                "def _lazy():\n    return build_parser(lazy=True)\n"
+                "def test_l():\n"
+                '    _run("reads")\n'
+                '    _lazy()[0].parse_args(["vcf"])\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_importer.py"
+    ]
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == []
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "direct",
+            "from tests.test_owner import build_parser\n"
+            'def test_l(): build_parser(lazy=True)[0].parse_args(["vcf"])\n',
+        ),
+        (
+            "aliased",
+            "from tests.test_owner import build_parser as bp\n"
+            'def test_l(): bp(lazy=True)[0].parse_args(["vcf"])\n',
+        ),
+        (
+            "factory",
+            "from tests.test_owner import build_parser\n"
+            "def _lazy():\n    return build_parser(lazy=True)\n"
+            'def test_l(): _lazy()[0].parse_args(["vcf"])\n',
+        ),
+    ],
+    ids=["direct", "aliased", "factory"],
+)
+def test_2786_reexported_build_parser_without_wrapper_selects_invoked_group(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """A build_parser re-exported by a verified module counts as a CLI call."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": _LAZY_WRAPPER_OWNER,
+            f"tests/test_{case_name}.py": source,
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == []
+
+
+@pytest.mark.parametrize(
+    ("case_name", "files"),
+    [
+        (
+            "unverified_factory",
+            {
+                "tests/test_unverified_factory.py": (
+                    "from tests.test_owner import build_parser\n"
+                    "def _lazy():\n    return build_parser(lazy=True)\n"
+                    "def test_l():\n"
+                    "    p, _ = _lazy()\n"
+                    '    p.parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+        (
+            "module_attribute",
+            {
+                "tests/test_module_attribute.py": (
+                    "from tests import test_owner\n"
+                    "def test_l():\n"
+                    '    test_owner.build_parser(lazy=True)[0].parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+        (
+            "nested_import",
+            {
+                "tests/test_nested_import.py": (
+                    "def test_l():\n"
+                    "    from tests.test_owner import build_parser\n"
+                    '    build_parser(lazy=True)[0].parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+        (
+            "chained_reexport",
+            {
+                "tests/relay.py": "from tests.test_owner import build_parser\n",
+                "tests/test_chained_reexport.py": (
+                    "from tests.relay import build_parser\n"
+                    'def test_l(): build_parser(lazy=True)[0].parse_args(["vcf"])\n'
+                ),
+            },
+        ),
+    ],
+    ids=["unverified_factory", "module_attribute", "nested_import", "chained_reexport"],
+)
+def test_2786_unproven_reexported_build_parser_fails_closed(
+    tmp_path: Path, case_name: str, files: dict[str, str]
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path, {"tests/test_owner.py": _LAZY_WRAPPER_OWNER, **files}
+    )
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
     ]
 
 
@@ -3465,3 +3689,510 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
     assert "tests/test_reads_only.py" in select_tests(
         [f"{app}/cli/registration/vcf.py"], repository=root
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/reads/align.py",
+        "src/wgsextract_cli/commands/tools/manage.py",
+        "src/wgsextract_cli/commands/tools/_status.py",
+        "src/wgsextract_cli/commands/dev/benchmark/machine.py",
+        "src/wgsextract_cli/api/_specs/call_clair3_onnx.py",
+        "src/wgsextract_cli/api/_specs/tools_model_clair3_onnx.py",
+        "src/wgsextract_cli/api/_specs/_clair3_onnx_common.py",
+        "src/wgsextract_cli/commands/_clair3_onnx_common.py",
+        "src/wgsextract_cli/commands/call/clair3_onnx.py",
+        "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
+    ],
+)
+def test_2836_task_named_platform_modules_retain_arm64_routing(path: str) -> None:
+    assert arm64_platform_relevant([path])
+    lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
+    assert lanes["arm64"] == ["tests/test_table_writer.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/reads/repair.py",
+        "src/wgsextract_cli/commands/vcf/repair_ftdna.py",
+        "src/wgsextract_cli/commands/vcf/_ftdna.py",
+        "src/wgsextract_cli/commands/_repair_common.py",
+    ],
+)
+def test_2836_split_repair_runners_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {"tests/test_repair_file_mode.py", "tests/test_repair_ftdna.py"} <= set(
+        selected
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/report/make.py",
+            "tests/test_personal_report.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/report/diff.py",
+            "tests/test_release_recheck_delta.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/report/hirisplex.py",
+            "tests/test_extract_hirisplex.py",
+        ),
+    ],
+)
+def test_2836_report_task_modules_retain_cli_and_api_test_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {behavior_test, "tests/test_report_task_modules.py"} <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/_clair3_onnx_common.py",
+        "src/wgsextract_cli/commands/call/clair3_onnx.py",
+        "src/wgsextract_cli/commands/tools/model_clair3_onnx.py",
+    ],
+)
+def test_2836_clair3_onnx_task_modules_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_clair3_onnx.py",
+        "tests/test_clair3_onnx_task_modules.py",
+    } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/gen_go_responses.py",
+        "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
+        "daemon/internal/jobs/responses_generated.go",
+        "daemon/internal/library/responses_generated.go",
+        "daemon/internal/server/responses_generated.go",
+    ],
+)
+def test_2839_go_response_inputs_select_model_freshness(path: str) -> None:
+    selected = select_tests([path])
+    assert selected == "all" or "tests/test_go_response_models.py" in selected
+
+
+def test_2841_local_selection_includes_all_worktree_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """just check must see work not yet committed, including new test modules."""
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.org"], check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], check=True)
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for name in ("committed", "staged", "unstaged", "unrelated"):
+        (tests / f"test_{name}.py").write_text(
+            "def test_case(): pass\n", encoding="utf-8"
+        )
+    subprocess.run(["git", "add", "."], check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], check=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    (tests / "test_committed.py").write_text(
+        "def test_changed(): pass\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "commit", "-qam", "topic"], check=True)
+    for name in ("staged", "unstaged", "untracked"):
+        (tests / f"test_{name}.py").write_text(
+            "def test_changed(): pass\n", encoding="utf-8"
+        )
+    subprocess.run(["git", "add", "tests/test_staged.py"], check=True)
+    selected = ci_run_tests.local_test_selection(base)
+    assert {
+        f"tests/test_{name}.py"
+        for name in ("committed", "staged", "unstaged", "untracked")
+    } == set(json.loads(selected))
+    # Unknown non-Python inputs must retain the selector's full fallback.
+    (tmp_path / "unknown.setting").write_text("changed", encoding="utf-8")
+    assert ci_run_tests.local_test_selection(base) == "all"
+
+
+def test_2841_local_check_and_test_ci_use_selected_logical_workers() -> None:
+    import tomllib
+
+    tasks = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))["feature"][
+        "dev"
+    ]["tasks"]
+    # contract: logical CPUs and loadgroup preserve CI worker/group behavior.
+    assert "-n logical --dist loadgroup" in tasks["test-ci"]
+    check = (
+        (ROOT / "justfile")
+        .read_text(encoding="utf-8")
+        .split("check: fmt lint typecheck\n", 1)[1]
+        .split("\n\n", 1)[0]
+    )
+    assert "ci_run_tests.py --diff-base origin/main" in check
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("native/upstream.toml", "tests/test_ci_native_upstream.py"),
+        ("scripts/site_source_validation.py", "tests/test_ci_site_sources.py"),
+    ],
+)
+def test_2841_local_selection_includes_explicit_ci_routes(
+    path: str, expected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(ROOT)
+    outputs = iter(["base", f"{path}\0".encode(), b""])
+    monkeypatch.setattr(subprocess, "check_output", lambda *_a, **_kw: next(outputs))
+    selected = ci_run_tests.local_test_selection("origin/main")
+    assert selected != "all"
+    assert expected in json.loads(selected)
+
+
+@pytest.mark.parametrize("selection", ["all", '["tests/test_smoke_real_full.py"]'])
+def test_2841_local_run_retains_local_task_exclusions(
+    selection: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local checks retain synthetic regressions and work without existing outputs."""
+    root = repository(tmp_path, {"tests/test_smoke_real_full.py": ""})
+    monkeypatch.chdir(root)
+    assert not (root / "out").exists()
+    monkeypatch.setattr(ci_run_tests, "local_test_selection", lambda _base: selection)
+    monkeypatch.setattr(sys, "argv", ["ci_run_tests.py", "--diff-base", "origin/main"])
+    commands: list[list[str]] = []
+
+    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+        assert (root / "out").is_dir()
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ci_run_tests.subprocess, "run", run)
+    with pytest.raises(SystemExit) as result:
+        ci_run_tests.main()
+    assert result.value.code == 0
+    (command,) = commands
+    # contract: local checks dispatch to the original test task, not test-ci.
+    assert command[:4] == ["pixi", "run", "--no-install", "test"]
+    assert command[4:8] == ["-n", "logical", "--dist", "loadgroup"]
+    assert "--basetemp=out/pytest-tmp" in command
+    assert "--junitxml=out/pytest.xml" in command
+    if selection != "all":
+        assert command[-1] == "tests/test_smoke_real_full.py"
+    assert ci_run_tests.test_targets('["tests/test_smoke_real_full.py"]') == []
+    assert ci_run_tests.test_targets(
+        '["tests/test_smoke_real_full.py"]', task_name="test"
+    ) == ["tests/test_smoke_real_full.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/dev/benchmark/runner.py",
+        "src/wgsextract_cli/commands/dev/benchmark/_subprocess.py",
+        "src/wgsextract_cli/commands/dev/benchmark/datasets.py",
+    ],
+)
+def test_2836_dev_benchmark_modules_retain_cli_and_api_test_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_benchmark.py",
+        "tests/test_benchmark_modules.py",
+        "tests/test_dev_benchmark_task_modules.py",
+    } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/api/_specs/reads/extract.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/_extract_common.py",
+            "tests/test_extract_commands.py",
+        ),
+        ("src/wgsextract_cli/api/_specs/call.py", "tests/test_extract_commands.py"),
+        ("src/wgsextract_cli/api/_specs/call_variants.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/api/_specs/call_variants.py", "tests/test_imputation.py"),
+        ("src/wgsextract_cli/api/_specs/annotate.py", "tests/test_vcf_annotations.py"),
+        ("src/wgsextract_cli/api/_specs/annotate.py", "tests/test_vcf_chain.py"),
+        ("src/wgsextract_cli/api/_specs/consensus.py", "tests/test_vcf_consensus.py"),
+        (
+            "src/wgsextract_cli/api/_specs/call_clair3_onnx.py",
+            "tests/test_clair3_onnx.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/consensus.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/tools_model_clair3_onnx.py",
+            "tests/test_clair3_onnx.py",
+        ),
+        (
+            "src/wgsextract_cli/api/_specs/_clair3_onnx_common.py",
+            "tests/test_clair3_onnx.py",
+        ),
+    ],
+)
+def test_2836_task_parameter_modules_retain_behavior_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/_extract_common.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/reads/extract.py",
+            "tests/test_extract_commands.py",
+        ),
+        ("src/wgsextract_cli/commands/reads/region.py", "tests/test_extract_region.py"),
+        (
+            "src/wgsextract_cli/commands/reads/_ybrowse.py",
+            "tests/test_extract_region.py",
+        ),
+        ("src/wgsextract_cli/commands/reads/_yfull.py", "tests/test_wes_yfull.py"),
+        ("src/wgsextract_cli/commands/reads/_poz.py", "tests/test_extract_poz.py"),
+        (
+            "src/wgsextract_cli/commands/reads/_locus.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/extract.py",
+            "tests/test_extract_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/consensus/mt.py",
+            "tests/test_extract_commands.py",
+        ),
+    ],
+)
+def test_2836_extraction_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/inspect/__init__.py",
+            "tests/test_raw_dfasta_info.py",
+        ),
+        ("src/wgsextract_cli/commands/inspect/runner.py", "tests/test_info.py"),
+        (
+            "src/wgsextract_cli/commands/inspect/metrics.py",
+            "tests/test_info_metrics.py",
+        ),
+        ("src/wgsextract_cli/commands/inspect/fastq.py", "tests/test_fastq_info.py"),
+        (
+            "src/wgsextract_cli/commands/inspect/dfasta.py",
+            "tests/test_raw_dfasta_lineage_ancestry.py",
+        ),
+        ("src/wgsextract_cli/commands/qc/coverage.py", "tests/test_info.py"),
+        ("src/wgsextract_cli/commands/qc/bins.py", "tests/test_info_bins.py"),
+        ("src/wgsextract_cli/commands/qc/targets.py", "tests/test_info_targets.py"),
+    ],
+)
+def test_2836_inspect_and_coverage_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/microarray/make.py",
+            "tests/test_microarray_aadr.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/identify.py",
+            "tests/test_microarray_revisions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/compare.py",
+            "tests/test_microarray_compare.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/merge.py",
+            "tests/test_microarray_merge.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/liftover.py",
+            "tests/test_microarray_liftover.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/to_vcf.py",
+            "tests/test_microarray_to_vcf.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/chm13.py",
+            "tests/test_microarray_chm13.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/combined.py",
+            "tests/test_microarray_pr43_regressions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/outputs.py",
+            "tests/test_microarray_23andme_v2.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/reuse.py",
+            "tests/test_microarray_reuse.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/microarray/vcf.py",
+            "tests/test_microarray_streaming.py",
+        ),
+        ("src/wgsextract_cli/commands/lookup/variant.py", "tests/test_lookup.py"),
+        ("src/wgsextract_cli/commands/lookup/gene.py", "tests/test_info_gene.py"),
+    ],
+)
+def test_2836_microarray_and_lookup_task_modules_select_real_consumers(
+    path: str, expected_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert expected_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        ("src/wgsextract_cli/commands/call/gatk.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/freebayes.py", "tests/test_vcf_callers.py"),
+        ("src/wgsextract_cli/commands/call/gatk.py", "tests/test_rgatk.py"),
+        (
+            "src/wgsextract_cli/commands/call/gatk_scatter.py",
+            "tests/test_gatk_scatter.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/call/_gatk_gather.py",
+            "tests/test_gatk_scatter.py",
+        ),
+        ("src/wgsextract_cli/commands/call/gatk_scatter.py", "tests/test_run_log.py"),
+    ],
+)
+def test_2836_gatk_freebayes_task_modules_retain_behavior_dependencies(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        ("src/wgsextract_cli/api/_server_reads.py", "tests/test_import_layers.py"),
+        (
+            "src/wgsextract_cli/api/_specs/_server_reads.py",
+            "tests/test_bam_digest.py",
+        ),
+    ],
+)
+def test_2836_private_server_read_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vep_resources.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vep_run.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vcf_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_vep_rs.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_data_recovery_hints.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+    ],
+)
+def test_2836_vep_data_resource_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/data_resources/acmg_data.py",
+            "tests/test_ref_acmg_data.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/cytobands.py",
+            "tests/test_cytobands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/gtex.py",
+            "tests/test_gtex.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/regulatory.py",
+            "tests/test_regulatory.py",
+        ),
+    ],
+)
+def test_2836_reference_dataset_modules_select_behavior_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected

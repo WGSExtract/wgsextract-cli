@@ -33,6 +33,7 @@ from ._specs.qc import FastqcParams as FastqcParams
 from ._specs.qc import MultiqcParams as MultiqcParams
 from ._specs.qc import QcContaminationParams as QcContaminationParams
 from ._specs.qc import QcCoverageParams as QcCoverageParams
+from ._specs.qc import QcSegmentsParams as QcSegmentsParams
 from ._specs.qc import QcVcfParams as QcVcfParams
 from ._specs.qc import _reports_input as _reports_input
 
@@ -46,9 +47,9 @@ def coverage(
 ) -> CommandResult:
     """Exact coverage (or with ``quick=True``, a sampled estimate); outputs the
     coverage table (or the depth-bins TSV)."""
-    from wgsextract_cli.commands.info.runner import run_info
+    from wgsextract_cli.commands.qc.coverage import run_coverage
 
-    return execute(params, run_info, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_coverage, progress=progress, cancel=cancel, check=check)
 
 
 def fastp(
@@ -122,7 +123,22 @@ def contamination(
     )
 
 
+def segments(
+    params: QcSegmentsParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Find shared segments (roles segments, segment_blocks, segments_summary)."""
+    from wgsextract_cli.commands.qc.segments import run_segments
+
+    return execute(params, run_segments, progress=progress, cancel=cancel, check=check)
+
+
 __all__ = [
+    "QcSegmentsParams",
+    "segments",
     "FastpParams",
     "FastqcParams",
     "MultiqcParams",

@@ -500,6 +500,7 @@ def _lineage_tree_links(result: CommandResult) -> str:
     if result.status != "ok" or result.command not in {"lineage y", "lineage mt"}:
         return ""
     from wgsextract_cli.core.lineage_links import (
+        candidate_link_target,
         link_target,
         tree_links,
         tree_links_for,
@@ -510,7 +511,13 @@ def _lineage_tree_links(result: CommandResult) -> str:
         result.details.get("tree_calls") if isinstance(result.details, dict) else None
     )
     if isinstance(tree_calls, list) and tree_calls:
-        score_header = "Quality" if mitochondrial else "QC Score"
+        clade_finder = (
+            not mitochondrial
+            and (result.details or {}).get("algorithm") == "clade-finder"
+        )
+        score_header = (
+            "Quality" if mitochondrial else "Score" if clade_finder else "QC Score"
+        )
         rows_html: list[str] = []
         for entry in tree_calls:
             if not isinstance(entry, dict):
@@ -526,11 +533,34 @@ def _lineage_tree_links(result: CommandResult) -> str:
                 if not mitochondrial and marker and str(marker) not in {"", "NA", hg}
                 else hg
             )
-            score = str(entry.get("quality" if mitochondrial else "qc_score") or "—")
-            target = link_target(
-                hg, marker=marker, mitochondrial=mitochondrial, tree_id=tree_id
+            score_value = entry.get(
+                "quality" if mitochondrial else "score" if clade_finder else "qc_score"
             )
-            links = tree_links_for(tree_id, target, mitochondrial=mitochondrial)
+            score = (
+                str(score_value)
+                if score_value is not None and score_value != ""
+                else "—"
+            )
+            if clade_finder:
+                candidates = [
+                    c for c in entry.get("candidates", []) if isinstance(c, dict)
+                ]
+                hg_display = (
+                    ", ".join(str(c.get("haplogroup") or "NA") for c in candidates)
+                    or "NA"
+                )
+                links = [
+                    link
+                    for candidate in candidates
+                    for link in tree_links_for(
+                        tree_id, candidate_link_target(candidate, tree_id=tree_id)
+                    )
+                ]
+            else:
+                target = link_target(
+                    hg, marker=marker, mitochondrial=mitochondrial, tree_id=tree_id
+                )
+                links = tree_links_for(tree_id, target, mitochondrial=mitochondrial)
             anchors = " · ".join(
                 f'<a data-lineage-link href="{escape(url, quote=True)}" target="_blank" '
                 f'rel="noopener noreferrer">{escape(text)}</a>'

@@ -5,6 +5,8 @@ updates:
     directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       actions:
         patterns: ["*"]
@@ -15,6 +17,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       python:
         patterns: ["*"]
@@ -23,6 +27,8 @@ updates:
     directory: "/gui/app"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       gui-npm:
         patterns: ["*"]
@@ -30,6 +36,8 @@ updates:
     directory: "/gui/app/web/packagers/tauri"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
       gui-cargo:
         patterns: ["*"]

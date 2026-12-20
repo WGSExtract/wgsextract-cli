@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import zlib
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, BinaryIO
@@ -249,6 +249,8 @@ def query_vcf_records(
     tuple[str, int, int, str, str, str, str, int | None, int | None, int | None]
 ]:
     """Stream parsed VCF/gVCF/BCF records via ``bcftools query``."""
+    from wgsextract_cli.core.vcf_samples import sample_file_args
+
     fmt_parts = [
         "%CHROM",
         "%POS",
@@ -256,21 +258,26 @@ def query_vcf_records(
         "%REF",
         "%ALT",
         "%FILTER",
-        "[%GT]",
+        "[%GT,]",
         "[%DP]" if "DP" in format_tags else ".",
         "[%MIN_DP]" if "MIN_DP" in format_tags else ".",
         "[%GQ]" if "GQ" in format_tags else ".",
     ]
     cmd = ["bcftools", "query", "-f", "\t".join(fmt_parts) + "\n"]
-    if sample:
-        cmd += ["-s", sample]
-    if region:
-        cmd += ["-r", region]
-    cmd.append(vcf_path)
+    with ExitStack() as stack:
+        if sample:
+            sample_dir = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="wgse_sample_")
+            )
+            cmd += sample_file_args(sample_dir, sample)
+        if region:
+            cmd += ["-r", region]
+        cmd.append(vcf_path)
 
-    with tempfile.TemporaryFile() as err:
+        err = stack.enter_context(tempfile.TemporaryFile())
         proc = popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
         assert proc.stdout is not None
+        aborted = False
         try:
             for line in proc.stdout:
                 parts = line.rstrip("\n").split("\t")
@@ -279,6 +286,12 @@ def query_vcf_records(
                 chrom = parts[0]
                 pos1 = int(parts[1])
                 end1 = int(parts[2]) if parts[2] not in ("", ".") else pos1
+                raw_gt = parts[6].rstrip(",")
+                if "," in raw_gt:
+                    raise WGSExtractError(
+                        "Multi-sample VCF query returned multiple genotypes; "
+                        "select a single sample."
+                    )
                 yield (
                     chrom,
                     pos1,
@@ -286,14 +299,20 @@ def query_vcf_records(
                     parts[3],
                     parts[4],
                     parts[5],
-                    parts[6],
+                    raw_gt,
                     _parse_int_field(parts[7]),
                     _parse_int_field(parts[8]),
                     _parse_int_field(parts[9]),
                 )
+        except BaseException:
+            aborted = True
+            raise
         finally:
             if proc.stdout:
                 proc.stdout.close()
+            if aborted and proc.poll() is None:
+                proc.terminate()
+                proc.wait()
         if proc.wait() != 0:
             err.seek(0)
             msg = err.read().decode(errors="replace").strip()[-2000:]

@@ -14,7 +14,13 @@ from wgsextract_cli.api._platform_support import (
     CLAIR3_WINDOWS_UNSUPPORTED,
     require_clair3_platform,
 )
-from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
+from wgsextract_cli.api._specs.call_variants import VcfClair3Params
+from wgsextract_cli.commands.call.setup import (
+    CallerSetup,
+    plain_reference,
+    record_variants,
+    setup_caller,
+)
 from wgsextract_cli.core.alignment.cram_staging import (
     needs_cram30,
     stage_cram30,
@@ -76,7 +82,6 @@ from wgsextract_cli.core.temp_directory import move_file, scratch_directory
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
-from .basic import CallerSetup, plain_reference, record_variants, setup_caller
 from .clair3_models import (
     MODEL_FILES as MODEL_FILES,
 )

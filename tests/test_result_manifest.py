@@ -665,7 +665,7 @@ def test_cli_non_executable_haplogrep_exits_3(tmp_path):
 
 
 def test_aadr_outputs_are_matched_literally(tmp_path):
-    from wgsextract_cli.commands._microarray.combined import record_aadr
+    from wgsextract_cli.commands.microarray.combined import record_aadr
 
     for name in ("sample[1]_AADR_1240k.geno", "sample1_AADR_1240k.geno"):
         (tmp_path / name).write_text("9\n", encoding="utf-8")
@@ -1066,7 +1066,7 @@ def test_installers_record_only_the_files_they_add_or_change(tmp_path):
     before = results.file_snapshot(library)
     (library / "downloads" / "new.vcf.gz").write_text("new", encoding="utf-8")
     (library / ".partial" / "chunk").write_text("work", encoding="utf-8")
-    result = results.CommandResult("ref clinvar")
+    result = results.CommandResult("data get")
     with results.collecting(result):
         changed = results.record_changed_files(library, before, "reference_resource")
     assert [Path(p).name for p in changed] == ["new.vcf.gz"]
@@ -1134,7 +1134,7 @@ def test_vep_records_an_existing_output_it_skips(tmp_path):
 def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
     tmp_path, _manifest_sample
 ):
-    from wgsextract_cli.commands._analyze_workflows import (
+    from wgsextract_cli.commands.workflow._workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )
@@ -1160,7 +1160,7 @@ def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
 def test_analyze_steps_show_their_output_and_keep_their_results(
     tmp_path, capfd, _manifest_sample, _small_bams
 ):
-    from wgsextract_cli.commands._analyze_workflows import (
+    from wgsextract_cli.commands.workflow._workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )

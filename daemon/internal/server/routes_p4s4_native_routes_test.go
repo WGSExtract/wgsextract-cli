@@ -34,7 +34,7 @@ type stubWorkflowPreflight struct {
 	mu               sync.Mutex
 	coverageCalls    int
 	lastCoverageReq  jobs.JobCoverageRequest
-	coverageFn       func(ctx context.Context, req jobs.JobCoverageRequest) (map[string]any, error)
+	coverageFn       func(ctx context.Context, req jobs.JobCoverageRequest) (*jobs.CoverageOutcome, error)
 	lastBatchCtx     jobs.PreflightContext
 	batchFn          func(ctx context.Context, body map[string]any, allowOnlineOnly bool, digest string, pctx jobs.PreflightContext) (*jobs.PreparedAnalysisBatch, error)
 	describeRerunFn  func(ctx context.Context, req jobs.RerunPlanRequest) (map[string]any, error)
@@ -48,8 +48,8 @@ func (s *stubWorkflowPreflight) ListOperations(_ context.Context, _ jobs.Preflig
 	return []jobs.OperationSpec{}, nil
 }
 
-func (s *stubWorkflowPreflight) DescribeOperation(_ context.Context, op string, _ jobs.PreflightContext) (map[string]any, error) {
-	return map[string]any{"op": op}, nil
+func (s *stubWorkflowPreflight) DescribeOperation(_ context.Context, op string, _ jobs.PreflightContext) (*jobs.OperationDescription, error) {
+	return &jobs.OperationDescription{Op: op, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
 func (s *stubWorkflowPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {
@@ -60,7 +60,7 @@ func (s *stubWorkflowPreflight) PrepareSubmission(_ context.Context, req jobs.Pr
 	return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindJob, Params: req.Params}, nil
 }
 
-func (s *stubWorkflowPreflight) JobCoverage(ctx context.Context, req jobs.JobCoverageRequest) (map[string]any, error) {
+func (s *stubWorkflowPreflight) JobCoverage(ctx context.Context, req jobs.JobCoverageRequest) (*jobs.CoverageOutcome, error) {
 	s.mu.Lock()
 	s.coverageCalls++
 	s.lastCoverageReq = req
@@ -69,8 +69,8 @@ func (s *stubWorkflowPreflight) JobCoverage(ctx context.Context, req jobs.JobCov
 	if fn != nil {
 		return fn(ctx, req)
 	}
-	return map[string]any{
-		"summary": map[string]any{
+	return &jobs.CoverageOutcome{
+		Summary: map[string]any{
 			"job_id":      req.Job["id"],
 			"scope":       "whole_file",
 			"sampled":     false,
@@ -533,23 +533,18 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 
 	var onlineFlag atomic.Int32 // 0=none, 1=bam online-only, 2=bins online-only
 	wf := &stubWorkflowPreflight{
-		coverageFn: func(_ context.Context, req jobs.JobCoverageRequest) (map[string]any, error) {
-			out := map[string]any{
-				"summary": map[string]any{
-					"job_id":      req.Job["id"],
-					"scope":       "whole_file",
-					"sampled":     false,
-					"mean_depth":  31.4,
-					"chromosomes": []any{},
+		coverageFn: func(_ context.Context, req jobs.JobCoverageRequest) (*jobs.CoverageOutcome, error) {
+			out := &jobs.CoverageOutcome{
+				Summary: map[string]any{
+					"job_id": req.Job["id"], "scope": "whole_file", "sampled": false,
+					"mean_depth": 31.4, "chromosomes": []any{},
 				},
 			}
 			if req.BinsIdentity != nil {
-				out["bands"] = map[string]any{
-					"n_gaps_excluded": false,
-					"rows":            []any{map[string]any{"name": "chr1", "fractions": []float64{0.1, 0.2, 0.3, 0.4}}},
-				}
+				out.Bands = &jobs.CoverageBands{NGapsExcluded: false, Rows: []jobs.CoverageBandRow{{Name: "chr1", Fractions: []float64{0.1, 0.2, 0.3, 0.4}}}}
 			} else {
-				out["bands_unavailable"] = true
+				unavailable := true
+				out.BandsUnavailable = &unavailable
 			}
 			return out, nil
 		},
@@ -581,6 +576,9 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s = %d %v", endpoint, resp.StatusCode, body)
 		}
+		if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "CoverageOutcome", decodeJSONUseNumber(t, body)); err != nil {
+			t.Fatalf("GET %s invalid coverage: %v", endpoint, err)
+		}
 		if body["bands"] == nil {
 			t.Fatalf("expected bands on %s, got %v", endpoint, body)
 		}
@@ -606,6 +604,10 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 	resp, body = doJSON(t, client, http.MethodGet, desktopBase+"/api/next/jobs/"+covSnap.ID()+"/coverage", nil, desktopHdr)
 	if resp.StatusCode != http.StatusOK || body["bands_unavailable"] != true {
 		t.Fatalf("online-only bins expected 200 bands_unavailable=true, got %d %v", resp.StatusCode, body)
+	}
+
+	if err := validateAgainstSchemaDef(loadServerResponsesSchemaDefs(t), "CoverageOutcome", decodeJSONUseNumber(t, body)); err != nil {
+		t.Fatalf("unavailable bands response: %v", err)
 	}
 
 	// 4. Online-only alignment input -> 409 file_online_only BEFORE invoking JobCoverage!

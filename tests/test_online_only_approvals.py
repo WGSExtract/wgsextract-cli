@@ -55,12 +55,11 @@ from wgsextract_cli import api
 from wgsextract_cli.api import (
     AncestryRelateParams,
     CallYParams,
+    DataCheckParams,
+    DataGetParams,
     HealthAcmgParams,
     QcVcfParams,
-    RefAcmgDataParams,
-    RefSomalierParams,
     RefStatusParams,
-    RefYbrowseParams,
     YPrivateParams,
 )
 from wgsextract_cli.cli.online_only import check_reference_inputs
@@ -1399,7 +1398,7 @@ def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
 def test_2630_ref_ybrowse_grch37_discloses_and_guards_online_only_ybrowse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ref/ybrowse --grch37 discloses online-only GRCh38 yBrowse files with 409,
+    """data/get ybrowse --grch37 discloses online-only GRCh38 yBrowse files with 409,
     guards worker reads, and derives GRCh37 cleanly once approved (#2630)."""
     reflib = tmp_path / "reflib"
     installed = ybrowse.install_snapshot(
@@ -1413,6 +1412,7 @@ def test_2630_ref_ybrowse_grch37_discloses_and_guards_online_only_ybrowse(
     _offline(monkeypatch, *ybrowse_files)
 
     params: dict[str, Any] = {
+        "dataset": "ybrowse",
         "grch37": True,
         "chain": str(chain),
         "ref": str(reflib),
@@ -1422,7 +1422,7 @@ def test_2630_ref_ybrowse_grch37_discloses_and_guards_online_only_ybrowse(
         attempts = _forbid_reads(patch, set(ybrowse_files))
         with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
             check_reference_inputs(
-                RefYbrowseParams(grch37=True, chain=chain, ref=reflib)
+                DataGetParams(dataset="ybrowse", grch37=True, chain=chain, ref=reflib)
             )
         for path in ybrowse_files:
             assert str(path) in str(denied.value)
@@ -1442,12 +1442,12 @@ def test_2630_ref_ybrowse_grch37_discloses_and_guards_online_only_ybrowse(
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
         with record_consent_access() as admission_access:
-            status, refused = client.request("POST", "/ops/ref/ybrowse", params)
-        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/ybrowse"])
+            status, refused = client.request("POST", "/ops/data/get", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/data/get"])
         digest = _assert_online_only_409(status, refused, ybrowse_files)
 
         approved_path = (
-            f"/ops/ref/ybrowse?wait=30&allow_online_only=1&online_only_digest={digest}"
+            f"/ops/data/get?wait=30&allow_online_only=1&online_only_digest={digest}"
         )
         with record_consent_access() as approved_access:
             ok_status, job = client.request("POST", approved_path, params)
@@ -1716,11 +1716,13 @@ def test_2631_health_acmg_discloses_and_guards_online_only_manifest_and_data(
     assert dbs == ["gnomad"]
     assert note == "lcr"
 
-    # 7. ref/status and ref/acmg-data (dry_run) also disclose online-only acmg_data.json.
+    # 7. ref/status and data/get acmg-data (dry_run) also disclose online-only acmg_data.json.
     with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
         attempts = _forbid_reads(patch, {manifest})
         with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
-            check_reference_inputs(RefAcmgDataParams(ref=reflib, dry_run=True))
+            check_reference_inputs(
+                DataGetParams(dataset="acmg-data", ref=reflib, dry_run=True)
+            )
         with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
             check_reference_inputs(RefStatusParams(ref=reflib))
         assert attempts == []
@@ -1850,7 +1852,7 @@ def test_2631_ancestry_relate_discloses_and_guards_online_only_somalier_manifest
         denied_lines = {line.strip() for line in str(denied.value).splitlines()}
         assert {str(path) for path in clouds} <= denied_lines
         with pytest.raises(OnlineOnlyError, match=r"\.installed\.json"):
-            check_reference_inputs(RefSomalierParams(ref=reflib))
+            check_reference_inputs(DataCheckParams(dataset="somalier", ref=reflib))
         assert attempts == []
 
     # 3. Offline rerun refuses with 409 and accepts once approved with matching digest.
@@ -2406,7 +2408,7 @@ def test_2293_ref_test_genome_discloses_and_guards_manifest(
 def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2293: ref/gnomad --release 4.1 without --download discloses an
+    """#2293: data/check gnomad --release 4.1 discloses an
     online-only gnomad_hg38.tsv.gz and refuses unapproved header reads."""
     reflib = tmp_path / "reflib"
     downloads = reflib / "downloads"
@@ -2422,7 +2424,12 @@ def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
         with pytest.raises(OnlineOnlyError, match=r"gnomad_hg38\.tsv\.gz"):
             gnomad_af._installed_table_header(str(table))
 
-    params = {"ref": str(reflib), "release": "4.1", "network": "off"}
+    params = {
+        "dataset": "gnomad",
+        "ref": str(reflib),
+        "release": "4.1",
+        "network": "off",
+    }
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[table, tbi])
     with (
@@ -2430,15 +2437,15 @@ def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
         with record_consent_access() as admission_access:
-            op_status, refusal = client.request("POST", "/ops/ref/gnomad", params)
-        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/gnomad"])
+            op_status, refusal = client.request("POST", "/ops/data/check", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/data/check"])
         assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
         assert refusal["online_only"]["files"] == ["gnomad_hg38.tsv.gz"]
         digest = refusal["online_only"]["digest"]
 
         ok_status, job = client.request(
             "POST",
-            f"/ops/ref/gnomad?wait=30&allow_online_only=1&online_only_digest={digest}",
+            f"/ops/data/check?wait=30&allow_online_only=1&online_only_digest={digest}",
             params,
         )
 
@@ -2449,7 +2456,7 @@ def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
 def test_2293_ref_gnomad_v4_no_download_skips_consent_for_online_only_tbi(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2293: ref/gnomad --release 4.1 without --download only stats .tbi, so
+    """#2293: data/check gnomad --release 4.1 only stats .tbi, so
     an online-only .tbi beside a local table succeeds without consent."""
     reflib = tmp_path / "reflib"
     downloads = reflib / "downloads"
@@ -2461,7 +2468,12 @@ def test_2293_ref_gnomad_v4_no_download_skips_consent_for_online_only_tbi(
     tbi.write_bytes(b"idx")
 
     _offline(monkeypatch, tbi)
-    params = {"ref": str(reflib), "release": "4.1", "network": "off"}
+    params = {
+        "dataset": "gnomad",
+        "ref": str(reflib),
+        "release": "4.1",
+        "network": "off",
+    }
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[tbi])
     with (
@@ -2469,8 +2481,8 @@ def test_2293_ref_gnomad_v4_no_download_skips_consent_for_online_only_tbi(
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
         with record_consent_access() as admission_access:
-            ok_status, job = client.request("POST", "/ops/ref/gnomad?wait=30", params)
-        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/gnomad?wait=30"])
+            ok_status, job = client.request("POST", "/ops/data/check?wait=30", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/data/check?wait=30"])
 
     read_worker_access(trace).assert_disclosed(paths=[])
     assert ok_status == 200 and job["status"] == "succeeded", job

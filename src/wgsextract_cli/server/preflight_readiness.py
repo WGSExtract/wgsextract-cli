@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._specs.call_variants import CallAllParams, call_types
 from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
-from wgsextract_cli.api.vcf_specs.calling import CallAllParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
@@ -34,7 +34,7 @@ from wgsextract_cli.core.paths import (
     online_only_message,
 )
 from wgsextract_cli.core.raw._io import peek_cfa_header
-from wgsextract_cli.core.raw.reader import is_cfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path, is_hfasta_path
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
@@ -58,9 +58,13 @@ from wgsextract_cli.core.vcf_repair import (
     GZIP_CHECK_DEFERRED,
     SORT_SUFFIXES,
     UNSORTED_VCF,
+    compressed_copy_in_use,
+    copy_conflict_repair,
     gzip_copy_problem,
     probe_vcf_header,
+    sorted_copy_plan,
     vcf_order_problem,
+    verified_compressed_copy,
 )
 
 from .index_access import index_access_problem
@@ -241,7 +245,7 @@ def check_inputs(
 
 
 def _cfasta_combined_kit(params: MicroarrayMakeParams, path: Path) -> bool | None:
-    from wgsextract_cli.commands.microarray import retains_combined_kit
+    from wgsextract_cli.commands.microarray.make import retains_combined_kit
     from wgsextract_cli.core.raw.cfasta_targets import resolve_cfasta_library_args
     from wgsextract_cli.core.raw.reader import is_cfasta_file
 
@@ -267,6 +271,8 @@ def _cfasta_combined_kit(params: MicroarrayMakeParams, path: Path) -> bool | Non
 def _kind(path: Path) -> str | None:
     if is_cfasta_path(path):
         return "cfasta"
+    if is_hfasta_path(path):
+        return "hfasta"
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
         return suffix[1:]
@@ -325,7 +331,7 @@ def _check_one(
     variant_verdicts: VariantVerdicts | None,
     readiness: InputReadiness,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
-    if kind == "cfasta":
+    if kind in ("cfasta", "hfasta"):
         return check_cfasta(
             name,
             field,
@@ -649,6 +655,17 @@ def _quickcheck(path: Path) -> bool | None:
     return probe.returncode == 0
 
 
+def _unsorted_vcf_plan(path: Path, guard: PathGuard) -> tuple[str, RepairHint | None]:
+    """Offer a sorted copy only when ``vcf sort --new-copy`` will run (#2888)."""
+    if not path.name.lower().endswith(SORT_SUFFIXES) or not guard.allows_in_roots(
+        path.parent
+    ):
+        return UNSORTED_VCF, vcf_sort_hint(path)
+    if problem := sorted_copy_plan(path, guard.allows_in_roots):
+        return problem, None
+    return UNSORTED_VCF, vcf_sort_hint(path, quick=True)
+
+
 def _index_diagnostics(
     name: str,
     field: str,
@@ -681,17 +698,30 @@ def _index_diagnostics(
                 if problem is None
                 else None
             )
-            if order_problem == UNSORTED_VCF:
+            if (
+                plain_vcf
+                and order_problem is None
+                and (copy := verified_compressed_copy(path, guard.allows))
+            ):
                 return [
                     diagnostic(
                         "variant_not_indexable",
                         field,
-                        UNSORTED_VCF,
+                        compressed_copy_in_use(copy),
                         path=path,
                         severity="error",
-                        repair=vcf_sort_hint(
-                            path, quick=path.name.lower().endswith(SORT_SUFFIXES)
-                        ),
+                    )
+                ]
+            if order_problem == UNSORTED_VCF:
+                message, repair = _unsorted_vcf_plan(path, guard)
+                return [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        message,
+                        path=path,
+                        severity="error",
+                        repair=repair,
                     )
                 ]
             if order_problem:
@@ -705,20 +735,38 @@ def _index_diagnostics(
                     )
                 ]
             if not indexable:
+                message = (
+                    problem.message
+                    if problem
+                    else "Compress this VCF as BGZF before indexing."
+                )
+                repair = (
+                    None
+                    if problem and problem != GZIP_CHECK_DEFERRED
+                    else bgzf_hint(
+                        path, quick=path.name.lower().endswith(COPY_SUFFIXES)
+                    )
+                )
+                if repair and repair["params"].get("new_copy"):
+                    if not guard.allows_in_roots(path.parent):
+                        repair = bgzf_hint(path)
+                    else:
+                        blocker, sortable = copy_conflict_repair(
+                            path, guard.allows_in_roots
+                        )
+                        if blocker:
+                            message = blocker
+                            repair = (
+                                vcf_sort_hint(path, quick=True) if sortable else None
+                            )
                 return [
                     diagnostic(
                         problem.code if problem else "variant_not_indexable",
                         field,
-                        problem.message
-                        if problem
-                        else "Compress this VCF as BGZF before indexing.",
+                        message,
                         path=path,
                         severity="error",
-                        repair=None
-                        if problem and problem != GZIP_CHECK_DEFERRED
-                        else bgzf_hint(
-                            path, quick=path.name.lower().endswith(COPY_SUFFIXES)
-                        ),
+                        repair=repair,
                     )
                 ]
         elif not indexable:
@@ -865,7 +913,7 @@ def _reference_diagnostics(
             guard,
             operation=name,
             alignment=alignment,
-            cfasta=kind == "cfasta",
+            cfasta=kind in ("cfasta", "hfasta"),
             search_beside_input=(
                 True if (name == "reads/convert" and convert_to == "ubam") else None
             ),
@@ -998,7 +1046,7 @@ def _reference_diagnostics(
         and not offline_sidecars
         and reference.is_file()
     ):
-        from wgsextract_cli.commands.microarray import retains_combined_kit
+        from wgsextract_cli.commands.microarray.make import retains_combined_kit
 
         readiness.retains_combined_kit = retains_combined_kit(
             reference_dispatch_build, params.formats

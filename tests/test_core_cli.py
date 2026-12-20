@@ -3,11 +3,11 @@
 import logging
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-import tomllib
 
 from tests._vcf_cli_helpers import cached_eager_parser, cached_lazy_parser
 from tests.fakes.in_process_cli import run_cli_in_process
@@ -15,11 +15,9 @@ from tests.home_isolation import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
 from wgsextract_cli.cli.registration import serve as serve_registration
-from wgsextract_cli.commands import (
-    _deps_status,
-    examples,
-    methylation,
-)
+from wgsextract_cli.commands import methylation
+from wgsextract_cli.commands.library import examples
+from wgsextract_cli.commands.tools import _status as _deps_status
 from wgsextract_cli.core import (
     config,
     gatk_engines,
@@ -474,7 +472,7 @@ def test_1214_saving_config_refuses_to_overwrite_invalid_toml(
 
 def test_config_with_utf8_bom_is_read_and_updated(temp_config):
     # Issue #554: Windows PowerShell 5 and older Notepad save UTF-8 with a BOM;
-    # such a config.toml was ignored and `ref bootstrap` refused to update it.
+    # such a config.toml was ignored and `data get bootstrap` refused to update it.
     temp_config.write_bytes(b"\xef\xbb\xbfreference_library = 'D:\\wgse\\reflib'\r\n")
     config.reload_settings()
     assert config.settings["reference_library"] == "D:\\wgse\\reflib"

@@ -24,7 +24,7 @@ Enter a gene symbol or alias (NCBI RefSeq, such as `BRCA1`) and, optionally:
 
 **Show gene** runs `wgsextract lookup gene` and shows:
 
-- **Transcripts and exons**: the RefSeq transcripts `wgsextract ref gene-map`
+- **Transcripts and exons**: the RefSeq transcripts `wgsextract data get gene-map`
   installed, longest coding sequence first. The diagram draws the chosen
   transcript's exons along the gene, green when every base reaches the callable
   depth, red when some don't, grey without reads, with your variants as ticks.
@@ -89,7 +89,7 @@ command that provides it:
 
 | Missing | Command |
 | --- | --- |
-| Transcript and exon models (hg19 and hg38, about 17 MB from UCSC) | `wgsextract ref gene-map` |
+| Transcript and exon models (hg19 and hg38, about 17 MB from UCSC) | `wgsextract data get gene-map` |
 | Consequences and impacts | `wgsextract annotate vep --vcf-input VCF` |
 | ClinVar significance | `wgsextract annotate clinvar --vcf-input VCF` |
 | gnomAD frequencies (needed to pick out rare variants) | `wgsextract annotate gnomad --vcf-input VCF` |
@@ -97,7 +97,7 @@ command that provides it:
 | A VCF | `wgsextract call all --input BAM` |
 
 When required reference files are missing (such as **Gene Maps** from
-`wgsextract ref gene-map` or the CRAM reference genome), **Show gene** stops
+`wgsextract data get gene-map` or the CRAM reference genome), **Show gene** stops
 before running and offers **Cancel**, **Continue** (if you installed them
 elsewhere), or **Install and Continue** — matching other desktop commands.
 Missing VCF annotation columns (VEP, ClinVar, gnomAD, ACMG) are listed under

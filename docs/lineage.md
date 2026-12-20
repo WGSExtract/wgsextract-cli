@@ -8,7 +8,7 @@ wgsextract lineage y --input sample.cram --download
 wgsextract lineage y-str --input sample.cram --panel Y-37
 ```
 
-`ref bootstrap` does not install these haplogroup trees/tables. `--download`
+`data get bootstrap` does not install these haplogroup trees/tables. `--download`
 authorizes their public-data downloads; omit it once the needed resources
 are cached in the reference library to run offline. No sample data is uploaded.
 
@@ -23,7 +23,7 @@ tree. To make YFull the main result, use `--tree yfull-mtree-rcrs`.
 
 A library set up before the YFull tree was added lacks it. Run `lineage mt`
 once with `--download`, or install every tree with
-`wgsextract ref haplogrep --install`.
+`wgsextract data get haplogrep`.
 
 `lineage mt --tree-links` adds links to the YFull MTree
 branch, HRAS (`hras.yseq.net`), and FTDNA's public mtDNA tree (use its branch
@@ -84,13 +84,48 @@ against (CHM13v2.0 positions for a CHM13 alignment). `details.heteroplasmy`
 records mutserve's version and settings and that reference (`origin` `rCRS`,
 `CHM13v2.0's chrM`, or null when unconfirmed, with its contig and MD5); the
 metrics add `mt_median_depth`, `mt_min_depth_fraction` (positions with 100 or
-more reads), `mt_homoplasmies` and `mt_heteroplasmies`. If mutserve's read
+more reads), `mt_junction_median_depth`, `mt_homoplasmies` and
+`mt_heteroplasmies`. If mutserve's read
 table is missing or unreadable, lineage keeps the calls and their counts and
 warns (`mt_evidence_missing`); the report does not assess the reviewed sites
 without read evidence. A VCF input keeps nothing: its levels come from
 another caller. See
 [personal-report.md](personal-report.md#mitochondrial-dna-heteroplasmy-at-reviewed-variants)
 for how the report reads them.
+
+#### Heteroplasmy limits: NUMT floor and the circular junction
+
+- **NUMT floor (10%):** mutserve records evidence down to 1% (`--level 0.01`),
+  but calls below **10%** are treated as weak evidence rather than confirmed
+  heteroplasmies. In gnomAD's mtDNA analysis (Laricchia et al., *Genome Res*
+  2022;32:569–582), nuclear copies of mitochondrial DNA (NUMTs) accounted for
+  at least 43% of 1–5% calls and about 1% of 5–10% calls.
+- **Positions near 1 and 16,569:** mitochondrial DNA is circular, while
+  standard alignments map reads onto a linear `chrM` reference without a
+  shifted-reference pass. Reads spanning the 16,569→1 junction can fail to
+  align or drop in mapping quality, lowering depth and heteroplasmy
+  sensitivity within ~300 bp of positions 1 and 16,569. When median depth in
+  those flanks falls below half the interior median depth (with interior
+  depth ≥100×), `lineage mt` emits an `mt_circular_junction_low_depth`
+  warning.
+
+### Closest published mitogenomes
+
+`lineage mt --closest [N]` lists the closest published mitogenomes in mitoLEAF
+Table S4 (10 records by default, including every tie at the last place). It
+requires `--contamination` on an rCRS BAM or CRAM and the table installed with
+`wgsextract data get mitoleaf`, or `--download` to install it during the run.
+It keeps the HaploGrep result unchanged and writes:
+
+- `closest_mitogenomes.tsv` (role `closest_mitogenomes`): accession,
+  haplogroup, distance, compared positions and differences.
+- `closest_mitogenomes_skipped.tsv` (role `closest_mitogenomes_skipped`):
+  published records left out of ranking, with the reason for each.
+
+When fewer than 95% of unmasked positions are callable, it warns with code
+`mt_closest_insufficient_evidence` and reports no comparisons, before reading
+or downloading the table. See [mitochondrial comparison](mitochondrial-comparison.md)
+for the ranking rules and evidence requirements.
 
 ## Low-pass WGS
 
@@ -116,11 +151,11 @@ advertised depth usually describes the autosomes.
 ## Y haplogroups and STRs
 
 `lineage y` uses native code derived from
-[Yleaf v4.1.6](https://github.com/genid/Yleaf), not an external installation.
+[Yleaf v4.1.9](https://github.com/genid/Yleaf), not an external installation.
 Predictions, marker/QC tables and version provenance go to `<outdir>/yleaf/`;
 the user's directory is never deleted. Missing build tables require explicit
 `--download` consent for SHA-256-verified downloads from this repository's
-`yleaf-data-v4.1.6-2` release into the configured reference library. Cached tables
+`yleaf-data-v4.1.9` release into the configured reference library. Cached tables
 work offline; see [network consent](privacy.md).
 CRAM decoding and gVCF block expansion require a matching `--ref`;
 use `--no-ref-inference` for targeted VCF panels. Align FASTQ first.
@@ -132,7 +167,7 @@ incomplete and suggest gVCF/all-sites input. `--assume-reference` explicitly
 opts into upstream Yleaf's unsafe missing-site reference assumption for parity
 checks; it may bias predictions toward the reference genome's Y lineage.
 
-Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run). Default `yfull` pins YFull YTree
+Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run; note that the ISOGG tree has not been updated since 2020). Default `yfull` pins YFull YTree
 14.06.0 by SHA-256 and records the version. Register custom trees in
 `[y_trees.<id>]` in config.toml (local files or SHA-256-pinned URLs), or pass
 `--tree-file` and `--pos-file` for one run. `y_tree` selects the default.
@@ -148,6 +183,53 @@ useful when judging a basal or paragroup call, where a high QC score can
 come from very few markers. The manifest also reports Yleaf's three component
 scores and combined `qc_score`. In older manifests, missing evidence fields
 mean unknown, not zero.
+
+### Opt-in Clade Finder-style scoring
+
+```sh
+wgsextract lineage y --input sample.cram --engine clade-finder
+```
+
+This is **Clade Finder-style scoring (independent implementation; formula
+documented here; not a parity claim with YSEQ's tool)**. It follows the
+method described for [Clade Finder](https://github.com/hprovyn/clade-finder)
+by Hunter Provyn / YSEQ, with no copied Clade Finder or YSEQ code or data.
+It uses exactly the selected native Yleaf tree, marker panel, evidence QC,
+reference inference and sample selection. The default remains `--engine yleaf`;
+its output is unchanged. No new download or sample upload is needed.
+
+For each clade with at least one positive (derived) SNP call, walk from the
+root to that clade and compute:
+
+`score = terminal positive SNP count - negative SNP count on the entire path`
+
+The negative count includes ancestral calls at the terminal clade itself.
+Ancestor positives do not add to the score. Missing calls count as zero,
+including absent sites under `--assume-reference`; untested descendants are
+not candidates. The same native evidence filtering
+excludes approximate placements and recurrent positions. Scores can be zero
+or negative; all maximum-scoring candidates are retained, sorted by name.
+A tie is reported as a tie with no single haplogroup, not broken by tree depth.
+No positive evidence produces an empty candidate list.
+
+Unlike Yleaf's deepest-passing-node selection, this engine has no QC1/QC2/QC3
+score and does not use `--min-score`. The shared marker evidence thresholds
+still apply. Results go to `<outdir>/clade_finder/clade_finder.json`, with
+per-tree candidates, scores, root-to-terminal positive/negative counts,
+negative path conflicts, off-path positives and immediate child evidence.
+The report records tree and primary panel SHA-256 identities. Each candidate
+states whether the tree has no children, all immediate children tested
+negative, no immediate children were tested, or child evidence is partial or
+conflicting. These descriptions do not implement Clade Finder's separate
+basal check and do not establish that all descendants were tested.
+
+This first version accepts the same BAM/CRAM, dFASTA and VCF/BCF inputs as
+native Yleaf; microarray RAW ingestion and automatic dual-engine agreement
+are not included. There is no reference-tool parity or accuracy claim.
+Anything requiring YSEQ's actual code or data, including product-panel
+recommendations, remains outside this implementation under
+[#2172 (YSEQ-dependent work)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
+See [NOTICE](../NOTICE) for method attribution.
 
 Yleaf credits Arwin Ralf, Diego Montiel Gonzalez, Kaiyin Zhong, Manfred Kayser
 and Bram van Wersch at Erasmus MC. Cite Ralf et al.,
@@ -208,7 +290,7 @@ private SNPs: sequencing and mapping errors pass the same filters.
 
 ```bash
 # GRCh38: needs the YBrowse snapshot (see below) and, once, the YFull positions.
-wgsextract ref ybrowse --install --ref /path/to/reference-library
+wgsextract data get ybrowse --ref /path/to/reference-library
 wgsextract lineage y-private --input sample.cram --download
 # T2T, or a single-sample VCF/BCF with FORMAT/AD (DeepVariant, GATK, bcftools).
 wgsextract lineage y-private --input sample.vcf.gz --build t2t
@@ -313,9 +395,9 @@ coordinates ignore the contig.
 
 ```bash
 # --ref here names the reference library, not the FASTA.
-wgsextract ref ybrowse --install --ref /path/to/reference-library
+wgsextract data get ybrowse --ref /path/to/reference-library
 # Or choose a local, header-verified GRCh38 snapshot.
-wgsextract ref ybrowse --install --snapshot /path/to/snps_hg38.vcf.gz --ref /path/to/reference-library
+wgsextract data get ybrowse --snapshot /path/to/snps_hg38.vcf.gz --ref /path/to/reference-library
 wgsextract call y --ybrowse --input sample.bam --ref /path/to/GRCh38.fa --outdir results
 ```
 
@@ -335,7 +417,7 @@ installed data. `--snapshot` selects a local VCF or VCF.gz instead of
 downloading. In both cases the snapshot's SHA-256 and prepared file checksums
 are recorded in `manifest.json`. Only SNP sites/annotations are installed, never
 sample columns. No dataset is bundled or redistributed by these commands.
-Since bootstrap v0.2.0, `ref bootstrap` includes no YBrowse files; old
+Since bootstrap v0.2.0, `data get bootstrap` includes no YBrowse files; old
 `snps_*.vcf.gz` bootstrap files are unused and safe to delete.
 
 Attribution: **CC-BY-SA Thomas Krahn YSEQ (2022)**. The exact statement/source
@@ -369,9 +451,9 @@ installed GRCh38 snapshot to GRCh37 on your computer:
 
 ```bash
 # Lifts with the reference bootstrap's copy of Ensembl's GRCh38->GRCh37 chain.
-wgsextract ref ybrowse --install --grch37 --ref /path/to/reference-library
+wgsextract data get ybrowse --grch37 --ref /path/to/reference-library
 # Or lift with a chain you already have.
-wgsextract ref ybrowse --install --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
+wgsextract data get ybrowse --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
 wgsextract call y --ybrowse --input sample.b37.bam --ref /path/to/hs37d5.fa.gz --outdir results
 ```
 
@@ -412,9 +494,88 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 | --- | --- | --- |
 | `yfull-tree` | `lineage y --tree yfull` (default) | CC-BY-4.0, YFull |
 | `yfull-ybrowse-positions` | Same, unless `--pos-file` is given; `lineage y-private` | CC-BY-SA (version unspecified), Thomas Krahn YSEQ (2022) |
-| Yleaf data `v4.1.6` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
-| YBrowse SNP VCF | `ref ybrowse --install`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
-| Ensembl GRCh38->GRCh37 chain | `ref ybrowse --install --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
+| Yleaf data `v4.1.9` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
+| YBrowse SNP VCF | `data get ybrowse`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
+| Ensembl GRCh38->GRCh37 chain | `data get ybrowse --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
 
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).
+
+### Extended Y-STR panel (47-locus subset)
+
+`--panel extended` adds 47 named HipSTR loci to the bundled Y-111 and
+Yfiler Plus markers. The first ten are DYS453, DYS579, DYS536, DYS554,
+DYS478, DYS629, DYS488, DYS569, DYS545 and DYS480. The next 23 are DYS530,
+DYS581, DYS621, DYS559, DYS583, DYS567, DYS595, DYS574, DYS491, DYS499,
+DYS508, DYS476, DYS620, DYS539, DYS577, DYS538, DYS642, DYS489, DYS584,
+DYS573, DYS618, DYS477 and DYS580. These additions use simple single-copy
+cores; the second batch has pure tandem reference cores spanning 24–44 bases.
+Nine more single-copy cores have substitution interruptions: DYS613, DYS616,
+DYS615, DYS631, DYS473, DYS512, DYS475, DYS588 and DYS585. Each substituted
+period-sized unit counts as one unit, matching the pinned HipSTR core count;
+no interruption is trimmed. The call adds the spanning tract's length difference
+from hg38 divided by the repeat period. These nine are labelled
+`unverified: HipSTR interrupted core repeat count` in `value_convention`.
+Their provenance records the motif, the 1-based position and sequence of each
+substituted unit, and the counting rule. This is length-based counting, not a
+check that a sample has the reference interruption pattern.
+Four single-row cores made of motif blocks follow the same rule and label:
+DYS502, DYS558, DYS633 and DYS637. For example, DYS558 is `[TTTG]3 [TTTA]9`
+in hg38 and counts as 12. DYS526a, a pure `[CCTT]14` core, has the plain core
+label. The builder accepts a locus only if it is single copy, has one repeat
+period, an integer HipSTR count, a widened tract of at most 95 bases and
+exactly one placement on hg38, hg19 and T2T. A locus without a unique
+placement is dropped and listed with the reason under `dropped_loci` in the
+bundled provenance. Split compound loci that need a sum of several blocks are
+not included.
+`--panel all` includes these additions too. The default remains Y-111; it does
+not include or change these loci.
+
+```sh
+wgsextract lineage y-str --input sample.bam --panel extended
+```
+
+The extra values are **uncalibrated HipSTR core repeat counts**, not verified
+FamilyTreeDNA, YFull or NIST alleles. They are marked `unverified` in the TSV's
+`value_convention`; their `nist_value` cells are empty. They appear only in the
+TSV, not the FTDNA-order CSV. This is neither the Big Y-700 nor the YFull product
+panel. The FTDNA-order CSV retains the legacy Y-111 columns.
+
+All three supported builds have placements for this subset. Each call still
+needs reads spanning both 14-base flanks; expansions, poor mapping and low
+coverage can prevent calls. The reference spans and per-locus MIT licence and
+source are recorded in bundled provenance and in `run.json` for extended runs.
+No extra download or external caller is needed.
+
+This subset covers 47 rights-cleared loci from the research for
+[#2186 (extended Y-STRs)](https://github.com/WGSExtract/wgsextract-cli/issues/2186).
+The remaining compound and multicopy loci, population accuracy and
+vendor-numbering calibration remain future work. YSEQ indel-analyzer and
+YBrowse definitions remain excluded pending their licence review in
+[#2172 (source licences)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
+The legacy Y-111 source-rights gaps are unchanged.
+
+## mitoLEAF published mitogenome reference
+
+`wgsextract data get mitoleaf` explicitly downloads the 3.8 MB mitoLEAF
+Table S4 spreadsheet into the configured reference library. Like other
+`data get` operations, the command itself authorizes the public-data download;
+no sample data is sent. No lineage command downloads or uses this table yet.
+`data check mitoleaf` verifies the installed SHA-256 offline;
+`data list` shows its installation status and `data remove mitoleaf` removes it.
+Use `--ref /path/to/reference-library` to select another library.
+
+Credit: Nicole Huber, Noah Hurmer, Arne Dür and Walther Parson (2025),
+*mitoLEAF: mitochondrial DNA Lineage, Evolution, Annotation Framework*,
+[NAR Genomics and Bioinformatics 7(2):lqaf079](https://doi.org/10.1093/nargab/lqaf079).
+The unmodified table is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+We pin the corrected 2026-04-28 version,
+[DOI 10.5281/zenodo.19845072](https://doi.org/10.5281/zenodo.19845072)
+([concept DOI 10.5281/zenodo.15124030](https://doi.org/10.5281/zenodo.15124030)).
+It contains 61,295 published GenBank mitogenomes with accession, haplogroup
+and a filtered, difference-coded haplotype relative to rCRS.
+
+Closest-mitogenome ranking is not yet available. The table uses SAM2's
+phylogenetic indel placement and removes a published list of pathogenic
+variants. Comparisons must reconcile both conventions with sample calls
+and exclude positions without usable sample evidence before reporting a rank.

@@ -378,7 +378,7 @@ def test_2642_deep_recall_splices_all_deep_contigs_including_first(
 ):
     import gzip
 
-    from wgsextract_cli.commands._microarray import vcf as mv
+    from wgsextract_cli.commands.microarray import vcf as mv
 
     fasta, seqs = library
     source = _copy_deep_bam(_deep_bam_cache, tmp_path, seqs)
@@ -462,7 +462,7 @@ def test_2642_deep_recall_splices_all_deep_contigs_including_first(
 def test_2642_deep_recall_matches_serial_across_capped_boundary_pileup(tmp_path):
     import gzip
 
-    from wgsextract_cli.commands._microarray import vcf as mv
+    from wgsextract_cli.commands.microarray import vcf as mv
 
     seq = "A" * 25_000
     fasta = tmp_path / "boundary.fa"

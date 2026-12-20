@@ -632,7 +632,7 @@ def test_invalid_temp_directory_fails_before_starting_tools(tmp_path):
 
 
 def test_gatk_workspace_uses_the_selected_volume(tmp_path):
-    from wgsextract_cli.commands.vcf.callers import _gatk_tmp_dir
+    from wgsextract_cli.commands.call.gatk import _gatk_tmp_dir
 
     with run_temporary_directory(tmp_path):
         directory = _gatk_tmp_dir()
@@ -648,7 +648,7 @@ def test_2656_gatk_short_path_sets_win32_signature_and_rejects_truncation(
     from ctypes import wintypes
     from types import SimpleNamespace
 
-    from wgsextract_cli.commands.vcf import callers
+    from wgsextract_cli.commands.call import gatk
 
     spaced = tmp_path / "Scratch space"
     spaced.mkdir()
@@ -667,16 +667,16 @@ def test_2656_gatk_short_path_sets_win32_signature_and_rejects_truncation(
         loaded.append((name, use_last_error))
         return kernel32
 
-    monkeypatch.setattr(callers, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(gatk, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(ctypes, "WinDLL", fake_windll, raising=False)
 
     with run_temporary_directory(spaced):
-        truncated = callers._gatk_tmp_dir()
+        truncated = gatk._gatk_tmp_dir()
         assert "Scratch space" in truncated
         shutil.rmtree(truncated)
 
         outcome["mode"] = "ok"
-        shortened = callers._gatk_tmp_dir()
+        shortened = gatk._gatk_tmp_dir()
         assert "SCRATC~1" in shortened
         shutil.rmtree(shortened.replace("SCRATC~1", "Scratch space"))
 
@@ -692,7 +692,7 @@ def test_2656_gatk_short_path_sets_win32_signature_and_rejects_truncation(
 def test_1727_gatk_warns_on_a_synced_system_temp_directory(tmp_path, monkeypatch):
     import tempfile
 
-    from wgsextract_cli.commands.vcf.callers import _gatk_tmp_dir
+    from wgsextract_cli.commands.call.gatk import _gatk_tmp_dir
     from wgsextract_cli.core.results import CommandResult, collecting
 
     system_temp = tmp_path / "Dropbox"
@@ -711,7 +711,7 @@ def test_1727_gatk_warns_on_a_synced_system_temp_directory(tmp_path, monkeypatch
 
 
 def test_native_pbmm2_rejects_an_unsupported_internal_sort_override(tmp_path):
-    from wgsextract_cli.commands.align import AlignJob, align_pbmm2
+    from wgsextract_cli.commands.reads.align import AlignJob, align_pbmm2
 
     with (
         run_temporary_directory(tmp_path),

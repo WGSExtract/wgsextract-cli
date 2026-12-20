@@ -557,9 +557,16 @@ def _vep_tools(args: argparse.Namespace, *, download: bool) -> list[str]:
     engine = ENGINES.get(
         str(getattr(args, "engine", None) or settings.get("vep_engine") or "")
     )
-    if engine is None:
-        return []
-    return list(engine.cache_tools) if download else [engine.tool]
+    tools = (
+        list(engine.cache_tools)
+        if download and engine
+        else [engine.tool]
+        if engine
+        else []
+    )
+    if not download and getattr(args, "add_chr", False):
+        tools.append("bgzip")
+    return tools
 
 
 def _phase_tools(args: argparse.Namespace) -> list[str]:
@@ -659,15 +666,101 @@ def _ancestry_admixture_tools(args: argparse.Namespace) -> list[str]:
     return []
 
 
+def _data_get_tools(args: argparse.Namespace) -> list[str]:
+    ds = getattr(args, "dataset", None)
+    if ds == "vep":
+        return _vep_tools(args, download=True)
+    if ds == "acmg-data":
+        return (
+            []
+            if getattr(args, "dry_run", False)
+            else ["bcftools", "bgzip", "fastvep", "tabix"]
+        )
+    if ds == "gnomad-sv":
+        return ["bcftools", "bgzip", "tabix"]
+    if ds == "imputation":
+        return [
+            "bcftools",
+            "GLIMPSE2_chunk",
+            "GLIMPSE2_phase",
+            "GLIMPSE2_split_reference",
+            "tabix",
+        ]
+    if ds == "ybrowse":
+        return (
+            ["bgzip", "tabix", "bcftools", "samtools"]
+            if getattr(args, "grch37", False)
+            else ["bgzip", "tabix"]
+        )
+    if ds == "regulatory":
+        return ["bgzip", "tabix"]
+    if ds == "gnomad" and getattr(args, "release", None) in (None, "2.1.1"):
+        return ["tabix"]
+    return []
+
+
+def _effective_cnv_tools(
+    args: argparse.Namespace, *, caller_attr: str = "caller"
+) -> list[str]:
+    """Resolve the CNV caller tools (including mosdepth for Spectre) matching
+    ``_cnv_caller`` while respecting ``read_scope``."""
+    caller = getattr(args, caller_attr, None)
+    if caller == "spectre":
+        return ["spectre", "mosdepth"]
+    if caller in ("delly", "cnvpytor"):
+        return [caller]
+    if (
+        getattr(args, "ont", False)
+        or getattr(args, "pacbio", False)
+        or getattr(args, "long_read", False)
+    ):
+        return ["spectre", "mosdepth"]
+    raw_input = getattr(args, "input", None)
+    if raw_input:
+        from wgsextract_cli.core import read_scope
+        from wgsextract_cli.core.alignment.sequencing import input_platform
+
+        path = Path(os.path.expanduser(os.fspath(raw_input)))
+        if read_scope.may_follow(path) and path.is_file():
+            raw_ref = getattr(args, "ref", None)
+            ref_path = (
+                str(Path(os.path.expanduser(os.fspath(raw_ref))))
+                if raw_ref
+                and read_scope.may_follow(Path(os.path.expanduser(os.fspath(raw_ref))))
+                and Path(os.path.expanduser(os.fspath(raw_ref))).is_file()
+                else None
+            )
+            if input_platform(str(path), ref_path) in ("ont", "pacbio", "clr"):
+                return ["spectre", "mosdepth"]
+    return ["delly"]
+
+
+def _cnv_call_tools(args: argparse.Namespace) -> list[str]:
+    return _effective_cnv_tools(args, caller_attr="caller")
+
+
+def _call_all_tools(args: argparse.Namespace) -> list[str]:
+    raw_types = getattr(args, "types", None) or "snp,indel"
+    selected = {
+        part.strip().lower() for part in str(raw_types).split(",") if part.strip()
+    }
+    tools: list[str] = []
+    if "cnv" in selected:
+        tools.extend(_effective_cnv_tools(args, caller_attr="cnv_caller"))
+    return tools
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "ancestry admixture": _ancestry_admixture_tools,
     "reads extract": _y_mt_extract_tools,
     "annotate vep": lambda args: _vep_tools(args, download=False),
-    "vep download": lambda args: _vep_tools(args, download=True),
+    "data get": _data_get_tools,
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "call small": _small_call_tools,
+    "call cnv": _cnv_call_tools,
+    "call all": _call_all_tools,
     "qc multiqc": _qc_multiqc_tools,
     "qc vcf": _qc_vcf_tools,
 }
@@ -684,7 +777,8 @@ def _chosen(args: argparse.Namespace, optional: Iterable[str]) -> list[str]:
         if name in TOOL_OPTIONS and isinstance(value, str):
             chosen.append(by_name.get(value.lower()))
         elif value is True:
-            chosen.append(by_name.get(name.split("_")[0].lower()))
+            tool_name = "bgzip" if name == "add_chr" else name.split("_")[0].lower()
+            chosen.append(by_name.get(tool_name))
     return [tool for tool in chosen if tool]
 
 
@@ -705,7 +799,7 @@ def _inspect_tools(args: argparse.Namespace) -> list[str]:
 
     source = getattr(args, "input", None)
     kind = detect_input_kind(source) if source else None
-    if kind in ("fastq", "cfasta"):
+    if kind in ("fastq", "cfasta", "hfasta"):
         return []
     if kind == "vcf":
         return ["bcftools"]
@@ -723,14 +817,16 @@ def command_tools(
     option selects (``--caller sniffles``, ``--plink2-check``), and those the
     command picks by its own rules (``call phase``'s default phaser, ``vep
     run``'s engine)."""
-    if getattr(args, "delete", False) is True:
-        return []  # `ref imputation --delete` removes files; it runs no tools.
+    if getattr(args, "delete", False) is True or command == "data remove":
+        return []  # Removal commands remove files; they run no external tools.
     if command == "inspect":
         return _inspect_tools(args)
     wanted = [*tools, *_chosen(args, optional)]
     if command == "call small" and getattr(args, "caller", None) == "gatk":
         wanted = [tool for tool in wanted if tool != "gatk"]
-    if command in ("annotate vep", "vep download"):
+    if command == "annotate vep" or (
+        command == "data get" and getattr(args, "dataset", None) == "vep"
+    ):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
         return _ftdna_repair_tools(args)

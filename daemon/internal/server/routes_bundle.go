@@ -203,8 +203,7 @@ func (s *Server) admitBundleRun(expectedGen int64, runID string, active *activeA
 	}, nil
 }
 
-// RememberPickedBundle authorizes path for a subsequent POST /api/bundle/load (bounded FIFO of 16),
-// matching gui/app/web/src/server/routes/bundle.ts.
+// RememberPickedBundle authorizes path for a subsequent POST /api/bundle/load (bounded FIFO of 16).
 func (s *Server) RememberPickedBundle(pickedPath string) {
 	if pickedPath == "" {
 		return
@@ -558,8 +557,7 @@ func (s *Server) handleNetworkSettingsGet(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, s.readNetworkSettingsPayload())
 }
 
-// handleNetworkSettingsSave preserves Classic's locked first-choice consent transition and wire schema
-// (gui/app/web/src/server/network-settings.ts:65-99).
+// handleNetworkSettingsSave preserves Classic's locked first-choice consent transition and wire schema.
 func (s *Server) handleNetworkSettingsSave(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
 		return
@@ -1498,7 +1496,7 @@ func authorizeCanonicalConfigTarget(ctrl *runner.ControlSpec, canonicalTarget, b
 		return nil
 	}
 	declaredExt := strings.ToLower(filepath.Ext(declared))
-	// Classic parity (paths.ts:248-262): allow NO override for extensionless declarations.
+	// Allow NO extension override for extensionless path declarations.
 	if declaredExt == "" {
 		return &auth.HTTPError{
 			Status:  http.StatusForbidden,

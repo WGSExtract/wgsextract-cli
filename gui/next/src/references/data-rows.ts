@@ -107,12 +107,10 @@ function isAnnotationResourceID(value: string): value is AnnotationResourceID {
   return Object.hasOwn(ANNOTATION_MODES, value);
 }
 
-function activeDataJob(jobs: readonly Job[], op: string): Job | undefined {
-  return jobs.find((job) => {
-    if (!active(job) || job.lane !== "download") return false;
-    if (op === "vep") return job.op.startsWith("vep/");
-    return job.op === op;
-  });
+function activeDataJob(jobs: readonly Job[], dataset: string): Job | undefined {
+  return jobs.find(
+    (job) => active(job) && job.lane === "download" && job.op === "data/get" && job.recipe_selector === dataset
+  );
 }
 
 function combinedResourceState(states: ResourceState[]): ResourceState {
@@ -189,7 +187,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     const { installed, installedVersion, availableVersion, updateAvailable, downloadBytes } = status.bootstrap;
     const isInstalled = Boolean(installed || installedVersion);
     const meta = datasetMetadata("bootstrap");
-    const bootstrapJob = activeDataJob(jobs, "ref/bootstrap");
+    const bootstrapJob = activeDataJob(jobs, "bootstrap");
     const version =
       installedVersion && availableVersion && installedVersion !== availableVersion
         ? r.versionPair(`v${installedVersion}`, `v${availableVersion}`)
@@ -238,7 +236,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
         buildLabel: t.buildLabel[buildKey] ?? buildKey,
         state: resourceState(id, buildKey),
       }));
-      const activeJob = activeDataJob(jobs, `ref/${id}`);
+      const activeJob = activeDataJob(jobs, id);
       const meta = datasetMetadata(id);
       rows.push({
         kind: "managed",
@@ -263,7 +261,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
         const buildLabel = t.buildLabel[buildKey] ?? buildKey;
         const buildState = resourceState(id, buildKey);
         const rowId = `${id}-${buildKey}`;
-        // Build-specific transfers (ref/dbsnp, ref/cytobands) lack explicit build metadata on Job,
+        // Build-specific transfers (dbsnp, cytobands) lack explicit build metadata on Job,
         // so keep them in the ReferenceTransfers fallback list rather than mis-attaching to both rows.
         rows.push({
           kind: "managed",
@@ -288,7 +286,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     pushMulti("microarray-targets", r.microarray, false, r.sameScope);
 
     const aadrState = resourceState("aadr", "shared");
-    const aadrJob = activeDataJob(jobs, "ref/aadr");
+    const aadrJob = activeDataJob(jobs, "aadr");
     rows.push({
       kind: "managed",
       id: "aadr",
@@ -308,7 +306,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
   }
 
   if (status.ancestry) {
-    const ancestryJob = activeDataJob(jobs, "ref/ancestry");
+    const ancestryJob = activeDataJob(jobs, "ancestry");
     rows.push({
       kind: "ancestry",
       id: "ancestry",
@@ -345,7 +343,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     const builds = annotationBuilds(buildsMap);
     const resourceId = isAnnotationResourceID(resource) ? resource : undefined;
     const mode = resourceId ? ANNOTATION_MODES[resourceId] : undefined;
-    const activeJob = resourceId ? activeDataJob(jobs, `ref/${resourceId}`) : undefined;
+    const activeJob = resourceId ? activeDataJob(jobs, resourceId) : undefined;
     const baseState = combinedResourceState(builds.map((item) => item.state));
     const releases = resourceId === "gnomad" ? gnomadReleases(inventory) : undefined;
     const installedRelease = releases ? gnomadInstalledRelease(releases) : undefined;

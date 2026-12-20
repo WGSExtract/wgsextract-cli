@@ -163,9 +163,7 @@ def test_raw_compare_cfasta_vs_microarray_both_orders(tmp_path: Path, compare) -
     )
 
     out1 = tmp_path / "order1"
-    r1 = api.consensus.compare(
-        ConsensusCompareParams(input=cfa, input2=chip, outdir=out1)
-    )
+    r1 = compare(ConsensusCompareParams(input=cfa, input2=chip, outdir=out1))
     assert r1.exit_code == 0
     assert r1.metrics["mode"] == "microarray_vs_microarray"
     assert r1.details["build_mismatch"] is False

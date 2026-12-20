@@ -1,0 +1,238 @@
+{
+  "scripts/agent_workflow_usage.py": {
+    "UP017": 5
+  },
+  "scripts/build_daemon_wheels.py": {
+    "UP036": 1
+  },
+  "scripts/build_yfull_tree.py": {
+    "UP017": 1
+  },
+  "scripts/check_remote_resources.py": {
+    "UP017": 1
+  },
+  "scripts/check_terminology.py": {
+    "UP036": 1
+  },
+  "scripts/check_test_locators.py": {
+    "UP036": 1
+  },
+  "scripts/ci_capacity.py": {
+    "UP017": 1
+  },
+  "scripts/ci_efficiency_report.py": {
+    "UP017": 1
+  },
+  "scripts/ci_impact_fetch.py": {
+    "UP017": 1
+  },
+  "scripts/ci_impact_observations.py": {
+    "UP017": 1
+  },
+  "scripts/ci_impact_shadow.py": {
+    "UP017": 1
+  },
+  "scripts/ci_issues.py": {
+    "UP017": 2
+  },
+  "scripts/ci_run_tests.py": {
+    "UP017": 2,
+    "UP036": 1
+  },
+  "scripts/ci_test_dependencies.py": {
+    "UP040": 1
+  },
+  "scripts/ci_test_usefulness_report.py": {
+    "UP017": 2
+  },
+  "scripts/longrun.py": {
+    "UP017": 1
+  },
+  "scripts/mirror_download_resources.py": {
+    "UP017": 1
+  },
+  "scripts/mirror_resource_transfer.py": {
+    "UP017": 1
+  },
+  "scripts/release_notes.py": {
+    "UP017": 1,
+    "UP036": 1
+  },
+  "src/wgsextract_cli/api/_cli.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/api/_params.py": {
+    "UP047": 2
+  },
+  "src/wgsextract_cli/api/_runtime.py": {
+    "UP047": 4
+  },
+  "src/wgsextract_cli/api/_specs/call_variants.py": {
+    "UP040": 1
+  },
+  "src/wgsextract_cli/api/vcf_specs/shared.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/commands/annotate/_chain_metadata.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/commands/health/acmg.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/commands/vcf/inputs.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/commands/vcf/caller_ploidy.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/commands/vcf/compare_records.py": {
+    "UP043": 2
+  },
+  "src/wgsextract_cli/core/_acmg_data_build.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/_resource_budget.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/core/_ystr_ftdna_csv.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/core/acmg_sites.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/alignment/bam_digest.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/core/certification.py": {
+    "UP042": 1
+  },
+  "src/wgsextract_cli/core/command_migration.py": {
+    "UP017": 2
+  },
+  "src/wgsextract_cli/core/config.py": {
+    "UP036": 1,
+    "UP047": 1
+  },
+  "src/wgsextract_cli/core/gene_map.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/genome_library.py": {
+    "UP036": 1
+  },
+  "src/wgsextract_cli/core/install_record.py": {
+    "UP036": 1
+  },
+  "src/wgsextract_cli/core/issue_report/__init__.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/mygenomes/catalog.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/panel_audit.py": {
+    "UP042": 1
+  },
+  "src/wgsextract_cli/core/panel_spec.py": {
+    "UP036": 1
+  },
+  "src/wgsextract_cli/core/paths.py": {
+    "UP040": 1,
+    "UP047": 1
+  },
+  "src/wgsextract_cli/core/personal_report/__init__.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/pgx_context.py": {
+    "UP036": 1
+  },
+  "src/wgsextract_cli/core/pharmgkb.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/pinned_folder.py": {
+    "UP043": 1
+  },
+  "src/wgsextract_cli/core/raw/dfasta_targets.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/core/ref_library/segmented.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/release_recheck.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/result_files.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/run_log.py": {
+    "UP017": 4
+  },
+  "src/wgsextract_cli/core/sample_workspace.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/sample_workspace_format.py": {
+    "UP036": 1
+  },
+  "src/wgsextract_cli/core/steps.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/stop.py": {
+    "UP047": 5
+  },
+  "src/wgsextract_cli/core/table_writer.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/core/utils.py": {
+    "UP040": 1,
+    "UP047": 1
+  },
+  "src/wgsextract_cli/core/variant_table.py": {
+    "UP047": 1
+  },
+  "src/wgsextract_cli/server/job_record.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/server/library_lineage.py": {
+    "UP017": 1
+  },
+  "src/wgsextract_cli/server/queries.py": {
+    "UP046": 1
+  },
+  "tests/fakes/in_process_dv.py": {
+    "UP047": 1
+  },
+  "tests/test_ci_cache_prune.py": {
+    "UP017": 1
+  },
+  "tests/test_ci_capacity.py": {
+    "UP017": 1
+  },
+  "tests/test_ci_failure_regressions.py": {
+    "UP017": 1
+  },
+  "tests/test_ci_failures.py": {
+    "UP017": 1
+  },
+  "tests/test_ci_impact_fetch.py": {
+    "UP017": 1
+  },
+  "tests/test_ci_impact_gate.py": {
+    "UP017": 3
+  },
+  "tests/test_ci_ledger.py": {
+    "UP017": 3
+  },
+  "tests/test_ci_test_cache.py": {
+    "UP017": 3
+  },
+  "tests/test_panel_spec.py": {
+    "UP036": 1
+  },
+  "tests/test_plan_helper.py": {
+    "UP017": 2
+  },
+  "tests/test_sample_detect_sex.py": {
+    "UP017": 1
+  },
+  "tests/test_windows_native_optional_deps.py": {
+    "UP036": 1
+  }
+}

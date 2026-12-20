@@ -4,7 +4,7 @@ DeepVariant, Clair3 and GATK use the same sample workspace sex override and
 coverage-based inference as bcftools calling. The detected fact and any explicit
 override remain separate in the workspace. An unknown sex refuses sex-dependent
 ploidy, matching bcftools: declare sex with `wgsextract library facts set --input FILE
---sex Male|Female`, limit `--region` to sex-independent regions, or use a
+--sex Male` (or `--sex Female`), limit `--region` to sex-independent regions, or use a
 sex-independent ploidy policy. Autosome-only and PAR-only requests do not need a
 sex scan.
 This remains true with installed M/F tables when their selected policies agree.

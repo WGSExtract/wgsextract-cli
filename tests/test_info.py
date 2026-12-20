@@ -23,7 +23,8 @@ from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.commands.info import coverage, metrics, render, runner
+from wgsextract_cli.commands.inspect import metrics, render, runner
+from wgsextract_cli.commands.qc import coverage
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
@@ -1102,7 +1103,7 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
 ):
     """Review of the N-aware bins: a reference counted (ref check --count-ns) after a
     run must change the reused reports, not leave the old figures."""
-    from wgsextract_cli.commands.info import bins
+    from wgsextract_cli.commands.qc import bins
 
     bam, ref = _half_n_genome(tmp_path, tmp_path_factory)
     ncnt = tmp_path / "ref_ncnt.csv"
@@ -1146,7 +1147,7 @@ def _table_breadth_from_cache(folder: Path) -> dict[str, str]:
 def test_bins_report_from_before_n_column_is_reused_with_ns(
     tmp_path, tmp_path_factory, monkeypatch
 ):
-    from wgsextract_cli.commands.info import bins
+    from wgsextract_cli.commands.qc import bins
 
     bam, ref, report = _half_n_genome_with_bins(tmp_path, tmp_path_factory)
     old = [
@@ -1168,7 +1169,7 @@ def test_bins_report_from_1203_is_not_double_n_subtracted(
 ):
     """Review of #1271: #1203 saved depth 0 less the Ns; reusing it subtracted
     them again."""
-    from wgsextract_cli.commands.info import bins
+    from wgsextract_cli.commands.qc import bins
 
     bam, ref, report = _half_n_genome_with_bins(tmp_path, tmp_path_factory)
     lines = report.read_text(encoding="utf-8").splitlines()

@@ -3,44 +3,16 @@
 from collections.abc import Mapping
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._ref_genomes import mygenomes_library_for
-from wgsextract_cli.api._ref_library import _InLibrary
+from wgsextract_cli.api._specs._ref_library import _InLibrary
+from wgsextract_cli.api._specs.data import (
+    DataCheckParams,
+    DataGetParams,
+    DataRemoveParams,
+)
 from wgsextract_cli.api._specs.library import LibraryExamplesParams
-from wgsextract_cli.api._specs.vep import VepDeleteParams, VepDownloadParams
+from wgsextract_cli.api._specs.ref import mygenomes_library_for
 
-_INSTALLERS = frozenset(
-    {
-        "ref/aadr",
-        "ref/alphamissense",
-        "ref/ancestry",
-        "ref/bootstrap",
-        "ref/cadd",
-        "ref/clinvar",
-        "ref/dbsnp",
-        "ref/gene-map",
-        "ref/gerp",
-        "ref/get",
-        "ref/gnomad-sv",
-        "ref/haplogrep",
-        "ref/imputation",
-        "ref/pharmgkb",
-        "ref/phylop",
-        "ref/revel",
-        "ref/somalier",
-        "ref/spliceai",
-        "ref/yleaf",
-        "vep/download",
-    }
-)
-_OPT_IN_INSTALLERS = frozenset(
-    {
-        "ref/acmg-data",
-        "ref/cytobands",
-        "ref/gnomad",
-        "ref/gtex",
-        "ref/regulatory",
-    }
-)
+_INSTALLERS = frozenset({"ref/get"})
 
 
 def is_download(op: str, params: Mapping[str, object]) -> bool:
@@ -48,25 +20,33 @@ def is_download(op: str, params: Mapping[str, object]) -> bool:
         return False
     if op in _INSTALLERS:
         return True
+    if op == "data/get":
+        dataset = params.get("dataset")
+        if dataset == "ybrowse":
+            return not params.get("snapshot") and not params.get("grch37")
+        if dataset == "regulatory" and params.get("bed"):
+            return False
+        if dataset == "microarray-targets":
+            return False
+        return True
     if op == "library/examples":
         if params.get("test_genome") is True:
             return params.get("install") is True
         return params.get("download") is True
-    if op == "ref/ybrowse":
-        return not params.get("snapshot") and not params.get("grch37")
-    if op == "ref/regulatory" and params.get("bed"):
-        return False
-    return op in _OPT_IN_INSTALLERS and params.get("download") is True
+    return False
 
 
 def bind_destination(params: Params) -> dict[str, str]:
     """Keep resource writers and their folder locks on the same destination."""
-    if isinstance(params, VepDownloadParams):
+    if isinstance(params, DataGetParams) and params.dataset == "vep":
         return {
             "vep_cache": str(params.cache_root()),
             "engine": params.resolved_engine().name,
         }
-    if isinstance(params, VepDeleteParams):
+    if (
+        isinstance(params, (DataCheckParams, DataRemoveParams))
+        and params.dataset == "vep"
+    ):
         return {"vep_cache": str(params.cache_root())}
     if isinstance(params, LibraryExamplesParams) and (
         params.download or params.install or params.delete

@@ -14,9 +14,9 @@ type ownerLock struct {
 	once sync.Once
 }
 
-// acquireOwnerLock claims exclusive kernel-enforced ownership of dir via <dir>/owner.guard,
-// matching exclusive_lock(directory / "owner") in src/wgsextract_cli/server/jobs.py and
-// src/wgsextract_cli/core/file_lock.py. The guard inode is never unlinked so concurrent
+// acquireOwnerLock claims exclusive kernel-enforced ownership of dir via <dir>/owner.guard
+// (shared lock protocol with src/wgsextract_cli/core/file_lock.py). The guard inode is never
+// unlinked so concurrent
 // Python and Go owners always synchronize on the same kernel lock.
 func acquireOwnerLock(dir string) (*ownerLock, error) {
 	root, err := openConfinedJobsRoot(dir)

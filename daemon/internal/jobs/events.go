@@ -12,13 +12,16 @@ import (
 )
 
 const (
-	// DefaultSSEKeepalive matches SSE_KEEPALIVE_SECONDS in src/wgsextract_cli/server/http_api.py.
+	// DefaultSSEKeepalive is the interval between SSE keepalive comments.
 	DefaultSSEKeepalive = 15 * time.Second
 	// DefaultSSEWriteTimeout bounds individual SSE chunk writes so stalled clients cannot hang handlers.
 	DefaultSSEWriteTimeout = 5 * time.Second
 	// DefaultSubscriberBuffer bounds per-subscriber channel capacity before slow-client disconnect.
 	DefaultSubscriberBuffer = 64
 )
+
+// GlobalEventRemoved is the global SSE event type sent when a job leaves the job list.
+const GlobalEventRemoved = "removed"
 
 // GlobalJobEvent is a job-lifecycle/progress update broadcast on the global job SSE stream.
 type GlobalJobEvent struct {
@@ -143,12 +146,12 @@ func (h *EventHub) Publish(jobID, op string, ev JobEvent, errRec *JobError) JobE
 	}
 	if stored.Type == "progress" {
 		globalEv.Progress = &JobProgress{
-			Stage:         stored.Stage,
-			Message:       stored.Message,
-			Fraction:      stored.Fraction,
-			FractionScope: stored.FractionScope,
-			Step:          stored.Step,
-			StepStatus:    stored.StepStatus,
+			Stage:          stored.Stage,
+			Message:        stored.Message,
+			Fraction:       stored.Fraction,
+			FractionScope:  stored.FractionScope,
+			Step:           stored.Step,
+			StepStatus:     stored.StepStatus,
 			BytesDone:      stored.BytesDone,
 			BytesTotal:     stored.BytesTotal,
 			BytesPerSecond: validBytesPerSecond(stored.BytesPerSecond),
@@ -186,6 +189,32 @@ func (h *EventHub) ForgetJob(jobID string) {
 		sub.closeChannel()
 	}
 	delete(h.jobs, jobID)
+}
+
+// PublishRemoved tells global subscribers that jobID left the job list, so clients that
+// rely on the global stream instead of polling stop showing it.
+func (h *EventHub) PublishRemoved(jobID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.globalSeq++
+	ev := GlobalJobEvent{
+		Seq:   h.globalSeq,
+		JobID: jobID,
+		Type:  GlobalEventRemoved,
+		Time:  JobTimestamp(time.Now()),
+	}
+	for id, sub := range h.globalSubs {
+		select {
+		case sub.ch <- ev:
+		default:
+			sub.overflowed.Store(true)
+			delete(h.globalSubs, id)
+			sub.closeChannel()
+		}
+	}
 }
 
 // JobSubscriberCount returns the active subscriber count for jobID (useful for diagnostics/tests).
@@ -491,7 +520,7 @@ func normalizeSSEOptions(opts SSEOptions) SSEOptions {
 	return opts
 }
 
-// WriteJobSSE streams a JobSubscription as HTTP text/event-stream matching http_api.py:_stream_events.
+// WriteJobSSE streams a JobSubscription as HTTP text/event-stream.
 // Never holds any workspace lock; exits immediately on terminal status, ctx cancel (client disconnect
 // or remote session revocation), slow-client overflow, or write error.
 func WriteJobSSE(ctx context.Context, w http.ResponseWriter, sub *JobSubscription, opts SSEOptions) error {

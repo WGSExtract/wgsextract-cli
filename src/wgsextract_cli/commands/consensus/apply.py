@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.vcf_specs.files import ConsensusApplyParams
-from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.api._specs.consensus import ConsensusApplyParams
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import is_bgzf
@@ -472,8 +472,12 @@ def run_to_fasta(params: ConsensusApplyParams) -> None:
 
     ref = ReferenceLibrary(params.ref, None, input_path=input_vcf).fasta
     if not ref or not Path(ref).is_file():
-        raise WGSExtractError(
-            LOG_MESSAGES["ref_required_for"].format(task="consensus generation")
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "consensus generation",
+            input_path=input_vcf,
+            ref=params.ref,
         )
     verify_paths_exist({"--ref": ref})
 

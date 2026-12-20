@@ -5,7 +5,7 @@ Whole-genome databases of gnomAD v4.1 (877 GB streamed to build) and SpliceAI
 (a 29 GB download) are a lot of disk for one genome. Instead, the records at
 the input's sites are read from the publishers' indexed files
 (``tabix_sites``) and built into small databases with the same ``fastvep
-sa-build`` as ``ref acmg-data``, so each variant finds what it would find in
+sa-build`` as ``data get acmg-data``, so each variant finds what it would find in
 the full database: fastVEP looks gnomAD and SpliceAI up by the variant's own
 position and alleles, never a neighbour's. A site is each record's span, a
 base wider on each side, both as written and left-aligned (``bcftools norm``),
@@ -133,7 +133,7 @@ def location(
     source: str, chromosome: str, reflib: str | None, sa_dir: Path | None = None
 ) -> str:
     """Where a source's records of ``chromosome`` (``chrN``) are read: gnomAD's
-    per-chromosome file, or the library's SpliceAI VCF (``ref spliceai``),
+    per-chromosome file, or the library's SpliceAI VCF (``data get spliceai``),
     else Ensembl's."""
     if source == "gnomad":
         return acmg_data.source_url("gnomad", chromosome)
@@ -144,7 +144,7 @@ def location(
         if "given with --spliceai-file" in info.get("label", ""):
             raise WGSExtractError(
                 "The library used a custom SpliceAI source; record it again with "
-                "`ref acmg-data --site-data per-run --spliceai-file PATH` "
+                "`data get acmg-data --site-data per-run --spliceai-file PATH` "
                 "before per-run reads. Not substituting Ensembl."
             )
     local = (
@@ -407,7 +407,7 @@ def _fill(
         else next((h[11:] for h in lines if h.startswith("##fileDate=")), "")
     )
     records_vcf = stage / f"{name}.vcf.gz"
-    # gnomAD keeps only the INFO keys fastVEP reads, as ref acmg-data does.
+    # gnomAD keeps only the INFO keys fastVEP reads, as data get acmg-data does.
     command = (
         ["bcftools", "annotate", "--no-version", "-x", f"^{acmg_data.GNOMAD_KEEP}",
          "-Oz", "-o", str(records_vcf), "-"]

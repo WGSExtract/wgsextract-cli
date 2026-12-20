@@ -3,6 +3,7 @@ import array
 import gzip
 import json
 import logging
+import math
 import platform as host_platform
 import random
 import shutil
@@ -22,14 +23,17 @@ from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.cli.registration.call import cmd_small
-from wgsextract_cli.commands import align, bam, realign
 from wgsextract_cli.commands.alignment import common, preparation
+from wgsextract_cli.commands.call import bcftools, gatk
+from wgsextract_cli.commands.call.setup import CallerSetup
+from wgsextract_cli.commands.reads import align, realign
+from wgsextract_cli.commands.reads import files as bam
 from wgsextract_cli.commands.realignment import long_reads as realign_long_reads
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
-from wgsextract_cli.commands.vcf import basic, callers, contig_calling
+from wgsextract_cli.commands.vcf import contig_calling
 from wgsextract_cli.core import _resource_pipeline as pipeline
 from wgsextract_cli.core import resource_estimates as resources
 from wgsextract_cli.core.alignment import memory as alignment_memory
@@ -897,9 +901,9 @@ class Reported(Exception):
         pytest.param(bam, bam.cmd_sort, "sort", marks=needs_tools("samtools")),
         pytest.param(bam, bam.cmd_convert, "to-cram", marks=needs_tools("samtools")),
         pytest.param(bam, bam.cmd_convert, "to-bam", marks=needs_tools("samtools")),
-        pytest.param(basic, cmd_small, "snp", marks=needs_tools("samtools")),
-        pytest.param(basic, cmd_small, "indel", marks=needs_tools("samtools")),
-        (callers, cmd_small, "gatk"),
+        pytest.param(bcftools, cmd_small, "snp", marks=needs_tools("samtools")),
+        pytest.param(bcftools, cmd_small, "indel", marks=needs_tools("samtools")),
+        (gatk, cmd_small, "gatk"),
     ],
 )
 def test_commands_report_before_work(
@@ -910,12 +914,12 @@ def test_commands_report_before_work(
         monkeypatch.setattr(module, "require_native_tool", lambda _tool: None)
     monkeypatch.setattr(module, "log_dependency_info", lambda *_: None, raising=False)
     ref = None
-    if module in (bam, basic, callers):
+    if module in (bam, bcftools, gatk):
         source, ref = _tiny_bam(tmp_path)
     if module is not bam:
         from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 
-        setup = basic.CallerSetup(
+        setup = CallerSetup(
             "1",
             str(tmp_path),
             str(ref),
@@ -1089,12 +1093,225 @@ def test_long_read_disk_covers_the_measured_spills_and_cram_output():
         "PAO83395.pass.cram", 10_728_434_251, "CRAM", 4 * 192 * mib
     )
     assert genome.spill > 42_570_898_460
-    # measured (#431, #690): realigned whole, the 103.7 GB CRAM came to
-    # 185.5 GB of CRAM, 1.79x where 1.7x was first budgeted.
+
+
+def test_long_read_disk_bounds_measured_whole_genome_ont_cram_2870():
+    # #431/#690 whole-genome realign: 103.7 GB input -> 185.5 GB CRAM (1.79x).
+    # Reconfirmed in #2838's closing evidence:
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # 1.25x leaves 25% headroom above measured output, covers today's 1.006x,
+    # and rejects the withdrawn 2.55 coefficient (about 1.43x measured).
     whole = resources.long_read_disk(
-        "PAO83395.pass.cram", 103_700_000_000, "CRAM", 7 * 512 * mib
+        "PAO83395.pass.cram", 103_700_000_000, "CRAM", 7 * 512 * 1024**2
     )
-    assert whole.output >= 185_500_000_000
+    measured = 185_500_000_000
+    assert measured <= whole.output <= measured * 5 // 4
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes"),
+    [("slice.bam", 2_080_508_963), ("slice.cram", 1_150_647_117)],
+)
+@pytest.mark.parametrize(
+    ("output_format", "measured_output"),
+    [("BAM", 2_982_388_216), ("CRAM", 1_957_229_962)],
+)
+def test_long_read_disk_bounds_measured_ont_slice_outputs_2870(
+    input_name, input_bytes, output_format, measured_output
+):
+    # #2838: 92 HG002 ONT windows (1.10966% of whole CRAM) against full hs38.
+    # Source: out/2838/representative/measurements.json and report.md, archived
+    # under wt-2838-final; published table:
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # Near-representative only: density 1.631846922 missed the 1.47-1.63 band.
+    # Keep both input normalizations; BAM-normalized groups are 1.18017x,
+    # CRAM-normalized groups 1.14876x; final BAM is 1.09000x/1.06099x.
+    # Actual-CRAM-normalized CRAM is 1.05821x; also check BAM normalization.
+    disk = resources.long_read_disk(
+        input_name, input_bytes, output_format, 16 * 1024**2
+    )
+    measured_groups = 3_188_087_060
+    assert measured_groups <= disk.chunk_groups <= measured_groups * _GROUPS_MARGIN
+    assert measured_output <= disk.output <= measured_output * _OUTPUT_MARGIN
+
+
+# Upper margins over the measured ONT slices' groups and final alignment: the
+# larger estimate/measured ratio of #2838's HG002 slice (groups 1.18x, BAM
+# 1.09x, CRAM 1.06x) and #2870's HG003 slice (groups 1.45x, BAM 1.34x), plus
+# about 4% slack. Both reject the withdrawn two-window output calibration.
+_GROUPS_MARGIN = 1.5
+_OUTPUT_MARGIN = 1.4
+
+
+def test_long_read_disk_bounds_measured_hg003_ont_slice_outputs_2870():
+    # #2870 source: out/2870/verify-hg003/{plan.json,peaks.json,comparison.json}:
+    # ten HG003 ONT windows streamed into a 167,941,209 B BAM, realigned to
+    # hs38 as BAM at 59c3ae91c.
+    disk = resources.long_read_disk("slice.bam", 167_941_209, "BAM", 16 * 1024**2)
+    assert 208_745_149 <= disk.chunk_groups <= 208_745_149 * _GROUPS_MARGIN
+    assert 195_452_225 <= disk.output <= 195_452_225 * _OUTPUT_MARGIN
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes", "current_spill_ceiling"),
+    [
+        ("slice.bam", 2_080_508_963, 3_906_193_380),
+        ("slice.cram", 1_150_647_117, 3_811_812_635),
+    ],
+)
+@pytest.mark.parametrize(
+    "measured_spill", [1_211_239_087, 547_480_474], ids=["mapping", "assembly"]
+)
+def test_long_read_disk_caps_measured_ont_slice_spill_overreservation_2870(
+    input_name, input_bytes, current_spill_ceiling, measured_spill
+):
+    # #2838 source: wt-2838-final/out/2838/report.md and
+    # out/2838/representative/{map-disk.json,assemble-disk.json,comparison.json}.
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # Mapping measured/estimate: BAM 0.31008x, CRAM 0.31776x
+    # (estimate/measured 3.22496x/3.14704x); assembly 0.14016x/0.14363x
+    # (7.13485x/6.96246x). Cap today's full-slice envelope at its measured-run
+    # estimate, not a new safety factor: later recalibration can tighten it.
+    # The 50 ms samples are lower bounds; stage peaks need not coincide.
+    # These comparisons do not qualify per-chunk/group budgets or sum stages.
+    disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
+    assert measured_spill <= disk.spill <= current_spill_ceiling
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes", "current_index_ceiling"),
+    [
+        ("slice.bam", 2_080_508_963, 32_507_953),
+        ("slice.cram", 1_150_647_117, 31_642_796),
+    ],
+)
+def test_long_read_disk_caps_measured_ont_slice_bam_index_overreservation_2870(
+    input_name, input_bytes, current_index_ceiling
+):
+    # #2838 source: wt-2838-final/out/2838/report.md and
+    # out/2838/representative/{measurements.json,comparison.json}.
+    # https://github.com/WGSExtract/wgsextract-cli/issues/2838#issuecomment-7873446360
+    # Final BAM index measured/estimate: BAM 0.06564x, CRAM 0.06744x
+    # (estimate/measured 15.23443x/14.82898x). This is the final alignment's
+    # index, not the fixed saved minimap2 index. Pin today's ceilings so the
+    # over-reservation cannot grow silently; future tuning may reduce them.
+    disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
+    index = resources.alignment_index_bytes(disk.output)
+    assert 2_133_848 <= index <= current_index_ceiling
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes"),
+    [("slice.bam", 2_080_508_963), ("slice.cram", 1_150_647_117)],
+)
+def test_long_read_index_bounds_measured_ont_slice_bam_index_2870(
+    input_name, input_bytes
+):
+    # #2838 source: wt-2838-final/out/2838/representative/measurements.json.
+    # The final BAM's BAI was 2,133,848 B for 2,982,388,216 B of BAM (1/1398)
+    # on hs38. The GRCh38 floor reserves about 3.1x that.
+    disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
+    index = resources.long_read_index_bytes(disk.output, _GRCH38_PRIMARY_LENGTHS)
+    measured = 2_133_848
+    assert measured <= index <= measured * _INDEX_MARGIN
+
+
+def test_long_read_index_bounds_measured_hg003_ont_slice_bam_index_2870():
+    # #2870 source: out/2870/verify-hg003/{peaks.json,comparison.json}. The
+    # final BAI was 1,513,680 B for 195,452,225 B of BAM, 1/129: output/500
+    # (524,817 B) under-reserved it. The 50 ms samples saw 1,858,952 B while
+    # it was written. The GRCh38 floor reserves 4.41x the final BAI (4.45x
+    # with all 195 hs38 contigs).
+    disk = resources.long_read_disk("slice.bam", 167_941_209, "BAM", 16 * 1024**2)
+    index = resources.long_read_index_bytes(disk.output, _GRCH38_PRIMARY_LENGTHS)
+    assert math.ceil(disk.output / 500) < 1_513_680
+    assert 1_858_952 <= index <= 1_513_680 * _INDEX_MARGIN
+
+
+# Upper margin over measured long-read BAIs: the larger estimate/measured ratio
+# of #2838's HG002 slice (3.16x) and #2870's HG003 slice (4.45x with hs38's
+# 195 contigs), plus about 1% slack; it rejects the shared 1/100 (15x HG002).
+_INDEX_MARGIN = 4.5
+
+
+# GRCh38 chr1-22, X and Y.
+_GRCH38_PRIMARY_LENGTHS = (
+    248_956_422, 242_193_529, 198_295_559, 190_214_555, 181_538_259,
+    170_805_979, 159_345_973, 145_138_636, 138_394_717, 133_797_422,
+    135_086_622, 133_275_309, 114_364_328, 107_043_718, 101_991_189,
+    90_338_345, 83_257_441, 80_373_285, 58_617_616, 64_444_167,
+    46_709_983, 50_818_468, 156_040_895, 57_227_415,
+)  # fmt: skip
+
+
+def _reference_with_fai(tmp_path: Path, lengths: dict[str, int]) -> Path:
+    """A FASTA path whose .fai declares ``lengths``; estimates only read the
+    .fai, so the FASTA itself stays empty."""
+    ref = tmp_path / "ref.fa"
+    ref.write_bytes(b"")
+    Path(f"{ref}.fai").write_text(
+        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in lengths.items()),
+        encoding="utf-8",
+    )
+    return ref
+
+
+def _estimated_index(tmp_path, reads, reference, preset, output_format):
+    estimate = resources.estimate_resources(
+        "realign", input_paths=[str(reads)], output_dir=str(tmp_path),
+        reference=str(reference), aligner="minimap2", preset=preset,
+        output_format=output_format,
+    )  # fmt: skip
+    [disk] = [disk for disk in estimate.resources[1:] if disk.paths]
+    return disk.components["indexes"], disk.components["output"]
+
+
+def test_long_read_estimates_use_the_long_read_index_allowance_2870(tmp_path):
+    reads = tmp_path / "ont.cram"
+    with reads.open("wb") as handle:
+        handle.truncate(10**9)
+    lengths = {"chr1": 248_956_422}
+    ref = _reference_with_fai(tmp_path, lengths)
+    index, output = _estimated_index(tmp_path, reads, ref, "map-ont", "BAM")
+    assert index == resources.long_read_index_bytes(output, lengths.values())
+    assert index < resources.alignment_index_bytes(output)
+    index, output = _estimated_index(tmp_path, reads, ref, "sr", "BAM")
+    assert index == resources.alignment_index_bytes(output)
+
+
+@needs_tools("samtools")
+def test_long_read_index_covers_a_sparse_bam_on_a_full_length_reference_2870(
+    tmp_path,
+):
+    """#2870 review: a BAI's linear index spans each contig through its last
+    read, however few reads the BAM holds. Output/500 with its 64 KiB floor
+    reserved less than samtools wrote for one read near chr1's end."""
+    lengths = {"chr1": 248_956_422}
+    ref = _reference_with_fai(tmp_path, lengths)
+    read = "ACGT" * 5
+    bam_path = tmp_path / "sparse.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:248956422",
+            f"r1\t0\tchr1\t240000001\t60\t20M\t*\t0\t0\t{read}\t{'I' * 20}",
+        ],
+        bam_path,
+    )
+    bai = Path(f"{bam_path}.bai").stat().st_size
+    index, output = _estimated_index(tmp_path, bam_path, ref, "map-ont", "BAM")
+    assert math.ceil(output / 500) < 64 * 1024 < bai <= index
+
+
+def test_long_read_cram_output_keeps_the_shared_index_allowance_2870(tmp_path):
+    """#2870 review: the 1/500 calibration measured a BAI; a CRAM's CRAI keeps
+    the shared 1/100 allowance."""
+    reads = tmp_path / "ont.cram"
+    with reads.open("wb") as handle:
+        handle.truncate(10**9)
+    ref = _reference_with_fai(tmp_path, {"chr1": 248_956_422})
+    index, output = _estimated_index(tmp_path, reads, ref, "map-ont", "CRAM")
+    assert index == resources.alignment_index_bytes(output) > 64 * 1024
 
 
 def test_native_deepvariant_gvcf_budgets_the_whole_call_set_863(

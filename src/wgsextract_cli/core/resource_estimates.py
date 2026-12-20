@@ -120,6 +120,12 @@ from ._resource_inputs import (
     long_read_disk as long_read_disk,
 )
 from ._resource_inputs import (
+    long_read_index_applies as long_read_index_applies,
+)
+from ._resource_inputs import (
+    long_read_index_bytes as long_read_index_bytes,
+)
+from ._resource_inputs import (
     plan_dv_postprocess as plan_dv_postprocess,
 )
 from ._resource_parabricks import (
@@ -459,7 +465,7 @@ def check_host_requirement(
     )
 
 
-# vep-rs's GRCh38 cache, built by `vep download --engine vep-rs` (#602, measured
+# vep-rs's GRCh38 cache, built by `data get vep --engine vep-rs` (#602, measured
 # on Ensembl release 116): Ensembl's files, the unpacked genome FASTA the
 # builder reads, the cache itself, and vep-cache-builder's peak memory.
 VEP_RS_DOWNLOAD_BYTES = {False: int(1.6 * GIB), True: int(17.5 * GIB)}

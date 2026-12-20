@@ -31,7 +31,7 @@ from typing import IO
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api._specs.health import HealthAcmgParams
 from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context, resource
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import acmg_data, acmg_sites, read_scope
 from wgsextract_cli.core.acmg import DISCLAIMER, require_opt_in
 from wgsextract_cli.core.acmg_regions import region_tracks
@@ -495,14 +495,18 @@ def run_acmg(params: HealthAcmgParams) -> None:
             f"{lib.build or 'of an unknown build'}."
         )
     if not lib.fasta:
-        raise WGSExtractError(
-            "health acmg needs the GRCh38 reference FASTA; pass --ref."
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "health acmg (GRCh38)",
+            input_path=input_file,
+            ref=params.ref,
         )
     sa_path = acmg_data.acmg_sa_dir(lib.root, params.sa_dir)
     if not sa_path or not sa_path.is_dir():
         raise UsageError(
-            "health acmg needs the folder of fastVEP databases that 'wgsextract ref "
-            "acmg-data --download' builds (--sa-dir, or acmg_sa_dir in config.toml)"
+            "health acmg needs the folder of fastVEP databases that 'wgsextract data "
+            "get acmg-data' builds (--sa-dir, or acmg_sa_dir in config.toml)"
             + (f"; {sa_path} is not a folder." if sa_path else ".")
         )
     sa_dir = str(sa_path)
@@ -515,7 +519,7 @@ def run_acmg(params: HealthAcmgParams) -> None:
     if not gff3:
         raise UsageError(
             "health acmg needs an Ensembl GRCh38 GFF3 (--gff3, or acmg_gff3 in "
-            "config.toml), such as the one 'wgsextract ref acmg-data --download' fetches: "
+            "config.toml), such as the one 'wgsextract data get acmg-data' fetches: "
             "Homo_sapiens.GRCh38.116.gff3.gz from "
             "https://ftp.ensembl.org/pub/release-116/gff3/homo_sapiens/."
         )
@@ -580,7 +584,7 @@ def run_acmg(params: HealthAcmgParams) -> None:
                 "acmg_gnomad_region_flags_not_evaluated",
                 "The gnomAD region veto was not evaluated where these flags are "
                 "missing. Other population checks still run. To add them, use "
-                "`wgsextract ref acmg-data --download` for the affected chromosomes.",
+                "`wgsextract data get acmg-data` for the affected chromosomes.",
                 criteria=_REGION_CRITERIA,
                 **{
                     flag: ",".join(chroms)
@@ -632,7 +636,7 @@ def run_acmg(params: HealthAcmgParams) -> None:
                     warn(
                         "acmg_bp3_not_evaluated",
                         "BP3 was not evaluated: RepeatMasker is missing. Build it "
-                        "with `wgsextract ref acmg-data --download`.",
+                        "with `wgsextract data get acmg-data`.",
                         criterion="BP3",
                         source="repeatmasker",
                     )
@@ -701,7 +705,7 @@ def run_acmg(params: HealthAcmgParams) -> None:
         "databases": {
             "folder": str(Path(sa_dir).absolute()),
             "files": inventory,
-            # Where `ref acmg-data` built them: each source's release and terms.
+            # Where `data get acmg-data` built them: each source's release and terms.
             "sources": {
                 key: {k: info.get(k, "") for k in ("label", "release", "url", "terms")}
                 for key, info in (library_manifest.get("sources") or {}).items()
@@ -777,7 +781,7 @@ def _require_library_sources(databases: list[_Database], mode: str) -> None:
         raise WGSExtractError(
             "health acmg refused: databases lack "
             + ", ".join(missing)
-            + "; build the library with `wgsextract ref acmg-data --download`, or explicitly "
+            + "; build the library with `wgsextract data get acmg-data`, or explicitly "
             "opt in to --site-data per-run for gnomAD/SpliceAI (input-derived "
             "variant positions are sent to Google Cloud Storage and Ensembl)."
         )
@@ -795,7 +799,7 @@ def _require_spliceai_coverage(databases: list[_Database], contigs: list[str]) -
         raise WGSExtractError(
             "health acmg refused: SpliceAI holds nothing of "
             + ", ".join(missing)
-            + ". Build the library databases with `wgsextract ref acmg-data --download`, "
+            + ". Build the library databases with `wgsextract data get acmg-data`, "
             "or explicitly opt in with --site-data per-run (input-derived variant "
             "positions are sent to Google Cloud Storage and Ensembl)."
         )

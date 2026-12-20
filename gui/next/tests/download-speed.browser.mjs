@@ -61,7 +61,8 @@ test(
     };
     const noSpeedDownload = {
       id: "dl-absent",
-      op: "ref/clinvar",
+      op: "data/get",
+      recipe_selector: "clinvar",
       lane: "download",
       kind: "job",
       status: "running",

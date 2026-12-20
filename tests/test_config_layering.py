@@ -1,6 +1,6 @@
 """Regression tests for #2753 (CLI-1): config layering, nested mapping merge,
 origin-relative custom Y-tree paths, macOS single-legacy selection,
-``--show-origin``, ``ref bootstrap --save-config``, and ``serve``/worker
+``--show-origin``, ``data get bootstrap --save-config``, and ``serve``/worker
 default discovery vs explicit ``--config``.
 
 Imports only public symbols that exist on ``origin/main`` so this module runs
@@ -58,7 +58,7 @@ def test_2753_bootstrap_ref_does_not_persist_config_without_opt_in(
         "wgsextract_cli.core.reference_processing.download_bootstrap", _fake_bootstrap
     )
 
-    api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+    api.data.get(api.DataGetParams(dataset="bootstrap", ref=reflib))
 
     assert not workspace_config.exists()
     assert not legacy.exists()
@@ -75,7 +75,7 @@ def test_2753_bootstrap_cli_ref_does_not_persist_config_without_opt_in(
         "wgsextract_cli.core.reference_processing.download_bootstrap", _fake_bootstrap
     )
 
-    main(["ref", "bootstrap", "--ref", str(reflib)])
+    main(["data", "get", "bootstrap", "--ref", str(reflib)])
 
     assert not workspace_config.exists()
     assert not legacy.exists()
@@ -92,7 +92,7 @@ def test_2753_bootstrap_save_config_opt_in_persists_reference_library(
         "wgsextract_cli.core.reference_processing.download_bootstrap", _fake_bootstrap
     )
 
-    main(["ref", "bootstrap", "--ref", str(reflib), "--save-config"])
+    main(["data", "get", "bootstrap", "--ref", str(reflib), "--save-config"])
 
     assert workspace_config.is_file()
     assert not legacy.exists()
@@ -102,7 +102,9 @@ def test_2753_bootstrap_save_config_opt_in_persists_reference_library(
     workspace_config.unlink()
     config.reload_settings()
     with execution_context.bound(server_job=True):
-        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib, save_config=True))
+        api.data.get(
+            api.DataGetParams(dataset="bootstrap", ref=reflib, save_config=True)
+        )
     assert not workspace_config.exists()
 
 

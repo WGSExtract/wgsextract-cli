@@ -46,7 +46,7 @@ type ByteRange struct {
 	Partial bool
 }
 
-// ParseByteRange parses a single HTTP Range header matching byteRange in viewer-files.ts.
+// ParseByteRange parses a single HTTP Range header for viewer byte-range streaming.
 // Explicit closed bounds (bytes=start-end) are allowed for any size because they stream with backpressure;
 // un-ranged GETs, open-ended ranges (bytes=start-), and suffix ranges (bytes=-N) are capped by maxImplicitBytes.
 func ParseByteRange(header string, size int64, bodyless bool, maxImplicitBytes int64) (ByteRange, bool) {
@@ -159,7 +159,6 @@ type GrantResult struct {
 }
 
 // FileStore manages revocable, scoped local viewer file grants and streams byte ranges safely.
-// Matches ViewerFiles in gui/app/web/src/server/viewer-files.ts.
 type FileStore struct {
 	mu       sync.Mutex
 	order    []string

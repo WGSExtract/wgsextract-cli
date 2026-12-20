@@ -12,25 +12,39 @@ __all__ = [
     "FaiEntry",
     "FastaToGvcfStats",
     "GvcfToFastaStats",
+    "GvcfToHfastaStats",
+    "HAPLOID_FASTA_FORMAT_VERSION",
+    "HFASTA_SUFFIXES",
     "RegionSlice",
     "SiteCall",
+    "HAPLOID_FASTA_FORMAT_VERSION",
     "decode_consensus_base",
+    "cfasta_to_haploid_fasta",
     "consensus_fasta_to_gvcf",
     "encode_consensus_pair",
     "encode_insertion_pair",
     "format_insertion_header",
     "format_ref_header",
     "gvcf_to_consensus_fasta",
+    "gvcf_to_haploid_fasta",
     "infer_cfasta_build",
+    "is_consensus_fasta_path",
     "is_cfasta_file",
     "is_cfasta_header",
     "is_cfasta_path",
+    "is_hfasta_file",
+    "is_hfasta_header",
+    "is_hfasta_path",
     "parse_fasta_header",
 ]
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "CONSENSUS_FASTA_FORMAT_VERSION": (
         ".consensus_codes",
         "CONSENSUS_FASTA_FORMAT_VERSION",
+    ),
+    "HAPLOID_FASTA_FORMAT_VERSION": (
+        ".consensus_codes",
+        "HAPLOID_FASTA_FORMAT_VERSION",
     ),
     "decode_consensus_base": (".consensus_codes", "decode_consensus_base"),
     "encode_consensus_pair": (".consensus_codes", "encode_consensus_pair"),
@@ -42,20 +56,31 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "consensus_fasta_to_gvcf": (".fasta_to_gvcf", "consensus_fasta_to_gvcf"),
     "GvcfToFastaStats": (".gvcf_to_fasta", "GvcfToFastaStats"),
     "gvcf_to_consensus_fasta": (".gvcf_to_fasta", "gvcf_to_consensus_fasta"),
+    "GvcfToHfastaStats": (".gvcf_to_hfasta", "GvcfToHfastaStats"),
+    "cfasta_to_haploid_fasta": (".gvcf_to_hfasta", "dfasta_to_haploid_fasta"),
+    "gvcf_to_haploid_fasta": (".gvcf_to_hfasta", "gvcf_to_haploid_fasta"),
     "CFASTA_SUFFIXES": (".reader", "CFASTA_SUFFIXES"),
+    "HFASTA_SUFFIXES": (".reader", "HFASTA_SUFFIXES"),
     "ConsensusFastaReader": (".reader", "ConsensusFastaReader"),
     "FaiEntry": (".reader", "FaiEntry"),
     "RegionSlice": (".reader", "RegionSlice"),
     "SiteCall": (".reader", "SiteCall"),
     "infer_cfasta_build": (".reader", "infer_cfasta_build"),
+    "is_consensus_fasta_path": (".reader", "is_consensus_fasta_path"),
     "is_cfasta_file": (".reader", "is_cfasta_file"),
     "is_cfasta_header": (".reader", "is_cfasta_header"),
     "is_cfasta_path": (".reader", "is_cfasta_path"),
+    "is_hfasta_file": (".reader", "is_hfasta_file"),
+    "is_hfasta_header": (".reader", "is_hfasta_header"),
+    "is_hfasta_path": (".reader", "is_hfasta_path"),
 }
 
 if TYPE_CHECKING:
     from .consensus_codes import (
         CONSENSUS_FASTA_FORMAT_VERSION as CONSENSUS_FASTA_FORMAT_VERSION,
+    )
+    from .consensus_codes import (
+        HAPLOID_FASTA_FORMAT_VERSION as HAPLOID_FASTA_FORMAT_VERSION,
     )
     from .consensus_codes import (
         decode_consensus_base as decode_consensus_base,
@@ -87,8 +112,20 @@ if TYPE_CHECKING:
     from .gvcf_to_fasta import (
         gvcf_to_consensus_fasta as gvcf_to_consensus_fasta,
     )
+    from .gvcf_to_hfasta import (
+        GvcfToHfastaStats as GvcfToHfastaStats,
+    )
+    from .gvcf_to_hfasta import (
+        dfasta_to_haploid_fasta as dfasta_to_haploid_fasta,
+    )
+    from .gvcf_to_hfasta import (
+        gvcf_to_haploid_fasta as gvcf_to_haploid_fasta,
+    )
     from .reader import (
         CFASTA_SUFFIXES as CFASTA_SUFFIXES,
+    )
+    from .reader import (
+        HFASTA_SUFFIXES as HFASTA_SUFFIXES,
     )
     from .reader import (
         ConsensusFastaReader as ConsensusFastaReader,
@@ -106,6 +143,9 @@ if TYPE_CHECKING:
         infer_cfasta_build as infer_cfasta_build,
     )
     from .reader import (
+        is_consensus_fasta_path as is_consensus_fasta_path,
+    )
+    from .reader import (
         is_cfasta_file as is_cfasta_file,
     )
     from .reader import (
@@ -113,6 +153,15 @@ if TYPE_CHECKING:
     )
     from .reader import (
         is_cfasta_path as is_cfasta_path,
+    )
+    from .reader import (
+        is_hfasta_file as is_hfasta_file,
+    )
+    from .reader import (
+        is_hfasta_header as is_hfasta_header,
+    )
+    from .reader import (
+        is_hfasta_path as is_hfasta_path,
     )
 else:
 

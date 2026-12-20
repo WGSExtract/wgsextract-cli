@@ -6,7 +6,8 @@ name: App release watch
 # release.yml also starts it as soon as it publishes a release.
 on:
   schedule:
-    - cron: "37 * * * *"
+    # Daily backstop; release.yml dispatches this workflow directly on publication.
+    - cron: "37 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -58,8 +59,10 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            scripts/__init__.py
             scripts/update_main_site.py
             scripts/update_site_release.py
+            scripts/site_source_validation.py
           sparse-checkout-cone-mode: false
       - name: Is the main site's v6 row behind the latest app release?
         id: check

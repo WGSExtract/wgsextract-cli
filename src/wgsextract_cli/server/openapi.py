@@ -50,8 +50,8 @@ _BATCH_PATH = "/v1/jobs/analysis-batch"
 _BATCH_OPERATIONS = ("lineage/mt", "lineage/y", "microarray/make")
 _BATCH_MAX_JOBS = 128
 
-_PUBLIC_DOWNLOADS_PATH = "/v1/downloads"
-_DOWNLOAD_SELECTORS = ("reference", "example", "example-tag", "example-all")
+_DATA_DOWNLOADS_PATH = "/v1/data/downloads"
+_REFERENCE_DOWNLOADS_PATH = "/v1/ref/downloads"
 
 _MAX_WAIT_SECONDS = 600.0
 _MAX_JOB_ID_LENGTH = 128
@@ -708,10 +708,18 @@ def _batch_contract(errors: dict[str, Any]) -> dict[str, Any]:
 
 
 def _public_downloads_openapi_path(
-    plan: dict[str, Any], job: dict[str, Any], errors: dict[str, Any]
+    plan: dict[str, Any],
+    job: dict[str, Any],
+    errors: dict[str, Any],
+    *,
+    reference: bool,
 ) -> dict[str, Any]:
     selector = {
-        "kind": {"enum": [*_DOWNLOAD_SELECTORS, "resource", "analysis"]},
+        "kind": {
+            "enum": ["reference"]
+            if reference
+            else ["example", "example-tag", "example-all", "resource", "analysis"]
+        },
         "id": {
             "type": "string",
             "description": "Catalog genome code, public resource, analysis operation ID, example ID or tag (or 'all').",
@@ -734,7 +742,7 @@ def _public_downloads_openapi_path(
 
     return {
         "post": {
-            "operationId": "public_download",
+            "operationId": "reference_download" if reference else "data_download",
             "summary": "Review or start a scoped catalog, public resource, or consented analysis download",
             "description": "Review first without network access. To launch, send the same selector, "
             "the reviewed plan, your current network mode and explicit Low-mode approval. "
@@ -980,11 +988,16 @@ def openapi_document(
         _response("Readiness and estimates", "Estimate"),
         _errors(400, 401, 403, 404, 411, 413, 415),
     )
-    paths[_PUBLIC_DOWNLOADS_PATH] = _public_downloads_openapi_path(
-        _response("Offline public download disclosure", "DownloadRerun"),
-        _response("New download job", "Job"),
-        _errors(400, 401, 403, 409, 411, 413, 415, 503),
-    )
+    for path, reference in (
+        (_DATA_DOWNLOADS_PATH, False),
+        (_REFERENCE_DOWNLOADS_PATH, True),
+    ):
+        paths[path] = _public_downloads_openapi_path(
+            _response("Offline public download disclosure", "DownloadRerun"),
+            _response("New download job", "Job"),
+            _errors(400, 401, 403, 409, 411, 413, 415, 503),
+            reference=reference,
+        )
     paths["/v1/jobs/{id}/alternate-output"] = _alternate_output_path(
         _JOB_ID,
         _response("Preflight", "Estimate"),

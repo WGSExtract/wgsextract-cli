@@ -34,7 +34,7 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.api.microarray import MicroarrayMakeParams
-from wgsextract_cli.commands._microarray import reuse
+from wgsextract_cli.commands.microarray import reuse
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path

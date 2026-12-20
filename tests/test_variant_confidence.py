@@ -25,7 +25,7 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import parse_args
-from wgsextract_cli.commands._analyze_results import run_discovery_filter
+from wgsextract_cli.commands.workflow._results import run_discovery_filter
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds, label_records, label_vcf
@@ -216,7 +216,7 @@ def _table(path: Path) -> list[dict[str, str]]:
 def _shared_calls_clinvar_and_ref(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, Path] | None:
-    from tests.htslib_helpers import reference_for_vcf
+    from tests.reference_fixture_helpers import reference_for_vcf
     from wgsextract_cli.core.dependencies import get_tool_path
 
     if not all(
@@ -255,7 +255,7 @@ def _bind_shared_clinvar(
 def _run(tmp_path: Path, *argv: str) -> dict:
     """Run a command as `wgsextract` does and return its result manifest."""
     if argv[:2] == ("annotate", "clinvar"):
-        from tests.htslib_helpers import reference_for_vcf
+        from tests.reference_fixture_helpers import reference_for_vcf
 
         clinvar_arg = argv[argv.index("--clinvar-file") + 1]
         if _SHARED_REF is not None and clinvar_arg == _SHARED_CLINVAR:

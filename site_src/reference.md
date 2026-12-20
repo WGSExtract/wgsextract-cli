@@ -221,8 +221,8 @@ Data modules are not part of the program, and their licences don't apply to it. 
 | --- | --- | --- |
 | `yfull-tree` | `lineage y --tree yfull` (the default tree) | CC-BY-4.0, YFull |
 | `yfull-ybrowse-positions` | The same, unless `--pos-file` is given | CC-BY-SA (version not stated), Thomas Krahn YSEQ (2022) |
-| Yleaf data `v4.1.6` | `lineage y` QC tables and the other trees | GPL-3.0-or-later, Yleaf |
-| YBrowse SNP VCF | `ref ybrowse --install`, `call y --ybrowse` | CC-BY-SA, Thomas Krahn YSEQ; downloaded from ybrowse.org on request, not redistributed (and not in the reference bootstrap since v0.2.0) |
+| Yleaf data `v4.1.9` | `lineage y` QC tables and the other trees | GPL-3.0-or-later, Yleaf |
+| YBrowse SNP VCF | `data get ybrowse`, `call y --ybrowse` | CC-BY-SA, Thomas Krahn YSEQ; downloaded from ybrowse.org on request, not redistributed (and not in the reference bootstrap since v0.2.0) |
 :::
 :::
 :::
@@ -239,7 +239,7 @@ Troubleshooting is faster when you reduce the problem. Run a command on a tiny r
 ::: grid two
 ::: card
 ### Command not found
-Use the launcher that matches your install (see [Running the CLI](install.html#running){.inline-link}). Then run `wgsextract tools check`; it lists missing tools and exits 1 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
+Use the launcher that matches your install (see [Running the CLI](install.html#running){.inline-link}). Then run `wgsextract tools check`; it lists missing tools and exits 3 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
 :::
 
 ::: card

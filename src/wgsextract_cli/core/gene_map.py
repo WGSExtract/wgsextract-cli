@@ -106,7 +106,7 @@ class GeneMap:
                 logging.warning(
                     f"Ignored {stale_rows} gene map rows spanning more than "
                     f"{_MAX_GENE_SPAN:,} bp in {map_file}; "
-                    "run 'wgsextract ref gene-map' to rebuild the gene maps."
+                    "run 'wgsextract data get gene-map' to rebuild the gene maps."
                 )
             self.maps[build_key] = {
                 symbol: f"{chrom}:{start}-{end}"
@@ -132,7 +132,7 @@ def gene_coords(reflib_dir: str, gene_symbol: str, build: str = "hg38") -> str:
         raise WGSExtractError(
             f"No {build_key} gene map in {reflib_dir}, so --gene {gene_symbol} can't "
             "be resolved. "
-            "Run 'wgsextract ref gene-map' to download it, or pass --region."
+            "Run 'wgsextract data get gene-map' to download it, or pass --region."
         )
     coords = GeneMap(reflib_dir).get_coords(gene_symbol, build_key)
     if not coords:
@@ -240,7 +240,7 @@ def _transcripts_header(build: str, url: str, download: str) -> list[str]:
         f"primary contigs; public domain. Source: {url} (sha256 "
         f"{digest.hexdigest()}), downloaded {day}.",
         'BED12, 0-based and half-open; the name is "SYMBOL|ACCESSION"; '
-        "thickStart/thickEnd mark the CDS. Built by wgsextract ref gene-map.",
+        "thickStart/thickEnd mark the CDS. Built by wgsextract data get gene-map.",
     ]
 
 

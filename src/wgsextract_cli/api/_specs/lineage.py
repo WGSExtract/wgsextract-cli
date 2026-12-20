@@ -86,6 +86,20 @@ class LineageMtParams(DownloadParams):
         help="Check mtDNA contamination with haplocheck; keeps BAM/CRAM heteroplasmy calls for `report` (VCF needs FORMAT/AF).",
         action="store_true",
     )
+    closest: int | None = param(
+        None,
+        help="Also list the N (default 10) closest published mitogenomes in "
+        "mitoLEAF Table S4, with every tie at the Nth; needs --contamination "
+        "on a BAM/CRAM.",
+        metavar="N",
+        minimum=1,
+        bare_value=10,
+        doc="Rank the N closest mitoLEAF Table S4 records (the CLI's bare "
+        "--closest means 10); needs ``contamination`` on a BAM/CRAM and the "
+        "installed table (``data get mitoleaf`` or ``download``). Writes "
+        "``closest_mitogenomes.tsv`` and ``details.closest_mitogenomes``; "
+        "rules in docs/mitochondrial-comparison.md.",
+    )
     threads: int | None = threads_param()
     haplogrep_path: str | None = param(
         None,
@@ -113,7 +127,8 @@ class LineageMtParams(DownloadParams):
 @dataclass(frozen=True, kw_only=True)
 class LineageYParams(DownloadParams):
     """Predict the Y haplogroup with the bundled native Yleaf from a BAM, CRAM
-    or VCF/BCF. Outputs go to ``yleaf/`` in the output folder."""
+    or VCF/BCF, or opt into independent Clade Finder-style scoring.
+    Outputs go to ``yleaf/`` or ``clade_finder/`` in the output folder."""
 
     COMMAND = "lineage y"
 
@@ -130,9 +145,7 @@ class LineageYParams(DownloadParams):
     build: str | None = _build_param()
     tree: str | None = param(
         None,
-        help="Haplogroup tree or comma-separated trees, called in one run: yfull "
-        "(the pinned YFull YTree release), ftdna, isogg, or a config.toml "
-        "[y_trees.<id>] tree (default: config y_tree, else yfull).",
+        help="Y tree(s): yfull (default/config), ftdna, isogg (frozen 2020), or [y_trees.<id>].",
         config_key="y_tree",
         exclusive="tree",
     )
@@ -142,6 +155,12 @@ class LineageYParams(DownloadParams):
         "markers in --pos-file; QC1 backbone checks are skipped.",
         path="file",
         exclusive="tree",
+    )
+    engine: str = param(
+        "yleaf",
+        help="Scoring engine (default: yleaf). clade-finder: terminal positives minus "
+        "all path negatives; independent Clade Finder-style scoring, not YSEQ parity.",
+        choices=("yleaf", "clade-finder"),
     )
     min_reads: int = param(
         10,
@@ -154,7 +173,7 @@ class LineageYParams(DownloadParams):
         90, doc="Percentage of reads at a marker that must agree on the base."
     )
     min_score: float = param(
-        0.95, doc="Minimum QC score of a reported haplogroup prediction."
+        0.95, doc="Minimum Yleaf QC score (not used by clade-finder)."
     )
     ancient: bool = param(
         False,
@@ -192,7 +211,7 @@ class YStrParams(Params):
     panel: str = param(
         "Y-111",
         help="Marker panel: FamilyTreeDNA Y-12 to Y-111, PowerPlex Y23, "
-        "Yfiler Plus, or all (default: Y-111).",
+        "Yfiler Plus, extended (uncalibrated HipSTR additions), or all (default: Y-111).",
         choices=PANELS,
     )
     build: str | None = _build_param()

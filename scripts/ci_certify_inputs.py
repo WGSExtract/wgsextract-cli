@@ -1,4 +1,4 @@
-"""Read-only checks for the installed tools and reference inputs CI prepares."""
+"""Checks for the installed tools and reference inputs CI prepares."""
 
 from __future__ import annotations
 
@@ -7,11 +7,14 @@ import csv
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -23,6 +26,141 @@ if __package__ in {None, ""}:
 
 from scripts.ci_reference_store import ReferenceStore, fingerprint, hs38_pin  # noqa: E402
 from scripts.reference_store_paths import is_store_library  # noqa: E402
+
+
+def run_host_probe(
+    command: list[str],
+    *,
+    timeout: float,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
+    """Bound the launcher wait even if a descendant retains its output handle."""
+    with tempfile.TemporaryFile() as output:
+        try:
+            # No pipes: run kills/reaps the launcher on timeout without draining
+            # a pipe until its descendants close their inherited output handles.
+            subprocess.run(
+                command,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=timeout,
+            )
+        except subprocess.CalledProcessError as error:
+            output.seek(0)
+            error.stderr = (
+                output.read().decode("utf-8", errors="replace") or error.stderr
+            )
+            raise
+        output.seek(0)
+        return output.read().decode("utf-8", errors="replace")
+
+
+def validate_host_prerequisites(*, reference: bool = False) -> None:
+    """Report host gaps together, without installing tools or using the network."""
+    gaps = []
+    if sys.platform == "win32":
+        bash = shutil.which("bash")
+        try:
+            shell_os = (
+                run_host_probe(
+                    [bash, "--noprofile", "--norc", "-c", 'printf %s "$OSTYPE"'],
+                    timeout=10,
+                ).strip()
+                if bash
+                else ""
+            )
+            # Current Git for Windows builds can report cygwin, not msys.
+            if not shell_os.startswith(("msys", "cygwin")):
+                raise ValueError(f"found {shell_os or 'no bash'}")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            gaps.append(
+                "Git Bash (or another native MSYS2/Cygwin bash), not the WSL "
+                f"launcher, is required ({error}); install Git for Windows "
+                "explicitly and put its Git\\bin directory on the certification "
+                "session PATH (including SSH sessions)"
+            )
+        pwsh = shutil.which("pwsh")
+        try:
+            version = (
+                run_host_probe(
+                    [
+                        pwsh,
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "$PSVersionTable.PSVersion.ToString()",
+                    ],
+                    timeout=30,
+                ).strip()
+                if pwsh
+                else ""
+            )
+            if not re.fullmatch(r"7\.\d+\.\d+(?:[-+].*)?", version):
+                raise ValueError(f"found {version or 'no pwsh'}")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            gaps.append(
+                f"PowerShell 7.x (pwsh) is required ({error}); install PowerShell 7 "
+                "explicitly and put pwsh on the certification session PATH; "
+                "Windows PowerShell 5.1 is not a substitute"
+            )
+    try:
+        run_host_probe(
+            [
+                "pixi",
+                "run",
+                "--locked",
+                "--no-install",
+                "-e",
+                "dev",
+                "go",
+                "list",
+                "-mod=readonly",
+                "-deps",
+                "-test",
+                "./...",
+            ],
+            cwd=Path.cwd() / "daemon",
+            # Load test dependencies without editing go.mod/go.sum or using a
+            # parent workspace. Go may maintain/extract its own cached archives.
+            # Match offline daemon builds; go.sum verifies source zips, not sumdb.
+            env={
+                **os.environ,
+                "GOPROXY": "off",
+                "GONOPROXY": "none",
+                "GOSUMDB": "off",
+                "GOTOOLCHAIN": "local",
+                "GOFLAGS": "-mod=readonly",
+                "GOWORK": "off",
+            },
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        detail = (
+            error.stderr.strip()
+            if isinstance(error, subprocess.CalledProcessError) and error.stderr
+            else str(error)
+        )
+        gaps.append(
+            f"Offline daemon Go module cache / locked dev Go is not ready: {detail}; "
+            "run pixi install --locked -e dev in this checkout, then explicitly "
+            "allow network access and run `cd daemon; "
+            "pixi run --no-install -e dev go mod download` "
+            "with GOPROXY/GOSUMDB unset or configured for downloads"
+        )
+    if reference:
+        try:
+            validate_reference()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            gaps.append(str(error))
+    if gaps:
+        raise ValueError(
+            "Certification host prerequisites missing:\n- " + "\n- ".join(gaps)
+        )
 
 
 def digest(path: Path) -> str:
@@ -192,7 +330,10 @@ def validate_bootstrap(
     if not archive.is_file() or digest_file(archive) != expected:
         raise ValueError(
             f"Prepared reference bootstrap archive is missing or not pinned: {archive}; "
-            "run just certify-setup --reference"
+            "in this exact-head worktree, run just certify-setup --link-reference "
+            "to link an already verified shared library offline, or "
+            "just certify-setup --reference to prepare and link it; "
+            "a shared archive alone does not prepare this worktree's reference link"
         )
     with tarfile.open(archive, "r:gz") as stream:
         checked = 0

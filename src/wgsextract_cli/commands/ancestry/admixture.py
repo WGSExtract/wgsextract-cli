@@ -717,8 +717,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     )
     if params.paint and groups is None:
         raise WGSExtractError(
-            "--paint needs the chromosome painting reference; run 'wgsextract ref "
-            "ancestry --install' (or add --download) to add it."
+            "--paint needs the chromosome painting reference; run 'wgsextract data get "
+            "ancestry' (or add --download) to add it."
         )
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
@@ -859,8 +859,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             ))  # fmt: skip
     if regions is None:
         logging.info(
-            "The regional view isn't installed; run 'wgsextract ref ancestry "
-            "--install' (or add --download) to add it."
+            "The regional view isn't installed; run 'wgsextract data get ancestry' "
+            "(or add --download) to add it."
         )
     with (
         atomic_output(table) as staged,

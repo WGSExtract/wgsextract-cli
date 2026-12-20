@@ -3,6 +3,7 @@ import test from "node:test";
 import { jobHref } from "../src/jobs/format.ts";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const { taskHref, tasksHref, toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -30,7 +31,9 @@ async function routePgsMissing(page, op, extraDiagnostics = () => []) {
   await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
   await page.route("**/v1/ops/health/pgs", (route) => route.fulfill({ json: op }));
-  await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+  await page.route("**/v1/system", (route) =>
+    route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+  );
   await page.route("**/v1/estimate*", (route) =>
     route.fulfill({
       json: {
@@ -68,18 +71,20 @@ async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
   const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
   const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
   void response.catch(() => undefined);
-  let advanced = 0;
-  while (getCount() === before && advanced < maxBudgetMs) {
-    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-    if (getCount() > before) break;
-    const step = Math.min(tickMs, maxBudgetMs - advanced);
-    await page.clock.fastForward(step);
-    advanced += step;
-  }
-  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-  const settled = await response;
-  await settled.finished();
-  return settled;
+  return withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(tickMs, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    // Fake time drives the timer, not real request/response delivery.
+    const settled = await response;
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    await settled.finished();
+    return settled;
+  });
 }
 
 async function triggerDebouncedEstimate(page, trigger, expectedDelayMs = 400, matchRequest = () => true) {
@@ -155,6 +160,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "annotate/clinvar",
       kind: "job",
       params: {
@@ -173,7 +181,9 @@ test(
     await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
     await page.route("**/v1/ops/annotate/clinvar", (route) => route.fulfill({ json: op }));
-    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/system", (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
     await page.route("**/v1/estimate*", (route) =>
       route.fulfill({
         json: installed
@@ -219,7 +229,7 @@ test(
       });
     });
     await page.route("**/api/next/jobs/clinvar-dl-1*", (route) =>
-      route.fulfill({ json: { id: "clinvar-dl-1", op: "ref/clinvar", status: "succeeded", created: "2026-01-01" } })
+      route.fulfill({ json: { id: "clinvar-dl-1", op: "data/get", status: "succeeded", created: "2026-01-01" } })
     );
 
     await triggerDebouncedEstimate(page, async () => {
@@ -280,6 +290,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "health/pgs",
       kind: "job",
       params: {
@@ -396,11 +409,17 @@ test(
     const browser = await launchBrowser(t);
     const ops = {
       "lineage/y": {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "lineage/y",
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, tree: { type: "string" } } },
       },
       "microarray/make": {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "microarray/make",
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, formats: { type: "string" } } },
@@ -425,7 +444,9 @@ test(
             const key = route.request().url().split("/v1/ops/")[1];
             return route.fulfill({ json: ops[key] });
           });
-          await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+          await page.route("**/v1/system", (route) =>
+            route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+          );
           await page.route("**/v1/estimate*", (route) => {
             const { op } = route.request().postDataJSON();
             return route.fulfill({
@@ -517,6 +538,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "health/pgs",
       kind: "job",
       params: {
@@ -633,6 +657,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     await routePgsMissing(page, {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "health/pgs",
       kind: "job",
       params: {
@@ -732,6 +759,9 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
+      summary: "Fixture operation",
+      certification: "Tested",
+      command: "fixture",
       op: "annotate/clinvar",
       kind: "job",
       params: {
@@ -745,7 +775,9 @@ test(
     await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
     await page.route("**/v1/ops/annotate/clinvar", (route) => route.fulfill({ json: op }));
-    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+    await page.route("**/v1/system", (route) =>
+      route.fulfill({ json: { architecture: null, logical_cpus: 4, memory_bytes: null, gpu: null } })
+    );
     await page.route("**/v1/estimate*", (route) =>
       route.fulfill({
         json: finished
@@ -790,7 +822,7 @@ test(
       return route.fulfill({
         json: {
           id: "clinvar-slow-1",
-          op: "ref/clinvar",
+          op: "data/get",
           status: finished ? "succeeded" : "running",
           created: "2026-01-01",
         },

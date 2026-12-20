@@ -161,7 +161,7 @@ def _resolve(request: Request, build: str) -> _Target:
                 "name": "rsid_placements",
                 "path": str(path),
                 "description": "rsID positions of consumer genotyping chips "
-                "(ref microarray-targets); not all of dbSNP",
+                "(data check microarray-targets); not all of dbSNP",
             },
         ]
         placements = [

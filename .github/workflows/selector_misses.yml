@@ -54,3 +54,4 @@ jobs:
         run: >-
           python3 -m scripts.ci_impact_backstop --repository "$GITHUB_REPOSITORY"
           --run "$NIGHTLY_RUN" --report out/selector-misses/report.json
+          --summary "$GITHUB_STEP_SUMMARY"

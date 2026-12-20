@@ -9,7 +9,7 @@ where it came from, and lets you correct it.
 
 The workspace is a genome folder: the folder of a `--genome` library entry, or
 any folder holding `wgsextract.sample.toml` or `genome-config.toml`. Inputs in
-other folders are not recorded (`info`'s own `<input>.wgse_info.json` cache
+other folders are not recorded (`inspect`'s own `<input>.wgse_info.json` cache
 still applies to them), unless you set an override for one of them, which
 creates the workspace there.
 
@@ -32,8 +32,9 @@ Nested IDs use `/`, for example `test-1000genomes/na12878-lowcov-bam`;
 absolute IDs or `.`/`..` parts are forbidden. A genome folder may link to
 another disk, but its leading folders must remain inside the library.
 
-`--genome ID` recursively finds inputs and writes outputs there unless
-`--outdir` is given. It creates `genome-config.toml`; multiple matching
+`--genome ID` recursively finds inputs. By default, results go in `WGSEv6/`
+beside the selected primary input, not the genome folder itself. `--outdir`
+or the configured `output_directory` overrides that destination. It creates `genome-config.toml`; multiple matching
 BAM/CRAMs, VCFs or FASTQ sets fail instead of guessing. Select files there:
 
 ```toml
@@ -156,13 +157,13 @@ at = "2026-11-04T22:31:02+00:00"
 | `target_depths` | `inspect --detailed`, else a read count on first use | the low-depth warning of `call small`/`indel`, `microarray` and `lineage`; how `ancestry admixture --paint` reads a BAM/CRAM |
 | `read_length`, `mean_coverage` | `inspect` | `target_depths`; shown by `library facts` |
 | `somalier_sex` | `ancestry relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
-| `superpopulation` | `ancestry relate` with `ref somalier --install` | shown by `library facts` |
+| `superpopulation` | `ancestry relate` with `data get somalier` | shown by `library facts` |
 | `ancestry` | `ancestry admixture` (K=7 reference mixture shares of at least 0.5%) | the personal report; shown by `library facts` |
 | `contamination` | `qc contamination` (VerifyBamID2 FREEMIX) | the contamination warning of `call small`/`indel`, `microarray` and `lineage`; confidence labels of rare and clinical findings in the genome folder; the personal report |
 
 ### Sex evidence and Unknown ploidy
 
-Observed sex and a declared override remain separate: `info` reports the
+Observed sex and a declared override remain separate: `inspect` reports the
 observed call, method and confidence (including `Unknown`/`low`) in its result
 manifest; `declared_sex` records the override, when present. The workspace keeps
 the declaration under `[override]` and the observed call under `[detected]`.
@@ -202,7 +203,7 @@ claim is made.
 
 An unavailable measurement (for example, a missing index or CRAM reference)
 is not persisted as observed evidence. It is retried on the next call; a
-cached `info` result with that failure is also recomputed after prerequisites
+cached `inspect` result with that failure is also recomputed after prerequisites
 are restored; other cached metrics are retained while an index is still missing.
 Detection reads alignment headers for both BAM and CRAM, so an unindexed BAM
 does not undergo a whole-file `idxstats` scan just to discover it cannot be sampled.

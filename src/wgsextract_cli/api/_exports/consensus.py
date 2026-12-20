@@ -11,6 +11,9 @@ from ..consensus import (
     ConsensusCompareParams as ConsensusCompareParams,
 )
 from ..consensus import (
+    ConsensusHfastaParams as ConsensusHfastaParams,
+)
+from ..consensus import (
     ConsensusMtParams as ConsensusMtParams,
 )
 from ..consensus import (

@@ -859,7 +859,7 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
     raw = tmp_path / "kit.txt"
     shutil.copy2(raw_kit, raw)
     refused = _run(sample, raw, build=None, ref=library)
-    assert refused.exit_code == 2
+    assert refused.exit_code == 3
     assert refused.error and "--download" in refused.error.message
     assert not fetched
     from wgsextract_cli.core.config import settings
@@ -882,7 +882,7 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
     assert _run(sample, raw, build=None, ref=library, bootstrap=0).exit_code == 0
     assert len(fetched) == 2
 
-    deleted = api.ref.ancestry(api.RefAncestryParams(ref=library, delete=True))
+    deleted = api.data.remove(api.DataRemoveParams(dataset="ancestry", ref=library))
     assert deleted.exit_code == 0
     assert not (library / "ancestry").exists()
 

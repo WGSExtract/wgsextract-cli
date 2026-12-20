@@ -15,6 +15,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>.cfa.gz (+ .fai/.gzi) or plain .cfa with --no-compress.",
         "wgsextract consensus cfasta --input sample.g.vcf.gz --ref hs38.fa.gz",
     ),
+    "consensus hfasta": _h(
+        "<stem>_chrM.hfna.gz or _chrY.hfna.gz (+ .fai/.gzi) guaranteed-haploid FASTA.",
+        "wgsextract consensus hfasta --input sample.cram --target mt",
+    ),
     "consensus mt": _h(
         "<input stem>_MT.fasta: the mtDNA consensus sequence.",
         "wgsextract consensus mt --input sample.cram",

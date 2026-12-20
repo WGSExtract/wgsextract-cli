@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -12,10 +13,10 @@ import pytest
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli import api
 from wgsextract_cli.api import InspectParams
-from wgsextract_cli.commands.info.cache import input_signature
-from wgsextract_cli.commands.info.render import render_info
-from wgsextract_cli.commands.info.runner import _current_cached_metrics
-from wgsextract_cli.commands.info.unaligned import render_unaligned
+from wgsextract_cli.commands.inspect.cache import input_signature
+from wgsextract_cli.commands.inspect.render import render_info
+from wgsextract_cli.commands.inspect.runner import _current_cached_metrics
+from wgsextract_cli.commands.inspect.unaligned import render_unaligned
 from wgsextract_cli.core.alignment.metrics import determine_sequencer
 from wgsextract_cli.core.file_origin import (
     extract_alignment_origin,
@@ -27,21 +28,52 @@ from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.vcf_header import attributes as vcf_attributes
 
 
+def _trace_line_count(
+    fn: object, *args: object, **kwargs: object
+) -> tuple[int, object]:
+    """Count Python bytecode line events deterministically (CPU-speed independent)."""
+    assert callable(fn)
+    lines = 0
+
+    def tracer(_frame: object, event: str, _arg: object) -> object:
+        nonlocal lines
+        if event == "line":
+            lines += 1
+        return tracer
+
+    sys.settrace(tracer)
+    try:
+        result = fn(*args, **kwargs)
+    finally:
+        sys.settrace(None)
+    return lines, result
+
+
 def test_vcf_header_attributes_and_flowcell_stay_linear_on_pathological_inputs() -> (
     None
 ):
-    # P0 regression: 50 KB malformed unclosed-quote VCF attribute line must stay O(N).
-    malformed_vcf = (
-        '##DRAGENCommandLine=<ID=dragen,Version="4.2.4",Broken="' + ("a" * 50_000) + ">"
+    # P0 regression: malformed unclosed-quote VCF attribute line must stay O(N).
+    malformed_small = (
+        '##DRAGENCommandLine=<ID=dragen,Version="4.2.4",Broken="' + ("a" * 2_000) + ">"
     )
-    t0 = time.perf_counter()
-    attrs = vcf_attributes(malformed_vcf[len("##DRAGENCommandLine=<") : -1])
-    origin = extract_vcf_origin(malformed_vcf)
-    elapsed_ms = (time.perf_counter() - t0) * 1000
-    assert attrs["ID"] == "dragen"
-    assert attrs["Version"] == '"4.2.4"'
+    malformed_large = (
+        '##DRAGENCommandLine=<ID=dragen,Version="4.2.4",Broken="' + ("a" * 8_000) + ">"
+    )
+    steps_n, attrs_n = _trace_line_count(
+        vcf_attributes, malformed_small[len("##DRAGENCommandLine=<") : -1]
+    )
+    steps_4n, attrs_4n = _trace_line_count(
+        vcf_attributes, malformed_large[len("##DRAGENCommandLine=<") : -1]
+    )
+    origin = extract_vcf_origin(malformed_large)
+    assert isinstance(attrs_n, dict) and isinstance(attrs_4n, dict)
+    assert attrs_4n["ID"] == "dragen"
+    assert attrs_4n["Version"] == '"4.2.4"'
     assert origin["caller"] == "DRAGEN 4.2.4"
-    assert elapsed_ms < 50.0, f"VCF header parsing took {elapsed_ms:.1f}ms"
+    # O(N) scales ~4x from N to 4N; O(N^2) scales ~16x.
+    assert steps_4n <= steps_n * 5, (
+        f"VCF header parsing scaled super-linearly: N={steps_n}, 4N={steps_4n}"
+    )
 
     # Also test escaped quotes and quoted commas in structured attributes.
     quoted = vcf_attributes(
@@ -51,13 +83,23 @@ def test_vcf_header_attributes_and_flowcell_stay_linear_on_pathological_inputs()
     assert quoted["Description"] == r'"a, \"b\", c"'
     assert quoted["Version"] == '"4.5.0.0"'
 
-    # 50 KB pathological QNAME with many hyphens/underscores must stay O(N).
-    pathological_qname = "HWI-" + ("A_B-" * 12_500) + "notaflowcell"
-    t1 = time.perf_counter()
-    align_origin = extract_alignment_origin("", first_qname=pathological_qname)
-    qname_ms = (time.perf_counter() - t1) * 1000
-    assert "flowcell" not in align_origin
-    assert qname_ms < 50.0, f"QNAME flowcell parsing took {qname_ms:.1f}ms"
+    # Pathological QNAME with many hyphens/underscores must stay O(N), not O(N^2).
+    qname_n = "HWI-" + ("A_B-" * 6_250) + "notaflowcell"
+    qname_4n = "HWI-" + ("A_B-" * 25_000) + "notaflowcell"
+    t0 = time.process_time()
+    for _ in range(5):
+        origin_n = extract_alignment_origin("", first_qname=qname_n)
+    cpu_n = time.process_time() - t0
+    t1 = time.process_time()
+    for _ in range(5):
+        origin_4n = extract_alignment_origin("", first_qname=qname_4n)
+    cpu_4n = time.process_time() - t1
+    assert "flowcell" not in origin_n
+    assert "flowcell" not in origin_4n
+    # Scaling check: O(N) is ~4x; O(N^2) is ~16x. Floor avoids divide-by-zero on fast CPUs.
+    assert cpu_4n <= max(cpu_n * 10, 0.05), (
+        f"QNAME flowcell parsing scaled super-linearly: N={cpu_n:.4f}s, 4N={cpu_4n:.4f}s"
+    )
 
 
 def test_alignment_origin_parses_rg_and_pg_headers_with_header_source() -> None:

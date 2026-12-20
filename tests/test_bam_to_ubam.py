@@ -15,8 +15,8 @@ from tests._vcf_cli_helpers import (
 )
 from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.commands import _bam_ubam
-from wgsextract_cli.commands._bam_ubam import read_group_from_name
+from wgsextract_cli.commands.reads import _ubam as _bam_ubam
+from wgsextract_cli.commands.reads._ubam import read_group_from_name
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 

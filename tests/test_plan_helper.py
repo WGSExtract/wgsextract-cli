@@ -6,9 +6,11 @@ import contextlib
 import io
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
+import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -397,6 +399,96 @@ def test_run_stream_bounds_and_subprocess_entrypoint() -> None:
     assert any(item["name"] == "read_manifest" for item in sub_resp["data"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM disposition is Unix-only")
+@pytest.mark.parametrize("background_thread", [False, True])
+def test_serve_helper_finishes_atexit_work_when_sigterm_follows_stdin_eof(
+    tmp_path: Path, background_thread: bool
+) -> None:
+    # The daemon closes stdin and signals SIGTERM at once; the atexit hook stands in
+    # for coverage's save, which that SIGTERM used to interrupt (#2846).
+    script = textwrap.dedent(
+        """
+        import atexit, signal, sys, threading, time
+        from pathlib import Path
+        from wgsextract_cli.server import plan_helper
+
+        release = Path(sys.argv[1])
+        if sys.argv[2] == "True":
+            started = threading.Event()
+            def background():
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+                started.set()
+                threading.Event().wait()
+            threading.Thread(target=background, daemon=True).start()
+            assert started.wait(10)
+
+        def finish():
+            print("atexit started", file=sys.stderr, flush=True)
+            deadline = time.monotonic() + 10
+            while not release.exists():
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.01)
+            print("atexit finished", file=sys.stderr, flush=True)
+
+        atexit.register(finish)
+        sys.argv = ["plan_helper", "--serve"]
+        sys.exit(plan_helper.main())
+        """
+    )
+    release = tmp_path / "release-atexit"
+    stderr_lines: list[str] = []
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(release), str(background_thread)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            assert proc.stderr is not None
+            assert json.loads(proc.stdout.readline())["ready"] is True
+            proc.stdin.close()
+            for line in proc.stderr:
+                stderr_lines.append(line)
+                if line == "atexit started\n":
+                    break
+            proc.send_signal(signal.SIGTERM)
+            release.touch()
+            stderr_lines.append(proc.stderr.read())
+            proc.wait(timeout=20)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    stderr = "".join(stderr_lines)
+    assert proc.returncode == 0, stderr
+    assert "atexit finished" in stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM disposition is Unix-only")
+def test_serve_helper_retains_sigterm_handling_before_stdin_eof() -> None:
+    with subprocess.Popen(
+        [sys.executable, "-m", "wgsextract_cli.server.plan_helper", "--serve"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            assert json.loads(proc.stdout.readline())["ready"] is True
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=20) == -signal.SIGTERM
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 def test_capabilities_and_working_copies_actions(tmp_path: Path) -> None:
     caps = plan_helper.handle_request(
         {"action": "capabilities", "context": {"allowed": []}}
@@ -690,6 +782,10 @@ def test_job_coverage_pinned_identity_and_bands(tmp_path: Path) -> None:
         }
     )
     assert ok["ok"] is True
+    from tests.server_contract_validation import validate
+
+    validate(ok["data"], "CoverageOutcome")
+    validate(ok["data"]["summary"], "CoverageSummary")
     assert ok["data"]["summary"]["job_id"] == "cov-job-1"
     assert ok["data"]["summary"]["mean_depth"] == 28.5
     assert ok["data"]["bands"]["n_gaps_excluded"] is True
@@ -706,6 +802,7 @@ def test_job_coverage_pinned_identity_and_bands(tmp_path: Path) -> None:
         }
     )
     assert no_bins["ok"] is True
+    validate(no_bins["data"], "CoverageOutcome")
     assert no_bins["data"]["bands_unavailable"] is True
 
     # Missing expected_identity fails closed with 400 usage (no pathname fallback).
@@ -931,6 +1028,47 @@ def test_prepare_public_download_review_and_offline_refusal(tmp_path: Path) -> N
     assert blocked["ok"] is False
     assert blocked["error"]["status"] == 403
     assert blocked["error"]["code"] == "download_network_blocked"
+
+
+def test_prepare_public_download_reviews_mitoleaf_for_closest_with_a_tree_file(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core import mitoleaf
+
+    ref_lib = tmp_path / "reference"
+    ref_lib.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(ref_lib))}\n", encoding="utf-8"
+    )
+    calls = tmp_path / "calls.vcf"
+    calls.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    tree = tmp_path / "tree.yaml"
+    tree.write_text("name: custom\n", encoding="utf-8")
+    ctx = {"allowed": [str(tmp_path)], "config_path": str(config), "network": "off"}
+
+    def review(options: dict[str, object]) -> dict:
+        return plan_helper.handle_request(
+            {
+                "action": "prepare_public_download",
+                "body": {"kind": "analysis", "id": "lineage/mt", "options": options},
+                "context": ctx,
+            }
+        )
+
+    refused = review({"input": str(calls), "tree_file": str(tree)})
+    assert refused["ok"] is False
+    assert refused["error"]["code"] == "analysis_download_unavailable"
+    reviewed = review({"input": str(calls), "tree_file": str(tree), "closest": 10})
+    assert reviewed["ok"] is True, reviewed
+    plan = reviewed["data"]["plan"]
+    assert plan["files"] == [mitoleaf.FILENAME]
+    assert plan["folders"] == [str(mitoleaf.table_path(ref_lib).parent.resolve())]
+    assert plan["download_bytes"] == mitoleaf.SIZE
+    assert plan["licences"] == [mitoleaf.CREDIT]
 
 
 def test_library_scan_stream_and_import_helpers(tmp_path: Path) -> None:
@@ -1387,6 +1525,100 @@ def test_library_suggest_without_reference_or_config_path_does_not_keyerror(
     library_suggest._compare(req_without_reference, result)  # type: ignore[arg-type]
     assert result["status"] == "insufficient_data"
     assert result["reason"] == "panel_unavailable"
+
+
+def test_library_suggest_consumes_go_library_snapshot_without_python_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import library as server_library
+    from wgsextract_cli.server import library_suggest
+
+    assert not hasattr(server_library, "scan_library")
+
+    base = tmp_path.resolve()
+    root = base / "genomes"
+    alice_dir = root / "Alice"
+    alice_dir.mkdir(parents=True)
+    source_vcf = root / "incoming.vcf"
+    source_vcf.write_text(_minimal_vcf_text("S1"), encoding="utf-8")
+    cand_vcf = alice_dir / "alice.vcf"
+    cand_vcf.write_text(_minimal_vcf_text("Alice"), encoding="utf-8")
+    offline_vcf = alice_dir / "offline.vcf"
+    offline_vcf.write_text(_minimal_vcf_text("Offline"), encoding="utf-8")
+    ref_dir = base / "refs"
+    ref_dir.mkdir()
+
+    # Provide a dummy panel and fingerprint/compare hooks so we verify snapshot filtering directly.
+    monkeypatch.setattr(
+        library_suggest, "load_panels", lambda *_args, **_kw: [object()]
+    )
+    monkeypatch.setattr(
+        library_suggest, "fingerprint", lambda *_args, **_kw: {"calls": 1}
+    )
+    compared_count = 0
+
+    def _fake_compare(_a: object, _b: object) -> library_suggest.Evidence:
+        nonlocal compared_count
+        compared_count += 1
+        return library_suggest.Evidence(
+            shared_sites=500,
+            chromosomes=22,
+            relatedness=0.99,
+            ibs0=0,
+        )
+
+    monkeypatch.setattr(library_suggest, "compare", _fake_compare)
+
+    result = library_suggest.empty_suggestion()
+    req: library_suggest.ComparisonRequest = {
+        "root": library_suggest._id(root),
+        "path": "incoming.vcf",
+        "library_roots": [str(root)],
+        "browse_roots": [str(root)],
+        "registry_path": str(base / "library.json"),
+        "reference": str(ref_dir),
+        "panels": [{"sha256": "0" * 64, "name": "p.vcf", "build": "hg38"}],
+        "library_snapshot": {
+            "truncated": True,
+            "people": [
+                {
+                    "id": "person-alice",
+                    "files": [
+                        {
+                            "id": library_suggest._id(cand_vcf),
+                            "kind": "VCF",
+                            "location": str(cand_vcf),
+                            "size_bytes": cand_vcf.stat().st_size,
+                            "status": "ready",
+                        },
+                        {
+                            "id": library_suggest._id(offline_vcf),
+                            "kind": "VCF",
+                            "location": str(offline_vcf),
+                            "size_bytes": offline_vcf.stat().st_size,
+                            "status": "online_only",
+                        },
+                    ],
+                }
+            ],
+            "unassigned": [],
+        },
+    }
+    library_suggest._compare(req, result)
+    assert compared_count == 1
+    assert result["compared"] == 1
+    assert result["incomplete"] is True
+    assert len(result["matches"]) == 1
+    assert result["matches"][0]["person_id"] == "person-alice"
+
+
+def test_preflight_actions_dispatch_table_and_idempotency_complete() -> None:
+    assert set(plan_helper.PREFLIGHT_ACTIONS) == set(plan_helper._ACTION_HANDLERS)
+    assert plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_LIST_OPS] is True
+    assert (
+        plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_REMOVE_WORKING_COPY] is False
+    )
+    assert plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_LIBRARY_IMPORT] is False
 
 
 def test_run_serve_loop_reuses_worker_isolates_stdout_and_reloads_config(
@@ -2021,3 +2253,122 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     assert prep_quick["ok"] is True, prep_quick
     assert prep_quick["data"]["outdir"] == str(out_root.resolve())
     assert not prep_quick["data"].get("isolated_outdir")
+
+
+def test_2181_prepare_public_download_binds_reference_library_distinct_from_fasta(
+    tmp_path: Path,
+) -> None:
+    """#2181 P1: data/get public downloads bind reference_library, validate ref, and keep VEP/test-genome exceptions."""
+    ref_lib = tmp_path / "configured_library"
+    ref_lib.mkdir()
+    fasta_lib = tmp_path / "fasta_library"
+    (fasta_lib / "genomes").mkdir(parents=True)
+    fasta = fasta_lib / "genomes" / "hs38.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    vep_cache = tmp_path / "vep_cache"
+    vep_cache.mkdir()
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        f"reference_library = {json.dumps(str(ref_lib))}\n"
+        f"reference_fasta = {json.dumps(str(fasta))}\n"
+        f"vep_cache_directory = {json.dumps(str(vep_cache))}\n"
+        f"mygenomes_library = {json.dumps(str(mygenomes))}\n",
+        encoding="utf-8",
+    )
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "config_path": str(config_file),
+        "network": "full",
+    }
+
+    review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "clinvar"},
+            "context": ctx,
+        }
+    )
+    assert review["ok"] is True, review
+    folders = list(review["data"]["plan"]["folders"])
+    assert folders
+    assert all(
+        Path(folder).resolve().is_relative_to(ref_lib.resolve()) for folder in folders
+    ), folders
+    assert not any(
+        Path(folder).resolve().is_relative_to(fasta_lib.resolve()) for folder in folders
+    )
+
+    launch = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "clinvar",
+                "plan": review["data"]["plan"]["plan"],
+                "network": "full",
+                "allow_large_download": True,
+            },
+            "context": ctx,
+        }
+    )
+    assert launch["ok"] is True, launch
+    assert Path(launch["data"]["submission"]["params"]["ref"]).resolve() == (
+        ref_lib.resolve()
+    )
+
+    # Explicit file passed as options.ref must be rejected by _set_public_download_library_ref.
+    bad_ref = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "clinvar",
+                "options": {"ref": str(fasta)},
+            },
+            "context": ctx,
+        }
+    )
+    assert bad_ref["ok"] is False
+    assert bad_ref["error"]["status"] == 400
+
+    # VEP keeps its exception (destinations stay in vep_cache, ref is not forced to reference_library).
+    vep_review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "vep"},
+            "context": ctx,
+        }
+    )
+    assert vep_review["ok"] is True, vep_review
+    vep_launch = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "vep",
+                "plan": vep_review["data"]["plan"]["plan"],
+                "network": "full",
+                "allow_large_download": True,
+            },
+            "context": ctx,
+        }
+    )
+    assert vep_launch["ok"] is True, vep_launch
+    assert vep_launch["data"]["submission"]["params"].get("ref") is None
+
+    # test-genome keeps its exception (targets mygenomes_library, no ref param).
+    tg_review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "test-genome"},
+            "context": ctx,
+        }
+    )
+    assert tg_review["ok"] is True, tg_review
+    tg_folders = list(tg_review["data"]["plan"]["folders"])
+    assert tg_folders and all(
+        Path(folder).resolve().is_relative_to(mygenomes.resolve())
+        for folder in tg_folders
+    )

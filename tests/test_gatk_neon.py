@@ -26,7 +26,7 @@ from tests.htslib_helpers import require_runnable, sam_to_bam, vcf_calls, write_
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.api.vcf_specs.calling import VcfGatkParams
+from wgsextract_cli.api._specs.call_variants import VcfGatkParams
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import native_pairhmm, native_support, process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches

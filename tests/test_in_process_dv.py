@@ -72,6 +72,9 @@ def test_in_process_dv_matches_subprocess_fakes(
     on outputs, provenance recording, docker/DV logs, and error behaviour."""
 
     def run_once(label: str) -> dict[str, Any]:
+        # Both runs start like a fresh process: clear_tool_caches keeps the
+        # persistent tool-version cache, so give each run its own empty one.
+        monkeypatch.setenv("XDG_CACHE_HOME", str(dv.tmp / f"cache-{label}"))
         clear_tool_caches()
         dv.docker.clear()
         dv.deepvariant.clear()
@@ -129,7 +132,7 @@ def test_in_process_dv_matches_subprocess_fakes(
         }
 
     subprocess_run = run_once("subprocess")
-    enable_in_process_dv(monkeypatch, dv.docker, dv.deepvariant)
+    enable_in_process_dv(monkeypatch, dv.docker, dv.deepvariant, force=True)
     in_process_run = run_once("in-process")
 
     assert in_process_run["calls"] == subprocess_run["calls"]
@@ -219,7 +222,9 @@ def test_in_process_wgse_dv_and_nvidia_smi_match_subprocess_fakes(
         }
 
     subprocess_run = run_once("subprocess")
-    enable_in_process_dv(monkeypatch, linux_native.docker, linux_native.deepvariant)
+    enable_in_process_dv(
+        monkeypatch, linux_native.docker, linux_native.deepvariant, force=True
+    )
     in_process_run = run_once("in-process")
 
     assert in_process_run == subprocess_run
@@ -354,7 +359,7 @@ def test_in_process_dv_cwd_bed_and_env_propagation_match_subprocess_fakes(
         }
 
     subprocess_run = run_once("subprocess")
-    enable_in_process_dv(monkeypatch, docker, fake)
+    enable_in_process_dv(monkeypatch, docker, fake, force=True)
     in_process_run = run_once("in-process")
 
     assert in_process_run == subprocess_run
@@ -466,7 +471,7 @@ def test_in_process_dv_child_failure_matches_subprocess_fakes(
     subprocess_results = {
         subcmd: run_once("subprocess", subcmd) for subcmd in ("call", "mpileup")
     }
-    enable_in_process_dv(monkeypatch, docker, fake)
+    enable_in_process_dv(monkeypatch, docker, fake, force=True)
     in_process_results = {
         subcmd: run_once("in-process", subcmd) for subcmd in ("call", "mpileup")
     }
@@ -549,7 +554,7 @@ def test_in_process_dv_rejects_typo_executable_paths(
     dv: Any, monkeypatch: pytest.MonkeyPatch, command: list[str]
 ) -> None:
     """Unsupported executable paths fall back to FakeDocker subprocess and fail."""
-    enable_in_process_dv(monkeypatch, dv.docker, dv.deepvariant)
+    enable_in_process_dv(monkeypatch, dv.docker, dv.deepvariant, force=True)
     dv.deepvariant.clear()
     with pytest.raises(ToolExecutionError):
         containers.run_container(deepvariant.DEFAULT_IMAGE, command, [])
@@ -560,7 +565,7 @@ def test_in_process_dv_discards_devnull_output(
     dv: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Intercepted FakeDocker commands discard output when stdout/stderr is DEVNULL."""
-    enable_in_process_dv(monkeypatch, dv.docker, dv.deepvariant)
+    enable_in_process_dv(monkeypatch, dv.docker, dv.deepvariant, force=True)
     info = run_command(
         ["docker", "info", "--format", "{{.Architecture}}"],
         stdout=subprocess.DEVNULL,
@@ -599,7 +604,7 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
     fake_nvidia_smi(bindir, gpus)
     set_gpus(gpus, (24_576, 0))
     expose_tool_fakes(monkeypatch, bindir, "docker", "nvidia-smi")
-    enable_in_process_dv(monkeypatch, docker, gpus=gpus)
+    enable_in_process_dv(monkeypatch, docker, gpus=gpus, force=True)
 
     for text_flag in (False, True):
         with (

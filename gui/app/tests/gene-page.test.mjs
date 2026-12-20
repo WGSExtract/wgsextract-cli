@@ -88,7 +88,7 @@ async function context(t, cli) {
 }
 
 test("gene page prerequisites controller supports Cancel, Continue (after external install), and Install and Continue", async (t) => {
-    const geneMap = { id: "gene-map", kind: "annotation", name: "Gene Maps", installArguments: ["ref", "gene-map"] };
+    const geneMap = { id: "gene-map", kind: "annotation", name: "Gene Maps", installArguments: ["data", "get", "gene-map"] };
     const missing = { current: [geneMap] };
     const requests = [];
     const originalFetch = globalThis.fetch;
@@ -101,9 +101,9 @@ test("gene page prerequisites controller supports Cancel, Continue (after extern
         if (url === "/api/gene/prerequisites/install/stream") {
             missing.current = [];
             const lines = [
-                { type: "start", command: "ref gene-map" },
+                { type: "start", command: "data get gene-map" },
                 { type: "output", text: "Downloading gene maps...\n" },
-                { type: "complete", result: { exitCode: 0, command: "ref gene-map" } },
+                { type: "complete", result: { exitCode: 0, command: "data get gene-map" } },
             ];
             return new Response(lines.map((line) => JSON.stringify(line)).join("\n"));
         }

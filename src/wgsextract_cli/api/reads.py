@@ -8,6 +8,13 @@ from dataclasses import dataclass as dataclass
 from pathlib import Path as Path
 from typing import Any as Any
 
+from wgsextract_cli.api._specs.reads._alignment import (
+    MIMALLOC_SETTINGS as MIMALLOC_SETTINGS,
+)
+from wgsextract_cli.api._specs.reads._alignment import UBAM_PLATFORMS as UBAM_PLATFORMS
+from wgsextract_cli.api._specs.reads.extract import (
+    ReadsExtractParams as ReadsExtractParams,
+)
 from wgsextract_cli.core.alignment.profiles import OUTPUT_PROFILES as OUTPUT_PROFILES
 from wgsextract_cli.core.command_messages.align import CLI_HELP as CLI_HELP
 from wgsextract_cli.core.results import CommandResult
@@ -28,9 +35,6 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import restart_param as restart_param
 from ._shared import threads_param as threads_param
-from ._specs.bam import MIMALLOC_SETTINGS as MIMALLOC_SETTINGS
-from ._specs.bam import UBAM_PLATFORMS as UBAM_PLATFORMS
-from ._specs.extract import ReadsExtractParams as ReadsExtractParams
 from ._specs.reads import _FORMAT_DOC as _FORMAT_DOC
 from ._specs.reads import ALIGNERS as ALIGNERS
 from ._specs.reads import DORADO_MODELS as DORADO_MODELS
@@ -74,7 +78,7 @@ def align(
     check: bool = True,
 ) -> CommandResult:
     """Align reads to a reference (see ``ReadsAlignParams``)."""
-    from wgsextract_cli.commands.align import run_align
+    from wgsextract_cli.commands.reads.align import run_align
 
     return execute(params, run_align, progress=progress, cancel=cancel, check=check)
 
@@ -87,7 +91,7 @@ def realign(
     check: bool = True,
 ) -> CommandResult:
     """Re-align a BAM/CRAM to a reference (see ``ReadsRealignParams``)."""
-    from wgsextract_cli.commands.realign import run_realign
+    from wgsextract_cli.commands.reads.realign import run_realign
 
     return execute(params, run_realign, progress=progress, cancel=cancel, check=check)
 
@@ -101,7 +105,7 @@ def basecall(
 ) -> CommandResult:
     """Basecall POD5 signal into an unaligned BAM (output role
     ``unaligned_reads``); see ``ReadsBasecallParams``."""
-    from wgsextract_cli.commands.basecall import run_basecall
+    from wgsextract_cli.commands.reads.basecall import run_basecall
 
     return execute(params, run_basecall, progress=progress, cancel=cancel, check=check)
 
@@ -115,7 +119,7 @@ def convert(
 ) -> CommandResult:
     """Convert reads to CRAM, BAM, FASTQ or unaligned BAM (see
     ``ReadsConvertParams``)."""
-    from wgsextract_cli.commands.bam import run_convert
+    from wgsextract_cli.commands.reads.files import run_convert
 
     return execute(params, run_convert, progress=progress, cancel=cancel, check=check)
 
@@ -128,7 +132,7 @@ def sort(
     check: bool = True,
 ) -> CommandResult:
     """Coordinate-sort and index (output role ``sorted_alignment``)."""
-    from wgsextract_cli.commands.bam import run_sort
+    from wgsextract_cli.commands.reads.files import run_sort
 
     return execute(params, run_sort, progress=progress, cancel=cancel, check=check)
 
@@ -141,7 +145,7 @@ def unsort(
     check: bool = True,
 ) -> CommandResult:
     """Write the name-sorted copy (output role ``unsorted_alignment``)."""
-    from wgsextract_cli.commands.bam import run_unsort
+    from wgsextract_cli.commands.reads.files import run_unsort
 
     return execute(params, run_unsort, progress=progress, cancel=cancel, check=check)
 
@@ -154,7 +158,7 @@ def index(
     check: bool = True,
 ) -> CommandResult:
     """Index the input (output role ``alignment_index``)."""
-    from wgsextract_cli.commands.bam import run_index
+    from wgsextract_cli.commands.reads.files import run_index
 
     return execute(params, run_index, progress=progress, cancel=cancel, check=check)
 
@@ -167,7 +171,7 @@ def unindex(
     check: bool = True,
 ) -> CommandResult:
     """Delete the input's indexes (the ``removed_indexes`` metric counts them)."""
-    from wgsextract_cli.commands.bam import run_unindex
+    from wgsextract_cli.commands.reads.files import run_unindex
 
     return execute(params, run_unindex, progress=progress, cancel=cancel, check=check)
 
@@ -182,7 +186,7 @@ def merge(
     """Merge BAM/CRAM alignments (output role ``merged_alignment``; metric
     ``merged_inputs``) or a sample's FASTQs (roles ``fastq_r1``, ``fastq_r2``,
     ``fastq_interleaved`` or ``fastq``, each with its ``reads``)."""
-    from wgsextract_cli.commands._bam_merge import run_merge
+    from wgsextract_cli.commands.reads._merge import run_merge
 
     return execute(params, run_merge, progress=progress, cancel=cancel, check=check)
 
@@ -196,7 +200,7 @@ def split(
 ) -> CommandResult:
     """Write each part (role ``fastq_part``, with its ``reads``, ``run``,
     ``lane`` and ``mate``)."""
-    from wgsextract_cli.commands.fastq_sets import run_split
+    from wgsextract_cli.commands.reads.fastq_sets import run_split
 
     return execute(params, run_split, progress=progress, cancel=cancel, check=check)
 
@@ -209,7 +213,7 @@ def extract(
     check: bool = True,
 ) -> CommandResult:
     """Extract a preset or custom region (see ``ReadsExtractParams``)."""
-    from wgsextract_cli.commands.extract import run_reads_extract
+    from wgsextract_cli.commands.reads.extract import run_reads_extract
 
     return execute(
         params, run_reads_extract, progress=progress, cancel=cancel, check=check
@@ -226,7 +230,7 @@ def region(
     """Extract one region in each chosen format (output roles ``<t>_bam``,
     ``<t>_vcf`` and ``<t>_fasta``, ``<t>`` being ``mt``, ``y``, ``y_mt`` or
     ``autox``; the ``variants`` metric counts the VCF's calls)."""
-    from wgsextract_cli.commands._extract_region import run_region
+    from wgsextract_cli.commands.reads.region import run_region
 
     return execute(params, run_region, progress=progress, cancel=cancel, check=check)
 
@@ -240,7 +244,7 @@ def subset(
 ) -> CommandResult:
     """Extract a random read subset or exome (WES) reads (output role
     ``subset_bam``)."""
-    from wgsextract_cli.commands.extract import run_bam_subset
+    from wgsextract_cli.commands.reads.extract import run_bam_subset
 
     return execute(
         params, run_bam_subset, progress=progress, cancel=cancel, check=check
@@ -255,7 +259,7 @@ def repair(
     check: bool = True,
 ) -> CommandResult:
     """Repair spaces in FTDNA BAM/CRAM read names (output role ``alignment``)."""
-    from wgsextract_cli.commands.repair import repair_bam_file
+    from wgsextract_cli.commands.reads.repair import repair_bam_file
 
     return execute(
         params, repair_bam_file, progress=progress, cancel=cancel, check=check
@@ -270,7 +274,7 @@ def archive(
     check: bool = True,
 ) -> CommandResult:
     """Write a new archive (output role ``fastq_archive``)."""
-    from wgsextract_cli.commands.fastq import run_archive
+    from wgsextract_cli.commands.reads.fastq import run_archive
 
     return execute(params, run_archive, progress=progress, cancel=cancel, check=check)
 
@@ -283,6 +287,6 @@ def restore(
     check: bool = True,
 ) -> CommandResult:
     """Restore verified reads (output roles ``fastq_r1`` and ``fastq_r2``)."""
-    from wgsextract_cli.commands.fastq import run_restore
+    from wgsextract_cli.commands.reads.fastq import run_restore
 
     return execute(params, run_restore, progress=progress, cancel=cancel, check=check)

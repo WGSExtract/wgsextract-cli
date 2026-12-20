@@ -222,7 +222,7 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert not _rows(tmp_path / "out2" / "kit.ancestry.tsv", "regions")
 
-    # ref ancestry --install installs all three, and removes the painting
+    # data get ancestry installs all three, and removes the painting
     # files development builds used.
     fetched.clear()
     serve_regions = True
@@ -230,7 +230,7 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     (library / "ancestry").mkdir(parents=True)
     for name in ancestry_reference.OBSOLETE_NAMES:
         (library / "ancestry" / name).write_bytes(b"old")
-    installed = api.ref.ancestry(api.RefAncestryParams(ref=library))
+    installed = api.data.get(api.DataGetParams(dataset="ancestry", ref=library))
     assert installed.exit_code == 0, installed.error
     assert (library / "ancestry" / ancestry_reference.REGIONS_NAME).is_file()
     assert (library / "ancestry" / ancestry_reference.PAINTING_NAME).is_file()
@@ -320,12 +320,12 @@ def test_ref_status_lists_and_verifies_the_regional_file(sample, regions):
 
     listed = status(inventory_only=True).details["ancestry"]["regions"]
     assert listed == {"installed": True, "file": str(regions)}
-    verified = status(verify_resource="ancestry", resource_build="hg38")
+    verified = api.data.check(api.DataCheckParams(dataset="ancestry", ref=reflib))
     assert verified.details["status"] == "verified"
 
     regions.write_bytes(regions.read_bytes() + b"tampered")
     with pytest.raises(api.CommandFailed, match="pinned SHA-256"):
-        status(verify_resource="ancestry", resource_build="hg38")
+        api.data.check(api.DataCheckParams(dataset="ancestry", ref=reflib))
 
 
 @needs_htslib

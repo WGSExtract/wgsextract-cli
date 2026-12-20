@@ -90,6 +90,7 @@ DOCS_TARGET_INPUTS = {
         "src/wgsextract_cli/cli/help_index.py",
         "src/wgsextract_cli/commands/_help_catalog/**",
         "scripts/gen_server_openapi.py",
+        "scripts/gen_go_responses.py",
         "justfile",
     ),
     "tests/test_text_newlines.py": (
@@ -188,6 +189,7 @@ SCHEMA_SCRIPT_READERS = (
     "scripts/gen_output_schemas.py",
     "scripts/gen_report_schema.py",
     "scripts/gen_server_contracts.py",
+    "scripts/gen_go_responses.py",
     "scripts/output_contracts.py",
     "scripts/regen.py",
 )
@@ -333,6 +335,12 @@ def marked_test_modules(root: Path, marker: str) -> frozenset[str]:
     )
 
 
+@cache
+def present_docs_test_targets(root: Path) -> tuple[str, ...]:
+    """``DOCS_TEST_TARGETS`` in this checkout, cached per root like ``test_inputs``."""
+    return tuple(target for target in DOCS_TEST_TARGETS if target_exists(target, root))
+
+
 def docs_test_targets(
     paths: list[str], *, cli: bool = False, repository: Path = ROOT
 ) -> list[str]:
@@ -340,9 +348,7 @@ def docs_test_targets(
     if cli:
         return []
     guards = repository_guard_targets(paths, repository=repository)
-    present = [
-        target for target in DOCS_TEST_TARGETS if target_exists(target, repository)
-    ]
+    present = present_docs_test_targets(repository.resolve())
     if not present:
         return guards
     selected = set()
@@ -700,12 +706,21 @@ def _scan_test_inputs(
         tree = ast.parse(text, filename=str(test))
         reader = test.relative_to(root).as_posix()
         resolver = TestInputs(root, test, tree, top_directories, probes)
-        parents = {
-            child: node
-            for node in ast.walk(tree)
-            for child in ast.iter_child_nodes(node)
-        }
-        for node in ast.walk(tree):
+        nested_div: set[ast.AST] = set()
+        stack: list[ast.AST] = [tree]
+        ast_cls = ast.AST
+        list_cls = list
+        while stack:
+            node = stack.pop()
+            d = node.__dict__
+            for field in node._fields:
+                field_val = d.get(field)
+                if isinstance(field_val, ast_cls):
+                    stack.append(field_val)
+                elif isinstance(field_val, list_cls):
+                    for item in field_val:
+                        if isinstance(item, ast_cls):
+                            stack.append(item)
             literal: str | None = None
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 literal = node.value
@@ -734,8 +749,15 @@ def _scan_test_inputs(
                 references[SCHEMA_INPUTS].add(reader)
 
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-                parent = parents.get(node)
-                if isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div):
+                if isinstance(node.left, ast.BinOp) and isinstance(
+                    node.left.op, ast.Div
+                ):
+                    nested_div.add(node.left)
+                if isinstance(node.right, ast.BinOp) and isinstance(
+                    node.right.op, ast.Div
+                ):
+                    nested_div.add(node.right)
+                if node in nested_div:
                     continue
                 value, anchored = resolver.eval_value(node)
                 if isinstance(value, Path):

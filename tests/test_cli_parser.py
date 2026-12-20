@@ -7,12 +7,12 @@ import os
 import signal
 import subprocess
 import sys
+import tomllib
 from argparse import Namespace
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from wgsextract_cli.cli import parser
@@ -86,7 +86,7 @@ def test_vep_run_assembly_aliases_preserve_the_runtime_destination(flag, caplog)
 
 
 def test_vep_download_assembly_still_selects_the_cache_build():
-    args, _ = _parse(["vep", "download", "--assembly", "GRCh37"])
+    args, _ = _parse(["data", "get", "vep", "--assembly", "GRCh37"])
     assert args.assembly == "GRCh37"
 
 
@@ -215,6 +215,7 @@ def test_config_bootstrap_survives_a_closed_stdin(monkeypatch, capsys, tmp_path)
 def test_1746_interrupt_config_prompt_without_enter(tmp_path):
     import pty
     import select
+    import time
 
     config_path = tmp_path / "missing.toml"
     # With no config file to set state_directory in, the CLI would keep its
@@ -245,11 +246,35 @@ def test_1746_interrupt_config_prompt_without_enter(tmp_path):
         ) as process:
             try:
                 output = b""
+                # CLI startup can be slow on a loaded hosted macOS runner.
+                prompt_deadline = time.monotonic() + 60
                 while b"Would you like to bootstrap" not in output:
-                    assert select.select([master], [], [], 5)[0]
-                    output += os.read(master, 8192)
+                    remaining = prompt_deadline - time.monotonic()
+                    # contract: #2880 bounds a hung CLI with one overall deadline.
+                    assert remaining > 0, (
+                        f"Timed out waiting for bootstrap prompt: {output!r}"
+                    )
+                    if select.select([master], [], [], min(1, remaining))[0]:
+                        chunk = os.read(master, 8192)
+                        output += chunk
+                        assert chunk, (
+                            f"Terminal closed before bootstrap prompt: {output!r}"
+                        )
+                    else:
+                        assert process.poll() is None, (
+                            f"CLI exited before bootstrap prompt (exit {process.returncode}): {output!r}"
+                        )
+                interrupt_deadline = time.monotonic() + 15
                 process.send_signal(signal.SIGINT)
-                assert process.wait(timeout=5) == 130
+                try:
+                    returncode = process.wait(
+                        timeout=interrupt_deadline - time.monotonic()
+                    )
+                except subprocess.TimeoutExpired:
+                    pytest.fail(
+                        f"CLI did not exit after SIGINT at bootstrap prompt: {output!r}"
+                    )
+                assert returncode == 130, output
                 assert not config_path.exists()
             finally:
                 if process.poll() is None:

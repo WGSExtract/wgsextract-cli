@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+# PEP 810 (Python 3.15+): defer backend imports at their actual use sites.
+__lazy_modules__ = [
+    "wgsextract_cli.core.ultima",
+]
+
 import logging
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from wgsextract_cli.core import ultima
+import wgsextract_cli.core.ultima as ultima
 from wgsextract_cli.core.alignment.metadata import cram_encoded_with, get_bam_header
 from wgsextract_cli.core.alignment.read_counts import (
     alignment_sample,
@@ -24,7 +29,7 @@ from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 if TYPE_CHECKING:
-    from ..align import AlignJob
+    from wgsextract_cli.commands.reads.align import AlignJob
 
 # Base-modification tags (and ONT's MN), and the parent read ID (pi) of a read
 # Dorado split, that long reads keep through alignment.

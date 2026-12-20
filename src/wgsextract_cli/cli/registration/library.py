@@ -61,7 +61,7 @@ def register(
         )
         add_arguments(sub, cls)
         sub.set_defaults(
-            func=command_handler("wgsextract_cli.commands.mygenomes", impl, cls)
+            func=command_handler("wgsextract_cli.commands.library.manage", impl, cls)
         )
 
     facts = subs.add_parser(
@@ -70,7 +70,7 @@ def register(
     add_arguments(facts, LibraryFactsParams)
     facts.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.sample", "run_show", LibraryFactsParams
+            "wgsextract_cli.commands.library.facts", "run_show", LibraryFactsParams
         )
     )
     facts_subs = facts.add_subparsers(dest="facts_cmd", required=False)
@@ -84,7 +84,7 @@ def register(
         _inherit_workspace(sub)
         sub.set_defaults(
             func=command_handler(
-                "wgsextract_cli.commands.sample", facts_impl, facts_cls
+                "wgsextract_cli.commands.library.facts", facts_impl, facts_cls
             )
         )
 
@@ -93,5 +93,5 @@ def register(
     )
     add_arguments(examples, LibraryExamplesParams)
     examples.set_defaults(
-        func=command_handler("wgsextract_cli.commands.examples", "cmd_examples")
+        func=command_handler("wgsextract_cli.commands.library.examples", "cmd_examples")
     )

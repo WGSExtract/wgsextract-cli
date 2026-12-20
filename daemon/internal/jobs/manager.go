@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	// MaxFinishedJobs matches MAX_FINISHED_JOBS in src/wgsextract_cli/server/jobs.py.
+	// MaxFinishedJobs bounds the in-memory finished job cache.
 	MaxFinishedJobs = 128
-	// DefaultCancelGrace matches CANCEL_GRACE_SECONDS in src/wgsextract_cli/server/jobs.py.
+	// DefaultCancelGrace is the grace period before force-killing a cancelled job.
 	DefaultCancelGrace = 30 * time.Second
 	// DefaultKillGrace bounds SIGTERM -> SIGKILL escalation during process-tree termination.
 	DefaultKillGrace = 3 * time.Second
@@ -167,16 +167,16 @@ type Manager struct {
 	history   *HistoryStore
 	hub       *EventHub
 
-	mu          sync.Mutex
-	cond        *sync.Cond
-	closing     bool
-	jobs        map[string]*managedJob
-	queue       []string
-	active      map[string]*activeWorker
-	cancelling  map[string]struct{}
-	submitting  map[string]struct{}
-	conversions *conversionGuard
-	removing    map[string]struct{}
+	mu                   sync.Mutex
+	cond                 *sync.Cond
+	closing              bool
+	jobs                 map[string]*managedJob
+	queue                []string
+	active               map[string]*activeWorker
+	cancelling           map[string]struct{}
+	submitting           map[string]struct{}
+	conversions          *conversionGuard
+	removing             map[string]struct{}
 	finishing            map[string]struct{}
 	saving               map[string]struct{}
 	unsaved              map[string]*JobRecord
@@ -274,20 +274,20 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	}
 
 	m := &Manager{
-		opts:        opts,
-		jobsDir:     jobsDir,
-		now:         opts.Now,
-		spawner:     opts.Spawner,
-		ownerLock:   lock,
-		history:     history,
-		hub:         hub,
-		allowed:     opts.Allowed,
-		jobs:        make(map[string]*managedJob),
-		active:      make(map[string]*activeWorker),
-		cancelling:  make(map[string]struct{}),
-		submitting:  make(map[string]struct{}),
-		conversions: convGuard,
-		removing:    make(map[string]struct{}),
+		opts:                 opts,
+		jobsDir:              jobsDir,
+		now:                  opts.Now,
+		spawner:              opts.Spawner,
+		ownerLock:            lock,
+		history:              history,
+		hub:                  hub,
+		allowed:              opts.Allowed,
+		jobs:                 make(map[string]*managedJob),
+		active:               make(map[string]*activeWorker),
+		cancelling:           make(map[string]struct{}),
+		submitting:           make(map[string]struct{}),
+		conversions:          convGuard,
+		removing:             make(map[string]struct{}),
 		finishing:            make(map[string]struct{}),
 		saving:               make(map[string]struct{}),
 		unsaved:              make(map[string]*JobRecord),
@@ -298,7 +298,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		seq:                  history.MaxSeq(),
 	}
 	m.cond = sync.NewCond(&m.mu)
-	// Run an initial retention pass on startup just like jobs.py.
+	// Run an initial history retention pass on startup.
 	m.history.Prune(m.canReleaseHistory)
 	return m, nil
 }
@@ -1497,6 +1497,16 @@ func (m *Manager) OpenLogFile(jobID string) (*os.File, os.FileInfo, error) {
 // StreamLog streams a bounded UTF-8 normalized snapshot of jobID's log directly to dst
 // in fixed 64 KiB chunks without buffering the selected range in memory.
 func (m *Manager) StreamLog(jobID string, tail int, maxBytes int64, onHeader func(truncated bool), dst io.Writer) error {
+	return m.StreamLogWithSize(jobID, tail, maxBytes, func(truncated bool, _ int64) {
+		if onHeader != nil {
+			onHeader(truncated)
+		}
+	}, dst)
+}
+
+// StreamLogWithSize streams a bounded UTF-8 normalized snapshot of jobID's log and passes the
+// exact end byte offset read from the file to onHeader.
+func (m *Manager) StreamLogWithSize(jobID string, tail int, maxBytes int64, onHeader func(truncated bool, size int64), dst io.Writer) error {
 	validID, err := ValidateJobID(jobID)
 	if err != nil {
 		return err
@@ -1504,7 +1514,43 @@ func (m *Manager) StreamLog(jobID string, tail int, maxBytes int64, onHeader fun
 	if _, err := m.Get(validID); err != nil {
 		return err
 	}
-	return StreamJobLogInRoot(m.history.Root(), validID+".log", tail, maxBytes, onHeader, dst)
+	return StreamJobLogInRootWithSize(m.history.Root(), validID+".log", tail, maxBytes, onHeader, dst)
+}
+
+// StreamLogPreview streams an incremental-safe bounded tail preview of jobID's log and passes
+// byte boundaries and file generation identity to onHeader.
+func (m *Manager) StreamLogPreview(jobID string, tail int, maxBytes int64, onHeader func(LogStreamMeta), dst io.Writer) error {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return err
+	}
+	rec, err := m.Get(validID)
+	if err != nil {
+		return err
+	}
+	return StreamJobLogPreviewInRoot(m.history.Root(), validID+".log", tail, maxBytes, !rec.Done(), onHeader, dst)
+}
+
+// StreamLogRange streams incremental normalized UTF-8 log bytes starting at byte offset `from`,
+// resetting to a fresh bounded tail snapshot whenever sinceGeneration no longer matches the file.
+func (m *Manager) StreamLogRange(
+	jobID string,
+	from int64,
+	tail int,
+	maxBytes int64,
+	sinceGeneration string,
+	onHeader func(LogStreamMeta),
+	dst io.Writer,
+) error {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return err
+	}
+	rec, err := m.Get(validID)
+	if err != nil {
+		return err
+	}
+	return StreamJobLogRangeInRoot(m.history.Root(), validID+".log", from, tail, maxBytes, !rec.Done(), sinceGeneration, onHeader, dst)
 }
 
 // ReadLog returns a bounded UTF-8 snapshot of jobID's log file.
@@ -1721,6 +1767,7 @@ func (m *Manager) RemoveHistory(jobIDs []string, allFinished bool, strict bool) 
 		if _, ok := removedSet[id]; ok {
 			removed = append(removed, id)
 			m.hub.ForgetJob(id)
+			m.hub.PublishRemoved(id)
 		}
 	}
 	if strict && len(removed) == 0 {
@@ -2272,7 +2319,7 @@ func (m *Manager) launchWorker(mj *managedJob, aw *activeWorker, recSnapshot *Jo
 		return
 	}
 
-	// Persist running record before delivering request (matching jobs.py).
+	// Persist running record before delivering request to the worker.
 	_ = saveRecordInRoot(m.history.Root(), recSnapshot)
 
 	<-aw.stdinLock
@@ -2611,6 +2658,7 @@ func (m *Manager) canReleaseHistory(jobID string, removeRecord bool) bool {
 		}
 		delete(m.jobs, jobID)
 		m.hub.ForgetJob(jobID)
+		m.hub.PublishRemoved(jobID)
 	}
 	return true
 }

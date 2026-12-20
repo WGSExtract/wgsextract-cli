@@ -63,16 +63,19 @@ are generated from their sources.
 | [Genotype QC](genotype-qc.md) | Interpret depth, homozygosity and no-call warnings |
 | [ONT/PacBio](ont.md) | Align, basecall, call, phase and read methylation |
 | [DeepVariant ARM64](deepvariant-arm64.md) | Build and validate the native CPU image |
+| [Pangenome-aware calling spike](pangenome-calling-spike.md) | Research notes and hardware benchmarks needed before adding pangenome-aware DeepVariant |
 | [VEP engines](vep-engines.md) | Annotate with vep-rs or Ensembl VEP |
 | [Exon callability](exon-callability.md) | See which coding exons a gVCF read, and what an unreported gene means |
 | [SV frequencies](sv-frequency.md) | Match structural variants to population frequencies |
 | [ACMG](acmg.md) | Use research-only classification with fastVEP |
+| [Site read evidence](site-evidence.md) | Check SNP read support without inferring genotypes |
 | [Research panels](panel.md) | Write and check a research panel file of genes, filters, sites and haplotypes |
 | [Personal report](personal-report.md) | Read findings with links to evidence, not diagnoses |
 | [Lookup](lookup.md) | Check a genotype, its evidence and report findings at an rsID, locus or gene |
 | [Recheck and delta](recheck-and-delta.md) | Check for newer ClinVar releases; see what changed between reports |
 | [Contamination](contamination.md) | Screen for another person's DNA |
 | [Relatedness](relate.md) | Check sex, relatedness and continental ancestry |
+| [Shared autosomal segments](qc-segments.md) | Compare two VCFs on a fixed local SNP panel in physical Mb |
 | [Ancestral Roots](ancestry.md) | Estimate HGDP+1KG reference mixture shares (an Admixture calculator) |
 | [Runs of homozygosity](roh.md) | Find ROH with population frequencies; review isodisomy flags |
 | [Imputation](imputation.md) | Review phasing/imputation workflows and limits |

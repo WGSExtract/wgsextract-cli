@@ -4,7 +4,7 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import (
+from wgsextract_cli.api._specs.annotate import (
     AnnotateClinvarParams,
     AnnotateRevelParams,
 )
@@ -17,7 +17,7 @@ from wgsextract_cli.commands.vcf.annotation_helpers import (
     resource,
     run_min_score_filter,
 )
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import clinical_evidence as ce
 from wgsextract_cli.core import variant_confidence
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -80,8 +80,12 @@ def run_clinvar(params: AnnotateClinvarParams) -> None:
     )
     logging.info(LOG_MESSAGES["vcf_clinvar_resolve"].format(path=clinvar_vcf))
     if not lib.fasta:
-        raise WGSExtractError(
-            "ClinVar matching requires a reference FASTA; pass --ref with the matching reference."
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "ClinVar matching",
+            input_path=input_file,
+            ref=params.ref,
         )
 
     # Transfer CLNSIG (significance), CLNDN (disease name) and, when the

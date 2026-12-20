@@ -17,11 +17,11 @@ import pytest
 from tests.htslib_helpers import needs_htslib, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.api._runtime import execute
-from wgsextract_cli.api._specs._server_bam import (
+from wgsextract_cli.api._specs._server_reads import (
     RemoveSourceParams,
     VerifyConversionParams,
 )
-from wgsextract_cli.commands import bam as bam_module
+from wgsextract_cli.commands.reads import files as bam_module
 from wgsextract_cli.core import (
     conversion_evidence,
     conversion_verification,

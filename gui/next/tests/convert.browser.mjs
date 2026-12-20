@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5c/", import.meta.url));
 
@@ -24,16 +25,19 @@ async function advancePoll(page, getCount, expectedIntervalMs, urlPattern) {
   const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
   const response = urlPattern ? page.waitForResponse(urlPattern, { timeout: 5_000 }) : null;
   try {
-    let advanced = 0;
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(500, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    if (response) await response;
+    await withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+      while (getCount() === before && advanced < maxBudgetMs) {
+        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+        if (getCount() > before) break;
+        const step = Math.min(500, maxBudgetMs - advanced);
+        await page.clock.fastForward(step);
+        advanced += step;
+      }
+      // Fake time drives the timer, not real request/response delivery.
+      // Let the armed response wait finish before checking the route counter.
+      if (response) await response;
+      assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    });
   } catch (error) {
     void response?.catch(() => undefined);
     throw error;
@@ -134,7 +138,7 @@ test(
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/unavailable");
     await page.clock.fastForward(250);
-    await page.getByText("Offline estimate unavailable.").waitFor();
+    await page.getByText("Time and space estimate unavailable.").waitFor();
     assert.equal(await page.getByText("Internal service detail").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(
       checks.find((body) => body.op === "reads/subset" && body.params.outdir?.startsWith("/unavailable/"))?.params
@@ -439,7 +443,16 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
     const request = route.request();
     if (request.method() === "GET") {
       const path = { type: "string", format: "path" };
-      return route.fulfill({ json: { op, params: { properties: { r1: path, r2: path } } } });
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op,
+          params: { properties: { r1: path, r2: path } },
+        },
+      });
     }
     const id = request.headers()["x-wgse-job-id"];
     submitted = request.postDataJSON();
@@ -652,7 +665,17 @@ async function conversionFollowUps(t, options = {}) {
   });
   await page.route(`${url}/v1/ops/${verify}`, (route) => {
     const request = route.request();
-    if (request.method() === "GET") return route.fulfill({ json: { op: verify, params: {} } });
+    if (request.method() === "GET")
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: verify,
+          params: {},
+        },
+      });
     assert.deepEqual(request.postDataJSON(), { conversion_job_id: conversionId });
     verificationId = request.headers()["x-wgse-job-id"];
     return route.fulfill({ status: 202, json: { id: verificationId } });
@@ -660,7 +683,17 @@ async function conversionFollowUps(t, options = {}) {
   await page.route(`${url}/v1/ops/${remove}`, (route) => {
     const request = route.request();
     if (request.method() === "GET") {
-      return route.fulfill({ json: { op: remove, params: {}, destructive_allowed: options.allowed !== false } });
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: remove,
+          params: {},
+          destructive_allowed: options.allowed !== false,
+        },
+      });
     }
     moveAttempts += 1;
     assert.deepEqual(request.postDataJSON(), { verification_job_id: verificationId, confirmed: true });
@@ -910,7 +943,7 @@ test(
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     const checkAgain = action.getByRole("button", { name: "Check again", exact: true });
 
-    await action.getByText("Offline estimate unavailable.").waitFor();
+    await action.getByText("Time and space estimate unavailable.").waitFor();
     await checkAgain.waitFor();
     assert.equal(await convert.isDisabled(), true);
 
@@ -919,7 +952,7 @@ test(
     await convert.and(page.locator(":enabled")).waitFor();
     assert.equal(cramAttempts, 2);
     assert.equal(await checkAgain.count(), 0);
-    assert.equal(await action.getByText("Offline estimate unavailable.").count(), 0);
+    assert.equal(await action.getByText("Time and space estimate unavailable.").count(), 0);
 
     // On a 4xx rejection (no auto-retry), Check again stays available and recovers when clicked.
     await page.getByRole("group", { name: "Convert to" }).getByRole("radio", { name: /^BAM/ }).check();
@@ -1028,7 +1061,14 @@ test(
     );
     await page.route("**/v1/ops/reads/convert", (route) =>
       route.fulfill({
-        json: { op: "reads/convert", params: { properties: { input: { type: "string", format: "path" } } } },
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "reads/convert",
+          params: { properties: { input: { type: "string", format: "path" } } },
+        },
       })
     );
     await page.route("**/v1/estimate", (route) => {

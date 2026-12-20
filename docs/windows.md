@@ -42,6 +42,19 @@ user PATH.
 pixi run wgsextract --help
 ```
 
+Run `pixi run wgsextract` from the install folder with the published v0.16.1
+installer. The current source installer adds a user-scope `wgsextract.cmd`
+launcher beside `install_windows.bat`; this installer feature is unreleased and
+is not present in the v0.16.1 installer. With the current source installer,
+you can run `.\wgsextract.cmd` from PowerShell or add that folder to your user
+`PATH` and run `wgsextract` from any directory.
+
+To use that installer without Git, download `install_windows.bat` alone from
+[`main`](https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat)
+into an empty local folder and run it directly. It still installs the latest
+published CLI release by default. Downloading the installer from a release ZIP
+instead gives you that release's installer behavior.
+
 The folder can be on another drive (`D:\WGSE`) or in a path with spaces,
 parentheses or `&` in it. Pixi goes in `%USERPROFILE%\.pixi`, or under
 `PIXI_HOME` if you have set Pixi's own `PIXI_HOME`; the installers and the CLI
@@ -280,7 +293,7 @@ DeepVariant, Delly and FreeBayes).
 Variant effect prediction runs on Windows with vep-rs, the default VEP
 engine everywhere: install its environment
 (`pixi install --locked -e vep-rs`), build its cache with
-`wgsextract vep download`, and annotate with `wgsextract annotate vep`. Ensembl
+`wgsextract data get vep`, and annotate with `wgsextract annotate vep`. Ensembl
 VEP (`--engine ensembl`) isn't available on Windows. See
 [VEP engines](vep-engines.md).
 

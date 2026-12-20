@@ -45,7 +45,7 @@ def bootstrap_chain(folder: Path, source: ChainSource) -> Path:
     if not path.is_file():
         raise SystemExit(
             f"{path} is missing; install reference bootstrap v1 there "
-            "('wgsextract ref bootstrap') or pass a folder holding its chains."
+            "('wgsextract data get bootstrap') or pass a folder holding its chains."
         )
     if (digest := sha256_file(path)) != source.sha256:
         raise SystemExit(f"{path}: sha256 {digest}, expected {source.sha256}")

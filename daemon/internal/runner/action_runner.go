@@ -130,7 +130,7 @@ func (e *DataSourceProcessError) Error() string {
 }
 
 // NewDataSourceProcessError classifies a non-zero data source exit into setup-required,
-// command-unavailable, or load-failed matching action-runner.ts.
+// command-unavailable, or load-failed.
 func NewDataSourceProcessError(sourcePath string, exitCode *int, stderr string) *DataSourceProcessError {
 	missingRuntime := missingRuntimePattern.MatchString(stderr) || missingPixiPattern.MatchString(stderr)
 	code := "load-failed"
@@ -167,8 +167,7 @@ type ActionRunResult struct {
 	LastResultDocumentPaths *LastResultDocumentPaths `json:"lastResultDocumentPaths,omitempty"`
 }
 
-// MarshalJSON preserves explicit `"resultDocument": null` when HasResultDocument is true and ResultDocument is nil,
-// matching action-runner.ts.
+// MarshalJSON preserves explicit `"resultDocument": null` when HasResultDocument is true and ResultDocument is nil.
 func (r ActionRunResult) MarshalJSON() ([]byte, error) {
 	m := map[string]any{
 		"exitCode":        r.ExitCode,
@@ -231,7 +230,7 @@ type ActionOptions struct {
 	IsOnlineOnlyPath       OnlineOnlyCheckFunc
 }
 
-// RunAction executes a Classic manifest action via ProcessManager, matching action-runner.ts.
+// RunAction executes a Classic manifest action via ProcessManager.
 func RunAction(
 	ctx context.Context,
 	action ActionSpec,

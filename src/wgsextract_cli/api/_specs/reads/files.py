@@ -8,6 +8,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from wgsextract_cli.api._specs.reads._alignment import (
+    MIMALLOC_SETTINGS,
+    UBAM_PLATFORMS,
+    _ConvertParams,
+    _fastq_param,
+    _gene_param,
+    _InputParams,
+    _region_param,
+)
 from wgsextract_cli.core import messages
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_CLI_HELP
@@ -21,15 +30,6 @@ from ..._shared import (
     outdir_param,
     ref_param,
     threads_param,
-)
-from ..bam import (
-    MIMALLOC_SETTINGS,
-    UBAM_PLATFORMS,
-    _ConvertParams,
-    _fastq_param,
-    _gene_param,
-    _InputParams,
-    _region_param,
 )
 
 SHARED_CLI_HELP = messages.CLI_HELP

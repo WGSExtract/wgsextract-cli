@@ -29,12 +29,15 @@ _ALIGNERS = (
 _VEP = ("--vep-cache-version", "--vcf-type", "--add-chr", "--vep-args")
 
 ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
-    # Removing a downloaded resource is rare; keep it out of default help.
-    **{
-        f"ref {name}": ("--delete",)
-        for name in ("cadd", "clinvar", "gerp", "gnomad", "phylop", "revel")
-    },
-    "ref status": ("--resource-release",),
+    "qc segments": (
+        "--block-size",
+        "--max-gap",
+        "--hard-match-snps",
+        "--hard-mismatch-snps",
+        "--hard-mismatch-rate",
+        "--shared-mismatch-rate",
+        "--unshared-mismatch-rate",
+    ),
     "microarray make": (
         "--indel-manifest",
         "--strand-ambiguous",
@@ -105,6 +108,15 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
     ),
     "consensus cfasta": (
         "--uncalled",
+        "--min-dp",
+        "--min-gq",
+        "--include-filtered",
+        "--mask",
+        "--reference-code",
+    ),
+    "consensus hfasta": (
+        "--uncalled",
+        "--het-policy",
         "--min-dp",
         "--min-gq",
         "--include-filtered",

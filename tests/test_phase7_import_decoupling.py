@@ -83,16 +83,16 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         ),
     )
     _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/commands/_analyze_results.py",
+        ROOT / "src/wgsextract_cli/commands/workflow/_results.py",
         (
             PKG_PREFIX + "main",
             PKG_PREFIX + "cli",
-            PKG_PREFIX + "commands._analyze_workflows",
+            PKG_PREFIX + "commands.workflow._workflows",
             PKG_PREFIX + "commands.annotate.chain",
         ),
     )
     _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/commands/_deps_status.py",
+        ROOT / "src/wgsextract_cli/commands/tools/_status.py",
         (
             PKG_PREFIX + "commands._readiness",
             PKG_PREFIX + "commands.ref.needs",
@@ -101,20 +101,81 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         ),
     )
     _assert_no_prefix(
-        ROOT / "src/wgsextract_cli/commands/benchmark/_subprocess.py",
+        ROOT / "src/wgsextract_cli/commands/dev/benchmark/_subprocess.py",
         (
             PKG_PREFIX + "main",
             PKG_PREFIX + "cli",
-            PKG_PREFIX + "commands.benchmark.execution",
+            PKG_PREFIX + "commands.dev.benchmark.execution",
         ),
     )
 
     graph = import_graph(ROOT)
-    assert PKG_PREFIX + "commands._analyze_workflows" not in graph.reaches(
-        PKG_PREFIX + "commands._analyze_results"
+    # #2836 moved these modules; a stale name would make reaches() vacuously empty.
+    for module in (
+        "api._specs.reads.extract",
+        "api._specs.call",
+        "api._specs.call_variants",
+        "api._specs.annotate",
+        "api.vcf_specs.files",
+        "api.vcf_specs.shared",
+        "api._specs.call_clair3_onnx",
+        "api._specs.tools_model_clair3_onnx",
+        "api._specs.consensus",
+        "api._specs.tools",
+        "api._specs._extract_common",
+        "api._specs._clair3_onnx_common",
+        "commands.microarray.make",
+        "commands.microarray.identify",
+        "commands.microarray.compare",
+        "commands.microarray.merge",
+        "commands.microarray.liftover",
+        "commands.microarray.to_vcf",
+        "commands.microarray.chm13",
+        "commands.microarray.combined",
+        "commands.microarray.outputs",
+        "commands.microarray.reuse",
+        "commands.microarray.vcf",
+        "commands.lookup.variant",
+        "commands.lookup.gene",
+        "commands.inspect",
+        "commands.inspect.runner",
+        "commands.inspect.metrics",
+        "commands.qc.coverage",
+        "commands.qc.bins",
+        "commands.qc.targets",
+        "commands._extract_common",
+        "commands._extract_helpers",
+        "commands.reads.extract",
+        "commands.reads.region",
+        "commands.reads._ybrowse",
+        "commands.reads._yfull",
+        "commands.reads._poz",
+        "commands.reads._locus",
+        "commands.call.extract",
+        "commands.call.freebayes",
+        "commands.call.gatk",
+        "commands.call.gatk_scatter",
+        "commands.call._gatk_gather",
+        "commands.consensus.mt",
+        "commands.workflow._results",
+        "commands.workflow._workflows",
+        "commands.annotate._chain_metadata",
+        "commands.annotate.chain",
+        "commands.dev.benchmark._subprocess",
+        "commands.dev.benchmark.execution",
+        "commands.tools._status",
+        "commands._readiness",
+        "commands.ref.needs",
+    ):
+        path = ROOT / "src/wgsextract_cli" / (module.replace(".", "/") + ".py")
+        assert path.is_file() or (path.with_suffix("") / "__init__.py").is_file(), (
+            module
+        )
+    assert PKG_PREFIX + "commands.workflow._workflows" not in graph.reaches(
+        PKG_PREFIX + "commands.workflow._results"
     )
     assert PKG_PREFIX + "main" not in graph.reaches(
-        PKG_PREFIX + "commands._analyze_results"
+        PKG_PREFIX + "commands.workflow._results"
     )
     assert PKG_PREFIX + "commands.annotate.chain" not in graph.reaches(
         PKG_PREFIX + "commands.annotate._chain_metadata"
@@ -122,17 +183,17 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
     assert PKG_PREFIX + "main" not in graph.reaches(
         PKG_PREFIX + "commands.annotate._chain_metadata"
     )
-    assert PKG_PREFIX + "commands.benchmark.execution" not in graph.reaches(
-        PKG_PREFIX + "commands.benchmark._subprocess"
+    assert PKG_PREFIX + "commands.dev.benchmark.execution" not in graph.reaches(
+        PKG_PREFIX + "commands.dev.benchmark._subprocess"
     )
     assert PKG_PREFIX + "main" not in graph.reaches(
-        PKG_PREFIX + "commands.benchmark._subprocess"
+        PKG_PREFIX + "commands.dev.benchmark._subprocess"
     )
     assert PKG_PREFIX + "commands._readiness" not in graph.reaches(
-        PKG_PREFIX + "commands._deps_status"
+        PKG_PREFIX + "commands.tools._status"
     )
     assert PKG_PREFIX + "commands.ref.needs" not in graph.reaches(
-        PKG_PREFIX + "commands._deps_status"
+        PKG_PREFIX + "commands.tools._status"
     )
 
 

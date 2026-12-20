@@ -21,10 +21,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import VcfRepairParams
-from wgsextract_cli.commands.vcf.basic import (
-    require_vcf_input,
-    vcf_input_handler,
-)
+from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.commands.vcf.prepare_header import (
     HeaderPlan,
     Scan,
@@ -618,7 +615,7 @@ def repair_delly_vcf_file(params: VcfRepairParams) -> None:
 
 def run_repair(params: VcfRepairParams) -> None:
     if params.source == "ftdna":
-        from wgsextract_cli.commands.repair import repair_ftdna_vcf_file
+        from wgsextract_cli.commands.vcf.repair_ftdna import repair_ftdna_vcf_file
 
         repair_ftdna_vcf_file(params)
     elif params.source == "delly":
@@ -634,7 +631,7 @@ def cmd_repair(args: argparse.Namespace) -> None:
     if ftdna_pipe_mode(args):
         if args.normalize:
             raise UsageError("--normalize requires --source generic.")
-        from wgsextract_cli.commands.repair import repair_ftdna_vcf_pipe
+        from wgsextract_cli.commands.vcf.repair_ftdna import repair_ftdna_vcf_pipe
 
         repair_ftdna_vcf_pipe()
     else:

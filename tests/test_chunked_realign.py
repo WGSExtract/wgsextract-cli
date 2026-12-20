@@ -5,6 +5,7 @@ import contextlib
 import gzip
 import hashlib
 import json
+import math
 import os
 import platform
 import random
@@ -934,8 +935,11 @@ def test_disk_for_an_input_naming_contigs_differently_counts_the_largest_group()
     renamed = ChunkPlan([], [], {name[3:]: size for name, size in sizes.items()})
     output, spill = 200 * GIB, 300 * GIB
 
-    same = chunked_disk(output, spill, GIB, plan, reference)
-    assert chunked_disk(output, spill, GIB, renamed, reference) >= same
+    def group_spill(share: float) -> int:
+        return math.ceil(spill * share)
+
+    same = chunked_disk(output, output, group_spill, GIB, plan, reference)
+    assert chunked_disk(output, output, group_spill, GIB, renamed, reference) >= same
     assert same[0] > output * (1 + 1 / 25) and same[1] > spill / 25
 
 
@@ -1936,3 +1940,63 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
     assert resumed == ["gpu"] * (expected_chunks - 2)
     bam = str(tmp_path / "out/x_aligned.bam")
     assert _records(bam, ont["ref"]) == clean_records
+
+
+def test_cli15_chunk_group_output_uses_level1_bam_intermediates_for_cram_profiles(
+    tmp_path: Path, ont: dict[str, Any]
+) -> None:
+    from wgsextract_cli.core.alignment._chunk_groups import (
+        binary_group_splitter_available,
+        chunk_group_output,
+    )
+
+    output = chunk_group_output(
+        tmp_path,
+        [["chr1"], ["chr2", "*"]],
+        ont["ref"],
+        "CRAM",
+        "archive",
+        "2",
+        None,
+    )
+    assert output.options == ["-O", "BAM", "--output-fmt-option", "level=1"]
+    if binary_group_splitter_available():
+        assert output.splitter[-3:] == ["BAM", '["level=1"]', "2"]
+    else:
+        assert output.splitter == []
+
+
+@needs_tools("minimap2", "samtools")
+def test_cli15_chunked_realign_fallback_preserves_reads_with_library_rg(
+    tmp_path: Path,
+    ont: dict[str, Any],
+    whole_realign: dict[str, tuple[tuple[list[str], str], str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the binary splitter is unavailable (e.g. Windows), the `samtools view`
+    fallback writes level-1 BAM groups without `-l 1` library filtering, preserving
+    every read whose `@RG` library name is not `1`."""
+    from wgsextract_cli.core.alignment import _chunk_groups
+
+    monkeypatch.setattr(_chunk_groups, "binary_group_splitter_available", lambda: False)
+    out = tmp_path / "out"
+    _realign(
+        ont["bam"],
+        ont["ref"],
+        out,
+        "--format",
+        "BAM",
+        "--chunk-size",
+        _two_chunks(ont["bam"]),
+    )
+
+    aligned = str(out / "x_aligned.bam")
+    header, recs = _records(aligned, ont["ref"])
+    (expected_header, expected_recs), _ = whole_realign["BAM"]
+    rg_lines = [line for line in header if line.startswith("@RG\t")]
+    assert rg_lines and all(
+        "\tLB:" in line and "\tLB:1\t" not in f"{line}\t" for line in rg_lines
+    )
+    assert header == expected_header
+    assert recs == expected_recs
+    assert _count_reads(aligned, ref=ont["ref"]) > 200

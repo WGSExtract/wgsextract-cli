@@ -21,11 +21,13 @@ class Watch:
         evidence: genotypes.Evidence | None,
         gvcf: genotypes.VcfSource | None,
         thresholds: Thresholds,
+        point_evidence: Mapping[str, dict[str, Any]] | None = None,
     ) -> None:
         self.source = source
         self.evidence = evidence
         self.gvcf = gvcf
         self.thresholds = thresholds
+        self.point_evidence = point_evidence or {}
         self.cache: dict[str, dict[str, Any]] = {}
 
     def at(self, text: str) -> dict[str, Any]:
@@ -79,6 +81,11 @@ class Watch:
                 alleles=None,
                 query_allele_copies=None,
             )
+        if text in self.point_evidence:
+            point = dict(self.point_evidence[text])
+            if not calls and point["state"] == "non_reference_reads":
+                point["state"] = "uncalled_variant_reads"
+            result["read_evidence"] = point
         self.cache[text] = result
         return result
 

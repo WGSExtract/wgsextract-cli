@@ -72,6 +72,7 @@ from wgsextract_cli.core.working_copies import (
 )
 from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
+from ._lineage import closest as closest_mitogenomes
 from ._lineage import heteroplasmy
 from ._lineage.cfasta_mt import cfasta_mt_vcf
 from ._lineage.chm13 import (
@@ -236,6 +237,11 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
         raise WGSExtractError("--input must be a BAM, CRAM, VCF, or cFASTA file.")
     if (is_alignment or is_cfasta) and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
+    if params.closest is not None and not (is_alignment and params.contamination):
+        raise WGSExtractError(
+            "--closest needs --contamination on a BAM or CRAM: it ranks from "
+            "mutserve's calls and per-position read depths."
+        )
     if is_cfasta and params.contamination:
         raise WGSExtractError(
             "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
@@ -294,6 +300,8 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     mutserve_calls: tuple[str, str, str, str | None, str | None] | None = None
     kept: dict[str, Any] = {}
     kept_outputs: list[tuple[Path, str]] = []
+    closest: dict[str, object] = {}
+    closest_outputs: list[tuple[Path, str]] = []
 
     with tempfile.TemporaryDirectory(
         prefix=".wgse_haplogrep_", dir=scratch_parent(outdir)
@@ -321,8 +329,14 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 input_path=input_file,
             )
             if not lib.fasta:
-                raise WGSExtractError(
-                    "Reference genome required to call mitochondrial variants; pass --ref."
+                from wgsextract_cli.core.ref_library.needs import (
+                    missing_reference_error,
+                )
+
+                raise missing_reference_error(
+                    "calling mitochondrial variants",
+                    input_path=input_file,
+                    ref=params.ref,
                 )
             logging.debug(f"Resolved reference: {lib.fasta}")
             reference = lib.fasta
@@ -499,6 +513,15 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 fasta=fasta,
                 version=mutserve_version,
             )
+            if params.closest is not None:
+                closest, closest_outputs = closest_mitogenomes.rank(
+                    kept_outputs,
+                    called_on,
+                    Path(outdir),
+                    params.closest,
+                    Path(reference_library_for(params.ref)),
+                    int(get_resource_threads(params.threads)),
+                )
 
     _print_haplogrep_result(
         out_file,
@@ -509,11 +532,12 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             "tree": {"id": tree.id, "version": tree.version, "name": tree.name},
         }
         | ({"mt_reference": f"{CHM13_CHRM}, mapped onto the rCRS"} if mapped else {})
-        | ({"heteroplasmy": kept} if kept else {}),
+        | ({"heteroplasmy": kept} if kept else {})
+        | ({"closest_mitogenomes": closest} if closest else {}),
         contamination=contamination,
         extra_tree_calls=extra_tree_calls,
     )
-    for path, role in [*contamination_outputs, *kept_outputs]:
+    for path, role in [*contamination_outputs, *kept_outputs, *closest_outputs]:
         current_result().add_output(path, role)
 
 

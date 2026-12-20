@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const workspace = "/fixture/workspace";
 const config = `${workspace}/config.toml`;
@@ -30,18 +31,20 @@ async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
   const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
   const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
   void response.catch(() => undefined);
-  let advanced = 0;
-  while (getCount() === before && advanced < maxBudgetMs) {
-    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-    if (getCount() > before) break;
-    const step = Math.min(tickMs, maxBudgetMs - advanced);
-    await page.clock.fastForward(step);
-    advanced += step;
-  }
-  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-  const settled = await response;
-  await settled.finished();
-  return settled;
+  return withPausedPollClock(page, maxBudgetMs, async (advanced) => {
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(tickMs, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    // Fake time drives the timer, not real request/response delivery.
+    const settled = await response;
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    await settled.finished();
+    return settled;
+  });
 }
 
 async function desktopPage(t, settings, { installClock = false } = {}) {
@@ -248,11 +251,17 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
     route.fulfill({ json: { people: [], unassigned: [], unlisted: [], version: "v1", truncated: false } })
   );
   await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
-  await page.route("**/v1/system", (route) => route.fulfill({ json: {} }));
+  await page.route("**/v1/system", (route) =>
+    route.fulfill({ json: { architecture: null, logical_cpus: null, memory_bytes: null, gpu: null } })
+  );
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "workflow/batch", kind: "job" }] } }));
   await page.route("**/v1/ops/workflow/batch", (route) =>
     route.fulfill({
       json: {
+        kind: "job",
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "workflow/batch",
         params: {
           properties: {

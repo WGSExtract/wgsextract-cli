@@ -8,7 +8,7 @@ from scripts.benchmark_microarray_coverage import (
     fraction_digits,
     score,
 )
-from wgsextract_cli.commands.benchmark.chip import ChipCall
+from wgsextract_cli.commands.dev.benchmark.chip import ChipCall
 from wgsextract_cli.core import config
 
 

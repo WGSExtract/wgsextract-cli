@@ -7,14 +7,24 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.api._params import Params, param
+from wgsextract_cli.api._shared import (
+    input_param,
+    outdir_param,
+    ref_param,
+    threads_param,
+)
+from wgsextract_cli.api._specs._extract_common import _ExtractParams
+from wgsextract_cli.api.vcf_specs.shared import (
+    _region_param,
+    _vcf_input_param,
+    _VcfFileParams,
+)
 from wgsextract_cli.core import messages, online_only, read_scope
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
 from wgsextract_cli.core.utils import UsageError
-
-from .._params import Params, param
-from .._shared import input_param, outdir_param, ref_param, threads_param
 
 SHARED_CLI_HELP = messages.CLI_HELP
 
@@ -83,10 +93,7 @@ class ConsensusCfastaParams(Params):
 
     COMMAND = "consensus cfasta"
 
-    input: Path = input_param(
-        "Input gVCF or VCF file (.g.vcf.gz, .vcf.gz, .bcf, or .vcf), or a "
-        "BAM/CRAM to call the gVCF from first."
-    )
+    input: Path = input_param("Input gVCF/VCF/BCF or BAM/CRAM alignment.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
     output: Path | None = param(
@@ -110,7 +117,7 @@ class ConsensusCfastaParams(Params):
     threads: int | None = threads_param()
     sample: str | None = param(
         None,
-        help="Sample to use from a multi-sample gVCF/VCF.",
+        help="Sample from a multi-sample gVCF/VCF.",
         sample_role="input_selector",
     )
     region: str | None = param(
@@ -120,26 +127,22 @@ class ConsensusCfastaParams(Params):
     )
     uncalled: str = param(
         "n",
-        help="What to write where the input has no passing call: n ('N', "
-        "default — unread or undetermined sites are never assumed to match the "
-        "reference), ref (fill uncalled sites with the reference base), or "
-        "auto (n for a gVCF, ref for a variant-only VCF).",
+        help="Uncalled sites: n ('N', default), ref (reference base), or auto.",
         choices=("n", "ref", "auto"),
     )
     min_dp: int = param(
         0,
-        help="Minimum sample DP (or reference-block MIN_DP); lower depth becomes "
-        "unread (default: 0, disabled).",
+        help="Minimum DP/MIN_DP; lower becomes unread (default: 0).",
         minimum=0,
     )
     min_gq: int = param(
         0,
-        help="Minimum sample GQ; lower GQ becomes unread (default: 0, disabled).",
+        help="Minimum GQ; lower becomes unread (default: 0).",
         minimum=0,
     )
     include_filtered: bool = param(
         False,
-        help="Include records whose FILTER is not PASS or '.'.",
+        help="Include non-PASS records.",
         action="store_true",
     )
     mask: Path | None = param(
@@ -149,8 +152,7 @@ class ConsensusCfastaParams(Params):
     )
     reference_code: str | None = param(
         None,
-        help="Reference code to record in the first sequence's [reference=...] "
-        "header tag (default: inferred from --ref).",
+        help="Header [reference=...] tag override (default: from --ref).",
     )
 
     def __post_init__(self) -> None:
@@ -173,24 +175,118 @@ class ConsensusCfastaParams(Params):
         yield from _yield_ref_companions(self.ref, self.input, cfa_header=False)
 
 
+HAPLOID_TARGETS = ("mt", "y")
+
+
 @dataclass(frozen=True, kw_only=True)
-class ConsensusToGvcfParams(Params):
-    """Convert a consensus multi-FASTA (``.cfa``, ``.cfa.gz``, or ``.bfa``) back
-    into a standard bgzipped and tabix-indexed gVCF (``<stem>.g.vcf.gz`` +
-    ``.tbi``) using the matching reference genome FASTA.
+class ConsensusHfastaParams(Params):
+    """Build a single-contig haploid consensus FASTA (``.hfna.gz`` +
+    ``.fai``/``.gzi``) for chrM (``mt``) or chrY (``y``) from a BAM/CRAM,
+    gVCF/VCF/BCF, or ``.cfa`` file, preserving indels without IUPAC ambiguity.
     """
 
-    COMMAND = "consensus to-gvcf"
+    COMMAND = "consensus hfasta"
 
-    input: Path = input_param(
-        "Input consensus FASTA file (.cfa, .cfa.gz, .bfa, .fa, or .fa.gz)."
+    input: Path = input_param("Input BAM/CRAM, gVCF/VCF/BCF, or .cfa file.")
+    target: str = param(
+        help="Haploid target: mt (chrM) or y (chrY).",
+        choices=HAPLOID_TARGETS,
+        required_message="--target is required.",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
     output: Path | None = param(
         None,
-        help="Explicit output gVCF path ending in .g.vcf.gz or .vcf.gz "
-        "(default: <outdir>/<stem>.g.vcf.gz).",
+        help="Output .hfna.gz or .hfna path.",
+        path="file",
+        writes=True,
+    )
+    compress: bool = param(
+        True,
+        help="BGZF-compress as .hfna.gz with .fai/.gzi (default: on).",
+        action="boolean_optional",
+    )
+    threads: int | None = threads_param()
+    sample: str | None = param(
+        None,
+        help="Sample from a multi-sample VCF.",
+        sample_role="input_selector",
+    )
+    uncalled: str = param(
+        "n",
+        help="Uncalled sites: n (default), ref, or auto.",
+        choices=("n", "ref", "auto"),
+    )
+    het_policy: str = param(
+        "n",
+        help="Diploid het calls on haploid target: n (mask, default) or alt.",
+        choices=("n", "alt"),
+    )
+    min_dp: int = param(
+        0,
+        help="Minimum DP; lower becomes N (default: 0).",
+        minimum=0,
+    )
+    min_gq: int = param(
+        0,
+        help="Minimum GQ; lower becomes N (default: 0).",
+        minimum=0,
+    )
+    include_filtered: bool = param(
+        False,
+        help="Include non-PASS records.",
+        action="store_true",
+    )
+    mask: Path | None = param(
+        None,
+        help="BED regions to mask as N.",
+        path="file",
+    )
+    reference_code: str | None = param(
+        None,
+        help="Header [reference=...] tag override.",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.min_dp < 0:
+            raise UsageError("--min-dp must be >= 0.")
+        if self.min_gq < 0:
+            raise UsageError("--min-gq must be >= 0.")
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.core.raw.reader import is_cfasta_path
+
+        for name, path in (
+            ("input", self.input),
+            ("ref", self.ref),
+            ("outdir", self.outdir),
+            ("output", self.output),
+            ("mask", self.mask),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
+        yield from _yield_ref_companions(
+            self.ref, self.input, cfa_header=is_cfasta_path(self.input)
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConsensusToGvcfParams(Params):
+    """Convert a ``.dfna`` / ``.hfna`` consensus FASTA back into a bgzipped,
+    tabix-indexed gVCF (``<stem>.g.vcf.gz`` + ``.tbi``).
+    """
+
+    COMMAND = "consensus to-gvcf"
+
+    input: Path = input_param(
+        "Input consensus FASTA (.dfna, .hfna, or .fa, optionally .gz)."
+    )
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+    output: Path | None = param(
+        None,
+        help="Explicit .g.vcf.gz or .vcf.gz output path.",
         path="file",
         writes=True,
     )
@@ -208,18 +304,16 @@ class ConsensusToGvcfParams(Params):
     )
     haploid_contigs: str | None = param(
         None,
-        help="Comma-separated contig names to emit with haploid genotypes "
-        "(0/1/.), e.g. 'chrY,chrM'.",
+        help="Comma-separated haploid contigs, e.g. 'chrY,chrM'.",
     )
     emit_nocall_blocks: bool = param(
         False,
-        help="Emit explicit ./. gVCF blocks for unread ('N') stretches instead "
-        "of leaving coverage gaps.",
+        help="Emit ./. gVCF blocks for unread ('N') stretches.",
         action="store_true",
     )
     verify_md5: bool = param(
         True,
-        help="Verify each contig's [M5=...] header tag against --ref (default: on).",
+        help="Verify [M5=...] tags against --ref (default: on).",
         action="boolean_optional",
     )
 
@@ -378,3 +472,67 @@ class ConsensusPhaseParams(Params):
                 yield name, absolute_path(path)
         if self.outdir is None:
             yield "outdir", self.output_folder()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConsensusMtParams(_ExtractParams):
+    """The mitochondrial consensus sequence as ``<input>_MT.fasta``: chrM
+    reads called haploid with bcftools and applied to the reference's chrM."""
+
+    COMMAND = "consensus mt"
+
+
+HAPLOTYPES = ("iupac", "alt", "1", "2")
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConsensusApplyParams(_VcfFileParams):
+    """The reference with the VCF's variants applied, as
+    ``<stem>_consensus.fa.gz`` (and optionally a liftover chain)."""
+
+    COMMAND = "consensus apply"
+
+    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    ref: Path | None = ref_param()
+    threads: int | None = threads_param()
+    region: str | None = _region_param(
+        "Only build this region (e.g. chr21 or 21:30000000-31000000); "
+        "default: the whole reference."
+    )
+    sample: str | None = param(
+        None,
+        help="Sample to use from a multi-sample VCF.",
+        sample_role="input_selector",
+    )
+    haplotype: str = param(
+        "iupac",
+        help="How genotypes are applied: iupac (default) writes heterozygous "
+        "SNVs as IUPAC codes (e.g. R for A/G) and applies homozygous ALTs; alt "
+        "applies every ALT; 1 or 2 applies that haplotype of a phased VCF (for "
+        "unphased genotypes, the first or second allele, so 1 keeps the "
+        "reference at heterozygous sites).",
+        choices=HAPLOTYPES,
+    )
+    uncalled: str = param(
+        "auto",
+        help="What to write where the VCF has no passing call: n (an N), ref "
+        "(the reference base), or auto (default): n for a gVCF, whose reference "
+        "blocks say which positions were called, ref for a variant-only VCF.",
+        choices=("auto", "n", "ref"),
+    )
+    include_filtered: bool = param(
+        False,
+        help="Also apply variants whose FILTER is not PASS.",
+        action="store_true",
+    )
+    mask: Path | None = param(
+        None,
+        help="BED file of regions to replace with N (e.g. low coverage).",
+        path="file",
+    )
+    chain: bool = param(
+        False,
+        help="Also write a chain file mapping reference coordinates to the "
+        "consensus (indels shift positions).",
+        action="store_true",
+    )

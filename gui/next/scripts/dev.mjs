@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { Agent as HttpAgent, createServer as createHttpServer, request as httpRequest } from "node:http";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -255,7 +255,7 @@ function createPreviewApiMiddleware(getActivePort, isStaticFile = () => false) {
       request.method === "GET" &&
       (!real || loopback || !route.endsWith("/log")) &&
       (request.url === "/v1/library" ||
-        /^\/v1\/(?:disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
+        /^\/v1\/(?:disks|jobs(?:\/(?:events|[A-Za-z0-9-]+(?:\/(?:events|log))?))?)$/.test(route) ||
         (!real && (ops.test(route) || route === "/v1/system")));
     const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
     const guidedOperation = guideOps.has(route);
@@ -303,10 +303,19 @@ const isAllowedHost = createHostAllowlist({
 });
 
 let target = real?.target;
+// The bundled preview proxies to the mock through its own keep-alive pool, retired on every reset (#2297).
+let mockProxyAgent;
 if (!target) {
   const started = await listenMock(port);
   mock = started.server;
-  resetMock = started.reset;
+  mockProxyAgent = new HttpAgent({ keepAlive: true });
+  resetMock = () => {
+    started.reset();
+    // The reset closed the pooled sockets server-side; a request handled before their FIN arrives would reuse one
+    // and fail with ECONNRESET, so drop the pool before reporting reset-done.
+    mockProxyAgent.destroy();
+    mockProxyAgent = new HttpAgent({ keepAlive: true });
+  };
   target = `http://127.0.0.1:${mock.address().port}`;
 }
 let boundPort = port;
@@ -342,6 +351,7 @@ try {
               path: request.url,
               method: request.method,
               headers: proxyHeaders,
+              agent: mockProxyAgent,
             },
             (upstreamResponse) => {
               response.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers);

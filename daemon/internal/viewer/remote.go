@@ -69,7 +69,6 @@ type remoteAddress struct {
 }
 
 // RemoteConnection manages the operator-imported remote viewer credentials outside served bundle files.
-// Matches RemoteViewerConnection in gui/app/web/src/server/remote-viewer-connection.ts.
 type RemoteConnection struct {
 	configFile string
 
@@ -477,7 +476,6 @@ type pendingRemoteOpen struct {
 }
 
 // RemoteViewer proxies loopback-only, revocable byte-range capabilities to one operator-selected CLI server.
-// Matches RemoteViewer in gui/app/web/src/server/remote-viewer.ts.
 type RemoteViewer struct {
 	Connection *RemoteConnection
 

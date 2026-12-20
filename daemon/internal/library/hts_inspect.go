@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	alignmentHeaderLimit int64 = 2 << 20   // 2 MiB (matches _ALIGNMENT_HEADER_LIMIT in library_readiness.py)
-	vcfHeaderLimit       int64 = 256 << 10 // 256 KiB (matches _HEADER_LIMIT in library_readiness.py)
+	alignmentHeaderLimit int64 = 2 << 20   // 2 MiB bound for BAM/CRAM header reads
+	vcfHeaderLimit       int64 = 256 << 10 // 256 KiB bound for VCF header reads
 	rawHeaderLimit       int64 = 4096      // 4 KiB head sniff for microarray files
 	cfastaHeaderLimit    int64 = 8192      // 8 KiB head peek for .cfa files
 )
@@ -44,6 +44,7 @@ var suffixKindRules = []suffixKindRule{
 	{KindFASTQ, []string{".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz"}},
 	{KindRAW, []string{".raw", ".raw.gz"}},
 	{KindCFASTA, []string{".cfa", ".cfa.gz", ".cfa.bgz", ".bfa", ".bfa.gz", ".bfa.bgz"}},
+	{KindHFASTA, []string{".hfna", ".hfna.gz", ".hfna.bgz"}},
 }
 
 var (
@@ -61,6 +62,14 @@ var (
 		249250621: "hg19",
 		248956422: "hg38",
 		248387328: "t2t",
+	}
+
+	// Authoritative chrY lengths matching core/builds.py:CHRY_LENGTH_BUILDS.
+	chrYLengthBuilds = map[int64]string{
+		57772954: "hg18",
+		59373566: "hg19",
+		57227415: "hg38",
+		62460029: "t2t",
 	}
 
 	// Build-name tokens matching core/builds.py BUILD_PATH_TOKENS.
@@ -218,8 +227,8 @@ func inspectChildFile(parentFD *os.File, parentName, name string, meta confined.
 			result = inspectVCF(f, suffixKind, lower, fmeta.Size)
 		case KindFASTQ:
 			result = inspectFASTQ(f)
-		case KindCFASTA:
-			result = inspectCFASTA(f, lower)
+		case KindCFASTA, KindHFASTA:
+			result = inspectConsensusFASTA(f, suffixKind, lower)
 		case KindRAW:
 			result = inspectRawFile(f, parentName, name, fmeta.Size)
 		default:
@@ -377,8 +386,8 @@ func inspectFASTQ(f *os.File) inspectedFile {
 	return res
 }
 
-func inspectCFASTA(f *os.File, lowerName string) inspectedFile {
-	res := inspectedFile{Kind: KindCFASTA}
+func inspectConsensusFASTA(f *os.File, kind FileKind, lowerName string) inspectedFile {
+	res := inspectedFile{Kind: kind}
 	compressed := strings.HasSuffix(lowerName, ".gz") || strings.HasSuffix(lowerName, ".bgz")
 	if !compressed {
 		res.Indexable = true
@@ -426,7 +435,7 @@ func inspectCFASTA(f *os.File, lowerName string) inspectedFile {
 	}
 	if lnStr := mods["LN"]; lnStr != "" {
 		if ln, err := strconv.ParseInt(lnStr, 10, 64); err == nil && ln > 0 {
-			res.Build = BuildFromChr1Length(map[string]int64{name: ln})
+			res.Build = BuildFromContigLength(map[string]int64{name: ln})
 		}
 	}
 	if ref := strings.TrimSpace(mods["reference"]); ref != "" {
@@ -649,6 +658,21 @@ func BuildFromChr1Length(contigs map[string]int64) string {
 	return ""
 }
 
+// BuildFromContigLength identifies human reference build from chr1 or chrY contig length.
+func BuildFromContigLength(contigs map[string]int64) string {
+	if b := BuildFromChr1Length(contigs); b != "" {
+		return b
+	}
+	for _, name := range []string{"chrY", "Y", "CHRY"} {
+		if ln, ok := contigs[name]; ok {
+			if build, found := chrYLengthBuilds[ln]; found {
+				return build
+			}
+		}
+	}
+	return ""
+}
+
 // BuildFromText extracts a canonical build token from reference text or paths.
 func BuildFromText(text string) string {
 	for _, rule := range buildPathRules {
@@ -805,7 +829,7 @@ func isBGZFExtraBytes(extra []byte) bool {
 // indexCandidateNames returns candidate index sidecar filenames in the same directory
 // matching core/artifact_facts.py:index_paths().
 func indexCandidateNames(fileName string, kind FileKind) []string {
-	if kind == KindCFASTA {
+	if kind == KindCFASTA || kind == KindHFASTA {
 		out := []string{fileName + ".fai"}
 		lower := strings.ToLower(fileName)
 		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
@@ -847,7 +871,7 @@ func indexCandidateNames(fileName string, kind FileKind) []string {
 // evaluateIndexReadiness computes readiness.index ("present", "stale", "missing")
 // using already-observed sibling index stamps from the same confined directory.
 func evaluateIndexReadiness(fileName string, kind FileKind, fileMtimeNs int64, siblingIndexes map[string]FileStamp) string {
-	if kind == KindCFASTA {
+	if kind == KindCFASTA || kind == KindHFASTA {
 		fai, ok := siblingIndexes[fileName+".fai"]
 		if !ok {
 			return "missing"

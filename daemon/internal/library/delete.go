@@ -14,22 +14,6 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
-// LibraryRemovableFile matches LibraryRemovableFile in src/wgsextract_cli/server/transport.py.
-type LibraryRemovableFile struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Path      string   `json:"path"`
-	SizeBytes int64    `json:"size_bytes"`
-	Indexes   []string `json:"indexes"`
-}
-
-// LibraryRemovableOutputs matches LibraryRemovableOutputs in src/wgsextract_cli/server/transport.py.
-type LibraryRemovableOutputs struct {
-	Version            string                 `json:"version"`
-	DestructiveAllowed bool                   `json:"destructive_allowed"`
-	Files              []LibraryRemovableFile `json:"files"`
-}
-
 // DeleteOutputsRequest is the input for POST /v1/library/outputs/delete.
 type DeleteOutputsRequest struct {
 	Version    string              `json:"version"`
@@ -480,8 +464,8 @@ func removableOutputsPlan(
 	return items, stampsByID
 }
 
-// computeRemovableOutputsVersion computes the exact SHA-256 token matching
-// library_outputs.py:removable_outputs_version().
+// computeRemovableOutputsVersion computes the SHA-256 optimistic-concurrency token for
+// removable outputs confirmation.
 func computeRemovableOutputsVersion(libraryVersion, personID string, sidecarStamps map[string][]sidecarStamp) string {
 	encodedStamps := make(map[string]any, len(sidecarStamps))
 	for fid, list := range sidecarStamps {

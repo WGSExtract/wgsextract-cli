@@ -14,11 +14,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
@@ -29,7 +31,7 @@ const (
 	RecordSchema = "wgsextract.job/1"
 	// MaxJobEvents matches MAX_JOB_EVENTS in src/wgsextract_cli/server/job_record.py.
 	MaxJobEvents = 1024
-	// CancelledExitCode matches CANCELLED_EXIT_CODE in src/wgsextract_cli/server/jobs.py (Ctrl-C).
+	// CancelledExitCode is the exit status recorded for cancelled jobs (128 + SIGINT).
 	CancelledExitCode = 130
 	// DefaultMaxLogBytes caps per-job log growth on disk to protect against runaway tool output.
 	DefaultMaxLogBytes int64 = 16 << 20 // 16 MiB
@@ -38,13 +40,13 @@ const (
 	// DefaultHistoryMaxBytes matches DEFAULT_JOB_HISTORY_MAX_BYTES in settings_schema.py.
 	DefaultHistoryMaxBytes int64 = 64 << 20 // 64 MiB
 
-	// VerifyConversionOp matches VERIFY in src/wgsextract_cli/api/_specs/_server_bam.py.
+	// VerifyConversionOp matches VERIFY in src/wgsextract_cli/api/_specs/_server_reads.py.
 	VerifyConversionOp = "bam/verify-conversion"
-	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_bam.py.
+	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_reads.py.
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
 	ReferenceRemovalOp = "ref/remove"
-	// ServerStoppedMessage matches SERVER_STOPPED in src/wgsextract_cli/server/jobs.py.
+	// ServerStoppedMessage is recorded on jobs interrupted by daemon shutdown or restart.
 	ServerStoppedMessage = "Stopped because WGS Extract shut down or restarted before the job finished. Run it again."
 
 	privateFileMode os.FileMode = 0o600
@@ -92,13 +94,6 @@ func (s Status) IsFinished() bool {
 	default:
 		return false
 	}
-}
-
-// OnlineOnlyDisclosure matches OnlineOnlyDisclosure in src/wgsextract_cli/server/transport.py.
-type OnlineOnlyDisclosure struct {
-	Files      []string `json:"files"`
-	References []string `json:"references"`
-	Digest     string   `json:"digest"`
 }
 
 // Clone returns a deep copy of d with non-nil Files and References slices.
@@ -158,12 +153,6 @@ func (e *RequestError) ToPayload() map[string]any {
 	return payload
 }
 
-// WorkingCopyUsage reports temporary working-copy disk usage metrics from worker progress.
-type WorkingCopyUsage struct {
-	Bytes     int64   `json:"bytes"`
-	IdleHours float64 `json:"idle_hours"`
-}
-
 // Clone returns a deep copy of w.
 func (w *WorkingCopyUsage) Clone() *WorkingCopyUsage {
 	if w == nil {
@@ -171,21 +160,6 @@ func (w *WorkingCopyUsage) Clone() *WorkingCopyUsage {
 	}
 	cp := *w
 	return &cp
-}
-
-// JobProgress matches JobProgress in src/wgsextract_cli/server/transport.py.
-type JobProgress struct {
-	Stage         string            `json:"stage,omitempty"`
-	Message       string            `json:"message,omitempty"`
-	Fraction      *float64          `json:"fraction,omitempty"`
-	FractionScope string            `json:"fraction_scope,omitempty"`
-	Step          string            `json:"step,omitempty"`
-	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone      *int64            `json:"bytes_done,omitempty"`
-	BytesTotal     *int64            `json:"bytes_total,omitempty"`
-	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
-	EtaS           *float64          `json:"eta_s,omitempty"`
-	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
 }
 
 func validBytesPerSecond(v *float64) *float64 {
@@ -277,14 +251,6 @@ func int64PtrEqual(a, b *int64) bool {
 	return *a == *b
 }
 
-// RepairHint matches RepairHint in src/wgsextract_cli/server/transport.py.
-type RepairHint struct {
-	Op              string         `json:"op"`
-	Path            string         `json:"path"`
-	Params          map[string]any `json:"params"`
-	RequiresConsent bool           `json:"requires_consent,omitempty"`
-}
-
 // Clone returns a deep copy of h.
 func (h *RepairHint) Clone() *RepairHint {
 	if h == nil {
@@ -293,15 +259,6 @@ func (h *RepairHint) Clone() *RepairHint {
 	cp := *h
 	cp.Params = cloneMap(h.Params)
 	return &cp
-}
-
-// JobError matches JobError in src/wgsextract_cli/server/transport.py.
-type JobError struct {
-	Kind     string      `json:"kind,omitempty"`
-	Message  string      `json:"message,omitempty"`
-	Code     *string     `json:"code,omitempty"`
-	RepairOp string      `json:"repair_op,omitempty"`
-	Repair   *RepairHint `json:"repair,omitempty"`
 }
 
 // Clone returns a deep copy of e.
@@ -318,12 +275,6 @@ func (e *JobError) Clone() *JobError {
 	return &cp
 }
 
-// FailureAdvice matches FailureAdvice in src/wgsextract_cli/server/transport.py.
-type FailureAdvice struct {
-	Reason string   `json:"reason"`
-	Tools  []string `json:"tools,omitempty"`
-}
-
 // Clone returns a deep copy of a.
 func (a *FailureAdvice) Clone() *FailureAdvice {
 	if a == nil {
@@ -336,13 +287,6 @@ func (a *FailureAdvice) Clone() *FailureAdvice {
 	return &cp
 }
 
-// JobInvocation matches JobInvocation in src/wgsextract_cli/server/transport.py.
-type JobInvocation struct {
-	Argv    []string `json:"argv"`
-	Shell   string   `json:"shell"`
-	Command string   `json:"command"`
-}
-
 // Clone returns a deep copy of inv.
 func (inv *JobInvocation) Clone() *JobInvocation {
 	if inv == nil {
@@ -353,14 +297,6 @@ func (inv *JobInvocation) Clone() *JobInvocation {
 		cp.Argv = append([]string(nil), inv.Argv...)
 	}
 	return &cp
-}
-
-// JobOrigin matches JobOrigin in src/wgsextract_cli/server/transport.py.
-type JobOrigin struct {
-	Surface  string   `json:"surface"`
-	People   []string `json:"people,omitempty"`
-	Position *int     `json:"position,omitempty"`
-	Total    *int     `json:"total,omitempty"`
 }
 
 // Clone returns a deep copy of o.
@@ -383,13 +319,6 @@ func (o *JobOrigin) Clone() *JobOrigin {
 	return &cp
 }
 
-// JobQueue matches JobQueue in src/wgsextract_cli/server/transport.py.
-type JobQueue struct {
-	Position    int    `json:"position"`
-	Reason      string `json:"reason"`
-	BlockingJob string `json:"blocking_job,omitempty"`
-}
-
 // Clone returns a deep copy of q.
 func (q *JobQueue) Clone() *JobQueue {
 	if q == nil {
@@ -397,12 +326,6 @@ func (q *JobQueue) Clone() *JobQueue {
 	}
 	cp := *q
 	return &cp
-}
-
-// JobInputs matches JobInputs in src/wgsextract_cli/server/transport.py.
-type JobInputs struct {
-	Paths          []string `json:"paths"`
-	SampleSelected bool     `json:"sample_selected"`
 }
 
 // Clone returns a deep copy of ji.
@@ -417,12 +340,6 @@ func (ji *JobInputs) Clone() *JobInputs {
 	return &cp
 }
 
-// ReferenceDownload matches ReferenceDownload in src/wgsextract_cli/server/download_transport.py.
-type ReferenceDownload struct {
-	Code    string `json:"code"`
-	Library string `json:"library"`
-}
-
 // Clone returns a deep copy of rd.
 func (rd *ReferenceDownload) Clone() *ReferenceDownload {
 	if rd == nil {
@@ -430,25 +347,6 @@ func (rd *ReferenceDownload) Clone() *ReferenceDownload {
 	}
 	cp := *rd
 	return &cp
-}
-
-// JobEvent matches JobEvent in src/wgsextract_cli/server/transport.py (flat status/progress frame).
-type JobEvent struct {
-	Seq           int64             `json:"seq"`
-	Type          string            `json:"type"`
-	Time          string            `json:"time"`
-	Status        Status            `json:"status,omitempty"`
-	Stage         string            `json:"stage,omitempty"`
-	Message       string            `json:"message,omitempty"`
-	Fraction      *float64          `json:"fraction,omitempty"`
-	FractionScope string            `json:"fraction_scope,omitempty"`
-	Step          string            `json:"step,omitempty"`
-	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone      *int64            `json:"bytes_done,omitempty"`
-	BytesTotal     *int64            `json:"bytes_total,omitempty"`
-	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
-	EtaS           *float64          `json:"eta_s,omitempty"`
-	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
 }
 
 // Clone returns a deep copy of ev.
@@ -499,104 +397,15 @@ func ProgressEvent(seq int64, ts string, progress *JobProgress) JobEvent {
 	return ev
 }
 
-// JobSummary matches JobSummary in src/wgsextract_cli/server/transport.py.
-type JobSummary struct {
-	ID       string `json:"id"`
-	Op       string `json:"op"`
-	Status   Status `json:"status"`
-	Created  string `json:"created"`
-	Finished string `json:"finished,omitempty"`
-	Lane     string `json:"lane,omitempty"`
-
-	// Internal ordering metadata (unexported; never serialized to public HTTP JSON).
-	createdSeq  uint64
-	createdNs   int64
-	finishedSeq uint64
-	finishedNs  int64
-}
-
 func (s JobSummary) CreatedSeq() uint64  { return s.createdSeq }
 func (s JobSummary) CreatedNs() int64    { return s.createdNs }
 func (s JobSummary) FinishedSeq() uint64 { return s.finishedSeq }
 func (s JobSummary) FinishedNs() int64   { return s.finishedNs }
 
-// JobDetail matches JobDetail in src/wgsextract_cli/server/transport.py.
-type JobDetail struct {
-	ID                 string             `json:"id"`
-	Op                 string             `json:"op"`
-	Kind               Kind               `json:"kind"`
-	Status             Status             `json:"status"`
-	Created            string             `json:"created"`
-	SupportsStepResume bool               `json:"supports_step_resume"`
-	OutputCount        int                `json:"output_count"`
-	WarningCount       int                `json:"warning_count"`
-	Lane               string             `json:"lane,omitempty"`
-	Started            string             `json:"started,omitempty"`
-	Finished           string             `json:"finished,omitempty"`
-	CancelRequested    string             `json:"cancel_requested,omitempty"`
-	Progress           *JobProgress       `json:"progress,omitempty"`
-	Error              *JobError          `json:"error,omitempty"`
-	RerunOf            string             `json:"rerun_of,omitempty"`
-	ReferenceDownload  *ReferenceDownload `json:"reference_download,omitempty"`
-	Inputs             *JobInputs         `json:"inputs,omitempty"`
-	BatchMember        bool               `json:"batch_member,omitempty"`
-	Queue              *JobQueue          `json:"queue,omitempty"`
-	Origin             *JobOrigin         `json:"origin,omitempty"`
-	Failure            *FailureAdvice     `json:"failure,omitempty"`
-	ReviewDownload     bool               `json:"review_download,omitempty"`
-	Destructive        bool               `json:"destructive,omitempty"`
-	AnalysisKey        string             `json:"analysis_key,omitempty"`
-	RecipeSelector     string             `json:"recipe_selector,omitempty"`
-
-	// Internal ordering metadata (unexported; never serialized to public HTTP JSON).
-	createdSeq  uint64
-	createdNs   int64
-	finishedSeq uint64
-	finishedNs  int64
-}
-
 func (d JobDetail) CreatedSeq() uint64  { return d.createdSeq }
 func (d JobDetail) CreatedNs() int64    { return d.createdNs }
 func (d JobDetail) FinishedSeq() uint64 { return d.finishedSeq }
 func (d JobDetail) FinishedNs() int64   { return d.finishedNs }
-
-// JobView matches Job in src/wgsextract_cli/server/transport.py.
-type JobView struct {
-	ID              string            `json:"id"`
-	Op              string            `json:"op"`
-	Kind            Kind              `json:"kind"`
-	Status          Status            `json:"status"`
-	Created         string            `json:"created"`
-	Lane            string            `json:"lane,omitempty"`
-	Started         string            `json:"started,omitempty"`
-	Finished        string            `json:"finished,omitempty"`
-	ExitCode        *int              `json:"exit_code,omitempty"`
-	Error           *JobError         `json:"error,omitempty"`
-	Progress        *JobProgress      `json:"progress,omitempty"`
-	WorkingCopy     *WorkingCopyUsage `json:"working_copy,omitempty"`
-	Result          map[string]any    `json:"result,omitempty"`
-	CancelRequested string            `json:"cancel_requested,omitempty"`
-	Params          map[string]any    `json:"params,omitempty"`
-	RecipeSelector  string            `json:"recipe_selector,omitempty"`
-	YSexOverride    bool              `json:"y_sex_override,omitempty"`
-	RerunOf         string            `json:"rerun_of,omitempty"`
-	Invocation      *JobInvocation    `json:"invocation,omitempty"`
-	Inputs          *JobInputs        `json:"inputs,omitempty"`
-	BatchMember     bool              `json:"batch_member,omitempty"`
-	Queue           *JobQueue         `json:"queue,omitempty"`
-	Origin          *JobOrigin        `json:"origin,omitempty"`
-	Failure         *FailureAdvice    `json:"failure,omitempty"`
-	ReviewDownload  bool              `json:"review_download,omitempty"`
-	Destructive     bool              `json:"destructive,omitempty"`
-}
-
-// JobHistoryUsage matches JobHistoryUsage in src/wgsextract_cli/server/transport.py.
-type JobHistoryUsage struct {
-	Jobs     int   `json:"jobs"`
-	Bytes    int64 `json:"bytes"`
-	MinJobs  int   `json:"min_jobs"`
-	MaxBytes int64 `json:"max_bytes"`
-}
 
 // JobRecord is the durable on-disk representation saved at <stateDir>/jobs/<id>.json,
 // matching Job.record() in src/wgsextract_cli/server/job_record.py.
@@ -698,7 +507,7 @@ func (rec *JobRecord) Summary() JobSummary {
 }
 
 // Detail projects rec to JobDetail. When includeInputs is false (e.g. remote/unauthenticated reads),
-// local input paths, analysis_key, and origin.people are omitted to match job_api.py:list_jobs.
+// local input paths, analysis_key, and origin.people are omitted.
 func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 	outputsLen := 0
 	warningsLen := 0
@@ -1112,31 +921,7 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"ref/aadr":                {},
-		"ref/alphamissense":       {},
-		"ref/ancestry":            {},
-		"ref/bootstrap":           {},
-		"ref/cadd":                {},
-		"ref/clinvar":             {},
-		"ref/dbsnp":               {},
-		"ref/gene-map":            {},
-		"ref/gerp":                {},
-		"ref/get":                 {},
-		"ref/gnomad-sv":           {},
-		"ref/imputation":          {},
-		"ref/pharmgkb":            {},
-		"ref/phylop":              {},
-		"ref/revel":               {},
-		"ref/somalier":            {},
-		"ref/spliceai":            {},
-		"vep/download":            {},
-	}
-	optInDownloadInstallers = map[string]struct{}{
-		"ref/acmg-data":  {},
-		"ref/cytobands":  {},
-		"ref/gnomad":     {},
-		"ref/gtex":       {},
-		"ref/regulatory": {},
+		"ref/get": {},
 	}
 	readsExtractPresets = map[string]struct{}{
 		"mt":       {},
@@ -1165,19 +950,23 @@ func IsDownload(op string, params map[string]any) bool {
 	if _, ok := downloadInstallers[op]; ok {
 		return true
 	}
+	if op == "data/get" {
+		dataset := strParam(params, "dataset")
+		if dataset == "ybrowse" {
+			return !truthy(params["snapshot"]) && !truthy(params["grch37"])
+		}
+		if dataset == "regulatory" && truthy(params["bed"]) {
+			return false
+		}
+		if dataset == "microarray-targets" {
+			return false
+		}
+		return true
+	}
 	if op == "library/examples" {
 		if boolParam(params, "test_genome") {
 			return boolParam(params, "install")
 		}
-		return boolParam(params, "download")
-	}
-	if op == "ref/ybrowse" {
-		return !truthy(params["snapshot"]) && !truthy(params["grch37"])
-	}
-	if op == "ref/regulatory" && truthy(params["bed"]) {
-		return false
-	}
-	if _, ok := optInDownloadInstallers[op]; ok {
 		return boolParam(params, "download")
 	}
 	return false
@@ -1186,7 +975,7 @@ func IsDownload(op string, params map[string]any) bool {
 // JobDeletesData reports whether op/params delete user or reference data, matching operations.py.
 func JobDeletesData(op string, params map[string]any) bool {
 	switch op {
-	case RemoveSourceOp, ReferenceRemovalOp, "vep/delete":
+	case RemoveSourceOp, ReferenceRemovalOp, "data/remove":
 		return true
 	}
 	if boolParam(params, "delete") {
@@ -1371,6 +1160,10 @@ func recipeSelector(op string, params map[string]any) string {
 	case "ref/check":
 		if boolParam(params, "count_ns") {
 			return "count-ns"
+		}
+	case "data/get", "data/check", "data/remove":
+		if ds := strParam(params, "dataset"); ds != "" {
+			return ds
 		}
 	}
 	return ""
@@ -1824,12 +1617,18 @@ func AdviceFor(status Status, jobErr *JobError, exitCode *int, op string) *Failu
 			return &FailureAdvice{Reason: "missing_tool", Tools: tools}
 		}
 	}
+	// Missing data prerequisites also fail with kind missing_dependency; their specific codes
+	// come first so the advice names the data, as advice_for in job_failure.py does.
+	switch code {
+	case "reference_missing", defaultJobsPolicy.ReferenceUnconfirmedCode(), "reference_metadata_unavailable", "vep_cache_missing":
+		return &FailureAdvice{Reason: "reference_missing"}
+	case "public_data_missing":
+		return &FailureAdvice{Reason: "public_data"}
+	}
 	if code == "missing_dependency" || code == "tool_missing" || kind == "missing_dependency" {
 		return &FailureAdvice{Reason: "missing_tool"}
 	}
 	switch code {
-	case "reference_missing", defaultJobsPolicy.ReferenceUnconfirmedCode(), "reference_metadata_unavailable", "vep_cache_missing":
-		return &FailureAdvice{Reason: "reference_missing"}
 	case "reference_mismatch", "assembly_mismatch":
 		return &FailureAdvice{Reason: "reference_mismatch"}
 	case "input_unavailable", "fastq_input_missing", "missing_input", "alignment_quickcheck_failed", "roh_input_unreadable":
@@ -1869,9 +1668,6 @@ func AdviceFor(status Status, jobErr *JobError, exitCode *int, op string) *Failu
 	}
 	if strings.Contains(lower, "network access is off") || strings.Contains(lower, "network mode is off") || strings.Contains(lower, "network=off") {
 		return &FailureAdvice{Reason: "offline"}
-	}
-	if code == "public_data_missing" {
-		return &FailureAdvice{Reason: "public_data"}
 	}
 	return nil
 }
@@ -2307,10 +2103,255 @@ func OpenJobLogInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error)
 	return f, info, nil
 }
 
+const (
+	logGenerationAnchorBytes int64 = 256
+	logGenerationEmpty             = "v2-empty"
+)
+
+// LogStreamMeta describes the file boundary and cursor-bound file-generation identity for a streamed log response.
+type LogStreamMeta struct {
+	Start      int64
+	End        int64
+	Size       int64
+	Truncated  bool
+	Generation string
+	Reset      bool
+}
+
+type parsedLogGeneration struct {
+	fileID       string
+	prefixLen    int64
+	prefixHash   string
+	deliveredEnd int64
+	tailHash     string
+}
+
+func isLowerHex32(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// computeLogGeneration binds a log cursor token to the file's device/inode identity,
+// its leading prefix (up to logGenerationAnchorBytes bytes), the exact deliveredEnd offset,
+// and the trailing content window immediately preceding deliveredEnd.
+func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
+	if f == nil {
+		return logGenerationEmpty, nil
+	}
+	meta, err := confined.FileHandleMeta(f)
+	if err != nil {
+		return "", err
+	}
+	if deliveredEnd < 0 {
+		deliveredEnd = 0
+	}
+	if deliveredEnd > meta.Size {
+		return "", io.ErrUnexpectedEOF
+	}
+	prefixLen := deliveredEnd
+	if prefixLen > logGenerationAnchorBytes {
+		prefixLen = logGenerationAnchorBytes
+	}
+
+	fh := sha256.New()
+	_, _ = fmt.Fprintf(fh, "wgse-log-gen-v2-file\x00%d:%d", meta.Dev, meta.Ino)
+	fileID := hex.EncodeToString(fh.Sum(nil)[:16])
+
+	ph := sha256.New()
+	_, _ = fmt.Fprintf(ph, "wgse-log-gen-v2-prefix\x00%d:%d:%d\x00", meta.Dev, meta.Ino, prefixLen)
+	if prefixLen > 0 {
+		prefix := make([]byte, prefixLen)
+		n, rerr := f.ReadAt(prefix, 0)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return "", rerr
+		}
+		if int64(n) < prefixLen {
+			return "", io.ErrUnexpectedEOF
+		}
+		_, _ = ph.Write(prefix[:n])
+	}
+	prefixHash := hex.EncodeToString(ph.Sum(nil)[:16])
+
+	tailStart := deliveredEnd - logGenerationAnchorBytes
+	if tailStart < 0 {
+		tailStart = 0
+	}
+	tailLen := deliveredEnd - tailStart
+	th := sha256.New()
+	_, _ = fmt.Fprintf(th, "wgse-log-gen-v2-tail\x00%d:%d:%d:%d\x00", meta.Dev, meta.Ino, tailStart, tailLen)
+	if tailLen > 0 {
+		tail := make([]byte, tailLen)
+		n, rerr := f.ReadAt(tail, tailStart)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return "", rerr
+		}
+		if int64(n) < tailLen {
+			return "", io.ErrUnexpectedEOF
+		}
+		_, _ = th.Write(tail[:n])
+	}
+	tailHash := hex.EncodeToString(th.Sum(nil)[:16])
+
+	return fmt.Sprintf("v2:%s:%d:%s:%d:%s", fileID, prefixLen, prefixHash, deliveredEnd, tailHash), nil
+}
+
+func parseLogGeneration(gen string) (parsedLogGeneration, bool) {
+	parts := strings.Split(gen, ":")
+	if len(parts) != 6 || parts[0] != "v2" {
+		return parsedLogGeneration{}, false
+	}
+	if !isLowerHex32(parts[1]) || !isLowerHex32(parts[3]) || !isLowerHex32(parts[5]) {
+		return parsedLogGeneration{}, false
+	}
+	prefixLen, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || prefixLen < 0 || prefixLen > logGenerationAnchorBytes {
+		return parsedLogGeneration{}, false
+	}
+	deliveredEnd, err := strconv.ParseInt(parts[4], 10, 64)
+	if err != nil || deliveredEnd < 0 {
+		return parsedLogGeneration{}, false
+	}
+	wantPrefixLen := deliveredEnd
+	if wantPrefixLen > logGenerationAnchorBytes {
+		wantPrefixLen = logGenerationAnchorBytes
+	}
+	if prefixLen != wantPrefixLen {
+		return parsedLogGeneration{}, false
+	}
+	return parsedLogGeneration{
+		fileID:       parts[1],
+		prefixLen:    prefixLen,
+		prefixHash:   parts[3],
+		deliveredEnd: deliveredEnd,
+		tailHash:     parts[5],
+	}, true
+}
+
+func verifyLogGeneration(f *os.File, from, safeEnd int64, sinceGeneration string) (bool, string) {
+	if sinceGeneration == "" {
+		return true, ""
+	}
+	if f == nil {
+		return sinceGeneration == logGenerationEmpty, logGenerationEmpty
+	}
+	parsed, ok := parseLogGeneration(sinceGeneration)
+	if !ok {
+		return false, ""
+	}
+	if parsed.deliveredEnd != from {
+		return false, ""
+	}
+	if parsed.deliveredEnd == 0 {
+		expected, err := computeLogGeneration(f, 0)
+		if err != nil || expected != sinceGeneration {
+			return false, ""
+		}
+		if safeEnd > 0 {
+			// File grew from empty to non-empty; reset once so the client receives a content-anchored generation.
+			return false, ""
+		}
+		return true, expected
+	}
+	if safeEnd < parsed.deliveredEnd {
+		return false, ""
+	}
+	expected, err := computeLogGeneration(f, parsed.deliveredEnd)
+	if err != nil || expected != sinceGeneration {
+		return false, ""
+	}
+	return true, expected
+}
+
+func safeIncrementalEnd(f *os.File, start, size int64, holdIncomplete bool) int64 {
+	if !holdIncomplete || f == nil || size <= start {
+		return size
+	}
+	probeLen := size - start
+	if probeLen > utf8.UTFMax {
+		probeLen = utf8.UTFMax
+	}
+	var tail [utf8.UTFMax]byte
+	probeStart := size - probeLen
+	n, err := f.ReadAt(tail[:probeLen], probeStart)
+	if n <= 0 || (err != nil && !errors.Is(err, io.EOF)) {
+		return size
+	}
+	slice := tail[:n]
+	if split := trailingIncompleteUTF8Start(slice); split < len(slice) {
+		end := probeStart + int64(split)
+		if end < start {
+			return start
+		}
+		return end
+	}
+	if slice[len(slice)-1] == '\r' {
+		end := probeStart + int64(len(slice)-1)
+		if end < start {
+			return start
+		}
+		return end
+	}
+	return size
+}
+
+func previewSnapshotBounds(f *os.File, size int64, tail int, maxBytes int64, holdIncomplete bool) (int64, int64, error) {
+	if size == 0 {
+		return 0, 0, nil
+	}
+	var floor int64
+	if maxBytes > 0 && size > maxBytes {
+		floor = size - maxBytes
+	}
+	start := floor
+	if tail > 0 {
+		start = tailStartOffset(f, size, tail, floor)
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return 0, 0, err
+	}
+	if start == floor && start > 0 {
+		// Skip up to 3 UTF-8 continuation bytes when maxBytes cut mid-rune.
+		var one [1]byte
+		for i := 0; i < 3; i++ {
+			n, rerr := f.Read(one[:])
+			if n == 0 || rerr != nil || (one[0]&0xC0) != 0x80 {
+				break
+			}
+			start++
+		}
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return 0, 0, err
+		}
+	}
+	end := safeIncrementalEnd(f, start, size, holdIncomplete)
+	if end < start {
+		end = start
+	}
+	return start, end, nil
+}
+
 // StreamJobLogInRoot streams a bounded tail snapshot of name inside root directly to dst in
 // fixed 64 KiB chunks with incremental UTF-8 and CR/CRLF->LF normalization (never buffering
 // the selected range in memory).
 func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, onHeader func(truncated bool), dst io.Writer) error {
+	return StreamJobLogInRootWithSize(root, name, tail, maxBytes, func(truncated bool, _ int64) {
+		if onHeader != nil {
+			onHeader(truncated)
+		}
+	}, dst)
+}
+
+// StreamJobLogInRootWithSize streams a bounded tail snapshot of name inside root and passes
+// both the truncation flag and the exact end byte offset read from the file to onHeader.
+func StreamJobLogInRootWithSize(root *os.Root, name string, tail int, maxBytes int64, onHeader func(truncated bool, size int64), dst io.Writer) error {
 	if tail < 0 || maxBytes < 0 {
 		return &RequestError{
 			Status:  http.StatusBadRequest,
@@ -2324,7 +2365,7 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 	}
 	if f == nil {
 		if onHeader != nil {
-			onHeader(false)
+			onHeader(false, 0)
 		}
 		return nil
 	}
@@ -2333,23 +2374,188 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 	size := info.Size()
 	if size == 0 {
 		if onHeader != nil {
-			onHeader(false)
+			onHeader(false, 0)
 		}
 		return nil
 	}
-	var floor int64
-	if maxBytes > 0 && size > maxBytes {
-		floor = size - maxBytes
+	start, end, err := previewSnapshotBounds(f, size, tail, maxBytes, false)
+	if err != nil {
+		return err
 	}
-	start := floor
-	if tail > 0 {
-		start = tailStartOffset(f, size, tail, floor)
+	if onHeader != nil {
+		onHeader(start > 0, end)
+	}
+	if start >= end || dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, end-start, dst, true)
+}
+
+// StreamJobLogPreviewInRoot streams an incremental-safe bounded tail preview of name inside root.
+// It never injects a synthetic trailing newline, holds back incomplete trailing UTF-8 bytes and
+// a trailing lone CR while active is true, and reports a stable file-generation token in LogStreamMeta.
+func StreamJobLogPreviewInRoot(
+	root *os.Root,
+	name string,
+	tail int,
+	maxBytes int64,
+	active bool,
+	onHeader func(LogStreamMeta),
+	dst io.Writer,
+) error {
+	if tail < 0 || maxBytes < 0 {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "tail and max_bytes must be nonnegative integers.",
+		}
+	}
+	f, info, err := OpenJobLogInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		if onHeader != nil {
+			onHeader(LogStreamMeta{Generation: logGenerationEmpty})
+		}
+		return nil
+	}
+	defer f.Close()
+
+	size := info.Size()
+	start, end, err := previewSnapshotBounds(f, size, tail, maxBytes, active)
+	if err != nil {
+		return err
+	}
+	gen, _ := computeLogGeneration(f, end)
+	if onHeader != nil {
+		onHeader(LogStreamMeta{
+			Start:      start,
+			End:        end,
+			Size:       size,
+			Truncated:  start > 0,
+			Generation: gen,
+		})
+	}
+	if start >= end || dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, end-start, dst, false)
+}
+
+// StreamJobLogRangeInRoot streams new normalized UTF-8 log bytes starting at byte offset `from`
+// (bounded to at most `maxBytes` of the newest tail if the log grew past `maxBytes`).
+// While active is true, incomplete trailing UTF-8 sequences and a trailing lone CR are held back
+// so the byte cursor only advances across safe boundaries. When sinceGeneration does not match
+// the open file's device/inode identity, prefix anchor, deliveredEnd cursor, and trailing content
+// window ending at `from`, it streams a fresh bounded snapshot with Reset=true.
+func StreamJobLogRangeInRoot(
+	root *os.Root,
+	name string,
+	from int64,
+	tail int,
+	maxBytes int64,
+	active bool,
+	sinceGeneration string,
+	onHeader func(LogStreamMeta),
+	dst io.Writer,
+) error {
+	if from < 0 || tail < 0 || maxBytes < 0 {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "offset, tail, and max_bytes must be nonnegative integers.",
+		}
+	}
+	f, info, err := OpenJobLogInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		matched, gen := verifyLogGeneration(nil, from, 0, sinceGeneration)
+		if gen == "" {
+			gen = logGenerationEmpty
+		}
+		if onHeader != nil {
+			start := from
+			if !matched {
+				start = 0
+			}
+			onHeader(LogStreamMeta{
+				Start:      start,
+				End:        0,
+				Size:       0,
+				Generation: gen,
+				Reset:      !matched,
+			})
+		}
+		return nil
+	}
+	defer f.Close()
+
+	size := info.Size()
+	safeEnd := safeIncrementalEnd(f, 0, size, active)
+	matched, verifiedGen := verifyLogGeneration(f, from, safeEnd, sinceGeneration)
+	if !matched {
+		start, end, berr := previewSnapshotBounds(f, size, tail, maxBytes, active)
+		if berr != nil {
+			return berr
+		}
+		resetGen, _ := computeLogGeneration(f, end)
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      start,
+				End:        end,
+				Size:       size,
+				Truncated:  start > 0,
+				Generation: resetGen,
+				Reset:      true,
+			})
+		}
+		if start >= end || dst == nil {
+			return nil
+		}
+		return streamNormalizedLog(f, end-start, dst, false)
+	}
+
+	if from > size {
+		gen, _ := computeLogGeneration(f, safeEnd)
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      from,
+				End:        safeEnd,
+				Size:       size,
+				Generation: gen,
+			})
+		}
+		return nil
+	}
+	end := safeIncrementalEnd(f, from, size, active)
+	if from >= end {
+		gen := verifiedGen
+		if gen == "" {
+			gen, _ = computeLogGeneration(f, end)
+		}
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      from,
+				End:        end,
+				Size:       size,
+				Generation: gen,
+			})
+		}
+		return nil
+	}
+	start := from
+	jumped := false
+	if maxBytes > 0 && end-start > maxBytes {
+		start = end - maxBytes
+		jumped = true
 	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return err
 	}
-	if start == floor && start > 0 {
-		// Skip up to 3 UTF-8 continuation bytes when maxBytes cut mid-rune.
+	if jumped && start > 0 {
 		var one [1]byte
 		for i := 0; i < 3; i++ {
 			n, rerr := f.Read(one[:])
@@ -2362,17 +2568,38 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 			return err
 		}
 	}
-	if onHeader != nil {
-		onHeader(start > 0)
-	}
-	if start >= size || dst == nil {
+	if start >= end {
+		gen := verifiedGen
+		if gen == "" {
+			gen, _ = computeLogGeneration(f, from)
+		}
+		if onHeader != nil {
+			onHeader(LogStreamMeta{
+				Start:      from,
+				End:        from,
+				Size:       size,
+				Generation: gen,
+			})
+		}
 		return nil
 	}
-	return streamNormalizedLog(f, size-start, dst)
+	nextGen, _ := computeLogGeneration(f, end)
+	if onHeader != nil {
+		onHeader(LogStreamMeta{
+			Start:      start,
+			End:        end,
+			Size:       size,
+			Truncated:  jumped,
+			Generation: nextGen,
+		})
+	}
+	if dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, end-start, dst, false)
 }
 
-// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization,
-// matching read_job_log() in src/wgsextract_cli/server/job_logs.py.
+// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization.
 func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
 	if tail < 0 || maxBytes < 0 {
 		return nil, false, &RequestError{
@@ -2400,7 +2627,7 @@ func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
 	return buf.Bytes(), truncated, nil
 }
 
-func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer) error {
+func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer, ensureTrailingLF bool) error {
 	const chunkSize = 64 * 1024
 	buf := make([]byte, chunkSize)
 	var (
@@ -2485,7 +2712,7 @@ func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer) error {
 			return err
 		}
 	}
-	if wroteAny && !endedLF {
+	if ensureTrailingLF && wroteAny && !endedLF {
 		if _, err := dst.Write([]byte{'\n'}); err != nil {
 			return err
 		}

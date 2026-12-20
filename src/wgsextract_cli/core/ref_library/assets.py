@@ -336,6 +336,13 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
     return str(absolute_path(expand_path(reflib or default_reference_library())))
 
 
+def library_named_by(ref: PathInput | None) -> str:
+    """The library ``ref list`` and ``ref get`` use: the one ``ref`` (by
+    default config.toml's reference_fasta) names, else reference_library,
+    else the default library."""
+    return resolve_reference_library(reference_library_of(ref) if ref else None)
+
+
 def resolve_status_library(ref: Path | None) -> str:
     """``ref``, else config reference_library, else reference_fasta's library,
     else the default library."""

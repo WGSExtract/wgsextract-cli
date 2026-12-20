@@ -549,8 +549,7 @@ func (s *Server) upstreamHasActiveJobs(ctx context.Context, ws workspaceSnapshot
 	return false, nil
 }
 
-// applyAllowedRoots implements the applied/deferred/failed restart contract from
-// gui/app/web/src/server/routes/next-settings.ts:106-206 so a removed folder is never
+// applyAllowedRoots implements the applied/deferred/failed restart contract so a removed folder is never
 // reported as active before the running job server actually restarts with the updated config.
 func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, target string) string {
 	s.jobRestartMu.Lock()
@@ -612,6 +611,9 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 
 	ws := s.snapshotWorkspace()
 	if ws.admissionGate != nil {
+		if s.onRestartAdmissionWait != nil {
+			s.onRestartAdmissionWait()
+		}
 		select {
 		case ws.admissionGate <- struct{}{}:
 			defer func() { <-ws.admissionGate }()
@@ -1463,7 +1465,7 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 		}
 	}
 
-	// Deduplicate canonical external folders (matching gui/app/web/src/server/storage-usage.ts:154-174)
+	// Deduplicate canonical external folders
 	// so two settings pointing to the same directory (or nested directories) are never double-counted.
 	uniqueExternal := make([]externalCandidate, 0, len(externalCandidates))
 	for i, cand := range externalCandidates {
@@ -2300,7 +2302,7 @@ func settingValuesEqual(current, expected any) bool {
 }
 
 // readAppSettingsFile distinguishes missing (ENOENT) from IO read errors and malformed/non-object
-// JSON (such as `null` or `[]`), matching gui/app/web/src/server/workspace-location.ts.
+// JSON (such as `null` or `[]`).
 func readAppSettingsFile(target string) (doc map[string]any, unreadable bool, ioErr error) {
 	raw, err := os.ReadFile(target)
 	if err != nil {

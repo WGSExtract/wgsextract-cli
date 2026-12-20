@@ -6,10 +6,9 @@ import argparse
 import hashlib
 import json
 import re
+import tomllib
 from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qs, urlsplit
-
-import tomllib
 
 
 def declared_digests(value: object) -> dict[str, str]:

@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+from wgsextract_cli.api._runtime import CancelToken, ProgressCallback, execute
+from wgsextract_cli.api._specs.call import CallMtParams as CallMtParams
+from wgsextract_cli.api._specs.call import CallYParams as CallYParams
+from wgsextract_cli.api._specs.call_clair3_onnx import (
+    CallClair3OnnxParams as CallClair3OnnxParams,
+)
+from wgsextract_cli.api._specs.call_variants import CallAllParams as CallAllParams
+from wgsextract_cli.api._specs.call_variants import CallCnvParams as CallCnvParams
+from wgsextract_cli.api._specs.call_variants import CallImputeParams as CallImputeParams
+from wgsextract_cli.api._specs.call_variants import CallPhaseParams as CallPhaseParams
+from wgsextract_cli.api._specs.call_variants import CallSmallParams as CallSmallParams
+from wgsextract_cli.api._specs.call_variants import CallSvParams as CallSvParams
 from wgsextract_cli.core.results import CommandResult
-
-from ._clair3_onnx import CallClair3OnnxParams as CallClair3OnnxParams
-from ._runtime import CancelToken, ProgressCallback, execute
-from ._specs.extract import CallMtParams as CallMtParams
-from ._specs.extract import CallYParams as CallYParams
-from .vcf_specs.calling import CallAllParams as CallAllParams
-from .vcf_specs.calling import CallCnvParams as CallCnvParams
-from .vcf_specs.calling import CallPhaseParams as CallPhaseParams
-from .vcf_specs.calling import CallSmallParams as CallSmallParams
-from .vcf_specs.calling import CallSvParams as CallSvParams
-from .vcf_specs.files import CallImputeParams as CallImputeParams
 
 
 def mt(
@@ -25,7 +26,7 @@ def mt(
 ) -> CommandResult:
     """Call mitochondrial variants (output role ``mt_vcf``; the ``variants``
     metric counts them)."""
-    from wgsextract_cli.commands.extract import run_mito_vcf
+    from wgsextract_cli.commands.call.extract import run_mito_vcf
 
     return execute(params, run_mito_vcf, progress=progress, cancel=cancel, check=check)
 
@@ -39,7 +40,7 @@ def y(
 ) -> CommandResult:
     """Call haploid variants on the selected Y contigs (output role ``y_vcf``;
     the ``variants`` metric counts them)."""
-    from wgsextract_cli.commands.extract import run_ydna_vcf
+    from wgsextract_cli.commands.call.extract import run_ydna_vcf
 
     return execute(params, run_ydna_vcf, progress=progress, cancel=cancel, check=check)
 
@@ -133,6 +134,6 @@ def clair3_onnx(
     check: bool = True,
 ) -> CommandResult:
     """Score prepared tensors; output role ``clair3_probabilities``."""
-    from wgsextract_cli.commands.clair3_onnx import run_inference
+    from wgsextract_cli.commands.call.clair3_onnx import run_inference
 
     return execute(params, run_inference, progress=progress, cancel=cancel, check=check)

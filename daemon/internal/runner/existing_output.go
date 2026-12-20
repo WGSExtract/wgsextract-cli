@@ -87,13 +87,13 @@ var (
 		{".bam", ".cram", ".sam"},
 		{".fastq", ".fq", ".ora"},
 		{".vcf", ".bcf", ".gvcf"},
-		{".txt", ".csv", ".tsv", ".cfa", ".bfa"},
+		{".txt", ".csv", ".tsv", ".cfa", ".bfa", ".hfna"},
 	}
 	subcommandWordRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	negNumStartRe    = regexp.MustCompile(`^-\d`)
 )
 
-// ExistingOutputResult mirrors gui/app/web/src/server/existing-output.ts.
+// ExistingOutputResult reports whether an action's declared output already exists on disk.
 type ExistingOutputResult struct {
 	Kind       string          `json:"kind"`
 	Document   *ResultDocument `json:"document,omitempty"`

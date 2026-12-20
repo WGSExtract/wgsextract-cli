@@ -1,6 +1,6 @@
 <script lang="ts">
+  import SexValue from "../../components/SexValue.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { localPath } from "../../guided/operations.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
@@ -14,6 +14,7 @@
     extractFastqcSummary,
     extractVcfQcSummary,
     latestSavedJobForOp,
+    qualityCardExtraParams,
     type QualityCardKind,
   } from "./file-detail.ts";
   import { onlineOnlyReason } from "./model.ts";
@@ -49,14 +50,24 @@
   const { remote } = desktopLocation();
   const inputFile = $derived(primaryFile ?? file);
   const op = $derived(kind === "fastqc" ? "qc/fastqc" : kind === "vcf" ? "qc/vcf" : "inspect");
-  const sectionId = $derived(kind === "fastqc" ? "file-fastq-qc" : kind === "vcf" ? "file-vcf-qc" : "file-cfasta-info");
+  const sectionId = $derived(
+    kind === "fastqc"
+      ? "file-fastq-qc"
+      : kind === "vcf"
+        ? "file-vcf-qc"
+        : kind === "hfasta"
+          ? "file-hfasta-info"
+          : "file-cfasta-info"
+  );
   const headingId = $derived(`${sectionId}-heading`);
   const sectionTitle = $derived(
     kind === "fastqc"
       ? message("next.fileDetail.fastqQcSection")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcSection")
-        : message("next.fileDetail.cfastaSection")
+        : kind === "hfasta"
+          ? message("next.fileDetail.hfastaSection")
+          : message("next.fileDetail.cfastaSection")
   );
   const primaryActionLabel = $derived(
     kind === "fastqc"
@@ -66,7 +77,9 @@
         : message("next.fileOrigin.inspectAction")
   );
   const rerunActionLabel = $derived(
-    kind === "cfasta" ? message("next.fileOrigin.reinspect") : message("next.personCalc.recalculate")
+    kind === "cfasta" || kind === "hfasta"
+      ? message("next.fileOrigin.reinspect")
+      : message("next.personCalc.recalculate")
   );
   const optionsHref = $derived(
     kind === "fastqc"
@@ -80,14 +93,18 @@
       ? message("next.fileDetail.fastqQcPrompt")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcPrompt")
-        : message("next.fileDetail.cfastaPrompt")
+        : kind === "hfasta"
+          ? message("next.fileDetail.hfastaPrompt")
+          : message("next.fileDetail.cfastaPrompt")
   );
   const remotePromptText = $derived(
     kind === "fastqc"
       ? message("next.fileDetail.fastqQcRemotePrompt")
       : kind === "vcf"
         ? message("next.fileDetail.vcfQcRemotePrompt")
-        : message("next.fileDetail.cfastaRemotePrompt")
+        : kind === "hfasta"
+          ? message("next.fileDetail.hfastaRemotePrompt")
+          : message("next.fileDetail.cfastaRemotePrompt")
   );
 
   const latestJob = $derived(latestSavedJobForOp(results, op));
@@ -106,15 +123,13 @@
       })
     )
   );
-  const extraParams = $derived<Params | undefined>(
-    kind === "fastqc" && mate?.path && localPath(mate.path) ? { r2: mate.path } : undefined
-  );
+  const extraParams = $derived<Params | undefined>(qualityCardExtraParams(kind, mate));
   const scopeKey = $derived(`${person?.id ?? "unassigned"}:${inputFile.id}`);
   const calcState = $derived(calc ? calc.stateFor(op, scopeKey, inputFile.path) : undefined);
 
   const reportInfo = $derived.by(() => {
     if (!latestJob) return { facts: [] as readonly (readonly [string, string])[], hasReport: false };
-    const rows: [string, string][] = [];
+    const rows: [string, string, boolean?][] = [];
     if (kind === "fastqc") {
       const summary = extractFastqcSummary(latestJob, file.path ?? file.location);
       if (summary.totalSequences !== undefined) {
@@ -165,10 +180,13 @@
     if (summary.calledBases !== undefined) {
       rows.push([message("next.fileDetail.cfastaCalledBases"), formatNumber(summary.calledBases)]);
     }
-    if (summary.hetSnvs !== undefined) {
+    if (kind === "hfasta" && summary.unreadBases !== undefined) {
+      rows.push([message("next.fileDetail.hfastaUnreadBases"), formatNumber(summary.unreadBases)]);
+    }
+    if (kind === "cfasta" && summary.hetSnvs !== undefined) {
       rows.push([message("next.fileDetail.cfastaHetSnvs"), formatNumber(summary.hetSnvs)]);
     }
-    if (summary.sex) rows.push([message("next.microarrayStats.sex"), summary.sex]);
+    if (summary.sex) rows.push([message("next.microarrayStats.sex"), summary.sex, true]);
     if (summary.indexState) rows.push([message("next.fileDetail.cfastaIndexState"), summary.indexState]);
     if (summary.integrityIssues !== undefined && summary.integrityIssues > 0) {
       rows.push([message("next.fileDetail.cfastaIntegrityIssues"), formatNumber(summary.integrityIssues)]);
@@ -260,10 +278,12 @@
     {/if}
     {#if reportInfo.facts.length}
       <dl class="quality-facts">
-        {#each reportInfo.facts as [label, value] (label)}
+        {#each reportInfo.facts as [label, value, isSex] (label)}
           <div>
             <dt>{label}</dt>
-            <dd>{value}</dd>
+            <dd>
+              {#if isSex}<SexValue {value} />{:else}{value}{/if}
+            </dd>
           </div>
         {/each}
       </dl>

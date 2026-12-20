@@ -81,12 +81,12 @@
   const href = (task: TaskDefinition) => personTaskHref(task, person, [...sources, ...reads], preferred);
 
   function label(task: TaskDefinition) {
-    return task.id === "microarray" && exports ? "Make another export" : task.name;
+    return task.id === "microarray" && exports ? message("next.personTasks.makeAnotherExport") : task.name;
   }
 
   function note(task: TaskDefinition) {
-    if (task.id === "microarray" && transition) return "Use a currently available file";
-    if (task.id === "haplogroups" && yBlocked) return "mtDNA lineage and reference populations";
+    if (task.id === "microarray" && transition) return message("next.personTasks.useAvailableFile");
+    if (task.id === "haplogroups" && yBlocked) return message("next.personTasks.mtdnaAndReferencePopulations");
     return task.about;
   }
 </script>
@@ -119,7 +119,7 @@
   <div class="person-section-head">
     <h2>
       {callsOnly
-        ? "Do with this VCF"
+        ? message("next.personTasks.doWithVcf")
         : cfastaOnly
           ? message("next.personTasks.doWithCfasta")
           : microarrayOnly
@@ -129,7 +129,7 @@
                   : "next.personTasks.doWithMicroarray"
               )
             : reads.length && !sources.length && !blockedAlignment
-              ? "What you can do"
+              ? message("next.personTasks.whatYouCanDo")
               : text.doWithGenome}
     </h2>
   </div>
@@ -222,16 +222,21 @@
     {/if}
     {#if transition && !exports}
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-realign")}</p>
-      {@render item(jobHref(transition.id), "Follow the realign", "Use the new alignment once it’s verified", "genome")}
+      {@render item(
+        jobHref(transition.id),
+        message("next.personTasks.followRealign"),
+        message("next.personTasks.followRealignNote"),
+        "genome"
+      )}
     {:else if blockedAlignment}
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
       {#if !callsOnly && !exports}{@render afterFix(
           text.makeDna,
-          "Make microarray formats for genotyping services",
+          message("next.personTasks.makeDnaNote"),
           "microarray"
         )}{/if}
-      {@render afterFix("Call variants", "Make a VCF of where the genome differs", "vcf")}
-      {@render afterFix("Convert", "Make a BAM, CRAM or FASTQ", ArrowRightLeft)}
+      {@render afterFix(message("next.personTasks.callVariants"), message("next.personTasks.callVariantsNote"), "vcf")}
+      {@render afterFix(message("next.personTasks.convert"), message("next.personTasks.convertNote"), ArrowRightLeft)}
     {/if}
   </div>
   {#if showYUnavailable}

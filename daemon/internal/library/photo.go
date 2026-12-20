@@ -68,15 +68,6 @@ var (
 	heifBrands     = map[string]struct{}{"mif1": {}, "msf1": {}, "heim": {}, "heis": {}, "hevm": {}, "hevs": {}}
 )
 
-// LibraryAvatar matches PersonPhotoWire / LibraryAvatar in transport.py.
-type LibraryAvatar struct {
-	Path      string `json:"path"`
-	Mtime     int64  `json:"mtime"`
-	MediaType string `json:"media_type"`
-	ETag      string `json:"etag"`
-	Removable bool   `json:"removable"`
-}
-
 // Clone returns a copy of a.
 func (a *LibraryAvatar) Clone() *LibraryAvatar {
 	if a == nil {

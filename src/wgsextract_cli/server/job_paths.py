@@ -16,7 +16,7 @@ from wgsextract_cli.api._params import (
     output_directory_inputs,
     with_config_defaults,
 )
-from wgsextract_cli.api._ref_genomes import (
+from wgsextract_cli.api._specs.ref import (
     RefIndexParams,
 )
 from wgsextract_cli.core import read_scope
@@ -76,6 +76,7 @@ _GUIDED_RUN_PREFIXES = {
     "lineage/y-str": "ancestry",
     "reads/extract": "yfull",
     "consensus/cfasta": "cfasta",
+    "consensus/hfasta": "hfasta",
     "microarray/identify": "chip",
 }
 
@@ -608,7 +609,7 @@ def _inspect_writes_nothing(
         kind = detect_input_kind(raw_input)
     if kind in ("fastq", "vcf"):
         return True
-    if kind == "cfasta":
+    if kind in ("cfasta", "hfasta"):
         return (
             not params.get("detailed") and not params.get("verify_md5")
         ) or params.get("html") is False

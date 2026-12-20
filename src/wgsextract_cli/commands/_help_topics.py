@@ -39,7 +39,7 @@ PATH for each exact file you approve. A FASTA and its indexes are separate.
 Set up the reference library once, then check a FASTA if a command complains:
   wgsextract ref list
   wgsextract ref get hs38
-  wgsextract ref bootstrap
+  wgsextract data get bootstrap
   wgsextract ref check --ref hs38.fa
 """,
     ),
@@ -123,7 +123,9 @@ copy with DELETE /v1/working-copies/{id}.
   1       the command failed; the error says why
   2       usage error: an unknown command or option, or a bad value; nothing
           ran ('Did you mean ...?' suggests a fix)
-  3       a required external tool is missing ('wgsextract tools check')
+  3       a missing prerequisite was identified (tool, environment,
+          reference genome or public data). Some missing data still cause
+          exit 1. Use 'wgsextract tools needs --check' to check requirements.
   128+N   stopped by signal N (130 is Ctrl-C)
 
 With --json, the result document's exit_code and error.kind say the same

@@ -38,7 +38,7 @@ identically.
 - **Don't reuse v4's `reference/` folder as the reference library.** Its
   layout, the all-diploid `microarray/ploidy.txt`, the chains and the chip
   templates differ from what the CLI expects. Set up the current library with
-  `wgsextract ref bootstrap` (an explicit download) and the Reference Genomes
+  `wgsextract data get bootstrap` (an explicit download) and the Reference Genomes
   page, then check genomes with `wgsextract ref check`. A reference genome
   FASTA you already have can be reused; verify it first.
 - **Settings are not imported.** v4 kept a few values in `~/.wgsextract`
@@ -76,8 +76,8 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Y BAM; Y+MT BAM | BAM / CRAM: Extract & Transform: Y-only; Y and MT | `reads extract --region y`, `reads extract --region ymt` | No `chrY_KI270740v1_random` reads (#1184) |
 | Y+MT BAM for yFull | Tasks: yFull | `reads extract --region ymt --t2t` | New: on T2T CHM13 v2.0, realigned from other builds |
 | Y BAM (Poz) | BAM / CRAM: Extract & Transform | `reads extract --region y --poz` | |
-| Targeted Y VCF (yBrowse) | BAM / CRAM: Extract & Transform | `call y --ybrowse` | GRCh38; GRCh37 after `ref ybrowse --install --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
-| Y haplogroup (Yleaf) | BAM / CRAM: Analyze & Report: Run Yleaf | `lineage y` | Yleaf 4.1.6-derived engine; trees selectable |
+| Targeted Y VCF (yBrowse) | BAM / CRAM: Extract & Transform | `call y --ybrowse` | GRCh38; GRCh37 after `data get ybrowse --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
+| Y haplogroup (Yleaf) | BAM / CRAM: Analyze & Report: Run Yleaf | `lineage y` | Yleaf 4.1.9-derived engine; trees selectable |
 | mt haplogroup (Haplogrep) | BAM / CRAM: Analyze & Report: Run Mito Haplogrep | `lineage mt` | Haplogrep 3, not 2.4.0 |
 | Unmapped export | BAM / CRAM: Extract & Transform: Unmapped | `reads extract --region unmapped`, `--fastq` | Paired singletons kept as a separate output; the app always writes the FASTQs |
 | Unalign | BAM / CRAM: Extract & Transform: To FASTQ (Advanced) | `reads convert --to fastq` | |
@@ -94,12 +94,15 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 
 ## Working examples
 
+For these CRAM examples, install the matching reference first. Replace
+`/path/to/matching.fa` with the exact FASTA used to create the CRAM.
+
 Each line is checked against the CLI's parser by
 `tests/test_v4_differential.py`.
 
 ```sh
 # Stats and coverage
-wgsextract inspect --input sample.cram --detailed
+wgsextract inspect --input sample.cram --detailed --ref /path/to/matching.fa
 wgsextract qc coverage --input sample.cram --by exome_targets.bed
 wgsextract qc coverage --input sample.cram --wes
 
@@ -167,7 +170,7 @@ wgsextract call small --variants indel --input sample.cram --outdir new_outputs
 | Y and Y+MT BAMs keep `chrY_KI270740v1_random` reads on GRCh38 | Not kept; #1184 (reference-aware Y-associated contigs) |
 | Poz coverage bins | Supply the BED to `qc coverage --by`; `--poz` exists for Y extraction |
 | Header text export from the app, Save Window image, Finnish translation | Not available; `inspect build --header > header.sam` saves the header |
-| Haplogrep 2.4.0 / v4's Yleaf payload | Haplogrep 3 and a Yleaf 4.1.6-derived engine: haplogroups can differ, especially on older trees |
+| Haplogrep 2.4.0 / v4's Yleaf payload | Haplogrep 3 and a Yleaf 4.1.9-derived engine: haplogroups can differ, especially on older trees |
 
 Of the genealogy follow-ups from #994, #1185 (FTDNA VCF FILTER repair) and
 #1186 (GRCh37 targeted Y VCF) are done ([FTDNA VCF repair](ftdna-vcf-repair.md),

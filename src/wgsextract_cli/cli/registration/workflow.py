@@ -23,7 +23,7 @@ def register(
     )
     add_arguments(run_parser, WorkflowRunParams)
     handler = command_handler(
-        "wgsextract_cli.commands.analyze",
+        "wgsextract_cli.commands.workflow.run",
         "run_comprehensive",
         WorkflowRunParams,
         debug="debug",
@@ -46,6 +46,6 @@ def register(
     add_arguments(batch_parser, WorkflowBatchParams)
     batch_parser.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.analyze", "run_batch_gen", WorkflowBatchParams
+            "wgsextract_cli.commands.workflow.run", "run_batch_gen", WorkflowBatchParams
         )
     )

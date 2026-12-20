@@ -15,7 +15,7 @@ from scripts.installlab.oracle import EXPECTED_FAILURES, WORKLOAD_STEPS
 from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.commands._microarray.outputs import template_search_roots
+from wgsextract_cli.commands.microarray.outputs import template_search_roots
 from wgsextract_cli.core import config
 from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.microarray.templates import template_resource_paths
@@ -144,8 +144,10 @@ def test_workload_bootstrap_makes_vendor_templates_discoverable(
         "wgsextract_cli.core.reference_processing.download_bootstrap",
         download_bootstrap,
     )
-    api.ref.bootstrap(
-        api.RefBootstrapParams(ref=library, save_config=bootstrap.save_config)
+    api.data.get(
+        api.DataGetParams(
+            dataset="bootstrap", ref=library, save_config=bootstrap.save_config
+        )
     )
     config.reload_settings()
     roots = template_search_roots(str(microarray.ref), None)

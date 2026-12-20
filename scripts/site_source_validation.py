@@ -4,12 +4,99 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 FRONT_MATTER_DELIMITER = "---"
 KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+INSTALL_DOC_VERSION_ANCHOR = re.compile(
+    r"Published v(\d+\.\d+\.\d+) `install_windows\.bat`"
+)
+GUI_VERSION_ANCHOR = re.compile(
+    r"^### Current app and CLI: v(\d+\.\d+\.\d+)$", re.MULTILINE
+)
+PUBLISHED_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
+PUBLISHED_VERSION_FILES = (
+    "site_src/index.md",
+    "site_src/install.md",
+    "gui/site_src/index.md",
+    "gui/site_src/docs.md",
+    "gui/site_src/wgsextract.md",
+    "docs/installation.md",
+)
+# Check present-release claims, not historical statements such as "Since v0.6.6".
+PUBLISHED_VERSION_PATTERNS = (
+    PUBLISHED_VERSION_ANCHOR,
+    re.compile(
+        r"(?:WGS Extract CLI|WGSExtract(?: CLI)?(?: v6 Alpha)?|Published|"
+        r"For|Run|Start with|Download|Current app and CLI:)\s+\*{0,2}v(\d+\.\d+\.\d+)"
+    ),
+    re.compile(r"(?:installer shipped in|the) v(\d+\.\d+\.\d+) (?:installer|does)"),
+    re.compile(r"Current alpha release: <a\b[^>]*>v(\d+\.\d+\.\d+)</a>"),
+    re.compile(r"\[v(\d+\.\d+\.\d+) release notes\]"),
+    re.compile(
+        r"https://github\.com/WGSExtract/wgsextract-cli/releases/"
+        r"(?:tag|download)/v(\d+\.\d+\.\d+)"
+    ),
+    re.compile(r"(?:WGSExtract[_-]|wgsextract-)(\d+\.\d+\.\d+)[_-]"),
+)
+
+
+HISTORICAL_RELEASE_LINE = re.compile(
+    r"^\s*(?:Since v\d|Historical(?: note)?:|Releases v.* and earlier)",
+    re.IGNORECASE,
+)
+
+
+def published_version_matches(line: str) -> Iterator[re.Match[str]]:
+    """Match managed current claims; explicitly historical lines are not managed."""
+    if HISTORICAL_RELEASE_LINE.match(line):
+        return
+    for pattern in PUBLISHED_VERSION_PATTERNS:
+        yield from pattern.finditer(line)
+
+
+def validate_published_versions(root: Path) -> list[str]:
+    """Keep public release claims on the CLI home page's published-release pin.
+
+    The pin can lag pyproject.toml until publication has verified all assets.
+    Validation reads only local sources and never resolves GitHub's latest tag.
+    """
+    home = root / PUBLISHED_VERSION_FILES[0]
+    if not home.is_file():
+        return [f"{PUBLISHED_VERSION_FILES[0]}: missing published-release source"]
+    anchors = PUBLISHED_VERSION_ANCHOR.findall(home.read_text(encoding="utf-8"))
+    if len(anchors) != 1:
+        return [f"{PUBLISHED_VERSION_FILES[0]}: expected one current-release marker"]
+    published = anchors[0]
+    errors: list[str] = []
+    for relative in PUBLISHED_VERSION_FILES:
+        path = root / relative
+        if not path.is_file():
+            errors.append(f"{relative}: missing published-release page")
+            continue
+        text = path.read_text(encoding="utf-8")
+        if (
+            relative == "gui/site_src/docs.md"
+            and len(GUI_VERSION_ANCHOR.findall(text)) != 1
+        ):
+            errors.append(f"{relative}: expected one current app and CLI marker")
+        if (
+            relative == "docs/installation.md"
+            and len(INSTALL_DOC_VERSION_ANCHOR.findall(text)) != 1
+        ):
+            errors.append(
+                f"{relative}: expected one published Windows installer marker"
+            )
+        for number, line in enumerate(text.splitlines(), 1):
+            versions = {match[1] for match in published_version_matches(line)}
+            for version in sorted(versions - {published}):
+                errors.append(
+                    f"{relative}:{number}: published version v{version} disagrees with "
+                    f"site_src/index.md current release v{published}"
+                )
+    return errors
 
 
 @dataclass(frozen=True)

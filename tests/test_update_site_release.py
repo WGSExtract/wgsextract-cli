@@ -1,10 +1,15 @@
 """scripts/update_site_release.py updates public site links only when live release assets exist."""
 
 import importlib.util
+import os
+import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 CI_POLICY = True
 
@@ -20,6 +25,16 @@ GUI_BUILDER_FILES = [
     *(f"gui/scripts/{path.name}" for path in (ROOT / "gui/scripts").glob("site_*.py")),
 ]
 SITE_DIRS = ["site_src", "gui/site_src", "gui/site"]
+
+
+def run_validator(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(root / "scripts/validate_site_sources.py")],
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
 
 
 def _release_payload(
@@ -64,8 +79,80 @@ def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         shutil.copy2(ROOT / rel, dst)
     for rel in SITE_DIRS:
         shutil.copytree(ROOT / rel, tmp_path / rel)
+    for rel in (
+        "scripts/validate_site_sources.py",
+        "scripts/site_source_validation.py",
+    ):
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, dst)
+    (tmp_path / "scripts/__init__.py").touch()
+    (tmp_path / "docs").mkdir()
+    shutil.copy2(ROOT / "docs/installation.md", tmp_path / "docs/installation.md")
+    # Keep the promotion fixture at v0.15.0 regardless of the committed release.
+    # Normalize text directly so setup does not exercise the updater under test.
+    for sources in (
+        ("site_src/index.md", "site_src/install.md"),
+        ("docs/installation.md",),
+        (
+            "gui/site_src/index.md",
+            "gui/site_src/docs.md",
+            "gui/site_src/wgsextract.md",
+        ),
+    ):
+        home = (tmp_path / sources[0]).read_text(encoding="utf-8")
+        pattern = (
+            re.compile(r"Published v(\d+\.\d+\.\d+) `install_windows\.bat`")
+            if sources == ("docs/installation.md",)
+            else re.compile(r"v(\d+\.\d+\.\d+)")
+        )
+        current = pattern.search(home)
+        assert current is not None
+        for rel in sources:
+            path = tmp_path / rel
+            text = path.read_text(encoding="utf-8")
+            path.write_text(
+                "".join(
+                    line
+                    if line.startswith("Historical note:")
+                    else line.replace(current[1], "0.15.0")
+                    for line in text.splitlines(keepends=True)
+                ),
+                encoding="utf-8",
+            )
     monkeypatch.setattr(site_release, "ROOT", tmp_path)
     return tmp_path
+
+
+def test_2787_app_release_watch_updater_runs_from_sparse_checkout(
+    tmp_path: Path,
+) -> None:
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/app_release_watch.yml").read_text(encoding="utf-8")
+    )
+    checkout = workflow["jobs"]["main-site-check"]["steps"][0]["with"]
+    assert checkout["sparse-checkout-cone-mode"] is False
+    for relative in checkout["sparse-checkout"].splitlines():
+        destination = tmp_path / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, destination)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(tmp_path / "scripts/update_site_release.py"),
+            "--print-verified-tag",
+            "--help",
+        ],
+        cwd=tmp_path,
+        env={key: value for key, value in os.environ.items() if key != "PYTHONPATH"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "--print-verified-tag" in result.stdout
 
 
 def test_select_verified_version_keeps_previous_when_new_is_incomplete() -> None:
@@ -110,34 +197,65 @@ def test_select_verified_version_checks_live_urls() -> None:
 
 
 def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) -> None:
-    # Start clean at v0.15.0, then promote once v0.16.0 is verified.
-    changed = site_release.update_site_files(site_tree, "0.16.0", rebuild_gui_site=True)
-    assert len(changed) == 5
+    # Start clean at v0.16.1, then promote once v0.17.0 is verified.
+    changed = site_release.update_site_files(site_tree, "0.17.0", rebuild_gui_site=True)
+    assert len(changed) == 6
+    assert run_validator(site_tree).returncode == 0
     cli_home = (site_tree / "site_src/index.md").read_text(encoding="utf-8")
     cli_install = (site_tree / "site_src/install.md").read_text(encoding="utf-8")
     gui_home = (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8")
     gui_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
-    assert "The current release is [v0.16.0]" in cli_home
-    assert "WGS Extract CLI v0.16.0 uses Pixi" in cli_install
+    assert "The current release is [v0.17.0]" in cli_home
+    assert "WGS Extract CLI v0.17.0 uses Pixi" in cli_install
     assert "Since v0.6.6" in cli_install
+    install_doc = (site_tree / "docs/installation.md").read_text(encoding="utf-8")
+    assert "Published v0.17.0 `install_windows.bat`" in install_doc
+    assert "installer shipped in v0.17.0" not in install_doc
+    assert "Historical note: the v0.17.2 installer did not write" in install_doc
+    assert "Releases v0.6.5 and earlier" in install_doc
     expected_url = (
         "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
-        "v0.16.0/WGSExtract_0.16.0_x64-setup.exe"
+        "v0.17.0/WGSExtract_0.17.0_x64-setup.exe"
     )
     assert expected_url in gui_home
     assert expected_url in gui_html
 
     # Without allow_downgrade, public pages never move backwards.
-    assert site_release.update_site_files(site_tree, "0.15.0") == []
+    assert site_release.update_site_files(site_tree, "0.16.1") == []
 
-    # With allow_downgrade (--pin-to-verified), pages revert cleanly to v0.15.0.
+    # With allow_downgrade (--pin-to-verified), pages revert cleanly to v0.16.1.
     reverted = site_release.update_site_files(
-        site_tree, "0.15.0", allow_downgrade=True, rebuild_gui_site=True
+        site_tree, "0.16.1", allow_downgrade=True, rebuild_gui_site=True
     )
-    assert len(reverted) == 5
+    assert len(reverted) == 6
+    assert run_validator(site_tree).returncode == 0
+    assert "Published v0.16.1 `install_windows.bat`" in (
+        site_tree / "docs/installation.md"
+    ).read_text(encoding="utf-8")
     reverted_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
-    assert "v0.15.0/WGSExtract_0.15.0_x64-setup.exe" in reverted_html
-    assert "0.16.0" not in reverted_html
+    assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in reverted_html
+    assert "0.17.0" not in reverted_html
+
+
+def test_2787_update_site_files_does_not_partially_promote_without_install_marker(
+    site_tree: Path,
+) -> None:
+    install = site_tree / "docs/installation.md"
+    install.write_text("# Installation\n", encoding="utf-8")
+    paths = [
+        site_tree / relative
+        for relative in (
+            *site_release.CLI_SITE_FILES,
+            *site_release.GUI_SITE_FILES,
+            *site_release.INSTALL_DOC_FILES,
+        )
+    ]
+    before = {path: path.read_text(encoding="utf-8") for path in paths}
+
+    with pytest.raises(ValueError, match="exactly one current-release marker"):
+        site_release.update_site_files(site_tree, "0.17.0")
+
+    assert {path: path.read_text(encoding="utf-8") for path in paths} == before
 
 
 def test_main_refuses_unpublished_version_and_leaves_tree_unchanged(
@@ -147,9 +265,9 @@ def test_main_refuses_unpublished_version_and_leaves_tree_unchanged(
     monkeypatch.setattr(
         site_release,
         "fetch_releases",
-        lambda _repo: [_release_payload("0.15.0")],
+        lambda _repo: [_release_payload("0.16.1")],
     )
-    assert site_release.main(["--version", "0.16.0"]) == 1
+    assert site_release.main(["--version", "0.17.0"]) == 1
     assert (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8") == before
     assert not list(site_tree.rglob("*.sitebump"))
 
@@ -163,15 +281,94 @@ def test_main_from_github_prints_and_updates_only_complete_release(
         site_release,
         "fetch_releases",
         lambda _repo: [
-            _release_payload("0.16.0", omit=("WGSExtract_0.16.0_aarch64.dmg",)),
-            _release_payload("0.15.0"),
+            _release_payload("0.17.0", omit=("WGSExtract_0.17.0_aarch64.dmg",)),
+            _release_payload("0.16.1"),
         ],
     )
     assert site_release.main(["--from-github", "--print-verified-tag"]) == 0
-    assert capsys.readouterr().out.strip() == "v0.15.0"
+    assert capsys.readouterr().out.strip() == "v0.16.1"
 
-    # Pinning leaves files on v0.15.0 when v0.16.0 is incomplete.
+    # Pinning leaves files on v0.16.1 when v0.17.0 is incomplete.
     assert site_release.main(["--from-github", "--pin-to-verified"]) == 0
-    assert "v0.15.0/WGSExtract_0.15.0_x64-setup.exe" in (
+    assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in (
         site_tree / "gui/site_src/index.md"
     ).read_text(encoding="utf-8")
+
+
+def test_2787_promotion_does_not_attribute_old_launcher_limit_to_next_release(
+    site_tree: Path,
+) -> None:
+    site_release.update_site_files(site_tree, "99.0.0")
+
+    install = (site_tree / "docs/installation.md").read_text(encoding="utf-8")
+    assert "Published v99.0.0 `install_windows.bat`" in install
+    assert "installer shipped in v99.0.0 does not write" not in install
+    assert "Otherwise, run `pixi run wgsextract`" in install
+    cli_install = (site_tree / "site_src/install.md").read_text(encoding="utf-8")
+    assert "No user-scope `wgsextract.cmd` launcher." not in cli_install
+
+
+@pytest.mark.parametrize("version", ["0.14.0", "0.15.0"])
+def test_2787_promotion_preserves_historical_links_even_at_outgoing_pin(
+    site_tree: Path, version: str
+) -> None:
+    path = site_tree / "site_src/install.md"
+    history = (
+        f"Since v{version}, see [v{version} release notes]"
+        f"(https://github.com/WGSExtract/wgsextract-cli/releases/tag/v{version}).\n"
+    )
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write("\n" + history)
+
+    site_release.update_site_files(site_tree, "99.0.0")
+
+    assert history in path.read_text(encoding="utf-8")
+    assert run_validator(site_tree).returncode == 0
+
+
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_2787_promotion_rolls_back_and_cleans_staging_after_last_replace_fails(
+    site_tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    restore_fails: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    paths = [
+        site_tree / rel
+        for rel in (
+            "site_src/index.md",
+            "site_src/install.md",
+            "gui/site_src/index.md",
+            "gui/site_src/docs.md",
+            "gui/site_src/wgsextract.md",
+            "docs/installation.md",
+        )
+    ]
+    before = {path: path.read_text(encoding="utf-8") for path in paths}
+    replace = Path.replace
+    write_text = Path.write_text
+    replaced: list[Path] = []
+
+    def fail_last_replace(source: Path, destination: Path) -> Path:
+        if destination == paths[-1]:
+            assert len(replaced) == 5
+            raise OSError("installation replacement failed")
+        replaced.append(destination)
+        return replace(source, destination)
+
+    def fail_first_restore(path: Path, text: str, **kwargs: object) -> int:
+        if restore_fails and path == paths[0]:
+            raise OSError("restoration failed")
+        return write_text(path, text, **kwargs)
+
+    monkeypatch.setattr(Path, "replace", fail_last_replace)
+    monkeypatch.setattr(Path, "write_text", fail_first_restore)
+
+    with pytest.raises(OSError, match="installation replacement failed"):
+        site_release.update_site_files(site_tree, "99.0.0")
+
+    for path in paths[1:] if restore_fails else paths:
+        assert path.read_text(encoding="utf-8") == before[path]
+    assert not list(site_tree.rglob("*.sitebump"))
+    if restore_fails:
+        assert "Could not restore" in capsys.readouterr().err

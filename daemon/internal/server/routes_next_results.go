@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	wgseFP1BlockBytes = 1 << 20 // 1 MiB matching batch-result-current.ts
+	wgseFP1BlockBytes = 1 << 20 // 1 MiB block size for wgse-fp1 sampling
 )
 
 var (
@@ -724,9 +724,6 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 		}
 		writeJobsError(w, err, jobServerErrorShape)
 		return
-	}
-	if !local {
-		outcome = projectSavedArtifactForRemote("coverage", outcome)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, outcome)

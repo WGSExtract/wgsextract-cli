@@ -49,7 +49,7 @@ class ArtifactIndex:
 def candidate_index_paths(path: str | os.PathLike[str], kind: str) -> tuple[Path, ...]:
     """Candidate index paths a reader may probe, in htslib's order."""
     file = Path(path)
-    if kind == "cfasta":
+    if kind in ("cfasta", "hfasta"):
         candidates = [Path(f"{file}.fai")]
         if file.name.lower().endswith((".gz", ".bgz")):
             candidates.append(Path(f"{file}.gzi"))
@@ -75,7 +75,7 @@ def index_paths(path: str | os.PathLike[str], kind: str) -> list[str]:
     from wgsextract_cli.core import read_scope
 
     file = Path(path)
-    if kind == "cfasta":
+    if kind in ("cfasta", "hfasta"):
         candidate = Path(f"{file}.fai")
         if read_scope.may_follow(candidate) and candidate.is_file():
             return [str(candidate)]

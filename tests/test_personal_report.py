@@ -613,7 +613,7 @@ def _phased_mutyh_report(
         else:
             clinvar = clinvar_file
         if reference is None:
-            from tests.htslib_helpers import reference_for_vcf
+            from tests.reference_fixture_helpers import reference_for_vcf
 
             reference = reference_for_vcf(tmp_path / "ref.fa.gz", vcf, clinvar)
         code, log = _cli("annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,

@@ -205,9 +205,9 @@ Correctness, S, verified.
 
 Performance, S per site, read (not timed).
 
-- `commands/bam.py:266-267`: the `samtools view` stage has no thread option;
+- `commands/reads/files.py:266-267`: the `samtools view` stage has no thread option;
   `:285` and `:313-314` index afterwards.
-- `commands/bam.py:638-643`: with sambamba installed, `to-bam` views then
+- `commands/reads/files.py:638-643`: with sambamba installed, `to-bam` views then
   indexes; the other branch already writes the index while it writes.
 - Same pattern: `commands/alignment/gpu.py:197-216`,
   `commands/alignment/backends.py:300-318`,
@@ -402,8 +402,8 @@ Engineering, M, read.
 - Action names are string literals in `plan_helper.py:1501`, in Go's
   requests and in `daemon/internal/jobs/preflight_pool.go:39`. An action
   missing from the Go list silently loses its retry.
-- Test files named after review rounds (`review_p3s1_server_test.go` and ten
-  others) are hard to find by behaviour.
+- Review-round test filenames were replaced by behaviour/source names in #2840
+  (for example, `remote_library_roots_etag_test.go`).
 
 ## Desktop app (`gui/`)
 

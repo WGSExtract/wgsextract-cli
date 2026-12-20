@@ -7,7 +7,7 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.commands.info.render import render_info
+from wgsextract_cli.commands.inspect.render import render_info
 from wgsextract_cli.core.alignment import health as health_module
 from wgsextract_cli.core.alignment.health import alignment_health, warn_about_alignment
 

@@ -12,7 +12,7 @@ from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.raw._io import peek_cfa_header
-from wgsextract_cli.core.raw.reader import infer_cfasta_build
+from wgsextract_cli.core.raw.reader import infer_cfasta_build, is_hfasta_path
 from wgsextract_cli.core.ref_library.bounded import read_bounded_fai
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -36,7 +36,10 @@ def check_cfasta(
     make_diagnostic: Callable[..., Diagnostic],
     reference_check: Callable[..., list[Diagnostic]],
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
-    """Inspect a ``.cfa`` / ``.cfa.gz`` input cheaply without scanning sequences."""
+    """Inspect a ``.cfa`` / ``.hfna`` input cheaply without scanning sequences."""
+    is_hfasta = is_hfasta_path(path)
+    kind_label = "hFASTA" if is_hfasta else "cFASTA"
+    kind_word = "haploid" if is_hfasta else "consensus"
     header_obj = peek_cfa_header(path)
     if header_obj is None:
         return (
@@ -44,7 +47,7 @@ def check_cfasta(
                 make_diagnostic(
                     "cfasta_header_unreadable",
                     field,
-                    "The consensus FASTA header could not be read.",
+                    f"The {kind_word} FASTA header could not be read.",
                     path=path,
                     severity="error",
                 )
@@ -64,12 +67,14 @@ def check_cfasta(
             make_diagnostic(
                 "cfasta_not_bgzf",
                 field,
-                "Plain gzipped cFASTA cannot be indexed for random access; recompress with bgzip for faster queries.",
+                f"Plain gzipped {kind_label} cannot be indexed for random access; recompress with bgzip for faster queries.",
                 path=path,
             )
         )
     lengths: dict[str, int] = {}
-    found_indexes = index_paths(path, "cfasta") if indexable else ()
+    found_indexes = (
+        index_paths(path, "hfasta" if is_hfasta else "cfasta") if indexable else ()
+    )
     if indexable:
         try:
             src_mtime = path.stat().st_mtime_ns
@@ -87,7 +92,7 @@ def check_cfasta(
                 make_diagnostic(
                     "index_missing",
                     field,
-                    "No usable .fai/.gzi index was found alongside the cFASTA; sequential reading will be used.",
+                    f"No usable .fai/.gzi index was found alongside the {kind_label}; sequential reading will be used.",
                     path=path,
                 )
             )
@@ -101,7 +106,7 @@ def check_cfasta(
                         make_diagnostic(
                             "index_stale",
                             field,
-                            "The cFASTA index is older than the input file.",
+                            f"The {kind_label} index is older than the input file.",
                             path=path,
                         )
                     )

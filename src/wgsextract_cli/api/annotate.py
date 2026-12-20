@@ -24,27 +24,46 @@ reference library's build, else the VCF's contigs. See docs/vep-engines.md.
 
 from __future__ import annotations
 
-from wgsextract_cli.core.results import CommandResult
-
-from ._runtime import CancelToken, ProgressCallback, execute
-from ._specs.vep import AnnotateVepParams as AnnotateVepParams
-from ._specs.vep import engine_param as engine_param
-from .vcf_specs.annotations import (
+from wgsextract_cli.api._runtime import CancelToken, ProgressCallback, execute
+from wgsextract_cli.api._specs.annotate import (
     AnnotateAlphamissenseParams as AnnotateAlphamissenseParams,
 )
-from .vcf_specs.annotations import AnnotateCaddParams as AnnotateCaddParams
-from .vcf_specs.annotations import AnnotateChainParams as AnnotateChainParams
-from .vcf_specs.annotations import AnnotateClinvarParams as AnnotateClinvarParams
-from .vcf_specs.annotations import AnnotateGerpParams as AnnotateGerpParams
-from .vcf_specs.annotations import AnnotateGnomadParams as AnnotateGnomadParams
-from .vcf_specs.annotations import AnnotateGnomadSvParams as AnnotateGnomadSvParams
-from .vcf_specs.annotations import AnnotateGtexParams as AnnotateGtexParams
-from .vcf_specs.annotations import AnnotatePharmgkbParams as AnnotatePharmgkbParams
-from .vcf_specs.annotations import AnnotatePhylopParams as AnnotatePhylopParams
-from .vcf_specs.annotations import AnnotateRegulatoryParams as AnnotateRegulatoryParams
-from .vcf_specs.annotations import AnnotateRevelParams as AnnotateRevelParams
-from .vcf_specs.annotations import AnnotateSpliceaiParams as AnnotateSpliceaiParams
-from .vcf_specs.files import AnnotateCustomParams as AnnotateCustomParams
+from wgsextract_cli.api._specs.annotate import AnnotateCaddParams as AnnotateCaddParams
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateChainParams as AnnotateChainParams,
+)
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateClinvarParams as AnnotateClinvarParams,
+)
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateCustomParams as AnnotateCustomParams,
+)
+from wgsextract_cli.api._specs.annotate import AnnotateGerpParams as AnnotateGerpParams
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateGnomadParams as AnnotateGnomadParams,
+)
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateGnomadSvParams as AnnotateGnomadSvParams,
+)
+from wgsextract_cli.api._specs.annotate import AnnotateGtexParams as AnnotateGtexParams
+from wgsextract_cli.api._specs.annotate import (
+    AnnotatePharmgkbParams as AnnotatePharmgkbParams,
+)
+from wgsextract_cli.api._specs.annotate import (
+    AnnotatePhylopParams as AnnotatePhylopParams,
+)
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateRegulatoryParams as AnnotateRegulatoryParams,
+)
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateRevelParams as AnnotateRevelParams,
+)
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateSpliceaiParams as AnnotateSpliceaiParams,
+)
+from wgsextract_cli.api._specs.annotate import AnnotateVepParams as AnnotateVepParams
+from wgsextract_cli.api._vep_shared import engine_param as engine_param
+from wgsextract_cli.core.results import CommandResult
 
 # Keep the public helper in the generated API reference.
 engine_param.__module__ = __name__
@@ -58,7 +77,7 @@ def custom(
     check: bool = True,
 ) -> CommandResult:
     """Annotate; output role ``annotated``, with the record count in its metrics."""
-    from wgsextract_cli.commands.vcf.basic import run_annotate
+    from wgsextract_cli.commands.annotate.custom import run_annotate
 
     return execute(params, run_annotate, progress=progress, cancel=cancel, check=check)
 

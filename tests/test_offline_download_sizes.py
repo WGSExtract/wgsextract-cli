@@ -10,43 +10,19 @@ import pytest
 from tests.network_helpers import blocked_network as blocked_network
 from wgsextract_cli import api
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._ref_genomes import (
-    RefGetParams,
-    RefListParams,
-)
-from wgsextract_cli.api._ref_resources import (
-    RefAlphamissenseParams,
-    RefCaddParams,
-    RefClinvarParams,
-    RefDbsnpParams,
-    RefGerpParams,
-    RefGnomadParams,
-    RefGtexParams,
-    RefPharmgkbParams,
-    RefPhylopParams,
-    RefRevelParams,
-    RefSpliceaiParams,
-)
-from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
 from wgsextract_cli.api._specs._examples_catalog import (
     COLLECTION_DIR,
     EXAMPLES,
     PINNED_EXAMPLE_FILE_SIZES,
 )
+from wgsextract_cli.api._specs.annotate import AnnotatePharmgkbParams
+from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.library import LibraryExamplesParams
 from wgsextract_cli.api._specs.ref import (
-    RefAadrParams,
-    RefAncestryParams,
-    RefBootstrapParams,
-    RefCytobandsParams,
-    RefGeneMapParams,
-    RefHaplogrepParams,
-    RefRegulatoryParams,
-    RefYleafParams,
+    RefGetParams,
+    RefListParams,
 )
-from wgsextract_cli.api._specs.vep import VepDownloadParams
-from wgsextract_cli.api.vcf_specs.annotations import AnnotatePharmgkbParams
 from wgsextract_cli.core import (
     aadr_resources,
     ancestry_reference,
@@ -170,29 +146,29 @@ def test_pinned_reference_resources_report_offline_download_sizes(
 
     exact_cases: list[tuple[Params, int]] = [
         (
-            RefDbsnpParams(ref=tmp_path),
+            DataGetParams(dataset="dbsnp", ref=tmp_path),
             sum(dbsnp_paths.DBSNP_SIZES.values()),
         ),
         (
-            RefDbsnpParams(build="hg38", ref=tmp_path),
+            DataGetParams(dataset="dbsnp", build="hg38", ref=tmp_path),
             dbsnp_paths.DBSNP_SIZES[dbsnp_paths.DBSNP_SOURCES["hg38"][0]]
             + dbsnp_paths.DBSNP_SIZES[f"{dbsnp_paths.DBSNP_SOURCES['hg38'][0]}.tbi"],
         ),
         (
-            RefDbsnpParams(build="hg19", ref=tmp_path),
+            DataGetParams(dataset="dbsnp", build="hg19", ref=tmp_path),
             dbsnp_paths.DBSNP_SIZES[dbsnp_paths.DBSNP_SOURCES["hg19"][0]]
             + dbsnp_paths.DBSNP_SIZES[f"{dbsnp_paths.DBSNP_SOURCES['hg19'][0]}.tbi"],
         ),
         (
-            RefCytobandsParams(build="hg38", download=True, ref=tmp_path),
+            DataGetParams(dataset="cytobands", build="hg38", ref=tmp_path),
             cytobands.CYTOBAND_SIZES[cytobands.CYTOBAND_SOURCES["hg38"][0]],
         ),
         (
-            RefCytobandsParams(build="hg19", download=True, ref=tmp_path),
+            DataGetParams(dataset="cytobands", build="hg19", ref=tmp_path),
             cytobands.CYTOBAND_SIZES[cytobands.CYTOBAND_SOURCES["hg19"][0]],
         ),
         (
-            RefAadrParams(ref=tmp_path),
+            DataGetParams(dataset="aadr", ref=tmp_path),
             aadr_resources.AADR_2M_SIZE,
         ),
         (
@@ -208,22 +184,22 @@ def test_pinned_reference_resources_report_offline_download_sizes(
 
     # All mirror-manifested and manifest-pinned resources remain positive offline.
     for params in (
-        RefBootstrapParams(ref=tmp_path),
-        RefGeneMapParams(ref=tmp_path),
-        RefAncestryParams(ref=tmp_path),
-        RefClinvarParams(ref=tmp_path),
-        RefRevelParams(ref=tmp_path),
-        RefGnomadParams(download=True, release="2.1.1", ref=tmp_path),
-        RefGnomadParams(download=True, release="4.1", ref=tmp_path),
-        RefCaddParams(build="hg38", ref=tmp_path),
-        RefGerpParams(build="hg38", ref=tmp_path),
-        RefPhylopParams(build="hg38", ref=tmp_path),
-        RefSpliceaiParams(ref=tmp_path),
-        RefAlphamissenseParams(ref=tmp_path),
-        RefGtexParams(download=True, ref=tmp_path),
-        RefRegulatoryParams(download=True, ref=tmp_path),
-        RefYleafParams(ref=tmp_path),
-        RefHaplogrepParams(ref=tmp_path),
+        DataGetParams(dataset="bootstrap", ref=tmp_path),
+        DataGetParams(dataset="gene-map", ref=tmp_path),
+        DataGetParams(dataset="ancestry", ref=tmp_path),
+        DataGetParams(dataset="clinvar", ref=tmp_path),
+        DataGetParams(dataset="revel", ref=tmp_path),
+        DataGetParams(dataset="gnomad", release="2.1.1", ref=tmp_path),
+        DataGetParams(dataset="gnomad", release="4.1", ref=tmp_path),
+        DataGetParams(dataset="cadd", build="hg38", ref=tmp_path),
+        DataGetParams(dataset="gerp", build="hg38", ref=tmp_path),
+        DataGetParams(dataset="phylop", build="hg38", ref=tmp_path),
+        DataGetParams(dataset="spliceai", ref=tmp_path),
+        DataGetParams(dataset="alphamissense", ref=tmp_path),
+        DataGetParams(dataset="gtex", ref=tmp_path),
+        DataGetParams(dataset="regulatory", ref=tmp_path),
+        DataGetParams(dataset="yleaf", ref=tmp_path),
+        DataGetParams(dataset="haplogrep", ref=tmp_path),
     ):
         plan = public_download_plan(params, guard)
         assert isinstance(plan["download_bytes"], int) and plan["download_bytes"] > 0, (
@@ -237,10 +213,14 @@ def test_mutable_unpinned_resources_stay_unknown_offline(
 ) -> None:
     guard = PathGuard([tmp_path])
     for params in (
-        RefYbrowseParams(ref=tmp_path),
-        RefPharmgkbParams(ref=tmp_path),
-        VepDownloadParams(assembly="GRCh38", engine="vep-rs", vep_cache=tmp_path),
-        VepDownloadParams(assembly="GRCh38", engine="ensembl", vep_cache=tmp_path),
+        DataGetParams(dataset="ybrowse", ref=tmp_path),
+        DataGetParams(dataset="pharmgkb", ref=tmp_path),
+        DataGetParams(
+            dataset="vep", assembly="GRCh38", engine="vep-rs", vep_cache=tmp_path
+        ),
+        DataGetParams(
+            dataset="vep", assembly="GRCh38", engine="ensembl", vep_cache=tmp_path
+        ),
     ):
         plan = public_download_plan(params, guard)
         assert plan["download_bytes"] is None, params.COMMAND

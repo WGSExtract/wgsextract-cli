@@ -32,9 +32,9 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
-from wgsextract_cli.commands import align
 from wgsextract_cli.commands._extract_helpers import alignments_to_fastq
-from wgsextract_cli.commands.align import AlignJob
+from wgsextract_cli.commands.reads import align
+from wgsextract_cli.commands.reads.align import AlignJob
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.cram_staging import cram_version, needs_cram30
@@ -1261,3 +1261,74 @@ def test_2642_streamed_realignment_allocates_unified_thread_budget(tmp_path):
                     1 if duplicates == "samblaster" else 0
                 )
             assert upstream_eff + mapper_t + downstream_eff <= budget
+
+
+@needs_tools("minimap2", "samtools")
+def test_2787_reads_align_dry_run_and_step_resume(tmp_path):
+    from wgsextract_cli import api
+
+    rng = random.Random(2787)
+    seq = "".join(rng.choices("ACGT", k=1200))
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": seq})
+    r1 = tmp_path / "sample_R1.fastq"
+    r2 = tmp_path / "sample_R2.fastq"
+    write_read_pairs(seq, r1, r2, range(0, 700, 100))
+
+    dry_dir = tmp_path / "dry_out"
+    dry = api.reads.align(
+        api.ReadsAlignParams(
+            r1=r1,
+            r2=r2,
+            ref=ref,
+            outdir=dry_dir,
+            aligner="minimap2",
+            platform="illumina",
+            dry_run=True,
+        )
+    )
+    assert dry.exit_code == 0
+    assert dry.details["dry_run"] is True
+    assert dry.details["aligner"] == "minimap2"
+    assert not any(Path(path).exists() for path in dry.details["outputs"])
+    assert not list(dry_dir.glob("*.bam*"))
+    assert not list(dry_dir.glob("*.steps.json"))
+
+    out_dir = tmp_path / "run_out"
+    params = api.ReadsAlignParams(
+        r1=r1,
+        r2=r2,
+        ref=ref,
+        outdir=out_dir,
+        aligner="minimap2",
+        platform="illumina",
+        threads=1,
+    )
+    first = api.reads.align(params)
+    assert first.exit_code == 0
+    aligned = Path(dry.details["outputs"][0].replace("dry_out", "run_out"))
+    journal = Path(f"{aligned}.steps.json")
+    assert aligned.is_file()
+    assert journal.is_file()
+    first_mtime = aligned.stat().st_mtime_ns
+
+    # Second run skips completed align + index steps via the step journal.
+    resumed = api.reads.align(params)
+    assert resumed.exit_code == 0
+    assert aligned.stat().st_mtime_ns == first_mtime
+
+    # --force-step align re-runs the align step.
+    forced = api.reads.align(
+        api.ReadsAlignParams(
+            r1=r1,
+            r2=r2,
+            ref=ref,
+            outdir=out_dir,
+            aligner="minimap2",
+            platform="illumina",
+            threads=1,
+            force_steps=("align",),
+        )
+    )
+    assert forced.exit_code == 0
+    assert aligned.stat().st_mtime_ns >= first_mtime
+    assert journal.is_file()

@@ -1,0 +1,191 @@
+# Internal task-module migration
+
+Public task names and typed API facades have already shipped. This inventory
+tracks internal implementation paths for
+[#2836 (remaining command-module moves)](https://github.com/WGSExtract/wgsextract-cli/issues/2836),
+without adding public aliases or changing command behavior. The historical
+[command-name crosswalk](command-name-changes.md) covers public names separately.
+
+## Moved single-domain implementations
+
+| Task | Implementation modules |
+| --- | --- |
+| Reads | `commands/reads/align.py`, `realign.py`, `basecall.py`, `pet.py`, `files.py`, `fastq.py`, `fastq_sets.py`, `_merge.py`, `_ubam.py` |
+| Workflow | `commands/workflow/run.py`, `_results.py`, `_sample.py`, `_types.py`, `_workflows.py` |
+| Tools | `commands/tools/manage.py`, `_status.py` |
+| Library | `commands/library/manage.py`, `facts.py`, `examples.py` |
+| Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
+| Consensus | `commands/consensus/compare.py`, `phase.py` |
+| Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
+| Microarray | `commands/microarray/` (make, identify, compare, merge, liftover and VCF export, with combined-kit, CHM13, output and reuse mechanics) |
+| Lookup | `commands/lookup/variant.py`, `gene.py` |
+| Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
+
+Imports, lazy registration targets, generator inputs, test monkeypatch targets,
+and platform-selection paths use these destinations. The public `api.reads`,
+`api.workflow`, `api.tools`, `api.library`, `api.consensus` and `api.inspect`
+facades retain their names and parameter exports. The `api.dev.benchmark` facade
+and `dev benchmark` CLI retain their parameters and dispatch to
+`commands/dev/benchmark/runner.py`. Benchmark subprocess setup retains its
+package-directory lookup and loaded execution-module overrides.
+
+## Split mixed-domain implementations
+
+| Boundary | Implementation modules |
+| --- | --- |
+| Inspection and coverage QC | `commands/inspect/` owns inspection; `commands/qc/coverage.py`, `bins.py` and `targets.py` own coverage entrypoints and reports. `inspect/runner.py` retains the shared alignment setup and reporting workflow, and `inspect/render.py` retains shared rendering and coverage-sampling mechanics without duplication. |
+| Read extraction | `commands/reads/extract.py` owns extraction and subset runners; `commands/reads/region.py` owns regional BAM/VCF/FASTA exports with `_locus.py`, `_poz.py`, `_ybrowse.py` and `_yfull.py` beside it. |
+| Regional calling and consensus | `commands/call/extract.py` owns mitochondrial/Y calls; `commands/consensus/mt.py` owns mitochondrial consensus. `commands/_extract_common.py` retains shared setup, regional extraction, publication and haploid calling mechanics; `commands/_extract_helpers.py` retains alignment/FASTQ staging helpers. |
+| Read-name repair | `commands/reads/repair.py` owns SAM stdin and BAM/CRAM file runners. |
+| VCF repair | `commands/vcf/repair_ftdna.py` owns FTDNA stdin and VCF/BCF file runners; `commands/vcf/_ftdna.py` holds FILTER rewriting beside generic `commands/vcf/repair.py`. |
+| Shared repair mechanics | `commands/_repair_common.py` retains staging/publication, result recording, pipe-mode JSON checks and subprocess error tails without either task runner. |
+| Report workflows | `commands/report/hirisplex.py` owns the local HIrisPlex-S export; `commands/report/make.py` and `commands/report/diff.py` own report creation and semantic comparison. |
+| Small-variant callers | `commands/call/gatk.py` and `freebayes.py` own their runners; `gatk_scatter.py` and `_gatk_gather.py` retain GATK scatter and bounded gathering beside the GATK runner. `commands/call/setup.py` owns shared setup, reference staging and record publication used by other callers; `bcftools.py` owns small-variant calling, `commands/annotate/custom.py` owns custom annotation, and `commands/vcf/inputs.py` owns VCF input dispatch; VCF naming, ploidy partitioning and contig-calling mechanics remain format helpers without duplication. |
+| Clair3 ONNX | `commands/call/clair3_onnx.py` owns tensor inference; `commands/tools/model_clair3_onnx.py` owns model export. `commands/_clair3_onnx_common.py` retains shared validation and isolated worker execution. |
+
+`BedTarget` now lives in `commands/qc/targets.py`; its former defining module
+`commands/info/targets.py` retains an import-only pickle compatibility export.
+No parameter declarations moved in the inspect/QC split.
+
+Microarray identification and gene lookup now live beside their task runners,
+without module/package shadowing. The public microarray and lookup facades and
+CLI invocations are unchanged. `Unit` lives in `commands/microarray/reuse.py`;
+`commands/_microarray/reuse.py` retains its import-only pickle export.
+All moved runner annotations retain runtime bindings.
+
+Extraction CLI registration, API runner imports and reference-checksum probes use the task-owned modules. No public parameter declarations moved; shared helper classes retain their defining module and runtime annotation bindings.
+
+Both stdin pipelines and the public `api.reads.repair` / `api.vcf.repair`
+facades are unchanged. Static selector dependencies follow the updated imports
+and lazy registration targets; repair and report have no separate platform override maps.
+The report CLI and `api.report` facades retain their existing invocations,
+parameter types and behavior. The ONNX CLI and `api.call` / `api.tools` facades
+also retain their invocations and parameter types; ARM64 platform selection
+tracks both task runners and their shared support module.
+
+## Split private parameter declarations
+
+Extraction fields live in `api/_specs/reads/extract.py`, `api/_specs/call.py`
+and `api/_specs/consensus.py`, matching reads extraction, mitochondrial/Y
+calling and mitochondrial consensus. `api/_specs/_extract_common.py` retains
+the shared alignment fields and Y-contig selection mechanics.
+
+Clair3 ONNX calling and model-export parameters live in
+`api/_specs/call_clair3_onnx.py` and `api/_specs/tools_model_clair3_onnx.py`;
+`api/_specs/_clair3_onnx_common.py` retains their shared stage field. The
+separate ONNX modules preserve evaluated annotations. Public parameter exports
+and field definitions are unchanged. Root lazy exports, CLI registration, server spec-only loaders and
+the ONNX workflow path filters use the task-owned declarations.
+
+Calling declarations formerly in `api/vcf_specs/calling.py` now live in
+`api/_specs/call_variants.py`, including `CallImputeParams` from the file specs.
+Annotation declarations formerly in `api/vcf_specs/annotations.py` now live
+in `api/_specs/annotate.py`, including `AnnotateCustomParams` from the file
+specs. `ConsensusApplyParams` and its haplotype choices live in the existing
+`api/_specs/consensus.py`. Shared VCF field factories remain in
+`api/vcf_specs/shared.py`; VCF file handling, comparison and site-evidence
+specs remain under their format name. All moved declarations retain their
+postponed annotation representations and runtime constructor type bindings.
+Public facades, root lazy exports, CLI registration and server spec-only
+loaders use the task-owned declarations. No workflow path filter or explicit
+platform-selector entry referred to these retired spec paths.
+
+Part 13 is complete: reference parameters live in `api/_specs/ref.py`, with
+shared library mechanics in `api/_specs/_ref_library.py`. Public facades, CLI
+registration, server spec-only loaders and reference consumers use these
+modules. The former `api/_ref_genomes.py` and `api/_ref_library.py` retain
+import-only pickle compatibility exports; runtime annotations still resolve.
+
+Parts 12–16 are complete: small-variant callers and custom annotation (12),
+reference parameter declarations (13), private server read conversion (14),
+VEP data resources (15), and the ACMG, cytoband, GTEx and regulatory dataset
+runners (16).
+
+## Remaining internal work
+
+These are not claimed complete by the single-domain move. They need a separate
+split or move with import, API, selection and regeneration checks:
+
+| Current implementation | Task destination or boundary still to extract |
+| --- | --- |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
+| `commands/ref/` dataset implementations | Separate remaining reference genomes from data resources; retain shared dataset support. VEP, ACMG, cytoband, GTEx and regulatory resources are split. |
+
+Format names such as BAM, FASTQ and VCF remain valid for actual file-format
+helpers; only retired task/domain ownership needs changing. Internal function
+names and message-catalog keys have not been renamed merely for spelling.
+The saved-name table remains solely in the one-time migration module; its
+version and rewriting behavior are unchanged.
+
+The GATK/FreeBayes split changes no public classes or parameter declarations,
+so it introduces no new former-module pickle exports. Runtime parameter
+bindings, scatter helper script lookup and function-local imports are preserved.
+
+The mixed VCF basic module now contains only import-only former-definition
+lookups for pickle compatibility. Caller setup and custom annotation retain
+runtime annotation bindings; CLI and API imports use the task-owned runners.
+
+Part 14 is complete: private server read-conversion operations live in
+`api/_server_reads.py`, with
+job parameters in `api/_specs/_server_reads.py`. Server runner discovery,
+spec-only loaders and path checks use these modules. The existing
+`bam/verify-conversion` and `bam/remove-source` operation names, validation and
+removal confirmation behavior are unchanged. Former `_server_bam` modules
+retain import-only class and function exports for pickle compatibility; runtime
+annotations still resolve in the task-owned modules.
+
+## Part 17: VCF specification boundary complete
+
+The `api/vcf_specs/` inventory row is closed. The package now owns VCF-format
+parameter declarations and reusable field helpers, not the retired calling,
+annotation or consensus task implementations. No further module move is needed.
+
+| Module | Ownership evidence | Decision |
+| --- | --- | --- |
+| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#original-181-commands) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
+| [`compare.py`](../src/wgsextract_cli/api/vcf_specs/compare.py) | `VcfCompareParams.COMMAND` is `vcf compare`; inputs are labelled local VCF, gVCF or BCF callsets. It selects normalized alleles and concordance/partition outputs, not consensus sequences. | Retain VCF comparison, as the crosswalk requires; do not move it to `consensus`. |
+| [`site_evidence.py`](../src/wgsextract_cli/api/vcf_specs/site_evidence.py) | `VcfSiteEvidenceParams.COMMAND` is `vcf site-evidence`. It accepts a sites file and either alignment or gVCF evidence, and reports SNP evidence without assigning genotypes. | Retain site evidence beside VCF operations; accepting reads does not make this a variant caller. |
+| [`shared.py`](../src/wgsextract_cli/api/vcf_specs/shared.py) | Provides VCF input/output fields, resource/score/region field factories and reference-evidence choices. Consumers include task-owned calling, annotation and consensus specs, plus QC and health specs. Caller-specific region parsers and `_AnnotatorParams` are reusable field mechanics, not concrete command declarations or runners. | Retain shared mechanics without duplicating them into task modules. |
+| [`calling.py`](../src/wgsextract_cli/api/vcf_specs/calling.py), [`annotations.py`](../src/wgsextract_cli/api/vcf_specs/annotations.py) | Contain only a docstring and import-only former-definition exports from `api/_specs/call_variants.py` and `api/_specs/annotate.py`. `files.py` likewise imports the former `CallImputeParams`, `AnnotateCustomParams` and `ConsensusApplyParams` definitions. | Retain pickle compatibility lookups, not task implementations. |
+| [`__init__.py`](../src/wgsextract_cli/api/vcf_specs/__init__.py) | Contains only the package docstring; it neither registers commands nor imports task implementations. | Retain the lightweight format-helper package. |
+
+The public [`api.vcf`](../src/wgsextract_cli/api/vcf.py) facade and
+[`cli/registration/vcf.py`](../src/wgsextract_cli/cli/registration/vcf.py) use
+these VCF declarations. Concrete calling, annotation and consensus declarations
+remain in `api/_specs/call_variants.py`, `api/_specs/annotate.py` and
+`api/_specs/consensus.py`, consumed by their own public facades and registrations.
+The existing `test_task_parameter_pickle_compatibility` tests cover the
+former-definition imports; `test_vcf_basic`, `test_vcf_compare`,
+`test_site_evidence`, `test_trio_vcfs` and `test_trio_gvcfs` exercise the retained
+VCF operations. This audit changes only the inventory: declarations, imports,
+runtime annotations, selectors, generated references, pickle identities and the
+one-time saved-name migration remain unchanged.
+
+## VEP data resources (part 15)
+
+`commands/data_resources/vep.py` owns VEP cache get, check and remove operations
+and the chromosome-prefix staging used by annotation. `vep_rs_cache.py` owns
+the vep-rs transcript cache build and verification. Shared dataset inventory
+and verification remain in `commands/ref/managed_resources.py`; remaining
+reference dataset implementations still need splitting.
+
+`commands/data.py` remains the data task runner: turning it into a package would
+collide with the existing module, and restoring former function pickle lookups
+in the package initializer would violate the docstring-only initializer rule.
+The data-resource package initializer contains only its docstring. The former
+VEP modules retain import-only pickle exports for all moved functions and their
+existing core-object exports. Data and annotation runners, mutation inputs and
+tests use the new modules; parameter types are bound at runtime.
+
+## Data-resource dataset runners (part 16)
+
+| Boundary | Implementation modules |
+| --- | --- |
+| Annotation datasets | `commands/data_resources/acmg_data.py`, `cytobands.py`, `gtex.py` and `regulatory.py` own the `data get`, `check` and `remove` runners, separately from reference-genome management. |
+
+The four former `commands/ref/` modules retain only import-only pickle
+lookups for every moved function. The data dispatcher and direct test imports
+use the data-resource implementations; parameter declarations and runtime
+annotation bindings are unchanged. Shared reference-library inventory,
+verification and removal support stays in its existing modules. The remaining
+`commands/ref/` work above excludes these four completed dataset moves.

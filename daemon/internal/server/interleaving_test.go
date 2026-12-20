@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
@@ -134,9 +135,9 @@ func TestInterleavingStateSaveVsBundleSelectNoWaitGroupRace(t *testing.T) {
 
 // TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites deterministically
 // cancels handleBundleLoad while an admitted state.json write (W0) is still in flight,
-// then admits a new state write (W1) and completes W0, W1, and a retry bundle load.
-// Regression for #2294 (P0): replacing WaitGroup with an integer counter + idle channel
-// under bundleMu eliminates any WaitGroup reuse panic or abandoned Wait() goroutine.
+// then admits a new state write (W1) and retries the load while both writes are still pending.
+// Regression for #2294: cancellation must leave admission usable, and successful replacement
+// must wait for both old-bundle writes to publish before committing the new generation.
 func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *testing.T) {
 	tmp := t.TempDir()
 	bundle1 := filepath.Join(tmp, "bundle1")
@@ -236,6 +237,41 @@ func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *test
 		}
 	}
 
+	// Retry successfully while BOTH old-bundle writes are still admitted. The commit
+	// must not overtake their disk publication, even after the earlier cancelled drain.
+	retryReached := make(chan struct{})
+	srv.onBeforeStateWriteWait = func() {
+		srv.bundleMu.RLock()
+		root, generation := srv.bundleRoot, srv.bundleGeneration
+		srv.bundleMu.RUnlock()
+		if root != bundle1 || generation != 0 {
+			t.Errorf("bundle committed before admitted state writes published: root=%q generation=%d", root, generation)
+		}
+		close(retryReached)
+	}
+	srv.onAfterStateWriteWait = func() {
+		st := srv.readBundleState(bundle1)
+		if st["colorTheme"] != "dark" || st["selectedPageID"] != "after-cancel" {
+			t.Errorf("successful bundle load drained before both writes published: %#v", st)
+		}
+	}
+	srv.RememberPickedBundle(bundle2)
+	retryRec := httptest.NewRecorder()
+	retryDone := make(chan struct{})
+	go func() {
+		defer close(retryDone)
+		srv.Handler().ServeHTTP(retryRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil))
+	}()
+	defer func() {
+		unblockW0()
+		<-retryDone
+	}()
+	select {
+	case <-retryReached:
+	case <-retryDone:
+		t.Fatalf("retry exited before draining admitted state writes: %d %s", retryRec.Code, retryRec.Body.String())
+	}
+
 	unblockW0()
 	if err := <-w0Done; err != nil {
 		t.Fatalf("W0 failed: %v", err)
@@ -249,12 +285,15 @@ func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *test
 		t.Fatalf("expected both W0 and W1 persisted cleanly, got %#v", st)
 	}
 
-	// A subsequent bundle load must succeed cleanly with zero leaked state.
-	srv.RememberPickedBundle(bundle2)
-	retryRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(retryRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil))
+	<-retryDone
 	if retryRec.Code != http.StatusOK {
 		t.Fatalf("expected retry bundle load 200, got %d: %s", retryRec.Code, retryRec.Body.String())
+	}
+	srv.bundleMu.RLock()
+	root, generation := srv.bundleRoot, srv.bundleGeneration
+	srv.bundleMu.RUnlock()
+	if root != bundle2 || generation != 1 {
+		t.Fatalf("expected replacement bundle after publication, got root=%q generation=%d", root, generation)
 	}
 }
 
@@ -1977,7 +2016,7 @@ func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testi
 //  3. A native job submission queued behind ws.admissionGate during restart wakes up to
 //     409 workspace_changed and never admits against the old generation.
 func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmission(t *testing.T) {
-	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error) (*Server, *jobs.Manager, string, *httptest.Server) {
+	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error, resultHandler http.HandlerFunc) (*Server, *jobs.Manager, string, *httptest.Server) {
 		t.Helper()
 		tmp := t.TempDir()
 		cfgPath := filepath.Join(tmp, "config.toml")
@@ -1986,6 +2025,14 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		}
 		fakeUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/v1/jobs/job-1" && resultHandler != nil {
+				resultHandler(w, r)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/v1/ops/") && resultHandler != nil {
+				_, _ = w.Write([]byte(`{"id":"job-1"}`)) // Reference reads submit, then read job-1.
+				return
+			}
 			_, _ = w.Write([]byte(`{"jobs":[]}`))
 		}))
 		t.Cleanup(fakeUp.Close)
@@ -2013,11 +2060,15 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			},
 		}
 
+		nativeMgr := mgr
+		if resultHandler != nil {
+			nativeMgr = nil // Exercise the upstream terminal read while that listener is still live.
+		}
 		srv, err := New(Config{
 			APIToken:           testDesktopToken,
 			UpstreamURL:        upURL,
 			UpstreamToken:      "up-token-gen1-abcdefghijklmnopqrstuvwxyz",
-			NativeJobManager:   mgr,
+			NativeJobManager:   nativeMgr,
 			PreflightEvaluator: pf,
 			JobServerLifecycle: &JobServerLifecycle{
 				Stop: onStop,
@@ -2034,56 +2085,125 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 	}
 
 	t.Run("drains-result-reader-before-restart", func(t *testing.T) {
-		var stopCalled atomic.Bool
-		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
-			stopCalled.Store(true)
-			return nil
-		})
+		// #2294 / #2232.9: exercise each upstream route's reader lease, not just the drain helper.
+		for _, tc := range []struct {
+			name, method, path, body string
+			wantStatus               int
+			wantBody                 string
+		}{
+			{"saved-artifact", http.MethodGet, "/api/next/jobs/job-1/report", "", http.StatusNotFound, `"code":"not_found"`},
+			{"reference-check", http.MethodPost, "/api/next/references/check", `{"action":"verify","file":"x.fa"}`, http.StatusConflict, "reference is unavailable"},
+			{"job-file", http.MethodGet, "/api/next/files/jobs/job-1/" + strings.Repeat("a", 43) + "/view", "", http.StatusNotFound, `"code":"not_found"`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				resultStarted := make(chan struct{})
+				releaseResult := make(chan struct{})
+				var releaseOnce sync.Once
+				releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
+				defer releaseReader()
+				var stopCalled atomic.Bool
+				srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+					stopCalled.Store(true)
+					return nil
+				}, func(w http.ResponseWriter, r *http.Request) {
+					close(resultStarted)
+					select {
+					case <-releaseResult:
+						_, _ = w.Write([]byte(`{"id":"job-1","op":"report/make","status":"succeeded","result":{"outputs":[],"details":{}}}`))
+					case <-r.Context().Done():
+					}
+				})
 
-		ws := srv.snapshotWorkspace()
-		releaseReader := srv.acquireResultReader(ws.generation)
-		defer releaseReader()
+				ws := srv.snapshotWorkspace()
+				resultRec := httptest.NewRecorder()
+				resultDone := make(chan struct{})
+				var reqBody []byte
+				if tc.body != "" {
+					reqBody = []byte(tc.body)
+				}
+				go func() {
+					defer close(resultDone)
+					srv.Handler().ServeHTTP(resultRec, desktopJSONRequest(context.Background(), tc.method, tc.path, reqBody, nil))
+				}()
+				select {
+				case <-resultStarted:
+				case <-resultDone:
+					t.Fatalf("result route returned before reaching upstream: %d %s", resultRec.Code, resultRec.Body.String())
+				}
 
-		waitingOnReader := make(chan uint64, 1)
-		srv.onResultReaderWait = func(gen uint64) {
-			waitingOnReader <- gen
-		}
+				waitingOnReader := make(chan uint64, 1)
+				srv.onResultReaderWait = func(gen uint64) {
+					waitingOnReader <- gen
+				}
 
-		outcomeCh := make(chan string, 1)
-		go func() {
-			outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
-		}()
+				outcomeCh := make(chan string, 1)
+				go func() {
+					outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+				}()
 
-		// Synchronize directly on waitForResultReaders observing active reader count > 0.
-		if waitGen := <-waitingOnReader; waitGen != ws.generation {
-			t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
-		}
-		if stopCalled.Load() {
-			t.Fatal("applyAllowedRoots stopped upstream while result reader was still active")
-		}
+				// Synchronize directly on waitForResultReaders observing active reader count > 0.
+				select {
+				case waitGen := <-waitingOnReader:
+					if waitGen != ws.generation {
+						t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+					}
+				case outcome := <-outcomeCh:
+					t.Fatalf("restart returned %q before the pending terminal-result read completed", outcome)
+				}
+				if stopCalled.Load() {
+					t.Fatal("applyAllowedRoots stopped upstream while result reader was still active")
+				}
 
-		releaseReader()
-		if got := <-outcomeCh; got != "applied" {
-			t.Fatalf("expected applyAllowedRoots=applied after reader released, got %q", got)
-		}
-		if !stopCalled.Load() {
-			t.Fatal("expected lifecycle.Stop to run after result reader drained")
-		}
-		if srv.snapshotWorkspace().generation <= ws.generation {
-			t.Fatalf("expected workspace generation to advance after restart")
+				releaseReader()
+				<-resultDone
+				if resultRec.Code != tc.wantStatus || !strings.Contains(resultRec.Body.String(), tc.wantBody) {
+					t.Fatalf("terminal result must be read before restart, got %d %s", resultRec.Code, resultRec.Body.String())
+				}
+				if got := <-outcomeCh; got != "applied" {
+					t.Fatalf("expected applyAllowedRoots=applied after reader released, got %q", got)
+				}
+				if !stopCalled.Load() {
+					t.Fatal("expected lifecycle.Stop to run after result reader drained")
+				}
+				if srv.snapshotWorkspace().generation <= ws.generation {
+					t.Fatalf("expected workspace generation to advance after restart")
+				}
+			})
 		}
 	})
 
 	t.Run("defers-when-result-reader-blocks-until-cancel", func(t *testing.T) {
+		// #2294 / #2232.9: hold a real job-result adapter read, not just the helper lease.
+		resultStarted := make(chan struct{})
+		releaseResult := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
+		defer releaseReader()
 		var stopCalled atomic.Bool
 		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
 			stopCalled.Store(true)
 			return nil
+		}, func(w http.ResponseWriter, r *http.Request) {
+			close(resultStarted)
+			select {
+			case <-releaseResult:
+				_, _ = w.Write([]byte(`{"id":"job-1","op":"report/make","status":"succeeded","result":{"outputs":[]}}`))
+			case <-r.Context().Done():
+			}
 		})
 
 		ws := srv.snapshotWorkspace()
-		releaseReader := srv.acquireResultReader(ws.generation)
-		defer releaseReader()
+		resultRec := httptest.NewRecorder()
+		resultDone := make(chan struct{})
+		go func() {
+			defer close(resultDone)
+			srv.Handler().ServeHTTP(resultRec, desktopJSONRequest(context.Background(), http.MethodGet, "/api/next/jobs/job-1/provenance", nil, nil))
+		}()
+		select {
+		case <-resultStarted:
+		case <-resultDone:
+			t.Fatalf("job result route returned before reaching upstream: %d %s", resultRec.Code, resultRec.Body.String())
+		}
 
 		waitingOnReader := make(chan uint64, 1)
 		srv.onResultReaderWait = func(gen uint64) {
@@ -2096,8 +2216,13 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			outcomeCh <- srv.applyAllowedRoots(ctx, ws.generation, cfgPath)
 		}()
 
-		if waitGen := <-waitingOnReader; waitGen != ws.generation {
-			t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+		select {
+		case waitGen := <-waitingOnReader:
+			if waitGen != ws.generation {
+				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+			}
+		case outcome := <-outcomeCh:
+			t.Fatalf("restart returned %q before the pending job-result read completed", outcome)
 		}
 		cancel()
 		if got := <-outcomeCh; got != "deferred" {
@@ -2109,6 +2234,81 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		if !srv.folderPermissionsPayload(nil, false).RootsRestartRequired {
 			t.Fatal("expected rootsRestartRequired=true after deferred restart")
 		}
+		releaseReader()
+		<-resultDone
+		if resultRec.Code != http.StatusOK || !strings.Contains(resultRec.Body.String(), `"provenance"`) {
+			t.Fatalf("job result must complete against the old listener, got %d %s", resultRec.Code, resultRec.Body.String())
+		}
+	})
+
+	t.Run("renderer-disconnect-keeps-proxy-admission-until-upstream-returns", func(t *testing.T) {
+		// #2294 / #2232.10: a delivered admission may still land upstream after the renderer
+		// disconnects, so restart must wait until the upstream call itself returns.
+		synctest.Test(t, func(t *testing.T) {
+			cfgPath := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			upURL, _ := url.Parse("http://127.0.0.1:1")
+			stopEntered := make(chan struct{})
+			srv, err := New(Config{
+				APIToken:      testDesktopToken,
+				UpstreamURL:   upURL,
+				UpstreamToken: "up-token-gen1-abcdefghijklmnopqrstuvwxyz",
+				JobServerLifecycle: &JobServerLifecycle{
+					Stop: func(context.Context) error { close(stopEntered); return nil },
+					Start: func(context.Context) (*url.URL, string, bool, error) {
+						return upURL, "up-token-gen2-abcdefghijklmnopqrstuvwxyz", false, nil
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			admissionEntered := make(chan struct{})
+			upstreamReturn := make(chan struct{})
+			var returnOnce sync.Once
+			releaseUpstream := func() { returnOnce.Do(func() { close(upstreamReturn) }) }
+			defer releaseUpstream()
+			srv.upstreamClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodPost {
+					close(admissionEntered)
+					<-r.Context().Done() // Renderer disconnected; upstream has not answered yet.
+					<-upstreamReturn
+					return nil, r.Context().Err()
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"jobs":[]}`)), Request: r}, nil
+			})}
+
+			ws := srv.snapshotWorkspace()
+			rendererCtx, disconnect := context.WithCancel(context.Background())
+			proxyDone := make(chan struct{})
+			restartDone := make(chan string, 1)
+			defer func() {
+				releaseUpstream()
+				<-proxyDone
+			}()
+			go func() {
+				defer close(proxyDone)
+				srv.Handler().ServeHTTP(httptest.NewRecorder(), desktopJSONRequest(rendererCtx, http.MethodPost, "/v1/ops/info/ping", []byte(`{}`), nil))
+			}()
+			<-admissionEntered
+			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath) }()
+
+			disconnect()
+			synctest.Wait() // Disconnect handling settles; the upstream call is still in flight.
+			select {
+			case <-stopEntered:
+				t.Fatal("restart stopped the job server before the disconnected admission returned upstream")
+			default:
+			}
+			releaseUpstream()
+			<-proxyDone
+			if got := <-restartDone; got != "applied" {
+				t.Fatalf("restart after upstream admission returned = %q, want applied", got)
+			}
+		})
 	})
 
 	t.Run("queued-native-submit-gets-409-after-restart", func(t *testing.T) {
@@ -2118,7 +2318,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			close(inStop)
 			<-releaseStop
 			return nil
-		})
+		}, nil)
 
 		ws := srv.snapshotWorkspace()
 		restartDone := make(chan string, 1)
@@ -2280,3 +2480,7 @@ func TestInterleavingBundleLoadCancelsAndDrainsAdmittedRunsAndPreservesGenOnFail
 		rel()
 	})
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

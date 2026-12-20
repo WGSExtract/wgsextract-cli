@@ -4,12 +4,12 @@ from contextlib import suppress
 from io import TextIOWrapper
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import AnnotateRegulatoryParams
+from wgsextract_cli.api._specs.annotate import AnnotateRegulatoryParams
 from wgsextract_cli.commands.vcf.annotation_helpers import (
     annotation_context,
     record_annotated,
 )
-from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import regulatory_data, regulatory_overlap, stop
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies

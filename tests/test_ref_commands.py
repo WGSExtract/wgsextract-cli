@@ -35,8 +35,10 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip, fast_bgzip_index
 from wgsextract_cli import api
 from wgsextract_cli.api import (
+    DataCheckParams,
+    DataGetParams,
+    DataRemoveParams,
     RefCheckParams,
-    RefGeneMapParams,
     RefGetParams,
     RefIndexParams,
     RefListParams,
@@ -427,15 +429,22 @@ def genomes(monkeypatch):
 
 
 def _rows(output: str) -> dict[str, list[str]]:
-    """Library listing rows keyed by their label column."""
-    rows = {}
+    """Library listing rows keyed by their genome/resource label."""
+    rows: dict[str, list[str]] = {}
     for line in output.splitlines():
-        fields = [line[41:53], line[54:69], line[70:]]
+        if line[:3].strip().isdigit():
+            label = line[22:54].strip()
+            fields = [line[5:21], line[55:65], line[66:80], line[81:91], line[92:]]
+        else:
+            label = line[:54].strip()
+            if not label or label.startswith(("-", "REFERENCE ", "(", "#", "Install ")):
+                continue
+            fields = [line[55:65], line[66:80]]
         fields = [f.strip() for f in fields]
         while fields and not fields[-1]:
             fields.pop()
-        if line[:40].strip() and fields:
-            rows[line[:40].strip()] = fields
+        if label and fields:
+            rows[label] = fields
     return rows
 
 
@@ -466,18 +475,40 @@ def test_library_list_reports_genome_status_and_resources(tmp_path, genomes, cap
     out = capsys.readouterr().out
     assert f"REFERENCE LIBRARY: {tmp_path}" in out
     rows = _rows(out)
-    assert rows["hg38 (YSEQ)"] == ["hg38h", "INSTALLED", "N-counts, VEP-GRCh38"]
-    assert rows["hs37d5 (Dante)"] == ["1K37g", "INCOMPLETE", "N-counts"]  # no VEP
-    assert rows["T2T_v2.0"] == ["T2T CHM13", "UNINDEXED", "N-counts"]
-    assert rows["Dog GSD"] == ["", "MISSING", "VEP-Cache"]
-    assert rows["Cat Fca126"] == ["", "MISSING"]  # only the dog's VEP cache is there
-    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "INSTALLED"]
-    assert rows["ClinVar (GRCh38)"] == ["", "INSTALLED"]
-    assert rows["ClinVar (GRCh37)"] == ["", "MISSING"]
-    assert rows["PhyloP (GRCh37)"] == ["", "INSTALLED"]
-    assert rows["gnomAD (GRCh38)"] == ["", "INSTALLED"]
-    assert rows["gnomAD (GRCh37)"] == ["", "MISSING"]
-    assert rows["REVEL (GRCh38)"] == ["", "MISSING"]
+    assert rows["hg38 (YSEQ)"] == [
+        "hg38",
+        "hg38h",
+        "installed",
+        "2.0 MiB",
+        "N-counts, VEP-GRCh38",
+    ]
+    assert rows["hs37d5 (Dante)"] == [
+        "hs37d5",
+        "1K37g",
+        "incomplete",
+        "1 B",
+        "N-counts",
+    ]  # no VEP
+    assert rows["T2T_v2.0"] == [
+        "T2Tv20",
+        "T2T CHM13",
+        "unindexed",
+        "1 B",
+        "N-counts",
+    ]
+    assert rows["Dog GSD"] == ["Dog", "", "not installed", "", "VEP-Cache"]
+    assert rows["Cat Fca126"] == [
+        "Cat",
+        "",
+        "not installed",
+    ]  # only the dog's VEP cache is there
+    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "installed"]
+    assert rows["ClinVar (GRCh38)"] == ["", "installed"]
+    assert rows["ClinVar (GRCh37)"] == ["", "not installed"]
+    assert rows["PhyloP (GRCh37)"] == ["", "installed"]
+    assert rows["gnomAD (GRCh38)"] == ["", "installed"]
+    assert rows["gnomAD (GRCh37)"] == ["", "not installed"]
+    assert rows["REVEL (GRCh38)"] == ["", "not installed"]
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
@@ -530,8 +561,14 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
         "hg38": {"clinvar": True, "revel": False, "phylop": False, "gnomad": True},
     }
     rows = _rows(result.text)
-    assert rows["hg38 (YSEQ)"] == ["hg38h", "INSTALLED", "N-counts, VEP-GRCh38"]
-    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "INSTALLED"]
+    assert rows["hg38 (YSEQ)"] == [
+        "hg38",
+        "hg38h",
+        "installed",
+        "2.0 MiB",
+        "N-counts, VEP-GRCh38",
+    ]
+    assert rows["Gene Maps (GRCh37 / GRCh38)"] == ["", "installed"]
 
 
 def test_api_library_list_expands_home(tmp_path, genomes, monkeypatch):
@@ -565,7 +602,13 @@ def test_library_list_defaults_to_the_configured_fastas_library(
 
     assert result.details["library"] == str(other.parent)
     assert f"REFERENCE LIBRARY: {other.parent}" in result.text
-    assert _rows(result.text)["hg38 (YSEQ)"] == ["hg38h", "UNINDEXED", "N-counts"]
+    assert _rows(result.text)["hg38 (YSEQ)"] == [
+        "hg38",
+        "hg38h",
+        "unindexed",
+        "1 B",
+        "N-counts",
+    ]
 
 
 @contextmanager
@@ -634,7 +677,7 @@ def test_library_list_looks_up_download_sizes_once_and_reports_them_offline(
 
     offline = api.ref.list(RefListParams(ref=tmp_path))
     assert _remote_bytes(offline) == sizes
-    assert _rows(offline.text)["a"] == ["", "MISSING"]
+    assert _rows(offline.text)["a"] == ["a", "", "not installed", "~1000 B"]
 
 
 def test_download_sizes_give_up_on_a_server_that_never_answers(tmp_path, monkeypatch):
@@ -759,8 +802,8 @@ def test_library_install_by_code_or_number(tmp_path, server, catalog, choice, ca
     capsys.readouterr()
     core_commands.cmd_list(Namespace(ref=str(lib)))
     rows = _rows(capsys.readouterr().out)
-    assert rows["tiny (local)"][1] == "INSTALLED"
-    assert rows["other (local)"] == ["", "MISSING"]
+    assert rows["tiny (local)"][2] == "installed"
+    assert rows["other (local)"] == ["other", "", "not installed"]
 
 
 @needs_library_tools
@@ -978,7 +1021,7 @@ def test_issue_825_library_delete_waits_for_no_index_build(tmp_path, genomes):
     ]
 
 
-# --- ref gene-map / resource downloads / bootstrap ------------------------------
+# --- data get gene-map / resource downloads / bootstrap -------------------------
 
 REFGENE_GZ = gzip.compress(
     b"0\tNM_007294\tchr17\t-\t43044294\t43125364\t0\t0\t0\t0\t0\t0\tBRCA1\tcmpl\tcmpl\t0,\n"
@@ -1001,7 +1044,7 @@ def _gene_maps(lib: Path) -> list[str]:
 
 def test_gene_map_command_installs_and_deletes_both_builds(tmp_path, ucsc, capsys):
     # PR #458 review: the success message went to stdout through the API too.
-    api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=False))
+    api.data.get(DataGetParams(dataset="gene-map", ref=tmp_path))
     assert capsys.readouterr().out == ""
     assert _gene_maps(tmp_path) == ["genes_hg19.tsv", "genes_hg38.tsv"]
     assert "BRCA1\tchr17\t43044295\t43125364" in (
@@ -1011,7 +1054,7 @@ def test_gene_map_command_installs_and_deletes_both_builds(tmp_path, ucsc, capsy
     with patch.object(
         sys,
         "argv",
-        ["wgsextract", "ref", "gene-map", "--ref", str(tmp_path), "--delete"],
+        ["wgsextract", "data", "remove", "gene-map", "--ref", str(tmp_path)],
     ):
         main()
     assert "Successfully deleted Gene Maps." in capsys.readouterr().out
@@ -1024,7 +1067,7 @@ def test_a_fasta_ref_names_the_library_above_its_genomes_folder(tmp_path, ucsc):
     fasta = tmp_path / "genomes" / "hg38.fa"
     fasta.parent.mkdir()
     fasta.write_text(">chr1\nA\n", encoding="utf-8")
-    api.ref.gene_map(RefGeneMapParams(ref=fasta, delete=False))
+    api.data.get(DataGetParams(dataset="gene-map", ref=fasta))
     assert _gene_maps(tmp_path) == ["genes_hg19.tsv", "genes_hg38.tsv"]
 
 
@@ -1033,11 +1076,11 @@ def test_gene_map_command_reports_failures(tmp_path, ucsc):
     with pytest.raises(
         api.CommandFailed, match="Gene Map download cancelled or failed"
     ):
-        api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=False))
+        api.data.get(DataGetParams(dataset="gene-map", ref=tmp_path))
 
     (tmp_path / "downloads" / "genes_hg19.tsv").mkdir()  # can't be unlinked
     with pytest.raises(api.CommandFailed, match="Failed to delete Gene Maps"):
-        api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=True))
+        api.data.remove(DataRemoveParams(dataset="gene-map", ref=tmp_path))
 
 
 VCF = (
@@ -1065,8 +1108,7 @@ def _bgzf(tmp_path: Path, text: str, index: bool) -> dict[str, bytes]:
 
 
 def _resource(name: str, **fields):
-    params = getattr(api, f"Ref{name.capitalize()}Params")
-    return getattr(api.ref, name)(params(**fields))
+    return api.data.get(DataGetParams(dataset=name, **fields))
 
 
 @needs_tools("bgzip", "tabix", "bcftools")
@@ -1085,7 +1127,7 @@ def _resource(name: str, **fields):
         ("spliceai", {}, SPLICEAI_URLS, "spliceai_{}.vcf.gz", "vcf-indexed"),
         (
             "gnomad",
-            {"release": "2.1.1", "download": True},
+            {"release": "2.1.1"},
             GNOMAD_URLS,
             "gnomad_{}.vcf.bgz",
             "vcf-bgzf",
@@ -1116,8 +1158,8 @@ def test_resource_commands_install_indexed_files(
     lib = tmp_path / "library"
 
     if command == "gnomad":
-        with pytest.raises(api.CommandFailed, match="missing.*--download"):
-            api.ref.gnomad(api.RefGnomadParams(ref=lib))
+        with pytest.raises(api.CommandFailed, match="missing"):
+            api.data.check(DataCheckParams(dataset="gnomad", ref=lib))
         assert not server.requests
 
     _resource(command, ref=lib, **extra)
@@ -1151,7 +1193,7 @@ def test_pharmgkb_command_builds_its_table(tmp_path, monkeypatch, server):
     monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
     monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("variants.zip"))
 
-    api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path))
+    api.data.get(DataGetParams(dataset="pharmgkb", ref=tmp_path))
 
     with gzip.open(tmp_path / "downloads" / "pharmgkb_hg38.tsv.gz", "rt", encoding="utf-8") as f:  # fmt: skip
         assert "chr16\t31096368\tC\tT\trs200|VKORC1|1A|Dosage|warfarin" in f.read()
@@ -1162,7 +1204,7 @@ def test_resource_download_failure_names_the_resource(tmp_path, monkeypatch, ser
     for build in CLINVAR_URLS:
         monkeypatch.setitem(CLINVAR_URLS, build, server.url_for(build))
     with pytest.raises(api.CommandFailed, match="ClinVar setup failed"):
-        api.ref.clinvar(api.RefClinvarParams(ref=tmp_path))
+        api.data.get(DataGetParams(dataset="clinvar", ref=tmp_path))
 
 
 def _cadd_hg19() -> list[str]:
@@ -1210,7 +1252,7 @@ def test_failed_bootstrap_does_not_save_the_library(tmp_path, monkeypatch, serve
     reflib = tmp_path / "library"
 
     with pytest.raises(api.CommandFailed, match="bootstrap failed"):
-        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+        api.data.get(DataGetParams(dataset="bootstrap", ref=reflib))
 
     assert len(server.gets()) == 3  # retried
     config.reload_settings()
@@ -1236,4 +1278,24 @@ def test_library_list_finds_the_build_of_a_genome_from_its_signature(
     core_commands.cmd_list(Namespace(ref=str(tmp_path)))
 
     row = _rows(capsys.readouterr().out)["human_g1k_v37"]
-    assert row == ["1K37g", "UNINDEXED", "N-counts, VEP-GRCh37"]
+    assert row == ["hs37-", "1K37g", "unindexed", "29.3 KiB", "N-counts, VEP-GRCh37"]
+
+
+def test_library_list_collapses_mirrors_and_flags_missing_folder(
+    tmp_path, monkeypatch, capsys
+):
+    catalog_entries = [
+        {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Primary)"},
+        {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Mirror)"},
+        {"code": "T2Tv20", "final": "chm13v2.0.fa.gz", "label": "T2T_v2.0"},
+    ]
+    monkeypatch.setattr(core_commands, "get_available_genomes", lambda: catalog_entries)
+    missing_lib = tmp_path / "does-not-exist"
+    core_commands.cmd_list(Namespace(ref=str(missing_lib)))
+    out = capsys.readouterr().out
+    assert "this folder does not exist yet" in out
+    assert "Install a genome with: wgsextract ref get <CODE> (or <#>)" in out
+    rows = _rows(out)
+    assert "hg38 (Mirror)" not in rows
+    assert rows["hg38 (Primary)"] == ["hg38", "hg38h", "not installed", "", "2 mirrors"]
+    assert rows["T2T_v2.0"] == ["T2Tv20", "T2T CHM13", "not installed"]

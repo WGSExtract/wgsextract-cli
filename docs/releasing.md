@@ -10,6 +10,22 @@ the whole sequence, with what to check at each step.
 
 Release versions match the GitHub milestone they complete (milestone `vX.Y.0` becomes release `vX.Y.0`), starting with `v0.12.0`, which skips `v0.10.x` and `v0.11.x`.
 
+## Data releases (including manual publication)
+
+Before publishing or editing a reference-bootstrap, mirror, index, or other
+non-CLI release:
+
+1. Set `--latest=false` with `gh release create` or `gh release edit`, or mark
+   the release as a prerelease. In the GitHub web form, clear **Set as the latest
+   release** before publishing. Never promote a data tag to Latest.
+2. For a manually published reference-bootstrap release, explicitly run
+   `gh release edit reference-bootstrap-vX.Y.Z --latest=false` after publication.
+3. Check that the repository's `/releases/latest` link still points to a
+   published CLI `vX.Y.Z` tag, not the data tag.
+
+The mirror workflows already pass both `--prerelease` and `--latest=false`.
+Keep those options when adding or changing automated data-release publication.
+
 ## 1. The release
 
 Merging the release PR starts the release. The workflow creates the tag and
@@ -28,16 +44,29 @@ publishes only after preflight passes.
    version that names the installers).
    The release workflow checks all four versions against the tag. It does not
    update the public [CLI site](https://wgsextract.github.io/wgsextract-cli/)
-   (`site_src/index.md` and `install.md`) or the
+   (`site_src/index.md` and `install.md`), the install guide
+   (`docs/installation.md`), or the
    [app site](https://wgsextract.github.io/wgsextract-cli/app/)
    (`gui/site_src/index.md`, `docs.md`, `wgsextract.md`, and `gui/site/`):
    those pages keep pointing at the previous published release and its working
    download links until `release.yml` finishes preflight and publishes every
    asset. Once published, `release-watch` triggers `pages.yml` and *App
    release watch*, and `scripts/update_site_release.py --from-github --verify-urls --pin-to-verified`
-   updates both public sites (and `wgsextract.github.io`'s v6 row via
+   updates both public sites and the install guide using staged per-file
+   replacement with best-effort rollback
+   (and `wgsextract.github.io`'s v6 row via
    `scripts/update_main_site.py`) only after confirming the new release and
    all its installer and archive files are available.
+
+   The current-release tag in `site_src/index.md` is the published-version
+   source of truth, not the candidate version in `pyproject.toml`.
+   `python scripts/validate_site_sources.py` checks current/published version
+   claims, release links and installer filenames in both sites and the install
+   guide against that tag, without network access. Promotion updates only
+   managed current-release claims, links and filenames. Explicit historical
+   lines starting with `Since v`, `Historical note:`, or `Releases v… and earlier`
+   stay unchanged, including their links. Run this check after updating the
+   published pin; do not bump individual pages by hand.
 
 2. **Write the release notes** in `docs/release-notes/vX.Y.Z.md`, in the same
    PR: what users get, under `## Changed`, `## New` and `## Fixes`, plus
@@ -61,6 +90,22 @@ publishes only after preflight passes.
    (and the dated changelog entry for a GUI fragment) and delete it. A
    version bump that leaves fragments or has no dated desktop changelog
    entry fails the same way. Run assembly even for a release with no fragments.
+   Assembly rebases each fragment's relative links for the notes file and
+   desktop changelog destinations, leaving code examples unchanged.
+   Keep repository links relative in the notes files. GitHub release bodies
+   resolve them from the tag's repository root, not `docs/release-notes/`.
+   The workflow runs `github-body` before creating or reusing the draft to
+   publish absolute links pinned to that tag, leaving the source unchanged.
+   Publication fails if a repository-relative link target does not exist in
+   the checked-out release tree; fix the source link before retrying.
+   For manual publication, use the same conversion:
+
+   ```bash
+   mkdir -p out
+   python scripts/release_notes.py github-body vX.Y.Z --output out/release-body.md
+   gh release edit vX.Y.Z --notes-file out/release-body.md
+   ```
+
    The deprecated commands are also listed in
    `DEPRECATIONS` in
    `src/wgsextract_cli/commands/registry.py`. A command deprecated in one minor
@@ -249,8 +294,9 @@ before preflight was introduced. Start or retry Release from `main`.
    you can also run
    `python scripts/update_site_release.py --from-github --verify-urls --rebuild-gui-site`
    in the same PR to bring the committed fallback copies in `site_src/`,
-   `gui/site_src/` and `gui/site/` up to date (`pages.yml` already resolves the
-   newest published complete release when deploying). Later changes are compared
+   `gui/site_src/`, `gui/site/` and `docs/installation.md` up to date
+   (`pages.yml` already resolves the newest published complete release when
+   deploying). Later changes are compared
    with the pinned baseline; see [output contracts](output-contracts.md).
 
 ## 2. What the app's release needs

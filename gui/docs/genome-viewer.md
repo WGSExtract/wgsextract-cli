@@ -79,7 +79,7 @@ computer.
 ## Installed gene spans and symbol navigation
 
 Library files also show the installed RefSeq gene-map for hg19 or hg38. Install
-the tables explicitly with `wgsextract ref gene-map`, then reopen the library
+the tables explicitly with `wgsextract data get gene-map`, then reopen the library
 file. The viewer reads `downloads/genes_hg19.tsv` or `downloads/genes_hg38.tsv` in the
 configured reference library; the CLI's `microarray/` location is also supported. Missing
 or invalid tables produce a notice with that command, without hiding the reads.
@@ -88,12 +88,12 @@ In **Position or RefSeq gene symbol**, enter an exact symbol such as `BRCA1`
 and choose **Go**. Symbol matching ignores case. Each table loads once per open,
 within an 8 MiB/100,000-row limit, and search uses an in-memory lookup.
 Typing and searching do not scan files or contact public services.
-The track shows each gene's combined span. The same `ref gene-map` download
+The track shows each gene's combined span. The same `data get gene-map` download
 also installs RefSeq transcript and exon models, `downloads/transcripts_hg19.bed.gz`
 or `transcripts_hg38.bed.gz` with their tabix indexes; the viewer shows them as
 the **RefSeq transcripts** track, read in indexed slices like any other file.
 Libraries whose gene maps predate them show a notice naming
-`wgsextract ref gene-map --ref LIBRARY`. The [gene page](gene-page.md) opens
+`wgsextract data get gene-map --ref LIBRARY`. The [gene page](gene-page.md) opens
 the viewer at a gene with both tracks.
 
 The reference's chromosome 1 length must identify hg19 or hg38 unambiguously.
@@ -108,7 +108,7 @@ does not load installed gene maps; coordinate navigation remains available.
 
 Install NCBI dbSNP b151 common human rsIDs (~37M SNPs for hg38 and hg19) from
 **Reference Data** (**Download dbSNP Common rsIDs**) or via
-`wgsextract ref dbsnp` (optionally `--build hg38` or `--build hg19`). The
+`wgsextract data get dbsnp` (optionally `--build hg38` or `--build hg19`). The
 installer saves `downloads/dbsnp_common_<build>.vcf.gz` (+ `.tbi`) and builds
 an offline SQLite lookup index `downloads/dbsnp_common_<build>.rsid.sqlite`.
 
@@ -126,8 +126,8 @@ selection and remote sessions do not use the local rsID lookup database.
 ## Installed cytobands
 
 Library files show a chromosome ideogram when their hg19/hg38 cytoband
-resource is installed. Run `wgsextract ref cytobands --build hg19 --download`
-or `wgsextract ref cytobands --build hg38 --download` using the same settings
+resource is installed. Run `wgsextract data get cytobands --build hg19`
+or `wgsextract data get cytobands --build hg38` using the same settings
 file as the desktop, then reopen the file. The missing-data notice names the
 required table and this exact command. Reads and coordinate navigation remain
 available without an ideogram.

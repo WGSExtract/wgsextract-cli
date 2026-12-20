@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import astuple, dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, TypedDict
@@ -17,7 +17,7 @@ from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.ref_library.assets import default_reference_library
 from wgsextract_cli.core.storage_placement import StorageInspector
 
-from .library import _id, scan_library
+from .library import _id
 from .library_browse import GenomeSelection, canonical_library_scope, opened_genome
 from .library_fingerprint import (
     MAX_FILE_BYTES,
@@ -88,6 +88,25 @@ def _preview_registry(path: Path) -> _PreviewRegistry | None:
         return None
 
 
+class LibrarySuggestFile(TypedDict, total=False):
+    id: str
+    kind: str
+    location: str
+    size_bytes: int
+    status: str
+
+
+class LibrarySuggestPerson(TypedDict):
+    id: str
+    files: list[LibrarySuggestFile]
+
+
+class LibrarySuggestSnapshot(TypedDict, total=False):
+    truncated: bool
+    people: list[LibrarySuggestPerson]
+    unassigned: list[LibrarySuggestFile]
+
+
 class ComparisonRequest(TypedDict, total=False):
     root: str
     path: str
@@ -98,6 +117,7 @@ class ComparisonRequest(TypedDict, total=False):
     workspace_dir: str | None
     reference: str | None
     panels: list[PanelResource]
+    library_snapshot: LibrarySuggestSnapshot
 
 
 def empty_suggestion() -> LibrarySuggestion:
@@ -276,43 +296,81 @@ def _compare(
         except (InsufficientData, EOFError, OSError, zlib.error):
             return None
 
-        listed = scan_library(
-            guard,
-            preview=True,
-            preview_allowed=local,
-            preview_exclude=reference / "somalier",
-        )
+        snapshot = request.get("library_snapshot")
+        if not isinstance(snapshot, Mapping):
+            result["incomplete"] = True
+            return None
         aliases = _legacy_assignments(records.assignments, browse)
-        candidate_groups = [(person["id"], person["files"]) for person in listed.people]
-        candidate_groups.append(
-            (
-                "",
-                [
-                    item
-                    for item in listed.unassigned
-                    if item["id"] in records.assignments
-                    or str(listed.locations[item["id"]]).casefold() in aliases
-                ],
-            )
-        )
+        exclude_dir = reference / "somalier"
+
+        def _usable_snapshot_file(
+            item: Mapping[str, Any],
+        ) -> tuple[str, Path, int] | None:
+            if item.get("kind") != "VCF" or item.get("status") == "online_only":
+                return None
+            file_id = item.get("id")
+            raw_loc = item.get("location")
+            size_bytes = item.get("size_bytes")
+            if (
+                not isinstance(file_id, str)
+                or not isinstance(raw_loc, str)
+                or not raw_loc
+                or not isinstance(size_bytes, int)
+                or isinstance(size_bytes, bool)
+            ):
+                return None
+            path = Path(raw_loc)
+            if (
+                path == source.path
+                or records.is_hidden(file_id)
+                or not local(path)
+                or not guard.allows(path)
+                or path.is_relative_to(exclude_dir)
+            ):
+                return None
+            return file_id, path, size_bytes
+
+        raw_people = snapshot.get("people")
+        raw_unassigned = snapshot.get("unassigned")
+        candidate_groups: list[tuple[str, list[tuple[str, Path, int]]]] = []
+        if isinstance(raw_people, list):
+            for person in raw_people:
+                if not isinstance(person, Mapping):
+                    continue
+                person_id = person.get("id")
+                raw_files = person.get("files")
+                if not isinstance(person_id, str) or not isinstance(raw_files, list):
+                    continue
+                usable = [
+                    parsed
+                    for item in raw_files
+                    if isinstance(item, Mapping)
+                    and (parsed := _usable_snapshot_file(item)) is not None
+                ]
+                candidate_groups.append((person_id, usable))
+        if isinstance(raw_unassigned, list):
+            unassigned_usable: list[tuple[str, Path, int]] = []
+            for item in raw_unassigned:
+                if not isinstance(item, Mapping):
+                    continue
+                parsed = _usable_snapshot_file(item)
+                if parsed is None:
+                    continue
+                file_id, path, _ = parsed
+                if file_id in records.assignments or str(path).casefold() in aliases:
+                    unassigned_usable.append(parsed)
+            candidate_groups.append(("", unassigned_usable))
+
         candidates = sorted(
-            (
-                index,
-                person,
-                item["id"],
-                listed.locations[item["id"]],
-                item["size_bytes"],
-            )
+            (index, person, file_id, path, size_bytes)
             for person, files in candidate_groups
-            for index, item in enumerate(files)
-            if listed.locations[item["id"]] != source.path
-            and not records.is_hidden(item["id"])
+            for index, (file_id, path, size_bytes) in enumerate(files)
         )
         eligible = [
             candidate for candidate in candidates if candidate[4] <= MAX_FILE_BYTES
         ]
         result["incomplete"] = (
-            listed.truncated
+            bool(snapshot.get("truncated", False))
             or len(eligible) != len(candidates)
             or len(eligible) > MAX_COMPARISONS
             or len(roots) != len(request["library_roots"])
@@ -328,7 +386,7 @@ def _compare(
         )
         panel_version = ":".join(item["sha256"] for item in request["panels"])
         matches: dict[str, LibrarySuggestionEvidence] = {}
-        for _, person, file_id, path, _ in eligible[:MAX_CANDIDATES]:
+        for _, person_id, file_id, path, _ in eligible[:MAX_CANDIDATES]:
             if result["compared"] >= MAX_COMPARISONS:
                 break
             location = _location(guard, path)
@@ -374,8 +432,10 @@ def _compare(
                         result["incomplete"] = True
                     else:
                         if assigned:
-                            person = assigned
-                    if not person or records.people.get(person, {}).get("removed"):
+                            person_id = assigned
+                    if not person_id or records.people.get(person_id, {}).get(
+                        "removed"
+                    ):
                         continue
                     key = _key(source, candidate, panel_version)
                     cached = cache.get(key)
@@ -392,16 +452,16 @@ def _compare(
             result["compared"] += 1
             if evidence.similar:
                 match: LibrarySuggestionEvidence = {
-                    "person_id": person,
+                    "person_id": person_id,
                     "confidence": "strong_similarity",
                     "shared_sites": evidence.shared_sites,
                     "chromosomes": evidence.chromosomes,
                     "relatedness": evidence.relatedness,
                     "opposing_genotypes": evidence.ibs0,
                 }
-                previous = matches.get(person)
+                previous = matches.get(person_id)
                 if previous is None or _rank(match) < _rank(previous):
-                    matches[person] = match
+                    matches[person_id] = match
         result["matches"] = sorted(matches.values(), key=_rank)
         if len(matches) > 1:
             result["status"] = "ambiguous"

@@ -19,14 +19,9 @@ import jsonschema
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    reference_for_vcf,
-    vcf_calls,
-    write_fasta,
-)
+from tests.htslib_helpers import bgzip_index, needs_htslib, vcf_calls, write_fasta
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
+from tests.reference_fixture_helpers import reference_for_vcf
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.yleaf_helpers import native_tables as native_tables
@@ -41,7 +36,7 @@ from wgsextract_cli.api.lineage import (
 from wgsextract_cli.api.lineage import (
     y as lineage_y,
 )
-from wgsextract_cli.commands.info.metrics import (
+from wgsextract_cli.commands.inspect.metrics import (
     SEX_INFERENCE_VERSION,
     infer_sex_call,
     parse_idxstats,

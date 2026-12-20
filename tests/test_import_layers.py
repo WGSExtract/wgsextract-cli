@@ -126,9 +126,11 @@ def test_1785_runner_and_parser_imports_do_not_load_dispatch_facades() -> None:
             "-c",
             f"""
 import sys
-import wgsextract_cli.commands.align
-import wgsextract_cli.commands.bam
-import wgsextract_cli.commands.vcf.basic
+import wgsextract_cli.commands.reads.align
+import wgsextract_cli.commands.reads.files
+import wgsextract_cli.commands.call.bcftools
+import wgsextract_cli.commands.annotate.custom
+import wgsextract_cli.commands.vcf.inputs
 from wgsextract_cli.cli.help import command_index
 from wgsextract_cli.cli.parser import build_parser
 
@@ -136,10 +138,53 @@ facades = {sorted(FACADES)!r}
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
 command_index(build_parser()[0])
 assert not (loaded := set(facades).intersection(sys.modules)), loaded
-for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands._microarray"):
+for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands.microarray"):
     assert not (loaded := [
         name for name in sys.modules if name == package or name.startswith(package + ".")
     ]), loaded
+""",
+        ],
+        cwd=SOURCE.parent,
+        check=True,
+    )
+
+
+def test_2836_microarray_and_lookup_leaf_imports_stay_independent() -> None:
+    """Packages, independent tasks and legacy Unit must not load heavy runners."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import importlib
+import pickle
+import sys
+
+packages = (
+    "wgsextract_cli.commands.microarray",
+    "wgsextract_cli.commands.lookup",
+)
+for module in (
+    *packages,
+    "wgsextract_cli.commands._microarray.reuse",
+    "wgsextract_cli.commands.microarray.compare",
+    "wgsextract_cli.commands.microarray.identify",
+    "wgsextract_cli.commands.microarray.reuse",
+    "wgsextract_cli.commands.microarray.vcf",
+    "wgsextract_cli.commands.lookup.gene",
+):
+    importlib.import_module(module)
+    for forbidden in (
+        "wgsextract_cli.commands.microarray.make",
+        "wgsextract_cli.commands.lookup.variant",
+    ):
+        assert forbidden not in sys.modules, (module, forbidden)
+    if module in packages:
+        assert "pyliftover" not in sys.modules, module
+
+from wgsextract_cli.commands.microarray.reuse import Unit
+
+assert pickle.loads(b"cwgsextract_cli.commands._microarray.reuse\\nUnit\\n.") is Unit
 """,
         ],
         cwd=SOURCE.parent,
@@ -293,9 +338,11 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
     violations += _forbidden(
         [server / "reference_checksum_paths.py"],
         {
-            "wgsextract_cli.commands._analyze_workflows",
+            "wgsextract_cli.commands.workflow._workflows",
             "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands.data_resources.vep",
             "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
             "wgsextract_cli.commands.health",
             "wgsextract_cli.commands.ref.library_commands",
             "wgsextract_cli.commands.ref.status",
@@ -308,7 +355,7 @@ def test_2606_operation_specs_match_operations_catalog() -> None:
     import typing
     from types import ModuleType
 
-    from wgsextract_cli.api import _server_bam
+    from wgsextract_cli.api import _server_reads
     from wgsextract_cli.api._params import Params
     from wgsextract_cli.core.results import CommandResult
     from wgsextract_cli.server.operation_specs import (
@@ -325,7 +372,7 @@ def test_2606_operation_specs_match_operations_catalog() -> None:
         if isinstance(value := getattr(api, name), ModuleType)
     ]
     expected: dict[str, tuple[type[Params], object, str]] = {}
-    for module in (*public_groups, _server_bam):
+    for module in (*public_groups, _server_reads):
         for fn_name, function in vars(module).items():
             if (
                 fn_name.startswith("_")
@@ -494,3 +541,30 @@ assert not loaded, loaded
             ):
                 found.append(f"spawn_hooks.py:{node.lineno}: {node.module}")
     assert not found, "\n".join(found)
+
+
+def test_2836_reference_dataset_runners_preserve_runtime_annotations() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.data import (
+        DataCheckParams,
+        DataGetParams,
+        DataRemoveParams,
+    )
+    from wgsextract_cli.commands.data_resources import (
+        acmg_data,
+        cytobands,
+        gtex,
+        regulatory,
+    )
+
+    for runner in (acmg_data.run_acmg_data, regulatory.run_regulatory):
+        assert get_type_hints(runner)["params"] is DataGetParams
+    for runner in (acmg_data.check_acmg_data, regulatory.check_regulatory):
+        assert get_type_hints(runner)["params"] is DataCheckParams
+    for runner in (acmg_data.remove_acmg_data, regulatory.remove_regulatory):
+        assert get_type_hints(runner)["params"] is DataRemoveParams
+    for runner in (cytobands.run_cytobands, gtex.run_gtex):
+        assert get_type_hints(runner)["params"] == (
+            DataGetParams | DataCheckParams | DataRemoveParams
+        )

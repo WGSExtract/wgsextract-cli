@@ -51,8 +51,8 @@ Yleaf-derived Y-DNA analysis
 ==========================
 
 src/wgsextract_cli/ydna/yleaf_native contains modified code derived from
-Yleaf v4.1.6, https://github.com/genid/Yleaf, commit
-c167c4e8951623a53c370e7c300a0cfc7f411b62.
+Yleaf v4.1.9, https://github.com/genid/Yleaf, commit
+a230e4fdd0d86c2e2b0e222a014a9d9bfe1fe523.
 
 Yleaf was developed at the Department of Genetic Identification, Erasmus MC
 University Medical Centre Rotterdam, The Netherlands, by Arwin Ralf,
@@ -181,3 +181,34 @@ Clinical Epigenetics 14:143 (2022), https://doi.org/10.1186/s13148-022-01358-9.
 Copyright The Author(s) 2022, CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/). The BED header gives the
 coordinate source and describes the row selection and coordinate conversion.
+
+Extended Y-STR subset
+---------------------
+The opt-in extended Y-STR additions derive from HipSTR-references at commit
+a396cd453c3ad6e5df6415f6a596fde56f20085c (Copyright (c) 2017 HipSTR-Tool),
+MIT licensed. The full notice is in ydna/ystr/extended/LICENSE.txt; per-locus
+sources and licences are in its provenance.json. Cite Willems et al. 2016,
+Am J Hum Genet 98:919-933 (PMID 27126583). Flanks are derived from public
+GRCh38, GRCh37 and T2T-CHM13 reference sequences. These additions do not use
+YSEQ indel-analyzer, YBrowse or Y-STR_Kit definitions.
+
+Chromato shared-segment comparison method
+========================================
+
+The offline `qc segments` command independently implements the documented
+comparison method of Chromato by Hunter Provyn / YSEQ
+(https://github.com/hprovyn/chromato). It uses no Chromato source, comments,
+constants tables or data files. This credit acknowledges the method, not a
+licence grant for Chromato material. Attribution for any future use of that
+material remains tracked separately in issue #2172.
+
+Independent Clade Finder-style Y-DNA scoring
+==========================================
+
+src/wgsextract_cli/ydna/clade_finder.py independently implements the documented
+Clade Finder scoring method, credited to Hunter Provyn / YSEQ
+(https://github.com/hprovyn/clade-finder). No Clade Finder or YSEQ code or data
+was copied for this engine. It uses WGS Extract's existing native Yleaf tree
+and evidence; their existing notices and data terms still apply. The exact
+formula and differences are documented in docs/lineage.md. This is not a
+parity claim with YSEQ's tool; YSEQ-dependent work remains in issue #2172.

@@ -93,6 +93,9 @@ const toggle = { type: "boolean", default: false };
 const enumField = (...values) => ({ type: "string", enum: values });
 
 const yfullOp = {
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op: "reads/extract",
   kind: "job",
   params: {
@@ -115,6 +118,9 @@ const yfullOp = {
 };
 
 const cfastaOp = {
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op: "consensus/cfasta",
   kind: "job",
   params: {
@@ -138,22 +144,85 @@ const catalogOps = [
   cfastaOp,
   { op: "consensus/to-gvcf", kind: "job", params: { required: ["input"], properties: { input: path } } },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "consensus/to-gvcf",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "consensus/compare",
     kind: "job",
     params: { required: ["input", "input2"], properties: { input: path, input2: path } },
   },
-  { op: "consensus/phase", kind: "job", params: { required: ["input"], properties: { input: path, mother: path } } },
-  { op: "microarray/make", kind: "job", params: { required: ["input"], properties: { input: path, formats: text } } },
-  { op: "lineage/y", kind: "job", params: { required: ["input"], properties: { input: path } } },
-  { op: "lineage/mt", kind: "job", params: { required: ["input"], properties: { input: path } } },
-  { op: "ancestry/admixture", kind: "job", params: { required: ["input"], properties: { input: path } } },
-  { op: "reads/realign", kind: "job", params: { required: ["input"], properties: { input: path } } },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "consensus/phase",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path, mother: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "microarray/make",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path, formats: text } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "lineage/y",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "lineage/mt",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "ancestry/admixture",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "reads/realign",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "reads/align",
     kind: "job",
     params: { required: ["r1"], properties: { r1: path, species: { type: "string", enum: ["human", "dog", "cat"] } } },
   },
-  { op: "workflow/run", kind: "job", params: { properties: { input: path } } },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "workflow/run",
+    kind: "job",
+    params: { properties: { input: path } },
+  },
 ];
 
 function mockInventory(t2tState) {
@@ -563,7 +632,7 @@ test(
           .waitFor();
         assert.equal(await main.getByText(/<name>_Y_MT_T2T\.bam/).count(), 0);
 
-        const readiness = main.getByRole("region", { name: "Local reference data" });
+        const readiness = main.getByRole("region", { name: "Reference data" });
         await readiness.getByText(/Not installed.*T2T CHM13 v2\.0/).waitFor();
         const reviewDownloadLink = readiness.getByRole("link", { name: "Review & download", exact: true });
         assert.equal(await reviewDownloadLink.getAttribute("href"), "/next/references/genomes?genome=T2Tv20");
@@ -617,7 +686,7 @@ test(
             { exact: true }
           ) // locator-guard: dynamic — resolved fixture output filename
           .waitFor();
-        assert.equal(await main.getByRole("region", { name: "Local reference data" }).count(), 0);
+        assert.equal(await main.getByRole("region", { name: "Reference data" }).count(), 0);
         await t2tSwitch.check();
         await allOptions.click();
 
@@ -641,7 +710,7 @@ test(
         await attachYfullRoutes(page, { getT2tState: () => t2tState, openedUrls, estimateBodies, startedJobs });
         await page.clock.install();
         const main = page.getByRole("main");
-        const readiness = main.getByRole("region", { name: "Local reference data" });
+        const readiness = main.getByRole("region", { name: "Reference data" });
         const startButton = main
           .getByRole("region", { name: "Generate YFull BAM" })
           .getByRole("button", { name: "Generate YFull BAM", exact: true });
@@ -652,7 +721,7 @@ test(
           () => page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`),
           {
             waitForReady: () =>
-              readiness.getByText("Installed locally, but its index files are missing.", { exact: true }).waitFor(),
+              readiness.getByText("Installed, but its index files are missing.", { exact: true }).waitFor(),
           }
         );
         assert.equal(await readiness.getByText(/ready for realignment/).count(), 0);
@@ -666,8 +735,7 @@ test(
 
         t2tState = "installed";
         await triggerDebouncedEstimate(page, url, () => page.reload(), {
-          waitForReady: () =>
-            readiness.getByText("Installed locally — ready for realignment.", { exact: true }).waitFor(),
+          waitForReady: () => readiness.getByText("Installed — ready for realignment.", { exact: true }).waitFor(),
         });
         const submission = page.waitForRequest(
           (request) => request.method() === "POST" && request.url().includes("/v1/ops/reads/extract")

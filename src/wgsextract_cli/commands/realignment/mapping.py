@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
@@ -23,7 +24,6 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.warnings import indexed_read_count
 
-from .. import align as align_cmd
 from .preparation import (
     RealignJob,
 )

@@ -2,24 +2,24 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._clair3_onnx import CallClair3OnnxParams
 from wgsextract_cli.api._cli_args import add_typed_subcommand
-from wgsextract_cli.api._specs.extract import CallMtParams, CallYParams
-from wgsextract_cli.api.vcf_specs.calling import (
+from wgsextract_cli.api._specs.call import CallMtParams, CallYParams
+from wgsextract_cli.api._specs.call_clair3_onnx import CallClair3OnnxParams
+from wgsextract_cli.api._specs.call_variants import (
     CallAllParams,
     CallCnvParams,
+    CallImputeParams,
     CallPhaseParams,
     CallSmallParams,
     CallSvParams,
 )
-from wgsextract_cli.api.vcf_specs.files import CallImputeParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 
-cmd_mito_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_mito_vcf")
-cmd_ydna_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_ydna_vcf")
+cmd_mito_vcf = command_handler("wgsextract_cli.commands.call.extract", "cmd_mito_vcf")
+cmd_ydna_vcf = command_handler("wgsextract_cli.commands.call.extract", "cmd_ydna_vcf")
 cmd_small = command_handler(
     "wgsextract_cli.commands.call.small", "run_small", CallSmallParams
 )
@@ -29,7 +29,7 @@ cmd_sv = command_handler("wgsextract_cli.commands.call.structural", "cmd_sv")
 cmd_phase = command_handler("wgsextract_cli.commands.call.phasing", "cmd_phase")
 cmd_impute = command_handler("wgsextract_cli.commands.call.imputation", "cmd_impute")
 cmd_clair3_onnx = command_handler(
-    "wgsextract_cli.commands.clair3_onnx", "run_inference", CallClair3OnnxParams
+    "wgsextract_cli.commands.call.clair3_onnx", "run_inference", CallClair3OnnxParams
 )
 
 

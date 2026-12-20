@@ -250,7 +250,7 @@ def test_mygenomes_import_lists_selected_macos_placeholders_before_saving_entrie
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from wgsextract_cli.api._specs.library import LibraryImportParams
-    from wgsextract_cli.commands.mygenomes import run_import
+    from wgsextract_cli.commands.library.manage import run_import
     from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 
     managed = tmp_path / "managed"
@@ -291,7 +291,7 @@ def test_mygenomes_import_refuses_macos_placeholder_before_opening(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline_file: str
 ) -> None:
     from wgsextract_cli.api._specs.library import LibraryImportParams
-    from wgsextract_cli.commands.mygenomes import run_import
+    from wgsextract_cli.commands.library.manage import run_import
     from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 
     managed = tmp_path / "managed"
@@ -788,7 +788,7 @@ def test_mygenomes_import_refuses_a_plan_evicted_after_stat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
 ) -> None:
     from wgsextract_cli.api._specs.library import LibraryImportParams
-    from wgsextract_cli.commands.mygenomes import run_import
+    from wgsextract_cli.commands.library.manage import run_import
 
     plan = tmp_path / "plan.json"
     plan.touch()

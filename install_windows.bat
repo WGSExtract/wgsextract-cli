@@ -243,6 +243,11 @@ if /I "%WGSE_SCOPE%"=="machine" (
         pixi run --no-install --frozen python -m compileall -q "!WGSE_MACHINE_CLI!\src"
         if errorlevel 1 goto fail
     )
+) else (
+    rem Write a user-scope wgsextract.cmd launcher beside install_windows.bat so
+    rem CLI-only Windows installs can run wgsextract from any directory or PATH.
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$q = [char]34; $dir = $env:SCRIPT_DIR; $launcher = @('@echo off', 'setlocal DisableDelayedExpansion', ('set ' + $q + 'WGSE_DIR=%%~dp0' + $q), ('if not defined PIXI_CACHE_DIR set ' + $q + 'PIXI_CACHE_DIR=%%WGSE_DIR%%tmp\pixi-cache\windows' + $q), ('set ' + $q + 'WGSE_PIXI_PATH=%%USERPROFILE%%\.pixi\bin' + $q), ('if defined PIXI_HOME set ' + $q + 'WGSE_PIXI_PATH=%%PIXI_HOME%%\bin;%%USERPROFILE%%\.pixi\bin' + $q), ('set ' + $q + 'PATH=%%WGSE_PIXI_PATH%%;%%PATH%%' + $q), ('pixi run --no-install --frozen --manifest-path ' + $q + '%%WGSE_DIR%%pixi.toml' + $q + ' wgsextract %%*'), '') -join ([char]13 + [char]10); [IO.File]::WriteAllText((Join-Path $dir 'wgsextract.cmd'), $launcher, (New-Object Text.UTF8Encoding($false)))"
+    if errorlevel 1 goto fail
 )
 
 if "%SKIP_CHECKS%"=="0" (
@@ -264,7 +269,8 @@ echo Installation complete.
 if /I "%WGSE_SCOPE%"=="machine" (
     echo Open a new terminal, then run: wgsextract --help
 ) else (
-    echo Run: pixi run wgsextract --help
+    echo Run: .\wgsextract.cmd --help
+    echo Or add !SCRIPT_DIR! to PATH and run: wgsextract --help
 )
 exit /b 0
 
@@ -413,6 +419,7 @@ function Request-Once([hashtable]$Options) {
             $response = $webRequest.GetResponse()
             $status = [int]$response.StatusCode
             if ($status -in @(301, 302, 303, 307, 308)) {
+                if ($Options.Json) { throw 'Release metadata redirects are not allowed.' }
                 $location = $response.Headers['Location']
                 if (-not $location) { throw 'Source redirect has no destination.' }
                 $next = [uri]::new($current, $location)
@@ -428,6 +435,9 @@ function Request-Once([hashtable]$Options) {
                 $file = [IO.File]::Create($Options.OutFile)
                 try { $response.GetResponseStream().CopyTo($file) } finally { $file.Dispose() }
                 return
+            } elseif ($Options.Json) {
+                $reader = [IO.StreamReader]::new($response.GetResponseStream())
+                try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
             } else {
                 $buffer = [char[]]::new(129)
                 $reader = [IO.StreamReader]::new($response.GetResponseStream())
@@ -452,11 +462,36 @@ function Get-Archive([string]$Destination) {
         if ($ref -eq 'latest') {
             $final = (Request @{ Uri = "$repo/releases/latest"; Method = 'HEAD' }).AbsoluteUri
             $tagPrefix = "$repo/releases/tag/"
-            if (-not $final.StartsWith($tagPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-                throw 'Could not determine latest release tag.'
+            $ref = ''
+            if ($final.StartsWith($tagPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $ref = $final.Substring($tagPrefix.Length)
             }
-            $ref = $final.Substring($tagPrefix.Length)
-            if ($ref -cnotmatch $releasePattern) { throw 'Could not determine latest release tag.' }
+            if ($ref -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') {
+                $ref = ''
+                if ($repo -match '\Ahttps://github\.com/([^/]+/[^/]+)\z') {
+                    $releasesUrl = "https://api.github.com/repos/$($Matches[1])/releases?per_page=100"
+                    try {
+                        $releases = (Request @{ Uri = $releasesUrl; Json = $true }) | ConvertFrom-Json
+                        $release = $releases | Where-Object {
+                            $published = [datetime]::MinValue
+                            $_.tag_name -is [string] -and $_.tag_name -cmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z' -and
+                            $_.draft -is [bool] -and $_.draft -eq $false -and
+                            $_.prerelease -is [bool] -and $_.prerelease -eq $false -and
+                            ($_.published_at -is [datetime] -or $_.published_at -is [datetimeoffset] -or
+                                ($_.published_at -is [string] -and [datetime]::TryParseExact(
+                                    $_.published_at, 'yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture,
+                                    [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$published)))
+                        } | Sort-Object -Property published_at -Descending | Select-Object -First 1
+                        if ($release) { $ref = $release.tag_name }
+                    } catch {
+                        # Keep the same actionable error for failed or invalid API responses.
+                        $ref = ''
+                    }
+                }
+                if (-not $ref) {
+                    throw 'Could not determine latest release tag. To bypass latest-release resolution, set WGSEXTRACT_RELEASE_TAG=<tag>, WGSEXTRACT_REF=main, or WGSEXTRACT_ARCHIVE_URL=<url>.'
+                }
+            }
         }
         if ($repo -ieq 'https://github.com/WGSExtract/wgsextract-cli' -and $LegacyDigests.ContainsKey($ref)) {
             $url = "https://codeload.github.com/WGSExtract/wgsextract-cli/zip/refs/tags/$ref"

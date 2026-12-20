@@ -7,6 +7,9 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import BinaryIO
 
+from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.paths import dataless_read_refused
+
 from .download_manifest import file_digest, stream_digest
 
 _filename: ContextVar[str | None] = ContextVar(
@@ -42,8 +45,11 @@ def verify_sha256(
         if opened is None:
             actual_sha256, _ = file_digest(Path(path))
         else:
-            actual_sha256, _ = stream_digest(opened, name=filename)
+            with reference_read(Path(path)):
+                actual_sha256, _ = stream_digest(opened, name=filename)
     except OSError as e:
+        if dataless_read_refused(e):
+            raise
         logging.error(
             "Could not verify the checksum of %s: %s", filename, e.strerror or str(e)
         )

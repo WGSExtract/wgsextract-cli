@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pollWhileVisible } from "./poll-visible.ts";
   import { FolderSearch } from "@lucide/svelte";
   import { onDestroy } from "svelte";
   import {
@@ -63,6 +64,7 @@
   // to cancel: a "done" from a check that crossed the cancel is ignored, as
   // the cancel discards that plan.
   let following = "";
+  let stopDeepFollow: (() => void) | undefined;
   let cancelledId = "";
   let deepVersion = "";
   let quick: { plan: ScanPlan; version: string; id: string } | undefined;
@@ -217,16 +219,58 @@
     following = id;
     deepStalled = false;
     error = "";
-    let view: DeepScan;
+    let view: DeepScan | undefined;
     try {
-      view = first ?? (await deepScanStatus(id, own.signal));
-      while (view.state === "running") {
-        if (deepId !== id) return;
-        deep = view.progress;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (own.signal.aborted || deepId !== id) return;
-        view = await deepScanStatus(id, own.signal);
-      }
+      own.signal.throwIfAborted();
+      const signal = own.signal;
+      if (first?.state === "running") deep = first.progress;
+      view = await new Promise<DeepScan | undefined>((resolve, reject) => {
+        const onAbort = () =>
+          reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+        signal.addEventListener("abort", onAbort, { once: true });
+        let reading = false;
+        const stop = pollWhileVisible(
+          async (pollSignal) => {
+            try {
+              if (deepId !== id) {
+                signal.removeEventListener("abort", onAbort);
+                resolve(undefined);
+                return null;
+              }
+              reading = true;
+              const next = first ?? (await deepScanStatus(id, pollSignal));
+              first = undefined;
+              signal.throwIfAborted();
+              if (deepId !== id) {
+                signal.removeEventListener("abort", onAbort);
+                resolve(undefined);
+                return null;
+              }
+              if (next.state === "running") {
+                deep = next.progress;
+                return 500;
+              }
+              signal.removeEventListener("abort", onAbort);
+              resolve(next);
+            } catch (error) {
+              signal.removeEventListener("abort", onAbort);
+              reject(error instanceof Error ? error : new Error(String(error)));
+            } finally {
+              reading = false;
+            }
+            return null;
+          },
+          500,
+          { signal }
+        );
+        stopDeepFollow = () => {
+          // Let a status reply crossing Cancel finish; never apply its discarded plan.
+          if (reading) return;
+          stop();
+          signal.removeEventListener("abort", onAbort);
+          resolve(undefined);
+        };
+      });
     } catch (cause) {
       if (own.signal.aborted || deepId !== id) return;
       if (cause instanceof LibraryError && cause.status === 404) {
@@ -237,16 +281,20 @@
       }
       return;
     } finally {
-      if (following === id) following = "";
+      if (following === id) {
+        following = "";
+        stopDeepFollow = undefined;
+      }
     }
     // A scan being cancelled is ended by its cancel.
-    if (own.signal.aborted || deepId !== id || (view.state === "done" && cancelledId === id)) return;
+    if (!view || own.signal.aborted || deepId !== id || (view.state === "done" && cancelledId === id)) return;
     endDeep(view.state, view.plan);
   }
 
   function endDeep(state: DeepScan["state"], result?: ScanPlan) {
     const id = deepId;
     deepId = "";
+    stopDeepFollow?.();
     deep = undefined;
     deepStalled = false;
     scanning = false;
@@ -674,12 +722,11 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.75rem;
+    border-bottom: 1px solid var(--c-border);
   }
   .scan-proposal {
-    border: 1px solid var(--c-border);
-    border-radius: var(--r-sm, 8px);
-    padding: 0.75rem;
+    border-top: 1px solid var(--c-border);
+    padding: 0.75rem 0;
     display: grid;
     gap: 0.65rem;
   }

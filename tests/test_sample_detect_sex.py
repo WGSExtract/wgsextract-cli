@@ -17,7 +17,6 @@ from wgsextract_cli.server import coverage_results
 from wgsextract_cli.server import library as server_library
 from wgsextract_cli.server.online_only_inputs import online_only_input_entries
 from wgsextract_cli.server.operation_specs import get_operation_spec
-from wgsextract_cli.server.path_guard import PathGuard
 from wgsextract_cli.server.transport import (
     CoverageSummary,
     Job,
@@ -359,23 +358,54 @@ def test_python_scan_library_uses_reusable_verified_sex_lookup_and_rejects_stale
 
     reusable_sex_lookup = coverage_results.build_sex_lookup(jobs_root, _resolve_exact)
 
+    byron_id = server_library._id(byron_cram)
+    toni_id = server_library._id(toni_raw)
+    locations = {byron_id: byron_cram, toni_id: toni_raw}
+
+    def _build_people() -> list[LibraryPerson]:
+        return [
+            {
+                "id": "p-byron",
+                "name": "byron",
+                "files": [
+                    {
+                        "id": byron_id,
+                        "name": "byron.cram",
+                        "kind": "CRAM",
+                        "size_bytes": byron_cram.stat().st_size,
+                        "status": "ready",
+                    }
+                ],
+            },
+            {
+                "id": "p-toni",
+                "name": "toni-li",
+                "files": [
+                    {
+                        "id": toni_id,
+                        "name": "toni_23andme.txt",
+                        "kind": "RAW",
+                        "size_bytes": toni_raw.stat().st_size,
+                        "status": "ready",
+                    }
+                ],
+            },
+        ]
+
     # 1. Valid file matches signature -> hydrated!
-    scan = server_library.scan_library(
-        PathGuard([lib_root]),
-        coverage_lookup=cov_lookup,
-        sex_lookup=reusable_sex_lookup,
-    )
-    by_file = {
-        file["name"]: (person, file)
-        for person in scan.people
-        for file in person["files"]
+    stamps1 = {
+        byron_id: server_library.file_stamp(byron_cram.lstat()),
+        toni_id: server_library.file_stamp(toni_raw.lstat()),
     }
-    byron_person, byron_file = by_file["byron.cram"]
-    assert byron_file["sex"] == "Male"
-    assert byron_person["sex_evidence"]["value"] == "Male"
-    toni_person, toni_file = by_file["toni_23andme.txt"]
-    assert toni_file["sex"] == "Female"
-    assert toni_person["sex_evidence"]["value"] == "Female"
+    people1 = _build_people()
+    server_library.apply_coverage_enrichment(
+        people1, [], cov_lookup(people1, [], locations, stamps1)
+    )
+    matched1 = reusable_sex_lookup(people1, [], locations, stamps1)
+    assert byron_id not in matched1  # already hydrated via coverage receipt
+    assert matched1[toni_id]["value"] == "Female"
+    assert people1[0]["files"][0]["sex"] == "Male"
+    assert people1[0]["sex_evidence"]["value"] == "Male"
 
     # 2. Atomically replace toni_23andme.txt at the same path (new inode/ctime,
     #    even preserving mtime) -> reusable matcher MUST reject stale receipt!
@@ -385,18 +415,12 @@ def test_python_scan_library_uses_reusable_verified_sex_lookup_and_rejects_stale
     os.utime(replacement, ns=(orig_st.st_atime_ns, orig_st.st_mtime_ns))
     replacement.replace(toni_raw)
 
-    scan2 = server_library.scan_library(
-        PathGuard([lib_root]),
-        sex_lookup=reusable_sex_lookup,
-    )
-    by_file2 = {
-        file["name"]: (person, file)
-        for person in scan2.people
-        for file in person["files"]
+    stamps2 = {
+        byron_id: server_library.file_stamp(byron_cram.lstat()),
+        toni_id: server_library.file_stamp(toni_raw.lstat()),
     }
-    toni_person2, toni_file2 = by_file2["toni_23andme.txt"]
-    assert "sex" not in toni_file2
-    assert toni_person2["sex_evidence"]["value"] == "Unknown"
+    matched2 = reusable_sex_lookup(_build_people(), [], locations, stamps2)
+    assert toni_id not in matched2
 
 
 def test_python_match_sex_receipts_rejects_replacement_between_scan_and_lookup(
@@ -698,7 +722,7 @@ def test_sample_detect_sex_skips_online_only_file(
 ) -> None:
     raw = _write_microarray_raw(tmp_path / "cloud_only.txt", male=True)
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.is_cloud_offline_path",
+        "wgsextract_cli.commands.library.facts.is_cloud_offline_path",
         lambda path, **_kw: Path(path) == raw.absolute(),
     )
 
@@ -730,7 +754,7 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
     index_file.write_bytes(b"cloud-placeholder-index")
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.is_cloud_offline_path",
+        "wgsextract_cli.commands.library.facts.is_cloud_offline_path",
         lambda path, **_kw: Path(path).absolute() == index_file.absolute(),
     )
 
@@ -740,7 +764,7 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
         )
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.screen_file_sex", _forbid_screen
+        "wgsextract_cli.commands.library.facts.screen_file_sex", _forbid_screen
     )
 
     res = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=data_file))
@@ -767,12 +791,12 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
         )
 
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.screen_file_sex", _forbid_screen
+        "wgsextract_cli.commands.library.facts.screen_file_sex", _forbid_screen
     )
 
     # 1. Explicit --ref whose .fai sidecar is online-only -> fail closed!
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.is_cloud_offline_path",
+        "wgsextract_cli.commands.library.facts.is_cloud_offline_path",
         lambda path, **_kw: Path(path).absolute() == fai.absolute(),
     )
     res1 = api.library.facts_detect_sex(
@@ -786,11 +810,11 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
 
     # 2. No explicit --ref, CRAM @SQ UR:-first header points to local FASTA whose .fai is online-only -> fail closed!
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.resolve_y_lineage_reference",
+        "wgsextract_cli.commands.library.facts.resolve_y_lineage_reference",
         lambda *_a, **_kw: type("_R", (), {"fasta": None})(),
     )
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.read_cram_header",
+        "wgsextract_cli.commands.library.facts.read_cram_header",
         lambda _p: f"@SQ\tUR:file://{ref.as_posix()}\tSN:chr1\tLN:1000\n",
     )
     res2 = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=cram))
@@ -802,7 +826,7 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
 
     # 3. No explicit --ref and read_cram_header returns None -> fail closed!
     monkeypatch.setattr(
-        "wgsextract_cli.commands.sample.read_cram_header",
+        "wgsextract_cli.commands.library.facts.read_cram_header",
         lambda _p: None,
     )
     res3 = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=cram))

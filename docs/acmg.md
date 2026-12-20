@@ -12,8 +12,8 @@ The command is off unless you ask for it: it refuses to run without
 runs it for you.
 
 ```bash
-wgsextract ref acmg-data --dry-run    # plan and terms, offline
-wgsextract ref acmg-data --download   # download and build, once
+wgsextract data get acmg-data --dry-run    # plan and terms, offline
+wgsextract data get acmg-data   # download and build, once
 wgsextract annotate vep --input sample.vcf.gz --engine vep-rs
 wgsextract health acmg --vcf-input sample_vep.vcf.gz --research-acmg
 ```
@@ -93,17 +93,17 @@ warning `acmg_contigs_not_classified`, and listed in the summary's
   `Homo_sapiens.GRCh38.116.gff3.gz` from
   <https://ftp.ensembl.org/pub/release-116/gff3/homo_sapiens/>. fastVEP
   writes a transcript cache beside it on first use.
-- The folder of fastVEP databases and the GFF3 that `wgsextract ref
-  acmg-data` builds (below). `health acmg` reads them from the reference library
+- The folder of fastVEP databases and the GFF3 that
+  `wgsextract data get acmg-data` builds (below). `health acmg` reads them from the reference library
   unless `--sa-dir` and `--gff3` (or `acmg_sa_dir` and `acmg_gff3` in
   config.toml) name others. A folder built with `fastvep sa-build` yourself
   (see fastVEP's `docs/ACMG_SETUP.md`) works too, one database per source, all
   with `--assembly GRCh38`. A RepeatMasker track (`--source custom_bed --name
   repeatmasker`, an `.osi`) is optional and lets fastVEP evaluate BP3.
 
-## Building the databases: `ref acmg-data`
+## Building the databases: `data get acmg-data`
 
-`wgsextract ref acmg-data --download` downloads the sources and the Ensembl GFF3
+`wgsextract data get acmg-data` downloads the sources and the Ensembl GFF3
 from their publishers, checks them, shows their terms and builds the
 databases with `fastvep sa-build`:
 
@@ -128,13 +128,13 @@ databases with `fastvep sa-build`:
   fastVEP uses those flags to withhold unreliable frequency evidence for
   BA1, BS1, BS2 and PM2_Supporting. An allele absent from the source has no
   gnomAD record to flag. The same tracks, when installed, are applied to
-  per-run site databases. `ref status` lists installed tracks and flagged
+  per-run site databases. `data status` lists installed tracks and flagged
   library chromosomes.
 - BP3 uses UCSC RepeatMasker `Simple_repeat` and `Low_complexity` intervals
   on the primary nuclear chromosomes. Other repeat classes are not assumed
   to be non-functional. Neither track membership nor a BP3 assignment is
   proof that an interval has no known function.
-- SpliceAI is the library's `spliceai_hg38.vcf.gz` (`ref spliceai`, from
+- SpliceAI is the library's `spliceai_hg38.vcf.gz` (`data get spliceai`, from
   Ensembl), downloaded when missing, or `--spliceai-file`: Illumina's own
   files need a BaseSpace login and licence acceptance, so download them
   yourself and pass the file. It must be GRCh38 and tabix-indexed.
@@ -142,22 +142,20 @@ databases with `fastvep sa-build`:
   gnomAD, SpliceAI, REVEL and phyloP; the others are genome-wide. `health acmg`
   can read gnomAD and SpliceAI per run only with explicit opt-in (below).
 - `--site-data per-run` doesn't build gnomAD and SpliceAI at all (below); the
-  folder remembers it, and `ref status` says so.
+  folder remembers it, and `data status` says so.
 - It's resumable: a rerun builds only what is missing, resuming interrupted
   downloads (a failed run keeps them), and a source that failed doesn't stop
   the others. Ctrl-C stops the builds running and starts no more. To take a new
   ClinVar or ClinGen release, delete its database (`clinvar.osa2`,
   `clinvar_protein.oga`, `omim.oga`) and its download, and rerun.
-- On an existing library, `--download --chromosomes chr22` adds the tracks
+- On an existing library, `data get acmg-data --chromosomes chr22` adds the tracks
   and rebuilds gnomAD for chr22 only if it lacks current region flags. It
   reuses unaffected databases. Upgrading all chromosomes can re-stream the
   entire joint release; use `--site-data per-run` to prepare just the tracks
   for opted-in per-run use without rebuilding library gnomAD.
-- `--dry-run` prints the plan and terms without reaching the network. With
-  `--download` it queries publisher servers for sizes without downloading
-  files. Without `--download`, a non-preview run names missing sources and
-  stops without reaching the network.
-  the build refuses to start without the free space it needs on each drive
+- `data get acmg-data --dry-run` prints the plan and terms offline.
+  `data check acmg-data` lists missing or outdated sources without downloading
+  them. The build refuses to start without the free space it needs on each drive
   it writes (the library's, and `--sa-dir`'s when that is elsewhere).
   `--threads` sets how many chromosomes build at a time (default 4); REVEL is
   cut into per-chromosome files only as fast as they are built.
@@ -200,26 +198,26 @@ instead read only the input's own sites of them, from the publishers' indexed
 files: gnomAD v4.1's joint sites on Google Cloud Storage, and the library's
 `spliceai_hg38.vcf.gz` or else Ensembl's copy of it. It builds them into small
 databases for the run with the same `fastvep sa-build` and INFO fields as
-`ref acmg-data`, so every variant finds what it would find in the full
+`data get acmg-data`, so every variant finds what it would find in the full
 database: fastVEP looks gnomAD and SpliceAI up by the variant's own position
 and alleles, never a neighbour's (no criterion reads a nearby record of
 them).
 
 - `--site-data library` (the default) uses the library's gnomAD and SpliceAI
   databases, stays offline, and refuses missing sources or nuclear chromosomes
-  with guidance to build them using `ref acmg-data --download`. `auto` is an offline
+  with guidance to build them using `data get acmg-data`. `auto` is an offline
   alias. Only explicit `--site-data per-run` opts in to remote lookups, leaving
   the library's gnomAD/SpliceAI databases out. **This sends input-derived variant
   positions through byte-range requests to Google Cloud Storage (gnomAD) and
   Ensembl (SpliceAI unless configured locally), revealing access patterns even
   though the VCF is not uploaded.** The run warns `acmg_site_data_privacy`.
-  `ref acmg-data --download --site-data per-run` builds the other sources only;
+  `data get acmg-data --site-data per-run` builds the other sources only;
   classification still requires explicit `health acmg --site-data per-run`.
-- A custom `ref acmg-data --spliceai-file PATH` is recorded and reused, including
+- A custom `data get acmg-data --spliceai-file PATH` is recorded and reused, including
   with `--site-data per-run`; a missing chosen source is refused, never silently
   replaced with Ensembl's. Local VCFs require a `.tbi` index. Older manifests
   recording a custom source without the choice must record it again with
-  `ref acmg-data --download --site-data per-run --spliceai-file PATH`.
+  `data get acmg-data --site-data per-run --spliceai-file PATH`.
 - A site is each record's span, one base wider on each side, both as written
   and left-aligned by `bcftools norm` against the reference, as fastVEP
   left-aligns an indel before it looks gnomAD up.
@@ -272,7 +270,7 @@ eight sources (gnomAD, SpliceAI, REVEL and phyloP built for chromosome 22):
 | P/LP (1,960) | 75.4% P/LP | 24.5% | 2 |
 | B/LB (8,231) | 77.2% B/LB | 22.8% | 1 |
 
-The same check with the databases `ref acmg-data` built for chromosome 22
+The same check with the databases `data get acmg-data` built for chromosome 22
 (REVEL v1.3 rather than ANNOVAR's REVEL, and the whole of gnomAD's chromosome
 22 rather than the test's sites) gives 75.4% and 77.2%, with 1 opposite call
 each way, and the same classes for HG002.
@@ -287,7 +285,7 @@ cores, most of it loading the whole-genome GFF3 and FASTA, and peaks at about
 ### Effect of the gnomAD region flags on HG002 chr22
 
 The gnomAD v4 release pipeline [looks up both flags at the variant locus][gnomad-flags].
-The joint sites VCF omits them, so `ref acmg-data` restores the flags using
+The joint sites VCF omits them, so `data get acmg-data` restores the flags using
 those same two masks. It does not change gnomAD's FILTER or discard any records.
 The flags are optional inputs to fastVEP 0.5.0. When present, its default
 [`gnomad_region_flags_block_frequency`][fastvep-setting] setting makes

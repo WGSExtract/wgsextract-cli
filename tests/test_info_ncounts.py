@@ -19,7 +19,7 @@ def _library_entry(folder: Path, name: str, lengths: dict, ns: dict) -> Path:
 def test_n_counts_come_from_the_references_own_measurement(tmp_path):
     """The user's report: N counts must be the reference's own, not one
     generic table per build, and apply only to contigs of the measured length."""
-    from wgsextract_cli.commands.info.ncounts import reference_n_lengths
+    from wgsextract_cli.commands.inspect.ncounts import reference_n_lengths
     from wgsextract_cli.core.ref_library.assets import sequence_signature
 
     lengths = {"chr1": 1000, "chr20": 2000}
@@ -39,7 +39,7 @@ def test_n_counts_come_from_the_references_own_measurement(tmp_path):
 def test_one_signature_with_different_n_masks_needs_the_fasta(tmp_path, monkeypatch):
     """FASTAs can share a sequence dictionary (hs38d1 and GRCh38_Verily_v1) yet
     could mask different regions, so the signature alone can't pick counts."""
-    from wgsextract_cli.commands.info.ncounts import reference_n_lengths
+    from wgsextract_cli.commands.inspect.ncounts import reference_n_lengths
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.ref_library.assets import sequence_signature
 
@@ -78,7 +78,7 @@ def test_every_catalog_genome_has_measured_n_counts():
 def test_a_ref_fastas_own_n_counts_win_and_need_the_measured_length(tmp_path):
     """Review of #1271: a --ref FASTA's own `ref check --count-ns` file lost to a table
     entry sharing its signature, and applied to contigs of any length."""
-    from wgsextract_cli.commands.info.ncounts import reference_n_lengths
+    from wgsextract_cli.commands.inspect.ncounts import reference_n_lengths
     from wgsextract_cli.core.ref_library.assets import sequence_signature
 
     lengths = {"chr1": 1000, "chr2": 500}
@@ -94,7 +94,7 @@ def test_a_ref_fastas_own_n_counts_win_and_need_the_measured_length(tmp_path):
 
 
 def test_a_named_reference_without_these_contigs_says_so(tmp_path):
-    from wgsextract_cli.commands.info.ncounts import reference_n_lengths
+    from wgsextract_cli.commands.inspect.ncounts import reference_n_lengths
 
     fasta = _library_entry(tmp_path, "num.fa.gz", {"1": 1000}, {"1": 10})
     found = reference_n_lengths({"chr1": 1000}, None, str(fasta))
@@ -105,7 +105,7 @@ def test_a_named_reference_without_these_contigs_says_so(tmp_path):
 def test_n_counts_never_cross_contigs_or_lengths(tmp_path):
     """Review of #1271: a two-column sidecar row has no length to check, and
     chr1 and 1 in one header share a key, so neither may apply."""
-    from wgsextract_cli.commands.info.ncounts import reference_n_lengths
+    from wgsextract_cli.commands.inspect.ncounts import reference_n_lengths
 
     fasta = tmp_path / "mine.fa"
     fasta.write_text(">chr1\nA\n", encoding="utf-8")

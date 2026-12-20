@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sys
 
-from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
+from wgsextract_cli.api._specs.call_variants import VcfClair3Params
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path

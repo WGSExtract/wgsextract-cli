@@ -46,7 +46,7 @@ def variant(
     (and its ``candidates`` when the identifier is ambiguous), ``site`` or
     ``region`` (genotype, ``status`` and evidence state, calls),
     ``interpretation`` (report findings, section states) and ``resources``."""
-    from wgsextract_cli.commands.lookup import run_lookup
+    from wgsextract_cli.commands.lookup.variant import run_lookup
 
     return execute(params, run_lookup, progress=progress, cancel=cancel, check=check)
 
@@ -65,6 +65,6 @@ def gene(
     ``coverage`` (gene, bins and exons against ``threshold``) and
     ``notices`` naming the command that provides what is missing.
     """
-    from wgsextract_cli.commands.info.gene import run_gene
+    from wgsextract_cli.commands.lookup.gene import run_gene
 
     return execute(params, run_gene, progress=progress, cancel=cancel, check=check)

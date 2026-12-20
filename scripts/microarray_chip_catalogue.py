@@ -501,7 +501,7 @@ def main() -> None:
     if args.cmd == "corpus":
         corpus(args.workdir)
     elif args.cmd == "survey":
-        from wgsextract_cli.commands.benchmark.chip import CONSUMER_FORMATS
+        from wgsextract_cli.commands.dev.benchmark.chip import CONSUMER_FORMATS
 
         survey(args.workdir, [*args.templates, packaged], list(CONSUMER_FORMATS))
     elif args.cmd == "extend":

@@ -13,7 +13,12 @@ from pathlib import Path
 from wgsextract_cli.api._platform_support import (
     require_gpu_host as require_gpu_host,
 )
-from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
+from wgsextract_cli.commands.call.setup import (
+    CallerSetup,
+    record_variants,
+    setup_caller,
+)
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_staging import cram_version
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -48,7 +53,6 @@ from wgsextract_cli.core.steps import StepJournal, resume_policy
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.vcf_output import called_vcf_output, publish_called_vcf
 
-from .basic import CallerSetup, record_variants, setup_caller
 from .deepvariant_pipeline.models import (
     _ARM64_ALTERNATIVES as _ARM64_ALTERNATIVES,
 )

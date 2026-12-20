@@ -1,10 +1,10 @@
 <script lang="ts">
+  import BatchTasks from "../batch/BatchTasks.svelte";
+  import type { BatchPlan } from "../batch/plan.ts";
+  import type { createBatchRun } from "../batch/run.svelte.ts";
   import type { ResolvedAppRoute } from "../app-routing.ts";
-  import Ancestry from "../guided/Ancestry.svelte";
-  import Convert from "../guided/Convert.svelte";
-  import DnaTest from "../guided/DnaTest.svelte";
-  import GenomeExport from "../guided/GenomeExport.svelte";
-  import HirisPlex from "../guided/HirisPlex.svelte";
+  import LazyView from "../LazyView.svelte";
+  import { makeLazy } from "../route-loaders.ts";
   import type { ParsedRoute } from "../router.ts";
   import { text } from "../strings.ts";
   import type { GuidedState, TaskHeading } from "./guided-state.ts";
@@ -15,6 +15,12 @@
   import TaskPage from "./TaskPage.svelte";
   import TasksPage from "./TasksPage.svelte";
 
+  const AncestryView = makeLazy(() => import("../guided/Ancestry.svelte"));
+  const ConvertView = makeLazy(() => import("../guided/Convert.svelte"));
+  const DnaTestView = makeLazy(() => import("../guided/DnaTest.svelte"));
+  const GenomeExportView = makeLazy(() => import("../guided/GenomeExport.svelte"));
+  const HirisPlexView = makeLazy(() => import("../guided/HirisPlex.svelte"));
+
   // The Tasks page, a task page or the Gene page, from the app's resolved route.
   let {
     route,
@@ -23,6 +29,9 @@
     loading,
     tools,
     guided,
+    batch,
+    batchRequest,
+    confirmAnalysis,
   }: {
     route: string;
     parsed: ParsedRoute;
@@ -30,6 +39,9 @@
     loading: boolean;
     tools: ToolContext;
     guided: GuidedState;
+    batch: ReturnType<typeof createBatchRun>;
+    batchRequest: number;
+    confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
   } = $props();
   const section = $derived(parsed.task ?? (parsed.gene ? { id: "gene", ...parsed.gene } : undefined));
 </script>
@@ -37,63 +49,83 @@
 {#snippet guidedPage(kind: Exclude<TaskPageKind, "tools">, header: TaskHeading)}
   {#if kind === "dna-test"}
     {#key resolved.dnaFormKey}
-      <DnaTest
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        formKey={resolved.dnaFormKey}
-        sources={guided.dnaSources}
-        submissions={guided.dnaSubmissions}
-        api={guided.api}
-        demo={guided.demo}
-      />
+      <LazyView loader={DnaTestView} loadingLabel={text.loading}>
+        {#snippet children(DnaTest)}
+          <DnaTest
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            formKey={resolved.dnaFormKey}
+            sources={guided.dnaSources}
+            submissions={guided.dnaSubmissions}
+            api={guided.api}
+            demo={guided.demo}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else if kind === "convert"}
     {#key parsed.path}
-      <Convert
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        submissions={guided.conversions}
-        followUps={guided.conversionFollowUps}
-        trackConversion={guided.trackConversion}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-      />
+      <LazyView loader={ConvertView} loadingLabel={text.loading}>
+        {#snippet children(Convert)}
+          <Convert
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            submissions={guided.conversions}
+            followUps={guided.conversionFollowUps}
+            trackConversion={guided.trackConversion}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else if kind === "yfull" || kind === "cfasta"}
     {#key parsed.path}
-      <GenomeExport
-        {kind}
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        runs={guided.exportRuns}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-      />
+      <LazyView loader={GenomeExportView} loadingLabel={text.loading}>
+        {#snippet children(GenomeExport)}
+          <GenomeExport
+            {kind}
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            runs={guided.exportRuns}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else if kind === "hirisplex-s"}
     {#key parsed.path}
-      <HirisPlex
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-        submissions={guided.hirisplexSubmissions}
-      />
+      <LazyView loader={HirisPlexView} loadingLabel={text.loading}>
+        {#snippet children(HirisPlex)}
+          <HirisPlex
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+            submissions={guided.hirisplexSubmissions}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else}
     {#key parsed.path}
-      <Ancestry
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        runs={guided.ancestryRuns}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-      />
+      <LazyView loader={AncestryView} loadingLabel={text.loading}>
+        {#snippet children(Ancestry)}
+          <Ancestry
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            runs={guided.ancestryRuns}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {/if}
 {/snippet}
@@ -120,5 +152,17 @@
     <a class="back" href={tasksHref()}>{taskText.showAll}</a>
   {/if}
 {:else}
-  <TasksPage person={resolved.tasksPerson} />
+  <TasksPage person={resolved.tasksPerson}>
+    {#snippet batchTasks()}
+      {#if confirmAnalysis && tools.library && tools.jobs && !resolved.tasksPerson}
+        <BatchTasks
+          people={tools.library.people}
+          jobs={tools.jobs}
+          {batch}
+          confirm={confirmAnalysis}
+          openRequest={parsed.query.get("batch") === "1" ? batchRequest : undefined}
+        />
+      {/if}
+    {/snippet}
+  </TasksPage>
 {/if}

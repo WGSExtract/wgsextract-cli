@@ -23,7 +23,7 @@ OUT = (
 )
 TEMPLATES = ["23andMe_V4", "23andMe_V5", "23andMe_V35"]
 HEADER = """\
-# Corrections to the reference library's microarray templates (ref bootstrap).
+# Corrections to the reference library's microarray templates (data get bootstrap).
 # These MT markers are at Yoruba (UCSC hg19 chrM) positions in an otherwise rCRS list;
 # the corrected position is the rCRS one 23andMe's 2025 exports give them.
 # Rebuild: python scripts/microarray_template_corrections.py REFLIB RAW_23ANDME_FILE

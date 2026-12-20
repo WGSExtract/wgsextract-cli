@@ -24,6 +24,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
 
   // Reference builds & assemblies
   "36": "next.data.recipe.ncbi36",
+  hg18: "next.data.recipe.ncbi36",
   "37": "next.data.recipe.grch37",
   GRCh37: "next.data.recipe.grch37",
   grch37: "next.data.recipe.grch37",
@@ -79,6 +80,8 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   pbmm2: "next.data.choice.pbmm2",
   bonefish: "next.data.choice.bonefish",
   delly: "next.data.recipe.delly",
+  cnvpytor: "next.data.choice.cnvpytor",
+  spectre: "next.data.choice.spectre",
   sniffles: "next.data.recipe.sniffles",
   pbsv: "next.data.choice.pbsv",
   whatshap: "next.data.recipe.whatshap",
@@ -242,12 +245,21 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   vep: "next.data.recipe.vep",
   "y-haplogroup": "next.data.catalog.y-haplogroup",
   aadr: "next.data.choice.resource-aadr",
+  "acmg-data": "next.jobs.task.refAcmgData",
   ancestry: "next.data.choice.resource-ancestry",
   bootstrap: "next.data.choice.resource-bootstrap",
+  cytobands: "next.jobs.task.refCytobands",
   dbsnp: "next.data.choice.resource-dbsnp",
   "gene-map": "next.data.choice.resource-gene-map",
+  "gnomad-sv": "next.jobs.task.refGnomadSv",
+  haplogrep: "next.jobs.task.refHaplogrep",
+  imputation: "next.jobs.task.refImputation",
   "microarray-targets": "next.data.choice.resource-microarray-targets",
+  mitoleaf: "next.jobs.task.refMitoleaf",
+  extended: "next.data.choice.ystr-extended",
+  somalier: "next.jobs.task.refSomalier",
   ybrowse: "next.data.choice.resource-ybrowse",
+  yleaf: "next.jobs.task.refYleaf",
 };
 
 export interface ChoiceLabelContext {
@@ -259,6 +271,17 @@ export interface ChoiceLabelContext {
 // in one operation (for example, qc/vcf --engine bcftools runs bcftools stats,
 // whereas call/small --caller bcftools runs mpileup/call).
 const contextualChoiceLabels: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>> = {
+  "consensus/hfasta": {
+    het_policy: {
+      alt: "next.data.choice.het-alt",
+    },
+  },
+  "lineage/y": {
+    engine: {
+      yleaf: "next.data.choice.yleaf-scoring",
+      "clade-finder": "next.data.choice.clade-finder-scoring",
+    },
+  },
   "qc/vcf": {
     engine: {
       bcftools: "next.data.choice.bcftools-stats",

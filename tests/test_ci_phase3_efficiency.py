@@ -435,13 +435,13 @@ def test_2292_p3_ci_certify_default_env_invocation_runs_optional_tools_e2e(
         (["src/wgsextract_cli/assets/report/gene_lists.json"], False),
         (["tests/test_remote_downloads.py", "README.md"], False),
         (["tests/test_remote_resources.py"], False),
-        # Loaded at module import by commands/ref/library_commands.py during ref bootstrap.
+        # Loaded at module import by commands/ref/library_commands.py during data get bootstrap.
         (["src/wgsextract_cli/core/annotation_resources.py"], True),
         (["src/wgsextract_cli/core/gene_map.py"], True),
         (["src/wgsextract_cli/core/bigwig_resources.py"], True),
         (["src/wgsextract_cli/core/gnomad_af.py"], True),
         (["src/wgsextract_cli/core/pharmgkb.py"], True),
-        (["src/wgsextract_cli/commands/microarray.py"], True),
+        (["src/wgsextract_cli/commands/microarray/make.py"], True),
         (["src/wgsextract_cli/core/microarray/calling.py"], True),
         (["src/wgsextract_cli/core/gene_lists.py", "pixi.toml"], True),
         (["src/wgsextract_cli/assets/reference/seed_genomes.csv"], True),

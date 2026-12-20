@@ -5,6 +5,8 @@ import json
 import os
 import random
 import shutil
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -13,6 +15,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool
@@ -284,10 +287,10 @@ def test_vcf_run_writes_indexed_output_and_moves_report(tmp_path, fake_vep):
     assert _vcf_calls_fast(out) == [("1", "10", "A", "G", "0/1")]
     assert Path(f"{out}.tbi").exists()
     assert (tmp_path / "WGSEv6" / "s_vep.vcf_summary.html").exists()
-    assert not list((tmp_path / "WGSEv6").glob(".wgse_vep_*"))
+    assert not list((tmp_path / "WGSEv6").glob(".wgse_*"))
     [cmd] = fake_vep()
     assert _value(cmd, "-i") == vcf
-    assert Path(_value(cmd, "-o")).parent.name.startswith(".wgse_vep_")
+    assert Path(_value(cmd, "-o")).parent.name.startswith(".wgse_stage_")
     assert _value(cmd, "--fork") == "3"
     assert _value(cmd, "--assembly") == "GRCh38"
     assert _value(cmd, "--dir_cache") == str(cache)
@@ -321,7 +324,7 @@ def test_ensembl_only_setup_keeps_ensembl_vep_and_says_how_to_switch(
     assert result.metrics["engine"] == "ensembl"
     [notice] = [w for w in result.warnings if w.code == "vep_engine_fallback"]
     assert "--engine ensembl" in notice.message
-    assert "vep download" in notice.message
+    assert "data get vep" in notice.message
 
 
 def test_existing_output_is_skipped_unless_forced(tmp_path, fake_vep):
@@ -364,12 +367,12 @@ def test_1238_ensembl_missing_cache_fails_without_database(
     )  # fmt: skip
     with pytest.raises(api.CommandFailed) as caught:
         api.annotate.vep(params)
-    assert caught.value.exit_code == 1
+    assert caught.value.exit_code == 3
     error = caught.value.result.error
     assert error is not None and error.code == "vep_cache_missing"
     assert str(missing / "homo_sapiens" / "115_GRCh38") in error.message
     assert (
-        "vep download --engine ensembl --vep-version 115 --assembly GRCh38"
+        "data get vep --engine ensembl --vep-version 115 --assembly GRCh38"
         in error.message
     )
 
@@ -382,7 +385,7 @@ def test_1238_ensembl_missing_cache_fails_without_database(
             "--config", str(config), "--json", "annotate", "vep", "-i", vcf, "--engine", "ensembl",
             "--vep-cache", str(missing), "--assembly", "GRCh38", "--vep-cache-version", "115",
         ])  # fmt: skip
-    assert cli_exit.value.code == 1
+    assert cli_exit.value.code == 3
     captured = capsys.readouterr()
     error_doc = json.loads(captured.out)["error"]
     assert error_doc["code"] == "vep_cache_missing"
@@ -417,9 +420,220 @@ def test_tab_and_json_are_moved_into_outdir_once_complete(
     [cmd] = fake_vep()
     assert f"--{fmt}" in cmd and "--vcf" not in cmd
     assert "--compress_output" not in cmd
-    assert Path(_value(cmd, "-o")).parent.name.startswith(".wgse_vep_")
+    assert Path(_value(cmd, "-o")).parent.name.startswith(".wgse_stage_")
     assert (outdir / name).read_text(encoding="utf-8").startswith("#Uploaded_variation")
     assert sorted(p.name for p in outdir.iterdir()) == [name, f"{name}_summary.html"]
+
+
+@pytest.mark.parametrize(
+    "fmt, name", [("vcf", "s_vep.vcf.gz"), ("tab", "s_vep.txt"), ("json", "s_vep.json")]
+)
+def test_1125_vep_output_is_staged_on_destination_without_move(
+    tmp_path, fake_vep, monkeypatch, fmt, name
+):
+    from wgsextract_cli.commands.annotate import vep
+    from wgsextract_cli.core.config import settings
+
+    vcf = _vcf(tmp_path / "s.vcf.gz")
+    out, scratch = tmp_path / "destination", tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setitem(settings, "temp_directory", str(scratch))
+    real_move = vep.move_file
+    real_run = vep.run_command
+    moves = []
+
+    def move(source, destination):
+        # Moving reports is still allowed; moving the main result would copy it on EXDEV.
+        assert source.endswith(("_summary.html", "_warnings.txt"))
+        moves.append(Path(destination).name)
+        real_move(source, destination)
+
+    def run(cmd, **kwargs):
+        result = real_run(cmd, **kwargs)
+        if "-o" in cmd and "-i" in cmd:
+            stage = Path(_value(cmd, "-o"))
+            assert stage.parent.parent == out
+            assert stage.parent.name.startswith(".wgse_stage_")
+            Path(str(stage) + "_warnings.txt").write_text("warning", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(vep, "move_file", move)
+    monkeypatch.setattr(vep, "run_command", run)
+    _vep(
+        "-i",
+        vcf,
+        "-o",
+        str(out),
+        "--tmp-dir",
+        str(scratch),
+        "--format",
+        fmt,
+        "--vep-cache",
+        str(tmp_path),
+    )
+
+    report_base = name.removesuffix(".gz") if fmt == "vcf" else name
+    expected = [name, report_base + "_summary.html", report_base + "_warnings.txt"]
+    if fmt == "vcf":
+        expected.append(name + ".tbi")
+        assert _vcf_calls_fast(out / name) == [("1", "10", "A", "G", "0/1")]
+    assert sorted(p.name for p in out.iterdir()) == sorted(expected)
+    assert sorted(moves) == sorted(
+        ["report_summary.html", "report_warnings.txt", *expected[1:3]]
+    )
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "failure", ["tool", "tabix", "cancel", "prefix", "bgzip", "publication"]
+)
+def test_1125_forced_vep_failure_keeps_old_output_and_index_and_reruns(
+    tmp_path, fake_vep, monkeypatch, failure
+):
+    from wgsextract_cli.api._runtime import checkpoint
+    from wgsextract_cli.commands.annotate import vep
+    from wgsextract_cli.commands.data_resources import vep as _vep_resources
+    from wgsextract_cli.core.config import settings
+
+    vcf = _vcf(tmp_path / "s.vcf.gz")
+    out, scratch = tmp_path / "destination", tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setitem(settings, "temp_directory", str(scratch))
+    params = AnnotateVepParams(
+        input=Path(vcf), outdir=out, vep_cache=tmp_path, force=True, add_chr=True
+    )
+    api.annotate.vep(params)
+    final = out / "s_vep.vcf.gz"
+    index = Path(str(final) + ".tbi")
+    original = (final.read_bytes(), index.read_bytes())
+    summary = out / "s_vep.vcf_summary.html"
+    summary.write_bytes(b"old summary")
+    token = api.CancelToken()
+    real_run, real_replace = vep.run_command, os.replace
+    real_popen = _vep_resources.popen
+    children = []
+
+    def failed_bgzip(cmd, **kwargs):
+        child = real_popen(
+            [sys.executable, "-c", "import sys; sys.stdin.buffer.read(); sys.exit(2)"],
+            **kwargs,
+        )
+        children.append(child)
+        return child
+
+    def run(cmd, **kwargs):
+        if failure == "tabix" and cmd[0] == "tabix":
+            raise WGSExtractError("tabix failed")
+        result = real_run(cmd, **kwargs)
+        if failure == "cancel" and "-i" in cmd and "-o" in cmd:
+            token.cancel()
+            checkpoint()
+        return result
+
+    def replace(source, destination, *args, **kwargs):
+        if Path(destination) == index and ".previous" not in str(source):
+            raise OSError("index publication failed")
+        return real_replace(source, destination, *args, **kwargs)
+
+    def prefix(*args, **kwargs):
+        raise OSError("prefix producer failed")
+
+    with monkeypatch.context() as injected:
+        injected.setattr(vep, "run_command", run)
+        if failure == "tool":
+            fake_vep.install(exit_code=2)
+        elif failure == "prefix":
+            injected.setattr(vep, "preprocess_vcf_chr_prefix", prefix)
+        elif failure == "bgzip":
+            injected.setattr(_vep_resources, "popen", failed_bgzip)
+        elif failure == "publication":
+            injected.setattr(os, "replace", replace)
+        result = api.annotate.vep(params, cancel=token, check=False)
+    assert result.status == ("cancelled" if failure == "cancel" else "failed")
+    assert (final.read_bytes(), index.read_bytes()) == original
+    assert summary.read_bytes() == b"old summary"
+    assert not list(out.glob(".wgse_*"))
+    assert list(scratch.iterdir()) == []
+    if failure == "bgzip":
+        assert len(children) == 1 and children[0].poll() is not None
+    fake_vep.install()
+    rerun = api.annotate.vep(params)
+    assert rerun.metrics["succeeded"] == 1
+    assert _vcf_calls_fast(final) == [("chr1", "10", "A", "G", "0/1")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL is a POSIX signal")
+def test_1125_sigkill_leaves_hidden_destination_stage_and_allows_rerun(
+    tmp_path, fake_vep, monkeypatch
+):
+    from wgsextract_cli.core.config import settings
+
+    vcf = _vcf(tmp_path / "s.vcf.gz")
+    out, scratch = tmp_path / "destination", tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setitem(settings, "temp_directory", str(scratch))
+    params = AnnotateVepParams(
+        input=Path(vcf), outdir=out, vep_cache=tmp_path, force=True
+    )
+    api.annotate.vep(params)
+    final = out / "s_vep.vcf.gz"
+    index = Path(str(final) + ".tbi")
+    original = final.read_bytes(), index.read_bytes()
+    fake_vep.install(sleep=60)
+    code = """
+import sys
+from pathlib import Path
+from wgsextract_cli import api
+from wgsextract_cli.api import AnnotateVepParams
+from wgsextract_cli.core.config import settings
+settings['vep_engine'] = 'ensembl'
+settings['temp_directory'] = sys.argv[4]
+api.annotate.vep(AnnotateVepParams(input=Path(sys.argv[1]), outdir=Path(sys.argv[2]),
+                                 vep_cache=Path(sys.argv[3]), engine='ensembl', force=True))
+"""
+    with (tmp_path / "killed-run.log").open("wb") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code, vcf, str(out), str(tmp_path), str(scratch)],
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 15
+            # contract: kill only after VEP has written its output, with a bounded wait.
+            while not list(out.glob(".wgse_stage_*/*_summary.html")):
+                if proc.poll() is not None or time.monotonic() > deadline:
+                    pytest.fail("VEP did not reach the private output stage")
+                time.sleep(0.01)
+        finally:
+            # Tools start in their own session, outside the launcher process group.
+            descendants = (
+                psutil.Process(proc.pid).children(recursive=True)
+                if proc.poll() is None
+                else []
+            )
+            if proc.poll() is None:
+                process_registry.safe_killpg(proc.pid, signal.SIGKILL)
+            for child in descendants:
+                with suppress(psutil.NoSuchProcess):
+                    child.kill()
+            proc.wait(timeout=10)
+            _, alive = psutil.wait_procs(descendants, timeout=10)
+            assert all(child.status() == psutil.STATUS_ZOMBIE for child in alive)
+    orphaned = list(out.glob(".wgse_stage_*"))
+    try:
+        assert len(orphaned) == 1
+        assert not list(scratch.glob("**/.wgse_stage_*"))
+        assert (final.read_bytes(), index.read_bytes()) == original
+        fake_vep.install()
+        assert api.annotate.vep(params).metrics["succeeded"] == 1
+        assert _vcf_calls_fast(final) == [("1", "10", "A", "G", "0/1")]
+    finally:
+        for stage in orphaned:
+            shutil.rmtree(stage)
+        for work in scratch.iterdir():
+            if work.is_dir():
+                shutil.rmtree(work)
 
 
 @pytest.mark.parametrize(
@@ -465,7 +679,7 @@ def test_add_chr_feeds_vep_a_prefixed_copy(tmp_path, fake_vep):
     _vep("-i", vcf, "--vep-cache", str(tmp_path), "--add-chr")
 
     [cmd] = fake_vep()
-    assert Path(_value(cmd, "-i")).name == "with_chr.vcf"
+    assert Path(_value(cmd, "-i")).name == "with_chr.vcf.gz"
     assert _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
         ("chr1", "10", "A", "G", "0/1"),
         ("chr2", "20", "C", "T", "1/1"),
@@ -482,7 +696,7 @@ def test_vep_failure_fails_the_run_and_leaves_no_output(tmp_path, fake_vep):
 
     assert len(fake_vep()) == 1
     assert not list((tmp_path / "WGSEv6").glob("s_vep*"))
-    assert not list((tmp_path / "WGSEv6").glob(".wgse_vep_*"))
+    assert not list((tmp_path / "WGSEv6").glob(".wgse_*"))
 
 
 def test_failed_tab_run_is_retried_next_time(tmp_path, fake_vep):
@@ -560,7 +774,8 @@ def test_vep_under_a_path_with_spaces_runs(tmp_path, fake_vep):
     assert len(fake_vep()) == 1
 
 
-def test_bcf_input_reaches_vep_as_vcf(tmp_path, fake_vep):
+@pytest.mark.parametrize("add_chr", [False, True])
+def test_bcf_input_reaches_vep_as_vcf(tmp_path, fake_vep, add_chr):
     from wgsextract_cli.core.utils import run_command
 
     vcf = _vcf(tmp_path / "s.vcf.gz")
@@ -568,22 +783,42 @@ def test_bcf_input_reaches_vep_as_vcf(tmp_path, fake_vep):
     run_command(["bcftools", "view", "-Ob", "-o", str(bcf), vcf])
     run_command(["bcftools", "index", str(bcf)])
 
-    _vep("-i", str(bcf), "--vep-cache", str(tmp_path))
+    _vep(
+        "-i",
+        str(bcf),
+        "--vep-cache",
+        str(tmp_path),
+        *(["--add-chr"] if add_chr else []),
+    )
 
     [cmd] = fake_vep()
-    assert not _value(cmd, "-i").endswith(".bcf")
+    assert Path(_value(cmd, "-i")).name == (
+        "with_chr.vcf.gz" if add_chr else "input.vcf.gz"
+    )
+    assert _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz") == [
+        ("chr1" if add_chr else "1", "10", "A", "G", "0/1")
+    ]
 
 
-def test_region_limits_a_vcf_input(tmp_path, fake_vep):
+@pytest.mark.parametrize("add_chr", [False, True])
+def test_region_limits_a_vcf_input(tmp_path, fake_vep, add_chr):
     vcf = _vcf(
         tmp_path / "s.vcf.gz",
         "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n2\t20\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
     )
 
-    _vep("-i", vcf, "--vep-cache", str(tmp_path), "-r", "2")
+    _vep(
+        "-i",
+        vcf,
+        "--vep-cache",
+        str(tmp_path),
+        "-r",
+        "2",
+        *(["--add-chr"] if add_chr else []),
+    )
 
     assert [c[0] for c in _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")] == [
-        "2"
+        "chr2" if add_chr else "2"
     ]
 
 
@@ -717,18 +952,22 @@ def _shared_deletion_bams(
     }
 
 
+@pytest.mark.parametrize("add_chr", [False, True])
 def test_bam_input_calls_variants_in_region_then_annotates(
-    tmp_path, fake_vep, _shared_bam_with_snps
+    tmp_path, fake_vep, _shared_bam_with_snps, add_chr
 ):
     fasta, bam = _shared_bam_with_snps
 
     _vep(
         "-i", bam, "--ref", fasta, "-r", "chr1:250-350",
         "--ploidy", "1", "--vep-cache", str(tmp_path), "-o", str(tmp_path / "WGSEv6"),
+        *(["--add-chr"] if add_chr else []),
     )  # fmt: skip
 
     [cmd] = fake_vep()
-    assert Path(_value(cmd, "-i")).name == "variants.vcf.gz"
+    assert Path(_value(cmd, "-i")).name == (
+        "with_chr.vcf.gz" if add_chr else "variants.vcf.gz"
+    )
     assert _value(cmd, "--fasta") == fasta
     calls = _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[0], c[1], c[4]) for c in calls] == [("chr1", "301", "1")]
@@ -906,7 +1145,7 @@ def test_cancelled_batch_stops_and_leaves_no_partial_output(tmp_path, fake_vep):
 
     def cancel_once_vep_writes() -> None:
         deadline = time.monotonic() + 30
-        while not list(batch.glob(".wgse_vep_*/vep.gz_summary.html")):
+        while not list(batch.glob(".wgse_stage_*/*_summary.html")):
             if time.monotonic() > deadline:
                 return
             time.sleep(0.01)
@@ -978,3 +1217,33 @@ def test_api_reads_a_home_relative_bam(
 
     calls = _vcf_calls_fast(tmp_path / "WGSEv6" / "s_vep.vcf.gz")
     assert [(c[0], c[1]) for c in calls] == [("chr1", "301")]
+
+
+@pytest.mark.parametrize("engine", [None, "ensembl", "vep-rs"])
+def test_1125_add_chr_refuses_missing_bgzip_before_annotation(
+    tmp_path, fake_vep, monkeypatch, engine
+):
+    from wgsextract_cli.commands.annotate import vep
+    from wgsextract_cli.core import dependencies
+    from wgsextract_cli.core.vep_engines import ENGINES
+
+    vcf = _vcf(tmp_path / "s.vcf.gz")
+    if engine == "vep-rs":
+        fake_vep.install(tool="vep-rs")
+    monkeypatch.setattr(
+        vep, "resolve_engine", lambda *_: (ENGINES[engine or "ensembl"], None)
+    )
+    real_get = dependencies.get_tool_path
+    monkeypatch.setattr(
+        dependencies,
+        "get_tool_path",
+        lambda tool, **kw: None if tool == "bgzip" else real_get(tool, **kw),
+    )
+    with pytest.raises(api.CommandFailed, match="bgzip"):
+        api.annotate.vep(
+            AnnotateVepParams(
+                input=Path(vcf), engine=engine, add_chr=True, vep_assembly="GRCh38"
+            )
+        )
+    assert fake_vep() == []
+    assert not (tmp_path / "WGSEv6").exists()

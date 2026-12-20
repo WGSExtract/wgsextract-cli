@@ -31,7 +31,7 @@ parser still treats external/compact documents as unvalidated input.
   sample chosen from a multi-sample VCF). `vcf trio` always writes
   `manifests/trio.manifest.json`, whichever modes ran.
   Report-only commands (`inspect`, `microarray identify`, `ref status`, `ref list`,
-  `report diff`, and `ref recheck` without `--save-answers`) and deletions (`ref remove`, `vep delete`, `--delete` options)
+  `report diff`, and `data recheck` without `--save-answers`) and deletions (`ref remove`, `data remove vep`, `--delete` options)
   write no file, except `info --format`, whose manifest is named after the first table
   (`manifests/<input>_chromosomes.parquet.manifest.json`).
   A failed run that registered outputs still writes its manifest, with
@@ -122,7 +122,7 @@ reads both: its reads as `input` and its calls as `vcf_input`.
 
 ### Y-haplogroup evidence
 
-Successful `lineage y` runs report these `metrics`:
+Successful `lineage y` runs with the default `yleaf` engine report these `metrics`:
 
 | Metric | Meaning |
 | --- | --- |
@@ -139,6 +139,16 @@ panel-wide total. A perfect QC1 or QC3 score may reflect no informative
 evidence for that check. Yleaf's scores are not calibrated confidence
 estimates. The new metrics are optional in `wgsextract.result/1`: if absent
 in an older result, treat them as unknown, not zero.
+
+With `lineage y --engine clade-finder`, `details` contains the
+`clade_finder.json` report: `tree_calls[].status`, `score` and `candidates`
+record each tree's result, including every tied candidate. Only a uniquely
+called primary tree emits `metrics.haplogroup`; this engine emits no Yleaf
+QC or marker-count metrics. Ties and no-positive-evidence results still
+succeed, without a haplogroup metric. The report also records the evidence
+thresholds, ancient-panel selection and reference-inference settings.
+Assumed reference calls in native evidence tables do not contribute to
+Clade Finder-style scores: missing sites remain zero.
 
 ### Repeat calls
 
@@ -332,7 +342,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `repeat_clipped_reads` | `health repeats` | Reads clipped at an unclassified locus may indicate an unsized expansion; the locus has no disease thresholds (`locus`). |
 | `primary_overwrite` | any | An output of a lab primary kind (BAM, CRAM, FASTQ, VCF, microarray file) was written into the folder of an input, outside the output folder, where it could replace a file from the lab (`path`). |
 | `output_exists`, `input_failed` | `vep` | An input was skipped because its output exists (`path`), or failed while the batch went on. |
-| `vep_info_missing`, `chromosomes_missing` | `vep verify` | The VEP cache lacks its `info.txt` or chromosome directories (`chromosomes`). |
+| `vep_info_missing`, `chromosomes_missing` | `data check vep` | The VEP cache lacks its `info.txt` or chromosome directories (`chromosomes`). |
 | `dict_missing` | `ref check` | The reference has no sequence dictionary. |
 | `step_failed` | `benchmark` | A benchmark step failed (`step`, `log`). |
 | `cache_path_too_long` | `microarray` on Windows | The reference library path (`path`, `length`) is too deep for its derived caches to fit the 260-character `MAX_PATH`, so the run is uncached; keep the library path at most `limit` characters. |
@@ -506,8 +516,8 @@ Other commands' metrics:
   them reports them too.
 - `vep` records `inputs`, `succeeded`, `skipped` and `failed`, and `variants`
   per annotated VCF; a directory of inputs writes `vep.manifest.json`.
-- Reference installers (`ref get`, `ref bootstrap`, the
-  annotation downloads, `ref gene-map`) record every file they add or change in
+- Reference installers (`ref get`, `data get bootstrap`, the
+  annotation downloads, `data get gene-map`) record every file they add or change in
   the library; `ref index` its new index files; `ref check --count-ns` the N totals.
 - `benchmark` records its report files and step counts in
   `benchmark.manifest.json` in the run directory.

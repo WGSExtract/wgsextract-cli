@@ -43,11 +43,12 @@ export {
 
 /**
  * Stable revision string of succeeded reference-modifying jobs, matching
- * `References.svelte`'s filter (excluding read-only `ref/status` and `ref/list` probes).
+ * `References.svelte`'s filter (excluding read-only `ref/status`, `ref/list`,
+ * `data/status`, and `data/list` probes).
  */
 export function referenceResourceRevision(jobs: readonly Pick<Job, "id" | "op" | "status">[]): string {
   return jobs
-    .filter((job) => job.status === "succeeded" && /^ref\/(?!status$|list$)/.test(job.op))
+    .filter((job) => job.status === "succeeded" && /^(?:ref|data)\/(?!status$|list$)/.test(job.op))
     .map(({ id }) => id)
     .sort()
     .join(",");

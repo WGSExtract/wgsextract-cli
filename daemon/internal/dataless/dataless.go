@@ -6,8 +6,8 @@ import (
 	"sync"
 )
 
-// Darwin <sys/resource.h> and Windows cloud-offline attribute constants matching
-// src/wgsextract_cli/core/dataless_io.py and gui/app/web/src/server/cloud-offline.ts.
+// Darwin <sys/resource.h> and Windows cloud-offline attribute constants (kept in sync with
+// src/wgsextract_cli/core/dataless_io.py).
 const (
 	IOPolTypeVFSMaterializeDatalessFiles int32 = 3
 	IOPolScopeThread                     int32 = 1

@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.commands.benchmark.chip import (
+from wgsextract_cli.commands.dev.benchmark.chip import (
     CONSUMER_FORMATS,
     ChipCall,
     read_chip_export,

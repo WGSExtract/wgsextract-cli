@@ -370,71 +370,76 @@ test("#2294: ensureStorageSummary ABA key interleaving never lets a stale first 
   let handleFetch;
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));
 
-  const schedules = await exploreSchedules(({ hold }) => {
-    resetClientState();
-    let requestNumber = 0;
-    const settled = new Map();
-    const waitSettled = (tag) => {
-      if (!settled.has(tag)) settled.set(tag, Promise.withResolvers());
-      return settled.get(tag).promise;
-    };
-    const markSettled = (tag) => {
-      if (!settled.has(tag)) settled.set(tag, Promise.withResolvers());
-      settled.get(tag).resolve();
-    };
-    let req1Done = false;
-    let req3Started = false;
-    let loadingClearedWhileReq3Active = false;
-    const req1Dispatched = Promise.withResolvers();
-    const req2Dispatched = Promise.withResolvers();
+  // Stale first k1 replies with an error, then with a success: each branch of ensureStorageSummary needs its own generation check.
+  for (const staleFirstReply of ["error", "success"]) {
+    const schedules = await exploreSchedules(({ hold }) => {
+      resetClientState();
+      let requestNumber = 0;
+      const settled = new Map();
+      const waitSettled = (tag) => {
+        if (!settled.has(tag)) settled.set(tag, Promise.withResolvers());
+        return settled.get(tag).promise;
+      };
+      const markSettled = (tag) => {
+        if (!settled.has(tag)) settled.set(tag, Promise.withResolvers());
+        settled.get(tag).resolve();
+      };
+      let req1Done = false;
+      let req3Started = false;
+      let loadingClearedWhileReq3Active = false;
+      const req1Dispatched = Promise.withResolvers();
+      const req2Dispatched = Promise.withResolvers();
 
-    handleFetch = async (url) => {
-      assert.equal(url, "/api/storage/summary");
-      const id = ++requestNumber;
-      const tag = `summary-${id}`;
-      if (id === 1) req1Dispatched.resolve();
-      if (id === 2) req2Dispatched.resolve();
-      await hold(`${tag}:reply`);
-      if (id === 1) {
-        req1Done = true;
-        // Return a failure on stale req1 to prove it neither populates failedStorageSummaryKey nor clears req3's loading flag.
-        return jsonResponse({ error: "stale timeout" }, 500);
-      }
-      return jsonResponse({ totalBytes: id * 100, freeBytes: id * 50, entries: [] });
-    };
+      handleFetch = async (url) => {
+        assert.equal(url, "/api/storage/summary");
+        const id = ++requestNumber;
+        const tag = `summary-${id}`;
+        if (id === 1) req1Dispatched.resolve();
+        if (id === 2) req2Dispatched.resolve();
+        await hold(`${tag}:reply`);
+        if (id === 1) {
+          req1Done = true;
+          // A stale req1 failure must neither populate failedStorageSummaryKey nor clear req3's loading flag;
+          // a stale req1 success must not replace req3's summary.
+          if (staleFirstReply === "error") return jsonResponse({ error: "stale timeout" }, 500);
+          return jsonResponse({ totalBytes: 100, freeBytes: 50, entries: [] });
+        }
+        return jsonResponse({ totalBytes: id * 100, freeBytes: id * 50, entries: [] });
+      };
 
-    return {
-      operations: {
-        firstK1: async () => {
-          ensureStorageSummary("k1", () => {
-            if (req3Started && !state.storageSummary) loadingClearedWhileReq3Active = true;
-            markSettled("firstK1");
-          });
-          await req1Dispatched.promise;
+      return {
+        operations: {
+          firstK1: async () => {
+            ensureStorageSummary("k1", () => {
+              if (req3Started && !state.storageSummary) loadingClearedWhileReq3Active = true;
+              markSettled("firstK1");
+            });
+            await req1Dispatched.promise;
+          },
+          middleK2: async () => {
+            await req1Dispatched.promise;
+            ensureStorageSummary("k2", () => markSettled("middleK2"));
+            await req2Dispatched.promise;
+          },
+          freshK1: async () => {
+            await req2Dispatched.promise;
+            req3Started = true;
+            ensureStorageSummary("k1", () => markSettled("freshK1"));
+            await waitSettled("freshK1");
+          },
         },
-        middleK2: async () => {
-          await req1Dispatched.promise;
-          ensureStorageSummary("k2", () => markSettled("middleK2"));
-          await req2Dispatched.promise;
+        check(outcomes) {
+          assertAllFulfilled(outcomes);
+          assert.equal(req1Done, true);
+          assert.equal(loadingClearedWhileReq3Active, false, "stale first k1 must not clear loadingStorageSummary while fresh k1 is still active");
+          assert.equal(state.storageSummaryKey, "k1");
+          assert.equal(state.loadingStorageSummary, false);
+          assert.equal(state.storageSummary?.totalBytes, 300, `fresh k1 response must win over stale k1 ${staleFirstReply}`);
         },
-        freshK1: async () => {
-          await req2Dispatched.promise;
-          req3Started = true;
-          ensureStorageSummary("k1", () => markSettled("freshK1"));
-          await waitSettled("freshK1");
-        },
-      },
-      check(outcomes) {
-        assertAllFulfilled(outcomes);
-        assert.equal(req1Done, true);
-        assert.equal(loadingClearedWhileReq3Active, false, "stale first k1 must not clear loadingStorageSummary while fresh k1 is still active");
-        assert.equal(state.storageSummaryKey, "k1");
-        assert.equal(state.loadingStorageSummary, false);
-        assert.equal(state.storageSummary?.totalBytes, 300, "fresh k1 response must win over stale k1 error");
-      },
-    };
-  });
-  assert.ok(schedules >= 6, `expected >= 6 schedules, got ${schedules}`);
+      };
+    });
+    assert.ok(schedules >= 6, `expected >= 6 ${staleFirstReply} schedules, got ${schedules}`);
+  }
 });
 
 test("#2294: resolveSetupPreflight and ensureSetupPreflight preserve foreground warning across both start orders", async (t) => {

@@ -2,7 +2,7 @@
 
 1000 Genomes sample HG00096 has a 30x whole genome (NYGC, GRCh38) and Illumina
 Omni 2.5 chip genotypes. This makes kits from 2 Mb of the genome with the real
-CLI and a library from `ref bootstrap`, then compares it with the chip by rsID.
+CLI and a library from `data get bootstrap`, then compares it with the chip by rsID.
 Everything is read remotely by region, so the downloads stay small apart from
 the bootstrap (~170 MB) and chr20 (~17 MB). The data are region-sized copies in
 this repository's release remote-test-data-1, made from the EBI originals by
@@ -18,7 +18,7 @@ from pyliftover import LiftOver
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools
-from wgsextract_cli.commands.benchmark.chip import (
+from wgsextract_cli.commands.dev.benchmark.chip import (
     CONSUMER_FORMATS,
     read_chip_export,
     score_chip,
@@ -122,7 +122,7 @@ def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
     samtools, bcftools = get_tool_path("samtools"), get_tool_path("bcftools")
     cli = [sys.executable, "-m", "wgsextract_cli.main"]
     library = tmp_path / "reference"
-    _run([*cli, "ref", "bootstrap", "--ref", str(library)], tmp_path)
+    _run([*cli, "data", "get", "bootstrap", "--ref", str(library)], tmp_path)
     # chr20 of the reference NYGC aligned to, as the library's genome.
     (library / "genomes").mkdir(exist_ok=True)
     fasta = library / "genomes" / "GRCh38_chr20.fa"

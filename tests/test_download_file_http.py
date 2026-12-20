@@ -53,8 +53,8 @@ def server(monkeypatch):
 def test_user_download_entrypoints_resume_without_exposing_partial_files(
     server, tmp_path, entrypoint, monkeypatch
 ):
-    from wgsextract_cli.commands import examples
-    from wgsextract_cli.commands.benchmark import datasets
+    from wgsextract_cli.commands.dev.benchmark import datasets
+    from wgsextract_cli.commands.library import examples
 
     dest = tmp_path / "example.bam"
     server.drops = 1
@@ -143,7 +143,7 @@ def test_invalid_explicit_checksum_fails_before_network_or_destination_changes(
 def test_benchmark_md5_failure_drops_unchecked_shared_cache(
     server, tmp_path, monkeypatch
 ):
-    from wgsextract_cli.commands.benchmark import datasets
+    from wgsextract_cli.commands.dev.benchmark import datasets
     from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
     from wgsextract_cli.core.utils import WGSExtractError
 
@@ -314,7 +314,7 @@ def test_legacy_partial_without_source_metadata_restarts_safely(server, tmp_path
 def test_md5_download_is_not_published_unchecked_during_verification(
     server, tmp_path, monkeypatch, interrupted
 ):
-    from wgsextract_cli.commands.benchmark import datasets
+    from wgsextract_cli.commands.dev.benchmark import datasets
     from wgsextract_cli.core.benchmark_models import BenchmarkRemoteFile
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
@@ -355,7 +355,7 @@ def test_md5_download_is_not_published_unchecked_during_verification(
 def test_forced_example_download_bypasses_cache_read_and_publication(
     server, tmp_path, monkeypatch
 ):
-    from wgsextract_cli.commands import examples
+    from wgsextract_cli.commands.library import examples
 
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
     monkeypatch.setattr(
@@ -392,7 +392,7 @@ def test_1087_example_download_marks_a_symlinked_default_workspace(
     server, tmp_path, monkeypatch
 ):
     from wgsextract_cli import api
-    from wgsextract_cli.commands import examples
+    from wgsextract_cli.commands.library import examples
     from wgsextract_cli.core.users_workspace import SENTINEL_NAME
 
     real_home = tmp_path / "real-home"
@@ -423,7 +423,7 @@ def test_1087_example_download_marks_a_symlinked_default_workspace(
 
 
 def test_aspera_switch_discards_sparse_segmented_state(tmp_path, monkeypatch):
-    from wgsextract_cli.commands import examples
+    from wgsextract_cli.commands.library import examples
 
     destination = tmp_path / "reads.cram"
     partial = Path(str(destination) + ".partial")
@@ -479,8 +479,8 @@ def test_download_diagnostics_redact_urls_without_changing_requests(
 
 @pytest.mark.parametrize("entrypoint", ["benchmark", "examples"])
 def test_invalid_download_filename_diagnostics_do_not_expose_url_secrets(entrypoint):
-    from wgsextract_cli.commands import examples
-    from wgsextract_cli.commands.benchmark import datasets
+    from wgsextract_cli.commands.dev.benchmark import datasets
+    from wgsextract_cli.commands.library import examples
     from wgsextract_cli.core.utils import WGSExtractError
 
     filename = (

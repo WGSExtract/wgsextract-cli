@@ -453,7 +453,8 @@ class Settings:
     output_profile: str = setting(
         "default",
         "`align`/`realign`: default keeps --format; archive selects lossless "
-        "CRAM 3.1 (GATK 4.7+); calling selects compatible CRAM 3.0; "
+        "CRAM 3.1 (~10% smaller than normal CRAM 3.1 at ~3.7x decode CPU; "
+        "GATK 4.7+); calling selects compatible CRAM 3.0; "
         "fast selects faster, larger CRAM 3.1",
         choices=("default", "archive", "calling", "fast"),
     )
@@ -728,11 +729,11 @@ class Settings:
         None, "Ensembl GFF3 of transcript models for health acmg", path=True
     )
     gnomad_sv_path: str | None = setting(
-        None, "Path to a gnomAD-SV sites table (ref gnomad-sv)", path=True
+        None, "Path to a gnomAD-SV sites table (data get gnomad-sv)", path=True
     )
     gnomad_lr_sv_path: str | None = setting(
         None,
-        "Path to a gnomAD-LR SV sites table (ref gnomad-sv --source lr)",
+        "Path to a gnomAD-LR SV sites table (data get gnomad-sv --source lr)",
         path=True,
     )
     spliceai_vcf_path: str | None = setting(

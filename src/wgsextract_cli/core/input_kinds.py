@@ -1,6 +1,6 @@
 """What kind of sample file a path holds: an alignment (BAM/CRAM/SAM), reads
-(FASTQ), variants (VCF/BCF), a sequence (FASTA), a consensus FASTA
-(.cfa), or a consumer microarray raw-data file."""
+(FASTQ), variants (VCF/BCF), a sequence (FASTA), a consensus or haploid consensus
+FASTA (.cfa / .hfna), or a consumer microarray raw-data file."""
 
 from __future__ import annotations
 
@@ -12,12 +12,15 @@ from typing import Literal
 
 from wgsextract_cli.core.paths import PathInput
 
-InputKind = Literal["alignment", "fastq", "vcf", "fasta", "cfasta", "microarray"]
+InputKind = Literal[
+    "alignment", "fastq", "vcf", "fasta", "cfasta", "hfasta", "microarray"
+]
 
 _ALIGNMENT_SUFFIXES = (".bam", ".cram", ".sam")
 _FASTQ_SUFFIXES = (".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz", ".fastq", ".fq")
 _VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".bcf", ".gvcf", ".gvcf.gz")
-_CFASTA_SUFFIXES = (".cfa", ".cfa.gz", ".cfa.bgz")
+_CFASTA_SUFFIXES = (".cfa", ".cfa.gz", ".cfa.bgz", ".bfa", ".bfa.gz", ".bfa.bgz")
+_HFASTA_SUFFIXES = (".hfna", ".hfna.gz", ".hfna.bgz")
 _FASTA_SUFFIXES = (
     ".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz", ".fa.bgz",
     ".fasta.bgz",
@@ -32,6 +35,7 @@ def input_kind_by_suffix(path: PathInput) -> InputKind | None:
         ("fastq", _FASTQ_SUFFIXES),
         ("vcf", _VCF_SUFFIXES),
         ("cfasta", _CFASTA_SUFFIXES),
+        ("hfasta", _HFASTA_SUFFIXES),
         ("fasta", _FASTA_SUFFIXES),
     ):
         if name.endswith(suffixes):
@@ -45,8 +49,8 @@ def detect_input_kind(path: PathInput) -> InputKind | None:
     returns None for a missing or online-only file with an unrecognised
     extension.
 
-    A local ``.fa``/``.fa.gz`` file carrying a cFASTA header tag is classified
-    as ``cfasta`` rather than plain ``fasta``.
+    A local ``.fa``/``.fa.gz`` file carrying a cFASTA or hFASTA header tag is
+    classified as ``cfasta`` or ``hfasta`` rather than plain ``fasta``.
     """
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.paths import is_cloud_offline_path
@@ -60,8 +64,8 @@ def detect_input_kind(path: PathInput) -> InputKind | None:
     if by_suffix == "fasta":
         if online_only:
             return None
-        if can_read and _sniff(expanded) == "cfasta":
-            return "cfasta"
+        if can_read and (sniffed := _sniff(expanded)) in ("cfasta", "hfasta"):
+            return sniffed
         return "fasta"
     if by_suffix is not None:
         return by_suffix
@@ -76,8 +80,8 @@ def input_kind(path: PathInput) -> InputKind:
     a vendor's zip)."""
     by_suffix = input_kind_by_suffix(path)
     if by_suffix == "fasta":
-        if _sniff(path) == "cfasta":
-            return "cfasta"
+        if (sniffed := _sniff(path)) in ("cfasta", "hfasta"):
+            return sniffed
         return "fasta"
     if by_suffix is not None:
         return by_suffix
@@ -104,9 +108,11 @@ def _sniff(path: PathInput) -> InputKind:
     if head.startswith(b"@"):
         return "fastq"
     if head.startswith(b">"):
-        from wgsextract_cli.core.raw.reader import is_cfasta_header
+        from wgsextract_cli.core.raw.reader import is_cfasta_header, is_hfasta_header
 
         first_line = head.split(b"\n", 1)[0].decode("utf-8", errors="replace")
+        if is_hfasta_header(first_line):
+            return "hfasta"
         if is_cfasta_header(first_line):
             return "cfasta"
         return "fasta"

@@ -12,13 +12,19 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-// Scanner and metadata bounds matching src/wgsextract_cli/server/library.py.
+// Scanner bounds come from the central policy library limits.
+var (
+	MaxDepth   = policy.Default().Limits.Library.MaxDepth
+	MaxEntries = policy.Default().Limits.Library.MaxEntries
+	MaxFiles   = policy.Default().Limits.Library.MaxFiles
+)
+
+// Metadata size bounds.
 const (
-	MaxDepth          = 8
-	MaxEntries        = 20_000
-	MaxFiles          = 2_000
 	MaxWorkspaceBytes = 1 << 20 // 1 MiB
 	MaxCatalogBytes   = 1 << 20 // 1 MiB
 	MaxRegistryBytes  = 4 << 20 // 4 MiB
@@ -39,6 +45,7 @@ const (
 	KindFASTQ   FileKind = "FASTQ"
 	KindRAW     FileKind = "RAW"
 	KindCFASTA  FileKind = "cFASTA"
+	KindHFASTA  FileKind = "hFASTA"
 	KindUnknown FileKind = "unknown"
 )
 
@@ -86,14 +93,6 @@ func (s FileStamp) PythonTuple() [5]int64 {
 	return [5]int64{int64(s.Dev), int64(s.Ino), s.Size, s.MtimeNs, identityNs}
 }
 
-// LibrarySex matches LibrarySex in src/wgsextract_cli/server/transport.py.
-type LibrarySex struct {
-	Value      string `json:"value"`
-	Method     string `json:"method"`
-	Confidence string `json:"confidence"`
-	Declared   bool   `json:"declared"`
-}
-
 // Clone returns a deep copy of LibrarySex.
 func (s *LibrarySex) Clone() *LibrarySex {
 	if s == nil {
@@ -103,27 +102,20 @@ func (s *LibrarySex) Clone() *LibrarySex {
 	return &cp
 }
 
-// LibraryReadiness matches LibraryReadiness in src/wgsextract_cli/server/transport.py.
-type LibraryReadiness struct {
-	Index               string   `json:"index,omitempty"`
-	IndexBlocker        string   `json:"index_blocker,omitempty"`
-	VariantProblem      string   `json:"variant_problem,omitempty"`
-	VariantCheckPending bool     `json:"variant_check_pending,omitempty"`
-	PlainVCF            bool     `json:"plain_vcf,omitempty"`
-	QuickCompress       bool     `json:"quick_compress,omitempty"`
-	QuickSort           bool     `json:"quick_sort,omitempty"`
-	FastqUncompressed   bool     `json:"fastq_uncompressed,omitempty"`
-	CoordinateSorted    *bool    `json:"coordinate_sorted,omitempty"`
-	Repairs             []any    `json:"repairs,omitempty"`
-	PossibleSources     []string `json:"possible_source_names,omitempty"`
-}
-
 // Clone returns a deep copy of LibraryReadiness.
 func (r *LibraryReadiness) Clone() *LibraryReadiness {
 	if r == nil {
 		return nil
 	}
 	cp := *r
+	if r.CatalogReference != nil {
+		v := *r.CatalogReference
+		cp.CatalogReference = &v
+	}
+	if r.ReferenceDownloadBytes != nil {
+		v := *r.ReferenceDownloadBytes
+		cp.ReferenceDownloadBytes = &v
+	}
 	if r.CoordinateSorted != nil {
 		v := *r.CoordinateSorted
 		cp.CoordinateSorted = &v
@@ -135,13 +127,6 @@ func (r *LibraryReadiness) Clone() *LibraryReadiness {
 		cp.PossibleSources = append([]string(nil), r.PossibleSources...)
 	}
 	return &cp
-}
-
-// CoverageChromosome matches CoverageChromosome in src/wgsextract_cli/server/transport.py.
-type CoverageChromosome struct {
-	Name       string   `json:"name"`
-	Depth      *float64 `json:"depth,omitempty"`
-	BreadthPct *float64 `json:"breadth_pct,omitempty"`
 }
 
 // Clone returns a deep copy of CoverageChromosome.
@@ -156,23 +141,6 @@ func (c CoverageChromosome) Clone() CoverageChromosome {
 		cp.BreadthPct = &v
 	}
 	return cp
-}
-
-// CoverageSummary matches CoverageSummary in src/wgsextract_cli/server/transport.py.
-type CoverageSummary struct {
-	JobID         string               `json:"job_id"`
-	Scope         string               `json:"scope"`
-	Region        string               `json:"region,omitempty"`
-	Sampled       bool                 `json:"sampled"`
-	DepthMethod   string               `json:"depth_method,omitempty"`
-	BreadthMethod string               `json:"breadth_method,omitempty"`
-	NGapsExcluded *bool                `json:"n_gaps_excluded,omitempty"`
-	MeanDepth     *float64             `json:"mean_depth,omitempty"`
-	MappedPct     *float64             `json:"mapped_pct,omitempty"`
-	ReadLength    *float64             `json:"read_length,omitempty"`
-	Paired        *bool                `json:"paired,omitempty"`
-	SexEvidence   *LibrarySex          `json:"sex_evidence,omitempty"`
-	Chromosomes   []CoverageChromosome `json:"chromosomes"`
 }
 
 // Clone returns a deep copy of CoverageSummary.
@@ -218,53 +186,6 @@ type CoverageFileTarget struct {
 	Stamp   FileStamp
 }
 
-// LibrarySelection matches LibrarySelection in src/wgsextract_cli/server/transport.py.
-type LibrarySelection struct {
-	Root        string `json:"root"`
-	Path        string `json:"path"`
-	FileVersion string `json:"file_version"`
-}
-
-// LibraryFile matches LibraryFile in src/wgsextract_cli/server/transport.py.
-// Native-only metadata (OnlineOnly, RefSignature, CompanionIDs) stays internal (json:"-")
-// so wire JSON matches transport.py exactly.
-type LibraryFile struct {
-	ID               string            `json:"id"`
-	Name             string            `json:"name"`
-	Kind             FileKind          `json:"kind"`
-	SizeBytes        int64             `json:"size_bytes"`
-	Status           FileStatus        `json:"status"`
-	OnlineOnly       bool              `json:"-"`
-	Generation       string            `json:"generation,omitempty"`
-	Build            string            `json:"build,omitempty"`
-	Ref              string            `json:"ref,omitempty"`
-	RefSignature     string            `json:"-"`
-	Depth            *float64          `json:"depth,omitempty"`
-	DepthEstimated   bool              `json:"depth_estimated,omitempty"`
-	Coverage         *CoverageSummary  `json:"coverage,omitempty"`
-	Sex              string            `json:"sex,omitempty"`
-	SexEvidence      *LibrarySex       `json:"sex_evidence,omitempty"`
-	ObservedSex      *LibrarySex       `json:"observed_sex,omitempty"`
-	Caller           string            `json:"caller,omitempty"`
-	Kit              string            `json:"kit,omitempty"`
-	Location         string            `json:"location,omitempty"`
-	Folder           string            `json:"folder,omitempty"`
-	Readiness        *LibraryReadiness `json:"readiness,omitempty"`
-	Selection        *LibrarySelection `json:"selection,omitempty"`
-	CompressedCopyID string            `json:"compressed_copy_id,omitempty"`
-	Job              string            `json:"job,omitempty"`
-	SourceIDs        []string          `json:"source_ids,omitempty"`
-	ResultIDs        []string          `json:"result_ids,omitempty"`
-	SourcesComplete  bool              `json:"sources_complete,omitempty"`
-	CompanionIDs     []string          `json:"-"`
-	Origin           Origin            `json:"origin,omitempty"`
-	Primary          bool              `json:"primary,omitempty"`
-
-	// withholdRemote is set when an enclosing genome-config.toml is unreadable/online-only,
-	// causing RedactForRemote to fail closed and withhold this file from remote publication.
-	withholdRemote bool
-}
-
 // Clone returns a deep copy of LibraryFile.
 func (f LibraryFile) Clone() LibraryFile {
 	cp := f
@@ -275,6 +196,23 @@ func (f LibraryFile) Clone() LibraryFile {
 	cp.Coverage = f.Coverage.Clone()
 	cp.SexEvidence = f.SexEvidence.Clone()
 	cp.ObservedSex = f.ObservedSex.Clone()
+	cp.YSexEvidence = f.YSexEvidence.Clone()
+	if f.SexPending != nil {
+		v := *f.SexPending
+		cp.SexPending = &v
+	}
+	if f.SexRefreshing != nil {
+		v := *f.SexRefreshing
+		cp.SexRefreshing = &v
+	}
+	if f.PersonSourcesComplete != nil {
+		v := *f.PersonSourcesComplete
+		cp.PersonSourcesComplete = &v
+	}
+	if f.ActiveJob != nil {
+		v := *f.ActiveJob
+		cp.ActiveJob = &v
+	}
 	cp.Readiness = f.Readiness.Clone()
 	if f.Selection != nil {
 		sel := *f.Selection
@@ -292,21 +230,6 @@ func (f LibraryFile) Clone() LibraryFile {
 	return cp
 }
 
-// LibraryPerson matches LibraryPerson in src/wgsextract_cli/server/transport.py.
-type LibraryPerson struct {
-	ID                string         `json:"id"`
-	Name              string         `json:"name"`
-	Files             []LibraryFile  `json:"files"`
-	Note              string         `json:"note,omitempty"`
-	Relationship      string         `json:"relationship,omitempty"`
-	FirstTested       string         `json:"first_tested,omitempty"`
-	Folder            string         `json:"folder,omitempty"`
-	Location          string         `json:"location,omitempty"`
-	Avatar            *LibraryAvatar `json:"avatar,omitempty"`
-	SexEvidence       *LibrarySex    `json:"sex_evidence,omitempty"`
-	CatalogUnreadable bool           `json:"catalog_unreadable,omitempty"`
-}
-
 // Clone returns a deep copy of LibraryPerson.
 func (p LibraryPerson) Clone() LibraryPerson {
 	cp := p
@@ -317,15 +240,6 @@ func (p LibraryPerson) Clone() LibraryPerson {
 	cp.Avatar = p.Avatar.Clone()
 	cp.SexEvidence = p.SexEvidence.Clone()
 	return cp
-}
-
-// Library matches Library in src/wgsextract_cli/server/transport.py.
-type Library struct {
-	People     []LibraryPerson `json:"people"`
-	Unassigned []LibraryFile   `json:"unassigned"`
-	Unlisted   []LibraryFile   `json:"unlisted"`
-	Truncated  bool            `json:"truncated"`
-	Version    string          `json:"version"`
 }
 
 // Clone returns a deep copy of Library.
@@ -385,15 +299,15 @@ var (
 		"XY": true, "XX": true, "XXY": true, "X0": true, "XXX": true, "XYY": true,
 	}
 	allowedRemoteSexMethods = map[string]string{
-		"declared":                                                              "declared",
-		"recorded evidence":                                                     "recorded evidence",
-		"chrX/chrY depth":                                                       "chrX/chrY depth",
-		"chrX/chrY ratio":                                                       "chrX/chrY ratio",
-		"non-PAR chrX/chrY genotypes":                                           "non-PAR chrX/chrY genotypes",
-		"non-PAR chrX/chrY consensus calls":                                     "non-PAR chrX/chrY consensus calls",
-		"microarray sex-chromosome markers":                                     "microarray sex-chromosome markers",
-		"GRCh37/38 sampled non-PAR depth / autosomal depth (screening)":         "GRCh37/38 sampled non-PAR depth / autosomal depth (screening)",
-		"CHM13v2.0 sampled non-PAR depth / autosomal depth (screening)":         "CHM13v2.0 sampled non-PAR depth / autosomal depth (screening)",
+		"declared":                          "declared",
+		"recorded evidence":                 "recorded evidence",
+		"chrX/chrY depth":                   "chrX/chrY depth",
+		"chrX/chrY ratio":                   "chrX/chrY ratio",
+		"non-PAR chrX/chrY genotypes":       "non-PAR chrX/chrY genotypes",
+		"non-PAR chrX/chrY consensus calls": "non-PAR chrX/chrY consensus calls",
+		"microarray sex-chromosome markers": "microarray sex-chromosome markers",
+		"GRCh37/38 sampled non-PAR depth / autosomal depth (screening)":                   "GRCh37/38 sampled non-PAR depth / autosomal depth (screening)",
+		"CHM13v2.0 sampled non-PAR depth / autosomal depth (screening)":                   "CHM13v2.0 sampled non-PAR depth / autosomal depth (screening)",
 		"GRCh37/38 sampled non-PAR read density / autosomal density (low-pass screening)": "GRCh37/38 sampled non-PAR read density / autosomal density (low-pass screening)",
 		"CHM13v2.0 sampled non-PAR read density / autosomal density (low-pass screening)": "CHM13v2.0 sampled non-PAR read density / autosomal density (low-pass screening)",
 		"no sex-chromosome evidence":                                            "no sex-chromosome evidence",
@@ -642,8 +556,8 @@ func PathID(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FileGeneration computes the per-file generation hash matching library_snapshot.py:
-// hashlib.sha256(encoded_json([file["id"], stamp])).hexdigest().
+// FileGeneration computes the canonical per-file generation hash:
+// sha256(encoded_json([file.ID, stamp])).hexdigest().
 func FileGeneration(fileID string, stamp FileStamp) string {
 	raw := encodePythonCanonicalJSON([]any{fileID, stamp.PythonTuple()})
 	sum := sha256.Sum256(raw)
@@ -788,6 +702,7 @@ var kindOrder = map[FileKind]int{
 	KindGVCF:    2,
 	KindVCF:     2,
 	KindCFASTA:  3,
+	KindHFASTA:  3,
 	KindRAW:     3,
 	KindUnknown: 4,
 }
@@ -819,8 +734,7 @@ func SortFiles(files []LibraryFile) {
 	})
 }
 
-// SortPeople sorts people by case-insensitive display name then opaque ID,
-// matching combine_library() in library_snapshot.py.
+// SortPeople sorts people by case-insensitive display name then opaque ID.
 func SortPeople(people []LibraryPerson) {
 	sort.Slice(people, func(i, j int) bool {
 		na, nb := strings.ToLower(people[i].Name), strings.ToLower(people[j].Name)

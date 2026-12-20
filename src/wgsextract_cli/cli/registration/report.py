@@ -37,7 +37,7 @@ def register(
     add_arguments(make_parser, ReportMakeParams)
     make_parser.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.report", "run_report", ReportMakeParams
+            "wgsextract_cli.commands.report.make", "run_report", ReportMakeParams
         )
     )
 
@@ -52,7 +52,7 @@ def register(
     add_arguments(diff_parser, ReportDiffParams)
     diff_parser.set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.report_delta", "run_delta", ReportDiffParams
+            "wgsextract_cli.commands.report.diff", "run_delta", ReportDiffParams
         )
     )
 
@@ -63,5 +63,5 @@ def register(
     )
     add_arguments(hirisplex_parser, HirisPlexParams)
     hirisplex_parser.set_defaults(
-        func=command_handler("wgsextract_cli.commands._extract_hirisplex", "run")
+        func=command_handler("wgsextract_cli.commands.report.hirisplex", "run")
     )

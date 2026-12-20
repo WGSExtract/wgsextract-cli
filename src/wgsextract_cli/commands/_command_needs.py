@@ -114,6 +114,13 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         ),
         "microarray compare": _n(SECONDS, scale=" for two raw-data files"),
         "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
+        "microarray to-vcf": _n(
+            SECONDS,
+            "bgzip",
+            "bcftools",
+            optional="samtools",
+            scale=" for one raw-data file",
+        ),
         "microarray liftover": _n(SECONDS, scale=" for one raw-data file"),
         # lineage
         "lineage y": _n(MINUTES, "bcftools", "samtools"),
@@ -160,7 +167,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "health pgs": _n(MINUTES, "bcftools", optional="plink2"),
         "health panel bed": _n(INSTANT),
         "health panel check": _n(INSTANT),
-        "health panel audit": _n(SECONDS, "bcftools"),
+        "health panel audit": _n(SECONDS, "bcftools", optional="samtools"),
         # call
         "call phase": _n(
             HOURS, "bcftools", "samtools", "tabix", optional="longphase whatshap"
@@ -173,15 +180,21 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             "tabix",
             optional="GLIMPSE2_ligate GLIMPSE2_phase",
         ),  # fmt: skip
-        "call sv": _n(HOURS, *_CALL, "bgzip", optional="delly pbsv sambamba sniffles"),
-        "call cnv": _n(HOURS, "bcftools", "bgzip", "delly", "samtools", "tabix"),
+        "call sv": _n(HOURS, *_CALL, "bgzip", optional="delly pbsv sniffles"),
+        "call cnv": _n(
+            HOURS, *_CALL, "bgzip", optional="cnvpytor delly mosdepth spectre"
+        ),
         "call small": _n(
             HOURS,
             "samtools",
             "tabix",
-            optional="bcftools bgzip docker freebayes gatk rgatk run_clair3.sh run_deepvariant sambamba wgse-clair3 wgse-deepvariant",
+            optional="bcftools bgzip docker freebayes gatk rgatk run_clair3.sh run_deepvariant wgse-clair3 wgse-deepvariant",
         ),
-        "call all": _n(HOURS, *_CALL, optional="bgzip delly pbsv sambamba sniffles"),
+        "call all": _n(
+            HOURS,
+            *_CALL,
+            optional="bgzip cnvpytor delly mosdepth pbsv sniffles spectre",
+        ),
         "call y": _n(
             MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="sambamba"
         ),
@@ -198,6 +211,14 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             "tabix",
             optional="delly",
             scale=" from a gVCF (hours from a BAM/CRAM)",
+        ),
+        "consensus hfasta": _n(
+            MINUTES,
+            "bcftools",
+            "bgzip",
+            "samtools",
+            "tabix",
+            scale=" for chrM or chrY",
         ),
         "consensus mt": _n(MINUTES, *_CALL, optional="sambamba"),
         "consensus compare": _n(
@@ -224,7 +245,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "annotate clinvar": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "annotate custom": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "annotate vep": _n(
-            MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"
+            MINUTES, "bcftools", "tabix", "vep-rs", optional="bgzip samtools vep"
         ),
         # vcf
         "vcf index": _n(SECONDS, "bcftools"),
@@ -235,6 +256,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
         "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "vcf export": _n(MINUTES, "bcftools", optional="bgzip tabix"),
+        "vcf site-evidence": _n(MINUTES, optional="samtools bcftools"),
         "vcf compare": _n(MINUTES, "bcftools", optional="samtools tabix"),
         "vcf repair": _n(MINUTES, *_VCF),
         "vcf trio": _n(MINUTES, *_CALL, optional="bgzip"),
@@ -243,6 +265,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "cohort export-burden": _n(MINUTES, "bcftools"),
         "cohort summarize": _n(MINUTES, "bcftools"),
         # qc
+        "qc segments": _n(MINUTES, "bcftools", "bgzip", "tabix", "samtools"),
         "qc coverage": _n(MINUTES, *_SAM, optional="bcftools"),
         "qc fastp": _n(MINUTES, "fastp"),
         "qc fastqc": _n(HOURS, "fastqc", optional="bcftools multiqc"),
@@ -261,40 +284,20 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "ref remove": _n(SECONDS, scale=""),
         "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
         "ref check": _n(MINUTES, *_SAM, scale=REFERENCE),
-        "ref status": _n(SECONDS, optional="tabix", scale=""),
-        "ref recheck": _n(SECONDS, scale=""),
-        "ref bootstrap": _n(DOWNLOAD),
-        "ref aadr": _n(DOWNLOAD),
-        "ref acmg-data": _n(DOWNLOAD, "bcftools", "bgzip", "fastvep", "tabix"),
-        "ref somalier": _n(DOWNLOAD),
-        "ref ancestry": _n(DOWNLOAD),
-        "ref yleaf": _n(DOWNLOAD),
-        "ref haplogrep": _n(DOWNLOAD),
-        "ref gnomad-sv": _n(DOWNLOAD, "bcftools", "bgzip", "tabix"),
-        "ref imputation": _n(
+        "ref status": _n(SECONDS, scale=""),
+        # data
+        "data list": _n(SECONDS, scale=""),
+        "data status": _n(SECONDS, scale=""),
+        "data get": _n(
             DOWNLOAD,
-            "bcftools",
-            "GLIMPSE2_chunk",
-            "GLIMPSE2_phase",
-            "GLIMPSE2_split_reference",
-            "tabix",
-        ),  # fmt: skip
-        "ref ybrowse": _n(DOWNLOAD, "bgzip", "tabix", optional="bcftools samtools"),
-        "ref microarray-targets": _n(MINUTES),
-        "ref gene-map": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref cytobands": _n(DOWNLOAD),
-        "ref regulatory": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref gtex": _n(DOWNLOAD),
-        "ref clinvar": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref dbsnp": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref revel": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref phylop": _n(DOWNLOAD),
-        "ref gnomad": _n(DOWNLOAD, optional="bcftools bgzip tabix"),
-        "ref spliceai": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref alphamissense": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref pharmgkb": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref cadd": _n(DOWNLOAD),
-        "ref gerp": _n(DOWNLOAD),
+            optional=(
+                "bcftools bgzip fastvep GLIMPSE2_chunk GLIMPSE2_phase "
+                "GLIMPSE2_split_reference samtools tabix tar vep-cache-builder"
+            ),
+        ),
+        "data check": _n(SECONDS, optional="bcftools bgzip tabix", scale=""),
+        "data remove": _n(SECONDS, scale=""),
+        "data recheck": _n(SECONDS, scale=""),
         # reads
         "reads align": _n(
             HOURS,
@@ -311,7 +314,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads basecall": _n(
             HOURS, "dorado", "samtools", scale=" for a MinION flow cell on a GPU"
         ),
-        "reads convert": _n(HOURS, *_SAM, optional="bcftools sambamba"),
+        "reads convert": _n(HOURS, *_SAM, optional="bcftools"),
         "reads sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
         "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
@@ -324,11 +327,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads repair": _n(MINUTES, *_SAM, optional="bcftools"),
         "reads archive": _n(MINUTES),
         "reads restore": _n(MINUTES),
-        # vep
-        # Minutes with vep-rs, the default; hours with Ensembl VEP.
-        "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),
-        "vep verify": _n(SECONDS, scale=""),
-        "vep delete": _n(SECONDS, scale=""),
         # workflow
         "workflow run": _n(HOURS, *_CALL, optional="bgzip"),
         "workflow batch": _n(INSTANT),

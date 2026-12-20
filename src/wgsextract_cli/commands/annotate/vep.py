@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api._specs.vep import AnnotateVepParams
+from wgsextract_cli.api._specs.annotate import AnnotateVepParams
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.commands._next_steps import quote
-from wgsextract_cli.commands._vep_resources import preprocess_vcf_chr_prefix
+from wgsextract_cli.commands.data_resources.vep import preprocess_vcf_chr_prefix
 from wgsextract_cli.commands.vcf.call_cleanup import indel_cleanup_pipeline
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
@@ -30,7 +30,6 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.errors import CodedError
-from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.assets import fasta_index_build, read_fai_lengths
@@ -391,7 +390,7 @@ def _check_annotation_cache(
     raise _VepCacheMissingError(
         f"Missing or incomplete {engine.label} cache for release {version} in {location}. "
         f"{assembly_hint}"
-        f"Run `wgsextract vep download --engine {engine.name} "
+        f"Run `wgsextract data get vep --engine {engine.name} "
         f"--vep-version {version} --assembly {assembly or 'ASSEMBLY'}"
         f"{species_arg} --vep-cache {quote(str(cache_root))}` "
         "before annotating, or select "
@@ -470,10 +469,14 @@ def _run_vep_on_input(
         logging.debug(f"Resolved reference: {lib.fasta}")
         if is_bam:
             if not lib.fasta:
-                raise WGSExtractError(
-                    SHARED_LOG_MESSAGES["ref_required_for"].format(
-                        task="variant calling from BAM/CRAM"
-                    )
+                from wgsextract_cli.core.ref_library.needs import (
+                    missing_reference_error,
+                )
+
+                raise missing_reference_error(
+                    "variant calling from BAM/CRAM",
+                    input_path=current_input,
+                    ref=params.ref,
                 )
             reference_build = validate_calling_reference(
                 current_input,
@@ -520,7 +523,7 @@ def _run_vep_on_input(
                 assert lib.fasta is not None
                 calling_fasta = lib.fasta
                 if calling_fasta.lower().endswith(".gz") and not is_bgzf(calling_fasta):
-                    from wgsextract_cli.commands.vcf.basic import plain_reference
+                    from wgsextract_cli.commands.call.setup import plain_reference
 
                     calling_fasta = stack.enter_context(
                         plain_reference(calling_fasta, work, reuse_sibling=False)
@@ -531,8 +534,8 @@ def _run_vep_on_input(
                     params, current_input, calling_fasta, ploidy, threads, vep_input_vcf
                 )
             if params.add_chr:
-                chr_vcf = str(Path(work, "with_chr.vcf"))
-                preprocess_vcf_chr_prefix(vep_input_vcf, chr_vcf)
+                chr_vcf = str(Path(work, "with_chr.vcf.gz"))
+                preprocess_vcf_chr_prefix(vep_input_vcf, chr_vcf, threads)
                 vep_input_vcf = chr_vcf
 
             vcf_type = (
@@ -540,49 +543,54 @@ def _run_vep_on_input(
                 if params.vcf_type == "auto"
                 else params.vcf_type
             )
-            # Written in work and moved into place once complete, so a failed
-            # run leaves nothing that a rerun would skip as done.
-            vep_output = str(Path(work, "vep" + Path(final_output).suffix))
-            vep_cmd = _build_vep_command(
-                params,
-                vep_input_vcf,
-                vep_output,
-                vcf_type,
-                lib,
-                threads,
-                assembly=assembly,
-                cache_dir=cache_dir,
-                calling_fasta=calling_fasta,
-            )
-            if params.format == "vcf":
-                # bgzipped as it's written: a genome's uncompressed VEP VCF is
-                # ~25 GB.
-                vep_cmd += ["--compress_output", "bgzip"]
-            env = None
-            if engine.name == "ensembl":
-                # VEP can use both --config and $HOME/.vep/vep.ini in the
-                # same run. Isolate the default without overriding a dir
-                # or plugin location explicitly selected by the user.
-                Path(work, ".vep").mkdir()
-                env = {k: v for k, v in os.environ.items() if not k.startswith("VEP_")}
-                env["HOME"] = work
-                if not _ensembl_uses_explicit_dir(raw_args):
-                    # Preserve the original plugin path when scratch contains
-                    # spaces; Ensembl splits unquoted plugin globs on spaces.
-                    env["VEP_DIR_PLUGINS"] = str(Path.home() / ".vep" / "Plugins")
-            logging.info(LOG_MESSAGES["vep_running"].format(command=" ".join(vep_cmd)))
-            run_command(vep_cmd, env=env)
-
-            if params.format == "vcf":
-                run_command(["tabix", "-f", "-p", "vcf", vep_output])
-            with atomic_output(final_output) as staged:
-                move_file(vep_output, staged)
+            # Reports stay in scratch until the result and index publish successfully.
+            with atomic_output(final_output, private_staging=True) as vep_output:
+                vep_cmd = _build_vep_command(
+                    params,
+                    vep_input_vcf,
+                    vep_output,
+                    vcf_type,
+                    lib,
+                    threads,
+                    assembly=assembly,
+                    cache_dir=cache_dir,
+                    calling_fasta=calling_fasta,
+                )
                 if params.format == "vcf":
-                    move_file(vep_output + ".tbi", staged + ".tbi")
-            # VEP's report files go beside the output.
+                    # bgzipped as it's written: a genome's uncompressed VEP VCF is
+                    # ~25 GB.
+                    vep_cmd += ["--compress_output", "bgzip"]
+                env = None
+                if engine.name == "ensembl":
+                    # VEP can use both --config and $HOME/.vep/vep.ini in the
+                    # same run. Isolate the default without overriding a dir
+                    # or plugin location explicitly selected by the user.
+                    Path(work, ".vep").mkdir()
+                    env = {
+                        k: v for k, v in os.environ.items() if not k.startswith("VEP_")
+                    }
+                    env["HOME"] = work
+                    if not _ensembl_uses_explicit_dir(raw_args):
+                        # Preserve the original plugin path when scratch contains
+                        # spaces; Ensembl splits unquoted plugin globs on spaces.
+                        env["VEP_DIR_PLUGINS"] = str(Path.home() / ".vep" / "Plugins")
+                logging.info(
+                    LOG_MESSAGES["vep_running"].format(command=" ".join(vep_cmd))
+                )
+                run_command(vep_cmd, env=env)
+
+                if params.format == "vcf":
+                    run_command(["tabix", "-f", "-p", "vcf", vep_output])
+                # VEP's report files go beside the output; retain them past stage cleanup.
+                for suffix in ("_summary.html", "_warnings.txt"):
+                    if Path(vep_output + suffix).exists():
+                        move_file(
+                            vep_output + suffix, str(Path(work, "report" + suffix))
+                        )
             for suffix in ("_summary.html", "_warnings.txt"):
-                if Path(vep_output + suffix).exists():
-                    move_file(vep_output + suffix, output_file + suffix)
+                report = Path(work, "report" + suffix)
+                if report.exists():
+                    move_file(str(report), output_file + suffix)
     except _VepCacheMissingError:
         raise
     except (OSError, subprocess.SubprocessError, WGSExtractError, ValueError) as e:
@@ -623,7 +631,7 @@ def _expanded(params: AnnotateVepParams) -> AnnotateVepParams:
 def _cache_roots(params: AnnotateVepParams) -> list[Path]:
     """VEP cache folders a run may use: --vep-cache (or the configured one),
     the reference library's, then ~/.vep."""
-    from wgsextract_cli.api._specs.vep import vep_cache_root
+    from wgsextract_cli.api._vep_shared import vep_cache_root
 
     roots = [params.vep_cache, vep_cache_root(None, params.ref), "~/.vep"]
     return [Path(expand_path(r)) for r in roots if r]
@@ -648,6 +656,8 @@ def run_vep(params: AnnotateVepParams) -> None:
     preflight_resources(lambda: estimate_vep_run(engine.name))
     tool = "vep-rs" if engine.name == "vep-rs" else "vep"
     tools = [tool, "tabix", "bcftools"]
+    if params.add_chr:
+        tools.append("bgzip")
     if calling:
         tools.append("samtools")
     verify_dependencies(tools)

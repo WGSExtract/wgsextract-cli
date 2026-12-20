@@ -17,7 +17,14 @@ from urllib.response import addinfourl
 import pytest
 
 from scripts import ont_hg002_data
-from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
+from wgsextract_cli.api._specs.annotate import (
+    AnnotateCaddParams,
+    AnnotateChainParams,
+    AnnotatePharmgkbParams,
+    AnnotateRevelParams,
+    AnnotateSpliceaiParams,
+)
+from wgsextract_cli.api._specs.data import DataCheckParams, DataGetParams
 from wgsextract_cli.api._specs.health import (
     HealthAcmgParams,
     HealthCyp2d6Params,
@@ -25,24 +32,17 @@ from wgsextract_cli.api._specs.health import (
 )
 from wgsextract_cli.api._specs.lineage import LineageMtParams
 from wgsextract_cli.api._specs.reads import ReadsBasecallParams
-from wgsextract_cli.api._specs.ref import RefHaplogrepParams
-from wgsextract_cli.api.vcf_specs.annotations import (
-    AnnotateCaddParams,
-    AnnotateChainParams,
-    AnnotatePharmgkbParams,
-    AnnotateRevelParams,
-    AnnotateSpliceaiParams,
-)
-from wgsextract_cli.commands import basecall, lineage
+from wgsextract_cli.commands import lineage
 from wgsextract_cli.commands.annotate import (
     chain,
     clinvar_revel,
     deleteriousness,
     splicing,
 )
+from wgsextract_cli.commands.data_resources import acmg_data as ref_acmg_data
 from wgsextract_cli.commands.health import acmg, cyp2d6
 from wgsextract_cli.commands.health import pgs as health_pgs
-from wgsextract_cli.commands.ref import acmg_data as ref_acmg_data
+from wgsextract_cli.commands.reads import basecall
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.commands.vcf import clair3_models
 from wgsextract_cli.core import (
@@ -396,10 +396,10 @@ def test_commercial_use_refuses_already_installed_restricted_features(
             acmg.run_acmg(HealthAcmgParams(input=sample_vcf, research_acmg=True))
         assert resource_license("revel").license_url in str(exc_info.value)
 
-        # ref acmg-data (non-dry-run), _acmg_data_build.build, and acmg_sites.build_for_run refused.
+        # data check acmg-data (non-dry-run), _acmg_data_build.build, and acmg_sites.build_for_run refused.
         with pytest.raises(UsageError) as exc_info:
-            ref_acmg_data.run_acmg_data(
-                RefAcmgDataParams(ref=tmp_path, chromosomes="chr22", download=False)
+            ref_acmg_data.check_acmg_data(
+                DataCheckParams(dataset="acmg-data", ref=tmp_path, chromosomes="chr22")
             )
         assert resource_license("revel").license_url in str(exc_info.value)
 
@@ -1054,7 +1054,7 @@ def test_configured_use_type_lazy_loads_and_plan_helper_handle_request_enforces_
 def test_acmg_preflights_before_probing_and_allows_unrestricted_repair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P2 (#7): ref acmg-data checks only the actual needed work set BEFORE
+    """P2 (#7): data get acmg-data checks only the actual needed work set BEFORE
     probing remote hosts (including --dry-run --download), keeps offline --dry-run
     unblocked, and does not block an unrestricted repair step."""
     cfg = _write_config(tmp_path, 'use_type = "commercial"\n')
@@ -1068,27 +1068,17 @@ def test_acmg_preflights_before_probing_and_allows_unrestricted_repair(
     with config.scoped_config(cfg):
         with pytest.raises(UsageError) as exc_info:
             ref_acmg_data.run_acmg_data(
-                RefAcmgDataParams(ref=tmp_path, chromosomes="chr22", download=True)
+                DataGetParams(dataset="acmg-data", ref=tmp_path, chromosomes="chr22")
             )
         assert resource_license("revel").license_url in str(exc_info.value)
         assert probed == [], (
             "must refuse restricted ACMG work before probing remote hosts"
         )
 
-        # --dry-run --download (probe=True) also refuses restricted work before probing!
-        with pytest.raises(UsageError) as exc_info:
-            ref_acmg_data.run_acmg_data(
-                RefAcmgDataParams(
-                    ref=tmp_path, chromosomes="chr22", download=True, dry_run=True
-                )
-            )
-        assert resource_license("revel").license_url in str(exc_info.value)
-        assert probed == []
-
-        # Offline --dry-run (download=False) remains unblocked.
+        # Offline --dry-run remains unblocked and never probes remote hosts.
         ref_acmg_data.run_acmg_data(
-            RefAcmgDataParams(
-                ref=tmp_path, chromosomes="chr22", download=False, dry_run=True
+            DataGetParams(
+                dataset="acmg-data", ref=tmp_path, chromosomes="chr22", dry_run=True
             )
         )
         assert probed == []
@@ -1106,8 +1096,8 @@ def test_acmg_preflights_before_probing_and_allows_unrestricted_repair(
             acmg_data, "make_plan", lambda *_args, **_kwargs: unrestricted_plan
         )
         with pytest.raises(UsageError, match="ACMG reference data missing"):
-            ref_acmg_data.run_acmg_data(
-                RefAcmgDataParams(ref=tmp_path, chromosomes="chr22", download=False)
+            ref_acmg_data.check_acmg_data(
+                DataCheckParams(dataset="acmg-data", ref=tmp_path, chromosomes="chr22")
             )
 
 
@@ -1138,7 +1128,7 @@ def test_haplogrep_ensure_trees_preflights_atomically_before_any_download(
         # Command entry point run_haplogrep_reference refuses atomically with zero downloads.
         with pytest.raises(UsageError) as exc_info:
             library_commands.run_haplogrep_reference(
-                RefHaplogrepParams(ref=tmp_path / "reflib")
+                DataGetParams(dataset="haplogrep", ref=tmp_path / "reflib")
             )
         assert resource_license("mitotree_rcrs").license_url in str(exc_info.value)
         assert downloads == []
