@@ -59,8 +59,8 @@ button:disabled {
 
 .app {
   display: grid;
-  grid-template: 48px minmax(0, 1fr) / 236px minmax(0, 1fr);
-  grid-template-areas: "side top" "side content";
+  grid-template: minmax(0, 1fr) / 236px minmax(0, 1fr);
+  grid-template-areas: "side content";
   height: calc(100dvh - var(--dev-build-bar-height, 0px));
 }
 
@@ -197,7 +197,7 @@ button:disabled {
 }
 
 .top {
-  grid-area: top;
+  min-height: 48px;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -274,7 +274,7 @@ main:focus {
 .page {
   --page-width: var(--page-standard);
   --page-outset: calc(var(--v2-pad) + round(down, max(0px, (100cqw - min(var(--page-width), 100cqw)) / 2), 1px));
-  min-height: 100%;
+  min-height: calc(100% - 48px);
   max-width: var(--page-width);
   margin-inline: auto;
   padding: var(--page-top) var(--v2-pad) calc(var(--section-gap) + 20px);
@@ -522,8 +522,8 @@ ul.disk-note {
     --v2-pad: 16px;
     --page-top: 18px;
     --section-gap: 22px;
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-    grid-template-areas: "top" "content";
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template-areas: "content";
   }
   .app-setup {
     grid-template-areas: "content";
@@ -547,6 +547,7 @@ ul.disk-note {
     padding-block-end: calc(var(--section-gap) + 20px + env(safe-area-inset-bottom));
   }
   .app-setup .page {
+    min-height: 100%;
     padding-block-start: calc(var(--page-top) + env(safe-area-inset-top));
   }
 }

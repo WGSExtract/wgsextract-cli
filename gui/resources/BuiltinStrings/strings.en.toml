@@ -4008,7 +4008,6 @@
 "next.libraryMeta.deleteOutputsToggle.other" = "Also delete %{count} generated output files"
 "next.libraryMeta.firstTested" = "First tested"
 "next.libraryMeta.firstTestedPlaceholder" = "e.g. 2021 or 2021-06"
-"next.libraryMeta.firstTestedValue" = "First tested %{date}"
 "next.libraryMeta.loadingOutputs" = "Checking generated outputs…"
 "next.libraryMeta.noGeneratedOutputs" = "No generated outputs will be deleted. Lab and original files are never deleted."
 "next.libraryMeta.originGeneratedSaved" = "Marked as generated output."

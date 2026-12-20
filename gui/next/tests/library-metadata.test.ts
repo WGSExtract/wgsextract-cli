@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LibraryError } from "../src/library-edit.ts";
-import type { GenomeFile, Person } from "../src/library.ts";
+import type { GenomeFile } from "../src/library.ts";
 import { activeLocale, setLocale } from "../src/locale.ts";
 import {
   canBePrimary,
@@ -9,7 +9,6 @@ import {
   fastqMate,
   metaText,
   nextFileOrigin,
-  personSummaryLine,
   preferredAlignment,
   primaryTargets,
   removeOutputsErrorMessage,
@@ -86,34 +85,6 @@ test("#2199: nextFileOrigin toggles between lab and generated", () => {
   assert.equal(nextFileOrigin("lab"), "generated");
   assert.equal(nextFileOrigin(undefined), "generated");
   assert.equal(nextFileOrigin("generated"), "lab");
-});
-
-test("#2199: personSummaryLine includes first_tested when set and follows locale", (t) => {
-  const previous = activeLocale();
-  t.after(() => setLocale(previous));
-  setLocale("en");
-
-  const person: Person = {
-    id: "a".repeat(32),
-    name: "Alice",
-    relationship: "Self",
-    first_tested: "2021-06",
-    files: [],
-  };
-  assert.equal(
-    personSummaryLine(person, "2 files", ["Alignment", "Variant calls"]),
-    "Self · First tested 2021-06 · 2 files · Alignment · Variant calls"
-  );
-  assert.equal(
-    personSummaryLine({ ...person, first_tested: undefined, relationship: undefined }, "1 file", ["Alignment"]),
-    "1 file · Alignment"
-  );
-
-  setLocale("de");
-  assert.equal(
-    personSummaryLine(person, "2 Dateien", ["Alignment"]),
-    "Self · Erstmals getestet 2021-06 · 2 Dateien · Alignment"
-  );
 });
 
 test("#2199: removeOutputsErrorMessage maps server safety errors clearly", (t) => {

@@ -41,7 +41,7 @@
   const showStatus = $derived(disconnected || remote);
 </script>
 
-<header class="top">
+<header class="top" role="banner">
   {#if showMenu}
     <button
       class="menu-trigger"

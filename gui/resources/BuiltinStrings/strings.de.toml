@@ -4008,7 +4008,6 @@
 "next.libraryMeta.deleteOutputsToggle.other" = "Auch %{count} erzeugte Ausgabedateien löschen"  # i18n-source-hash:2a1d4b10
 "next.libraryMeta.firstTested" = "Erstmals getestet"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "z. B. 2021 oder 2021-06"  # i18n-source-hash:176beaf7
-"next.libraryMeta.firstTestedValue" = "Erstmals getestet %{date}"  # i18n-source-hash:ef223f4c
 "next.libraryMeta.loadingOutputs" = "Erzeugte Ausgaben werden geprüft…"  # i18n-source-hash:01c873ca
 "next.libraryMeta.noGeneratedOutputs" = "Es werden keine erzeugten Ausgaben gelöscht. Labor- und Originaldateien werden niemals gelöscht."  # i18n-source-hash:72a3d63e
 "next.libraryMeta.originGeneratedSaved" = "Als erzeugte Ausgabe markiert."  # i18n-source-hash:17168389

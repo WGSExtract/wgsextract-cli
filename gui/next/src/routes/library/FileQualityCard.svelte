@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SexValue from "../../components/SexValue.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
@@ -128,7 +129,7 @@
 
   const reportInfo = $derived.by(() => {
     if (!latestJob) return { facts: [] as readonly (readonly [string, string])[], hasReport: false };
-    const rows: [string, string][] = [];
+    const rows: [string, string, boolean?][] = [];
     if (kind === "fastqc") {
       const summary = extractFastqcSummary(latestJob, file.path ?? file.location);
       if (summary.totalSequences !== undefined) {
@@ -185,7 +186,7 @@
     if (kind === "dfasta" && summary.hetSnvs !== undefined) {
       rows.push([message("next.fileDetail.dfastaHetSnvs"), formatNumber(summary.hetSnvs)]);
     }
-    if (summary.sex) rows.push([message("next.microarrayStats.sex"), summary.sex]);
+    if (summary.sex) rows.push([message("next.microarrayStats.sex"), summary.sex, true]);
     if (summary.indexState) rows.push([message("next.fileDetail.dfastaIndexState"), summary.indexState]);
     if (summary.integrityIssues !== undefined && summary.integrityIssues > 0) {
       rows.push([message("next.fileDetail.dfastaIntegrityIssues"), formatNumber(summary.integrityIssues)]);
@@ -277,10 +278,12 @@
     {/if}
     {#if reportInfo.facts.length}
       <dl class="quality-facts">
-        {#each reportInfo.facts as [label, value] (label)}
+        {#each reportInfo.facts as [label, value, isSex] (label)}
           <div>
             <dt>{label}</dt>
-            <dd>{value}</dd>
+            <dd>
+              {#if isSex}<SexValue {value} />{:else}{value}{/if}
+            </dd>
           </div>
         {/each}
       </dl>
