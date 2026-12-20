@@ -1,17 +1,17 @@
 """Rank published mitogenomes by distance to a sample on comparable positions.
 
-Each side's normalized events are applied to the bundled rCRS and the two
-rebuilt sequences are aligned globally. Outside the event windows both
-sequences are identical rCRS, so only windows around events (padded by an
-identical flank) are aligned, with a small pure-Python affine-gap aligner.
-That keeps one comparison at a few thousand matrix cells instead of a
-16.5 kb banded matrix, which matters for thousands of published records.
-Positions are reported in rCRS coordinates through each base's origin.
+Method: filter, then exact WFA on every distinct record, then parallel.
 
-Distance counts one per substitution and one per indel run of any length.
-Excluded positions are the Marshall 2020 mask, the 3107 placeholder, the
-sample's uncalled positions and its mixed or heteroplasmic sites, on both
-sides. An indel run is dropped only when its whole footprint is excluded.
+1. Excluded positions are the Marshall 2020 mask, the 3107 placeholder, the
+   sample's uncalled and mixed sites and each record's own uncalled
+   positions. Multi-base substitutions are split per base. Every
+   substitution at an excluded position, and every indel touching one under
+   any equivalent placement, is dropped from both sides.
+2. The remaining events are applied to the bundled rCRS and the two full
+   sequences are aligned with an exact gap-affine wavefront alignment.
+3. Distance counts one per substitution and one per gap run, from the
+   traceback, in rCRS coordinates. Records with the same filtered events
+   are aligned once; groups run across a process pool.
 """
 
 from __future__ import annotations
