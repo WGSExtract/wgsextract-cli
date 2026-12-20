@@ -3617,11 +3617,15 @@ test(
 
     await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter"); // locator-guard: dynamic — composed fixture alignment measurements
     assert.equal(await file.inputValue(), "original");
-    assert.ok(await coverage.getByRole("heading").evaluate((h) => h === document.activeElement));
+    assert.ok(
+      await coverage
+        .getByRole("heading", { name: "Coverage", exact: true })
+        .evaluate((h) => h === document.activeElement)
+    );
     await coverage.getByText("Mitochondrial DNA (MT)").waitFor();
     await coverage.getByRole("figure").getByText("≈ 2,140×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     const assertFactsFit = async () => {
-      for (const value of ["Paired · 2 × 148.8 bp", "GRCh38 · hs38DH"]) {
+      for (const value of ["148.8 bp", "Paired-end", "GRCh38 · hs38DH"]) {
         const fact = coverage.getByText(value, { exact: true });
         assert.equal(
           await fact.evaluate((element) => {

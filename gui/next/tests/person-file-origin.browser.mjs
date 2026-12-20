@@ -408,10 +408,14 @@ describe("person-file-origin", { concurrency: 2 }, () => {
 
           // 1. Saved BAM inspection renders immediately without launching a job.
           await section.getByText("BGI (from header)").waitFor();
-          assert.equal(await section.getByText("MGI DNB T7 v2x").isVisible(), true); // locator-guard: dynamic — fixture sequencer
-          assert.equal(await section.getByText("DNBSEQ").isVisible(), true);
+          const sequencing = page.getByRole("region", { name: "Sequencing details", exact: true });
+          assert.equal(await sequencing.getByText("MGI DNB T7 v2x", { exact: true }).isVisible(), true); // locator-guard: dynamic — fixture sequencer
+          assert.equal(await sequencing.getByText("DNBSEQ", { exact: true }).isVisible(), true);
           assert.equal(await section.getByText("bwa-mem2 2.2.1").isVisible(), true); // locator-guard: dynamic — fixture aligner
-          assert.equal(await section.getByText("149 bp · Paired-end (311 bp insert)").isVisible(), true);
+          for (const value of ["149 bp", "Paired-end", "311 bp"]) {
+            assert.equal(await sequencing.getByText(value, { exact: true }).isVisible(), true);
+          }
+          assert.equal(await section.getByText("MGI DNB T7 v2x", { exact: true }).count(), 0); // locator-guard: dynamic — fixture sequencer belongs only in Coverage
           assert.equal(await section.getByText("E200012345L1").isVisible(), true); // locator-guard: dynamic — fixture flowcell
           assert.equal(await section.getByText("2025-01-10").isVisible(), true); // locator-guard: dynamic — fixture run date
           assert.equal(await section.getByRole("button", { name: "Re-inspect" }).isVisible(), true);
