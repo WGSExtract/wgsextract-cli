@@ -764,11 +764,31 @@ def _worker_children() -> list:
     ]
 
 
+def _exit_abruptly() -> None:
+    """End this process at once, skipping cleanup and exception handling."""
+    os._exit(1)
+
+
 class _ExitOnUnpickle:
-    """Unpickling this in a worker ends that process abruptly."""
+    """Unpickling this in a worker ends that process abruptly.
+
+    It names a module-level function, not os._exit itself: coverage's
+    ``patch = _exit`` replaces os._exit with a local function that pickle
+    can't name (#796)."""
 
     def __reduce__(self):
-        return (os._exit, (1,))
+        return (_exit_abruptly, ())
+
+
+def test_exit_on_unpickle_pickles_while_os_exit_is_patched(monkeypatch) -> None:
+    import pickle
+
+    def coverage_os_exit_patch(status: int) -> None:  # as coverage's patch
+        raise AssertionError("not called while pickling")
+
+    monkeypatch.setattr(os, "_exit", coverage_os_exit_patch)
+    poison = ((), (MtVariant(1000, "T", _ExitOnUnpickle()),))  # type: ignore[arg-type]
+    assert b"_exit_abruptly" in pickle.dumps(poison)
 
 
 def _slow_keys(count: int) -> list:
