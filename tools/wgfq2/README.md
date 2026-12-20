@@ -1,0 +1,33 @@
+# Experimental FASTQ archive codec (#1432)
+
+This is a standalone research program, not a reader or writer for the shipped
+[`.wgfq` v1 format](../../docs/fastq-archive.md). Use disposable copies of
+trusted test fixtures. The bitstream can change. Keep the original files.
+
+Run from this directory with Go 1.27. The program uses only the standard
+library. No cgo, external aligner, network access or installation is required.
+
+```sh
+go test ./...
+go run . encode sample.experimental R1.fastq R2.fastq
+go run . decode sample.experimental restored1.fastq restored2.fastq
+go run . -ref local.fa encode mapped.experimental R1.fastq R2.fastq
+go run . -ref local.fa decode mapped.experimental copy1.fastq copy2.fastq
+```
+
+Omit the second FASTQ path for single-end reads. Use plain, four-line FASTQ,
+not gzip or BGZF. Outputs must be new paths on filesystems with hard links.
+The program checks the per-block CRCs and both plaintext SHA-256 digests
+before publishing restored mates. These checks detect corruption, not forgery.
+
+`-ref` selects the local-reference profile. Keep that FASTA available and
+unchanged during use. Restore requires the same contig names, order and exact
+sequence bytes, even if every block used escapes. Wrapping and header comments
+can differ. Reference input is plain FASTA with fewer than 2³² total bases.
+The encoder builds a transient seed table of up to 2 GiB in addition to its
+block buffers. The decoder streams verification once, then reads spans from
+the same file. Neither program creates SAM or an on-disk reference index.
+
+`archive.go` frames the stream, `block.go` selects and reassembles columns,
+and `reference.go` defines identity and coordinate lookup. `testdata/edge.hex`
+is a literal two-mate archive independent of the encoder's compression choices.

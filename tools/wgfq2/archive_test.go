@@ -84,3 +84,22 @@ func TestStaging(t *testing.T) {
 		t.Fatal("published partial output")
 	}
 }
+
+func TestPublicationRollback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mate")
+	if err := stage([]string{path, path}, func(w []io.Writer) error { return nil }); err == nil {
+		t.Fatal("accepted same output twice")
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("partial output after second link failed")
+	}
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := stage([]string{path}, func(w []io.Writer) error { return nil }); err == nil {
+		t.Fatal("accepted existing output")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "original" {
+		t.Fatal("existing output changed")
+	}
+}

@@ -82,15 +82,17 @@ func TestCorruptedArchive(t *testing.T) {
 }
 
 func TestBadFASTQ(t *testing.T) {
+	for _, s := range []string{"@x\nT\n+\n", "@x\nAC\n+\n!\n", "@x\nT\n-\n!\n", "x\nT\n+\n!\n"} {
+		if err := encode([]io.Reader{strings.NewReader(s)}, io.Discard, nil); err == nil {
+			t.Fatal("accepted malformed record")
+		}
+	}
 	for _, pair := range [][2]string{
 		{left, ""},
 		{"", right},
 		{left, left},
 		{"@a 2:x\nT\n+\n!\n", "@a 2:x\nT\n+\n!\n"},
 		{"@x\nT\n+\n!\n", "@y\nT\n+\n!\n"},
-		{"@x\nT\n+\n", ""},
-		{"@x\nAC\n+\n!\n", ""},
-		{"@x\nT\n-\n!\n", ""},
 	} {
 		if err := encode([]io.Reader{strings.NewReader(pair[0]), strings.NewReader(pair[1])}, io.Discard, nil); err == nil {
 			t.Fatal("accepted malformed FASTQ pair")
@@ -124,7 +126,8 @@ func TestBlockLimits(t *testing.T) {
 
 // Mutate an already unframed block: the CRC cannot hide parser bugs here.
 func FuzzBlock(f *testing.F) {
-	for _, data := range [][]byte{golden(f), archive(f, nil, left, right)} {
+	reads := strings.Repeat("@x\nACGTAACC\n+\nF#:,F#:,\n", 100)
+	for _, data := range [][]byte{golden(f), archive(f, nil, reads, reads)} {
 		frame := data[len(magic)+2:]
 		f.Add(frame[8 : 8+le.Uint32(frame)])
 	}

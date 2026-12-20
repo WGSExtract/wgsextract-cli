@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,6 +30,9 @@ func testRef(t *testing.T, data string, index bool) *reference {
 func TestReferenceIdentity(t *testing.T) {
 	a := testRef(t, ">a first\nACGT\nC\n>b\nGT\n", false)
 	b := testRef(t, ">a\r\nAC\r\nGT\r\nC\r\n>b\r\nGT", false)
+	if hex.EncodeToString(a.id[:]) != "dd0ce7041d76fc5b25186e487f851ef55593f0e77da74387ee3b6650144362e2" {
+		t.Fatal("canonical reference digest changed")
+	}
 	if a.id != b.id {
 		t.Fatal("identity changed with wrapping")
 	}
