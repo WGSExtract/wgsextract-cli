@@ -237,7 +237,7 @@ def _plan_long_reads(
                     else assembling[0] - output,
                 ),
                 Space(scratch, "temporary", assembling[1]),
-                *new_alignment(out_path, output, atomic=atomic),
+                *new_alignment(out_path, output, atomic=atomic, long_read=True),
             ],
             reason="groups retire as the final alignment grows",
         )
@@ -250,12 +250,14 @@ def _plan_long_reads(
                 *refs,
                 previous,
                 Space(scratch, "temporary", disk.spill if disk else None),
-                *new_alignment(out_path, output, atomic=atomic),
+                *new_alignment(out_path, output, atomic=atomic, long_read=True),
             ],
             fused=("extract", "map", "sort") if not extract else ("map", "sort"),
             reason="no standalone extract boundary" if not extract else None,
         )
-    plan.index(index, out_path, output, new=True, alignment_atomic=atomic)
+    plan.index(
+        index, out_path, output, new=True, alignment_atomic=atomic, long_read=True
+    )
     plan.emit()
 
 

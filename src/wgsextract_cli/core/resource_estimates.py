@@ -120,6 +120,9 @@ from ._resource_inputs import (
     long_read_disk as long_read_disk,
 )
 from ._resource_inputs import (
+    long_read_index_bytes as long_read_index_bytes,
+)
+from ._resource_inputs import (
     plan_dv_postprocess as plan_dv_postprocess,
 )
 from ._resource_parabricks import (

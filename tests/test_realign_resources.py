@@ -69,11 +69,16 @@ from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import preparation as realign_preparation
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
+from wgsextract_cli.commands.realignment.stage_plan import new_alignment
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.alignment.memory import MappingMemory
 from wgsextract_cli.core.chunked_alignment import ChunkPlan
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.resource_estimates import (
+    alignment_index_bytes,
+    long_read_index_bytes,
+)
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
@@ -1051,3 +1056,12 @@ def test_2783_unchunked_long_read_disk_keeps_its_cram_output_estimate(
         if split_scratch
         else [(str(out), _2783_SPILL + cram)]
     )
+
+
+def test_long_read_new_alignment_uses_the_long_read_index_allowance_2870(tmp_path):
+    out = str(tmp_path / "x_aligned.bam")
+    output = 3 * 10**9
+    _, long_read = new_alignment(out, output, atomic=False, long_read=True)
+    _, short_read = new_alignment(out, output, atomic=False)
+    assert long_read.bytes == long_read_index_bytes(output) == 6 * 10**6
+    assert short_read.bytes == alignment_index_bytes(output) == 3 * 10**7

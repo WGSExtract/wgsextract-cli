@@ -1184,6 +1184,40 @@ def test_long_read_disk_caps_measured_ont_slice_bam_index_overreservation_2870(
     assert 2_133_848 <= index <= current_index_ceiling
 
 
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes"),
+    [("slice.bam", 2_080_508_963), ("slice.cram", 1_150_647_117)],
+)
+def test_long_read_index_bounds_measured_ont_slice_bam_index_2870(
+    input_name, input_bytes
+):
+    # #2838 source: wt-2838-final/out/2838/representative/measurements.json.
+    # The final BAM's BAI was 2,133,848 B for 2,982,388,216 B of BAM (1/1398).
+    # output/500 reserves about 3x that; 4x rejects the shared 1/100 (15x).
+    disk = resources.long_read_disk(input_name, input_bytes, "BAM", 16 * 1024**2)
+    index = resources.long_read_index_bytes(disk.output)
+    measured = 2_133_848
+    assert measured <= index <= measured * 4
+
+
+def test_long_read_estimates_use_the_long_read_index_allowance_2870(tmp_path):
+    reads = tmp_path / "ont.cram"
+    with reads.open("wb") as handle:
+        handle.truncate(10**9)
+    indexes = {}
+    for preset in ("map-ont", "sr"):
+        estimate = resources.estimate_resources(
+            "realign", input_paths=[str(reads)], output_dir=str(tmp_path),
+            aligner="minimap2", preset=preset, output_format="BAM",
+        )  # fmt: skip
+        [disk] = [disk for disk in estimate.resources[1:] if disk.paths]
+        indexes[preset] = (disk.components["indexes"], disk.components["output"])
+    index, output = indexes["map-ont"]
+    assert index == resources.long_read_index_bytes(output)
+    index, output = indexes["sr"]
+    assert index == resources.alignment_index_bytes(output)
+
+
 def test_native_deepvariant_gvcf_budgets_the_whole_call_set_863(
     source, tmp_path, monkeypatch
 ):

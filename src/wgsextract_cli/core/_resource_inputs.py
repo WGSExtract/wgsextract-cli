@@ -161,6 +161,15 @@ def alignment_index_bytes(output: int | None) -> int | None:
     return None if output is None else max(64 * 1024, math.ceil(output / 100))
 
 
+def long_read_index_bytes(output: int | None) -> int | None:
+    """Planning allowance for a long-read alignment's new index.
+
+    #2870: #2838's HG002 ONT slice wrote a 2,133,848 B BAI for a
+    2,982,388,216 B BAM, about 1/1398 of the output. 1/500 leaves 2.8x over
+    that; the shared 1/100 allowance stays for short reads and other commands."""
+    return None if output is None else max(64 * 1024, math.ceil(output / 500))
+
+
 @dataclass(frozen=True)
 class PostprocessPlan:
     """DeepVariant postprocess_variants workers (--cpus) and --num_partitions."""

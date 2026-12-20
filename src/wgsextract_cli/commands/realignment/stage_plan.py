@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli.commands.reads import align as align_cmd
-from wgsextract_cli.core._resource_inputs import _disk_space, alignment_index_bytes
+from wgsextract_cli.core._resource_inputs import (
+    _disk_space,
+    alignment_index_bytes,
+    long_read_index_bytes,
+)
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
@@ -58,13 +62,19 @@ def publication_path(path: str, *, atomic: bool) -> str:
     return str(Path(path).parent) if atomic else path
 
 
-def new_alignment(path: str, amount: int | None, *, atomic: bool) -> list[Space]:
+def index_allowance(output: int | None, *, long_read: bool) -> int | None:
+    return (long_read_index_bytes if long_read else alignment_index_bytes)(output)
+
+
+def new_alignment(
+    path: str, amount: int | None, *, atomic: bool, long_read: bool = False
+) -> list[Space]:
     return [
         Space(publication_path(path, atomic=atomic), "new_result", amount),
         Space(
             publication_path(_index_path(path), atomic=atomic),
             "new_result",
-            alignment_index_bytes(amount),
+            index_allowance(amount, long_read=long_read),
         ),
     ]
 
@@ -190,6 +200,7 @@ class StagePlan:
         *,
         new: bool,
         alignment_atomic: bool = False,
+        long_read: bool = False,
     ) -> None:
         index_path = _index_path(out_path)
         if decision.run:
@@ -208,7 +219,7 @@ class StagePlan:
                     Space(
                         publication_path(index_path, atomic=atomic),
                         "new_result",
-                        alignment_index_bytes(output),
+                        index_allowance(output, long_read=long_read),
                     ),
                 ],
                 reason="index space allowance; usually written with alignment"
@@ -422,7 +433,8 @@ def plan_short_reads(
         spill = components.get("temporary", spill)
     elif job.platform == "ultima":
         spill = max(spill, components.get("temporary", 0))
-    if align_cmd.is_long_read(job) and job.r1:
+    long_read = bool(align_cmd.is_long_read(job) and job.r1)
+    if long_read and job.r1:
         disk = _long_read_disk(
             job.r1,
             output_format=job.format,
@@ -528,7 +540,7 @@ def plan_short_reads(
         alignment = [
             *align_inputs,
             Space(scratch, "temporary", spill),
-            *new_alignment(out_path, output, atomic=atomic),
+            *new_alignment(out_path, output, atomic=atomic, long_read=long_read),
         ]
         phases = (
             [[*align_inputs, Space(scratch, "temporary", collate)], alignment]
@@ -542,5 +554,12 @@ def plan_short_reads(
             fused=("extract", "map", "sort") if fused else ("map", "sort"),
             reason="no standalone extract boundary" if fused else None,
         )
-    plan.index(index, out_path, output, new=True, alignment_atomic=atomic)
+    plan.index(
+        index,
+        out_path,
+        output,
+        new=True,
+        alignment_atomic=atomic,
+        long_read=long_read,
+    )
     plan.emit()

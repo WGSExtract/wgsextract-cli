@@ -279,7 +279,12 @@ def estimate_alignment(
                 "Missing reference indexes include an additional build-space allowance."
             )
     return OperationEstimate(
-        memory_components, output, temporary, demands, staged_phases
+        memory_components,
+        output,
+        temporary,
+        demands,
+        staged_phases,
+        long_read=long_read is not None,
     )
 
 
