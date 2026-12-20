@@ -1,493 +1,69 @@
-"""``data get|check vep`` for vep-rs: its JSON transcript cache, built from
-Ensembl's files by vep-rs's own ``vep-cache-builder``."""
+"""Import-only pickle lookups for former VEP resource definitions."""
 
-from __future__ import annotations
-
-import gzip
-import hashlib
-import json
-import logging
-import os
-import re
-import shutil
-import tempfile
-import threading
-import time
-from http.client import IncompleteRead
-from pathlib import Path
-from typing import TYPE_CHECKING
-from urllib.error import HTTPError, URLError
-
-from wgsextract_cli.api._runtime import cancel_event, checkpoint
-from wgsextract_cli.core.atomic_output import atomic_write
-from wgsextract_cli.core.cancellable_http import http_response
-from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.download_progress import (
-    redact_url,
-    redact_urls,
-    retryable_http_status,
-)
-from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
-from wgsextract_cli.core.online_only import reference_read, reference_sha256
-from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.download_manifest import file_digest
-from wgsextract_cli.core.ref_library.download_resume import partial_paths
-from wgsextract_cli.core.resource_estimates import (
-    GIB,
-    estimate_vep_download,
-    preflight_resources,
-)
-from wgsextract_cli.core.results import current_result, warn
-from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _CHM13_GENESET as _CHM13_GENESET,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _CHM13_ROOT as _CHM13_ROOT,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _CHM13_STEM as _CHM13_STEM,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _CHROMOSOMES as _CHROMOSOMES,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _CORE_TABLES as _CORE_TABLES,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _GENOME_WIDE_VCFS as _GENOME_WIDE_VCFS,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _VARIATION_TABLES as _VARIATION_TABLES,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    _check_download as _check_download,
+)
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    _checksum_failures as _checksum_failures,
+)
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _chromosomes as _chromosomes,
 )
-from wgsextract_cli.core.vep_rs_sources import (
-    _Source as _Source,
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    _expected_sums as _expected_sums,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import _fetch as _fetch
+from wgsextract_cli.commands.data_resources.vep_rs_cache import _gunzip as _gunzip
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    _read_checksum_listing as _read_checksum_listing,
+)
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    _replace_dir as _replace_dir,
+)
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    _reuse_staged as _reuse_staged,
+)
+from wgsextract_cli.commands.data_resources.vep_rs_cache import _Source as _Source
+from wgsextract_cli.commands.data_resources.vep_rs_cache import _sources as _sources
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _staged_candidates as _staged_candidates,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     _staged_marker as _staged_marker,
 )
-from wgsextract_cli.core.vep_rs_sources import (
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    build_vep_rs_cache as build_vep_rs_cache,
+)
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
     checksum_entries as checksum_entries,
 )
-from wgsextract_cli.core.vep_rs_sources import (
-    staged_verification_paths_for,
-    staging_dir_for,
-    vep_rs_sources,
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    staged_verification_paths as staged_verification_paths,
 )
-
-if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.data import (
-        DataCheckParams,
-        DataGetParams,
-    )
-
-
-def _sources(
-    mirror_root: str, params: DataGetParams, work: Path
-) -> tuple[dict[str, Path], list[_Source]]:
-    return vep_rs_sources(
-        mirror_root,
-        species=params.species,
-        vep_version=params.vep_version,
-        assembly=params.assembly,
-        variations=params.variations,
-        work=work,
-    )
-
-
-# Files fetched at once: Ensembl's FTP serves each connection at about
-# 0.5 MB/s, and download_file splits only files over 1 GiB into ranges.
-_PARALLEL_DOWNLOADS = 6
-
-
-def _fetch(sources: list[_Source]) -> None:
-    """Download each file not already complete, several at a time, resuming a
-    partial one, and check each against its folder's Ensembl CHECKSUMS."""
-    from ._vep_resources import _require_in_scope
-
-    checksums: dict[str, dict[str, _Sum]] = {}
-    cancel = cancel_event()
-    todo: list[tuple[str, Path, _Sum]] = []
-    for source in sources:
-        checkpoint()
-        candidates = _staged_candidates(source)
-        for candidate in candidates:
-            for path in (
-                candidate,
-                _staged_marker(candidate),
-                *partial_paths(candidate),
-            ):
-                _require_in_scope(path)
-        if any(_reuse_staged(dest) for dest in candidates):
-            continue
-        folder, filename = source.url.rsplit("/", 1)
-        listing = _expected_sums(f"{folder}/{source.listing}", checksums)
-        url, dest = source.url, source.dest
-        if filename not in listing and source.table and filename[:-3] in listing:
-            url, dest = url[:-3], dest.with_suffix("")
-            filename = filename[:-3]
-        expected = listing.get(filename)
-        if expected is None:
-            if source.optional:
-                warn(
-                    "vep_source_missing",
-                    f"{url} isn't published; the cache is built without it.",
-                    url=url,
-                )
-                continue
-            raise WGSExtractError(
-                f"{filename} is not listed in {folder}/{source.listing}; Ensembl "
-                f"doesn't publish it for this release and assembly."
-            )
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        todo.append((url, dest, expected))
-
-    failed = threading.Event()
-    lock = threading.Lock()
-    first_error: list[BaseException] = []
-
-    class _Stop:
-        """Stops the other downloads when the run is cancelled or one fails."""
-
-        def is_set(self) -> bool:
-            return failed.is_set() or bool(cancel and cancel.is_set())
-
-    def fetch(url: str, dest: Path, expected: _Sum) -> None:
-        if failed.is_set():
-            return
-        logging.info(f"Downloading {url}")
-        try:
-            if not download_file(
-                url,
-                str(dest),
-                None,
-                _Stop(),
-                verify_checksum=lambda path: _check_download(path, expected, dest.name),
-            ):
-                raise WGSExtractError(f"Download failed: {url}")
-            atomic_write(
-                _staged_marker(dest), (file_digest(dest, _Stop())[0] + "\n").encode()
-            )
-        except BaseException as e:
-            # A download stopped because another failed fails too; only the
-            # first failure is the one to report.
-            with lock:
-                if not failed.is_set():
-                    first_error.append(e)
-                    failed.set()
-            raise
-
-    with ContextThreadPoolExecutor(max_workers=_PARALLEL_DOWNLOADS) as pool:
-        futures = [pool.submit(fetch, *item) for item in todo]
-    checkpoint()
-    if first_error:
-        raise first_error[0]
-    for future in futures:
-        future.result()
-
-
-def _reuse_staged(dest: Path) -> bool:
-    marker = _staged_marker(dest)
-    if not (dest.is_file() and marker.is_file()):
-        return False
-    with reference_read(marker):
-        expected = marker.read_text(encoding="ascii").strip()
-    actual, _ = file_digest(dest, cancel_event())
-    if not expected:
-        # Older releases wrote an empty marker after checking the publisher sum.
-        warn(
-            "download_trust_on_first_use",
-            f"{dest.name}: legacy VEP staging marker has no digest; recording "
-            f"SHA-256 {actual} on trust-on-first-use for offline resume.",
-            sha256=actual,
-            manifest=str(marker),
-        )
-        atomic_write(marker, (actual + "\n").encode())
-    elif not re.fullmatch(r"[a-f0-9]{64}", expected) or expected != actual:
-        raise WGSExtractError(
-            f"{dest.name} differs from its recorded VEP staging checksum. "
-            f"Remove {dest} and {marker} and rerun the download."
-        )
-    return True
-
-
-# A file's checksum as its folder lists it: a BSD sum and 1 KiB block count
-# (Ensembl's CHECKSUMS), or an MD5 digest (md5sum.txt).
-_Sum = tuple[int, int] | str
-
-
-def _check_download(path: Path, expected: _Sum, filename: str) -> None:
-    from ._vep_resources import calculate_bsd_sum
-
-    actual: _Sum
-    if isinstance(expected, str):
-        digest = hashlib.md5(usedforsecurity=False)
-        with reference_read(path), path.open("rb") as f:
-            while chunk := f.read(16 << 20):
-                checkpoint()
-                digest.update(chunk)
-        actual = digest.hexdigest()
-    else:
-        actual = calculate_bsd_sum(str(path))
-    if actual != expected:
-        raise WGSExtractError(
-            f"{filename} failed its checksum (expected {expected}, got "
-            f"{actual}); run the download again."
-        )
-
-
-# The first retry's wait; each later retry waits twice as long.
-CHECKSUM_RETRY_DELAY_SECONDS = 1.0
-
-
-def _read_checksum_listing(url: str) -> str:
-    from wgsextract_cli.core.network_policy import require_network
-
-    require_network("Ensembl VEP checksum lookup", large=False)
-    attempts = 3
-    for attempt in range(1, attempts + 1):
-        checkpoint()
-        try:
-            with http_response(url, timeout=60) as response:
-                data: bytes = response.read()
-            return data.decode()
-        except (URLError, ConnectionError, TimeoutError, IncompleteRead) as error:
-            if isinstance(error, HTTPError):
-                error.close()
-                if not retryable_http_status(error.code):
-                    raise
-            if attempt == attempts:
-                raise
-            time.sleep(CHECKSUM_RETRY_DELAY_SECONDS * 2 ** (attempt - 1))
-    raise AssertionError("Checksum listing retry loop did not run")
-
-
-def _expected_sums(
-    listing_url: str, cache: dict[str, dict[str, _Sum]]
-) -> dict[str, _Sum]:
-    """A folder's checksum listing by file name: Ensembl's CHECKSUMS (BSD sum
-    and blocks) or an md5sum.txt. An unreadable listing fails: it can't tell
-    a missing file from a lost one."""
-    if listing_url not in cache:
-        location = redact_url(listing_url)
-        md5 = listing_url.endswith("md5sum.txt")
-        sums: dict[str, _Sum] = {}
-        try:
-            for line in _read_checksum_listing(listing_url).splitlines():
-                parts = line.split()
-                if md5 and len(parts) == 2 and len(parts[0]) == 32:
-                    sums[parts[1].lstrip("*")] = parts[0].lower()
-                elif not md5 and len(parts) >= 3:
-                    sums[parts[-1]] = (int(parts[0]), int(parts[1]))
-        except (OSError, ValueError, IncompleteRead) as error:
-            detail = (
-                f"HTTP {error.code}"
-                if isinstance(error, HTTPError)
-                else redact_urls(str(error), sources=(listing_url,))
-            )
-            raise WGSExtractError(
-                f"Could not read {location} ({detail}); try again, or use "
-                "the other --mirror."
-            ) from None
-        if not sums:
-            raise WGSExtractError(f"{location} lists no files.")
-        cache[listing_url] = sums
-    return cache[listing_url]
-
-
-def _gunzip(src: Path, dest: Path) -> None:
-    with reference_read(src), gzip.open(src, "rb") as f_in, open(dest, "wb") as f_out:
-        while chunk := f_in.read(16 << 20):
-            checkpoint()
-            f_out.write(chunk)
-
-
-def staging_dir(params: DataGetParams) -> Path:
-    return staging_dir_for(params.species, params.version_dir())
-
-
-def staged_verification_paths(params: DataGetParams, mirror: str) -> list[Path]:
-    """The installer's completed files and possible resume files."""
-    return staged_verification_paths_for(
-        species=params.species,
-        vep_version=params.vep_version,
-        assembly=params.assembly,
-        variations=params.variations,
-        version_dir=params.version_dir(),
-        mirror=mirror,
-    )
-
-
-def build_vep_rs_cache(params: DataGetParams, mirror_root: str) -> None:
-    """Build the vep-rs cache of ``params``'s species, release and assembly.
-
-    Ensembl's GFF3, protein and genome FASTA, table dumps and, with
-    ``variations``, variation VCFs are downloaded (resumably, checksummed)
-    into a work folder kept until the build succeeds; vep-cache-builder then
-    builds the cache beside the old one, which it replaces once complete."""
-    from ._vep_resources import _require_in_scope
-
-    verify_dependencies(["vep-cache-builder", "samtools"])
-    version_dir = params.version_dir()
-    engine_root = version_dir.parent.parent
-    work = staging_dir(params)
-    for path in (engine_root, work, version_dir):
-        _require_in_scope(path)
-    work.mkdir(parents=True, exist_ok=True)
-
-    inputs, sources = _sources(mirror_root, params, work)
-    estimate = estimate_vep_download(
-        str(engine_root), params.variations and "vcfs" in inputs, params.assembly
-    )
-    preflight_resources(lambda: estimate)
-    disk = estimate.resources[0]
-    if disk.status == "LOW" and not (version_dir.exists() or any(work.iterdir())):
-        smaller = " or use --no-variations" if "vcfs" in inputs else ""
-        raise WGSExtractError(
-            f"Building the vep-rs cache needs about "
-            f"{(disk.estimated_bytes or 0) / GIB:.0f} GiB free in {engine_root} "
-            f"(downloads, genome and cache), but only "
-            f"{(disk.available_bytes or 0) / GIB:.0f} GiB is free. Free some "
-            f"space, choose another --vep-cache{smaller}."
-        )
-    _fetch(sources)
-    genome = work / "genome.fa"
-    for path in (genome, Path(f"{genome}.fai")):
-        _require_in_scope(path)
-    if not Path(f"{genome}.fai").exists():
-        _gunzip(inputs["genome"], genome)
-        run_command(["samtools", "faidx", str(genome)])
-
-    built = Path(tempfile.mkdtemp(prefix=".vep-rs-build-", dir=engine_root))
-    try:
-        cmd = [
-            get_tool_path("vep-cache-builder") or "vep-cache-builder",
-            "--species", params.species,
-            "--release", params.vep_version,
-            "--assembly", params.assembly,
-            "--gff3", str(inputs["gff3"]),
-            "--fasta", str(inputs["pep"]),
-            "--genome-fasta", str(genome),
-            "--output-dir", str(built / "cache"),
-        ]  # fmt: skip
-        if "core" in inputs:
-            cmd += ["--core-dumps", str(inputs["core"])]
-        if "gtf" in inputs:
-            cmd += ["--gtf", str(inputs["gtf"])]
-        if "vcfs" in inputs:
-            cmd += [
-                "--include-variations",
-                "--variation-vcf-dir", str(inputs["vcfs"]),
-                "--variation-dumps", str(inputs["variation"]),
-            ]  # fmt: skip
-        logging.info("Building the vep-rs cache (vep-cache-builder)")
-        run_command(cmd)
-        checkpoint()
-        _replace_dir(built / "cache", version_dir)
-    finally:
-        shutil.rmtree(built, ignore_errors=True)
-    shutil.rmtree(work, ignore_errors=True)
-    logging.info(f"vep-rs cache ready in {version_dir}")
-    current_result().add_output(version_dir, "vep_cache", kind="directory")
-    current_result().set_manifest_stem(version_dir)
-
-
-def _replace_dir(new: Path, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    old = None
-    if dest.exists():
-        old = Path(tempfile.mkdtemp(prefix=".vep-rs-old-", dir=dest.parent)) / "old"
-        os.replace(dest, old)
-    try:
-        os.replace(new, dest)
-    except OSError:
-        if old is not None:
-            os.replace(old, dest)
-        raise
-    if old is not None:
-        shutil.rmtree(old.parent, ignore_errors=True)
-
-
-def verify_vep_rs_cache(params: DataCheckParams) -> None:
-    """Check a vep-rs cache: its info.json names the species and assembly,
-    each main chromosome has transcripts, and every file the builder listed
-    in CHECKSUMS.sha256 is present and unchanged."""
-    version_dir = params.version_dir()
-    logging.info(f"Verifying the vep-rs cache in {version_dir}")
-    if not version_dir.is_dir():
-        raise WGSExtractError(
-            f"No vep-rs cache in {version_dir}; build it with 'wgsextract data get "
-            f"vep --engine vep-rs --vep-version {params.vep_version} "
-            f"--assembly {params.assembly}'."
-        )
-    try:
-        info_path = version_dir / "info.json"
-        with reference_read(info_path):
-            info = json.loads(info_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise WGSExtractError(f"{version_dir}/info.json is unreadable: {e}") from e
-    if info.get("assembly") != params.assembly or info.get("species") != params.species:
-        raise WGSExtractError(
-            f"{version_dir} holds {info.get('species')} {info.get('assembly')}, "
-            f"not {params.species} {params.assembly}."
-        )
-
-    transcripts = version_dir / "transcripts"
-    expected = _chromosomes(params.assembly)
-    missing = [c for c in expected if not (transcripts / c).is_dir()]
-    current_result().add_metrics(missing_chromosomes=len(missing))
-    if missing:
-        warn(
-            "chromosomes_missing",
-            f"No transcripts for chromosome(s) {', '.join(missing)}.",
-            chromosomes=",".join(missing),
-        )
-    if len(missing) == len(expected):
-        raise WGSExtractError(f"{version_dir} has no transcripts; build it again.")
-
-    bad = _checksum_failures(version_dir)
-    current_result().add_metrics(damaged_files=len(bad))
-    if bad:
-        raise WGSExtractError(
-            f"{len(bad)} file(s) of {version_dir} are missing or changed (first: "
-            f"{bad[0]}); build the cache again with 'wgsextract data get vep "
-            "--engine vep-rs'."
-        )
-    logging.info("vep-rs cache verification complete.")
-
-
-def _checksum_failures(version_dir: Path) -> list[str]:
-    """Files of the builder's manifest that are missing or changed. A
-    manifest naming nothing, or a file outside the cache, fails."""
-    from wgsextract_cli.core import read_scope
-
-    manifest = version_dir / "CHECKSUMS.sha256"
-    if not manifest.is_file():
-        warn(
-            "vep_checksums_missing",
-            f"{manifest} is missing, so the cache's files weren't checked.",
-            path=str(manifest),
-        )
-        return []
-    bad = []
-    for expected, name in checksum_entries(manifest):
-        checkpoint()
-        path = version_dir / name
-        if not read_scope.may_follow(path):
-            raise WGSExtractError(
-                f"{path} leads outside the folders this server may use."
-            )
-        try:
-            if reference_sha256(path) == expected:
-                continue
-        except OSError:
-            pass
-        bad.append(name)
-    return bad
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    staging_dir as staging_dir,
+)
+from wgsextract_cli.commands.data_resources.vep_rs_cache import (
+    verify_vep_rs_cache as verify_vep_rs_cache,
+)

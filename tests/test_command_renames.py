@@ -3680,3 +3680,19 @@ def test_v14_microarray_migration_preserves_intervening_subcommands_and_value_op
         "wgsextract microarray make --input /tmp/s.bam --aadr-sample-id merge",
     ]
     assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_2836_vep_resource_docs_use_current_implementation_paths() -> None:
+    """Current source references must not direct developers to pickle shims."""
+    retired_paths = (
+        "src/wgsextract_cli/commands/_vep_resources.py",
+        "src/wgsextract_cli/commands/_vep_rs_cache.py",
+    )
+    for name in git_bytes("ls-files", "-z", "--", "docs", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        path = ROOT / os.fsdecode(name)
+        if path.suffix != ".md" or _is_allowed(path.relative_to(ROOT).as_posix()):
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert all(retired not in text for retired in retired_paths), path

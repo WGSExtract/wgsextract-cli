@@ -98,7 +98,7 @@ split or move with import, API, selection and regeneration checks:
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
 | Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
-| `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
+| `commands/ref/` dataset implementations | Separate reference genomes from data resources; retain shared dataset support. VEP resources are split. |
 | `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |
 | `api/_server_bam.py`, `api/_specs/_server_bam.py`, `api/_ref_genomes.py`, `api/_ref_library.py` | Audit private server/reference declarations against the task boundaries. |
 
@@ -115,3 +115,19 @@ bindings, scatter helper script lookup and function-local imports are preserved.
 The mixed VCF basic module now contains only import-only former-definition
 lookups for pickle compatibility. Caller setup and custom annotation retain
 runtime annotation bindings; CLI and API imports use the task-owned runners.
+
+## VEP data resources (part 15)
+
+`commands/data_resources/vep.py` owns VEP cache get, check and remove operations
+and the chromosome-prefix staging used by annotation. `vep_rs_cache.py` owns
+the vep-rs transcript cache build and verification. Shared dataset inventory
+and verification remain in `commands/ref/managed_resources.py`; other reference
+dataset implementations still need splitting.
+
+`commands/data.py` remains the data task runner: turning it into a package would
+collide with the existing module, and restoring former function pickle lookups
+in the package initializer would violate the docstring-only initializer rule.
+The data-resource package initializer contains only its docstring. The former
+VEP modules retain import-only pickle exports for all moved functions and their
+existing core-object exports. Data and annotation runners, mutation inputs and
+tests use the new modules; parameter types are bound at runtime.

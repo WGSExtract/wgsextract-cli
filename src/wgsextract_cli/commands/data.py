@@ -16,7 +16,7 @@ from wgsextract_cli.api._specs.data import (
     DataRemoveParams,
     DataStatusParams,
 )
-from wgsextract_cli.commands._vep_resources import (
+from wgsextract_cli.commands.data_resources.vep import (
     run_vep_delete,
     run_vep_download,
     run_vep_verify,

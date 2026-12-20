@@ -4083,3 +4083,40 @@ def test_2836_gatk_freebayes_task_modules_retain_behavior_dependencies(
     selected = select_tests([path])
     assert isinstance(selected, list)
     assert behavior_test in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vep_resources.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vep_run.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep.py",
+            "tests/test_vcf_commands.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_vep_rs.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_data_recovery_hints.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+    ],
+)
+def test_2836_vep_data_resource_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected

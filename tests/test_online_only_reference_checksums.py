@@ -44,10 +44,10 @@ from wgsextract_cli.api._specs.annotate import (
     AnnotatePhylopParams,
 )
 from wgsextract_cli.cli.online_only import check_reference_inputs
-from wgsextract_cli.commands import _vep_resources
-from wgsextract_cli.commands import _vep_rs_cache as vep_rs
 from wgsextract_cli.commands.annotate.deleteriousness import run_gerp
 from wgsextract_cli.commands.annotate.population import run_phylop
+from wgsextract_cli.commands.data_resources import vep as _vep_resources
+from wgsextract_cli.commands.data_resources import vep_rs_cache as vep_rs
 from wgsextract_cli.commands.health import target_cnv_data
 from wgsextract_cli.commands.ref import library_commands, managed_resources
 from wgsextract_cli.commands.ref.gtex import run_gtex

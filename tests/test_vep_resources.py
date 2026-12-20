@@ -17,7 +17,7 @@ from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api.data import DataCheckParams, DataGetParams
-from wgsextract_cli.commands._vep_resources import (
+from wgsextract_cli.commands.data_resources.vep import (
     calculate_bsd_sum,
     preprocess_vcf_chr_prefix,
 )
@@ -119,7 +119,7 @@ def test_1125_preprocess_vcf_chr_prefix_bgzf_matches_plain(tmp_path, compressed_
 @needs_tools("bgzip")
 @pytest.mark.parametrize("failure", ["producer", "bgzip", "cancel"])
 def test_1125_prefix_failure_reaps_bgzip(tmp_path, monkeypatch, failure):
-    from wgsextract_cli.commands import _vep_resources as resources
+    from wgsextract_cli.commands.data_resources import vep as resources
 
     source, output = tmp_path / "in.vcf", tmp_path / "with_chr.vcf.gz"
     source.write_text("1\t10\t.\tA\tG\t.\tPASS\t.\n", encoding="utf-8")
@@ -153,7 +153,7 @@ def test_1125_prefix_failure_reaps_bgzip(tmp_path, monkeypatch, failure):
 
 
 def test_1125_prefix_bgzip_early_exit_reports_stderr(tmp_path, monkeypatch):
-    from wgsextract_cli.commands import _vep_resources as resources
+    from wgsextract_cli.commands.data_resources import vep as resources
 
     source, output = tmp_path / "in.vcf", tmp_path / "with_chr.vcf.gz"
     source.write_text("1\t10\t.\tA\tG\t.\tPASS\t" + "X" * (1024 * 1024) + "\n")
@@ -241,7 +241,7 @@ def _default_cache_archive(
 def ensembl(request: pytest.FixtureRequest, _default_cache_archive, monkeypatch):
     """A local Ensembl mirror serving the GRCh38 cache tarball and a CHECKSUMS
     file with its true BSD sum; both mirrors point at it."""
-    from wgsextract_cli.commands import _vep_resources as vr
+    from wgsextract_cli.commands.data_resources import vep as vr
 
     data, listing = _default_cache_archive
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
@@ -612,3 +612,48 @@ def test_verify_missing_version_fails(tmp_path):
             "data", "check", "vep", "--vep-cache", str(tmp_path),
             "--vep-version", "115", "--assembly", "GRCh37",
         )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("module_name", "runner", "params_type"),
+    [
+        (
+            "wgsextract_cli.commands.data_resources.vep",
+            "run_vep_download",
+            api.DataGetParams,
+        ),
+        (
+            "wgsextract_cli.commands.data_resources.vep",
+            "run_vep_verify",
+            api.DataCheckParams,
+        ),
+        (
+            "wgsextract_cli.commands.data_resources.vep",
+            "run_vep_delete",
+            api.DataRemoveParams,
+        ),
+        (
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "build_vep_rs_cache",
+            api.DataGetParams,
+        ),
+        (
+            "wgsextract_cli.commands.data_resources.vep_rs_cache",
+            "verify_vep_rs_cache",
+            api.DataCheckParams,
+        ),
+    ],
+)
+def test_2836_vep_data_resource_runners_retain_runtime_annotations(
+    module_name: str, runner: str, params_type: type
+) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.data_resources import vep, vep_rs_cache
+
+    modules = {
+        "wgsextract_cli.commands.data_resources.vep": vep,
+        "wgsextract_cli.commands.data_resources.vep_rs_cache": vep_rs_cache,
+    }
+    function = getattr(modules[module_name], runner)
+    assert get_type_hints(function)["params"] is params_type

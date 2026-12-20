@@ -10,8 +10,8 @@ import pytest
 from wgsextract_cli.api import AnnotateGnomadSvParams
 from wgsextract_cli.api.data import DataCheckParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.commands._vep_rs_cache import verify_vep_rs_cache
 from wgsextract_cli.commands.annotate import sv_frequency
+from wgsextract_cli.commands.data_resources.vep_rs_cache import verify_vep_rs_cache
 from wgsextract_cli.core.utils import WGSExtractError
 
 

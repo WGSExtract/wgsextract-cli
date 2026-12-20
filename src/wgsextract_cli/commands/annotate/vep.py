@@ -16,7 +16,7 @@ from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.annotate import AnnotateVepParams
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.commands._next_steps import quote
-from wgsextract_cli.commands._vep_resources import preprocess_vcf_chr_prefix
+from wgsextract_cli.commands.data_resources.vep import preprocess_vcf_chr_prefix
 from wgsextract_cli.commands.vcf.call_cleanup import indel_cleanup_pipeline
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.metadata import get_vcf_build

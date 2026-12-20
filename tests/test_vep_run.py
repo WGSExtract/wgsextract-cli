@@ -491,8 +491,8 @@ def test_1125_forced_vep_failure_keeps_old_output_and_index_and_reruns(
     tmp_path, fake_vep, monkeypatch, failure
 ):
     from wgsextract_cli.api._runtime import checkpoint
-    from wgsextract_cli.commands import _vep_resources
     from wgsextract_cli.commands.annotate import vep
+    from wgsextract_cli.commands.data_resources import vep as _vep_resources
     from wgsextract_cli.core.config import settings
 
     vcf = _vcf(tmp_path / "s.vcf.gz")
