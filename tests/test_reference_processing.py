@@ -27,7 +27,7 @@ from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import serving
 from tests.tool_version_cache import install_tool_version_cache
-from wgsextract_cli.commands.ref import library_commands
+from wgsextract_cli.commands.ref import genomes
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
@@ -331,7 +331,7 @@ def test_corrupt_download_falls_through_to_the_next_mirror(tmp_path, monkeypatch
     _fake_download(
         monkeypatch, {first["url"]: whole[: len(whole) // 2], second["url"]: whole}
     )
-    library_commands._install_from_mirrors([first, second], str(tmp_path))
+    genomes._install_from_mirrors([first, second], str(tmp_path))
     _assert_installed(tmp_path, "hs38.fa.gz")
 
 
