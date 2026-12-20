@@ -6325,16 +6325,13 @@
 "next.ui.routes.personResults.what" = "Quoi ?"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Lorsque"  # i18n-source-hash:769bb19e
 "next.ui.routes.personSex.adjust-sample-sex" = "Ajuster le sexe de l’échantillon…"  # i18n-source-hash:d08656e4
-"next.ui.routes.personSex.confidence" = "confiance"  # i18n-source-hash:01656883
 "next.ui.routes.personSex.correct-sample-sex" = "Sexe de l'échantillon"  # i18n-source-hash:5f6d97ab
-"next.ui.routes.personSex.declared" = "Déclaré"  # i18n-source-hash:8df7435b
 "next.ui.routes.personSex.determine-failed" = "Impossible de déterminer le sexe de l’échantillon."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "Le sexe de l’échantillon n’a pas pu être déterminé à partir de ce fichier."  # i18n-source-hash:79f0d56c
 "next.ui.routes.personSex.determine-sample-sex" = "Déterminer le sexe de l’échantillon"  # i18n-source-hash:66721fc4
 "next.ui.routes.personSex.determining-sample-sex" = "Détermination du sexe de l’échantillon…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.redetermine-sample-sex" = "Redéterminer le sexe de l’échantillon"  # i18n-source-hash:ee524c41
 "next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon:"  # i18n-source-hash:b3a5cd67
-"next.ui.routes.personSex.sex-evidence-by-file" = "Preuves de sexe par dossier"  # i18n-source-hash:66b31bd2
 "next.ui.routes.personSex.sex-evidence-source" = "Source du sexe de l’échantillon"  # i18n-source-hash:01b94dee
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Un site manquant n'est pas le même qu'un appel de référence. Utilisez les appels où présents; la conversion, le réalignement et l'appel de variantes de lectures nécessite un BAM ou CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Les analyses utilisent %{file} ; gardez ces lectures au cas où vous voudriez les réaligner."  # i18n-source-hash:68a21e9b

@@ -6325,16 +6325,13 @@
 "next.ui.routes.personResults.what" = "Was"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Wann"  # i18n-source-hash:769bb19e
 "next.ui.routes.personSex.adjust-sample-sex" = "Geschlecht der Probe anpassen…"  # i18n-source-hash:d08656e4
-"next.ui.routes.personSex.confidence" = "Vertrauen"  # i18n-source-hash:01656883
 "next.ui.routes.personSex.correct-sample-sex" = "Korrektes Probengeschlecht"  # i18n-source-hash:5f6d97ab
-"next.ui.routes.personSex.declared" = "Angemeldet"  # i18n-source-hash:8df7435b
 "next.ui.routes.personSex.determine-failed" = "Das Probengeschlecht konnte nicht bestimmt werden."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "Das Probengeschlecht ließ sich aus dieser Datei nicht bestimmen."  # i18n-source-hash:79f0d56c
 "next.ui.routes.personSex.determine-sample-sex" = "Probengeschlecht bestimmen"  # i18n-source-hash:66721fc4
 "next.ui.routes.personSex.determining-sample-sex" = "Probengeschlecht wird bestimmt…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.redetermine-sample-sex" = "Probengeschlecht neu bestimmen"  # i18n-source-hash:ee524c41
 "next.ui.routes.personSex.sample-sex" = "Geschlecht der Probe:"  # i18n-source-hash:b3a5cd67
-"next.ui.routes.personSex.sex-evidence-by-file" = "Geschlechtsbeweis durch Datei"  # i18n-source-hash:66b31bd2
 "next.ui.routes.personSex.sex-evidence-source" = "Quelle für Probengeschlecht"  # i18n-source-hash:01b94dee
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Eine fehlende Seite ist nicht dasselbe wie ein Referenzaufruf. Verwenden Sie die Anrufe, wo vorhanden; Konvertieren, Neuausrichten und Aufrufen von Varianten aus Lesevorgängen erfordert ein BAM oder CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Analysen verwenden %{file}; behalten Sie diese Reads für eine mögliche Neuausrichtung."  # i18n-source-hash:68a21e9b

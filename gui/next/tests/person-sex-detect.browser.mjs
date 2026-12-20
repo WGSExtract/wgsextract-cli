@@ -413,7 +413,9 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
 
     ctrl.setPendingMode(false);
     await chooseSexAction(page, "Redetermine sample sex");
-    await page.getByText(/Sex evidence by file/i).waitFor({ state: "visible" });
+    await page.getByText("Determining sample sex…").waitFor({ state: "hidden" });
+    assert.equal(await page.locator(".person-sex-details").count(), 0);
+    assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0);
     assert.equal(ctrl.detectRequests.length, 2);
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
     await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });
@@ -686,6 +688,10 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     await page.keyboard.press("ArrowDown");
     assert.equal(await correct.evaluate((el) => el === document.activeElement), true);
     assert.match(await correct.getAttribute("href"), /op=library%2Ffacts%2Fset/);
+    const detectBox = await detect.boundingBox();
+    const correctBox = await correct.boundingBox();
+    assert.ok(detectBox && correctBox && Math.abs(detectBox.height - correctBox.height) <= 1);
+    assert.equal(await correct.evaluate((el) => globalThis.getComputedStyle(el).textDecorationLine), "none");
     await page.keyboard.press("Escape");
     await page.getByRole("menu").waitFor({ state: "hidden" });
     assert.equal(await adjust.evaluate((el) => el === document.activeElement), true);

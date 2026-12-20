@@ -25,3 +25,12 @@ test("PersonSex menu keeps translated detection and correction action labels", (
   assert.equal(message("next.ui.routes.personSex.redetermine-sample-sex"), "Redetermine sample sex");
   assert.equal(message("next.ui.routes.personSex.correct-sample-sex"), "Correct sample sex");
 });
+
+test("PersonSex compiles without the duplicate per-file sex evidence disclosure", () => {
+  const source = readFileSync(new URL("../src/routes/library/PersonSex.svelte", import.meta.url), "utf8");
+  const result = compile(source, { filename: "PersonSex.svelte", generate: "server" });
+  assert.deepEqual(result.warnings, []);
+  assert.doesNotMatch(result.js.code, /person-sex-details|sex-evidence-by-file/);
+  assert.match(result.js.code, /person-sex-value/);
+  assert.match(result.js.code, /person-sex-source-wrap/);
+});
