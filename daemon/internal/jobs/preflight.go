@@ -1769,6 +1769,9 @@ func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateReq
 	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid estimate response from preflight."}
 	}
+	if err := decodeEstimateDisks(raw, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -2031,6 +2034,15 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 	var out AlternateOutputResult
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid alternate-output response from preflight."}
+	}
+	if out.Estimate != nil {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, err
+		}
+		if err := decodeEstimateDisks(fields["estimate"], out.Estimate); err != nil {
+			return nil, err
+		}
 	}
 	if out.Submission != nil && out.Submission.Params == nil {
 		out.Submission.Params = map[string]any{}
