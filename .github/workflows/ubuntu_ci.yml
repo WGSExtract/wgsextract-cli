@@ -49,7 +49,7 @@ concurrency:
 jobs:
   nightly:
     if: github.event_name == 'workflow_dispatch' && inputs.balanced-full-suite && !inputs.optional-tools-only
-    uses: ./.github/workflows/nightly_guard.yml
+    uses: ./.github/workflows/nightly_guard.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
     with:
       shard-os: ubuntu
   lint:
@@ -62,7 +62,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - name: Set up lint-only Pixi environment
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: lint
           scope: lint
@@ -78,6 +78,7 @@ jobs:
           pixi run -e lint -x ruff check .
           pixi run -e lint -x python scripts/validate_site_sources.py
           pixi run -e lint -x actionlint
+          pixi run --locked -e lint zizmor
           pixi run -e lint -x python scripts/validate_github_actions.py
           pixi run -e lint typecheck-platforms
       - name: Verify exact main ref for mypy cache save
@@ -98,7 +99,7 @@ jobs:
           key: mypy-v1-${{ runner.os }}-${{ hashFiles('pixi.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Seed the PR policy Pixi cache from main
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: lint ci-policy
           scope: ci-policy
@@ -106,7 +107,7 @@ jobs:
   test-ubuntu:
     # The serial daily run seeds a complete observation map.
     if: ${{ !cancelled() && !inputs.optional-tools-only && !inputs.balanced-full-suite && !inputs.platform-certified && inputs.tests != '[]' }}
-    uses: ./.github/workflows/os_tests.yml
+    uses: ./.github/workflows/os_tests.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
     with:
       os: ubuntu
       runner: ubuntu-latest
@@ -125,7 +126,7 @@ jobs:
   test-ubuntu-balanced:
     needs: nightly
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.balanced-full-suite && !inputs.optional-tools-only }}
-    uses: ./.github/workflows/os_tests.yml
+    uses: ./.github/workflows/os_tests.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
     with:
       os: ubuntu
       runner: ubuntu-latest
@@ -136,7 +137,7 @@ jobs:
 
   optional-tools:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && !inputs.smoke-only && (inputs.tests == 'all' || inputs.tests == '' || contains(inputs.tests, 'tests/test_contamination.py') || contains(inputs.tests, 'tests/test_vcf_callers.py') || contains(inputs.tests, 'tests/test_typing_str_long_reads.py') || contains(inputs.tests, 'tests/test_methylation.py') || contains(inputs.tests, 'tests/test_methylation_regions.py') || contains(inputs.tests, 'tests/test_genotyping_commands.py')) }}
-    uses: ./.github/workflows/optional_tools.yml
+    uses: ./.github/workflows/optional_tools.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
     with:
       tests: ${{ inputs.tests || 'all' }}
 
@@ -151,7 +152,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: >-
             dev
@@ -175,7 +176,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: >-
             dev

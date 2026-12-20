@@ -32,13 +32,13 @@ concurrency:
 
 jobs:
   nightly:
-    uses: ./.github/workflows/nightly_guard.yml
+    uses: ./.github/workflows/nightly_guard.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
     with:
       shard-os: macos
   test-macos:
     needs: nightly
     if: ${{ !cancelled() && inputs.tests != '[]' }}
-    uses: ./.github/workflows/os_tests.yml
+    uses: ./.github/workflows/os_tests.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
     with:
       os: macos
       runner: macos-26

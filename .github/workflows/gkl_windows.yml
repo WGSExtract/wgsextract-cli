@@ -24,7 +24,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp
-      - uses: ./.github/actions/setup-pixi
+      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           install: "false"
       - name: Build static JNI kernels

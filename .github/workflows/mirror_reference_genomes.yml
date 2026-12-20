@@ -85,7 +85,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi
+      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
       - name: Download, convert and verify ${{ matrix.genome.final }}
         env:
           FINAL: ${{ matrix.genome.final }}
@@ -162,7 +162,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi
+      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
       - name: Prepare indexes for the pinned hs38 FASTA
         shell: bash
         run: bash scripts/ci_hs38.sh build

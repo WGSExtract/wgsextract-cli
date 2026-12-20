@@ -85,7 +85,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up lint-only Pixi environment
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: lint
           scope: lint
@@ -109,13 +109,13 @@ jobs:
       # tests/wgsextract parses every bundle command with this checkout's CLI
       # parser (gui/../src), which needs the CLI's Python dependencies.
       - name: Set up the app toolchain
-        uses: ./.github/actions/setup-gui
+        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           npm-install: ci-ignore-scripts
           cli-python: "true"
 
       - name: Set up cached viewer fixture tools (Linux only)
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: default
           scope: cli
@@ -190,7 +190,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up the app toolchain
-        uses: ./.github/actions/setup-gui
+        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           npm-install: ci-ignore-scripts
 
@@ -226,7 +226,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up the app toolchain
-        uses: ./.github/actions/setup-gui
+        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           npm-install: ci-ignore-scripts
 
@@ -265,7 +265,7 @@ jobs:
 
       - name: Set up the app toolchain
         timeout-minutes: 8
-        uses: ./.github/actions/setup-gui
+        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           npm-install: ci-ignore-scripts
           cli-python: "true"

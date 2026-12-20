@@ -61,7 +61,7 @@ jobs:
       # Host-side measuring tools for the oracle (samtools/bcftools); the guest
       # container never sees this environment.
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
       - name: Date the container apt cache
         if: ${{ !inputs.no_apt_cache }}
         id: apt-week
@@ -200,7 +200,7 @@ jobs:
   app-build:
     needs: app-source
     if: needs.app-source.outputs.build == 'true'
-    uses: ./.github/workflows/gui-rust.yml
+    uses: ./.github/workflows/gui-rust.yml # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
     with:
       ref: ${{ github.sha }}
       targets: '["tauri-linux", "tauri-macos-arm64", "tauri-windows"]'
@@ -219,7 +219,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
       - name: Check out the pinned app's plan and step expectations
         if: matrix.cli == 'pinned'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -312,7 +312,7 @@ jobs:
       # pixi installs into the runner's account; the scenario runs as a new
       # account that can't see it.
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
       # Hosted macOS runners can't nest VMs, so the scenario runs as a brand-new
       # account with only the system PATH. lab.py first hides the runner's
       # Homebrew and JDKs and turns Gatekeeper on, as on a user's Mac; the
@@ -428,7 +428,7 @@ jobs:
       # Restore only: this job has run the app repository's code, and a cache
       # saved here would be restored by this repository's other jobs.
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           writer: "false"
       - name: Judge the evidence
@@ -591,7 +591,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
       - name: Check out the pinned app's plan and step expectations
         if: ${{ !inputs.candidate && needs.app-source.result == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

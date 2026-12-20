@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: dev
       - name: Refresh within the declared pins
@@ -78,7 +78,7 @@ jobs:
           path: out/pixi-update
       - name: Set up wgsextractd and Go
         if: steps.refresh.outputs.changed == 'true'
-        uses: ./.github/actions/setup-wgsextractd
+        uses: ./.github/actions/setup-wgsextractd # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           require-go: "true"
       - name: Validate the candidate resolution

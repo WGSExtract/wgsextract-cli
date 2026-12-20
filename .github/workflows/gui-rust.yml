@@ -38,6 +38,31 @@ on:
         description: A JSON list of the installers to build, by artifact name. Only tagged releases should include tauri-macos-x64.
         required: true
         type: string
+    secrets:
+      APPLE_API_ISSUER_ID:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_CERTIFICATE_P12:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      TAURI_UPDATER_PUBKEY:
+        required: false
     outputs:
       targets:
         description: The build targets, for validating the complete set of updater artifacts.
@@ -73,7 +98,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Set up Tauri build dependencies
-        uses: ./.github/actions/setup-gui
+        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           npm-install: none
           rust: "true"
@@ -81,7 +106,7 @@ jobs:
       - name: Install Clippy
         run: rustup component add clippy
       - name: Restore Rust dependencies
-        uses: ./.github/actions/rust-cache
+        uses: ./.github/actions/rust-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           writer: "false"
       - name: Test and lint the Tauri shell
@@ -141,7 +166,7 @@ jobs:
 
       - name: Set up the app toolchain
         timeout-minutes: 60
-        uses: ./.github/actions/setup-gui
+        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           rust: "true"
           cli-python: "true"
@@ -150,7 +175,7 @@ jobs:
           cache: ${{ inputs.tag == '' }}
 
       - name: Restore Rust dependencies
-        uses: ./.github/actions/rust-cache
+        uses: ./.github/actions/rust-cache # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           # A caller rebuilding an arbitrary ref must not seed main's cache.
           writer: ${{ inputs.ref == github.sha && inputs.tag == '' }}

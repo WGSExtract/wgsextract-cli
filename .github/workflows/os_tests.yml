@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pixi
+      - uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: dev
       - name: Exercise changed workflow with smoke tests
@@ -99,12 +99,12 @@ jobs:
         run: test "$(uname -m)" = aarch64
       # Only the lead entry writes shared setup caches.
       - name: Set up Pixi
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: ${{ inputs.environments }}
           writer: ${{ strategy.job-index == 0 }}
       - name: Set up wgsextractd
-        uses: ./.github/actions/setup-wgsextractd
+        uses: ./.github/actions/setup-wgsextractd # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           writer: ${{ strategy.job-index == 0 }}
           # Unsharded Ubuntu PR jobs can widen selection via the symbol gate after setup.
@@ -114,7 +114,7 @@ jobs:
         run: scripts/test_install_sh.sh
       - name: Validate installer arguments
         if: inputs.os == 'windows' && strategy.job-index == 0 && inputs.setup-checks
-        shell: cmd
+        shell: cmd # zizmor: ignore[misfeature] -- cmd is required to exercise the Windows batch installer argument contract.
         run: install_windows.bat --dry-run --msys2-root C:\msys64 --skip-pacman-setup
       - name: Verify Tools
         if: inputs.os == 'ubuntu' || inputs.os == 'macos'

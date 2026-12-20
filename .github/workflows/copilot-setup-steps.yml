@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Pixi and the project environment
-        uses: ./.github/actions/setup-pixi
+        uses: ./.github/actions/setup-pixi # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           environments: default dev
           locked: "false"
@@ -53,6 +53,6 @@ jobs:
       # Tauri shell builds against.
       - name: Set up the app's Node tooling and Linux libraries
         timeout-minutes: 45
-        uses: ./.github/actions/setup-gui
+        uses: ./.github/actions/setup-gui # zizmor: ignore[self-repository] -- Keep checkout-relative actions for tested refs and older release trees; local validators require ./ syntax.
         with:
           tauri-linux-libraries: "true"
