@@ -103,11 +103,12 @@ def command_errors(root: argparse.ArgumentParser, example: str) -> list[str]:
             if parser.prog.endswith(("tools needs", "tools ready")):
                 errors.extend(command_errors(root, shlex.join(tokens[i + 1 :])))
             break
-        if _placeholder(token):
-            i += 1
-            continue
         if token.startswith("-"):
+            # A placeholder value such as --input=<path> still has a real flag.
             flag, _, attached = token.partition("=")
+            if _placeholder(flag):
+                i += 1
+                continue
             action = next(
                 (a for a in parser._actions if flag in a.option_strings), None
             )
@@ -125,6 +126,9 @@ def command_errors(root: argparse.ArgumentParser, example: str) -> list[str]:
                         choices = {str(c) for c in action.choices}
                         if value not in choices:
                             errors.append("invalid choice " + value + " for " + flag)
+            i += 1
+            continue
+        if _placeholder(token):
             i += 1
             continue
         sub = next(
@@ -190,6 +194,7 @@ def test_current_command_examples(
     [
         ("data fetch bootstrap", "unknown command fetch"),
         ("inspect --not-an-option", "unknown option --not-an-option"),
+        ("inspect --not-an-option=<path>", "unknown option --not-an-option"),
         ("call small --caller unknown", "invalid choice unknown"),
         ("tools needs -- data fetch bootstrap", "unknown command fetch"),
     ],
@@ -200,6 +205,12 @@ def test_command_example_guard_rejects_invalid_examples(
     error: str,
 ) -> None:
     assert any(error in finding for finding in command_errors(parser, example))
+
+
+def test_command_example_guard_accepts_placeholder_values_of_real_options(
+    parser: argparse.ArgumentParser,
+) -> None:
+    assert command_errors(parser, "inspect --input=<path> --ref <ref>") == []
 
 
 def test_command_example_extraction() -> None:
