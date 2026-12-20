@@ -97,22 +97,30 @@ For Windows and custom locations, see the [uninstall guide](docs/installation.md
 ## Quick start
 
 Use your own BAM/CRAM in place of `sample.cram`. For a CRAM, you need the
-exact reference FASTA used to create it. Ask your sequencing provider if you
-don't know which one; references from the same major build are not interchangeable.
-The `hs38` below is only an example: replace it with the matching catalog code.
+exact reference FASTA used to create it. Start by identifying that reference;
+references from the same major build are not interchangeable. The `hs38`
+below is only an example: replace it with the matching catalog code.
 
 ```bash
-# 1. List available reference genomes
-wgsextract ref list
+# 1. Identify the reference used for your file (writes no files)
+wgsextract inspect build --input sample.cram
 
-# 2. Download the exact reference used for your file (requires internet)
+# 2. Find and download that exact reference (requires internet)
+wgsextract ref list
 wgsextract ref get hs38
 
 # 3. Inspect the alignment using the installed matching reference
 wgsextract inspect --input sample.cram --detailed
 ```
 
-If the reference isn't found automatically, pass the path to its FASTA:
+By default, `ref get` uses `reference/` for library data and the sibling
+`genomes/` folder for FASTAs, under the app data folder (the standalone
+installer's `app/` folder, or the source checkout root). Persistent settings
+can override these locations; see [reference configuration](docs/data/configuration-guide.md).
+
+On v0.17.2, unless `config.toml` sets `reference_library`, CRAM commands need
+`--ref` with that library folder or the installed matching FASTA. If the
+reference isn't found, pass its FASTA path:
 
 ```bash
 wgsextract inspect --input sample.cram --detailed --ref /path/to/matching.fa
@@ -131,21 +139,21 @@ that command; run the download lines it prints, then continue:
 ```bash
 # Validate tools (exit 3 if a mandatory tool is missing)
 wgsextract tools check
-wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_v5
+wgsextract tools needs -- microarray make --input sample.cram --ref /path/to/matching.fa --formats 23andme_v5
 
 # Simulate a 23andMe v5 raw-data file
-wgsextract microarray make --input sample.cram --formats 23andme_v5
+wgsextract microarray make --input sample.cram --ref /path/to/matching.fa --formats 23andme_v5
 
 # Extract mitochondrial variants and predict the maternal haplogroup
-wgsextract call mt --input sample.cram
-wgsextract lineage mt --input sample.cram --download
+wgsextract call mt --input sample.cram --ref /path/to/matching.fa
+wgsextract lineage mt --input sample.cram --ref /path/to/matching.fa --download
 ```
 
-These examples work with v0.17.2 and the current source checkout. The source
-checkout's `wgsextract data get bootstrap` is new in the next release. On
-v0.17.2, follow the [v0.17.2 README](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/README.md#quick-start)
-instead. The bootstrap command installs
-common reference-library data, not every reference genome or haplogroup tree.
+Replace `/path/to/matching.fa` above with the installed matching FASTA.
+The optional `wgsextract data get bootstrap` command in the source checkout
+installs common reference-library data, not every reference genome or
+haplogroup tree. It is new in the next release; for v0.17.2 setup, see the
+[v0.17.2 README](https://github.com/WGSExtract/wgsextract-cli/blob/v0.17.2/README.md#quick-start).
 `--download` above explicitly allows the first-use public haplogroup tree
 download. Omit it for offline use once cached; no sample data is uploaded.
 

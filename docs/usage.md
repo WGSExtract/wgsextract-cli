@@ -7,7 +7,7 @@ For every command and its outputs, use the generated [command reference](https:/
 
 `wgsextract --help` orders core commands by workflow:
 `inspect` → `microarray` / `lineage` → `reads` → `call` →
-`vcf` → `annotate` → `report`. Setup (`ref`, `data`, `tools`, `library`, `config`)
+`consensus` → `annotate` → `vcf` → `report`. Setup (`ref`, `data`, `tools`, `library`, `config`)
 follows; advanced commands (optional or hard-to-install tools, format repair,
 benchmarks) are listed by name. The command reference starts from what you
 have: BAM/CRAM, FASTQ, VCF or a raw-data file.

@@ -1164,6 +1164,14 @@ def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
     assert not routes(paths)["cli"]
 
 
+def test_2860_readme_only_change_selects_docs_command_guard() -> None:
+    paths = ["README.md"]
+    guard = "tests/test_docs_commands.py"
+    assert guard in docs_test_targets(paths)
+    assert guard in select_tests(paths)
+    assert guard in queue_test_targets(paths)
+
+
 def test_914_prose_policy_files_do_not_start_ci_tests() -> None:
     paths = [".github/copilot-instructions.md", ".github/README.md"]
     assert select_tests(paths) == repository_guard_targets(paths)

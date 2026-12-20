@@ -13,6 +13,8 @@ import pytest
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.core.config import settings_suspended
 
+REPOSITORY_GUARD = True
+
 ROOT = Path(__file__).resolve().parents[1]
 # Maintenance, historical and research documents are not instructions for users.
 INTERNAL_DOCS = {
@@ -31,7 +33,6 @@ INTERNAL_DOCS = {
     "internal-command-modules.md",
     "process_rules.md",
     "pangenome-calling-spike.md",
-    "pangenome.md",
 }
 
 

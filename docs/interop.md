@@ -25,7 +25,7 @@ Oxford Nanopore. This page covers three things:
 | `*.steps.json` | The [step journal](step-resume.md) of a resumable workflow: each completed step's settings key and input and output fingerprints. |
 
 For CRAM inspection and conversion, supply the exact reference FASTA used to
-create the file, or install that reference in the library first.
+create the file with `--ref /path/to/matching.fa`.
 Run `wgsextract inspect --detailed` on a BAM/CRAM before handing it off. It
 reports the reference build and model, read length, insert size, duplicate
 rate and inferred sex, which are what the pipelines below ask for.
@@ -70,13 +70,13 @@ Sarek's germline outputs, and what to do with them here:
 | `variant_calling/<tool>/<sample>/<sample>.<tool>.vcf.gz` | `microarray make --input ...`, `lineage ...`, `annotate custom`/`annotate clinvar`, `consensus apply` |
 | `variant_calling/deepvariant/<sample>/<sample>.deepvariant.g.vcf.gz`, `.../haplotypecaller/<sample>/<sample>.haplotypecaller.g.vcf.gz` (gVCF) | `microarray make --input ...` (see [Bringing VCFs back](#bringing-vcfs-back)) |
 | `variant_calling/haplotypecaller/joint_variant_calling/joint_germline.vcf.gz` (multi-sample) | `microarray make --input ... --sample P1_N`, `consensus apply --sample P1_N` |
-| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `extract`, `health` and `info`. Use sarek's reference (`--ref`). |
+| `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `reads extract`, `health` and `inspect`. Use sarek's reference (`--ref`). |
 | `multiqc/multiqc_data/` and the report | Combine with ours; see [MultiQC](#multiqc) below. |
 
 ## wf-human-variation (Oxford Nanopore)
 
 ```bash
-wgsextract reads convert --to bam --input sample.cram --outdir handoff    # if you have a CRAM
+wgsextract reads convert --to bam --input sample.cram --ref /path/to/matching.fa --outdir handoff # if you have a CRAM
 nextflow run epi2me-labs/wf-human-variation -profile standard \
   --bam handoff/sample.bam --ref /path/to/reference/genomes/hs38DH.fa \
   --sample_name SAMPLE --snp --sv --out_dir wf-hv
