@@ -561,6 +561,17 @@ in `conversion_resources.py`. Operation planners return ungrouped disk needs;
 staged alignment lists the files that coexist in each phase so the pipeline
 can report the peak rather than summing all phases.
 
+### VEP data-resource modules
+
+VEP cache installation and verification live in
+`commands/data_resources/vep.py` and `commands/data_resources/vep_rs_cache.py`.
+The `commands/data.py` runner and `commands/annotate/vep.py` import these modules
+directly; the former implementation modules are import-only pickle lookups.
+Keep parameter annotations evaluable at runtime and package initializers
+limited to a docstring. Shared reference dataset support remains in
+`commands/ref/managed_resources.py`. See the
+[internal task-module inventory](internal-command-modules.md) for remaining splits.
+
 ### Python import layers
 
 API facades import command implementations inside operation functions, not at
@@ -962,14 +973,3 @@ before removing a checkout.
 ## Release a change
 
 Merged changes ship in the next release; see [releasing.md](releasing.md).
-
-### VEP data-resource modules
-
-VEP cache installation and verification live in
-`commands/data_resources/vep.py` and `commands/data_resources/vep_rs_cache.py`.
-The `commands/data.py` runner and `commands/annotate/vep.py` import these modules
-directly; the former implementation modules are import-only pickle lookups.
-Keep parameter annotations evaluable at runtime and package initializers
-limited to a docstring. Shared reference dataset support remains in
-`commands/ref/managed_resources.py`. See the
-[internal task-module inventory](internal-command-modules.md) for remaining splits.
