@@ -113,6 +113,9 @@ async function setupHarness(t, schemas) {
     Object.entries(schemas).map(([op, properties]) => [
       op,
       {
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op,
         kind: "job",
         // microarray has no download option since #2609.

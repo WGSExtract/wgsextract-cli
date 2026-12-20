@@ -22,7 +22,7 @@ names match unless shown):
 - `OnlineOnlyDisclosure`, `WorkingCopyUsage`, `JobProgress`, `RepairHint`
 - `JobError`, `FailureAdvice`, `JobInvocation`, `JobOrigin`, `JobQueue`, `JobInputs`
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
-- `Job` → `JobView`, `OperationSummary`, `Capabilities`
+- `Job` → `JobView`, `OperationSummary`, `OperationDescription`, `Capabilities`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
@@ -93,7 +93,7 @@ of every response family:
   absent from its Go declaration. `LibraryReadiness` also has schema-only
   properties and different Go representations for repairs and possible sources.
   Migrating these requires preserving those existing wire differences explicitly.
-- Other definitions (estimates, operations descriptions, rerun,
+- Other definitions (estimates, rerun,
   working-copy lists and variant pages) remain in their existing writers.
 - Request definitions included in the shared schema are not response models:
   `LibraryPersonCreate`, `LibraryPersonUpdate`, `LibraryConfirmation`,
@@ -128,17 +128,9 @@ pointer also preserves the former map's null serialization. Deletion fields are
 alphabetically ordered, matching the old map, while nested avatars keep their
 existing struct order. Photo storage and discovery are unchanged.
 
-### Open-shape preflight responses
+### Remaining open-shape preflight responses
 
-Operation descriptions still use object-only decoding in
-`PythonPreflightEvaluator.DescribeOperation` in
-`daemon/internal/jobs/preflight.go`. They accept `{}`, extra properties such as
-`{"extra":"worker"}`, and wrong field types such as `{"op":false}`. Owner-approved
-Q49 (2026-12-19) directs an audit of producers and consumers before tightening
-these validators and migrating to generated models. Capabilities completed that
-audit and migration below; operation descriptions await a separate slice.
-
-The same object-only decoding applies to `Estimate`, `ListWorkingCopies`,
+Object-only decoding still applies to `Estimate`, `ListWorkingCopies`,
 `RemoveWorkingCopy`, `LibraryImport` and variant lookup (`RunLookupQuery`). Quick
 scan decoding uses a struct with map-valued plan/progress; deep scan messages also
 retain arbitrary map properties. These families need a shape decision before
@@ -147,6 +139,31 @@ GET returns the unvalidated description map; internal rerun-plan parsing is not 
 validator for that public reply. Source-filtered and Next job lists use distinct
 projections (including Next's `complete` key), outside `Jobs`/`DetailedJobs`.
 
+### Operation descriptions
+
+`jobs.OperationDescription` is generated and used directly by the native
+`/v1/ops/{op}` handler. Owner-approved Q49 tightens the preflight decoder to the
+closed schema: all six required fields must be present, strings and optional
+booleans cannot be null, and kind and certification must match their enums.
+Unknown envelope fields are rejected. `params` remains an open JSON object,
+including arbitrary nested parameter-schema values. Optional booleans use
+pointers so explicit false is preserved; absent flags stay absent. Alphabetical
+fields preserve the old map writer's bytes.
+
+The producer audit covers Python `Operation.describe`/`describe_http` and the
+plan-helper forwarding path; Go only forwards the validated description. All
+eight producer fields are in the schema. Current and shipped guided desktop
+readers (v0.15.0, v0.16.0, v0.17.0 and v0.17.2) consume `op`, `params` and the
+optional `destructive_allowed` flag. The separate Tools path fetches descriptions
+through `gui/next/src/tools/api.ts:describe`; `tools/Preflight.svelte` reads
+`command` and `certification` (with `op` and parameter-schema fallbacks), and
+`tools/destructive-confirm.ts:needsDestructiveConfirmation` reads `destructive`
+and `params`. `batch/review-analyses.ts:reviewAnalyses` uses the same fetcher and
+reads `op`, `params` and `kind`. All these fields are retained; no reader requires
+an extra envelope field. Closing the envelope removes formerly accepted
+empty/incomplete objects, null or wrongly typed fields, unknown enum values and
+extra properties, not any shipped producer output. Browser description fixtures
+now include the required fields.
 
 ### Capabilities audit and compatibility decision (#2839, Q49)
 

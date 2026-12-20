@@ -93,6 +93,9 @@ const toggle = { type: "boolean", default: false };
 const enumField = (...values) => ({ type: "string", enum: values });
 
 const yfullOp = {
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op: "reads/extract",
   kind: "job",
   params: {
@@ -115,6 +118,9 @@ const yfullOp = {
 };
 
 const dfastaOp = {
+  summary: "Fixture operation",
+  certification: "Tested",
+  command: "fixture",
   op: "consensus/dfasta",
   kind: "job",
   params: {
@@ -136,24 +142,86 @@ const dfastaOp = {
 const catalogOps = [
   yfullOp,
   dfastaOp,
-  { op: "consensus/to-gvcf", kind: "job", params: { required: ["input"], properties: { input: path } } },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "consensus/to-gvcf",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "consensus/compare",
     kind: "job",
     params: { required: ["input", "input2"], properties: { input: path, input2: path } },
   },
-  { op: "consensus/phase", kind: "job", params: { required: ["input"], properties: { input: path, mother: path } } },
-  { op: "microarray/make", kind: "job", params: { required: ["input"], properties: { input: path, formats: text } } },
-  { op: "lineage/y", kind: "job", params: { required: ["input"], properties: { input: path } } },
-  { op: "lineage/mt", kind: "job", params: { required: ["input"], properties: { input: path } } },
-  { op: "ancestry/admixture", kind: "job", params: { required: ["input"], properties: { input: path } } },
-  { op: "reads/realign", kind: "job", params: { required: ["input"], properties: { input: path } } },
   {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "consensus/phase",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path, mother: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "microarray/make",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path, formats: text } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "lineage/y",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "lineage/mt",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "ancestry/admixture",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "reads/realign",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path } },
+  },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
     op: "reads/align",
     kind: "job",
     params: { required: ["r1"], properties: { r1: path, species: { type: "string", enum: ["human", "dog", "cat"] } } },
   },
-  { op: "workflow/run", kind: "job", params: { properties: { input: path } } },
+  {
+    summary: "Fixture operation",
+    certification: "Tested",
+    command: "fixture",
+    op: "workflow/run",
+    kind: "job",
+    params: { properties: { input: path } },
+  },
 ];
 
 function mockInventory(t2tState) {

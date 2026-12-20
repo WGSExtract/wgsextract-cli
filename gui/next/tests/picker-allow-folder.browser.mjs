@@ -255,6 +255,10 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
   await page.route("**/v1/ops/workflow/batch", (route) =>
     route.fulfill({
       json: {
+        kind: "job",
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "workflow/batch",
         params: {
           properties: {

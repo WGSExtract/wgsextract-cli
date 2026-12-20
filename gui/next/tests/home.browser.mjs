@@ -306,6 +306,9 @@ test(
       if (route.request().method() === "GET")
         return route.fulfill({
           json: {
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             params: {
@@ -498,6 +501,9 @@ for (const cancel of [false, true])
         if (route.request().method() === "GET")
           return route.fulfill({
             json: {
+              summary: "Fixture operation",
+              certification: "Tested",
+              command: "fixture",
               op,
               kind: "job",
               params: {
@@ -596,6 +602,9 @@ test(
       if (route.request().method() === "GET")
         return route.fulfill({
           json: {
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             params: {
@@ -698,6 +707,9 @@ for (const reload of [false, true])
       await page.route(`${url}/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             kind: "job",
             params: {
@@ -1529,6 +1541,10 @@ test(
       await page.route(`**/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             params: {
               properties: {
@@ -1595,6 +1611,10 @@ test(
       await page.route(`**/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             params: {
               properties: { [field]: pathField(label), ...(field === "ref" ? { r1: pathField("Read 1") } : {}) },
@@ -1661,6 +1681,10 @@ test(
     await page.route("**/v1/ops/call/impute", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "call/impute",
           params: {
             "x-ui-input-alternatives": [[["input"], ["vcf_input", "sample"]]],
@@ -1705,6 +1729,10 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   await page.route("**/v1/ops/lineage/y", (route) =>
     route.fulfill({
       json: {
+        kind: "job",
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "lineage/y",
         params: {
           "x-ui-input-alternatives": [
@@ -1746,6 +1774,10 @@ test(
     await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "qc/coverage",
           params: {
             "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
@@ -1803,6 +1835,10 @@ test(
     await page.route("**/v1/ops/reads/extract", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "reads/extract",
           params: {
             required: ["input"],
@@ -1855,6 +1891,10 @@ test(
     await page.route("**/v1/ops/annotate/chain", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "annotate/chain",
           params: {
             properties: {
@@ -1922,6 +1962,10 @@ test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2
   await page.route("**/v1/ops/annotate/vep", (route) =>
     route.fulfill({
       json: {
+        kind: "job",
+        summary: "Fixture operation",
+        certification: "Tested",
+        command: "fixture",
         op: "annotate/vep",
         params: {
           properties: { input: { type: "string", format: "path" } },
@@ -1960,6 +2004,10 @@ test(
       await page.route(`**/v1/ops/${op}`, (route) =>
         route.fulfill({
           json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
             op,
             params: {
               required: ["input"],
@@ -2006,6 +2054,10 @@ test(
       route.request().method() === "GET"
         ? route.fulfill({
             json: {
+              kind: "job",
+              summary: "Fixture operation",
+              certification: "Tested",
+              command: "fixture",
               op,
               params: {
                 properties: {
@@ -2082,6 +2134,10 @@ test(
     await page.route("**/v1/ops/vcf/trio", (route) =>
       route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op: "vcf/trio",
           params: {
             properties: {
@@ -2885,6 +2941,8 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
       route.fulfill({
         json: {
           ...operation,
+          certification: "Tested",
+          command: "",
           params: { properties: { [field]: { ...schema, "x-ui-label": label } } },
         },
       })

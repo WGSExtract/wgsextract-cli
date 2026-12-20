@@ -37,6 +37,7 @@ JOBS = {
         "JobDetail",
         "JobHistoryUsage",
         "OperationSummary",
+        "OperationDescription",
         "Capabilities",
         "CoverageChromosome",
         "CoverageSummary",
@@ -84,6 +85,7 @@ SERVER = {
 
 # Map-backed response writers used encoding/json's alphabetical key order.
 ALPHABETICAL_MODELS = {
+    ("jobs", "OperationDescription"),
     ("jobs", "Capabilities"),
     ("library", "LibraryAvatarRemoval"),
     ("server", "LibrarySuggestionEvidence"),
@@ -128,6 +130,8 @@ INT64_FIELDS = {
 }
 # Pointer representation preserves explicit null or optional zero/false values.
 POINTER_FIELDS = {
+    ("OperationDescription", "destructive"),
+    ("OperationDescription", "destructive_allowed"),
     ("BrowseEntry", "size_bytes"),
     ("LibraryAvatarUpdate", "avatar"),
     ("Job", "exit_code"),
@@ -298,7 +302,12 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
             typ = go_type(prop, references)
             if key in INT64_FIELDS and typ in {"int", "*int"}:
                 typ = typ.replace("int", "int64")
-            if key == "kind" and name in {"Job", "JobDetail", "OperationSummary"}:
+            if key == "kind" and name in {
+                "Job",
+                "JobDetail",
+                "OperationSummary",
+                "OperationDescription",
+            }:
                 if typ != "string":
                     raise ValueError(f"Expected string kind: {name}")
                 typ = "Kind"

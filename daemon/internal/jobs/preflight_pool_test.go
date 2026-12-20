@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -56,8 +57,8 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 	// 1. Cold call spawns a persistent worker (use DescribeOperation so we
 	// exercise the warm worker pool rather than the static ListOperations cache).
 	desc1, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
-	if err != nil || len(desc1) == 0 {
-		t.Fatalf("cold DescribeOperation failed: len=%d err=%v", len(desc1), err)
+	if err != nil || desc1 == nil || desc1.Op != "tools/list" {
+		t.Fatalf("cold DescribeOperation failed: desc=%+v err=%v", desc1, err)
 	}
 
 	eval.pool.mu.Lock()
@@ -72,8 +73,8 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 	t0 := time.Now()
 	desc2, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
 	warmDur := time.Since(t0)
-	if err != nil || len(desc2) != len(desc1) {
-		t.Fatalf("warm DescribeOperation failed: len=%d err=%v", len(desc2), err)
+	if err != nil || desc2 == nil || !reflect.DeepEqual(desc2, desc1) {
+		t.Fatalf("warm DescribeOperation failed: desc=%+v err=%v", desc2, err)
 	}
 	eval.pool.mu.Lock()
 	if len(eval.pool.idle) != 1 || eval.pool.idle[0].cmd.Process.Pid != firstPID {
@@ -88,8 +89,8 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 	_ = workerToKill.cmd.Process.Signal(os.Kill)
 	<-workerToKill.exited
 	desc3, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
-	if err != nil || len(desc3) != len(desc1) {
-		t.Fatalf("recovery DescribeOperation after idle worker death failed: len=%d err=%v", len(desc3), err)
+	if err != nil || desc3 == nil || !reflect.DeepEqual(desc3, desc1) {
+		t.Fatalf("recovery DescribeOperation after idle worker death failed: desc=%+v err=%v", desc3, err)
 	}
 	eval.pool.mu.Lock()
 	if len(eval.pool.idle) != 1 || eval.pool.idle[0].cmd.Process.Pid == firstPID {

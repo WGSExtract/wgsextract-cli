@@ -373,7 +373,7 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DescribeOperation via plan_helper: %v", err)
 	}
-	if desc["op"] != "tools/list" {
+	if desc.Op != "tools/list" {
 		t.Fatalf("unexpected DescribeOperation result: %+v", desc)
 	}
 

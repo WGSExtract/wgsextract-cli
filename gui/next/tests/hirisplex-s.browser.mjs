@@ -233,6 +233,10 @@ test("HIrisPlex-S retries the original submission only after unknown_job", { tim
     if (request.method() === "GET")
       return route.fulfill({
         json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
           op,
           params: {
             properties: { input: { type: "string" }, outdir: { type: "string" }, network: { type: "string" } },

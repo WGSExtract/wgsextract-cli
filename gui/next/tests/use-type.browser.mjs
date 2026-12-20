@@ -693,6 +693,8 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
       ];
       const schemas = {
         "annotate/cadd": {
+          certification: "Tested",
+          command: "fixture",
           op: "annotate/cadd",
           kind: "job",
           summary: "CADD",
@@ -703,6 +705,8 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           },
         },
         "annotate/chain": {
+          certification: "Tested",
+          command: "fixture",
           op: "annotate/chain",
           kind: "job",
           summary: "Annotation chain",
@@ -716,6 +720,8 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           },
         },
         "call/small": {
+          certification: "Tested",
+          command: "fixture",
           op: "call/small",
           kind: "job",
           summary: "Small variants",
@@ -731,6 +737,8 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
         },
         // Production-shaped free-text lineage/mt.tree field (accepts comma-separated tree IDs).
         "lineage/mt": {
+          certification: "Tested",
+          command: "fixture",
           op: "lineage/mt",
           kind: "job",
           summary: "mtDNA",
@@ -744,6 +752,8 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           },
         },
         "lineage/y": {
+          certification: "Tested",
+          command: "fixture",
           op: "lineage/y",
           kind: "job",
           summary: "Y-DNA",
@@ -754,6 +764,8 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           },
         },
         "health/pgs": {
+          certification: "Tested",
+          command: "fixture",
           op: "health/pgs",
           kind: "job",
           summary: "PGS",
@@ -767,6 +779,8 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           },
         },
         "reads/basecall": {
+          certification: "Tested",
+          command: "fixture",
           op: "reads/basecall",
           kind: "job",
           summary: "Basecall",
@@ -890,7 +904,14 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
         await page.route(/\/v1\/ops\/.+/, (route) => {
           const op = decodeURIComponent(new URL(route.request().url()).pathname.replace(/^\/v1\/ops\//, ""));
           return route.fulfill({
-            json: schemas[op] ?? { op, kind: "job", summary: op, params: { type: "object", properties: {} } },
+            json: schemas[op] ?? {
+              certification: "Tested",
+              command: "fixture",
+              op,
+              kind: "job",
+              summary: op,
+              params: { type: "object", properties: {} },
+            },
           });
         });
         await page.route("**/v1/estimate", (route) =>

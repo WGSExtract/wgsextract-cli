@@ -437,7 +437,16 @@ test(
     const submittedBodies = [];
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       submittedBodies.push(route.request().postDataJSON());
       await route.fulfill({ status: 202, json: { id: route.request().headers()["x-wgse-job-id"] } });
     });
@@ -658,7 +667,16 @@ test(
       await route.abort();
     });
     await page.route("**/v1/ops/microarray/make", (route) =>
-      route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } })
+      route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "microarray/make",
+          params: { properties: {} },
+        },
+      })
     );
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
@@ -764,7 +782,16 @@ test(
       return route.fulfill({ json: { jobs: jobList } });
     });
     await page.route("**/v1/ops/microarray/make", (route) =>
-      route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } })
+      route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "microarray/make",
+          params: { properties: {} },
+        },
+      })
     );
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
@@ -909,7 +936,16 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
   const attempts = [];
   await page.route("**/v1/ops/microarray/make", async (route) => {
     if (route.request().method() === "GET")
-      return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+      return route.fulfill({
+        json: {
+          kind: "job",
+          summary: "Fixture operation",
+          certification: "Tested",
+          command: "fixture",
+          op: "microarray/make",
+          params: { properties: {} },
+        },
+      });
     const id = route.request().headers()["x-wgse-job-id"];
     attempts.push({ id, body: route.request().postDataJSON() });
     if (attempts.length === 1) return route.abort();
@@ -960,7 +996,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1093,7 +1138,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1197,7 +1251,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1280,7 +1343,16 @@ test(
     );
     await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
+        return route.fulfill({
+          json: {
+            kind: "job",
+            summary: "Fixture operation",
+            certification: "Tested",
+            command: "fixture",
+            op: "microarray/make",
+            params: { properties: {} },
+          },
+        });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
