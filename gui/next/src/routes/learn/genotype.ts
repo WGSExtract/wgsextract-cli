@@ -26,3 +26,19 @@ export function deriveGenotypeSupport(referenceReads: number, alternateReads: nu
   }[genotype];
   return { total, alternateFraction, genotype, explanationKey };
 }
+
+export type IllustrativeAllele = "A" | "G";
+
+const alleleIndex = { A: 0, G: 1 } as const satisfies Record<IllustrativeAllele, number>;
+
+// GT lists allele indexes; unphased calls are written smallest first, so copy order is lost.
+export function deriveAlleleGenotype(firstCopy: IllustrativeAllele, secondCopy: IllustrativeAllele) {
+  const [low, high] = [alleleIndex[firstCopy], alleleIndex[secondCopy]].sort((left, right) => left - right);
+  const genotype = `${low}/${high}` as Exclude<IllustrativeGenotype, "./.">;
+  const explanationKey = {
+    "0/0": "next.ui.learn.alleles.homozygous-reference",
+    "0/1": "next.ui.learn.alleles.heterozygous",
+    "1/1": "next.ui.learn.alleles.homozygous-alternate",
+  }[genotype];
+  return { genotype, explanationKey };
+}

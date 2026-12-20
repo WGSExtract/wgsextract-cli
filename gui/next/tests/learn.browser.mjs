@@ -436,3 +436,65 @@ test("Learn depth and breadth presets respond to keyboard offline and fit mobile
   }
   assert.deepEqual(externalRequests, []);
 });
+
+test("Learn allele and sequence-change diagrams respond to keyboard and touch-size targets at desktop and 390px", async (t) => {
+  const [url, browser] = await runConcurrent([startPreview(t), launchBrowser(t)]);
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await withPage(browser, { viewport, hasTouch: viewport.width < 600 }, async (page) => {
+      const externalRequests = [];
+      await page.route(/^https?:\/\//, async (route) => {
+        if (new URL(route.request().url()).origin !== new URL(url).origin) {
+          externalRequests.push(route.request().url());
+          await route.abort();
+        } else await route.continue();
+      });
+      await page.goto(`${url}/next/learn/variants/genotype`);
+      const alleles = page.locator('[data-diagram="allele-genotype"]');
+      const alleleState = alleles.getByRole("status");
+      await alleleState.getByText("0/1", { exact: true }).waitFor();
+      const firstCopy = alleles.getByRole("group", { name: "Copy 1" });
+      const secondCopy = alleles.getByRole("group", { name: "Copy 2" });
+      await firstCopy.getByRole("button", { name: "G, alternate (1)" }).focus();
+      await page.keyboard.press("Enter");
+      await alleleState.getByText("1/1", { exact: true }).waitFor();
+      await alleleState.getByText("Homozygous alternate (G/G): both copies carry G.").waitFor();
+      const referenceOnSecondCopy = secondCopy.getByRole("button", { name: "A, reference (0)" });
+      if (viewport.width < 600) await referenceOnSecondCopy.tap();
+      else await referenceOnSecondCopy.click();
+      await alleleState.getByText("0/1", { exact: true }).waitFor();
+      assert.equal(await alleles.locator('button[aria-pressed="true"]').count(), 2);
+      for (const button of await alleles.getByRole("button").all()) {
+        assert.ok((await button.boundingBox()).height >= 44, "allele buttons are at least 44px tall");
+      }
+
+      const changes = page.locator('[data-diagram="sequence-change"]');
+      const changeState = changes.getByRole("status");
+      await changeState.getByText("As a VCF record: POS 2, REF C, ALT G.").waitFor();
+      for (const [label, record, referenceRow, changedRow] of [
+        ["Insertion", "POS 2, REF C, ALT CG", "AC-T", "ACGT"],
+        ["Deletion", "POS 1, REF AC, ALT A", "ACT", "A-T"],
+        ["SNV", "POS 2, REF C, ALT G", "ACT", "AGT"],
+      ]) {
+        const button = changes.getByRole("button", { name: label, exact: true }); // locator-guard: dynamic — change labels are checked against the catalogue
+        await button.focus();
+        await page.keyboard.press("Enter");
+        await changeState.getByText(`As a VCF record: ${record}.`).waitFor();
+        assert.equal(await button.getAttribute("aria-pressed"), "true");
+        assert.ok((await button.boundingBox()).height >= 44);
+        const rows = await changes
+          .locator(".bases")
+          .evaluateAll((elements) => elements.map((element) => element.textContent.replace(/\s+/g, "")));
+        assert.deepEqual(rows, [referenceRow, changedRow]);
+      }
+      await assertMainFits(page);
+      const width = viewport.width;
+      await alleles.screenshot({ path: `../../out/learn-diag/allele-genotype-${width}.png` });
+      await changes.getByRole("button", { name: "Insertion", exact: true }).click();
+      await changes.screenshot({ path: `../../out/learn-diag/sequence-change-${width}.png` });
+      assert.deepEqual(externalRequests, []);
+    });
+  }
+});
