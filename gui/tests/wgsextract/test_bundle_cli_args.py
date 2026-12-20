@@ -240,6 +240,8 @@ class BundleSandbox:
             "yleaf_ancient": "--ancient",
             "yleaf_no_ref_inference": "--no-ref-inference",
             "haplogrep_path": self._file("tools/haplogrep"),
+            "haplogrep_closest": "1",
+            "merge_vcf_output": self._file("out/merged.vcf.gz"),
             "vcf_region": "chrM:1-16569",
             "extract_region": "chrM",
             "vcf_gene": "BRCA1",
