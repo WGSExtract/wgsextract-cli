@@ -233,9 +233,7 @@ func validateValue(defs map[string]map[string]any, schema map[string]any, val an
 			}
 			addl, hasAddl := schema["additionalProperties"]
 			if !hasAddl {
-				if len(props) > 0 {
-					return fmt.Errorf("%s: unexpected property %q not declared in schema", path, k)
-				}
+				// JSON Schema permits extra properties unless explicitly constrained.
 				continue
 			}
 			switch ap := addl.(type) {
@@ -724,8 +722,8 @@ func TestResponseSchemaValidatorCatchesDrift(t *testing.T) {
 	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": "yes", "version": "1.0"})); err == nil {
 		t.Fatal("expected string for boolean 'ok' to fail validation")
 	}
-	// Unknown extra field must fail.
-	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": true, "version": "1.0", "extra_drift": 1})); err == nil {
+	// Unknown extra fields must fail for an explicitly closed definition.
+	if err := validateAgainstSchemaDef(defs, "LibraryReadiness", decodeJSONUseNumber(t, map[string]any{"index": "missing", "extra_drift": 1})); err == nil {
 		t.Fatal("expected unexpected extra property to fail validation")
 	}
 	// Invalid enum value must fail.
@@ -733,5 +731,32 @@ func TestResponseSchemaValidatorCatchesDrift(t *testing.T) {
 		"id": "f1", "name": "a.bam", "kind": "NOT_A_REAL_KIND", "size_bytes": 10, "status": "ready",
 	})); err == nil {
 		t.Fatal("expected invalid LibraryFile.kind enum value to fail validation")
+	}
+}
+
+func TestValidateValueAdditionalProperties(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		additional any
+		value      any
+		valid      bool
+	}{
+		{"omitted", nil, map[string]any{"nested": nil}, true},
+		{"explicit_open", true, map[string]any{"nested": nil}, true},
+		{"closed", false, "extra", false},
+		{"typed_extra", map[string]any{"type": "string"}, "extra", true},
+		{"wrong_extra_type", map[string]any{"type": "string"}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := map[string]any{"type": "object", "properties": map[string]any{"known": map[string]any{"type": "string"}}}
+			if tc.additional != nil {
+				schema["additionalProperties"] = tc.additional
+			}
+			value := decodeJSONUseNumber(t, map[string]any{"known": "value", "extra": tc.value})
+			err := validateValue(nil, schema, value, "fixture")
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, error=%v", tc.valid, err)
+			}
+		})
 	}
 }

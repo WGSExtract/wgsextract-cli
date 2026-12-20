@@ -207,8 +207,13 @@ the closed definition, plus a full optional-field fixture and invalid shapes.
 Current and shipped Next readers (v0.15.0, v0.16.0, v0.17.0, v0.17.2) in library.ts
 accept kind/size_bytes and project them to local tag/size_gb display values. The
 local being_made status and path/tag/size_gb properties belong to Next's completion
-and display projections, not LibraryFile. FileRow, sample-sex and jobs/subjects
-use the documented evidence, pending flags, sources and job fields. The separate
+and display projections, not LibraryFile. FileRow uses file identity, status,
+size and build/ref display fields; sample-sex.ts uses sex_evidence and
+y_sex_evidence. jobs/subjects.ts uses active_job, person_sources_complete, job
+and source_ids. The sex_pending/sex_refreshing consumer is App.svelte's
+applyLibrarySnapshot, which schedules another library read while sex work is
+pending; it is not FileRow, sample-sex or jobs/subjects. The same pending-flag
+reader exists in all four audited releases. The separate
 Tools path consumes GenomeFile through library.ts and library-source-picker,
 context.ts and multi-sources.ts: location, build/ref, kind (projected to tag),
 selection and readiness are retained. App library-list.ts renders its separate
@@ -239,8 +244,12 @@ possible source names. Python library_catalog.catalog_readiness emits only
 catalog_reference and reference_download_bytes, with the documented enum and an
 integer size. The native scanner does not currently set these latter two fields;
 new optional pointers omit nil and retain explicit zero. Both real producers are
-validated against the closed schema in contract tests. A real native GET response
-with a compression repair also validates each repair against RepairHint.
+validated against the closed schema in contract tests. Real native GET fixtures
+validate all seven repair-factory branches against RepairHint: reads/sort,
+reads/index, vcf/index, and both new_copy modes of vcf/sort and vcf/compress.
+Each fixture asserts the operation, path, input and copy mode before schema
+validation. File-scoped allowed roots with a My Genomes scan root exercise the
+non-copy sort branch; directory-scoped access instead allows a sorted copy.
 
 The generator retains native field order and omitempty, including the existing
 PossibleSources Go name. Its explicit Repairs []any representation override is
@@ -252,12 +261,34 @@ extras/nulls, false params and empty-list omission are checked against the forme
 readiness writer in raw-byte snapshots.
 
 Current and shipped Next library.ts readers (v0.15.0, v0.16.0, v0.17.0, v0.17.2)
-retain the readiness envelope. FileRow, FixReview and repair-plan.ts use index,
-variant/blocker, quick repair flags, possible sources and repairs (op/path/params).
-The separate Tools multi-sources.ts/context.ts paths use index and
-coordinate_sorted. Guided readers and person-sex-detect use the same fields and
-catalog_reference. No audited shipped reader requires an unknown readiness
-property. Historical complete reader sources are in the local readiness audit.
+retain the readiness envelope. The independent consumer groups are:
+
+| Reader | Consumed readiness fields |
+| --- | --- |
+| routes/library/FileRow.svelte | index (refresh key); display/repair decisions delegate to model.ts and repair-plan.ts |
+| routes/library/FixReview.svelte and repair-plan.ts | index, coordinate_sorted, variant_problem, variant_check_pending, fastq_uncompressed, index_blocker, quick_sort, quick_compress, possible_source_names, repairs (op/path/params) |
+| routes/library/model.ts | catalog_reference, fastq_uncompressed, possible_source_names, variant_problem, index, coordinate_sorted, index_blocker, quick_compress |
+| batch/analyses.ts | variant_problem, index (eligibility/ranking), catalog_reference (source ranking/reference diagnostics) |
+| tasks/multi-person.ts | index (alignment ranking and relationship eligibility) |
+| tools/gene/GenePage.svelte | index (viewer-track selection) |
+| tools/multi-sources.ts and context.ts | index, coordinate_sorted (source eligibility) |
+| guided/Ancestry.svelte | index, coordinate_sorted, quick_compress (guided repair choices) |
+| routes/library/person-sex-detect.ts | index, index_blocker, coordinate_sorted, catalog_reference, plain_vcf, quick_compress, quick_sort, variant_problem (source choices) |
+| AddIndex.svelte and AddGenome.svelte | index (stale/missing repair and import help) |
+| App.svelte | index (local missing-index review projection) |
+
+Batch and library-model consumers exist in all four audited releases. Historical
+model.ts also reads variant_check_pending and coordinate_sorted to track checks.
+The gene viewer's index reader exists in all four releases; multi-person's index
+reader exists in v0.17.0 and v0.17.2 (the module is absent in v0.15.0/v0.16.0).
+The older v0.15.0/v0.16.0 repair readers use vcf/bgzf; v0.17.0/v0.17.2 and current
+readers use vcf/compress. That operation rename predates this model migration;
+neither file/readiness change renames emitted operations or adds a compatibility
+adapter. All consumed fields are retained, and no audited shipped reader requires
+an unknown readiness property. Complete historical sources and field inventories
+are in the local readiness audit. Tools ReferenceReadiness, recipe-modes and
+ToolForm use separate preflight/reference state, not this readiness envelope;
+CSS readiness classes in matrix components are not wire-field consumers.
 
 **Decision:** close LibraryReadiness alone under owner-approved Q49. Previously
 schema-valid unknown envelope properties now fail development-time validation;
