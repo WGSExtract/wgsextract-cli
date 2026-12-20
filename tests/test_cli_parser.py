@@ -250,6 +250,7 @@ def test_1746_interrupt_config_prompt_without_enter(tmp_path):
                 prompt_deadline = time.monotonic() + 60
                 while b"Would you like to bootstrap" not in output:
                     remaining = prompt_deadline - time.monotonic()
+                    # contract: #2880 bounds a hung CLI with one overall deadline.
                     assert remaining > 0, (
                         f"Timed out waiting for bootstrap prompt: {output!r}"
                     )
@@ -267,7 +268,7 @@ def test_1746_interrupt_config_prompt_without_enter(tmp_path):
                 process.send_signal(signal.SIGINT)
                 try:
                     returncode = process.wait(
-                        timeout=max(0, interrupt_deadline - time.monotonic())
+                        timeout=interrupt_deadline - time.monotonic()
                     )
                 except subprocess.TimeoutExpired:
                     pytest.fail(
