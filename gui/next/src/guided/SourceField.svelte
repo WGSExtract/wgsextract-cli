@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { Users } from "@lucide/svelte";
+  import TermLink from "../routes/learn/TermLink.svelte";
+  import { Info, Users } from "@lucide/svelte";
   import Avatar from "../components/Avatar.svelte";
   import LibrarySourcePickerDialog from "../components/LibrarySourcePickerDialog.svelte";
   import { findLibrarySourceByPath, type LibrarySourceChoice } from "../components/library-source-picker.ts";
@@ -27,6 +28,7 @@
     unavailable,
     onSelectSource,
     children,
+    caveat,
   }: {
     person?: Person;
     people?: readonly Person[];
@@ -41,6 +43,7 @@
     unavailable?: string;
     onSelectSource?: (choice: LibrarySourceChoice) => void;
     children?: Snippet;
+    caveat?: string;
   } = $props();
   const labelId = $props.id();
   const { remote } = desktopLocation();
@@ -103,7 +106,7 @@
   {#if person}
     <div class="guided-source-header">
       {#if selected}
-        <SourceSummary {person} file={selected} {label} />
+        <SourceSummary {person} file={selected} {label} {caveat} />
       {:else}
         <div class="guided-source-person-empty">
           <Avatar {person} size={64} class="guided-source-avatar" />
@@ -164,16 +167,22 @@
           {message("next.ui.guided.sourceField.choose-from-library")}
         </button>
         {#if matchedLibrarySource}
-          <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} />
+          <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} {caveat} />
         {/if}
       </div>
     {:else if matchedLibrarySource}
       <div class="guided-source-library-bar">
-        <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} />
+        <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} {caveat} />
       </div>
     {/if}
     <div class="guided-source">
       <label for={`${labelId}-path`}>{label}</label>
+      {#if caveat}
+        <TermLink mode="tooltip" term="depth" definition={caveat}>
+          <Info size={16} aria-hidden="true" />
+          <span class="visually-hidden">{message("next.coverage.meanDepth")}</span>
+        </TermLink>
+      {/if}
       <input
         id={`${labelId}-path`}
         type="text"

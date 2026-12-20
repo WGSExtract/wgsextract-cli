@@ -325,9 +325,8 @@
     }}
     hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
     manualHref={taskHref("microarray")}
-  >
-    <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
-  </SourceField>
+    caveat={message("next.coverage.markerCaveat")}
+  />
 
   <details class="guided-more">
     <summary>{message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}</summary>
@@ -588,11 +587,6 @@
 </article>
 
 <style>
-  .source-caveat {
-    margin-block: 6px 0;
-    color: var(--c-text-2);
-    font-size: 13px;
-  }
   .field-error {
     margin: 0;
     color: var(--c-danger);
