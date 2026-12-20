@@ -678,6 +678,21 @@ def test_callable_insertion_before_the_first_base_counts(sample_side: bool) -> N
     assert rank_closest(query, records).matches[0].distance == 1
 
 
+def test_substitution_between_inserted_bases_keeps_its_insertion_index() -> None:
+    from wgsextract_cli.commands._lineage.closest import _label
+
+    (difference,) = compare_haplotypes(
+        normalize_notation(["4.1AG"]), normalize_notation(["4.1AT"]), COMPARED
+    )
+    assert (difference.position, difference.index) == (4, 2)
+    assert (difference.kind, difference.sample, difference.published) == (
+        "substitution",
+        "G",
+        "T",
+    )
+    assert _label(difference) == "4.2:G/T"
+
+
 def _apply_gap(sequence: str, events, difference) -> str:
     """Insert a reported gap run's bases into the side that lacks them."""
     from wgsextract_cli.core import mt_closest as m

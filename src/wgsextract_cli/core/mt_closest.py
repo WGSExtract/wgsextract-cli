@@ -112,8 +112,8 @@ class MtDifference:
     kind: Literal["substitution", "insertion", "deletion"]
     sample: str
     published: str
-    # A gap run follows the ``index``-th base inserted after ``position``
-    # on the other side (0: after the reference base itself).
+    # A substitution is at, and a gap run follows, the ``index``-th base
+    # inserted after ``position`` (0: the reference base itself).
     index: int = 0
 
 
@@ -331,12 +331,10 @@ def _differences(
         i, j = columns[index]
         if i is not None and j is not None:
             if sample[i] != published[j]:
+                position, inserted = _origin_index(sample_events, i)
                 found.append(
                     MtDifference(
-                        _origin(sample_events, i),
-                        "substitution",
-                        sample[i],
-                        published[j],
+                        position, "substitution", sample[i], published[j], inserted
                     )
                 )
             index += 1
