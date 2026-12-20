@@ -21,21 +21,33 @@ func seedHash(key uint64) uint64 {
 	return ((key * 0x9e3779b97f4a7c15) ^ (key >> 27)) * 0x9e3779b97f4a7c15
 }
 
+// Hash a whole batch before touching the table. A tight loop of independent
+// random stores keeps many cache misses in flight; interleaving them with
+// the sampling loop measured about twice as slow on the 2 GiB table.
 func (r *reference) addSeeds(b []byte, start int) {
-	for i := 0; i+seedLength <= len(b); i += seedStride {
-		var key uint64
-		var invalid byte
-		for _, c := range b[i : i+seedLength] {
+	pending := r.pendingSeeds[:0]
+	// Roll each sampled window forward by one stride. Bit k of invalid marks
+	// a non-ACGT byte k positions back, so the window test is branch free.
+	var key, invalid uint64
+	const window = 1<<seedLength - 1
+	next := 0
+	for at := 0; at+seedLength <= len(b); at += seedStride {
+		for _, c := range b[next : at+seedLength] {
 			v := baseRank[c]
-			invalid |= v
-			key = key<<2 | uint64(v)
+			key = key<<2 | uint64(v&3)
+			invalid = invalid<<1 | uint64(v>>2)
 		}
-		if invalid >= 4 {
-			continue
+		next = at + seedLength
+		if invalid&window == 0 {
+			h := seedHash(key & seedMask)
+			pending = append(pending, h, h&0xffffffff00000000|uint64(start+at+1))
 		}
-		h := seedHash(key)
-		r.seeds[int(h)&(len(r.seeds)-1)] = h&0xffffffff00000000 | uint64(start+i+1)
 	}
+	mask := len(r.seeds) - 1
+	for k := 0; k < len(pending); k += 2 {
+		r.seeds[int(pending[k])&mask] = pending[k+1]
+	}
+	r.pendingSeeds = pending
 }
 
 func reverseComplement(b []byte) {

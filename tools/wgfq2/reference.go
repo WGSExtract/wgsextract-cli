@@ -27,6 +27,8 @@ type reference struct {
 	runs    []lineRun
 	scratch []byte
 	seeds   []uint64 // encode only
+	// Reused (hash, slot value) pairs for one batch of sampled windows.
+	pendingSeeds []uint64
 }
 
 func openReference(path string, index bool) (*reference, error) {

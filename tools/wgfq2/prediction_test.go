@@ -79,3 +79,43 @@ func TestHeaderTokens(t *testing.T) {
 		}
 	}
 }
+
+// The rolling sampler must store exactly what recomputing every sampled
+// window from scratch stores, including the last-wins order of collisions.
+func TestAddSeedsMatchesWindowRecomputation(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 21))
+	b := make([]byte, 20000)
+	for i := range b {
+		b[i] = "ACGT"[rng.IntN(4)]
+		if rng.IntN(150) == 0 {
+			b[i] = "Nax"[rng.IntN(3)]
+		}
+	}
+	got := reference{seeds: make([]uint64, 1024)}
+	got.addSeeds(b, 77)
+	want := make([]uint64, 1024)
+	for i := 0; i+seedLength <= len(b); i += seedStride {
+		var key uint64
+		var invalid byte
+		for _, c := range b[i : i+seedLength] {
+			invalid |= baseRank[c]
+			key = key<<2 | uint64(baseRank[c])
+		}
+		if invalid < 4 {
+			h := seedHash(key)
+			want[int(h)&(len(want)-1)] = h&0xffffffff00000000 | uint64(77+i+1)
+		}
+	}
+	filled := 0
+	for i := range want {
+		if got.seeds[i] != want[i] {
+			t.Fatalf("slot %d: %x, want %x", i, got.seeds[i], want[i])
+		}
+		if want[i] != 0 {
+			filled++
+		}
+	}
+	if filled < 100 {
+		t.Fatalf("only %d seeds sampled", filled)
+	}
+}
