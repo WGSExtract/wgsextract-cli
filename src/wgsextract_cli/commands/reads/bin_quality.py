@@ -37,8 +37,10 @@ from wgsextract_cli.core.output_location import (
 )
 from wgsextract_cli.core.quality_binning import (
     bin_qualities,
-    quality_table,
+    bins_spec,
+    resolve_bins,
     sample_quality,
+    translate_table,
 )
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.resource_policy import (
@@ -138,6 +140,7 @@ def _rewrite_alignment(
     scheme: str,
     read_threads: int,
     write_threads: int,
+    mapping: str | None = None,
 ) -> None:
     options = (
         [
@@ -184,11 +187,11 @@ def _rewrite_alignment(
                             if field.startswith(b"ID:")
                         )
                     if not before.startswith(b"@") and not inserted:
-                        _write_pg(writer.stdin, pg_ids, scheme)
+                        _write_pg(writer.stdin, pg_ids, scheme, mapping)
                         inserted = True
                     writer.stdin.write(after)
                 if not inserted:
-                    _write_pg(writer.stdin, pg_ids, scheme)
+                    _write_pg(writer.stdin, pg_ids, scheme, mapping)
             code = writer.wait()
             if code:
                 raise WGSExtractError(
@@ -203,17 +206,27 @@ def _rewrite_alignment(
                 writer.wait()
 
 
-def _write_pg(stream: IO[bytes], ids: set[bytes], scheme: str) -> None:
+def _write_pg(
+    stream: IO[bytes], ids: set[bytes], scheme: str, mapping: str | None
+) -> None:
     identifier = b"wgsextract-bin-quality"
     suffix = 1
     while identifier in ids:
         identifier = f"wgsextract-bin-quality.{suffix}".encode()
         suffix += 1
+    resolved = mapping or bins_spec(resolve_bins(scheme, None)[1])
+    command = (
+        ("reads bin-quality --bins " + resolved)
+        if scheme == "custom"
+        else ("reads bin-quality --scheme " + scheme)
+    )
     stream.write(
         b"@PG\tID:"
         + identifier
-        + b"\tPN:wgsextract\tCL:reads bin-quality --scheme "
-        + scheme.encode()
+        + b"\tPN:wgsextract\tDS:quality-bins="
+        + resolved.encode()
+        + b"\tCL:"
+        + command.encode()
         + b"\n"
     )
 
@@ -228,6 +241,8 @@ def _digest(path: Path) -> str:
 
 
 def run_bin_quality(params: ReadsBinQualityParams) -> None:
+    scheme, ranges = resolve_bins(params.scheme, params.bins)
+    mapping = bins_spec(ranges)
     sources = tuple(
         path.expanduser().absolute()
         for path in (params.input, params.input_r2)
@@ -260,7 +275,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                 source,
                 explicit,
                 folder,
-                f"{input_stem(source)}_{params.scheme}{'.fastq.gz' if fastq else source.suffix.lower()}",
+                f"{input_stem(source)}_{scheme}{'.fastq.gz' if fastq else source.suffix.lower()}",
             )
         )
         for source, explicit in zip(
@@ -275,7 +290,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
             raise WGSExtractError(
                 f"Output already exists: {output}; choose a new output."
             )
-    table = quality_table(params.scheme)
+    table = translate_table(ranges)
     read_threads, _, write_threads = split_pipeline_threads(
         configured_compression_threads(), (1, 1, 2), caps=(None, 1, None)
     )
@@ -304,7 +319,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     )
     result = current_result()
     result.add_metrics(
-        scheme=params.scheme,
+        scheme=scheme,
         sampled_records=sample.records,
         quality_levels=len(sample.levels),
         estimated_saving_percent=sample.saving_percent,
@@ -340,9 +355,10 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                     ref,
                     version,
                     table,
-                    params.scheme,
+                    scheme,
                     read_threads,
                     write_threads,
+                    mapping,
                 )
     except (OSError, FastqArchiveError, ValueError) as exc:
         raise WGSExtractError(f"Quality binning failed: {exc}") from exc
@@ -350,7 +366,8 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     after_size = sum(path.stat().st_size for path in outputs)
     result.set_details(
         {
-            "scheme": params.scheme,
+            "scheme": scheme,
+            "bins": mapping,
             "inputs": inputs,
             "sample_quality_levels": list(sample.levels),
             "cram_version": version,

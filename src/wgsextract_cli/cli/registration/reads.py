@@ -59,6 +59,18 @@ cmd_archive = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_archiv
 cmd_restore = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_restore")
 
 
+def _post_parse_bin_quality(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> None:
+    from wgsextract_cli.core.quality_binning import resolve_bins
+    from wgsextract_cli.core.utils import UsageError
+
+    try:
+        resolve_bins(args.scheme, args.bins)
+    except UsageError as exc:
+        parser.error(str(exc))
+
+
 def _post_parse_align(
     args: argparse.Namespace, _parser: argparse.ArgumentParser
 ) -> None:
@@ -152,7 +164,9 @@ def register(
         sub = reads_subs.add_parser(name, **kwargs)  # type: ignore[arg-type]
         add_arguments(sub, cls)
         defaults: dict[str, object] = {"func": func}
-        if name == "align":
+        if name == "bin-quality":
+            defaults["_post_parse"] = _post_parse_bin_quality
+        elif name == "align":
             defaults["_post_parse"] = _post_parse_align
         elif name == "merge":
             defaults["_post_parse"] = _post_parse_merge

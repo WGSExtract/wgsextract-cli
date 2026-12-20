@@ -179,7 +179,7 @@ def _alignment(tmp_path, fmt, version):
 
 
 @pytest.mark.parametrize(
-    "fmt,version", [("bam", None), ("cram", "3.0"), ("cram", "3.1")]
+    "fmt,version", [("bam", None), ("cram", "2.1"), ("cram", "3.0"), ("cram", "3.1")]
 )
 @pytest.mark.parametrize("scheme", ["illumina8", "rta3"])
 def test_alignment_only_qual_changes(tmp_path, fmt, version, scheme):
@@ -265,3 +265,167 @@ def test_bin_quality_help(capsys):
     text = capsys.readouterr().out
     assert "illumina8" in text and "rta3" in text
     assert "lossy" in text and "WGSEv6" in text
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "",
+        "0-93",
+        "0-93=94",
+        "0-94=37",
+        "-1-93=37",
+        "3-2=2",
+        "0-93=-1",
+        "0-2=3,3-93=37",
+        "0-2=2,4-93=37",
+        "0-2=2,2-93=37",
+        "1-93=37",
+        "0-92=37",
+        "0-93=37,0-93=37",
+        "0-93=37,",
+        "0-93=37junk",
+        "0-=94",
+    ],
+)
+def test_custom_bins_invalid_specs_are_usage_errors(spec):
+    from wgsextract_cli.core.quality_binning import parse_bins
+    from wgsextract_cli.core.utils import UsageError
+
+    with pytest.raises(UsageError, match="--bins"):
+        parse_bins(spec)
+
+
+def test_custom_bins_open_top_and_unsorted_ranges():
+    from wgsextract_cli.core.quality_binning import bins_spec, parse_bins
+
+    ranges = parse_bins("30-=37,0-2=2,3-14=12,15-29=23")
+    assert ranges == ((0, 2, 2), (3, 14, 12), (15, 29, 23), (30, 93, 37))
+    assert bins_spec(ranges) == "0-2=2,3-14=12,15-29=23,30-93=37"
+
+
+@pytest.mark.parametrize("scheme", ["illumina8", "rta3"])
+def test_preset_spec_produces_identical_fastq_bytes(tmp_path, scheme):
+    from wgsextract_cli.core.quality_binning import (
+        PRESET_SPECS,
+        parse_bins,
+        translate_table,
+    )
+
+    spec = PRESET_SPECS[scheme]
+    assert translate_table(parse_bins(spec)) == quality_table(scheme)
+    source = tmp_path / "input.fastq"
+    source.write_bytes(_fastq())
+    preset = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=source, scheme=scheme)
+    )
+    custom = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, bins=spec))
+    assert (
+        Path(preset.outputs[0].path).read_bytes()
+        == Path(custom.outputs[0].path).read_bytes()
+    )
+    manifest = json.loads(Path(custom.manifest).read_text(encoding="utf-8"))
+    assert manifest["details"]["scheme"] == "custom"
+    assert manifest["details"]["bins"] == spec
+
+
+def test_custom_bins_bam_round_trip_and_program_record(tmp_path):
+    spec = "0-19=10,20-39=30,40-=40"
+    source, _ = _alignment(tmp_path, "bam", None)
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, bins=spec))
+    with (
+        pysam.AlignmentFile(source) as before,
+        pysam.AlignmentFile(result.outputs[0].path) as after,
+    ):
+        program = after.header.to_dict()["PG"][-1]
+        assert program["CL"] == "reads bin-quality --bins 0-19=10,20-39=30,40-93=40"
+        assert program["DS"] == "quality-bins=0-19=10,20-39=30,40-93=40"
+        for old, new in zip(before, after, strict=True):
+            expected = old.to_string().split("\t")
+            actual = new.to_string().split("\t")
+            assert actual[:10] == expected[:10]
+            assert actual[11:] == expected[11:]
+            if old.query_qualities is not None:
+                assert list(new.query_qualities) == [10] * 20 + [30] * 20 + [0, 1]
+            else:
+                assert new.query_qualities is None
+
+
+def test_custom_bins_conflict_is_usage_error(tmp_path):
+    from wgsextract_cli.core.utils import UsageError
+
+    with pytest.raises(UsageError, match="mutually exclusive"):
+        api.ReadsBinQualityParams(
+            input=tmp_path / "input.bam", scheme="rta3", bins="0-93=37"
+        )
+
+
+@pytest.mark.parametrize(
+    "arguments", [["--bins", "0-92=37"], ["--bins", "0-93=37", "--scheme", "rta3"]]
+)
+def test_invalid_bins_cli_exit_two(tmp_path, arguments, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        main(
+            [
+                "reads",
+                "bin-quality",
+                "--input",
+                str(tmp_path / "missing.bam"),
+                *arguments,
+            ]
+        )
+    assert exit_info.value.code == 2
+    assert "--bins" in capsys.readouterr().err
+
+
+def test_cram_alternate_reference_changes_only_header_uri(tmp_path):
+    source, ref = _alignment(tmp_path, "cram", "3.0")
+    copy = tmp_path / "reference-copy.fa"
+    copy.write_bytes(ref.read_bytes())
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, ref=copy))
+    with (
+        pysam.AlignmentFile(source, reference_filename=str(ref)) as before,
+        pysam.AlignmentFile(
+            result.outputs[0].path, reference_filename=str(copy)
+        ) as after,
+    ):
+        old_header, new_header = before.header.to_dict(), after.header.to_dict()
+        assert old_header["SQ"][0]["M5"] == new_header["SQ"][0]["M5"]
+        assert new_header["SQ"][0]["UR"] == str(copy)
+        old_header["SQ"][0].pop("UR")
+        new_header["SQ"][0].pop("UR")
+        new_header["PG"].pop()
+        assert new_header == old_header
+
+
+def test_bgzf_input(tmp_path):
+    source = tmp_path / "input.fastq.bgzf"
+    with pysam.BGZFile(str(source), "wb", index=None) as output:
+        output.write(_fastq())
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+    assert result.status == "ok"
+    assert (
+        gzip.decompress(Path(result.outputs[0].path).read_bytes()).splitlines()[:3]
+        == _fastq().splitlines()[:3]
+    )
+
+
+def test_cram_requires_local_reference(tmp_path):
+    source, _ = _alignment(tmp_path, "cram", "3.0")
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
+    assert result.status == "failed"
+    assert "local reference" in result.error.message
+    assert not result.outputs
+
+
+@pytest.mark.parametrize("fmt,version", [("bam", None), ("cram", "3.0")])
+def test_alignment_refuses_existing_destination(tmp_path, fmt, version):
+    source, ref = _alignment(tmp_path, fmt, version)
+    output = tmp_path / f"existing.{fmt}"
+    output.write_bytes(b"retain existing bytes")
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=source, ref=ref, output=output), check=False
+    )
+    assert result.status == "failed"
+    assert output.read_bytes() == b"retain existing bytes"
+    assert not result.outputs

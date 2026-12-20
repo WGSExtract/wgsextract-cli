@@ -95,6 +95,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract reads bin-quality --input sample.bam",
         "wgsextract reads bin-quality --input sample.cram --ref hs38.fa --scheme rta3",
         "wgsextract reads bin-quality --input sample_R1.fastq.gz --input-r2 sample_R2.fastq.gz",
+        'wgsextract reads bin-quality --input sample.bam --bins "0-2=2,3-14=12,15-29=23,30-=37"',
     ),
     "reads archive": _h(
         "A new .wgfq archive (--output). Source files are not modified.",

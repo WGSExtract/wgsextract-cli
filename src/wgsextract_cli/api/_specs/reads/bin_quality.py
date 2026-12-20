@@ -11,6 +11,7 @@ from wgsextract_cli.api._shared import (
     ref_param,
     threads_param,
 )
+from wgsextract_cli.core.quality_binning import resolve_bins
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -22,8 +23,14 @@ class ReadsBinQualityParams(Params):
     COMMAND = "reads bin-quality"
 
     input: Path = input_param("Local BAM, CRAM or four-line FASTQ (plain/gzip/BGZF).")
-    scheme: Literal["illumina8", "rta3"] = param(
-        "illumina8", doc="Quality scheme (lossy).", choices=("illumina8", "rta3")
+    scheme: Literal["illumina8", "rta3"] | None = param(
+        None,
+        help="Quality preset (lossy; default: illumina8).",
+        choices=("illumina8", "rta3"),
+    )
+    bins: str | None = param(
+        None,
+        help="Custom Q0–93 LOW-HIGH=VALUE ranges; mutually exclusive with --scheme.",
     )
     input_r2: Path | None = param(None, doc="Matching mate FASTQ input.", path="file")
     output: Path | None = param(
@@ -35,3 +42,7 @@ class ReadsBinQualityParams(Params):
     outdir: Path | None = outdir_param()
     ref: Path | None = ref_param()
     threads: int | None = threads_param()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        resolve_bins(self.scheme, self.bins)

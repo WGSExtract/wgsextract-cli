@@ -16,6 +16,7 @@ wgsextract reads bin-quality --input sample.bam
 wgsextract reads bin-quality --input sample.cram --ref hs38.fa --scheme illumina8
 wgsextract reads bin-quality --input sample_R1.fastq.gz --input-r2 sample_R2.fastq.gz
 wgsextract reads bin-quality --input sample.bam --scheme rta3 --output sample_rta3.bam
+wgsextract reads bin-quality --input sample.bam --bins "0-2=2,3-14=12,15-29=23,30-=37"
 ```
 
 ## What changes
@@ -23,7 +24,10 @@ wgsextract reads bin-quality --input sample.bam --scheme rta3 --output sample_rt
 Only QUAL changes. Read order, names, sequences, alignment fields and tags stay
 unchanged. Each `N` or `n` base keeps its original quality, including unusual
 no-call values. Missing BAM/CRAM qualities remain missing. BAM and CRAM headers
-are retained, with an added `@PG` line recording the scheme.
+are retained, with an added `@PG` line recording the preset name (or `custom`)
+and the exact resolved mapping. For CRAM, htslib updates `@SQ UR` to the chosen
+local reference path if it differs from the original; `M5` and other header
+fields remain unchanged.
 
 CRAM requires a **local reference FASTA** matching the input. The output retains
 the input's CRAM version. BAM/CRAM use the existing samtools installation and
@@ -105,6 +109,30 @@ N-base qualities remain unchanged in this scheme too.
 | Q15–29 | Q23 |
 | Q30 and above | Q37 |
 
+### Custom mappings with `--bins`
+
+Instead of a named preset, pass comma-separated `LOW-HIGH=VALUE` ranges over
+integer Phred Q0–93. An omitted upper bound means Q93, as in `30-=37`.
+Ranges may be supplied in any order; the resolved mapping is recorded in
+ascending order with explicit bounds. Every score from Q0 through Q93 must be
+covered exactly once, with no gaps or overlaps. Each representative VALUE must
+be within its own range (and hence within Q0–93). Negative numbers, values
+outside a range, malformed entries and out-of-range bounds are usage errors
+(exit 2). Bytes outside the valid Q0–93 encoding are never translated.
+
+`--bins` and an explicitly supplied `--scheme` are mutually exclusive. With
+neither option, the preset is `illumina8`. Presets use the same parser and
+translation code as custom mappings; to express `illumina8` as a custom spec,
+keep Q0 and Q1 in separate identity ranges:
+
+```sh
+wgsextract reads bin-quality --input sample.bam --bins "0-0=0,1-1=1,2-9=6,10-19=15,20-24=22,25-29=27,30-34=33,35-39=37,40-=40"
+```
+
+N-base qualities remain unchanged with custom mappings too. A custom mapping
+may retain many levels or save no space; choose it to match the analysis you
+have qualified, not just to make the smallest file.
+
 ## Preflight and outputs
 
 Before rewriting, the command samples at most 10,000 records or approximately
@@ -120,13 +148,13 @@ instrument's scheme; a low-diversity slice of full-resolution data can also be
 refused. There is no override for this refusal.
 
 Default outputs are `<input stem>_illumina8.bam`, `.cram` or `.fastq.gz` (or
-`_rta3`), in `WGSEv6/` beside the primary input. Existing `WGSEv6/` and legacy
+`_rta3` or `_custom`), in `WGSEv6/` beside the primary input. Existing `WGSEv6/` and legacy
 `wgse/` folders are reused. `--outdir` or the configured output directory selects
 another folder; `--output` and `--output-r2` select explicit new filenames.
-No existing output, input, reference or sidecar is replaced. Files are staged
+No existing read output, input or reference is replaced. Files are staged
 in the destination folder and published only after the complete rewrite;
 paired publication is guarded and rolls back if either destination conflicts.
 
-The normal [result manifest](result-manifest.md) records the scheme, SHA-256
+The normal [result manifest](result-manifest.md) records the preset name (or `custom`), exact resolved ranges, SHA-256
 input digest, input sizes, total size before and after, actual percentage saving
 and the sampled quality levels. The command prints the saved paths and sizes.
