@@ -54,20 +54,22 @@ The main sequence still has length 4. The insertion contig has length 2 and a
 sample/provenance metadata when available.
 
 Detailed inspection checks the main sequence alphabet, insertion lengths and
-anchor counts. For `wgse-haploid-fasta/1` files it also reports non-`ACGT`
-characters in insertion contigs as integrity issues. An issue is reported in
-the inspection result; inspection does not rewrite the file.
+anchor counts. For `wgse-haploid-fasta/1` files it also reports characters
+other than uppercase `ACGT` in insertion contigs as integrity issues. An issue
+is reported in the inspection result; inspection does not rewrite the file.
 
 ## Calling and compatibility
 
 Diploid heterozygous calls are masked to `N` by default. `--het-policy alt`
-selects an alternative allele instead; it does not retain two alleles. Depth,
-quality and BED masks can further mark positions unread. A haploid consensus
-is not a representation of mtDNA heteroplasmy or all variation in a sample.
+selects an alternative allele instead; it does not retain two alleles. BED
+masks can further mark positions unread for all inputs; depth and quality
+thresholds also apply to BAM/CRAM and gVCF/VCF/BCF inputs, but not dFASTA inputs.
+A haploid consensus is not a representation of mtDNA heteroplasmy or all
+variation in a sample.
 
 `consensus phase` also produces `.hfna.gz` files for maternal/paternal
-haplotypes. Older phased files can declare `wgse-diploid-fasta/1` together with
+haplotypes. Phased files declare `wgse-diploid-fasta/1` together with
 `assembly_type=haploid`. They remain recognized as hFASTA; the strict
-`wgse-haploid-fasta/1` insertion-alphabet check does not change their legacy
-encoding. See [diploid consensus FASTA](diploid-consensus-fasta.md) for that
-encoding.
+`wgse-haploid-fasta/1` insertion-alphabet check does not change their
+dFASTA-alphabet encoding. See [diploid consensus FASTA](diploid-consensus-fasta.md)
+for that encoding.

@@ -909,9 +909,12 @@ def test_consensus_hfasta_multisample_alignment_isolates_mpileup_from_high_depth
 
 
 @pytest.mark.parametrize("compress", [False, True], ids=["plain", "gzip"])
-@pytest.mark.parametrize("insertion", ["RY", "BD", "AN", "A-", "ac", "A?", "AC"])
+@pytest.mark.parametrize(
+    ("insertion", "expected_invalid_count"),
+    [("RY", 2), ("BD", 2), ("AN", 1), ("A-", 1), ("ac", 2), ("A?", 1), ("AC", 0)],
+)
 def test_hfasta_inspect_checks_strict_insertion_alphabet(
-    tmp_path: Path, compress: bool, insertion: str
+    tmp_path: Path, compress: bool, insertion: str, expected_invalid_count: int
 ) -> None:
     text = (
         f">chrM [LN=4] [format={HAPLOID_FASTA_FORMAT_VERSION}] [assembly_type=haploid]\n"
@@ -929,13 +932,13 @@ def test_hfasta_inspect_checks_strict_insertion_alphabet(
     assert result.exit_code == 0
     assert result.details is not None
     issues = result.details["integrity_issues"]
-    if insertion == "AC":
+    if expected_invalid_count == 0:
         assert issues == []
     else:
-        assert any(
-            "Insertion contig 'chrM_2'" in issue and "non-ACGT" in issue
-            for issue in issues
-        )
+        assert issues == [
+            f"Insertion contig 'chrM_2' has {expected_invalid_count:,} character(s) "
+            f"other than uppercase ACGT in a {HAPLOID_FASTA_FORMAT_VERSION} file."
+        ]
     assert result.details["insertion_contig_count"] == 1
 
 

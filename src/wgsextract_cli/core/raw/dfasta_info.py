@@ -31,6 +31,7 @@ from ._io import (
 )
 from .dfasta_info_render import ContigStats, DfastaInfoSummary
 from .diploid_codes import (
+    HAPLOID_FASTA_FORMAT_VERSION,
     FastaHeader,
     parse_fasta_header,
     parse_insertion_anchor,
@@ -490,8 +491,8 @@ def analyze_dfasta_file(
         hdr, _chrom, actual, non_acgt = active_ins
         if non_acgt:
             issues.append(
-                f"Insertion contig '{hdr.name}' has {non_acgt:,} non-ACGT character(s) "
-                "in a guaranteed-haploid .hfna file."
+                f"Insertion contig '{hdr.name}' has {non_acgt:,} character(s) other than "
+                f"uppercase ACGT in a {HAPLOID_FASTA_FORMAT_VERSION} file."
             )
         declared = _parse_optional_int(hdr.modifiers.get("LN"))
         if declared is not None:
@@ -639,7 +640,7 @@ def analyze_dfasta_file(
         if is_haploid and strict_haploid and (acc.het_snv > 0 or acc.het_del > 0):
             issues.append(
                 f"Contig '{acc.header.name}' has {acc.het_snv + acc.het_del:,} "
-                "diploid ambiguity code(s) in a guaranteed-haploid .hfna file."
+                f"diploid ambiguity code(s) in a {HAPLOID_FASTA_FORMAT_VERSION} file."
             )
 
         md5_decl = acc.header.modifiers.get("M5")
