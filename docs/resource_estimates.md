@@ -572,9 +572,10 @@ not yet measured for long reads. Assembly then peaks with every group and the
 first group's sorted output, or with the whole output and the last group.
 Scratch holds the largest chunk's sort while mapping and the largest group's
 sort while assembling. Each sort gets the spill estimate above for its own
-share of the input, merge allowance included (#2898): #2838's largest group
-spilled 547 MB, more than the 0.44–0.45 GB that scaling the whole input's
-spill by the group's share reserved.
+share of the input, merge allowance included (#2898). #2838's largest group
+spilled a measured 547 MB peak. Scaling the whole input's spill by the group's
+share would have reserved about 0.44–0.45 GB, a figure reconstructed from the
+saved group sizes because that run's `plan.contigs` wasn't kept.
 
 `reads realign --tmp-dir` on another volume needs the spills there, and the output and
 FASTQ in the output directory. For the 103.7 GB HG002 ONT CRAM at `--threads 5
