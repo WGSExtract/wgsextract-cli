@@ -329,15 +329,15 @@
     caveat={message("next.coverage.markerCaveat")}
   />
 
-  <HelpButton label={message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}>
+  <HelpButton showLabel label={message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}>
     <p>
       {message("next.ui.guided.dnaTest.testing-companies-such-as-andme-ancestrydna")}
     </p>
     <p>
       {message("next.ui.guided.dnaTest.wgs-extract-builds-marker-tables-from")}
     </p>
-    <p>{message("next.ui.guided.dnaTest.uploading-shares-the-person-s-genotypes")}</p>
   </HelpButton>
+  <p class="guided-note">{message("next.ui.guided.dnaTest.uploading-shares-the-person-s-genotypes")}</p>
 
   <form onsubmit={run}>
     <fieldset>

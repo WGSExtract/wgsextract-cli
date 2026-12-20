@@ -187,7 +187,7 @@
   {/if}
 
   {#if !yfull}
-    <HelpButton label={message("next.ui.guided.genomeExport.related-tools")}>
+    <HelpButton showLabel label={message("next.ui.guided.genomeExport.related-tools")}>
       <ul>
         <li>
           <a href={relatedTool("diploid-consensus", "consensus/to-gvcf")}>{message("next.personTasks.dfastaToGvcf")}</a>

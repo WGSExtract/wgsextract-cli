@@ -279,3 +279,16 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+.guided-source-depth,
+.guided-source-caveat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .guided-source-caveat button.term-link {
+    min-inline-size: var(--touch-target);
+    justify-content: center;
+  }
+}

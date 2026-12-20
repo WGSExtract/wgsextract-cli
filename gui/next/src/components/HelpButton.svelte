@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { CircleHelp } from "@lucide/svelte";
+  import { positionFloatingPanel } from "./position-floating-panel.ts";
 
-  let { label, children }: { label: string; children: Snippet } = $props();
+  let { label, showLabel = false, children }: { label: string; showLabel?: boolean; children: Snippet } = $props();
   const id = $props.id();
   let trigger: HTMLButtonElement;
   let panel: HTMLDivElement;
@@ -15,20 +17,7 @@
 
   function position() {
     if (!expanded) return;
-    const rect = trigger.getBoundingClientRect();
-    const margin = 8;
-    const barHeight = __WGSE_DEV_BUILD__
-      ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0
-      : 0;
-    const bottom = window.innerHeight - barHeight - margin;
-    panel.style.maxBlockSize = `${Math.max(48, bottom - margin)}px`;
-    const left = Math.max(
-      margin,
-      Math.min(rect.left, document.documentElement.clientWidth - panel.offsetWidth - margin)
-    );
-    const top = rect.bottom + panel.offsetHeight <= bottom ? rect.bottom : rect.top - panel.offsetHeight;
-    panel.style.left = `${left}px`;
-    panel.style.top = `${Math.max(margin, Math.min(top, bottom - panel.offsetHeight))}px`;
+    positionFloatingPanel(trigger, panel);
   }
 </script>
 
@@ -39,6 +28,7 @@
     type="button"
     class="ui-button help-trigger"
     data-size="small"
+    data-kind="quiet"
     aria-label={label}
     aria-expanded={expanded}
     aria-controls={id}
@@ -46,7 +36,8 @@
     popovertarget={id}
     bind:this={trigger}
   >
-    <span aria-hidden="true">?</span>
+    <CircleHelp size={16} aria-hidden="true" />
+    {#if showLabel}<span>{label}</span>{/if}
   </button>
   <div
     {id}
@@ -71,7 +62,9 @@
   }
   .help-trigger {
     min-inline-size: 28px;
-    font-weight: 650;
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+    font-weight: 400;
   }
   .help-popover {
     position: fixed;

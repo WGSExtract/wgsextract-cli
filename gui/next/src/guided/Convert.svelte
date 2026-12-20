@@ -280,7 +280,7 @@
         </p>
       </fieldset>{/if}
 
-    <HelpButton label={message("next.ui.guided.convert.what-changes-when-you-convert")}>
+    <HelpButton showLabel label={message("next.ui.guided.convert.what-changes-when-you-convert")}>
       <p>
         {message("next.ui.guided.convert.cram-stores-aligned-reads-more-compactly")}
       </p>

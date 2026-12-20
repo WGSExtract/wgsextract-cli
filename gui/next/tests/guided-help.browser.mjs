@@ -35,12 +35,18 @@ test(
     const source = page.getByRole("region", { name: "Source file" });
     const info = source.getByRole("button", { name: "Mean depth", exact: true });
     await info.waitFor();
-    assert.equal(await source.locator("p.source-caveat").count(), 0);
+    assert.equal(await source.locator("details").count(), 0);
+    await source.locator(".guided-source-depth").getByRole("button", { name: "Mean depth", exact: true }).waitFor();
+    assert.match(await source.locator(".guided-source-depth").innerText(), /32× mean depth/);
     await mkdir(output, { recursive: true });
     for (const theme of ["light", "dark"]) {
       await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
+        if (width === 390) {
+          const target = await info.boundingBox();
+          assert.ok(target.width >= 44 && target.height >= 44, `Info target is ${target.width}×${target.height}`);
+        }
         await info.focus();
         const tooltip = page.getByRole("tooltip");
         await tooltip.waitFor();
@@ -63,6 +69,23 @@ test(
         await info.evaluate((button) => button.blur());
       }
     }
+    const touchContext = await browser.newContext({ hasTouch: true, viewport: { width: 1280, height: 900 } });
+    t.after(() => touchContext.close());
+    const touchPage = await touchContext.newPage();
+    await touchPage.route(`${url}/v1/library*`, (route) =>
+      route.fulfill({ json: { people: [person], unassigned: [] } })
+    );
+    await touchPage.goto(`${url}/next/task/microarray/${slugFor(person.id)}/${slugFor("source")}`);
+    const touchInfo = touchPage
+      .getByRole("region", { name: "Source file" })
+      .getByRole("button", { name: "Mean depth", exact: true });
+    await touchInfo.waitFor();
+    assert.equal(await touchPage.evaluate(() => globalThis.matchMedia("(pointer: coarse)").matches), true);
+    const touchTarget = await touchInfo.boundingBox();
+    assert.ok(
+      touchTarget.width >= 44 && touchTarget.height >= 44,
+      `Coarse info target is ${touchTarget.width}×${touchTarget.height}`
+    );
     await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).waitFor();
     const manualSource = page.getByRole("region", { name: "Source file" });
@@ -101,16 +124,18 @@ test(
     await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}/${slugFor("source")}`);
     const source = page.getByRole("region", { name: "Source file" });
     await source.getByRole("button", { name: "Change person or file…" }).waitFor();
-    assert.equal(await source.locator("details.guided-source-change").count(), 0);
+    assert.equal(await source.locator("details").count(), 0);
     assert.equal(await source.getByRole("radio").count(), 0);
     const manual = source.getByRole("link", { name: "Use a different file" });
     assert.equal(await manual.getAttribute("href"), "/next/task/microarray");
     await mkdir(output, { recursive: true });
     for (const theme of ["light", "dark"]) {
       await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
-      await page.setViewportSize({ width: 390, height: 900 });
-      await assertMainFits(page);
-      await page.screenshot({ path: `${output}/source-actions-${theme}-390.png`, animations: "disabled" });
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await assertMainFits(page);
+        await page.screenshot({ path: `${output}/source-actions-${theme}-${width}.png`, animations: "disabled" });
+      }
     }
     await manual.click();
     await page.waitForURL(`${url}/next/task/microarray`);

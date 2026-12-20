@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import TermLink from "../routes/learn/TermLink.svelte";
-  import { Info, Users } from "@lucide/svelte";
+  import SourceCaveat from "./SourceCaveat.svelte";
+  import { Users } from "@lucide/svelte";
   import Avatar from "../components/Avatar.svelte";
   import LibrarySourcePickerDialog from "../components/LibrarySourcePickerDialog.svelte";
   import { findLibrarySourceByPath, type LibrarySourceChoice } from "../components/library-source-picker.ts";
@@ -112,10 +112,7 @@
           <Avatar {person} size={64} class="guided-source-avatar" />
           <strong>{person.name}</strong>
           {#if caveat}
-            <TermLink mode="tooltip" term="depth" definition={caveat}>
-              <Info size={16} aria-hidden="true" />
-              <span class="visually-hidden">{message("next.coverage.meanDepth")}</span>
-            </TermLink>
+            <SourceCaveat {caveat} />
           {/if}
         </div>
       {/if}
@@ -183,10 +180,7 @@
     <div class="guided-source">
       <label for={`${labelId}-path`}>{label}</label>
       {#if caveat && !matchedLibrarySource}
-        <TermLink mode="tooltip" term="depth" definition={caveat}>
-          <Info size={16} aria-hidden="true" />
-          <span class="visually-hidden">{message("next.coverage.meanDepth")}</span>
-        </TermLink>
+        <SourceCaveat {caveat} />
       {/if}
       <input
         id={`${labelId}-path`}

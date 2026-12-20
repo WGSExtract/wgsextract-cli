@@ -3070,7 +3070,10 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   await source.getByRole("button", { name: "Change person or file…" }).click();
   const sourceDialog = page.getByRole("dialog", { name: "Choose a person and file" });
   const ownedAlignment = sourceDialog.getByRole("button", { name: /fixture\.cram/ });
-  assert.equal(await ownedAlignment.getAttribute("aria-pressed"), null);
+  assert.notEqual(await ownedAlignment.getAttribute("aria-pressed"), "true");
+  const foreignAlignment = sourceDialog.getByRole("button", { name: /other\.bam/ });
+  assert.equal(await foreignAlignment.count(), 1);
+  assert.notEqual(await foreignAlignment.getAttribute("aria-pressed"), "true");
   await page.keyboard.press("Escape");
 
   await page.goto(ancestryUrl);
