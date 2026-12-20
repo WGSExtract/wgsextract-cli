@@ -58,9 +58,10 @@ def _tables(
         if cat is not None and not given[source] and source not in library:
             if gnomad_sv.installation_present(root, cat):
                 raise WGSExtractError(
-                    f"The installed {cat.label} ({cat.build}) SV table install is damaged: "
-                    "the table or install metadata has changed or is unreadable since "
-                    "install.\nTo fix this, run: wgsextract data get gnomad-sv "
+                    f"The {cat.label} ({cat.build}) SV table install is damaged or "
+                    "incomplete: a download was interrupted, or the table or install "
+                    "metadata has changed or is unreadable since install.\n"
+                    "To fix this, run: wgsextract data get gnomad-sv "
                     f"--source {source} --build {build}{ref_hint}"
                 )
     chosen = [given[s] or library.get(s) for s in gnomad_sv.SOURCES]

@@ -246,9 +246,10 @@ def test_sv_frequency_interrupted_install_remains_failure(
     assert result.error is not None
     assert result.error.kind == "failure"
     assert result.error.code is None
-    assert f"The installed {cat.label} ({cat.build}) SV table install is damaged" in (
-        result.error.message
-    )
+    assert (
+        f"The {cat.label} ({cat.build}) SV table install is damaged or incomplete: "
+        "a download was interrupted"
+    ) in result.error.message
     args = _parse_recovery_hint(result.error.message)
     assert args.dataset == "gnomad-sv"
     assert args.source == source
@@ -347,7 +348,10 @@ def test_sv_frequency_changed_installed_table_remains_failure(
     assert result.error is not None
     assert result.error.kind == "failure"
     assert result.error.code is None
-    assert f"The installed {cat.label} ({cat.build}) SV table" in str(error.value)
+    assert (
+        f"The {cat.label} ({cat.build}) SV table install is damaged or incomplete"
+        in str(error.value)
+    )
     args = _parse_recovery_hint(str(error.value))
     assert args.dataset == "gnomad-sv"
     assert args.source == source
