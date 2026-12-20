@@ -31,6 +31,7 @@ func (c *cursor) take(n int) []byte {
 	c.b = c.b[n:]
 	return v
 }
+
 func (c *cursor) u8() byte {
 	if len(c.b) == 0 {
 		c.bad = true
@@ -40,6 +41,7 @@ func (c *cursor) u8() byte {
 	c.b = c.b[1:]
 	return v
 }
+
 func (c *cursor) u32() int {
 	b := c.take(4)
 	if b == nil {
@@ -47,6 +49,7 @@ func (c *cursor) u32() int {
 	}
 	return int(le.Uint32(b))
 }
+
 func (c *cursor) number() int {
 	v, n := binary.Uvarint(c.b)
 	if n <= 0 || v > 1<<32-1 {
@@ -56,10 +59,12 @@ func (c *cursor) number() int {
 	c.b = c.b[n:]
 	return int(v)
 }
+
 func (c *cursor) delta() int {
 	v := c.number()
 	return (v >> 1) ^ -(v & 1)
 }
+
 func (c *cursor) line() []byte {
 	i := bytes.IndexByte(c.b, '\n')
 	if i < 0 || i >= maxLine {
@@ -68,9 +73,12 @@ func (c *cursor) line() []byte {
 	}
 	return c.take(i + 1)
 }
-func (c *cursor) done() bool        { return !c.bad && len(c.b) == 0 }
+
+func (c *cursor) done() bool { return !c.bad && len(c.b) == 0 }
+
 func number(b []byte, n int) []byte { return binary.AppendUvarint(b, uint64(n)) }
-func delta(b []byte, n int) []byte  { return number(b, (n<<1)^(n>>63)) }
+
+func delta(b []byte, n int) []byte { return number(b, (n<<1)^(n>>63)) }
 
 const (
 	meta = iota
@@ -129,11 +137,13 @@ func (z *compressor) deflate(b []byte) []byte {
 	z.w.Close()
 	return buf.Bytes()
 }
+
 func (z *compressor) compress(b []byte) column {
 	c := column{literal, len(b), b}
 	c.try(deflated, z.deflate(b))
 	return c
 }
+
 func inflate(b []byte, n int) ([]byte, error) {
 	src := bytes.NewReader(b)
 	r := flate.NewReader(src)
@@ -167,6 +177,7 @@ func pack(b []byte) []byte {
 	}
 	return p
 }
+
 func unpack(b []byte, n int) ([]byte, error) {
 	c := cursor{b: b}
 	p := c.take((n + 3) / 4)
@@ -189,6 +200,7 @@ func unpack(b []byte, n int) ([]byte, error) {
 	}
 	return dst, nil
 }
+
 func (z *compressor) baseColumn(b []byte) column {
 	c := z.compress(b)
 	p := pack(b)

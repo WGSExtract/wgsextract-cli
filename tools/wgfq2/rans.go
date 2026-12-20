@@ -51,6 +51,7 @@ func normalise(counts []uint32, table []interval) bool {
 	}
 	return true
 }
+
 func encodeRANS(a alphabet, q []byte, lengths []int) []byte {
 	n := len(a.symbols)
 	contexts := n * min(n, 16) * 8

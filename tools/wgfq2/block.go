@@ -5,6 +5,10 @@ import (
 	"io"
 )
 
+// Stored columns never exceed their expanded sizes. Bound the allocation
+// before reading the payload, even on a truncated frame with a bogus size.
+const maxEncodedBlock = 9 + nCols*14 + 2*maxBlock
+
 const (
 	tokenNames  = 1
 	mappedBases = 2
@@ -33,6 +37,7 @@ func (b *block) choose(z *compressor, raw *[nCols][]byte, first, end, option int
 		*b = candidate
 	}
 }
+
 func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byte, error) {
 	var b block
 	b.cols[meta] = z.compress(batch.meta)
@@ -44,7 +49,7 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 	var ns nameState
 	var loc location
 	var first []byte
-	var guess [1024]byte
+	var guess [maxPrediction]byte
 	headers := cursor{b: batch.names}
 	offset := 0
 	for i, length := range batch.lengths {
@@ -234,6 +239,7 @@ func (r *restoration) write(outputs []io.Writer, ref *reference) (bool, error) {
 	}
 	return closed, nil
 }
+
 func validBody(b, term []byte, length int) bool {
 	return len(b) == length && length+len(term) > 0 && length+len(term) <= maxLine && bytes.IndexByte(b, '\n') < 0 && !(len(term) == 1 && length > 0 && b[length-1] == '\r')
 }

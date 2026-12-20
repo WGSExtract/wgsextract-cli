@@ -10,6 +10,7 @@ func (s *location) anchor(second bool) int {
 	}
 	return s.previous
 }
+
 func (s *location) update(p int, second bool) {
 	if !second {
 		s.first = p
@@ -18,6 +19,7 @@ func (s *location) update(p int, second bool) {
 		s.previous = p
 	}
 }
+
 func (s *location) encode(cols *[nCols][]byte, seq, guess []byte, p prediction, second bool) {
 	anchor := s.anchor(second)
 	s.update(p.position, second)
@@ -48,6 +50,7 @@ func (s *location) encode(cols *[nCols][]byte, seq, guess []byte, p prediction, 
 	}
 	cols[events] = number(cols[events], count)
 }
+
 func (s *location) decode(cols *[nCols]cursor, ref *reference, seq []byte, second bool) error {
 	op := cols[flags].u8()
 	if cols[flags].bad || op > 4 {
@@ -60,6 +63,9 @@ func (s *location) decode(cols *[nCols]cursor, ref *reference, seq []byte, secon
 			return corrupt
 		}
 		return nil
+	}
+	if len(seq) == 0 || len(seq) > maxPrediction {
+		return corrupt
 	}
 	var p int
 	if op >= 3 {

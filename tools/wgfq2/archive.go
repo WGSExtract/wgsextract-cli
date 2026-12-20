@@ -39,7 +39,7 @@ func encode(inputs []io.Reader, dst io.Writer, ref *reference) error {
 		if err != nil {
 			return err
 		}
-		if len(payload) > maxPayload {
+		if len(payload) > maxPayload || len(payload) > maxEncodedBlock {
 			return errors.New("encoded payload too large")
 		}
 		frame := le.AppendUint32(nil, uint32(len(payload)))
@@ -60,6 +60,7 @@ func encode(inputs []io.Reader, dst io.Writer, ref *reference) error {
 	_, err = dst.Write(trailer)
 	return err
 }
+
 func readHeader(src io.Reader, mates int, ref *reference) error {
 	header := make([]byte, len(magic)+2)
 	if _, err := io.ReadFull(src, header); err != nil {
@@ -88,10 +89,7 @@ func readHeader(src io.Reader, mates int, ref *reference) error {
 }
 
 // Outputs are private staging files until the caller has checked this result.
-func decode(src io.Reader, dst []io.Writer, ref *reference) error {
-	if err := readHeader(src, len(dst), ref); err != nil {
-		return err
-	}
+func restoreBlocks(src io.Reader, dst []io.Writer, ref *reference) error {
 	var hashes []hash.Hash
 	var outputs []io.Writer
 	for _, w := range dst {
@@ -112,7 +110,7 @@ func decode(src io.Reader, dst []io.Writer, ref *reference) error {
 			}
 			break
 		}
-		if n > maxPayload || closed {
+		if n > maxPayload || n > maxEncodedBlock || closed {
 			return corrupt
 		}
 		payload := make([]byte, n)

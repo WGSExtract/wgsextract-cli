@@ -22,6 +22,7 @@ func makeAlphabet(q []byte) alphabet {
 	}
 	return a
 }
+
 func (a alphabet) header() []byte { return append([]byte{byte(len(a.symbols))}, a.symbols...) }
 
 func (z *compressor) qualityColumn(q []byte, lengths []int) column {
@@ -39,6 +40,7 @@ func (z *compressor) qualityColumn(q []byte, lengths []int) column {
 	}
 	return c
 }
+
 func decodeQuality(c column, lengths []int) ([]byte, error) {
 	total := 0
 	for _, k := range lengths {
@@ -77,6 +79,7 @@ func position(i int) int {
 		return 3
 	}
 }
+
 func (h *history) update(i, s int) {
 	if i != 0 {
 		h.change += max(h.last-s, s-h.last)
@@ -84,6 +87,7 @@ func (h *history) update(i, s int) {
 	h.second = h.last
 	h.last = s
 }
+
 func (h history) context(i, n int) int {
 	bins := min(n, 16)
 	second := h.second
@@ -96,6 +100,7 @@ func (h history) context(i, n int) int {
 	}
 	return ctx
 }
+
 func (h history) adaptiveContext(i, n int) int {
 	bins := min(n, 48)
 	d := h.change

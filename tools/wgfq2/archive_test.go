@@ -25,6 +25,14 @@ func archive(t testing.TB, ref *reference, inputs ...string) []byte {
 	}
 	return buf.Bytes()
 }
+
+func decode(src io.Reader, dst []io.Writer, ref *reference) error {
+	if err := readHeader(src, len(dst), ref); err != nil {
+		return err
+	}
+	return restoreBlocks(src, dst, ref)
+}
+
 func roundTrip(t *testing.T, data []byte, ref *reference, want ...string) {
 	t.Helper()
 	out := make([]bytes.Buffer, len(want))
@@ -41,11 +49,13 @@ func roundTrip(t *testing.T, data []byte, ref *reference, want ...string) {
 		}
 	}
 }
+
 func TestExact(t *testing.T) {
 	roundTrip(t, archive(t, nil, left, right), nil, left, right)
 	roundTrip(t, archive(t, nil, left), nil, left)
 	roundTrip(t, archive(t, nil, ""), nil, "")
 }
+
 func TestWrongReference(t *testing.T) {
 	ref := testRef(t, ">chr1\nACTG", true)
 	data := archive(t, ref, left, right)
@@ -57,6 +67,7 @@ func TestWrongReference(t *testing.T) {
 	}
 	roundTrip(t, data, testRef(t, ">chr1 description\r\nAC\r\nTG\r\n", false), left, right)
 }
+
 func TestStaging(t *testing.T) {
 	dir := t.TempDir()
 	p := func(name string) string { return filepath.Join(dir, name) }

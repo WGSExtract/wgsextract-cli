@@ -15,7 +15,9 @@ func content(line []byte) []byte {
 	}
 	return bytes.TrimSuffix(line[:len(line)-1], []byte{'\r'})
 }
+
 func (r record) size() int { return len(r[0]) + len(r[1]) + len(r[2]) + len(r[3]) }
+
 func (r record) valid() bool {
 	for i, b := range r {
 		if len(b) == 0 || len(b) > maxLine || i != 3 && b[len(b)-1] != '\n' {
@@ -44,6 +46,7 @@ func mateID(header []byte, mate byte) []byte {
 	}
 	return name
 }
+
 func matches(first, second []byte) bool {
 	a := mateID(first, '1')
 	return len(a) > 0 && bytes.Equal(a, mateID(second, '2'))
@@ -100,6 +103,7 @@ func (b *batch) add(r record) {
 	b.bases = append(b.bases, seq...)
 	b.qualities = append(b.qualities, q...)
 }
+
 func readBatches(inputs []io.Reader, emit func(*batch) error) error {
 	var files [2]reader
 	for m, r := range inputs {

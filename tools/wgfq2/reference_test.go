@@ -15,6 +15,7 @@ func fasta(t *testing.T, data string) string {
 	}
 	return p
 }
+
 func testRef(t *testing.T, data string, index bool) *reference {
 	t.Helper()
 	r, err := openReference(fasta(t, data), index)
@@ -24,6 +25,7 @@ func testRef(t *testing.T, data string, index bool) *reference {
 	t.Cleanup(func() { r.file.Close() })
 	return r
 }
+
 func TestReferenceIdentity(t *testing.T) {
 	a := testRef(t, ">a first\nACGT\nC\n>b\nGT\n", false)
 	b := testRef(t, ">a\r\nAC\r\nGT\r\nC\r\n>b\r\nGT", false)
@@ -43,6 +45,7 @@ func TestReferenceIdentity(t *testing.T) {
 		t.Fatal("crossed contig boundary")
 	}
 }
+
 func TestPredict(t *testing.T) {
 	seq := []byte("TAGGCGGGAACGGAGTAACCACGAACGCATTGCATTCCATCAGGTGGCTGTTAGCTTA")
 	r := testRef(t, ">a\n"+string(seq), true)

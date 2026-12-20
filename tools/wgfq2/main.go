@@ -50,6 +50,7 @@ func stage(paths []string, write func([]io.Writer) error) error {
 	}
 	return nil
 }
+
 func run(args []string, refPath string) error {
 	if len(args) < 3 || len(args) > 4 || (args[0] != "encode" && args[0] != "decode") {
 		return errors.New("usage: wgfq2 [-ref local.fa] encode|decode ARCHIVE R1.fastq [R2.fastq]")
@@ -77,17 +78,23 @@ func run(args []string, refPath string) error {
 		defer ref.file.Close()
 	}
 	ready := time.Now()
+	if !encoding {
+		if err := readHeader(inputs[0], len(dst), ref); err != nil {
+			return err
+		}
+	}
 	err = stage(dst, func(outputs []io.Writer) error {
 		if encoding {
 			return encode(inputs, outputs[0], ref)
 		}
-		return decode(inputs[0], outputs, ref)
+		return restoreBlocks(inputs[0], outputs, ref)
 	})
 	if err == nil {
 		fmt.Fprintf(os.Stderr, "reference_seconds=%.6f codec_seconds=%.6f\n", ready.Sub(start).Seconds(), time.Since(ready).Seconds())
 	}
 	return err
 }
+
 func main() {
 	ref := flag.String("ref", "", "explicit local FASTA (required to restore a reference archive)")
 	flag.Parse()

@@ -19,6 +19,7 @@ type lineRun struct {
 	start, width, stride int
 	offset               int64
 }
+
 type reference struct {
 	file    *os.File
 	id      [32]byte
@@ -51,7 +52,7 @@ func (r *reference) scan(index bool) error {
 	}
 	if index {
 		n := 1024
-		for n < 1<<29 && int64(n*4) < info.Size() {
+		for n < 1<<28 && int64(n*4) < info.Size() {
 			n *= 2
 		}
 		r.seeds = make([]uint64, n)
