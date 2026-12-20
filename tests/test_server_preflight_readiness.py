@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +34,14 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.core.vcf_repair import COPY_NAMES_TAKEN, FOLDER_NOT_WRITABLE
+from wgsextract_cli.core.vcf_repair import (
+    COPY_BYTES,
+    COPY_NAMES_TAKEN,
+    FOLDER_NOT_WRITABLE,
+    compressed_copy_in_use,
+    verified_compressed_copy,
+)
 from wgsextract_cli.server import library_catalog
-from wgsextract_cli.server.vcf_copy_lineage import sorted_copy_in_use
 
 _pysam: Any
 try:
@@ -199,12 +205,22 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
     zipped.write_bytes(gzip.compress(_SIMPLE_VCF.encode()))
     existing = folder / "existing.vcf"
     existing.write_text(_SIMPLE_VCF, encoding="utf-8")
-    with (folder / "existing.vcf.gz").open("wb") as stream:
+    existing_copy = folder / "existing.vcf.gz"
+    with existing_copy.open("wb") as stream:
         run_command(["bgzip", "-c", existing], stdout=stream)
+    run_command(["tabix", "-p", "vcf", existing_copy])
     conflict = folder / "different.vcf"
     conflict.write_text(_SIMPLE_VCF.replace("A\tG", "A\tT"), encoding="utf-8")
     occupied = folder / "different.vcf.gz"
-    occupied.write_bytes((folder / "existing.vcf.gz").read_bytes())
+    occupied.write_bytes(existing_copy.read_bytes())
+
+    def index_problem(client: Any, source: Path) -> dict[str, Any]:
+        status, report = client.request(
+            "POST", "/estimate", {"op": "vcf/index", "params": {"input": str(source)}}
+        )
+        assert status == 200 and not report["ready"]
+        return report["diagnostics"][0]
+
     with _serve(tmp_path, [folder]) as client:
         status, library = client.request("GET", "/library?include_unlisted=1")
         assert status == 200
@@ -228,7 +244,15 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
             files["existing.vcf"]["compressed_copy_id"]
             == files["existing.vcf.gz"]["id"]
         )
+        # #2888: a pre-existing, indexed, byte-identical BGZF copy covers the
+        # original in both paths, so neither offers another fix.
+        assert "repairs" not in files["existing.vcf"].get("readiness", {})
+        problem = index_problem(client, existing)
+        assert problem["message"] == compressed_copy_in_use(existing_copy)
+        assert "repair" not in problem
         assert "already exists" in files["different.vcf"]["readiness"]["index_blocker"]
+        problem = index_problem(client, conflict)
+        assert problem["repair"]["op"] == "vcf/sort"
 
         params = {"input": str(source), "new_copy": True}
         status, estimate = client.request(
@@ -248,6 +272,10 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         _, library = client.request("GET", "/library?include_unlisted=1")
         files = {file["name"]: file for p in library["people"] for file in p["files"]}
         assert files["calls.vcf"]["compressed_copy_id"] == files["calls.vcf.gz"]["id"]
+        assert "repairs" not in files["calls.vcf"].get("readiness", {})
+        problem = index_problem(client, source)
+        assert problem["message"] == compressed_copy_in_use(indexed)
+        assert "repair" not in problem
         before = occupied.read_bytes()
         status, result = client.request(
             "POST",
@@ -256,6 +284,49 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         )
         assert status >= 400 or result["status"] == "failed"
         assert occupied.read_bytes() == before
+
+
+@needs_tools("bgzip")
+def test_2888_verified_compressed_copy_needs_identical_bgzf_bytes_it_may_read(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "calls.vcf"
+    source.write_text(_SIMPLE_VCF, encoding="utf-8")
+    copy = tmp_path / "calls.vcf.gz"
+    with copy.open("wb") as stream:
+        run_command(["bgzip", "-c", source], stdout=stream)
+    bgzf = copy.read_bytes()
+    assert verified_compressed_copy(source, lambda _path: True) == copy
+    # The copy is outside the folders this request may read.
+    assert verified_compressed_copy(source, lambda item: item != copy) is None
+
+    # Same text, but ordinary gzip: htslib can't index it.
+    copy.write_bytes(gzip.compress(_SIMPLE_VCF.encode()))
+    assert verified_compressed_copy(source, lambda _path: True) is None
+    # A different BGZF VCF, and the same BGZF followed by more data.
+    other = tmp_path / "other.vcf"
+    other.write_text(_SIMPLE_VCF.replace("A\tG", "A\tT"), encoding="utf-8")
+    with copy.open("wb") as stream:
+        run_command(["bgzip", "-c", other], stdout=stream)
+    assert verified_compressed_copy(source, lambda _path: True) is None
+    copy.write_bytes(bgzf[:-28] + gzip.compress(b"1\t3\t.\tA\tC\t.\tPASS\t.\n"))
+    assert verified_compressed_copy(source, lambda _path: True) is None
+
+    # Over the 16 MiB limit the native Library uses, even an identical copy
+    # isn't read.
+    source.write_bytes(_SIMPLE_VCF.encode().ljust(COPY_BYTES + 1, b"#"))
+    with copy.open("wb") as stream:
+        run_command(["bgzip", "-c", source], stdout=stream)
+    assert verified_compressed_copy(source, lambda _path: True) is None
+
+    if sys.platform != "win32":
+        # A link to an identical copy elsewhere isn't a copy beside the file.
+        source.write_text(_SIMPLE_VCF, encoding="utf-8")
+        elsewhere = tmp_path / "elsewhere.vcf.gz"
+        elsewhere.write_bytes(bgzf)
+        copy.unlink()
+        copy.symlink_to(elsewhere)
+        assert verified_compressed_copy(source, lambda _path: True) is None
 
 
 @needs_htslib
@@ -273,17 +344,21 @@ def test_2888_taken_copy_names_get_a_working_fix_or_guidance(tmp_path: Path) -> 
         source.write_text(_SIMPLE_VCF, encoding="utf-8")
         source.with_name(f"{source.name}.gz").write_bytes(unrelated)
     (folder / "taken_sorted.vcf.gz").write_bytes(unrelated)
-    # A matching sorted, indexed sibling with no job record is not confirmed as a copy.
+    # A matching sorted, indexed sibling is not confirmed as a copy: only a
+    # byte-verified compressed copy is.
     matching = folder / "matching.vcf"
     matching.write_text(_SIMPLE_VCF, encoding="utf-8")
     (folder / "matching.vcf.gz").write_bytes(unrelated)
     fast_bgzip_index_text(folder / "matching_sorted.vcf.gz", _SIMPLE_VCF)
+    # Folder permissions only stop a POSIX user who isn't root.
+    posix_user = sys.platform != "win32" and os.geteuid() != 0
     locked_folder = folder / "Locked"
-    locked_folder.mkdir()
     locked = locked_folder / "locked.vcf"
-    locked.write_text(_SIMPLE_VCF, encoding="utf-8")
-    (locked_folder / "locked.vcf.gz").write_bytes(unrelated)
-    locked_folder.chmod(0o555)
+    if posix_user:
+        locked_folder.mkdir()
+        locked.write_text(_SIMPLE_VCF, encoding="utf-8")
+        (locked_folder / "locked.vcf.gz").write_bytes(unrelated)
+        locked_folder.chmod(0o555)
     endpoint = "/library?include_unlisted=1"
 
     def library_files(client: Any) -> dict[str, Any]:
@@ -298,70 +373,69 @@ def test_2888_taken_copy_names_get_a_working_fix_or_guidance(tmp_path: Path) -> 
         assert status == 200 and not report["ready"]
         return report["diagnostics"][0]
 
-    with _serve(tmp_path, [folder]) as client:
-        files = library_files(client)
-        sort_copy = {
-            "op": "vcf/sort",
-            "path": str(sortable),
-            "params": {"input": str(sortable), "new_copy": True},
-        }
-        readiness = files["sortable.vcf"]["readiness"]
-        assert "already exists" in readiness["index_blocker"]
-        assert readiness["repairs"] == [sort_copy]
-        problem = index_problem(client, sortable)
-        assert problem["message"] == readiness["index_blocker"]
-        assert problem["repair"] == sort_copy
-        status, estimate = client.request(
-            "POST", "/estimate", {"op": "vcf/sort", "params": sort_copy["params"]}
-        )
-        assert status == 200 and estimate["ready"], estimate
-
-        readiness = files["taken.vcf"]["readiness"]
-        assert readiness["index_blocker"] == COPY_NAMES_TAKEN
-        assert "repairs" not in readiness
-        problem = index_problem(client, taken)
-        assert problem["message"] == COPY_NAMES_TAKEN
-        assert "repair" not in problem
-
-        status, result = client.request(
-            "POST", "/ops/vcf/sort?wait=25", sort_copy["params"]
-        )
-        assert status == 200 and result["status"] == "succeeded", result
-        files = library_files(client)
-        covered = files["sortable.vcf"]
-        assert covered["compressed_copy_id"] == files["sortable_sorted.vcf.gz"]["id"]
-        assert "index_blocker" not in covered.get("readiness", {})
-        assert "repairs" not in covered.get("readiness", {})
-        assert (folder / "sortable.vcf.gz").read_bytes() == unrelated
-        problem = index_problem(client, sortable)
-        assert problem["message"] == sorted_copy_in_use(
-            folder / "sortable_sorted.vcf.gz"
-        )
-        assert "repair" not in problem
-
-        readiness = files["matching.vcf"]["readiness"]
-        assert "compressed_copy_id" not in files["matching.vcf"]
-        assert readiness["index_blocker"] == COPY_NAMES_TAKEN
-        assert "repairs" not in readiness
-        problem = index_problem(client, matching)
-        assert problem["message"] == COPY_NAMES_TAKEN
-        assert "repair" not in problem
-
-        if os.geteuid() != 0:
-            readiness = files["locked.vcf"]["readiness"]
-            assert readiness["index_blocker"] == FOLDER_NOT_WRITABLE
-            assert "repairs" not in readiness
-            status, report = client.request(
-                "POST",
-                "/estimate",
-                {"op": "vcf/index", "params": {"input": str(locked)}},
+    try:
+        with _serve(tmp_path, [folder]) as client:
+            files = library_files(client)
+            sort_copy = {
+                "op": "vcf/sort",
+                "path": str(sortable),
+                "params": {"input": str(sortable), "new_copy": True},
+            }
+            readiness = files["sortable.vcf"]["readiness"]
+            assert "already exists" in readiness["index_blocker"]
+            assert readiness["repairs"] == [sort_copy]
+            problem = index_problem(client, sortable)
+            assert problem["message"] == readiness["index_blocker"]
+            assert problem["repair"] == sort_copy
+            status, estimate = client.request(
+                "POST", "/estimate", {"op": "vcf/sort", "params": sort_copy["params"]}
             )
-            assert status == 200 and not report["ready"]
-            problems = [d for d in report["diagnostics"] if d["path"] == str(locked)]
-            assert problems
-            assert all(d["message"].startswith(FOLDER_NOT_WRITABLE) for d in problems)
-            assert not any("repair" in d for d in problems)
-    locked_folder.chmod(0o755)
+            assert status == 200 and estimate["ready"], estimate
+
+            for name, source in (("taken.vcf", taken), ("matching.vcf", matching)):
+                assert "compressed_copy_id" not in files[name]
+                readiness = files[name]["readiness"]
+                assert readiness["index_blocker"] == COPY_NAMES_TAKEN
+                assert "repairs" not in readiness
+                problem = index_problem(client, source)
+                assert problem["message"] == COPY_NAMES_TAKEN
+                assert "repair" not in problem
+
+            status, result = client.request(
+                "POST", "/ops/vcf/sort?wait=25", sort_copy["params"]
+            )
+            assert status == 200 and result["status"] == "succeeded", result
+            assert (folder / "sortable.vcf.gz").read_bytes() == unrelated
+            # Both copy names are now taken, so neither path offers another fix.
+            files = library_files(client)
+            readiness = files["sortable.vcf"]["readiness"]
+            assert readiness["index_blocker"] == COPY_NAMES_TAKEN
+            assert "repairs" not in readiness
+            problem = index_problem(client, sortable)
+            assert problem["message"] == COPY_NAMES_TAKEN
+            assert "repair" not in problem
+
+            if posix_user:
+                readiness = files["locked.vcf"]["readiness"]
+                assert readiness["index_blocker"] == FOLDER_NOT_WRITABLE
+                assert "repairs" not in readiness
+                status, report = client.request(
+                    "POST",
+                    "/estimate",
+                    {"op": "vcf/index", "params": {"input": str(locked)}},
+                )
+                assert status == 200 and not report["ready"]
+                problems = [
+                    d for d in report["diagnostics"] if d["path"] == str(locked)
+                ]
+                assert problems
+                assert all(
+                    d["message"].startswith(FOLDER_NOT_WRITABLE) for d in problems
+                )
+                assert not any("repair" in d for d in problems)
+    finally:
+        if posix_user:
+            locked_folder.chmod(0o755)
 
 
 @pytest.mark.parametrize(

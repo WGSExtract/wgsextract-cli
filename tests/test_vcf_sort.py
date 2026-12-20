@@ -7,6 +7,7 @@ import gzip
 import itertools
 import os
 import shutil
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -694,7 +695,8 @@ def test_2888_copy_conflict_repair_offers_a_sorted_copy_only_when_it_can_be_writ
     blocker, sortable = copy_conflict_repair(source, lambda item: item == source)
     assert not sortable and blocker
 
-    if os.geteuid() != 0:
+    # Folder permissions only stop a POSIX user who isn't root.
+    if sys.platform != "win32" and os.geteuid() != 0:
         tmp_path.chmod(0o555)
         try:
             assert copy_conflict_repair(source, lambda _path: True) == (

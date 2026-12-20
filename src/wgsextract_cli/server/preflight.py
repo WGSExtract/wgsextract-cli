@@ -158,7 +158,6 @@ def inspect_submission(
     guard: PathGuard,
     *,
     variant_verdicts: VariantVerdicts | None = None,
-    jobs_dir: Path | None = None,
     check_dependencies: bool = False,
     caller_checks: bool = False,
 ) -> SubmissionInspection:
@@ -239,7 +238,7 @@ def inspect_submission(
                 )
     prerequisites: set[Asset] = set()
     readiness = check_inputs(
-        name, params, values, checked, guard, prerequisites, variant_verdicts, jobs_dir
+        name, params, values, checked, guard, prerequisites, variant_verdicts
     )
     diagnostics.extend(readiness.diagnostics)
     deduped: list[Diagnostic] = []
@@ -374,7 +373,6 @@ def estimate(
     *,
     rerun: bool = False,
     variant_verdicts: VariantVerdicts | None = None,
-    jobs_dir: Path | None = None,
     check_dependencies: bool = False,
     caller_checks: bool = False,
     job_id: str | None = None,
@@ -398,7 +396,6 @@ def estimate(
         submission,
         guard,
         variant_verdicts=variant_verdicts,
-        jobs_dir=jobs_dir,
         check_dependencies=check_dependencies,
         caller_checks=caller_checks,
     )

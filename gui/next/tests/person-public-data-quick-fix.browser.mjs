@@ -1335,10 +1335,10 @@ test(
         name: "both_names_taken.vcf",
         location: "/fixture/mahyar/both_names_taken.vcf",
         blocker:
-          "A compressed file and a sorted file with this file's copy names already exist, and neither could be confirmed as a copy of it. Move or rename them to make a new copy.",
+          "Other files or indexes already use this file's compressed and sorted copy names, and none could be confirmed as a copy of it. Move or rename them to make a new copy.",
       },
     ];
-    // #2888: a recorded sorted copy covers its plain source, so Review fix doesn't list the source.
+    // #2888: a verified compressed copy covers its plain source, so Review fix doesn't list the source.
     const coveredVcf = {
       id: "c".repeat(64),
       name: "covered.vcf",
@@ -1351,8 +1351,8 @@ test(
     };
     const coveredCopy = {
       id: "d".repeat(64),
-      name: "covered_sorted.vcf.gz",
-      location: "/fixture/mahyar/covered_sorted.vcf.gz",
+      name: "covered.vcf.gz",
+      location: "/fixture/mahyar/covered.vcf.gz",
       kind: "VCF",
       size_bytes: 40_000,
       status: "ready",
@@ -1455,7 +1455,7 @@ test(
             },
           };
         }
-        // The ready covered_sorted.vcf.gz copy gets the person's automatic sex check; it isn't a repair.
+        // The ready covered.vcf.gz copy gets the person's automatic sex check; it isn't a repair.
         if (op === "library/facts/detect-sex") return { status: 202, json: { id } };
         started.push({
           op,

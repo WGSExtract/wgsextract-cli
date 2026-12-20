@@ -58,11 +58,13 @@ from wgsextract_cli.core.vcf_repair import (
     GZIP_CHECK_DEFERRED,
     SORT_SUFFIXES,
     UNSORTED_VCF,
+    compressed_copy_in_use,
     copy_conflict_repair,
     gzip_copy_problem,
     probe_vcf_header,
     sorted_copy_plan,
     vcf_order_problem,
+    verified_compressed_copy,
 )
 
 from .index_access import index_access_problem
@@ -89,7 +91,6 @@ from .repair_hints import (
     vcf_sort_hint,
 )
 from .transport import Diagnostic, RepairHint
-from .vcf_copy_lineage import recorded_sorted_copy, sorted_copy_in_use
 
 _CALLERS = CALLER_OPERATIONS | {"call/all"}
 _INDEX_IF_REGION = _CALLERS | {
@@ -157,7 +158,6 @@ def check_inputs(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None = None,
-    jobs_dir: Path | None = None,
 ) -> InputReadiness:
     readiness = InputReadiness()
     result = readiness.diagnostics
@@ -201,7 +201,6 @@ def check_inputs(
                     prerequisites,
                     variant_verdicts,
                     readiness,
-                    jobs_dir,
                 )
                 result.extend(rows)
                 contig_conflict = name == "vcf/merge" and any(
@@ -331,7 +330,6 @@ def _check_one(
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None,
     readiness: InputReadiness,
-    jobs_dir: Path | None,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     if kind in ("dfasta", "hfasta"):
         return check_dfasta(
@@ -542,7 +540,6 @@ def _check_one(
                 values,
                 guard,
                 plain_vcf=bool(probe and probe.plain),
-                jobs_dir=jobs_dir,
             )
         )
     convert_to = values.get("to") if name == "reads/convert" else None
@@ -679,7 +676,6 @@ def _index_diagnostics(
     guard: PathGuard,
     *,
     plain_vcf: bool,
-    jobs_dir: Path | None,
 ) -> list[Diagnostic]:
     if name in {
         "reads/index",
@@ -703,14 +699,15 @@ def _index_diagnostics(
                 else None
             )
             if (
-                order_problem == UNSORTED_VCF
-                or (not indexable and problem in {None, GZIP_CHECK_DEFERRED})
-            ) and (copy := recorded_sorted_copy(path, jobs_dir)):
+                plain_vcf
+                and order_problem in {None, UNSORTED_VCF}
+                and (copy := verified_compressed_copy(path, guard.allows))
+            ):
                 return [
                     diagnostic(
                         "variant_not_indexable",
                         field,
-                        sorted_copy_in_use(copy),
+                        compressed_copy_in_use(copy),
                         path=path,
                         severity="error",
                     )

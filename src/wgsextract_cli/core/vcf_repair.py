@@ -4,6 +4,7 @@ import argparse
 import gzip
 import os
 import re
+import stat
 import zlib
 from collections.abc import Callable
 from functools import lru_cache
@@ -15,6 +16,8 @@ from .paths import dataless_read_refused, file_generation
 from .variant_integrity import VariantProblem
 
 COPY_BYTES = 16 << 20
+# daemon/internal/library/scanner.go:vcfCopyMaxCompressedBytes
+_COPY_COMPRESSED_BYTES = COPY_BYTES + (COPY_BYTES >> 6) + (64 << 10)
 HEADER_BYTES = 16 << 20
 COPY_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
 _SORT_OUTPUT_SUFFIXES = (
@@ -275,6 +278,57 @@ def copy_conflict(destination: Path) -> str | None:
             "An existing index uses the compressed copy's name. It won't be replaced."
         )
     return None
+
+
+def verified_compressed_copy(path: Path, allows: Callable[[Path], bool]) -> Path | None:
+    """The BGZF copy beside plain VCF ``path`` whose decompressed bytes equal it, or None.
+
+    ``allows`` says whether this app may read a path. Both must be regular files, not
+    symlinks, within the same limits as
+    daemon/internal/library/scanner.go:compareLocalVCFCopy (#2888).
+    """
+    from ._bgzf_magic import is_bgzf_stream
+    from .paths import is_cloud_offline_path
+
+    copy = copy_destination(path)
+    if copy == path or not allows(copy):
+        return None
+    try:
+        source_info, copy_info = os.lstat(path), os.lstat(copy)
+        if not (stat.S_ISREG(source_info.st_mode) and stat.S_ISREG(copy_info.st_mode)):
+            return None
+        if not (
+            0 < source_info.st_size <= COPY_BYTES
+            and 0 < copy_info.st_size <= _COPY_COMPRESSED_BYTES
+        ):
+            return None
+        if is_cloud_offline_path(path) or is_cloud_offline_path(copy):
+            return None
+        before = file_generation(path), file_generation(copy)
+        with path.open("rb") as source, copy.open("rb") as packed:
+            if not is_bgzf_stream(packed):
+                return None
+            packed.seek(0)
+            with _gzip_reader(packed, COPY_BYTES) as stream:
+                remaining = source_info.st_size
+                while remaining > 0:
+                    want = min(1 << 20, remaining)
+                    left = source.read(want)
+                    if len(left) != want or stream.read(want) != left:
+                        return None
+                    remaining -= want
+                # Reading to EOF checks every member's CRC and length.
+                if source.read(1) or stream.read(1):
+                    return None
+        if (file_generation(path), file_generation(copy)) != before:
+            return None
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+        return None
+    return copy
+
+
+def compressed_copy_in_use(copy: Path) -> str:
+    return f"{copy.name} is a compressed copy of this file. Use that copy instead."
 
 
 def ftdna_pipe_mode(args: argparse.Namespace) -> bool:

@@ -917,39 +917,6 @@ func applyVCFCopyConflictReadiness(readiness *LibraryReadiness, filePath, confli
 	return true
 }
 
-// recordedVCFSortCopyCovers reports whether a recorded vcf/sort output is the usable copy of a
-// source VCF that can't be used as it is (#2888). Completion time alone is never evidence: the
-// output must be the source's sibling sorted copy in the same person's files, ready and indexed,
-// and the job must have recorded content fingerprints of both files that match them now.
-// recordedSource is the job's fingerprint of the source; fingerprint computes a file's current
-// wgse-fp1 fingerprint ("" when unknown).
-// Matches server/vcf_copy_lineage.py:recorded_sorted_copy().
-func recordedVCFSortCopyCovers(
-	res LineageResult,
-	recordedSource string,
-	out, src *LibraryFile,
-	outLoc, srcLoc string,
-	sameCollection bool,
-	fingerprint func(path, id string) string,
-) bool {
-	if res.Op != "vcf/sort" || !sameCollection || outLoc == "" || srcLoc == "" ||
-		PathKey(outLoc) != PathKey(vcfSortDestination(srcLoc)) {
-		return false
-	}
-	if (out.Kind != KindVCF && out.Kind != KindGVCF) || out.Status != StatusReady || out.Readiness == nil ||
-		out.Readiness.Index != "present" || out.Readiness.VariantProblem != "" {
-		return false
-	}
-	if (src.Kind != KindVCF && src.Kind != KindGVCF) || src.Readiness == nil || src.Readiness.Index == "present" ||
-		src.Readiness.VariantProblem != "" || src.CompressedCopyID != "" {
-		return false
-	}
-	if recordedSource == "" || res.OutputFingerprint == "" {
-		return false
-	}
-	return fingerprint(outLoc, out.ID) == res.OutputFingerprint && fingerprint(srcLoc, src.ID) == recordedSource
-}
-
 func vcfCopyConflict(destination string) string {
 	if pathLexists(destination) {
 		return "A compressed file with this name already exists. It won't be replaced."
