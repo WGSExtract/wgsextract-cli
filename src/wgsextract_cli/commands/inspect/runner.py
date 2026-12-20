@@ -43,6 +43,10 @@ from wgsextract_cli.commands.inspect.ncounts import (
     n_lengths_digest,
     reference_n_lengths,
 )
+from wgsextract_cli.commands.inspect.reference_choice import (
+    check_genome_matches,
+    chosen_reference,
+)
 from wgsextract_cli.commands.inspect.regional import report_region
 from wgsextract_cli.commands.inspect.render import (
     MAPPING_UNAVAILABLE,
@@ -496,6 +500,11 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     log_dependency_info(["samtools"])
     input_file = str(params.input)
     ref = str(params.ref) if params.ref else None
+    genome_id = None
+    if ref and params.explicitly_set("ref"):
+        # Checked before any cached metrics are used: an explicit --ref the
+        # run can't use is an error, never ignored (#2859).
+        ref, genome_id = chosen_reference(ref)
     outdir_arg = str(params.outdir) if params.outdir else None
 
     verify_paths_exist({"--input": input_file})
@@ -556,7 +565,15 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         else None
     )
     user_fasta = ref if ref and is_fasta_path(ref) else None
+    if genome_id and ref:
+        check_genome_matches(genome_id, ref, md5_sig, header, Path(input_file).name)
     resolved_ref = resolve_reference(ref, md5_sig, header=header)
+    if ref is None and resolved_ref is None and md5_sig:
+        # With no reference_library configured, the library `ref get` installs
+        # into and `ref list` shows (#2859).
+        from wgsextract_cli.core.ref_library.assets import library_fasta_by_signature
+
+        resolved_ref = library_fasta_by_signature(md5_sig, header=header)
     # resolve_reference hands back a --ref folder as is when no FASTA in it
     # matches; only a file is a resolved reference.
     if resolved_ref and Path(resolved_ref).is_file():
