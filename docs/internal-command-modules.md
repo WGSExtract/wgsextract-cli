@@ -105,7 +105,6 @@ split or move with import, API, selection and regeneration checks:
 | --- | --- |
 | Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
 | `commands/ref/` dataset implementations, `_vep_resources.py`, `_vep_rs_cache.py` | Separate reference genomes from data resources; retain shared dataset support. |
-| `api/vcf_specs/` | Calling, annotation and consensus declarations are split; remaining files, comparison, site evidence and shared fields are VCF-format helpers. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -129,3 +128,30 @@ spec-only loaders and path checks use these modules. The existing
 removal confirmation behavior are unchanged. Former `_server_bam` modules
 retain import-only class and function exports for pickle compatibility; runtime
 annotations still resolve in the task-owned modules.
+
+## Part 17: VCF specification boundary complete
+
+The `api/vcf_specs/` inventory row is closed. The package now owns VCF-format
+parameter declarations and reusable field helpers, not the retired calling,
+annotation or consensus task implementations. No further module move is needed.
+
+| Module | Ownership evidence | Decision |
+| --- | --- | --- |
+| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#original-181-commands) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
+| [`compare.py`](../src/wgsextract_cli/api/vcf_specs/compare.py) | `VcfCompareParams.COMMAND` is `vcf compare`; inputs are labelled local VCF, gVCF or BCF callsets. It selects normalized alleles and concordance/partition outputs, not consensus sequences. | Retain VCF comparison, as the crosswalk requires; do not move it to `consensus`. |
+| [`site_evidence.py`](../src/wgsextract_cli/api/vcf_specs/site_evidence.py) | `VcfSiteEvidenceParams.COMMAND` is `vcf site-evidence`. It accepts a sites file and either alignment or gVCF evidence, and reports SNP evidence without assigning genotypes. | Retain site evidence beside VCF operations; accepting reads does not make this a variant caller. |
+| [`shared.py`](../src/wgsextract_cli/api/vcf_specs/shared.py) | Provides VCF input/output fields, resource/score/region field factories and reference-evidence choices. Consumers include task-owned calling, annotation and consensus specs, plus QC and health specs. Caller-specific region parsers and `_AnnotatorParams` are reusable field mechanics, not concrete command declarations or runners. | Retain shared mechanics without duplicating them into task modules. |
+| [`calling.py`](../src/wgsextract_cli/api/vcf_specs/calling.py), [`annotations.py`](../src/wgsextract_cli/api/vcf_specs/annotations.py) | Contain only a docstring and import-only former-definition exports from `api/_specs/call_variants.py` and `api/_specs/annotate.py`. `files.py` likewise imports the former `CallImputeParams`, `AnnotateCustomParams` and `ConsensusApplyParams` definitions. | Retain pickle compatibility lookups, not task implementations. |
+| [`__init__.py`](../src/wgsextract_cli/api/vcf_specs/__init__.py) | Contains only the package docstring; it neither registers commands nor imports task implementations. | Retain the lightweight format-helper package. |
+
+The public [`api.vcf`](../src/wgsextract_cli/api/vcf.py) facade and
+[`cli/registration/vcf.py`](../src/wgsextract_cli/cli/registration/vcf.py) use
+these VCF declarations. Concrete calling, annotation and consensus declarations
+remain in `api/_specs/call_variants.py`, `api/_specs/annotate.py` and
+`api/_specs/consensus.py`, consumed by their own public facades and registrations.
+The existing `test_task_parameter_pickle_compatibility` tests cover the
+former-definition imports; `test_vcf_basic`, `test_vcf_compare`,
+`test_site_evidence`, `test_trio_vcfs` and `test_trio_gvcfs` exercise the retained
+VCF operations. This audit changes only the inventory: declarations, imports,
+runtime annotations, selectors, generated references, pickle identities and the
+one-time saved-name migration remain unchanged.
