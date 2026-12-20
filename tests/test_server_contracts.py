@@ -2055,3 +2055,24 @@ def test_library_file_python_catalog_producer_matches_closed_schema(
     assert file["name"] == sample.name
     assert file["kind"] == "VCF"
     validate(file, "LibraryFile")
+
+
+def test_library_readiness_python_catalog_producer_matches_closed_schema(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.ref_library.models import CHM13_CHRY_MASKED_MD5
+    from wgsextract_cli.server.library_catalog import catalog_readiness, match_catalog
+
+    (tmp_path / "genomes").mkdir()
+    header = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\n"
+    match = match_catalog("ed9f80c8e04c461cba35dd1b85a2e2e8", header)
+    assert match is not None and match.named is not None
+    model = match.named
+    assert model.urls
+    code, readiness = catalog_readiness(
+        match, str(tmp_path), {model.urls[0]: 4294967296}
+    )
+    assert code == "T2Tv20"
+    assert readiness["catalog_reference"] == "missing"
+    assert readiness["reference_download_bytes"] == 4294967296
+    validate(readiness, "LibraryReadiness")

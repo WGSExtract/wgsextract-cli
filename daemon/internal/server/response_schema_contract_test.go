@@ -402,17 +402,19 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 	}
 	libSel := library.LibrarySelection{Root: hex64, Path: "Alice/alice.bam", FileVersion: hex64b}
 	libReadiness := library.LibraryReadiness{
-		Index:               "present",
-		IndexBlocker:        "",
-		VariantProblem:      "",
-		VariantCheckPending: false,
-		PlainVCF:            false,
-		QuickCompress:       false,
-		QuickSort:           false,
-		FastqUncompressed:   false,
-		CoordinateSorted:    boolPtr(true),
-		Repairs:             []any{},
-		PossibleSources:     []string{"alice.bam"},
+		Index:                  "present",
+		IndexBlocker:           "blocked",
+		VariantProblem:         "problem",
+		VariantCheckPending:    true,
+		PlainVCF:               true,
+		QuickCompress:          true,
+		QuickSort:              true,
+		FastqUncompressed:      true,
+		CoordinateSorted:       boolPtr(true),
+		Repairs:                []any{map[string]any{"op": "reads/index", "path": "alice.bam", "params": map[string]any{"input": "alice.bam"}}},
+		PossibleSources:        []string{"alice.bam"},
+		CatalogReference:       func() *string { v := "missing"; return &v }(),
+		ReferenceDownloadBytes: i64(0),
 	}
 	libAvatar := library.LibraryAvatar{
 		Path:      "/genomes/Alice/person_photo.jpg",
@@ -598,11 +600,10 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "library.LibraryPersonCreated", defName: "LibraryPersonCreated", full: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}, minimal: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}},
 		{name: "library.LibraryPersonRemoved", defName: "LibraryPersonRemoved", full: library.LibraryPersonRemoved{Version: hex64, Deleted: []string{hex64b}}, minimal: library.LibraryPersonRemoved{Version: hex64}},
 		{
-			name:              "library.LibraryReadiness",
-			defName:           "LibraryReadiness",
-			full:              libReadiness,
-			minimal:           library.LibraryReadiness{},
-			allowedSchemaOnly: []string{"catalog_reference", "reference_download_bytes"},
+			name:    "library.LibraryReadiness",
+			defName: "LibraryReadiness",
+			full:    libReadiness,
+			minimal: library.LibraryReadiness{},
 		},
 		{name: "library.LibraryRegistration", defName: "LibraryRegistration", full: library.LibraryRegistration{PersonID: "p1", FileID: hex64, Version: hex64b}, minimal: library.LibraryRegistration{PersonID: "p1", FileID: hex64}},
 		{

@@ -57,6 +57,7 @@ LIBRARY = {
         "LibraryFileMoved",
         "LibrarySelection",
         "LibraryFile",
+        "LibraryReadiness",
         "LibraryPerson",
         "Library",
         "LibraryAvatar",
@@ -104,7 +105,6 @@ FLOAT64_INTEGER_FIELDS = {
 
 # References generated in the jobs package.
 EXTERNAL_REFERENCES = {
-    "library": {"LibraryReadiness": "LibraryReadiness"},
     "server": {
         "OperationSummary": "jobs.OperationSummary",
         "JobSummary": "jobs.JobSummary",
@@ -125,11 +125,15 @@ INT64_FIELDS = {
     "reserved_bytes",
     "known_reserved_bytes",
     "mtime",
+    "reference_download_bytes",
 }
 # Pointer representation preserves explicit null or optional zero/false values.
 POINTER_FIELDS = {
     ("BrowseEntry", "size_bytes"),
     ("LibraryAvatarUpdate", "avatar"),
+    ("LibraryReadiness", "coordinate_sorted"),
+    ("LibraryReadiness", "catalog_reference"),
+    ("LibraryReadiness", "reference_download_bytes"),
     ("LibraryFile", "sex_pending"),
     ("LibraryFile", "sex_refreshing"),
     ("LibraryFile", "person_sources_complete"),
@@ -143,6 +147,7 @@ POINTER_FIELDS = {
 INITIALISMS = {
     "id": "ID",
     "ids": "IDs",
+    "vcf": "VCF",
     "ok": "OK",
     "pct": "Pct",
     "eta": "Eta",
@@ -151,6 +156,19 @@ INITIALISMS = {
 # Preserve the existing library JSON byte order, not the jobs package's order.
 # Properties still come from the schema; newly added properties follow these.
 FIELD_ORDER = {
+    ("library", "LibraryReadiness"): (
+        "index",
+        "index_blocker",
+        "variant_problem",
+        "variant_check_pending",
+        "plain_vcf",
+        "quick_compress",
+        "quick_sort",
+        "fastq_uncompressed",
+        "coordinate_sorted",
+        "repairs",
+        "possible_source_names",
+    ),
     ("library", "LibraryFile"): (
         "id",
         "name",
@@ -338,7 +356,14 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
             ordered_keys = sorted(properties)
         for key in ordered_keys:
             prop = properties[key]
-            typ = go_type(prop, references)
+            # RepairHint remains open: retain arbitrary schema-valid nested keys and
+            # the native map writer's bytes rather than narrowing to a closed struct.
+            if package == "library" and name == "LibraryReadiness" and key == "repairs":
+                if prop != {"type": "array", "items": {"$ref": "#/$defs/RepairHint"}}:
+                    raise ValueError("Expected LibraryReadiness repairs reference")
+                typ = "[]any"
+            else:
+                typ = go_type(prop, references)
             if key in INT64_FIELDS and typ in {"int", "*int"}:
                 typ = typ.replace("int", "int64")
             if key == "kind" and name in {"Job", "JobDetail", "OperationSummary"}:
@@ -368,7 +393,10 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
             if (name, key) in POINTER_FIELDS and not typ.startswith("*"):
                 typ = "*" + typ
             tag = key + (",omitempty" if key not in required else "")
-            fields.append((field_name(key), typ, f'`json:"{tag}"`'))
+            go_field = field_name(key)
+            if name == "LibraryReadiness" and key == "possible_source_names":
+                go_field = "PossibleSources"
+            fields.append((go_field, typ, f'`json:"{tag}"`'))
         name_width = max(len(field[0]) for field in fields)
         type_width = max(len(field[1]) for field in fields)
         lines.extend(

@@ -68,7 +68,8 @@ including empty values. The `LibraryPerson` and `Library` inventory envelopes ar
 also generated. Their clone and redaction methods stay in `types.go`. Required
 slices preserve null versus empty arrays, and the person envelope retains its
 existing avatar-before-sex-evidence byte order through package-specific metadata.
-`LibraryFile` is generated too, with native-only metadata described below.
+`LibraryFile` and `LibraryReadiness` are generated too, with native-only file
+metadata and the open repair-hint representation described below.
 
 Server `LibrarySuggestion` and `LibrarySuggestionEvidence` are generated too.
 The existing comparison validation and cancellation APIs remain unchanged; the
@@ -84,12 +85,7 @@ Raw-byte snapshots compare the previous map writer and the generated writer.
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library readiness response structs remain hand-written in
-  `daemon/internal/library`; library scan/import models and remaining response
-  envelopes also await migration. The existing fixture/schema checks still cover
-  them. `LibraryReadiness` has schema-only
-  properties and different Go representations for repairs and possible sources.
-  Migrating these requires preserving those existing wire differences explicitly.
+- Library scan/import models and remaining response envelopes await migration.
 - Other definitions (estimates, operations descriptions, rerun,
   working-copy lists and variant pages) remain in their existing writers.
 - Request definitions included in the shared schema are not response models:
@@ -231,3 +227,40 @@ The five previously schema-only fields are optional pointers with omitempty:
 y_sex_evidence, sex_pending, sex_refreshing, person_sources_complete and active_job.
 Nil leaves existing scanner output unchanged; explicit false remains available
 for future producer values. Clone retains independent pointer values.
+
+
+### LibraryReadiness audit and compatibility decision (#2839, Q49)
+
+`daemon/internal/library/responses_generated.go` owns `LibraryReadiness`. Like
+LibraryFile, it is a native producer validated at test time, not an object-only
+preflight bridge. scanner.go emits index state/blockers, variant checks, quick
+repair flags, coordinate sorting and repair hints; vcf_readiness.go supplies
+possible source names. Python library_catalog.catalog_readiness emits only
+catalog_reference and reference_download_bytes, with the documented enum and an
+integer size. The native scanner does not currently set these latter two fields;
+new optional pointers omit nil and retain explicit zero. Both real producers are
+validated against the closed schema in contract tests. A real native GET response
+with a compression repair also validates each repair against RepairHint.
+
+The generator retains native field order and omitempty, including the existing
+PossibleSources Go name. Its explicit Repairs []any representation override is
+necessary because RepairHint remains open: schema-valid nested extra properties
+must not disappear through a typed closed record. That override asserts the
+schema still references RepairHint and fails generation if the shape changes.
+RepairHint closure is outside this family. Native map-backed repair bytes, nested
+extras/nulls, false params and empty-list omission are checked against the former
+readiness writer in raw-byte snapshots.
+
+Current and shipped Next library.ts readers (v0.15.0, v0.16.0, v0.17.0, v0.17.2)
+retain the readiness envelope. FileRow, FixReview and repair-plan.ts use index,
+variant/blocker, quick repair flags, possible sources and repairs (op/path/params).
+The separate Tools multi-sources.ts/context.ts paths use index and
+coordinate_sorted. Guided readers and person-sex-detect use the same fields and
+catalog_reference. No audited shipped reader requires an unknown readiness
+property. Historical complete reader sources are in the local readiness audit.
+
+**Decision:** close LibraryReadiness alone under owner-approved Q49. Previously
+schema-valid unknown envelope properties now fail development-time validation;
+there is no new runtime validation gate or JSON adapter. Requiredness, enums,
+nullable behavior (optional non-null values), nested RepairHint openness and
+native producer output remain unchanged. This does not complete #2839.
