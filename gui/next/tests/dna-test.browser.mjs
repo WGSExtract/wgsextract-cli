@@ -193,7 +193,7 @@ test(
   }
 );
 
-test("#2907: matrix reference-data help is keyboard accessible without inline readiness notes", async (t) => {
+test("#2907: matrix data note is keyboard accessible and missing targets stay inline", async (t) => {
   const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
   const page = await openPage(t);
   let targetsMissing = false;
@@ -204,13 +204,14 @@ test("#2907: matrix reference-data help is keyboard accessible without inline re
   });
   await page.goto(`${url}/next/task/microarray`);
   const matrix = page.getByRole("group", { name: "Which formats do you need?" });
-  const help = matrix.getByRole("button", { name: "Reference data", exact: true });
+  const help = matrix.getByRole("button", { name: "About reference data", exact: true });
   const referenceLink = matrix.locator(".matrix-toolbar").getByRole("link", { name: "Reference data", exact: true });
   const tooltip = page.getByRole("tooltip");
   await matrix.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
   assert.equal(await matrix.getByText(/Uses installed microarray target and AADR reference data/).count(), 0);
   assert.equal(await referenceLink.getAttribute("href"), "/next/references/data");
-  await mkdir(fileURLToPath(new URL("../../../out/ann8c0/", import.meta.url)), { recursive: true });
+  const helpBounds = await help.boundingBox();
+  assert.ok(helpBounds.width >= 44 && helpBounds.height >= 44, "Reference-data help has a 44px target");
   for (const theme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: theme });
     await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
@@ -218,10 +219,6 @@ test("#2907: matrix reference-data help is keyboard accessible without inline re
     await tooltip.getByText(/Uses installed microarray target and AADR reference data/).waitFor();
     assert.equal(await help.getAttribute("aria-expanded"), "true");
     assert.equal(await help.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
-    await page.screenshot({
-      path: fileURLToPath(new URL(`../../../out/ann8c0/readiness-${theme}.png`, import.meta.url)),
-      animations: "disabled",
-    });
     await help.press("Escape");
     await tooltip.waitFor({ state: "hidden" });
     assert.equal(await help.getAttribute("aria-expanded"), "false");
@@ -232,9 +229,16 @@ test("#2907: matrix reference-data help is keyboard accessible without inline re
   targetsMissing = true;
   await page.reload();
   await matrix.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
-  assert.equal(await matrix.getByText(/Microarray target data is missing/).count(), 0);
+  const missingTargets = matrix.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
+  await missingTargets.waitFor();
+  assert.equal(await missingTargets.isVisible(), true);
+  assert.equal(
+    await missingTargets.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
+    "/next/references/data"
+  );
   await help.focus();
-  await tooltip.getByText(/Microarray target data is missing/).waitFor();
+  await tooltip.getByText(/Uses installed microarray target and AADR reference data/).waitFor();
+  assert.equal(await tooltip.getByText(/Microarray target data is missing/).count(), 0);
   assert.equal(await help.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
   await help.press("Escape");
   await help.press("Tab");
@@ -502,14 +506,9 @@ test(
     });
 
     await page.goto(`${url}/next/task/microarray`);
-    const referenceHelp = page.getByRole("button", { name: "Reference data", exact: true });
-    await referenceHelp.focus();
-    await page
-      .getByRole("tooltip")
-      .getByText(/Microarray target data is missing/)
-      .waitFor();
-    await referenceHelp.press("Escape");
-    const refLink = page.getByRole("link", { name: "Reference data" }).first();
+    const missingTargets = page.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
+    await missingTargets.waitFor();
+    const refLink = missingTargets.getByRole("link", { name: "Reference data", exact: true });
     assert.equal(await refLink.getAttribute("href"), "/next/references/data");
 
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
@@ -749,10 +748,8 @@ test(
     await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/shared-jobs.vcf.gz");
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const referenceHelp = page.getByRole("button", { name: "Reference data", exact: true });
-    const missingTargets = page.getByRole("tooltip").getByText(/Microarray target data is missing/);
+    const missingTargets = page.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
     const run = page.getByRole("button", { name: "Make the files" });
-    await referenceHelp.focus();
     await missingTargets.waitFor();
     assert.equal(await aadr2m.isDisabled(), true);
     await page.getByText("Missing microarray targets.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
@@ -771,7 +768,6 @@ test(
     await page.waitForURL(/\/next\/task\/microarray$/);
 
     // Mount-time read still sees AADR missing while the job is running.
-    await referenceHelp.focus();
     await missingTargets.waitFor();
     assert.equal(await aadr2m.isDisabled(), true);
 

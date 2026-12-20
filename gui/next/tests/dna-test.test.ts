@@ -99,10 +99,8 @@ test("#2692: 23andMe v2 is labeled v2 (Build 36) and non-GRCh37 footnotes match 
   assert.equal(actualFootnotes.selfdecode, "build38");
 });
 
-test("#2907: Select recommended selects exactly the formats marked recommended in the matrix", () => {
-  const recommended = microarrayFormatSpecs
-    .filter((spec) => "recommended" in spec && spec.recommended)
-    .map((spec) => spec.id);
+test("#2907: Select recommended selects exactly CombinedKit v5, 23andMe v5 and v3+v5", () => {
+  const recommended = ["all", "23andme_v5", "23andme_v35"];
   for (const aadr2mInstalled of [false, true]) {
     assert.deepEqual(presetSelection("recommended", { aadr2mInstalled }), recommended);
   }

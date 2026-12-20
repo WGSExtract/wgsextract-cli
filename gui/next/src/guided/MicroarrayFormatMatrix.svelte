@@ -53,13 +53,6 @@
   const localResources = untrack(() => resources ?? sharedMicroarrayResources()) ?? useMicroarrayResources();
   const activeResources = $derived(resources ?? localResources);
   const aadr2mInstalled = $derived(activeResources.aadr2mInstalled);
-  const readinessNote = $derived(
-    activeResources.targetsMissing
-      ? message("next.ui.guided.dnaTest.microarray-targets-missing")
-      : showOfflineLink
-        ? message("next.ui.guided.dnaTest.local-reference-data-note")
-        : undefined
-  );
   const sections = $derived(microarrayMatrixSections());
   const selectedSet = $derived(new Set(selected.map(normalizeFormatKey)));
   const omissionNote = $derived(
@@ -92,11 +85,15 @@
         {message("next.ui.guided.dnaTest.select-none")}
       </button>
     </div>
-    {#if readinessNote}
+    {#if showOfflineLink}
       <div class="matrix-reference-help">
-        <TermLink mode="tooltip" term="reference" definition={readinessNote}>
+        <TermLink
+          mode="tooltip"
+          term="reference"
+          definition={message("next.ui.guided.dnaTest.local-reference-data-note")}
+        >
           <span aria-hidden="true">?</span>
-          <span class="visually-hidden">{message("next.ui.tools.referenceReadiness.reference-data")}</span>
+          <span class="visually-hidden">{message("next.ui.guided.dnaTest.about-reference-data")}</span>
         </TermLink>
         <a class="ui-button" data-kind="quiet" data-size="small" href="/next/references/data">
           {message("next.ui.tools.referenceReadiness.reference-data")}
@@ -249,6 +246,13 @@
     <span aria-hidden="true">†</span> <span id={`${id}-build38`}>{message("next.ui.guided.dnaTest.build-38")}</span>.
     {message("next.ui.guided.dnaTest.build-omitted")}
   </p>
+
+  {#if activeResources.targetsMissing}
+    <p class="matrix-readiness" role="status">
+      {message("next.ui.guided.dnaTest.microarray-targets-missing")}
+      <a href="/next/references/data">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
+    </p>
+  {/if}
 </div>
 
 {#if activeResources.disclosure}
@@ -286,6 +290,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+  .matrix-reference-help :global(button.term-link) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
   }
   .format-categories {
     overflow: clip;
@@ -416,7 +427,8 @@
     padding: 0 14px 8px;
   }
   .combined-kit-note,
-  .matrix-footnotes {
+  .matrix-footnotes,
+  .matrix-readiness {
     margin: 0;
     font-size: 12px;
     color: var(--c-text-2);
