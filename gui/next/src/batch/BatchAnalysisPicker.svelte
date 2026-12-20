@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { tick } from "svelte";
   import { message } from "../locale.ts";
   import type { Job } from "../jobs/api.ts";
   import type { Person } from "../library.ts";
@@ -26,7 +26,7 @@
     confirm: (plan: BatchPlan, opener: HTMLElement) => void;
     initiallyOpen?: boolean;
   } = $props();
-  let open = $state(untrack(() => initiallyOpen));
+  let open = $state(false);
   let op = $state("");
   let selected = $state.raw<PickedSource[]>([]);
   let rerun = $state(false);
@@ -58,6 +58,10 @@
     minimum: 1,
     oneFilePerPerson: true,
   };
+
+  $effect(() => {
+    if (initiallyOpen) open = true;
+  });
 
   $effect(() => () => controller?.abort());
 

@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { fileURLToPath } from "node:url";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -419,7 +420,10 @@ test("#2890: Library groups New person in the toolbar above storage at desktop a
       "Closing returns focus to the toolbar action"
     );
     await assertMainFits(page);
-    await page.screenshot({ path: new URL(`library-toolbar-${width}.png`, output).pathname, animations: "disabled" });
+    await page.screenshot({
+      path: fileURLToPath(new URL(`library-toolbar-${width}.png`, output)),
+      animations: "disabled",
+    });
   }
 });
 

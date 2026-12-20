@@ -23,7 +23,9 @@
   } = $props();
 </script>
 
-<BatchAnalysisPicker {people} {jobs} busy={batch.busy} reserved={batch.isReserved} {confirm} {initiallyOpen} />
+{#if people.length}
+  <BatchAnalysisPicker {people} {jobs} busy={batch.busy} reserved={batch.isReserved} {confirm} {initiallyOpen} />
+{/if}
 {#if batch.progress}
   <aside class="notice">
     <strong role="status">{batch.progress.label}</strong>

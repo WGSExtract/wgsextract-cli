@@ -73,10 +73,46 @@ test("#2890: Library has no batch panel; Tasks keeps selection and old links", {
     await assertMainFits(page);
     await page.screenshot({ path: `${output}/tasks-batch-${width}.png`, animations: "disabled" });
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
   for (const hash of ["batch-analysis", "library-batch-operation"]) {
     await page.goto(`${url}/next/#${hash}`);
     await page.waitForURL(`${url}/next/tasks?batch=1`);
     await page.getByLabel("Analysis", { exact: true }).waitFor();
     assert.equal(await page.locator(".batch-analysis-panel").count(), 1);
+
+    // Tasks-to-Tasks navigation reuses the picker; Back must reopen the legacy request.
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
+    await page.waitForURL(`${url}/next/tasks`);
+    await page
+      .getByRole("region", { name: "Batch analysis", exact: true })
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Run for several people…", exact: true }).waitFor();
+    await page.goBack();
+    await page.waitForURL(`${url}/next/tasks?batch=1`);
+    await page.getByLabel("Analysis", { exact: true }).waitFor();
+    assert.equal(await page.locator(".batch-analysis-panel").count(), 1);
+  }
+});
+
+test("#2890: Tasks does not offer batch analysis in an editable empty Library", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route(`${url}/v1/library?include_unlisted=1`, (route) =>
+    route.fulfill({ json: { version: "fixture", people: [], unassigned: [] } })
+  );
+  await page.goto(`${url}/next/`);
+  await page.getByRole("button", { name: "New person", exact: true }).waitFor();
+  for (const query of ["", "?batch=1"]) {
+    await page.locator("nav.sidebar").getByRole("link", { name: "Tasks", exact: true }).click();
+    await page.waitForURL(`${url}/next/tasks`);
+    if (query) await page.goto(`${url}/next/tasks${query}`);
+    await page.getByRole("heading", { name: "Tasks", exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Run for several people…", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("region", { name: "Batch analysis", exact: true }).count(), 0);
   }
 });
