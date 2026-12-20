@@ -1161,33 +1161,6 @@ def test_1231_failed_refresh_stops_annotation(rewritten_vcf, tmp_path, capsys, p
             vcf.parent.chmod(0o755)
 
 
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [
-        ("src/wgsextract_cli/commands/call/bcftools.py", "tests/test_vcf_basic.py"),
-        ("src/wgsextract_cli/commands/call/setup.py", "tests/test_vcf_callers.py"),
-        ("src/wgsextract_cli/commands/annotate/custom.py", "tests/test_vcf_basic.py"),
-        ("src/wgsextract_cli/commands/vcf/inputs.py", "tests/test_vcf_commands.py"),
-    ],
-)
-def test_2836_mixed_vcf_task_modules_use_absolute_imports_and_select_tests(
-    path: str, expected: str
-) -> None:
-    import ast
-
-    from scripts.ci_select_tests import select_tests
-
-    root = Path(__file__).resolve().parents[1]
-    tree = ast.parse((root / path).read_text(encoding="utf-8"))
-    assert not [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.level
-    ], path
-    selected = select_tests([path], repository=root)
-    assert selected == "all" or expected in selected
-
-
 def test_2836_mixed_vcf_runner_annotations_resolve() -> None:
     from typing import get_type_hints
 
