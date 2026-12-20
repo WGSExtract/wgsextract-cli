@@ -953,7 +953,9 @@ _2783_GROUPS = 343_750_000_000
 _2783_INDEX = 7_200  # 2.4 bytes per base of the 3,000-base reference
 _2783_SPILL = 326_249_195_520
 _2783_CHUNK_SPILL = 164_249_195_520
-_2783_GROUP_SPILL = 217_499_463_680  # the largest group's 2/3 of the spills
+# #2898: the largest group's 2/3 of the input sorts with the whole merge
+# allowance, which doesn't shrink with the group.
+_2783_GROUP_SPILL = 218_249_195_520
 # chr1's group holds 2/3 of the input, chr2's 1/3, the unplaced reads none.
 _2783_PLAN = ChunkPlan(
     [], [54_000_000_000] * 2, {"chr1": 72_000_000_000, "chr2": 36_000_000_000}
@@ -1065,3 +1067,43 @@ def test_long_read_new_alignment_uses_the_long_read_index_allowance_2870(tmp_pat
     _, short_read = new_alignment(out, output, atomic=False)
     assert long_read.bytes == long_read_index_bytes(output) == 6 * 10**6
     assert short_read.bytes == alignment_index_bytes(output) == 3 * 10**7
+
+
+# #2838's largest level-1 group held 369,774,049 of 3,188,073,744 group bytes
+# (saved group sizes; its plan.contigs wasn't archived, so the input share is
+# approximated by the group share). Each contig here is a group of its own.
+_2898_LARGEST_GROUP = 369_774_049
+_2898_PLAN = ChunkPlan(
+    [],
+    [1],
+    {
+        "c0": _2898_LARGEST_GROUP,
+        **{f"c{n}": (3_188_073_744 - _2898_LARGEST_GROUP) // 9 for n in range(1, 10)},
+    },
+)
+
+
+@pytest.mark.parametrize(
+    ("input_name", "input_bytes"),
+    [("slice.bam", 2_080_508_963), ("slice.cram", 1_150_647_117)],
+)
+def test_2898_assembly_reserves_the_measured_largest_group_spill(
+    tmp_path, monkeypatch, input_name, input_bytes
+):
+    # #2838 source: wt-2838-final/out/2838/representative/assemble-disk.json
+    # and comparison.json: 547,480,474 B of assembly spills (50 ms samples,
+    # samtools sort -@1 -m16M). Scaling the whole slice's spill, merge
+    # allowance included, by the group's share reserved about 0.44-0.45 GB.
+    source = tmp_path / input_name
+    source.touch()
+    Volumes(monkeypatch).sizes[source] = input_bytes
+    _, (_, assembly_spill) = realign_resources._long_read_disk(
+        str(source),
+        output_format="BAM",
+        threads="1",
+        memory="16M",
+        plan=_2898_PLAN,
+        sequences=[(f"c{n}", 100) for n in range(10)],
+    ).chunk_phases
+    measured = 547_480_474
+    assert measured <= assembly_spill <= measured * 3 // 2
