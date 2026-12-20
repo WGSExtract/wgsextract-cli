@@ -140,17 +140,21 @@ def _long_read_disk(
 ) -> _LongReadDisk:
     amount, unit = parse_memory(memory)
     sort_buffer = int(threads) * amount * (GIB if unit == "G" else 1024**2)
-    disk = long_read_disk(
-        input_path, input_size(input_path), output_format, sort_buffer
-    )
+    size = input_size(input_path)
+    disk = long_read_disk(input_path, size, output_format, sort_buffer)
     spill, output_peak = disk.spill, disk.output
     phases: tuple[tuple[int, int], ...] = ()
     if plan:
         chunk = long_read_disk(input_path, max(plan.sizes), output_format, sort_buffer)
+
+        def group_spill(share: float) -> int:
+            group = math.ceil(size * share)
+            return long_read_disk(input_path, group, output_format, sort_buffer).spill
+
         phases = chunked_disk_phases(
             disk.output,
             disk.chunk_groups,
-            disk.spill,
+            group_spill,
             chunk.spill,
             plan,
             sequences or [],

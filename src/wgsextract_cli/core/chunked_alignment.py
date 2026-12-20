@@ -245,14 +245,14 @@ def output_groups(contigs: Sequence[tuple[str, int]]) -> list[Chunk]:
 def chunked_disk(
     output_bytes: int,
     group_bytes: int,
-    spill_bytes: int,
+    group_spill: Callable[[float], int],
     chunk_spill_bytes: int,
     plan: ChunkPlan,
     reference: Sequence[tuple[str, int]],
 ) -> tuple[int, int]:
     """Peak bytes on the output and scratch volumes, respectively."""
     aligning, assembling = chunked_disk_phases(
-        output_bytes, group_bytes, spill_bytes, chunk_spill_bytes, plan, reference
+        output_bytes, group_bytes, group_spill, chunk_spill_bytes, plan, reference
     )
     return max(aligning[0], assembling[0]), max(aligning[1], assembling[1])
 
@@ -260,7 +260,7 @@ def chunked_disk(
 def chunked_disk_phases(
     output_bytes: int,
     group_bytes: int,
-    spill_bytes: int,
+    group_spill: Callable[[float], int],
     chunk_spill_bytes: int,
     plan: ChunkPlan,
     reference: Sequence[tuple[str, int]],
@@ -272,7 +272,10 @@ def chunked_disk_phases(
     groups and minimap2 index. Assembly sorts one group at a time into the
     final format beside the rest: it peaks merging the first group, with
     every group still on disk, or appending the last, with the whole output.
-    The scratch is one chunk's or one group's sort.
+    The scratch is one chunk's or one group's sort: ``group_spill`` gives
+    the sort spill of a group holding a share of the input. #2898: the sort's
+    merge allowance doesn't shrink with the group, so scaling the whole
+    input's spill by the share under-reserved the largest group.
 
     A group's share of the output is its contigs' share of the input when
     the input names the reference's contigs. Otherwise (``1`` realigned to
@@ -303,7 +306,7 @@ def chunked_disk_phases(
     )
     return (
         (math.ceil(group_bytes + 2.4 * bases), chunk_spill_bytes),
-        (math.ceil(assembling), math.ceil(spill_bytes * share)),
+        (math.ceil(assembling), group_spill(share)),
     )
 
 
