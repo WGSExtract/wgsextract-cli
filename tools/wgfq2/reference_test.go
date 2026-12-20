@@ -7,9 +7,12 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -104,6 +107,58 @@ func TestReferenceNamesBoundedMemory(t *testing.T) {
 	}
 	if !bytes.Equal(want.Sum(nil), r.id[:]) {
 		t.Fatal("identity changed")
+	}
+}
+
+// Contig digests run on GOMAXPROCS workers. The reference ID and every
+// archive byte must not depend on that count.
+func TestDeterministicAcrossWorkers(t *testing.T) {
+	rng := rand.New(rand.NewPCG(14, 3))
+	var fa strings.Builder
+	var mates [2]strings.Builder
+	for c := range 40 {
+		contig := make([]byte, 1500+37*c)
+		for i := range contig {
+			contig[i] = "ACGT"[rng.IntN(4)]
+		}
+		fmt.Fprintf(&fa, ">c%d desc\n", c)
+		for i := 0; i < len(contig); i += 61 {
+			fmt.Fprintf(&fa, "%s\n", contig[i:min(i+61, len(contig))])
+		}
+		for range 10 {
+			start := rng.IntN(len(contig) - 400)
+			r1 := bytes.Clone(contig[start : start+120])
+			r2 := append(bytes.Clone(contig[start+250:start+300]), contig[start+303:start+373]...)
+			reverseComplement(r2)
+			r1[rng.IntN(120)] = 'N'
+			for m, seq := range [][]byte{r1, r2} {
+				fmt.Fprintf(&mates[m], "@c%d:%d/%d\n%s\n+\n%s\n", c, start, m+1, seq, strings.Repeat("F", len(seq)))
+			}
+		}
+	}
+	path := fasta(t, fa.String())
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
+	var id [32]byte
+	var want []byte
+	for _, procs := range []int{1, 2, 4} {
+		runtime.GOMAXPROCS(procs)
+		ref, err := openReference(path, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := archive(t, ref, mates[0].String(), mates[1].String())
+		ref.file.Close()
+		if want == nil {
+			id, want = ref.id, data
+			continue
+		}
+		if ref.id != id || !bytes.Equal(data, want) {
+			t.Fatalf("GOMAXPROCS=%d: reference ID %x, %d archive bytes; want %x, %d", procs, ref.id, len(data), id, len(want))
+		}
+	}
+	frame := want[len(magic)+2+32:]
+	if b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, testRef(t, fa.String(), false), nCols); err != nil || b.opts&mappedBases == 0 || b.cols[shifts].size == 0 {
+		t.Fatalf("fixture missed mapped or gapped reads: %v", err)
 	}
 }
 
