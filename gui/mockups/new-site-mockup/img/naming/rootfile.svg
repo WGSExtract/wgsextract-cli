@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-label="Rootfile app icon"><rect width="64" height="64" rx="14" fill="#23412c"/><g color="#f2f5ec"><g fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+<path d="M18 37V9h18l10 10v18z"/><path d="M36 9v10h10"/>
+<path d="M32 37v18"/><path d="M24 37c0 8-4 12-10 16"/><path d="M40 37c0 8 4 12 10 16"/>
+<path d="M32 47c-3 0-5 2-6 5" stroke-width="3.5"/><path d="M32 47c3 0 5 2 6 5" stroke-width="3.5"/></g></g></svg>
