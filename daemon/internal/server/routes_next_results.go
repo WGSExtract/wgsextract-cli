@@ -552,9 +552,6 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 		return
 	}
 
-	releaseReader := s.acquireResultReader(ws.generation)
-	defer releaseReader()
-
 	snap, err := ws.nativeJobs.Get(jobID)
 	if err != nil {
 		writeJobsError(w, err, jobServerErrorShape)

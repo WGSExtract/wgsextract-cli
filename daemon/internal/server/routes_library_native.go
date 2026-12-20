@@ -1326,9 +1326,6 @@ func (s *Server) handleNativePersonPhotoRead(
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
 		return
 	}
-	releaseReader := s.acquireResultReader(ws.generation)
-	defer releaseReader()
-
 	var jobEpoch uint64
 	if ws.nativeJobs != nil {
 		jobEpoch = ws.nativeJobs.FinishedGeneration()
@@ -1462,9 +1459,6 @@ func (s *Server) handleNativePersonPhotoUpload(
 		writeHTTPError(w, herr, jobServerErrorShape)
 		return
 	}
-	releaseReader := s.acquireResultReader(ws.generation)
-	defer releaseReader()
-
 	avatar, err := lib.UploadPersonPhoto(r.Context(), personID, data)
 	if err != nil {
 		s.writeNativeLibraryError(w, r, err, jobServerErrorShape)
@@ -1495,9 +1489,6 @@ func (s *Server) handleNativePersonPhotoDelete(
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, jobServerErrorShape)
 		return
 	}
-	releaseReader := s.acquireResultReader(ws.generation)
-	defer releaseReader()
-
 	removed, nextAvatar, err := lib.DeletePersonPhoto(r.Context(), personID)
 	if err != nil {
 		s.writeNativeLibraryError(w, r, err, jobServerErrorShape)
