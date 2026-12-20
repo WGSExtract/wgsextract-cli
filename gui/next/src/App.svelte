@@ -665,6 +665,17 @@
     }
   }
 
+  function redirectLegacyBatchHash(): boolean {
+    if (
+      parseRoute(routeFromLocation(location.pathname, location.search)).isLibrary &&
+      ["#batch-analysis", "#library-batch-operation"].includes(location.hash)
+    ) {
+      navigate("tasks?batch=1", { replace: true });
+      return true;
+    }
+    return false;
+  }
+
   function redirectLegacyReportIssueHash(): boolean {
     if (
       typeof location !== "undefined" &&
@@ -691,7 +702,7 @@
       systemDark = systemTheme.matches;
     };
     const onHashChange = () => {
-      redirectLegacyReportIssueHash();
+      if (!redirectLegacyBatchHash()) redirectLegacyReportIssueHash();
     };
     const stopRouter = installRouter(({ route: next, fromPopState, state }) => {
       if (parsed.isLibrary && !viewerEntry) libraryScroll = main.scrollTop;
@@ -699,7 +710,7 @@
       viewerOpener = undefined;
       dismissEditor();
       fixes = undefined;
-      if (redirectLegacyReportIssueHash()) return;
+      if (redirectLegacyBatchHash() || redirectLegacyReportIssueHash()) return;
       learnTraversal = fromPopState && learnHistory(state).learnVisit?.path === currentPath();
       const returning = dependency?.from === next || resolved.canonicalDependencyFrom === next;
       fragment = next;
@@ -725,7 +736,7 @@
         });
     });
     fragment = routeFromLocation(location.pathname, location.search);
-    redirectLegacyReportIssueHash();
+    if (!redirectLegacyBatchHash()) redirectLegacyReportIssueHash();
     window.addEventListener("hashchange", onHashChange);
     systemTheme.addEventListener("change", changeTheme);
     const aboutEvent = "wgsextract-gui-show-about";
@@ -944,6 +955,8 @@
                   batch: callerBatch,
                   confirmBatch: batchReview.open,
                 }}
+                {batch}
+                confirmAnalysis={installed && canEdit ? batchReview.open : undefined}
                 guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
               />
             {/snippet}
@@ -1141,7 +1154,6 @@
                 {quickFix}
                 {batch}
                 openViewer={installed && !remote ? openViewer : undefined}
-                confirmAnalysis={installed && canEdit ? batchReview.open : undefined}
                 unlist={canEdit ? unlist : undefined}
                 restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
                 createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}

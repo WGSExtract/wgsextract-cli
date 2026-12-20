@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { message } from "../locale.ts";
   import type { Job } from "../jobs/api.ts";
   import type { Person } from "../library.ts";
@@ -17,14 +17,16 @@
     busy,
     reserved,
     confirm,
+    initiallyOpen = false,
   }: {
     people: Person[];
     jobs: ReadonlyMap<string, Job>;
     busy: boolean;
     reserved: (id: string) => boolean;
     confirm: (plan: BatchPlan, opener: HTMLElement) => void;
+    initiallyOpen?: boolean;
   } = $props();
-  let open = $state(false);
+  let open = $state(untrack(() => initiallyOpen));
   let op = $state("");
   let selected = $state.raw<PickedSource[]>([]);
   let rerun = $state(false);
@@ -97,9 +99,9 @@
     <div class="sheet sheet-pad batch-analysis-panel">
       <h2>{message("next.batch.title")}</h2>
       <div class="analysis">
-        <label for="library-batch-operation"><strong>{t.analysis}</strong></label>
+        <label for="batch-operation"><strong>{t.analysis}</strong></label>
         <select
-          id="library-batch-operation"
+          id="batch-operation"
           class="tool-input"
           bind:this={select}
           value={op}

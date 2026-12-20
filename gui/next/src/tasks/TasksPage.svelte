@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { ChevronRight, Search, Users } from "@lucide/svelte";
   import Avatar from "../components/Avatar.svelte";
   import type { Person } from "../library.ts";
@@ -11,7 +12,7 @@
   import { taskSearchText } from "./task-tools.ts";
   import { taskText as t } from "./text.ts";
 
-  let { person }: { person?: Person } = $props();
+  let { person, batchTasks }: { person?: Person; batchTasks?: Snippet } = $props();
   let search = $state("");
   const kinds = $derived(person?.files.map(({ tag }) => tag) ?? []);
   const scoped = $derived(person ? tasks.filter((entry) => taskFits(entry, kinds)) : tasks);
@@ -29,6 +30,8 @@
     <p>{person ? t.personIntro : t.intro}</p>
   </div>
 </header>
+
+{@render batchTasks?.()}
 
 <label class="task-search">
   <Search size={16} aria-hidden="true" />
