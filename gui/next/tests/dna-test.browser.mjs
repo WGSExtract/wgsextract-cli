@@ -219,6 +219,7 @@ test(
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox").count(), 34);
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 3);
+    assert.equal(await matrix.getByText(/^Recommended:/).count(), 0); // #2907: recommendations are shown by the preset selection.
     assert.equal(await matrix.getByRole("region").count(), 0);
     const wgse = matrix.getByRole("group", { name: "WGSE", exact: true });
     await wgse.waitFor();

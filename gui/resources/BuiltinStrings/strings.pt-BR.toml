@@ -5729,7 +5729,6 @@
 "next.ui.guided.dnaTest.open-jobs" = "Abrir Trabalhos"  # i18n-source-hash:46636a90
 "next.ui.guided.dnaTest.output-preview" = "Visualização do resultado"  # i18n-source-hash:26e3c9dc
 "next.ui.guided.dnaTest.preset-controls" = "Predefinições de seleção de formatos"  # i18n-source-hash:67cf4653
-"next.ui.guided.dnaTest.recommended-summary" = "Recomendados: %{formats}"  # i18n-source-hash:d99466c0
 "next.ui.guided.dnaTest.reference-fasta" = "Referência FASTA"  # i18n-source-hash:3ebd4053
 "next.ui.guided.dnaTest.required-for-multi-sample-files" = "Necessário para arquivos multi-amostra"  # i18n-source-hash:423db8b9
 "next.ui.guided.dnaTest.resend-export" = "Reenviar exportação"  # i18n-source-hash:fd85dde1

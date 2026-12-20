@@ -21,7 +21,7 @@ import {
   unavailableFormats,
   type DnaOptions,
 } from "../src/guided/dna-test.ts";
-import { combinedKitOmission, recommendedMicroarraySummary } from "../src/guided/microarray-formats.ts";
+import { combinedKitOmission } from "../src/guided/microarray-formats.ts";
 
 const options: DnaOptions = {
   input: "/samples/input.vcf.gz",
@@ -99,8 +99,13 @@ test("#2692: 23andMe v2 is labeled v2 (Build 36) and non-GRCh37 footnotes match 
   assert.equal(actualFootnotes.selfdecode, "build38");
 });
 
-test("recommendedMicroarraySummary names the recommended formats in preset order", () => {
-  assert.equal(recommendedMicroarraySummary(), "Recommended: CombinedKit v5, 23andMe · v5, and 23andMe · v3+v5");
+test("#2907: Select recommended selects exactly the formats marked recommended in the matrix", () => {
+  const recommended = microarrayFormatSpecs
+    .filter((spec) => "recommended" in spec && spec.recommended)
+    .map((spec) => spec.id);
+  for (const aadr2mInstalled of [false, true]) {
+    assert.deepEqual(presetSelection("recommended", { aadr2mInstalled }), recommended);
+  }
 });
 
 test("#2526: combinedKitOmission uses the matching estimate and qualifies unknown retention", () => {

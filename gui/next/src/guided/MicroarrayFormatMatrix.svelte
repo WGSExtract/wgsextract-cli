@@ -10,7 +10,6 @@
     microarrayMatrixSections,
     normalizeFormatKey,
     presetSelection,
-    recommendedMicroarraySummary,
     combinedKitOmission,
     type FormatPreset,
   } from "./microarray-formats.ts";
@@ -85,7 +84,6 @@
         {message("next.ui.guided.dnaTest.select-none")}
       </button>
     </div>
-    <small class="matrix-recommended-note">{recommendedMicroarraySummary()}</small>
   </div>
 
   <div class="sheet format-categories">
@@ -276,10 +274,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-  .matrix-recommended-note {
-    color: var(--c-text-2);
-    font-size: 12px;
   }
   .format-categories {
     overflow: clip;
