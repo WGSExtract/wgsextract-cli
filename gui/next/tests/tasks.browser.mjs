@@ -1553,6 +1553,10 @@ test(
     assert.equal(await main.getByRole("menuitem", { name: "Choose photo…", exact: true }).count(), 0);
     await photoMenu.click();
     await main.getByRole("menuitem", { name: "Choose photo…", exact: true }).waitFor();
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".person-avatar-block .action-menu > summary")?.getAttribute("aria-expanded") === "true"
+    );
     assert.equal(await photoMenu.getAttribute("aria-expanded"), "true");
     await page.keyboard.press("Escape");
     await page.waitForFunction(
