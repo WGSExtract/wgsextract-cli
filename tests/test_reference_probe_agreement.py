@@ -53,10 +53,7 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.bounded import ProbedReference
 from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.ref_library.resolver import (
-    DEFAULT_LIBRARY_OPERATIONS,
-    ReferenceLibrary,
-)
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
@@ -443,8 +440,6 @@ def _shared_problems(
 ) -> list[str]:
     """Preflight's generic probe against a worker's ``ReferenceLibrary``."""
     problems = []
-    if layout.ref_mode == "unconfigured" and worker:
-        problems.append(f"the worker used the default library: {worker}")
     # A buildless VCF's records may swap the FASTA preflight guessed and flagged.
     if str(generic.fasta or "") != (worker or "") and not (
         generic.unconfirmed or generic.needs_records
@@ -538,8 +533,8 @@ def _vcf_problems(
 def _run_info_problems(
     layout: _Layout, root: Path, bam: Path, header: str, ref: Path | None
 ) -> list[str]:
-    """inspect and qc coverage (#2859): unconfigured, they search the default
-    library; preflight and admission must find the FASTA their worker uses."""
+    """inspect and qc coverage (#2859): preflight and admission find the
+    FASTA their worker, ``run_info_reference``, uses."""
     guard = PathGuard([root])
     resolved = run_info_reference(
         str(ref) if ref else None, calculate_bam_md5(bam, header=header), header
@@ -547,7 +542,7 @@ def _run_info_problems(
     # run_info reads only a file; a --ref folder comes back when none matches.
     worker = resolved if resolved and Path(resolved).is_file() else None
     problems = []
-    for operation in sorted(DEFAULT_LIBRARY_OPERATIONS):
+    for operation in ("inspect", "qc/coverage"):
         with _preflight_bounds(layout.forbidden):
             probed = local_reference(ref, bam, header, guard, operation=operation)
         if str(probed.fasta or "") != (worker or "") and not (
@@ -602,8 +597,17 @@ def _seed_problems(
         *_admission_problems(layout, root, bam, ref, "reads/convert", (worker, source)),
         *_run_info_problems(layout, root, bam, header, ref),
     ]
-    if layout.ref_mode == "unconfigured" and source:
-        problems.append(f"base_args() used the default library: {source}")
+    if layout.ref_mode == "unconfigured":
+        # #2859: with no reference_library, every worker resolves from the
+        # default library `ref get` installs into, as if it were configured.
+        configured = ReferenceLibrary(
+            root / "share" / "reference",
+            calculate_bam_md5(bam),
+            input_path=bam,
+            skip_full_search=True,
+        ).fasta
+        if worker != configured:
+            problems.append(f"unconfigured worker {worker}, configured {configured}")
     # base_args() drops a FASTA whose .fai contradicts the input; preflight
     # reports that FASTA's mismatch instead.
     lengths = sequence_lengths(header)
