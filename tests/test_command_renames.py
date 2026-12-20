@@ -3723,6 +3723,7 @@ def test_2836_reference_dataset_imports_use_current_implementations() -> None:
     import ast
 
     moved_modules = ("acmg_data", "cytobands", "gtex", "regulatory")
+    moved_module_bytes = tuple(module.encode() for module in moved_modules)
     former_package = "wgsextract_cli.commands.ref"
     retired_references = tuple(
         reference.encode()
@@ -3745,9 +3746,16 @@ def test_2836_reference_dataset_imports_use_current_implementations() -> None:
             continue
         relative = os.fsdecode(name)
         path = ROOT / relative
-        if not path.is_file() or relative in compatibility_paths:
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            # Text lockfiles can contain source paths and must still be checked.
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
             continue
         text = path.read_bytes()
+        if not any(module in text for module in moved_module_bytes):
+            continue
         if path.suffix == ".py":
             for node in ast.walk(ast.parse(text, filename=relative)):
                 if isinstance(node, ast.ImportFrom) and node.module == former_package:
@@ -3760,6 +3768,30 @@ def test_2836_reference_dataset_imports_use_current_implementations() -> None:
         elif _is_allowed(relative) or b"\0" in text:
             continue
         assert all(retired not in text for retired in retired_references), path
+
+
+@pytest.mark.parametrize(
+    ("relative", "contents"),
+    [
+        ("scripts/unrelated.py", b"not valid Python !!!\n"),
+        ("docs/image.png", b"wgsextract_cli.commands.ref.gtex\n"),
+    ],
+)
+def test_2836_reference_dataset_guard_skips_non_candidates(
+    relative: str,
+    contents: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_bytes(contents)
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    monkeypatch.setattr(
+        f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+    )
+
+    test_2836_reference_dataset_imports_use_current_implementations()
 
 
 @pytest.mark.parametrize("module", ["acmg_data", "cytobands", "gtex", "regulatory"])
