@@ -189,3 +189,32 @@ use the data-resource implementations; parameter declarations and runtime
 annotation bindings are unchanged. Shared reference-library inventory,
 verification and removal support stays in its existing modules. The remaining
 `commands/ref/` work above excludes these four completed dataset moves.
+
+## Reference-genome boundary audit and split (part 18)
+
+The remaining `commands/ref/` row is not closed: `status.py` still mixes
+reference-genome and data-resource work. Catalog genome installation and removal
+now live in `commands/ref/genomes.py`; `library_commands.py`'s concrete runners
+are dataset operations, with only genome compatibility imports and access to the
+shared `_library` resolver remaining. No dataset runner or parameter declaration
+moves.
+
+| Module | Ownership evidence | Decision |
+| --- | --- | --- |
+| [`genomes.py`](../src/wgsextract_cli/commands/ref/genomes.py) | `run_get` and `run_remove` accept `RefGetParams` and `RefRemoveParams`; their helpers select catalog entries, try mirrors, record FASTA/sidecar outputs and remove a genome's files. | Own `ref get` and `ref remove`, extracted from `library_commands.py`. API calls and lazy CLI registration use this module. |
+| [`core_commands.py`](../src/wgsextract_cli/commands/ref/core_commands.py), [`dense_sa.py`](../src/wgsextract_cli/commands/ref/dense_sa.py) | Own reference FASTA index/check/list operations and optional dense suffix-array indexing. Listing also reports related annotation availability. | Retain reference task runners and their reference-processing helpers; no duplicate indexing or download implementation. |
+| [`library_commands.py`](../src/wgsextract_cli/commands/ref/library_commands.py) | Remaining concrete runners accept data get/check/remove parameters for AADR, ancestry, Somalier, lineage trees, imputation, yBrowse, gene maps, annotation resources, bootstrap and microarray targets. `_delete` and `_run_downloader` support those dataset operations. | Dataset implementations remain a later split into `commands/data_resources/`. Former genome functions and CLI handlers are import-only pickle lookups from `genomes.py`; they are not active dispatch targets. The shared `_library` resolver also has one definition in `genomes.py`, reused by dataset runners. |
+| [`managed_resources.py`](../src/wgsextract_cli/commands/ref/managed_resources.py), [`status.py`](../src/wgsextract_cli/commands/ref/status.py) | Inventory, byte accounting, bootstrap/annotation verification and status building report the shared reference library. `status.py` exposes both reference and data status builders. | Retain shared support for this slice. A later data-status split must keep the shared library reporting and verification mechanics rather than copy them. |
+| `mini_genome.py`, `needs.py`, `recheck.py` | Their parameter types and runners implement `library examples --test-genome`, `tools needs` and `data recheck`, respectively. | Task-owned runners remain later moves to library, tools and data-resource modules; their core download/readiness/release helpers are shared support, not reference-genome runners. |
+| `acmg_data.py`, `cytobands.py`, `gtex.py`, `regulatory.py` | Contain only former-definition imports from `commands/data_resources/`, completed in part 16. | Retain pickle compatibility lookups, not dataset implementations. |
+| [`__init__.py`](../src/wgsextract_cli/commands/ref/__init__.py) | Empty initializer, with no runtime imports or registration. | Retain the lightweight task package; this slice adds no package initializer. |
+
+The moved functions retain runtime annotations and former-module pickle
+resolution, covered by `test_task_parameter_pickle_compatibility`. No classes
+or module-level TypeVars were defined in the extracted block. The command tests
+and online-only checksum/planning tests patch the task-owned catalog bindings;
+`test_ci_selection` verifies those consumers follow the new literal source path.
+`test_command_renames` checks former-definition exports and scans Python and
+non-Python consumers while allowing the dataset implementations to remain.
+Public invocations, generated references, the Ruff ratchet, the phase guard and
+the one-time saved-name migration are unchanged.

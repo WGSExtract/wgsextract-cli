@@ -17,13 +17,11 @@ from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.ref import CLI_HELP
 
 cmd_check = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_check")
-cmd_get = command_handler("wgsextract_cli.commands.ref.library_commands", "cmd_get")
+cmd_get = command_handler("wgsextract_cli.commands.ref.genomes", "cmd_get")
 cmd_index = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_index")
 cmd_list = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_list")
 cmd_ref_status = command_handler("wgsextract_cli.commands.ref.status", "cmd_ref_status")
-cmd_remove = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_remove"
-)
+cmd_remove = command_handler("wgsextract_cli.commands.ref.genomes", "cmd_remove")
 Handler = Callable[[argparse.Namespace], None]
 
 

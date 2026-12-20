@@ -4196,3 +4196,18 @@ def test_2836_reference_dataset_modules_select_behavior_consumers(
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+def test_2836_reference_genome_split_selects_command_and_pickle_consumers() -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/ref/genomes.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert {
+        "tests/test_ref_commands.py",
+        "tests/test_logic.py",
+        "tests/test_reference_processing.py",
+        "tests/test_online_only_planning.py",
+        "tests/test_online_only_reference_checksums.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    } <= set(selected)

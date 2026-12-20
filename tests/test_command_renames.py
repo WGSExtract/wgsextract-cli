@@ -3848,3 +3848,206 @@ def test_2836_reference_dataset_guard_rejects_former_text_references(
     # which both PosixPath and WindowsPath reprs contain.
     with pytest.raises(AssertionError, match=re.escape(relative)):
         test_2836_reference_dataset_imports_use_current_implementations()
+
+
+def test_2836_reference_genome_former_definitions_are_import_only() -> None:
+    import ast
+
+    source = ROOT / "src/wgsextract_cli/commands/ref/library_commands.py"
+    moved = {
+        "_library",
+        "_record_genome",
+        "run_get",
+        "run_remove",
+        "_catalog_genome",
+        "_delete_genome",
+        "_install_from_mirrors",
+        "cmd_get",
+        "cmd_remove",
+    }
+    exports = set()
+    for node in ast.parse(source.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            assert node.name not in moved
+        elif isinstance(node, ast.ImportFrom) and node.module == "genomes":
+            assert node.level == 1
+            assert all(alias.name == alias.asname for alias in node.names)
+            exports.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Assign):
+            assert not any(
+                isinstance(target, ast.Name) and target.id in moved
+                for target in node.targets
+            )
+    assert exports == moved
+
+
+def test_2836_reference_genome_consumers_use_task_module() -> None:
+    """Scan Python imports and non-Python lazy targets without retiring datasets."""
+    import ast
+
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/ref/library_commands.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+        "tests/test_command_renames.py",
+    }
+    former = "wgsextract_cli.commands.ref.library_commands"
+    genome_names = {
+        "_library",
+        "_record_genome",
+        "run_get",
+        "run_remove",
+        "_catalog_genome",
+        "_delete_genome",
+        "_install_from_mirrors",
+        "cmd_get",
+        "cmd_remove",
+    }
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            relative in compatibility_paths
+            or not path.is_file()
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"library_commands" not in text or b"\0" in text:
+            continue
+        if path.suffix == ".py":
+            tree = ast.parse(text, filename=relative)
+            module_aliases = {"library_commands"}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    module = node.module
+                    if node.level:
+                        # Resolve relative imports from the consumer's package.
+                        package = relative.removeprefix("src/").split("/")[
+                            : -node.level
+                        ]
+                        module = ".".join(package + ([module] if module else []))
+                    if module == former:
+                        assert not any(a.name in genome_names for a in node.names), path
+                    elif module == "wgsextract_cli.commands.ref":
+                        module_aliases.update(
+                            a.asname or a.name
+                            for a in node.names
+                            if a.name == "library_commands"
+                        )
+                elif isinstance(node, ast.Import):
+                    module_aliases.update(
+                        a.asname for a in node.names if a.name == former and a.asname
+                    )
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                    if node.func.id == "command_handler" and node.args:
+                        assert not (
+                            isinstance(node.args[0], ast.Constant)
+                            and node.args[0].value == former
+                        ), path
+                elif isinstance(node, ast.Attribute):
+                    receiver = node.value
+                    parts = []
+                    while isinstance(receiver, ast.Attribute):
+                        parts.append(receiver.attr)
+                        receiver = receiver.value
+                    if isinstance(receiver, ast.Name):
+                        receiver_name = ".".join([receiver.id, *reversed(parts)])
+                        assert not (
+                            (receiver_name == former or receiver_name in module_aliases)
+                            and node.attr in genome_names
+                        ), path
+        elif not _is_allowed(relative):
+            assert not any(
+                (former + "." + symbol).encode() in text
+                or (former + ":" + symbol).encode() in text
+                for symbol in genome_names
+            ), path
+
+
+@pytest.mark.parametrize(
+    ("relative", "contents"),
+    [
+        (
+            "src/consumer.py",
+            "from wgsextract_cli.commands.ref.library_commands import run_get\n",
+        ),
+        ("tests/consumer.py", "library_commands.run_remove(params)\n"),
+        (
+            "src/consumer.py",
+            "from wgsextract_cli.commands.ref import library_commands as old\n"
+            "old.run_get(params)\n",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .library_commands import run_get\n",
+        ),
+        (
+            "src/consumer.py",
+            "import wgsextract_cli.commands.ref.library_commands as old\n"
+            "old.run_remove(params)\n",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from . import library_commands as old\nold.run_get(params)\n",
+        ),
+        (
+            "src/consumer.py",
+            "import wgsextract_cli.commands.ref.library_commands\n"
+            "wgsextract_cli.commands.ref.library_commands.run_get(params)\n",
+        ),
+        ("paths.lock", "wgsextract_cli.commands.ref.library_commands:cmd_get\n"),
+    ],
+)
+def test_2836_reference_genome_guard_rejects_former_consumers(
+    relative: str, contents: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(contents, encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    monkeypatch.setattr(
+        f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+    )
+    with pytest.raises(AssertionError):
+        test_2836_reference_genome_consumers_use_task_module()
+
+
+@pytest.mark.parametrize(
+    ("relative", "contents"),
+    [
+        ("scripts/unrelated.py", "not valid Python !!!\n"),
+        (
+            "src/consumer.py",
+            "from wgsextract_cli.commands.ref import library_commands as datasets\n"
+            "datasets.run_aadr(params)\n",
+        ),
+        (
+            "src/consumer.py",
+            "import wgsextract_cli.commands.ref.library_commands\n"
+            "wgsextract_cli.commands.ref.library_commands.run_aadr(params)\n",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .library_commands import run_aadr\n",
+        ),
+        (
+            "src/unrelated/consumer.py",
+            "from .library_commands import run_get\n",
+        ),
+    ],
+)
+def test_2836_reference_genome_guard_allows_nonretired_consumers(
+    relative: str, contents: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(contents, encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
+    monkeypatch.setattr(
+        f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+    )
+
+    test_2836_reference_genome_consumers_use_task_module()
