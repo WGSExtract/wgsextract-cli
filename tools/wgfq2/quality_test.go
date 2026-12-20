@@ -32,3 +32,23 @@ func TestQualityCoders(t *testing.T) {
 		}
 	}
 }
+
+// Keep the alphabet bounded during mutation so the corpus exercises the
+// model and refill code rather than repeatedly allocating wide slot tables.
+func FuzzQuality(f *testing.F) {
+	lengths := []int{64, 64, 64, 64, 64}
+	q := bytes.Repeat([]byte("F#::,#FF"), 40)
+	a := makeAlphabet(q)
+	adaptiveBytes, _ := rangeQuality(a, q, lengths, nil)
+	f.Add(byte(rans), encodeRANS(a, q, lengths))
+	f.Add(byte(adaptive), adaptiveBytes)
+	f.Fuzz(func(t *testing.T, mode byte, b []byte) {
+		if len(b) == 0 || b[0] > 4 {
+			return
+		}
+		if mode != rans {
+			mode = adaptive
+		}
+		_, _ = decodeQuality(column{mode, len(q), b}, lengths)
+	})
+}
