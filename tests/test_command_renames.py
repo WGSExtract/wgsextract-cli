@@ -3844,5 +3844,7 @@ def test_2836_reference_dataset_guard_rejects_former_text_references(
         f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
     )
 
-    with pytest.raises(AssertionError, match=re.escape(str(path))):
+    # The failure names the file as a Path; match its POSIX-style relative tail,
+    # which both PosixPath and WindowsPath reprs contain.
+    with pytest.raises(AssertionError, match=re.escape(relative)):
         test_2836_reference_dataset_imports_use_current_implementations()
