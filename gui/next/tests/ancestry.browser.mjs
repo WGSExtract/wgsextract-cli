@@ -2054,6 +2054,10 @@ test(
         await summary.getByText("J-L26", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
         await summary.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
 
+        // Allow 25% wider text than the local font without losing the desktop row.
+        await page.addStyleTag({
+          content: ".lineage-external-links .ui-button { font-size: calc(var(--fs-xs) * 1.25) !important; }",
+        });
         // Lineage external links: YFull / HRAS / FTDNA stay compact on ONE single row on desktop.
         for (const hg of ["L26", "H1a+152"]) {
           const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label
@@ -2061,13 +2065,19 @@ test(
           const hras = group.getByRole("button", { name: "HRAS", exact: true });
           const ftdna = group.getByRole("button", { name: "FTDNA", exact: true });
           await yfull.waitFor();
+          assert.equal(await yfull.evaluate((chip) => globalThis.getComputedStyle(chip).fontSize), "15px");
           const [yBox, hBox, fBox] = await Promise.all([yfull.boundingBox(), hras.boundingBox(), ftdna.boundingBox()]);
           assert.ok(yBox && hBox && fBox, `Expected measurable external link chips for ${hg}`);
           assert.ok(
             Math.abs(yBox.y - hBox.y) <= 2 && Math.abs(yBox.y - fBox.y) <= 2,
             `Expected all 3 external link chips for ${hg} on one row: yfull=${yBox.y}, hras=${hBox.y}, ftdna=${fBox.y}`
           );
+          const groupBox = await group.boundingBox();
+          assert.ok(groupBox && fBox.x + fBox.width <= groupBox.x + groupBox.width, "Chips fit their column");
         }
+        await assertMainFits(page);
+        await mkdir(output, { recursive: true });
+        await page.screenshot({ path: `${output}/chips-1280-light-wide.png`, fullPage: true });
 
         // Lineage "From <filename>" and evidence are hidden inside Details disclosures until clicked.
         const lineageSheet = summary.locator("dl.sheet.lineage");
@@ -2106,16 +2116,38 @@ test(
         await page.keyboard.press("Escape");
         await ancestryNote.waitFor({ state: "hidden" });
       }),
-      withPersonFixture(
-        { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: "dark" },
-        async (page) => {
-          const summary = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
-          const group = summary.getByRole("group", { name: "External links for L26", exact: true }); // locator-guard: dynamic — fixture haplogroup label
-          const yfull = group.getByRole("button", { name: "YFull", exact: true });
-          await yfull.waitFor();
-          const box = await yfull.boundingBox();
-          assert.ok(box && box.height >= 44, `Expected mobile touch target >= 44px, got ${box?.height}`);
-        }
+      ...["light", "dark"].map((colorScheme) =>
+        withPersonFixture(
+          { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme },
+          async (page) => {
+            const summary = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
+            await page.addStyleTag({
+              content: ".lineage-external-links .ui-button { font-size: calc(var(--fs-xs) * 1.25) !important; }",
+            });
+            for (const hg of ["L26", "H1a+152"]) {
+              const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label
+              for (const name of ["YFull", "HRAS", "FTDNA"]) {
+                const chip = group.getByRole("button", { name, exact: true }); // locator-guard: dynamic — lineage service names
+                await chip.waitFor();
+                const box = await chip.boundingBox();
+                assert.ok(box && box.height >= 44, `Expected mobile touch target >= 44px, got ${box?.height}`);
+                const groupBox = await group.boundingBox();
+                assert.ok(
+                  groupBox && box.x >= groupBox.x && box.x + box.width <= groupBox.x + groupBox.width,
+                  `${name} fits its column on mobile`
+                );
+                const mark = chip.locator(".service-mark");
+                const markBox = await mark.boundingBox();
+                assert.ok(markBox && markBox.width === 16 && markBox.height === 16, "Service mark remains legible");
+                assert.ok(await mark.evaluate((image) => image.complete && image.naturalWidth > 0));
+                assert.ok(await chip.getAttribute("title"), `${name} retains its destination description`);
+              }
+            }
+            await assertMainFits(page);
+            await mkdir(output, { recursive: true });
+            await page.screenshot({ path: `${output}/chips-390-${colorScheme}-wide.png`, fullPage: true });
+          }
+        )
       ),
       // Saved-only female person (stale index -> no runnable ySource): Maternal line still appears first.
       (async () => {

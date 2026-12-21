@@ -53,13 +53,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     margin-block-start: var(--sp-1);
   }
   .lineage-external-links :global(.ui-button) {
-    gap: 5px;
+    gap: 3px;
     min-height: 26px;
-    padding: 3px 8px;
+    padding: 3px 5px;
     border: 1px solid var(--c-border);
     border-radius: var(--r-pill);
     background: var(--c-surface-2);
