@@ -748,3 +748,25 @@ test(
     }
   }
 );
+
+test("#2907: chart note info supports touch at narrow and desktop widths", { timeout: 45_000 }, async (t) => {
+  const { page, coverage } = await openCoveragePage(t, { viewport: { width: 390, height: 844 }, hasTouch: true });
+  const figure = coverage.getByRole("figure");
+  const info = figure.getByRole("button", { name: "Mean depth", exact: true });
+  const tooltip = page.getByRole("tooltip");
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const target = await info.boundingBox();
+    assert.ok(target.width >= 44 && target.height >= 44, `Chart info target is ${target.width}×${target.height}`);
+    await info.tap();
+    await tooltip.waitFor();
+    assert.equal(
+      await tooltip.innerText(),
+      "Mean depth by chromosome. Only chromosomes with depth measurements are shown."
+    );
+    assertInsideViewport(await tooltip.boundingBox(), { width, height: 844 }, 0, "chart note");
+    await info.tap();
+    await tooltip.waitFor({ state: "hidden" });
+    assert.equal(await info.getAttribute("aria-expanded"), "false");
+  }
+});

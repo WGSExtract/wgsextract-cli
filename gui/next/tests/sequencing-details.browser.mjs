@@ -170,6 +170,33 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
             ? `/next/people/${slugFor(personId)}`
             : `/next/people/${slugFor(personId)}/files/${slugFor(fileId)}`;
       await page.goto(`${url}${path}`);
+      const coverage = page.getByRole("region", {
+        name: surface === "job" ? "Coverage result" : "Coverage",
+        exact: true,
+      });
+      const figure = coverage.getByRole("figure");
+      await figure.waitFor();
+      const note = "Mean depth by chromosome. Only chromosomes with depth measurements are shown.";
+      const caption = figure.locator("figcaption");
+      assert.equal(await caption.textContent(), note);
+      assert.equal(await figure.getAttribute("aria-describedby"), await caption.getAttribute("id"));
+      assert.equal(await caption.evaluate((element) => element.classList.contains("visually-hidden")), true);
+      const info = figure.getByRole("button", { name: "Mean depth", exact: true });
+      const target = await info.boundingBox();
+      assert.ok(target.width >= 44 && target.height >= 44, `Chart info target is ${target.width}×${target.height}`);
+      await info.focus();
+      const chartTooltip = page.getByRole("tooltip");
+      await chartTooltip.waitFor();
+      assert.equal(await chartTooltip.innerText(), note);
+      assert.equal(await info.getAttribute("aria-describedby"), await chartTooltip.getAttribute("id"));
+      await page.keyboard.press("Escape");
+      await chartTooltip.waitFor({ state: "hidden" });
+      assert.equal(await info.evaluate((button) => button === document.activeElement), true);
+      await info.press("Enter");
+      await chartTooltip.waitFor();
+      await info.press("Space");
+      await chartTooltip.waitFor({ state: "hidden" });
+      await info.evaluate((button) => button.blur());
       const panel = page.getByRole("region", { name: "Sequencing details", exact: true });
       await panel
         .getByText("Illumina NovaSeq", { exact: true }) // locator-guard: dynamic — fixture sequencer estimate
@@ -247,16 +274,24 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
       await page.keyboard.press("Escape");
       await assertMainFits(page);
       assert.equal(starts, 0, "Displaying details must not start analysis");
-      const output = new URL("../../../out/2908/", import.meta.url);
+      const output = new URL("../../../out/2907c/", import.meta.url);
       await mkdir(output, { recursive: true });
       for (const theme of ["light", "dark"]) {
         await page.evaluate((value) => {
           document.documentElement.dataset.theme = value;
         }, theme);
-        await panel.screenshot({
-          path: fileURLToPath(new URL(`${surface}-${theme}.png`, output)),
+        await coverage.screenshot({
+          path: fileURLToPath(new URL(`caption-${surface}-${theme}.png`, output)),
           animations: "disabled",
         });
+        await info.focus();
+        await chartTooltip.waitFor();
+        await page.screenshot({
+          path: fileURLToPath(new URL(`caption-tooltip-${surface}-${theme}.png`, output)),
+          animations: "disabled",
+        });
+        await page.keyboard.press("Escape");
+        await info.evaluate((button) => button.blur());
       }
     }
   );
