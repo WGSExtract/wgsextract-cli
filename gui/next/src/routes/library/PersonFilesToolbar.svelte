@@ -1,6 +1,7 @@
 <script lang="ts">
   import { setFilesOrigin, type FileOrigin } from "../../library-edit.ts";
   import type { GenomeFile } from "../../library.ts";
+  import { message } from "../../locale.ts";
   import BatchUnlistDialog from "./BatchUnlistDialog.svelte";
   import { metaText, removeOutputsErrorMessage, type LibraryManage } from "./metadata-text.ts";
 
@@ -79,6 +80,7 @@
         type="button"
         class="ui-button danger-btn"
         data-size="small"
+        title={message("next.shell.unlistFileTooltip")}
         disabled={busy}
         onclick={() => {
           error = "";

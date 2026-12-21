@@ -75,6 +75,17 @@ export function bindFieldEvents(root: HTMLElement) {
             }
             await setFieldValues({ [field]: [...selected].join("\n") }, bundle);
         },
+        "input[data-library-select-group]": async (input) => {
+            if (!(input instanceof HTMLInputElement)) return;
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
+            const field = requiredDataset(input, "librarySelectGroup");
+            const selected = new Set(splitPathList(state.fieldValues[field]));
+            for (const value of splitPathList(input.dataset.groupValues ?? "")) {
+                input.checked ? selected.add(value) : selected.delete(value);
+            }
+            await setFieldValues({ [field]: [...selected].join("\n") }, bundle);
+        },
         "[data-config-path]": async (input) => {
             const bundle = captureBundleToken();
             if (!isBundleTokenCurrent(bundle)) return;

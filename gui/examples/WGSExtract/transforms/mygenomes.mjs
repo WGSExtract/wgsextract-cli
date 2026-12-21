@@ -185,6 +185,7 @@ export function files(document) {
                 reads: file.stats?.reads_m ? `${file.stats.reads_m} M` : "",
                 vendor: file.stats?.vendor ?? "",
                 size: formatSize(file.size),
+                size_bytes: String(Number(file.size) || 0),
                 folder: String(file.path ?? "").slice(0, -fileName(file.path).length - 1),
             },
         };
@@ -201,8 +202,8 @@ function buildFact(build) {
 /** What the files table is of, shown above it (labels in English, as the Tools page's are). */
 function entryFacts(shown) {
     const facts = shown.kind === "singlets"
-        ? [["Entry", shown.id], ["Testers", String((shown.testers ?? []).length)]]
-        : [["Entry", shown.name], ["Sample ID", shown.sample_id], ["Sex", shown.sex], ["Build", buildFact(shown.build)],
+        ? [["Genome", shown.id], ["Testers", String((shown.testers ?? []).length)]]
+        : [["Genome", shown.name], ["Sample ID", shown.sample_id], ["Sex", shown.sex], ["Build", buildFact(shown.build)],
             ["Files", `${shown.files ?? 0}, ${formatSize(shown.size)}`], ["Folder", shown.folder]];
     return facts.filter(([, value]) => value).map(([label, value]) => ({ label, value: String(value) }));
 }

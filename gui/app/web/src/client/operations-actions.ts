@@ -11,7 +11,8 @@ import { actionOutcome, jobPrimaryFile } from "../../../shared/job-history.js";
 import { openResultCard } from "./result-card-dialog.js";
 import { actionNoticeKey } from "./result-view.js";
 import { openGenomeViewer } from "./genome-viewer-launcher.js";
-import { runSetFieldsAction } from "./field-selection.js";
+import { runSetFieldsAction, setFieldValues } from "./field-selection.js";
+import { interpolate } from "../../../shared/rendering.js";
 import { checkExistingOutput, holdBackAlreadyRun } from "./operations-already-run.js";
 import { clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
 import { invalidateAfterAction } from "./list-cache.js";
@@ -171,6 +172,10 @@ async function runQuietly(action: ActionSpec, context: CommandContext, reference
             { label: "Action stream", bundleGeneration: bundle.bundleGeneration },
         );
         const finished = run.result;
+        if (isBundleTokenCurrent(bundle) && finished && finished.exitCode === 0 && action.afterSuccessSetFields) {
+            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+            await setFieldValues(values, bundle);
+        }
         if (isBundleTokenCurrent(bundle) && finished && finished.exitCode !== 0) {
             const id = appendTerminal("error", action.title, [output.trimEnd(), `exit ${finished.exitCode}`].filter(Boolean).join("\n"), finished.command);
             const tab = findTerminalEntry(id);
@@ -265,6 +270,10 @@ export async function streamCommand(
                 },
             },
         );
+        if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
+            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+            await setFieldValues(values, bundle);
+        }
         return exitCode;
     }
     catch (error) {
@@ -273,7 +282,11 @@ export async function streamCommand(
         }
         const existing = findTerminalEntry(runningID);
         if (existing?.kind !== "command") {
-            return exitCode;
+            if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
+            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+            await setFieldValues(values, bundle);
+        }
+        return exitCode;
         }
         const unconfirmedID = existing.serverJobID ?? existing.pendingJobID;
         if (unconfirmedID !== undefined) {

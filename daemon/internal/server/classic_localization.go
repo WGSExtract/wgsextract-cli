@@ -526,7 +526,25 @@ func localizeControlMap(cm map[string]any, table map[string]string) {
 		}
 	}
 	if hr, ok := cm["hideRows"].(map[string]any); ok && hr != nil {
-		localizeStringField(hr, table, "label")
+		localizeStringField(hr, table, "label", "tooltip")
+	}
+	if tabs, ok := cm["tabs"].([]any); ok {
+		for _, t := range tabs {
+			if tm, ok := t.(map[string]any); ok && tm != nil {
+				localizeStringField(tm, table, "label")
+			}
+		}
+	}
+	if gb, ok := cm["groupBy"].(map[string]any); ok && gb != nil {
+		if labels, ok := gb["labels"].(map[string]any); ok && labels != nil {
+			for k, v := range labels {
+				if s, ok := v.(string); ok {
+					if translated, found := table[s]; found {
+						labels[k] = translated
+					}
+				}
+			}
+		}
 	}
 	if settings, ok := cm["settings"].([]any); ok {
 		for _, st := range settings {
