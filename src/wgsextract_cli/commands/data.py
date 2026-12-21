@@ -29,19 +29,20 @@ from wgsextract_cli.commands.data_resources import (
 from wgsextract_cli.commands.data_resources import (
     regulatory as ref_regulatory,
 )
+from wgsextract_cli.commands.data_resources import status as data_status
 from wgsextract_cli.commands.data_resources.vep import (
     run_vep_delete,
     run_vep_download,
     run_vep_verify,
 )
 from wgsextract_cli.commands.ref import (
+    library_status as ref_status,
+)
+from wgsextract_cli.commands.ref import (
     managed_resources,
 )
 from wgsextract_cli.commands.ref import (
     recheck as ref_recheck,
-)
-from wgsextract_cli.commands.ref import (
-    status as ref_status,
 )
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.ref_library.assets import resolve_status_library
@@ -200,7 +201,7 @@ def run_data_list(params: DataListParams) -> None:
         vep_cache=params.vep_cache,
         inventory_only=False,
     )
-    full = ref_status.build_data_status(status_params)
+    full = data_status.build_data_status(status_params)
     reflib = full["referenceLibrary"]["path"]
     full["managedResources"] = (
         managed_resources.managed_inventory(reflib)
@@ -223,7 +224,7 @@ def run_data_list(params: DataListParams) -> None:
 
 
 def run_data_status(params: DataStatusParams, values: bool = False) -> None:
-    status = ref_status.build_data_status(params)
+    status = data_status.build_data_status(params)
     current_result().set_details(status)
     if params.inventory_only:
         return
