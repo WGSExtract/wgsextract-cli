@@ -3,6 +3,7 @@
   import { X } from "@lucide/svelte";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
+  import { navigate } from "../router.ts";
   import type { DesktopSettings } from "./api.ts";
   import ReportIssuePage from "./ReportIssuePage.svelte";
 
@@ -29,14 +30,22 @@
   let keepButton = $state<HTMLButtonElement>();
   let previousFocus: HTMLElement | undefined;
   let captureFocus: HTMLElement | undefined;
+  let hiddenForCapture = false;
+  let pendingNavigation: string | undefined;
 
   $effect(() => {
     panel.showModal();
   });
 
-  async function requestClose() {
+  function discard() {
+    const destination = pendingNavigation;
+    onClose();
+    if (destination) navigate(destination);
+  }
+  async function requestClose(destination?: string) {
+    pendingNavigation = destination;
     if (!dirty) {
-      onClose();
+      discard();
       return;
     }
     previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -45,12 +54,14 @@
     keepButton?.focus();
   }
   async function keepEditing() {
+    pendingNavigation = undefined;
     confirming = false;
     await tick();
     previousFocus?.focus();
   }
   async function beforeCapture() {
     captureFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    hiddenForCapture = true;
     panel.close();
     await tick();
     // Let the underlying page paint before the screen picker samples it.
@@ -58,10 +69,38 @@
   }
   function afterCapture() {
     panel.showModal();
+    hiddenForCapture = false;
     captureFocus?.focus();
   }
+  function followInternalLink(event: MouseEvent) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (!link || link.hasAttribute("target") || link.hasAttribute("download")) return;
+    const url = new URL(link.getAttribute("href") ?? "", location.href);
+    if (url.origin !== location.origin || !/^\/next(?:\/|$)/.test(url.pathname)) return;
+    event.preventDefault();
+    void requestClose(`${url.pathname}${url.search}${url.hash}`);
+  }
   function trapFocus(event: KeyboardEvent) {
-    if (event.key !== "Tab" || panel.querySelector("dialog[open]")) return;
+    if (panel.querySelector("dialog[open]")) return;
+    if (event.key === "Escape") {
+      // Handle Escape before the native close watcher consumes activation. A second
+      // native cancel can be non-cancelable even while the draft confirmation is open.
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirming) void keepEditing();
+      else void requestClose();
+      return;
+    }
+    if (event.key !== "Tab") return;
     const items = [
       ...panel.querySelectorAll<HTMLElement>(
         "a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [tabindex='0']"
@@ -95,7 +134,11 @@
     if (confirming) void keepEditing();
     else void requestClose();
   }}
+  onclose={(event) => {
+    if (event.target === panel && !hiddenForCapture) onClose();
+  }}
   onkeydown={trapFocus}
+  onclick={followInternalLink}
 >
   <div inert={confirming}>
     <div class="panel-actions">
@@ -124,7 +167,7 @@
         <button bind:this={keepButton} class="primary" type="button" onclick={() => void keepEditing()}>
           {message("next.settings.reportKeepEditing")}
         </button>
-        <button class="utility-button" type="button" onclick={onClose}>{message("next.settings.reportDiscard")}</button>
+        <button class="utility-button" type="button" onclick={discard}>{message("next.settings.reportDiscard")}</button>
       </div>
     </div>
   {/if}

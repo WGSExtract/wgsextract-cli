@@ -4814,7 +4814,7 @@
 "next.settings.reportOpenNetworkLink" = "Abrir configurações de rede"  # i18n-source-hash:9d5b4f58
 "next.settings.reportOpenNewIssueLink" = "Abrir nova issue no GitHub"  # i18n-source-hash:77fd5d03
 "next.settings.reportOpenNewTabFallback" = "Se o rascunho não abriu em uma nova aba, abra-o aqui."  # i18n-source-hash:925c4569
-"next.settings.reportPageContext" = "Página: %{page}"  # i18n-source-hash:e0645178
+"next.settings.reportPageContext" = "Página: `%{page}`"  # i18n-source-hash:700394b3
 "next.settings.reportPageIntro" = "Prepare um relatório de diagnóstico redigido e capturas de tela opcionais antes de abrir uma issue no GitHub. Nada é enviado automaticamente."  # i18n-source-hash:eb4078b2
 "next.settings.reportPasteHint" = "Você também pode colar uma captura de tela em qualquer lugar desta página (Ctrl+V / Cmd+V). Até %{max} imagens (PNG, JPEG ou WebP, máx. %{maxSize} cada)."  # i18n-source-hash:9947f54b
 "next.settings.reportPreview" = "Previsão do relatório redigido"  # i18n-source-hash:a329aa05

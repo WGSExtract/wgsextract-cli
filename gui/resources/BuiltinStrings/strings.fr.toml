@@ -4814,7 +4814,7 @@
 "next.settings.reportOpenNetworkLink" = "Ouvrir les paramètres réseau"  # i18n-source-hash:9d5b4f58
 "next.settings.reportOpenNewIssueLink" = "Ouvrir un nouveau ticket sur GitHub"  # i18n-source-hash:77fd5d03
 "next.settings.reportOpenNewTabFallback" = "Si le brouillon ne s’est pas ouvert dans un nouvel onglet, ouvrez-le ici."  # i18n-source-hash:925c4569
-"next.settings.reportPageContext" = "Page : %{page}"  # i18n-source-hash:e0645178
+"next.settings.reportPageContext" = "Page : `%{page}`"  # i18n-source-hash:700394b3
 "next.settings.reportPageIntro" = "Préparez un rapport de diagnostic expurgé et des captures d’écran facultatives avant d’ouvrir un ticket GitHub. Rien n’est envoyé automatiquement."  # i18n-source-hash:eb4078b2
 "next.settings.reportPasteHint" = "Vous pouvez aussi coller une capture d’écran n’importe où sur cette page (Ctrl+V / Cmd+V). Jusqu’à %{max} images (PNG, JPEG ou WebP, %{maxSize} max par image)."  # i18n-source-hash:9947f54b
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05

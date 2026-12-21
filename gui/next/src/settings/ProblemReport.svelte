@@ -56,7 +56,13 @@
   $effect(() => {
     onDraftChange?.(
       Boolean(
-        title || description || lastFailed || logLines !== undefined || linkLimit !== undefined || (draft && !opened)
+        !opened &&
+        (title.trim() ||
+          description.trim() !== initialDescription.trim() ||
+          lastFailed ||
+          logLines !== undefined ||
+          linkLimit !== undefined ||
+          draft)
       )
     );
   });

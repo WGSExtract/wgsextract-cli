@@ -133,10 +133,12 @@ test(
     // 3. Legacy /next/settings#report-issue redirects cleanly to /next/report-issue without viewport shift.
     const directPage = await browser.newPage({ viewport: { width: 1280, height: 700 } });
     await stubDesktopSettings(directPage, origin);
+    await mockReportCapture(directPage);
     await directPage.goto(`${url}/next/settings#report-issue`, { waitUntil: "domcontentloaded" });
     await directPage.waitForURL(/\/next\/report-issue$/);
     await directPage.getByRole("heading", { name: "Report issue", level: 1 }).waitFor();
     await directPage.getByRole("link", { name: "Report issue", exact: true }).click();
+    assert.equal(await directPage.evaluate(() => globalThis.__reportCaptures.length), 0);
     assert.equal(await directPage.locator(".report-issue-panel").count(), 0);
     assert.equal(await directPage.locator("form").count(), 1);
     await assertViewportPinned(directPage, "legacy #report-issue redirect");
@@ -230,9 +232,9 @@ test(
   }
 );
 
-async function mockReportCapture(page, cancel = false) {
+async function mockReportCapture(page, cancel = false, hold = false) {
   await page.addInitScript(
-    ({ cancel }) => {
+    ({ cancel, hold }) => {
       globalThis.__reportCaptures = [];
       globalThis.__cancelReportCapture = cancel;
       Object.defineProperty(globalThis.navigator, "mediaDevices", {
@@ -244,6 +246,11 @@ async function mockReportCapture(page, cancel = false) {
               panelOpen: Boolean(document.querySelector(".report-issue-panel[open]")),
               drawerOpen: Boolean(document.querySelector("#navigation-drawer[open]")),
             });
+            if (hold) {
+              await new Promise((resolve) => {
+                globalThis.__releaseReportCapture = resolve;
+              });
+            }
             if (globalThis.__cancelReportCapture) throw new globalThis.DOMException("Cancelled", "NotAllowedError");
             const canvas = document.createElement("canvas");
             canvas.width = 640;
@@ -256,7 +263,7 @@ async function mockReportCapture(page, cancel = false) {
         },
       });
     },
-    { cancel }
+    { cancel, hold }
   );
 }
 
@@ -284,7 +291,7 @@ test(
     await panel.locator(".screenshot-name").filter({ hasText: "screenshot-1" }).waitFor();
     assert.equal(new URL(page.url()).pathname, originalPath);
     assert.equal(await panel.locator("form").count(), 1);
-    assert.equal(await panel.locator("#report-description").inputValue(), "Page: /next/people/<person>/files/<file>");
+    assert.equal(await panel.locator("#report-description").inputValue(), "Page: `/next/people/<person>/files/<file>`");
     assert.equal((await panel.locator("#report-description").inputValue()).includes("byron-3zxkr3"), false);
     assert.equal((await panel.locator("#report-description").inputValue()).includes("private-genome"), false);
     assert.deepEqual(await page.evaluate(() => globalThis.__reportCaptures), [
@@ -358,7 +365,6 @@ test(
     await opener.click();
     await panel.locator(".screenshot-card").waitFor();
     await panel.getByRole("button", { name: /Remove screenshot/ }).click();
-    await panel.locator("#report-description").fill("");
     await page.keyboard.press("Escape");
     await panel.waitFor({ state: "hidden" });
     assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
@@ -388,7 +394,6 @@ test(
     assert.deepEqual(await page.evaluate(() => globalThis.__reportCaptures), [
       { path: "/next/settings", panelOpen: false, drawerOpen: false },
     ]);
-    await panel.locator("#report-description").fill("");
     await page.keyboard.press("Escape");
     await panel.waitFor({ state: "hidden" });
     await page.locator("#navigation-drawer[open]").waitFor();
@@ -431,3 +436,165 @@ test(
     assert.equal(await page.locator("#report-title").inputValue(), "");
   }
 );
+
+test("Report issue panel handles consecutive Escapes and native close without stranding the sidebar", async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  t.after(() => page.close());
+  await stubDesktopSettings(page, new URL(url).origin);
+  await mockReportCapture(page, true);
+  await page.goto(`${url}/next/settings`);
+  const opener = page
+    .getByRole("navigation", { name: "WGS Extract" })
+    .getByRole("link", { name: "Report issue", exact: true });
+  const panel = page.locator(".report-issue-panel");
+  await opener.click();
+  await panel.locator("#report-title").fill("Keep this draft after Escape");
+  await page.keyboard.press("Escape");
+  await panel.getByRole("alertdialog").waitFor();
+  // No pointer or other activation between these two Escapes.
+  await page.keyboard.press("Escape");
+  await panel.getByRole("alertdialog").waitFor({ state: "hidden" });
+  assert.equal(await panel.getAttribute("open"), "");
+  assert.equal(await panel.locator("#report-title").inputValue(), "Keep this draft after Escape");
+  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Discard draft", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  await opener.click();
+  await panel.waitFor();
+  // Native closes (not just cancel) must also clear the application state.
+  await panel.evaluate((dialog) => dialog.close());
+  await panel.waitFor({ state: "detached" });
+  await opener.click();
+  await panel.waitFor();
+  assert.equal(await page.evaluate(() => globalThis.__reportCaptures.length), 3);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+});
+
+test("Report issue panel confirms internal navigation, keeps cancelled drafts and treats opened reports as clean", async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  t.after(() => page.close());
+  await stubDesktopSettings(page, new URL(url).origin);
+  await mockReportCapture(page, true);
+  let previewFailed = true;
+  let openFailed = true;
+  await page.route("**/api/next/problem-report/preview", (route) =>
+    route.fulfill(
+      previewFailed
+        ? { status: 500, json: { error: "Unavailable" } }
+        : {
+            json: {
+              id: "panel-draft",
+              title: "Panel draft",
+              description: "Visible text",
+              diagnostics: "Diagnostics",
+              shortened: false,
+            },
+          }
+    )
+  );
+  await page.route("**/api/next/problem-report/open", (route) =>
+    route.fulfill(
+      openFailed
+        ? { status: 403, json: { error: "Network blocked", code: "network_disallowed" } }
+        : { json: { ok: true } }
+    )
+  );
+  await page.goto(`${url}/next/settings`);
+  const opener = page
+    .getByRole("navigation", { name: "WGS Extract" })
+    .getByRole("link", { name: "Report issue", exact: true });
+  const panel = page.locator(".report-issue-panel");
+  await opener.click();
+  await panel.locator("#report-title").fill("Navigate with confirmation");
+  await panel.getByRole("button", { name: "Preview report", exact: true }).click();
+  const setupLink = panel.locator('a[href="/next/setup"]');
+  await setupLink.click();
+  await panel.getByRole("alertdialog").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/next/settings");
+  await panel.getByRole("button", { name: "Keep editing", exact: true }).click();
+  assert.equal(await panel.locator("#report-title").inputValue(), "Navigate with confirmation");
+  await setupLink.click();
+  await panel.getByRole("button", { name: "Discard draft", exact: true }).click();
+  await page.waitForURL(/\/next\/setup$/);
+  await panel.waitFor({ state: "detached" });
+  await page.goto(`${url}/next/settings`);
+  previewFailed = false;
+  await opener.click();
+  await panel.locator("#report-title").fill("Network recovery");
+  await panel.getByRole("button", { name: "Preview report", exact: true }).click();
+  await panel.getByRole("button", { name: "Open a prefilled GitHub issue", exact: true }).click();
+  await panel.getByRole("button", { name: "Open draft on GitHub", exact: true }).click();
+  await panel.getByRole("link", { name: "Open Network settings", exact: true }).click();
+  await panel.getByRole("button", { name: "Discard draft", exact: true }).click();
+  await page.waitForURL(/\/next\/settings\/network$/);
+  await panel.waitFor({ state: "detached" });
+  openFailed = false;
+  await opener.click();
+  await panel.locator("#report-title").fill("Already opened");
+  await panel.getByRole("button", { name: "Preview report", exact: true }).click();
+  await panel.getByRole("button", { name: "Open a prefilled GitHub issue", exact: true }).click();
+  await panel.getByRole("button", { name: "Open draft on GitHub", exact: true }).click();
+  await panel
+    .getByText("The draft opened in your browser. Review it there before submitting.", { exact: true })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+});
+
+test("Report issue panel lazy load is preloaded during capture, has no layout fallback and clears state on failure", async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  t.after(() => page.close());
+  await stubDesktopSettings(page, new URL(url).origin);
+  await mockReportCapture(page, true, true);
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  let releaseChunk;
+  const chunkHeld = new Promise((resolve) => {
+    releaseChunk = resolve;
+  });
+  let chunkRequested;
+  const requested = new Promise((resolve) => {
+    chunkRequested = resolve;
+  });
+  await page.route(/\/assets\/ReportIssuePanel-[^/]+\.js$/, async (route) => {
+    chunkRequested();
+    await chunkHeld;
+    await route.abort();
+  });
+  await page.goto(`${url}/next/settings`);
+  await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  const before = await page.locator(".app").boundingBox();
+  const precedingText = await page
+    .locator(".app")
+    .evaluate((el) => el.previousElementSibling?.textContent?.trim() ?? "");
+  const opener = page
+    .getByRole("navigation", { name: "WGS Extract" })
+    .getByRole("link", { name: "Report issue", exact: true });
+  await opener.click();
+  await requested;
+  assert.equal(await page.evaluate(() => globalThis.__reportCaptures.length), 1);
+  await page.waitForFunction(() => typeof globalThis.__releaseReportCapture === "function");
+  await page.evaluate(() => globalThis.__releaseReportCapture());
+  // Wait for capture completion and the lazy fallback without releasing the chunk.
+  await waitForLayoutSettled(page);
+  assert.equal(await page.locator(".report-issue-panel").count(), 0);
+  assert.deepEqual(await page.locator(".app").boundingBox(), before);
+  assert.equal(
+    await page.locator(".app").evaluate((el) => el.previousElementSibling?.textContent?.trim() ?? ""),
+    precedingText
+  );
+  await opener.evaluate((el) => el.blur());
+  releaseChunk();
+  // Focus restoration runs only after the failed snippet clears reportPanel.
+  await page.waitForFunction(() => document.activeElement?.getAttribute("href") === "/next/report-issue");
+  await opener.click();
+  assert.equal(await page.evaluate(() => globalThis.__reportCaptures.length), 2);
+  assert.deepEqual(pageErrors, []);
+});

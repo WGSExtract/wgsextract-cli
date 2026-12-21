@@ -4814,7 +4814,7 @@
 "next.settings.reportOpenNetworkLink" = "Open Network settings"
 "next.settings.reportOpenNewIssueLink" = "Open new issue on GitHub"
 "next.settings.reportOpenNewTabFallback" = "If the draft didn’t open in a new tab, open it here."
-"next.settings.reportPageContext" = "Page: %{page}"
+"next.settings.reportPageContext" = "Page: `%{page}`"
 "next.settings.reportPageIntro" = "Prepare a redacted diagnostic report and optional screenshots before opening a GitHub issue. Nothing is uploaded automatically."
 "next.settings.reportPasteHint" = "You can also paste a screenshot anywhere on this page (Cmd+V / Ctrl+V). Up to %{max} images (PNG, JPEG, or WebP, max %{maxSize} each)."
 "next.settings.reportPreview" = "Redacted report preview"

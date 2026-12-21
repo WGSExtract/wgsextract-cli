@@ -132,6 +132,7 @@
     event.preventDefault();
     if (reportOpening || reportPanel) return;
     reportOpening = true;
+    void ReportIssuePanelRoute.load().catch(() => undefined);
     reportOpener = event.currentTarget;
     menuOpen = false;
     // Close the mobile drawer before invoking the screen/window picker.
@@ -860,7 +861,9 @@
 
 {#if reportPanel}
   {@const panelDraft = reportPanel}
-  <LazyView loader={ReportIssuePanelRoute} loadingLabel={text.loading}>
+  <LazyView loader={ReportIssuePanelRoute}>
+    {#snippet fallback()}{/snippet}
+    {#snippet failed()}{#await Promise.resolve().then(closeReportPanel)}{/await}{/snippet}
     {#snippet children(ReportIssuePanel)}
       <ReportIssuePanel
         state={desktopSettings}
