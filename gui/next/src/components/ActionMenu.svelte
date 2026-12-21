@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { ChevronDown } from "@lucide/svelte";
+  import { ChevronDown, Ellipsis } from "@lucide/svelte";
 
   let {
     label,
@@ -19,6 +19,7 @@
   let details = $state<HTMLDetailsElement>();
   let open = $state(false);
   let menu = $state<HTMLDivElement>();
+  const focusableItems = '[role="menuitem"]:not(:disabled), select:not(:disabled)';
   let position = $state({ left: 8, top: 8 });
 
   function reposition() {
@@ -65,7 +66,7 @@
         // Return to the trigger before the browser moves to the next tab stop.
         close();
       } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-        const items = Array.from(details.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
+        const items = Array.from(details.querySelectorAll<HTMLElement>(focusableItems));
         if (!items.length) return;
         event.preventDefault();
         const current = items.indexOf(document.activeElement as HTMLElement);
@@ -89,7 +90,7 @@
     if (open && menu) {
       if (!menu.matches(":popover-open")) menu.showPopover();
       reposition();
-      menu.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+      menu.querySelector<HTMLElement>(focusableItems)?.focus();
     } else if (menu?.matches(":popover-open")) menu.hidePopover();
   }
 </script>
@@ -121,7 +122,10 @@
       }
     }}
   >
-    {#if iconOnly}<span aria-hidden="true">⋯</span>{:else}{label}<ChevronDown size={16} aria-hidden="true" />{/if}
+    {#if iconOnly}<Ellipsis size={16} aria-hidden="true" />{:else}{label}<ChevronDown
+        size={16}
+        aria-hidden="true"
+      />{/if}
   </summary>
   <div
     class="file-overflow-menu"
