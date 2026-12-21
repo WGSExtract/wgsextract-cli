@@ -567,7 +567,18 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.lineage-mt-haplogroup.action",
     "next.data.run.lineage-mt-haplogroup.output",
     "next.data.run.lineage-mt-haplogroup.lesson",
-    "tree",
+    {
+      name: "tree",
+      label: "next.data.recipe.reference-tree",
+      control: "checklist",
+      help: "next.data.field.mt-tree-help",
+      choices: [
+        choice("phylotree-fu-rcrs", "next.data.choice.phylotree-fu-rcrs"),
+        choice("phylotree-rcrs", "next.data.choice.phylotree-rcrs"),
+        choice("mitotree-rcrs", "next.data.choice.mitotree-rcrs"),
+        choice("yfull-mtree-rcrs", "next.data.choice.yfull-mtree-rcrs"),
+      ],
+    },
     "sample",
     "contamination"
   ),

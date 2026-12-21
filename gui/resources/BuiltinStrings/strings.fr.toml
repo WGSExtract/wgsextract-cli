@@ -4303,6 +4303,7 @@
 "next.recipe.yLesson" = "Les marqueurs Y retracent une lignée paternelle. La version de l’arbre et les marqueurs manquants influent sur la résolution."  # i18n-source-hash:1411b4f9
 "next.recipe.yOutput" = "Éléments sur l’haplogroupe paternel"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Les marqueurs Y retracent une lignée paternelle."  # i18n-source-hash:738a104d
+"next.recipe.yTreeHelp" = "Choisissez un ou plusieurs arbres d’haplogroupes Y-ADN pour la même exécution (par défaut : YFull). FamilyTreeDNA est réservé à un usage non commercial."  # i18n-source-hash:015c0f1a
 "next.referenceReadiness.downloadGenome" = "Vérifier et télécharger"  # i18n-source-hash:c51d5ee5
 "next.referenceReadiness.genomeAlreadyT2t" = "L’entrée est déjà sur T2T CHM13 — extrait chrY et chrM directement."  # i18n-source-hash:c3418cdc
 "next.referenceReadiness.genomeInstalled" = "Installé — prêt pour le réalignement."  # i18n-source-hash:1aa3277e

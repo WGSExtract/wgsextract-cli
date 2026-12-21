@@ -4303,6 +4303,7 @@
 "next.recipe.yLesson" = "Y-Marker verfolgen eine väterliche Linie. Die Version des Stammbaums und fehlende Marker beeinflussen die Auflösung."  # i18n-source-hash:1411b4f9
 "next.recipe.yOutput" = "Belege für die väterliche Haplogruppe"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Y-Marker verfolgen eine väterliche Linie."  # i18n-source-hash:738a104d
+"next.recipe.yTreeHelp" = "Wählen Sie einen oder mehrere Y-DNA-Haplogruppenbäume für denselben Lauf (Standard: YFull). FamilyTreeDNA ist nur für nicht-kommerzielle Nutzung."  # i18n-source-hash:015c0f1a
 "next.referenceReadiness.downloadGenome" = "Prüfen & herunterladen"  # i18n-source-hash:c51d5ee5
 "next.referenceReadiness.genomeAlreadyT2t" = "Die Eingabe ist bereits auf T2T CHM13 – extrahiert chrY und chrM direkt."  # i18n-source-hash:c3418cdc
 "next.referenceReadiness.genomeInstalled" = "Installiert — bereit für das Realignment."  # i18n-source-hash:1aa3277e

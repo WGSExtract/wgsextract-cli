@@ -4303,6 +4303,7 @@
 "next.recipe.yLesson" = "Y markers trace one paternal line. Tree version and missing markers affect the resolution."
 "next.recipe.yOutput" = "Paternal haplogroup evidence"
 "next.recipe.ySummary" = "Y markers trace one paternal line."
+"next.recipe.yTreeHelp" = "Choose one or more Y-DNA haplogroup trees to call in the same run (default: YFull). FamilyTreeDNA is for non-commercial use only."
 "next.referenceReadiness.downloadGenome" = "Review & download"
 "next.referenceReadiness.genomeAlreadyT2t" = "Input is already on T2T CHM13 — extracts chrY and chrM directly."
 "next.referenceReadiness.genomeInstalled" = "Installed — ready for realignment."

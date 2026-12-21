@@ -159,6 +159,11 @@
 "options.ancestry.ancestry-inputs.yleaf_tree.theytree.title" = "TheYtree"  # i18n-ignore
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title" = "ISOGG"  # i18n-ignore i18n-source-hash:3958bc7f
+"controls.ancestry.yleaf_option_group.label" = "Detailoptionen"  # i18n-source-hash:50041db7
+"controls.ancestry.yleaf_option_group.tooltip" = "Wählen Sie, welche Gruppe erweiterter Y-DNA-Optionen angezeigt wird."  # i18n-source-hash:cc7a0a20
+"options.ancestry.yleaf_option_group.build.title" = "Build & Dateien"  # i18n-source-hash:c1fc2ec3
+"options.ancestry.yleaf_option_group.markers.title" = "Antike DNA & VCF"  # i18n-source-hash:27a6cbd8
+"options.ancestry.yleaf_option_group.thresholds.title" = "Qualitätsschwellen"  # i18n-source-hash:29b6e118
 "controls.ancestry.ancestry-inputs.yleaf_ancient.label" = "Alte DNA"  # i18n-source-hash:629cc565
 "controls.ancestry.ancestry-inputs.yleaf_ancient.tooltip" = "Die Marker-Tabellen von Yleaf für alte DNA verwenden, für beschädigte oder gering abgedeckte alte Proben."  # i18n-source-hash:602a2b75
 "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label" = "Nur genotypisierte Positionen"  # i18n-source-hash:65feba08

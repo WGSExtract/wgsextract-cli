@@ -420,11 +420,39 @@
       "textIcon": "🌳",
       "controls": [
         {
+          "id": "yleaf_option_group",
+          "label": "controls.ancestry.yleaf_option_group.label",
+          "kind": "radio",
+          "value": "build",
+          "tooltip": "controls.ancestry.yleaf_option_group.tooltip",
+          "advancedOnly": true,
+          "options": [
+            {
+              "id": "build",
+              "title": "options.ancestry.yleaf_option_group.build.title"
+            },
+            {
+              "id": "markers",
+              "title": "options.ancestry.yleaf_option_group.markers.title"
+            },
+            {
+              "id": "thresholds",
+              "title": "options.ancestry.yleaf_option_group.thresholds.title"
+            }
+          ]
+        },
+        {
           "id": "qc_min_depth",
           "label": "controls.cli.qc_min_depth.label",
           "kind": "text",
           "tooltip": "controls.cli.qc_min_depth.tooltip",
-          "advancedOnly": true
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "build"
+            }
+          ]
         },
         {
           "id": "lineage_build",
@@ -449,7 +477,130 @@
             }
           ],
           "tooltip": "controls.cli.lineage_build.tooltip",
-          "advancedOnly": true
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "build"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_pos",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_pos.label",
+          "kind": "path",
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_pos.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "build"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_tree_file",
+          "label": "controls.cli.yleaf_tree_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.yleaf_tree_file.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "build"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_ancient",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_ancient.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--ancient",
+              "title": "controls.ancestry.ancestry-inputs.yleaf_ancient.label"
+            }
+          ],
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_ancient.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "markers"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_no_ref_inference",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-ref-inference",
+              "title": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label"
+            }
+          ],
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "markers"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_base_majority",
+          "label": "controls.cli.yleaf_base_majority.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_base_majority.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "thresholds"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_base_quality",
+          "label": "controls.cli.yleaf_base_quality.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_base_quality.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "thresholds"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_min_reads",
+          "label": "controls.cli.yleaf_min_reads.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_min_reads.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "thresholds"
+            }
+          ]
+        },
+        {
+          "id": "yleaf_min_score",
+          "label": "controls.cli.yleaf_min_score.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_min_score.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "yleaf_option_group",
+              "equals": "thresholds"
+            }
+          ]
         },
         {
           "id": "yleaf_tree",
@@ -501,75 +652,6 @@
               ]
             }
           ]
-        },
-        {
-          "id": "yleaf_pos",
-          "label": "controls.ancestry.ancestry-inputs.yleaf_pos.label",
-          "kind": "path",
-          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_pos.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "yleaf_tree_file",
-          "label": "controls.cli.yleaf_tree_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.yleaf_tree_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "yleaf_ancient",
-          "label": "controls.ancestry.ancestry-inputs.yleaf_ancient.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--ancient",
-              "title": "controls.ancestry.ancestry-inputs.yleaf_ancient.label"
-            }
-          ],
-          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_ancient.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "yleaf_no_ref_inference",
-          "label": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--no-ref-inference",
-              "title": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label"
-            }
-          ],
-          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "yleaf_base_majority",
-          "label": "controls.cli.yleaf_base_majority.label",
-          "kind": "text",
-          "tooltip": "controls.cli.yleaf_base_majority.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "yleaf_base_quality",
-          "label": "controls.cli.yleaf_base_quality.label",
-          "kind": "text",
-          "tooltip": "controls.cli.yleaf_base_quality.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "yleaf_min_reads",
-          "label": "controls.cli.yleaf_min_reads.label",
-          "kind": "text",
-          "tooltip": "controls.cli.yleaf_min_reads.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "yleaf_min_score",
-          "label": "controls.cli.yleaf_min_score.label",
-          "kind": "text",
-          "tooltip": "controls.cli.yleaf_min_score.tooltip",
-          "advancedOnly": true
         }
       ],
       "actions": [
@@ -632,8 +714,7 @@
                 "{{qc_min_depth}}"
               ]
             ]
-          },
-          "afterControl": "yleaf_min_score"
+          }
         }
       ]
     },
@@ -644,6 +725,27 @@
       "iconName": "ancestry-tree",
       "textIcon": "🌳",
       "controls": [
+        {
+          "id": "haplogrep_contamination",
+          "label": "controls.cli.haplogrep_contamination.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--contamination",
+              "title": "controls.cli.haplogrep_contamination.label"
+            }
+          ],
+          "tooltip": "controls.cli.haplogrep_contamination.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "haplogrep_closest",
+          "label": "controls.cli.haplogrep_closest.label",
+          "kind": "text",
+          "placeholder": "10",
+          "tooltip": "controls.cli.haplogrep_closest.tooltip",
+          "advancedOnly": true
+        },
         {
           "id": "haplogrep_tree",
           "label": "controls.cli.haplogrep_tree.label",
@@ -673,27 +775,6 @@
             }
           ],
           "tooltip": "controls.cli.haplogrep_tree.tooltip"
-        },
-        {
-          "id": "haplogrep_contamination",
-          "label": "controls.cli.haplogrep_contamination.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--contamination",
-              "title": "controls.cli.haplogrep_contamination.label"
-            }
-          ],
-          "tooltip": "controls.cli.haplogrep_contamination.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "haplogrep_closest",
-          "label": "controls.cli.haplogrep_closest.label",
-          "kind": "text",
-          "placeholder": "10",
-          "tooltip": "controls.cli.haplogrep_closest.tooltip",
-          "advancedOnly": true
         }
       ],
       "actions": [
@@ -734,8 +815,7 @@
                 "{{haplogrep_closest}}"
               ]
             ]
-          },
-          "afterControl": "haplocheck_path"
+          }
         }
       ]
     },

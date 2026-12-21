@@ -78,6 +78,9 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
         case "dropdown":
             body = renderDropdownControl(renderedControl, sectionContext);
             break;
+        case "radio":
+            body = renderRadioControl(renderedControl, sectionContext);
+            break;
         case "toggle":
             body = renderToggleControl(renderedControl);
             break;
@@ -161,6 +164,30 @@ export function renderDropdownControl(control: ControlSpec, context: CommandCont
             .join("")}
       </select>
     </label>
+  `;
+}
+export function renderRadioControl(control: ControlSpec, context: CommandContext) {
+    const options = control.options ?? [];
+    const fallback = control.value ?? options.find((option) => option.selected)?.id ?? options[0]?.id ?? "";
+    const value = String(state.fieldValues[control.id] ?? fallback);
+    return `
+    <div class="checkbox-group checkbox-group-inline" role="radiogroup" aria-label="${escapeAttribute(control.label)}">
+      <div class="control-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</div>
+      <div class="checkbox-options">
+        ${options
+        .map((option) => {
+        const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
+        const checked = option.id === value;
+        return `
+          <label class="checkbox-option${disabled ? " is-disabled" : ""}"${disabled ? ` title="${escapeAttribute(disabled)}"` : ""}>
+            <input type="radio" name="control-${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}" data-field-id="${escapeAttribute(control.id)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
+            <span>${escapeHTML(displayOption(option))}</span>
+          </label>
+        `;
+    })
+        .join("")}
+      </div>
+    </div>
   `;
 }
 export function renderToggleControl(control: ControlSpec) {

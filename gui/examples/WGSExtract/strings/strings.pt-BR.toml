@@ -159,6 +159,11 @@
 "options.ancestry.ancestry-inputs.yleaf_tree.theytree.title" = "TheYtree"  # i18n-ignore
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title" = "ISOGG"  # i18n-ignore i18n-source-hash:3958bc7f
+"controls.ancestry.yleaf_option_group.label" = "Opções detalhadas"  # i18n-source-hash:50041db7
+"controls.ancestry.yleaf_option_group.tooltip" = "Escolha qual grupo de opções avançadas de Y-DNA exibir."  # i18n-source-hash:cc7a0a20
+"options.ancestry.yleaf_option_group.build.title" = "Build e arquivos"  # i18n-source-hash:c1fc2ec3
+"options.ancestry.yleaf_option_group.markers.title" = "DNA antigo e VCF"  # i18n-source-hash:27a6cbd8
+"options.ancestry.yleaf_option_group.thresholds.title" = "Limites de qualidade"  # i18n-source-hash:29b6e118
 "controls.ancestry.ancestry-inputs.yleaf_ancient.label" = "DNA antigo"  # i18n-source-hash:629cc565
 "controls.ancestry.ancestry-inputs.yleaf_ancient.tooltip" = "Usar as tabelas de marcadores de DNA antigo do Yleaf, para amostras antigas danificadas ou de baixa cobertura."  # i18n-source-hash:602a2b75
 "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label" = "Apenas posições genotipadas"  # i18n-source-hash:65feba08
