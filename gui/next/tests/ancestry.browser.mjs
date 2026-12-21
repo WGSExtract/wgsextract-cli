@@ -2090,7 +2090,7 @@ test(
         await ancestryBody.getByRole("list", { name: "Largest reported components", exact: true }).waitFor();
         assert.equal(await ancestryBody.locator("details.summary-details").count(), 0);
         const ancestryInfo = summary.getByRole("button", {
-          name: "Ancestral Roots (an Admixture calculator)",
+          name: "About these ancestry estimates",
           exact: true,
         });
         assert.equal(await summary.getByRole("tooltip").count(), 0);

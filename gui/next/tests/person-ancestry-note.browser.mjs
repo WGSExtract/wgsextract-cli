@@ -46,7 +46,7 @@ test(
     }
     await page.goto(`${url}/next/people/${slugFor("ancestry-person")}`);
     const card = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
-    const info = card.getByRole("button", { name: "Ancestral Roots (an Admixture calculator)", exact: true });
+    const info = card.getByRole("button", { name: "About these ancestry estimates", exact: true });
     await info.waitFor();
     assert.equal(await card.locator(".ancestry-body details.summary-details").count(), 0);
     const note = "Not an ethnicity. These are shares of reference populations. From byron.cram.";
@@ -109,7 +109,7 @@ test(
       await touchPage.route(`**/${prefix}/jobs/${job.id}*`, (route) => route.fulfill({ json: job }));
     }
     await touchPage.goto(`${url}/next/people/${slugFor("ancestry-person")}`);
-    const touchInfo = touchPage.getByRole("button", { name: "Ancestral Roots (an Admixture calculator)", exact: true });
+    const touchInfo = touchPage.getByRole("button", { name: "About these ancestry estimates", exact: true });
     await touchInfo.tap();
     const touchTooltip = touchPage.getByRole("tooltip");
     await touchTooltip.waitFor();

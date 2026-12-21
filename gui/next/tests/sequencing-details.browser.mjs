@@ -11,10 +11,11 @@ const jobId = "sequencing-coverage";
 const summary = {
   job_id: jobId,
   scope: "whole_file",
-  sampled: false,
+  // Breadth is sampled, but read-count depth is exact.
+  sampled: true,
   mean_depth: 30.4,
   depth_method: "read_counts",
-  breadth_method: "exact",
+  breadth_method: "sampled_windows",
   n_gaps_excluded: true,
   read_length: 150,
   paired: true,
@@ -232,6 +233,12 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
           .getByRole("link", { name: "View report", exact: true })
           .waitFor();
       }
+      const heading = panel.getByRole("heading", { name: "Sequencing details", level: 3, exact: true });
+      assert.equal(await heading.count(), 1);
+      assert.equal(
+        await heading.evaluate((element) => element.classList.contains("visually-hidden")),
+        surface === "person"
+      );
       const content = await panel.innerText();
       if (inspectionOnly) {
         assert.match(content, /Illumina NovaSeq/);

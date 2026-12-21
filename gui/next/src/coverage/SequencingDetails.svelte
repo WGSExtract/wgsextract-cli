@@ -34,7 +34,7 @@
 
 {#snippet panel()}
   <section class="sequencing-details" aria-label={message("next.sequencing.section")}>
-    {#if !collapsed}<h3>{message("next.sequencing.section")}</h3>{/if}
+    <h3 class:visually-hidden={collapsed}>{message("next.sequencing.section")}</h3>
     {#each groups as group (group.label)}
       <div class="group">
         <h4>{group.label}</h4>
