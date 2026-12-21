@@ -3708,9 +3708,24 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await page.screenshot({ path: `${reviewOutput}/person-edit-light.png`, animations: "disabled" });
 
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await choosePersonAction(page, "Remove from library…");
-  await dialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
+  const waitForPersonSettingsFocus = () =>
+    page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Person settings");
+  await waitForPersonSettingsFocus();
+  await edit(page);
+  await dialog.getByLabel("Name", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
+  await waitForPersonSettingsFocus();
+  await choosePersonAction(page, "Remove from library…");
+  const removeHeading = dialog.getByRole("heading", { name: "Remove this person from the library?", exact: true });
+  await removeHeading.waitFor();
+  assert.equal(await removeHeading.evaluate((heading) => heading === document.activeElement), true);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await waitForPersonSettingsFocus();
+  await choosePersonAction(page, "Remove from library…");
+  await removeHeading.waitFor();
+  assert.equal(await removeHeading.evaluate((heading) => heading === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await waitForPersonSettingsFocus();
   await page.getByRole("heading", { name: "Current name" }).waitFor(); // locator-guard: dynamic — fixture person name
   await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   await page.emulateMedia({ colorScheme: "dark" });

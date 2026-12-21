@@ -9,11 +9,13 @@
   let {
     fact,
     busyStatus,
+    busy,
     statusMessage,
     errorMessage,
   }: {
     fact?: SexEvidence;
     busyStatus: string;
+    busy: boolean;
     statusMessage: string;
     errorMessage: string;
   } = $props();
@@ -201,7 +203,7 @@
       {/if}
     </span>
     <span class="person-busy" role="status" title={busyStatus || undefined}>
-      {#if busyStatus}<Hourglass size={16} aria-hidden="true" />{/if}
+      {#if busy}<Hourglass size={16} aria-hidden="true" />{/if}
       <span class="visually-hidden">{busyStatus}</span>
     </span>
   </p>
