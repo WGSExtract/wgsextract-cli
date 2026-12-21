@@ -174,6 +174,7 @@ export function filterGenomeRows(rows: readonly GenomeRow[], filter: GenomeFilte
         row.code,
         row.file,
         row.build,
+        row.build.replace(/Build (37|38)/g, "GRCh$1"),
         row.summary,
         row.catalogDescription,
         row.description,

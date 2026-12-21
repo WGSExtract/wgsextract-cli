@@ -4285,6 +4285,7 @@
 "next.referenceReadiness.genomeUnindexed" = "Installiert, aber die Indexdateien fehlen."  # i18n-source-hash:de9141c9
 "next.references.aadr" = "AADR v66.p1 SNP-Panels (HO, 1240K, 2M)"  # i18n-source-hash:6e3a1e88
 "next.references.action" = "Aktion"  # i18n-source-hash:97c89a4d
+"next.references.actionsFor" = "Aktionen für %{name}"  # i18n-source-hash:fd531094
 "next.references.activeTransfers" = "Aktive Downloads"  # i18n-source-hash:91cd970d
 "next.references.aligner" = "Aligner für %{name}"  # i18n-source-hash:d59db651
 "next.references.allBuilds" = "Alle Builds"  # i18n-source-hash:99fef0d3
@@ -4305,9 +4306,9 @@
 "next.references.browseDatasets" = "Datensätze durchsuchen"  # i18n-source-hash:dae107b5
 "next.references.build" = "Genom-Build"  # i18n-source-hash:bbd80cf7
 "next.references.buildFor" = "Build für %{name}"  # i18n-source-hash:d21c6068
-"next.references.buildLabel.hg18" = "NCBI36"  # i18n-ignore
-"next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
-"next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
+"next.references.buildLabel.hg18" = "Build 36"  # i18n-ignore
+"next.references.buildLabel.hg19" = "Build 37"  # i18n-ignore
+"next.references.buildLabel.hg38" = "Build 38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
 "next.references.builds" = "Verschiedene Builds nummerieren Positionen unterschiedlich: GRCh37 (2009), GRCh38 (2013) und T2T-CHM13. Referenzmodelle desselben Builds können unterschiedliche Decoys und alternative Sequenzen enthalten. Ein anderes Modell desselben Builds funktioniert nicht für ein CRAM."  # i18n-source-hash:40c13d65
 "next.references.bulk" = "%{label} prüfen …"  # i18n-source-hash:4b814176
@@ -4510,7 +4511,7 @@
 "next.references.status.incomplete" = "Teilweiser Download"  # i18n-source-hash:9cc31890
 "next.references.status.installed" = "Installiert"  # i18n-source-hash:7bb4405c
 "next.references.status.missing" = "nicht installiert"  # i18n-source-hash:1aab9f18
-"next.references.status.unindexed" = "Bedarfsindex"  # i18n-source-hash:640d8259
+"next.references.status.unindexed" = "Indizes erforderlich"  # i18n-source-hash:e54353ab
 "next.references.status.unknown" = "Nicht geprüft"  # i18n-source-hash:22705e73
 "next.references.stopFailed" = "Der Download ließ sich nicht stoppen. Prüfen Sie den Status unter Aufträge."  # i18n-source-hash:bed09e6c
 "next.references.stopTransfer" = "Diesen Download stoppen?"  # i18n-source-hash:d6cf0254

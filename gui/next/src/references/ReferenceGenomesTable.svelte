@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionMenu from "../components/ActionMenu.svelte";
   import SortableHeader from "../components/SortableHeader.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
@@ -171,42 +172,42 @@
             <tr data-requested={row.requested || undefined} tabindex={row.requested ? -1 : undefined}>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
-                  <span class="row-name">{row.name}</span>
-                  {#if row.build || row.catalog?.y_par_masked != null || row.local?.configured}
-                    <span class="row-pills">
-                      {#if row.build}<span class="tag tag-build">{row.build}</span>{/if}
-                      {#if row.catalog?.y_par_masked === true}<span class="tag" data-kind="plain">
-                          {t.yParMasked}
-                        </span>{/if}
-                      {#if row.catalog?.y_par_masked === false}<span class="tag" data-kind="plain">
-                          {t.yParUnmasked}
-                        </span>{/if}
-                      {#if row.local?.configured}<span class="tag" data-kind="plain">{t.configured}</span>{/if}
-                    </span>
-                  {/if}
+                  <span class="row-name">{row.catalog ? row.build || row.name : row.name}</span>
                 </div>
-                {#if row.summary || row.catalog}
-                  <div class="row-subline">
-                    {#if row.summary}<span class="row-desc">{row.summary}</span>{/if}
-                    {#if row.catalog}
-                      <details class="row-details">
-                        <summary>{t.details}</summary>
-                        <div class="row-details-body">
-                          {#if row.catalogDescription}
-                            <small class="detail-line">{row.catalogDescription}</small>
-                          {/if}
-                          <small class="detail-line"><code>{row.file}</code></small>
-                          <small class="detail-line">
-                            {[row.catalog.code, row.catalog.tag, row.catalog.source].filter(Boolean).join(" · ")}
-                          </small>
-                          {#if row.catalog.sn_count != null}
-                            <small class="detail-line">{t.contigs(row.catalog.sn_count)}</small>
-                          {/if}
-                        </div>
-                      </details>
-                    {/if}
+                {#if row.catalog}
+                  <div class="row-model">
+                    {[
+                      row.name,
+                      row.catalog.y_par_masked === true
+                        ? t.yParMasked
+                        : row.catalog.y_par_masked === false
+                          ? t.yParUnmasked
+                          : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </div>
                 {/if}
+                <details class="row-details">
+                  <summary>{t.details}</summary>
+                  <div class="row-details-body">
+                    {#if row.summary}<small class="detail-line">{row.summary}</small>{/if}
+                    {#if row.catalogDescription}<small class="detail-line">{row.catalogDescription}</small>{/if}
+                    <small class="detail-line"><code>{row.file}</code></small>
+                    {#if row.catalog}
+                      <small class="detail-line">
+                        {[row.catalog.code, row.catalog.tag, row.catalog.source].filter(Boolean).join(" · ")}
+                      </small>
+                      {#if row.catalog.sn_count != null}<small class="detail-line">
+                          {t.contigs(row.catalog.sn_count)}
+                        </small>{/if}
+                    {/if}
+                    {#if row.local}
+                      <small class="detail-line">{referenceIndexes(row.local)}</small>
+                      {#if row.local.configured}<small class="detail-line">{t.configured}</small>{/if}
+                    {/if}
+                  </div>
+                </details>
                 {#if row.needed}
                   {@const uses = row.needed.uses}
                   <div class="need-badge" data-missing={missing || undefined}>
@@ -233,10 +234,6 @@
                   {referenceSize(row.diskBytes)}
                 {:else if row.downloadBytes}
                   {referenceSize(row.downloadBytes)}
-                {:else if row.catalog}
-                  {t.sizeUnknown}
-                {:else}
-                  —
                 {/if}
               </td>
               <td class="state-col" class:has-transfer={Boolean(row.activeJob)} data-label={t.state}>
@@ -253,7 +250,6 @@
                     {t.status[row.state === "downloading" ? "missing" : row.state]}
                   </Status>
                   {#if row.local}
-                    <small class="index-summary">{referenceIndexes(row.local)}</small>
                     {#if row.local.indexing}<small class="index-summary">{t.indexing}</small>{/if}
                   {/if}
                 {/if}
@@ -295,60 +291,76 @@
                         {/if}
                       </div>
                     {/if}
-                    {#if row.local && !row.local.indexing}
-                      <div class="action-primary">
-                        <span class="index-control">
-                          <select aria-label={t.aligner(row.name)} bind:value={aligners[row.file]}>
-                            <option value="bwa">{message("next.ui.references.references.bwa")}</option>
-                            <option value="bwa-mem2">{message("next.ui.references.references.bwa-mem2")}</option>
-                          </select>
-                          <button
-                            class="utility-button"
-                            type="button"
-                            disabled={checkDisabled}
-                            aria-label={t.index(row.name)}
-                            onclick={() => check(row.file, "index", aligners[row.file] ?? "bwa")}
-                          >
-                            {message("next.references.indexAction")}
-                          </button>
-                        </span>
-                      </div>
-                    {/if}
                     {#if hasSecondary}
-                      <div class="action-secondary">
-                        {#if row.local && !row.local.indexing}
-                          <button
-                            class="action-quiet"
-                            type="button"
-                            disabled={checkDisabled}
-                            aria-label={t.verify(row.name)}
-                            onclick={() => check(row.file, "verify")}
-                          >
-                            {message("next.references.verifyAction")}
-                          </button>
-                          <button
-                            class="action-quiet"
-                            type="button"
-                            disabled={checkDisabled}
-                            aria-label={t.countNs(row.name)}
-                            onclick={() => check(row.file, "count-ns")}
-                          >
-                            {message("next.references.countNsAction")}
-                          </button>
-                        {/if}
-                        {#if canRemoveRow && row.catalog}
-                          {@const removable = row.catalog}
-                          <button
-                            type="button"
-                            class="action-quiet action-danger"
-                            disabled={removeDisabled}
-                            aria-label={t.remove(row.name)}
-                            onclick={() => confirm(removable)}
-                          >
-                            {message("next.references.removeAction")}
-                          </button>
-                        {/if}
-                      </div>
+                      <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+                        {#snippet children(close: () => void)}
+                          {#if row.local && !row.local.indexing}
+                            <label class="index-control">
+                              <span>{t.aligner(row.name)}</span>
+                              <select
+                                aria-label={t.aligner(row.name)}
+                                bind:value={aligners[row.file]}
+                                onkeydown={(event) => event.stopPropagation()}
+                              >
+                                <option value="bwa">{message("next.ui.references.references.bwa")}</option>
+                                <option value="bwa-mem2">{message("next.ui.references.references.bwa-mem2")}</option>
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={checkDisabled}
+                              aria-label={t.index(row.name)}
+                              onclick={() => {
+                                close();
+                                check(row.file, "index", aligners[row.file] ?? "bwa");
+                              }}
+                            >
+                              {message("next.references.indexAction")}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={checkDisabled}
+                              aria-label={t.verify(row.name)}
+                              onclick={() => {
+                                close();
+                                check(row.file, "verify");
+                              }}
+                            >
+                              {message("next.references.verifyAction")}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={checkDisabled}
+                              aria-label={t.countNs(row.name)}
+                              onclick={() => {
+                                close();
+                                check(row.file, "count-ns");
+                              }}
+                            >
+                              {message("next.references.countNsAction")}
+                            </button>
+                          {/if}
+                          {#if canRemoveRow && row.catalog}
+                            {@const removable = row.catalog}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              class="file-overflow-danger"
+                              disabled={removeDisabled}
+                              aria-label={t.remove(row.name)}
+                              onclick={() => {
+                                close();
+                                confirm(removable);
+                              }}
+                            >
+                              {message("next.references.removeAction")}
+                            </button>
+                          {/if}
+                        {/snippet}
+                      </ActionMenu>
                     {/if}
                   {/if}
                 </div>
@@ -432,7 +444,7 @@
     </section>
   {/if}
 
-  <div class="sheet table-footnotes">
+  <div class="table-footnotes">
     <div class="footnote-notes">
       <p class="utility-caption">{inventory.downloadsAvailable ? t.catalogNote : t.upgrade}</p>
       {#if inventory.status.referenceLibrary.exists}
@@ -441,7 +453,6 @@
     </div>
     <div class="ref-basics">
       <p class="utility-caption">
-        {t.builds}
         <a href="/next/learn/reference">{t.learnReference}</a>
       </p>
       <p class="utility-caption ref-terms">
@@ -471,33 +482,11 @@
     color: var(--c-text);
     font-weight: 600;
   }
-  .row-pills {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-  }
-  .row-pills :global(.tag) {
-    min-height: 18px;
-    padding: 0 5px;
-    font-size: 11px;
-  }
-  .tag-build {
-    border-color: var(--c-border);
-    background: var(--c-surface-2);
-  }
-  .row-subline {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 10px;
-    margin-top: 3px;
-    font-size: var(--fs-xs);
-    line-height: 1.35;
-  }
-  .row-desc {
+  .row-model {
     color: var(--c-text-2);
+    font-size: var(--fs-xs);
     font-weight: 400;
+    margin-block: 2px;
   }
   .need-badge {
     margin-top: 4px;
@@ -557,9 +546,11 @@
   }
   .index-control {
     display: inline-flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
+    padding: 6px 10px;
+    font-size: var(--fs-xs);
   }
   @media (min-width: 721px) {
     .num,
@@ -568,7 +559,7 @@
       width: 1%;
     }
     td[data-actions] {
-      min-inline-size: 14rem;
+      min-inline-size: 4rem;
     }
     .state-col:not(.has-transfer) :global(.status) {
       white-space: nowrap;

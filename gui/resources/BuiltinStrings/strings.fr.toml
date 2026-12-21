@@ -4285,6 +4285,7 @@
 "next.referenceReadiness.genomeUnindexed" = "Installé, mais ses fichiers d’index sont manquants."  # i18n-source-hash:de9141c9
 "next.references.aadr" = "Panels SNP AADR v66.p1 (HO, 1240K, 2M)"  # i18n-source-hash:6e3a1e88
 "next.references.action" = "Décision"  # i18n-source-hash:97c89a4d
+"next.references.actionsFor" = "Actions pour %{name}"  # i18n-source-hash:fd531094
 "next.references.activeTransfers" = "Téléchargements actifs"  # i18n-source-hash:91cd970d
 "next.references.aligner" = "Aligneur pour %{name}"  # i18n-source-hash:d59db651
 "next.references.allBuilds" = "Toutes les versions"  # i18n-source-hash:99fef0d3
@@ -4305,9 +4306,9 @@
 "next.references.browseDatasets" = "Parcourir les jeux de données"  # i18n-source-hash:dae107b5
 "next.references.build" = "Assemblage"  # i18n-source-hash:bbd80cf7
 "next.references.buildFor" = "Version du génome pour %{name}"  # i18n-source-hash:d21c6068
-"next.references.buildLabel.hg18" = "NCBI36"  # i18n-ignore
-"next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
-"next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
+"next.references.buildLabel.hg18" = "Build 36"  # i18n-ignore
+"next.references.buildLabel.hg19" = "Build 37"  # i18n-ignore
+"next.references.buildLabel.hg38" = "Build 38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
 "next.references.builds" = "Les différentes versions numérotent les positions différemment : GRCh37 (2009), GRCh38 (2013) et T2T-CHM13. Des modèles de référence d’une même version peuvent inclure différents leurres et séquences alternatives. Un autre modèle de la même version ne fonctionnera pas pour un CRAM."  # i18n-source-hash:40c13d65
 "next.references.bulk" = "Examiner %{label}…"  # i18n-source-hash:4b814176
@@ -4510,7 +4511,7 @@
 "next.references.status.incomplete" = "Téléchargement partiel"  # i18n-source-hash:9cc31890
 "next.references.status.installed" = "Installé"  # i18n-source-hash:7bb4405c
 "next.references.status.missing" = "Non installé"  # i18n-source-hash:1aab9f18
-"next.references.status.unindexed" = "Indice des besoins"  # i18n-source-hash:640d8259
+"next.references.status.unindexed" = "Index nécessaires"  # i18n-source-hash:e54353ab
 "next.references.status.unknown" = "Non vérifié"  # i18n-source-hash:22705e73
 "next.references.stopFailed" = "Impossible d’arrêter ce téléchargement. Vérifiez son état dans Travaux."  # i18n-source-hash:bed09e6c
 "next.references.stopTransfer" = "Arrêter ce téléchargement ?"  # i18n-source-hash:d6cf0254
