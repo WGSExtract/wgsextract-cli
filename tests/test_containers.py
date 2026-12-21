@@ -299,10 +299,14 @@ def held_oom_cleanup(docker, monkeypatch):
                 assert not thread.is_alive(), "cleanup thread did not finish"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="container runtime fakes are exercised on POSIX lanes",
+)
 def test_cancel_during_a_failing_oom_kill_waits_for_the_removal_fallback(
     held_oom_cleanup, monkeypatch
 ):
+    # #796: returning during the watcher's kill lost its `docker rm -f` fallback.
     cleanup = held_oom_cleanup
     cleanup.kill_returncode = 1
     join_entered = threading.Event()
@@ -359,10 +363,14 @@ def test_cancel_during_a_failing_oom_kill_waits_for_the_removal_fallback(
     ]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="container runtime fakes are exercised on POSIX lanes",
+)
 def test_cancel_in_the_same_wait_as_the_oom_kill_keeps_the_cancellation(
     held_oom_cleanup,
 ):
+    # #796: cleanup completing in the same poll skipped the cancellation check.
     cleanup = held_oom_cleanup
     cleanup.caller.start()
     cleanup.wait_for(cleanup.wait_entered)
