@@ -4,11 +4,11 @@
   import { desktopLocation } from "../../desktop-location.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
-  import { bytes, jobHref } from "../../jobs/format.ts";
+  import { jobHref } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { formatNumber, message } from "../../locale.ts";
   import { extractMicroarrayStatsSummary, latestMicroarrayStatsJob } from "./microarray-stats.ts";
-  import { buildName, onlineOnlyReason } from "./model.ts";
+  import { onlineOnlyReason } from "./model.ts";
   import { toolTaskHref } from "../../tasks/routes.ts";
   import { canCalculateMicroarrayStats } from "./person-calc.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
@@ -23,7 +23,6 @@
     loading = false,
     installed = false,
     showSource = true,
-    showFileFacts = true,
     calc,
     api,
     onSubmitted,
@@ -37,7 +36,6 @@
     loading?: boolean;
     installed?: boolean;
     showSource?: boolean;
-    showFileFacts?: boolean;
     calc?: PersonCalcRunner;
     api?: JobsApi;
     onSubmitted?: (id: string) => void;
@@ -53,32 +51,28 @@
   const latestJob = $derived(latestMicroarrayStatsJob(file, saved));
   const summary = $derived(latestJob ? extractMicroarrayStatsSummary(latestJob) : undefined);
   const statsLoading = $derived(
-    loading && !latestJob && !onlineOnlyMessage && !remote() && !(calcState && (calcState.starting || calcState.jobId))
+    loading && !latestJob && !onlineOnlyMessage && !(calcState && (calcState.starting || calcState.jobId))
   );
 
   const loadingFacts = $derived.by(() => {
-    const knownChip = showFileFacts ? file.kit?.trim() || undefined : undefined;
-    const knownBuild = showFileFacts && file.build ? (buildName(file.build) ?? file.build) : undefined;
     return [
-      { key: "chip", label: message("next.microarrayStats.chip"), value: knownChip, skeletonWidth: "160px" },
-      { key: "build", label: message("next.microarrayStats.build"), value: knownBuild, skeletonWidth: "72px" },
-      { key: "markers", label: message("next.microarrayStats.markers"), value: undefined, skeletonWidth: "84px" },
-      { key: "callRate", label: message("next.microarrayStats.callRate"), value: undefined, skeletonWidth: "56px" },
-      { key: "zygosity", label: message("next.microarrayStats.zygosity"), value: undefined, skeletonWidth: "96px" },
-      { key: "sex", label: message("next.microarrayStats.sex"), value: undefined, skeletonWidth: "60px" },
+      { key: "chip", label: message("next.microarrayStats.chip"), skeletonWidth: "160px" },
+      { key: "build", label: message("next.microarrayStats.build"), skeletonWidth: "72px" },
+      { key: "markers", label: message("next.microarrayStats.markers"), skeletonWidth: "84px" },
+      { key: "callRate", label: message("next.microarrayStats.callRate"), skeletonWidth: "56px" },
+      { key: "zygosity", label: message("next.microarrayStats.zygosity"), skeletonWidth: "96px" },
+      { key: "sex", label: message("next.microarrayStats.sex"), skeletonWidth: "60px" },
     ];
   });
 
   const facts = $derived.by(() => {
     const items: { key: string; label: string; value: string }[] = [];
-    const chip = summary?.chip ?? (showFileFacts ? file.kit?.trim() || undefined : undefined);
+    const chip = summary?.chip;
     const build = summary?.build
       ? summary.buildAssumed
         ? message("next.microarrayStats.buildAssumed", { build: summary.build })
         : summary.build
-      : showFileFacts && file.build
-        ? (buildName(file.build) ?? file.build)
-        : undefined;
+      : undefined;
     if (chip) items.push({ key: "chip", label: message("next.microarrayStats.chip"), value: chip });
     if (build) items.push({ key: "build", label: message("next.microarrayStats.build"), value: build });
     if (summary?.markers !== undefined) {
@@ -107,13 +101,6 @@
     if (summary?.sex) {
       items.push({ key: "sex", label: message("next.microarrayStats.sex"), value: summary.sex });
     }
-    if (showFileFacts && !summary && file.size_gb > 0) {
-      items.push({
-        key: "size",
-        label: message("next.microarrayStats.size"),
-        value: bytes(file.size_gb * 1e9),
-      });
-    }
     return items;
   });
 
@@ -134,14 +121,14 @@
   }
 </script>
 
-{#if !remote() || summary}
+{#if !remote() || summary || statsLoading}
   <section class="person-section" id="person-microarray-stats" aria-labelledby="person-microarray-stats-heading">
     <div class="person-section-head">
       <h2 id="person-microarray-stats-heading" tabindex="-1" bind:this={heading}>
         {message("next.microarrayStats.section")}
       </h2>
     </div>
-    <div class="sheet sheet-pad microarray-stats" aria-busy={statsLoading || undefined}>
+    <div class="sheet sheet-pad microarray-stats" class:remote={remote()} aria-busy={statsLoading || undefined}>
       {#if showSource}
         {#if files.length > 1}
           <div class="microarray-stats-source">
@@ -210,32 +197,37 @@
           />
         {/key}
       {/if}
-      {#if statsLoading}
-        <dl class="microarray-stats-facts">
-          {#each loadingFacts as fact (fact.key)}
-            <div class:microarray-stats-fact-wide={fact.key === "chip"}>
-              <dt>{fact.label}</dt>
-              <dd>
-                {#if fact.value}
-                  {fact.value}
-                {:else}
-                  <span class="skeleton-bar" style:inline-size={fact.skeletonWidth} aria-hidden="true"></span>
-                {/if}
-              </dd>
-            </div>
-          {/each}
-        </dl>
-      {:else if facts.length}
-        <dl class="microarray-stats-facts">
-          {#each facts as fact (fact.key)}
-            <div class:microarray-stats-fact-wide={fact.key === "chip"}>
-              <dt>{fact.label}</dt>
-              <dd>
-                {#if fact.key === "sex"}<SexValue value={fact.value} />{:else}{fact.value}{/if}
-              </dd>
-            </div>
-          {/each}
-        </dl>
+      {#if statsLoading || remote() || facts.length}
+        <div class="microarray-stats-values">
+          {#if statsLoading || remote()}
+            <dl
+              class="microarray-stats-facts"
+              class:reserved={!statsLoading}
+              aria-hidden={!statsLoading ? "true" : undefined}
+            >
+              {#each loadingFacts as fact (fact.key)}
+                <div class:microarray-stats-fact-wide={fact.key === "chip"}>
+                  <dt>{fact.label}</dt>
+                  <dd>
+                    <span class="skeleton-bar" style:inline-size={fact.skeletonWidth} aria-hidden="true"></span>
+                  </dd>
+                </div>
+              {/each}
+            </dl>
+          {/if}
+          {#if !statsLoading && facts.length}
+            <dl class="microarray-stats-facts">
+              {#each facts as fact (fact.key)}
+                <div class:microarray-stats-fact-wide={fact.key === "chip"}>
+                  <dt>{fact.label}</dt>
+                  <dd>
+                    {#if fact.key === "sex"}<SexValue value={fact.value} />{:else}{fact.value}{/if}
+                  </dd>
+                </div>
+              {/each}
+            </dl>
+          {/if}
+        </div>
       {/if}
       {#if !latestJob && !statsLoading && !onlineOnlyMessage && !remote()}
         <p>{message("next.microarrayStats.measurePrompt")}</p>
@@ -268,6 +260,25 @@
     font-weight: 650;
     color: var(--c-text);
     overflow-wrap: anywhere;
+  }
+  .microarray-stats-values {
+    display: grid;
+  }
+  .microarray-stats-values > dl {
+    grid-area: 1 / 1;
+    align-self: start;
+  }
+  /* Keep the loading grid footprint when remote history has only some measured facts. */
+  .reserved {
+    visibility: hidden;
+  }
+  .remote .microarray-stats-actions {
+    min-block-size: calc(var(--v2-h) - 6px);
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    .remote .microarray-stats-actions {
+      min-block-size: var(--touch-target);
+    }
   }
   .microarray-stats-facts {
     display: grid;

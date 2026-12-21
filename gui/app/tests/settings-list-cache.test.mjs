@@ -9,7 +9,7 @@ globalThis.window = { innerHeight: 900 };
 globalThis.document = { querySelector() { return null; }, querySelectorAll() { return []; } };
 const { state, createInitialState } = await import("../dist/web/src/client/state.js");
 const { configSettingChanged } = await import("../dist/web/src/client/operations-config.js");
-const { clearDataSourceCache, ensureDataSource, requestStorageSummary } = await import("../dist/web/src/client/operations-data.js");
+const { clearDataSourceCache, ensureDataSource } = await import("../dist/web/src/client/operations-data.js");
 const { bindFieldEvents } = await import("../dist/web/src/client/field-events.js");
 const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
 const pages = ["tools", "library", "reference-genomes", "extract", "datasets", "settings"].map((name) =>
@@ -57,9 +57,22 @@ test("#2914 settings cache: explicit refresh still requests list and storage", a
   const requests = reset(t);
   const setting = settings.settings.find((s) => s.key === "keep_awake");
   await configSettingChanged("true", setting, settings);
-  clearDataSourceCache(); // The Classic Reload button uses this same invalidation.
+  state.storageSummaryRequested = true; // Storage was explicitly requested before Reload.
+  let click;
+  const root = { addEventListener(type, fn) { if (type === "click") click = fn; }, contains() { return true; } };
+  class ReloadButton {
+    dataset = { loadConfig: settings.id };
+    closest(selector) { return selector === "[inert]" ? null : this; }
+    matches(selector) { return selector === "[data-load-config]"; }
+  }
+  t.mock.property(globalThis, "Element", ReloadButton);
+  bindFieldEvents(root);
+  click({ target: new ReloadButton() });
+  await new Promise(setImmediate);
+  assert.equal(requests.filter((url) => url === "/api/config/load").length, 1);
+  assert.equal(state.dataSourcePayloads.size, 0);
+  assert.equal(state.storageSummary, null);
   ensureDataSource("control:tools", { pageID: "tools", controlID: "tools" }, {});
-  requestStorageSummary();
   renderSettingsStorageSection();
   await new Promise(setImmediate);
   assert.equal(requests.filter((url) => url === "/api/datasource").length, 1);

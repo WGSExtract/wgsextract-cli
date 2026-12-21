@@ -95,9 +95,11 @@
           <span aria-hidden="true">?</span>
           <span class="visually-hidden">{message("next.ui.guided.dnaTest.about-reference-data")}</span>
         </TermLink>
-        <a class="ui-button" data-kind="quiet" data-size="small" href="/next/references/data">
-          {message("next.ui.tools.referenceReadiness.reference-data")}
-        </a>
+        {#if aadr2mInstalled || activeResources.refreshFailed}
+          <a class="ui-button" data-kind="quiet" data-size="small" href="/next/references/data">
+            {message("next.ui.tools.referenceReadiness.reference-data")}
+          </a>
+        {/if}
       </div>
     {/if}
   </div>

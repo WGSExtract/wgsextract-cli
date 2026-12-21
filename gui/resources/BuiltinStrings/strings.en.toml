@@ -4086,7 +4086,6 @@
 "next.microarrayStats.optionsAction" = "Microarray options"
 "next.microarrayStats.section" = "Microarray stats"
 "next.microarrayStats.sex" = "Inferred sex"
-"next.microarrayStats.size" = "Size"
 "next.microarrayStats.source" = "Microarray file"
 "next.microarrayStats.zygosity" = "Zygosity"
 "next.microarrayStats.zygosityValue" = "%{percent} het"

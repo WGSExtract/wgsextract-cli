@@ -4086,7 +4086,6 @@
 "next.microarrayStats.optionsAction" = "Opções de microarranjo"  # i18n-source-hash:b2cdac6a
 "next.microarrayStats.section" = "Estatísticas de microarranjo"  # i18n-source-hash:5837b11e
 "next.microarrayStats.sex" = "Sexo inferido"  # i18n-source-hash:27e3565f
-"next.microarrayStats.size" = "Tamanho"  # i18n-source-hash:b7152342
 "next.microarrayStats.source" = "Arquivo de microarranjo"  # i18n-source-hash:33b73866
 "next.microarrayStats.zygosity" = "Zigosidade"  # i18n-source-hash:d01fe4c1
 "next.microarrayStats.zygosityValue" = "%{percent} het."  # i18n-source-hash:1e4b158d

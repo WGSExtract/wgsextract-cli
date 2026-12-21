@@ -4086,7 +4086,6 @@
 "next.microarrayStats.optionsAction" = "Options de puce"  # i18n-source-hash:b2cdac6a
 "next.microarrayStats.section" = "Statistiques de puce"  # i18n-source-hash:5837b11e
 "next.microarrayStats.sex" = "Sexe inféré"  # i18n-source-hash:27e3565f
-"next.microarrayStats.size" = "Taille"  # i18n-source-hash:b7152342
 "next.microarrayStats.source" = "Fichier de puce ADN"  # i18n-source-hash:33b73866
 "next.microarrayStats.zygosity" = "Zygosité"  # i18n-source-hash:d01fe4c1
 "next.microarrayStats.zygosityValue" = "%{percent} hét."  # i18n-source-hash:1e4b158d
