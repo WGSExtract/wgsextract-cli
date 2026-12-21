@@ -20,6 +20,7 @@ func classicToolsListTestKey(command byte) func(epoch uint64) classicToolsListKe
 func TestClassicToolsListCacheSharesOneRunBetweenConcurrentConsumers(t *testing.T) {
 	t.Parallel()
 	c := newClassicToolsListCache()
+	c.walkStorage = func([]byte) (string, error) { return "1 GB", nil }
 	var runs atomic.Int32
 	release := make(chan struct{})
 	run := func() (string, string, bool, error) {
@@ -60,6 +61,9 @@ func TestClassicToolsListCacheSharesOneRunBetweenConcurrentConsumers(t *testing.
 	if err != nil || again != entries[0] || runs.Load() != 1 {
 		t.Fatalf("repeat get ran again or returned another entry: runs=%d err=%v", runs.Load(), err)
 	}
+	if got := c.toolsStorage(context.Background(), again)(nil); got != "1 GB" {
+		t.Fatalf("storage = %q, want the background walk's 1 GB", got)
+	}
 }
 
 // TestClassicToolsListCacheDropsRunsAcrossInvalidation covers #2914: a run that finishes
@@ -68,6 +72,7 @@ func TestClassicToolsListCacheSharesOneRunBetweenConcurrentConsumers(t *testing.
 func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 	t.Parallel()
 	c := newClassicToolsListCache()
+	c.walkStorage = func([]byte) (string, error) { return "", nil }
 	var runs atomic.Int32
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -106,5 +111,52 @@ func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 	}
 	if _, err := c.get(context.Background(), classicToolsListTestKey(3), false, fast); err != nil || runs.Load() != 6 {
 		t.Fatalf("a failed or unreadable run was kept: runs=%d err=%v", runs.Load(), err)
+	}
+}
+
+// TestClassicToolsListStorageWalkFailureIsNotKept covers #2914: a storage walk that fails or
+// panics doesn't leave its result behind, so the next caller walks again.
+func TestClassicToolsListStorageWalkFailureIsNotKept(t *testing.T) {
+	t.Parallel()
+	c := newClassicToolsListCache()
+	var walks atomic.Int32
+	c.walkStorage = func([]byte) (string, error) {
+		switch walks.Add(1) {
+		case 1:
+			return "", errors.New("walk failed")
+		case 2:
+			panic("walk panicked")
+		default:
+			return "2 GB", nil
+		}
+	}
+	entry := &classicToolsListEntry{stdout: `{"details":{"tools":[]}}`}
+	storage := c.toolsStorage(context.Background(), entry)
+	// The failed walks fall back to walking this tool list directly (nothing to count here).
+	if got := storage(nil); got != "" {
+		t.Fatalf("after a failed walk storage = %q, want the direct walk's empty result", got)
+	}
+	if got := storage(nil); got != "" {
+		t.Fatalf("after a panicked walk storage = %q, want the direct walk's empty result", got)
+	}
+	if got := storage(nil); got != "2 GB" || walks.Load() != 3 {
+		t.Fatalf("storage = %q after %d walks, want a fresh walk's 2 GB", got, walks.Load())
+	}
+	if got := storage(nil); got != "2 GB" || walks.Load() != 3 {
+		t.Fatalf("a finished walk ran again: %d walks", walks.Load())
+	}
+
+	// A caller that stops waiting doesn't cancel or spoil the shared walk.
+	block := make(chan struct{})
+	c.walkStorage = func([]byte) (string, error) { <-block; return "3 GB", nil }
+	other := &classicToolsListEntry{stdout: "{}"}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := c.toolsStorage(ctx, other)(nil); got != "" {
+		t.Fatalf("cancelled caller got %q", got)
+	}
+	close(block)
+	if got := c.toolsStorage(context.Background(), other)(nil); got != "3 GB" {
+		t.Fatalf("storage after a cancelled caller = %q, want 3 GB", got)
 	}
 }
