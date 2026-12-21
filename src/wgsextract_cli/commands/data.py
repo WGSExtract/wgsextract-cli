@@ -26,6 +26,9 @@ from wgsextract_cli.commands.data_resources import (
     gtex as ref_gtex,
 )
 from wgsextract_cli.commands.data_resources import (
+    recheck as ref_recheck,
+)
+from wgsextract_cli.commands.data_resources import (
     regulatory as ref_regulatory,
 )
 from wgsextract_cli.commands.data_resources.vep import (
@@ -36,9 +39,6 @@ from wgsextract_cli.commands.data_resources.vep import (
 from wgsextract_cli.commands.ref import (
     library_commands,
     managed_resources,
-)
-from wgsextract_cli.commands.ref import (
-    recheck as ref_recheck,
 )
 from wgsextract_cli.commands.ref import (
     status as ref_status,

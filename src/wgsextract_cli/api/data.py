@@ -127,7 +127,7 @@ def recheck(
     check: bool = True,
 ) -> CommandResult:
     """``details``: wgsextract.recheck/1. Only ``online=True`` uses the network."""
-    from wgsextract_cli.commands.ref.recheck import run_recheck
+    from wgsextract_cli.commands.data_resources.recheck import run_recheck
 
     return execute(params, run_recheck, progress=progress, cancel=cancel, check=check)
 
