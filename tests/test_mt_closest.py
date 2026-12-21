@@ -922,6 +922,62 @@ def test_worker_that_exits_abruptly_fails_promptly() -> None:
     assert _worker_children() == []
 
 
+def test_worker_exit_during_shutdown_keeps_unexpected_exit_error(monkeypatch) -> None:
+    from concurrent.futures import Future
+    from concurrent.futures.process import BrokenProcessPool
+
+    from wgsextract_cli.core import mt_closest as m
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    class ExitingWorker:
+        pid = 12345
+        alive = True
+        joined = False
+
+        def is_alive(self):
+            alive = self.alive
+            # The executor's manager ends the worker just after this check.
+            self.alive = False
+            return alive
+
+        def terminate(self):
+            # multiprocessing tolerates an already-exited Windows process.
+            self.alive = False
+
+        def join(self, timeout):
+            assert not self.alive
+            self.joined = True
+
+    worker = ExitingWorker()
+    shutdowns = []
+
+    class BrokenExecutor:
+        def __init__(self, **kwargs):
+            self._processes = {worker.pid: worker}
+
+        def submit(self, function, batch):
+            future = Future()
+            future.set_exception(BrokenProcessPool("worker exited"))
+            return future
+
+        def shutdown(self, *, wait, cancel_futures):
+            shutdowns.append((wait, cancel_futures))
+            self._processes = None
+
+    def windows_kill(pid, sig):
+        assert pid == worker.pid
+        assert not worker.alive
+        raise PermissionError(5, "Access is denied: worker already exited")
+
+    monkeypatch.setattr(m, "ProcessPoolExecutor", BrokenExecutor)
+    monkeypatch.setattr(os, "kill", windows_kill)
+    with pytest.raises(WGSExtractError, match="ended unexpectedly") as error:
+        rank_closest(sample("73G"), [record("A"), record("B", "263G")], workers=2)
+    assert isinstance(error.value.__cause__, BrokenProcessPool)
+    assert worker.joined
+    assert shutdowns == [(False, True)]
+
+
 def test_worker_error_surfaces_before_other_chunks_finish() -> None:
     import time
 
