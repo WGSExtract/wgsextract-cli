@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -631,6 +632,7 @@ func runServe(args []string) error {
 	}
 
 	serverCfg := server.Config{
+		DaemonVersion:              daemonBuildVersion(),
 		APIToken:                   apiToken,
 		CLIOnly:                    *cliOnly,
 		APITokenInjectedByLauncher: injectedByLauncher,
@@ -935,4 +937,36 @@ func resolveLocalLibraryCacheDir(registryPath, appSupportDir string, cliOnly boo
 	}
 	sum := sha256.Sum256([]byte(key))
 	return filepath.Join(base, "library-cache", hex.EncodeToString(sum[:8]))
+}
+
+// daemonBuildVersion reports local build metadata, without launching the CLI.
+func daemonBuildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	return daemonVersionFromBuildInfo(info)
+}
+
+func daemonVersionFromBuildInfo(info *debug.BuildInfo) string {
+	if info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	revision := ""
+	modified := false
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.revision" {
+			revision = setting.Value
+		}
+		if setting.Key == "vcs.modified" {
+			modified = setting.Value == "true"
+		}
+	}
+	if len(revision) > 12 {
+		revision = revision[:12]
+	}
+	if revision != "" && modified {
+		revision += "-dirty"
+	}
+	return revision
 }

@@ -30,6 +30,9 @@ func (s *Server) lastToolsCheck() map[string]any {
 func (s *Server) rememberToolsCheck(workspace string, inventory map[string]any) error {
 	summary := map[string]any{"status": inventory["status"], "checkedAt": inventory["checkedAt"]}
 	if inventory["status"] == "ok" {
+		if version, ok := inventory["cliVersion"].(string); ok && version != "" {
+			summary["cliVersion"] = version
+		}
 		tools := []any{}
 		rows, _ := inventory["tools"].([]any)
 		for _, item := range rows {

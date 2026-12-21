@@ -581,7 +581,8 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
     const aboutSection = page.getByRole("region", { name: "About" });
     await aboutSection.getByText("You’re up to date.").waitFor();
-    await aboutSection.getByText("App version", { exact: true }).waitFor();
+    await aboutSection.getByText("WGS Extract 1.0.0", { exact: true }).waitFor();
+    await aboutSection.locator("details.version-details > summary").click();
     await aboutSection
       .locator("dd")
       .first()
@@ -1430,13 +1431,15 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
     const aboutSection = page.getByRole("region", { name: "About" });
+    await aboutSection.locator("details.version-details > summary").click();
     const systemName = aboutSection.getByText("Example workstation"); // locator-guard: dynamic — fixture metadata
     await systemName.waitFor();
     assert.equal(await systemName.isVisible(), true);
     await aboutSection.getByText("Computer name", { exact: true }).waitFor();
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
     const about = page.getByRole("dialog", { name: "About WGS Extract" });
-    await about.getByText("App version", { exact: true }).waitFor();
+    await about.locator("details.version-details > summary").click();
+    await about.getByText("App shell", { exact: true }).waitFor();
     await about
       .locator("dd")
       .first()

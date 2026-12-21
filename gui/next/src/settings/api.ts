@@ -61,6 +61,7 @@ export type DesktopSettings = {
   appVersion?: string;
   appVersionDev?: boolean;
   bundleVersion?: string;
+  daemonVersion?: string;
   cliVersion?: string;
   hostName?: string;
   remote?: boolean;

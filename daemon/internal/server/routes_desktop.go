@@ -769,6 +769,9 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		if manifest != nil && manifest.Version != "" {
 			payload["bundleVersion"] = manifest.Version
 		}
+		if s.cfg.DaemonVersion != "" {
+			payload["daemonVersion"] = s.cfg.DaemonVersion
+		}
 		if s.cfg.CLIVersion != "" {
 			payload["cliVersion"] = s.cfg.CLIVersion
 		}
@@ -883,8 +886,13 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 	if manifest != nil && manifest.Version != "" {
 		payload["bundleVersion"] = manifest.Version
 	}
+	if s.cfg.DaemonVersion != "" {
+		payload["daemonVersion"] = s.cfg.DaemonVersion
+	}
 	if s.cfg.CLIVersion != "" {
 		payload["cliVersion"] = s.cfg.CLIVersion
+	} else if version, ok := s.lastToolsCheck()["cliVersion"].(string); ok && version != "" {
+		payload["cliVersion"] = version
 	}
 	if bundleRoot != "" {
 		if st := s.readBundleState(bundleRoot); st != nil {

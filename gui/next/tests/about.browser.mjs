@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import assert from "node:assert/strict";
 import test, { after, before, describe } from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
@@ -171,7 +172,7 @@ describe("about", { concurrency: 2 }, () => {
 
   test("#2204/#2652: About section inline in Settings shows versions, computer name, copies versions and opens static project link on click", async () => {
     await withAboutPage(
-      { docsStatus: 200, settings: { hostName: "Lab desktop" } },
+      { docsStatus: 200, settings: { hostName: "Lab desktop", daemonVersion: "abc123" } },
       async ({ page, url, outbound, openedLinks }) => {
         await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
         const aboutSection = page.getByRole("region", { name: "About" });
@@ -180,18 +181,43 @@ describe("about", { concurrency: 2 }, () => {
         assert.deepEqual(openedLinks, [], "Viewing About must never open the project link automatically");
         assert.deepEqual(outbound, [], "Versions must come from local sources only");
 
+        await aboutSection.getByText("WGS Extract 0.14.0", { exact: true }).waitFor();
+        const details = aboutSection.locator("details.version-details");
+        assert.equal(await details.getAttribute("open"), null);
+        assert.equal(await aboutSection.getByText("Lab desktop", { exact: true }).isVisible(), false);
+        await aboutSection
+          .getByText(
+            "Free, open-source software under the GPL-3.0-or-later licence. The desktop interface code is also available under the MIT licence.",
+            { exact: true }
+          )
+          .waitFor();
+        for (const name of ["GPL-3.0-or-later", "MIT", "Notices"]) {
+          const link = aboutSection.getByRole("link", { name, exact: true });
+          assert.match(await link.getAttribute("href"), /^#/);
+          await link.click();
+          const target = await link.getAttribute("href");
+          const licence = page.locator(`[id="${target.slice(1)}"]`);
+          assert.equal(await licence.getAttribute("open"), "");
+          const content = await licence.locator("pre").textContent();
+          if (name === "GPL-3.0-or-later") assert.match(content, /GNU GENERAL PUBLIC LICENSE/);
+          if (name === "MIT") assert.match(content, /Permission is hereby granted, free of charge/);
+          if (name === "Notices") assert.match(content, /WGS Extract lineage/);
+          await licence.locator("summary").click();
+        }
+        await mkdir(new URL("../../../out/2912/", import.meta.url), { recursive: true });
+        await details.locator("summary").click();
         const list = aboutSection.locator("dl.about-versions");
-        await list.getByText("App version", { exact: true }).waitFor();
-        await list.getByText("Bundle version", { exact: true }).waitFor();
-        await list.getByText("CLI version", { exact: true }).waitFor();
+        await list.getByText("App shell", { exact: true }).waitFor();
+        await list.getByText("Background service", { exact: true }).waitFor();
+        await list.getByText("Command line", { exact: true }).waitFor();
         await list.getByText("Computer name", { exact: true }).waitFor();
-        assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0", "0.14.0", "0.14.1", "Lab desktop"]);
+        assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0", "abc123", "0.14.1", "Lab desktop"]);
 
         // Copy versions copies bug-report block and announces success.
         await aboutSection.getByRole("button", { name: "Copy versions" }).click();
         await aboutSection.getByRole("status").filter({ hasText: "Versions copied." }).waitFor();
         assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
-          "App version: 0.14.0\nBundle version: 0.14.0\nCLI version: 0.14.1",
+          "WGS Extract 0.14.0\nApp shell: 0.14.0\nBackground service: abc123\nCommand line: 0.14.1\nComputer name: Lab desktop",
         ]);
 
         // Clipboard failures are announced cleanly without crashing.
@@ -221,7 +247,46 @@ describe("about", { concurrency: 2 }, () => {
     );
   });
 
-  test("#2204: About dialog shows localized labels and fallbacks when CLI version is unavailable", async () => {
+  for (const width of [1440, 390]) {
+    for (const colorScheme of ["light", "dark"]) {
+      test(`#2907: About fits ${width}px in ${colorScheme} with offline licences`, async () => {
+        await withAboutPage(
+          {
+            settings: {
+              bundleVersion: "0.17.2",
+              appVersion: "0.17.2",
+              daemonVersion: "abc123",
+              cliVersion: "0.17.2",
+              hostName: "Lab desktop",
+            },
+          },
+          async ({ page, url, outbound }) => {
+            await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+            await page.emulateMedia({ colorScheme });
+            await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+            await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+            const about = page.getByRole("region", { name: "About", exact: true });
+            await about.getByText("WGS Extract 0.17.2", { exact: true }).waitFor();
+            const details = about.locator("details.version-details");
+            assert.equal(await details.getAttribute("open"), null);
+            await about.scrollIntoViewIfNeeded();
+            await assertMainFits(page);
+            const output = new URL("../../../out/2912/", import.meta.url);
+            await mkdir(output, { recursive: true });
+            await page.screenshot({ path: new URL(`about-${colorScheme}-${width}.png`, output).pathname });
+            await details.locator("summary").click();
+            await about.getByText("Lab desktop", { exact: true }).waitFor();
+            await assertMainFits(page);
+            await about.scrollIntoViewIfNeeded();
+            await page.screenshot({ path: new URL(`about-${colorScheme}-${width}-details.png`, output).pathname });
+            assert.deepEqual(outbound, []);
+          }
+        );
+      });
+    }
+  }
+
+  test("#2204: About dialog shows localized labels and hides unavailable command-line versions", async () => {
     await withAboutPage(
       {
         locale: "de-DE",
@@ -239,17 +304,14 @@ describe("about", { concurrency: 2 }, () => {
 
         const dialog = page.getByRole("dialog", { name: "Über WGS Extract" }); // locator-guard: dynamic — translation under test
         await dialog.waitFor();
+        await dialog.locator("details.version-details > summary").click();
         const list = dialog.locator("dl.about-versions");
-        assert.deepEqual(await list.locator("dt").allTextContents(), ["App-Version", "Paketversion", "CLI-Version"]);
-        assert.deepEqual(await list.locator("dd").allTextContents(), [
-          "0.14.0 (Entwicklung)",
-          "0.14.0",
-          "Nicht verfügbar",
-        ]);
+        assert.deepEqual(await list.locator("dt").allTextContents(), ["App-Oberfläche"]);
+        assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0 (Entwicklung)"]);
         await dialog.getByRole("button", { name: "Versionen kopieren" }).click(); // locator-guard: dynamic — translation under test
         await dialog.getByRole("status").filter({ hasText: "Versionen kopiert." }).waitFor();
         assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
-          "App version: 0.14.0 (dev)\nBundle version: 0.14.0\nCLI version: unknown",
+          "WGS Extract 0.14.0\nApp shell: 0.14.0 (dev)",
         ]);
         await assertMainFits(page);
         assert.deepEqual(outbound, []);

@@ -8,34 +8,50 @@ export type AboutVersions = {
   appVersion?: string;
   appVersionDev?: boolean;
   bundleVersion?: string;
+  daemonVersion?: string;
   cliVersion?: string;
+  hostName?: string;
 };
 
+function localShellVersion(): string | undefined {
+  if (typeof window !== "undefined") {
+    const version = (window as Window & { WGSEXTRACT_GUI_APPLICATION_VERSION?: string })
+      .WGSEXTRACT_GUI_APPLICATION_VERSION;
+    if (version?.trim()) return version;
+  }
+  if (typeof __WGSE_DEV_BUILD__ !== "undefined" && __WGSE_DEV_BUILD__) return __WGSE_DEV_BUILD__.shortSha;
+  return undefined;
+}
+
 export function aboutVersions(settings?: DesktopSettings, currentVersion?: string): AboutVersions {
+  const appVersion = cleanVersion(currentVersion) || cleanVersion(settings?.appVersion) || localShellVersion();
   return {
-    appVersion: currentVersion || settings?.appVersion,
-    appVersionDev: settings?.appVersionDev,
+    appVersion,
+    appVersionDev:
+      settings?.appVersionDev ??
+      (!cleanVersion(currentVersion) &&
+        !cleanVersion(settings?.appVersion) &&
+        typeof __WGSE_DEV_BUILD__ !== "undefined" &&
+        !!__WGSE_DEV_BUILD__ &&
+        appVersion === __WGSE_DEV_BUILD__.shortSha),
     bundleVersion: settings?.bundleVersion,
+    daemonVersion: settings?.daemonVersion,
     cliVersion: settings?.cliVersion,
+    hostName: settings?.hostName,
   };
 }
 
 export async function refreshLocalAboutVersions(signal?: AbortSignal): Promise<AboutVersions | undefined> {
   try {
     const fresh = await desktop<DesktopSettings>("next/settings", {}, signal);
-    return {
-      appVersion: fresh.appVersion,
-      appVersionDev: fresh.appVersionDev,
-      bundleVersion: fresh.bundleVersion,
-      cliVersion: fresh.cliVersion,
-    };
+    return aboutVersions(fresh);
   } catch {
     return undefined;
   }
 }
 
 export type AboutVersionRow = {
-  id: "app" | "bundle" | "cli";
+  id: "app" | "daemon" | "cli";
   label: string;
   value: string;
 };
@@ -50,22 +66,34 @@ export function formatAppVersion(appVersion?: string, appVersionDev?: boolean): 
   return appVersionDev ? text.aboutAppVersionDev(value) : value;
 }
 
+export function aboutProductVersion(versions: AboutVersions): string {
+  const version =
+    cleanVersion(versions.bundleVersion) ||
+    formatAppVersion(versions.appVersion, versions.appVersionDev) ||
+    cleanVersion(versions.cliVersion);
+  return version ? `WGS Extract ${version}` : "WGS Extract";
+}
+
 export function aboutVersionRows(versions: AboutVersions): AboutVersionRow[] {
-  const unavailable = text.aboutVersionUnavailable;
-  const app = formatAppVersion(versions.appVersion, versions.appVersionDev);
-  const bundle = cleanVersion(versions.bundleVersion);
-  const cli = cleanVersion(versions.cliVersion);
   return [
-    { id: "app", label: text.aboutAppVersion, value: app || unavailable },
-    { id: "bundle", label: text.aboutBundleVersion, value: bundle || unavailable },
-    { id: "cli", label: text.aboutCliVersion, value: cli || unavailable },
-  ];
+    {
+      id: "app" as const,
+      label: text.aboutAppVersion,
+      value: formatAppVersion(versions.appVersion, versions.appVersionDev),
+    },
+    { id: "daemon" as const, label: text.aboutDaemonVersion, value: cleanVersion(versions.daemonVersion) },
+    { id: "cli" as const, label: text.aboutCliVersion, value: cleanVersion(versions.cliVersion) },
+  ].filter(({ value }) => !!value);
 }
 
 export function formatVersionsForCopy(versions: AboutVersions): string {
+  const lines = [aboutProductVersion(versions)];
   const app = cleanVersion(versions.appVersion);
-  const appValue = app && versions.appVersionDev ? `${app} (dev)` : app || "unknown";
-  const bundleValue = cleanVersion(versions.bundleVersion) || "unknown";
-  const cliValue = cleanVersion(versions.cliVersion) || "unknown";
-  return [`App version: ${appValue}`, `Bundle version: ${bundleValue}`, `CLI version: ${cliValue}`].join("\n");
+  if (app) lines.push(`App shell: ${app}${versions.appVersionDev ? " (dev)" : ""}`);
+  const daemon = cleanVersion(versions.daemonVersion);
+  if (daemon) lines.push(`Background service: ${daemon}`);
+  const cli = cleanVersion(versions.cliVersion);
+  if (cli) lines.push(`Command line: ${cli}`);
+  if (versions.hostName?.trim()) lines.push(`Computer name: ${versions.hostName.trim()}`);
+  return lines.join("\n");
 }

@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { aboutVersionRows, aboutVersions, formatVersionsForCopy, PROJECT_REPOSITORY_URL } from "./about.ts";
+  import {
+    aboutProductVersion,
+    aboutVersionRows,
+    aboutVersions,
+    formatVersionsForCopy,
+    PROJECT_REPOSITORY_URL,
+  } from "./about.ts";
+  import AboutLicences from "./AboutLicences.svelte";
   import ExternalLink from "./routes/learn/ExternalLink.svelte";
   import type { DesktopSettings } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
@@ -11,21 +18,17 @@
     update,
     checkUpdate,
     inline = false,
-    showHostName = false,
     onNavigate,
-    copyStatus: externalCopyStatus,
   }: {
     settings?: DesktopSettings;
     update?: UpdateResult;
     checkUpdate?: () => void;
     inline?: boolean;
-    showHostName?: boolean;
     onNavigate?: () => void;
-    copyStatus?: "copied" | "failed";
   } = $props();
 
   let localCopyStatus = $state<"copied" | "failed">();
-  const copyStatus = $derived(inline ? localCopyStatus : externalCopyStatus);
+  const copyStatus = $derived(localCopyStatus);
   const versions = $derived(aboutVersions(settings, update?.currentVersion));
   const rows = $derived(aboutVersionRows(versions));
 
@@ -39,22 +42,27 @@
   }
 </script>
 
-<div class="about-content">
-  <p>{text.aboutLicense}</p>
-  <dl class="about-versions">
-    {#each rows as row (row.id)}
-      <div class="about-version-row">
-        <dt>{row.label}</dt>
-        <dd>{row.value}</dd>
-      </div>
-    {/each}
-    {#if showHostName && settings?.hostName}
-      <div class="about-version-row">
-        <dt>{settingsText.computerName}</dt>
-        <dd>{settings.hostName}</dd>
-      </div>
-    {/if}
-  </dl>
+<div class={["about-content", inline && "about-inline"]}>
+  <p><strong>{aboutProductVersion(versions)}</strong></p>
+  <AboutLicences />
+  <details class="version-details">
+    <summary>{text.aboutVersionDetails}</summary>
+    <dl class="about-versions">
+      {#each rows as row (row.id)}
+        <div class="about-version-row">
+          <dt>{row.label}</dt>
+          <dd>{row.value}</dd>
+        </div>
+      {/each}
+      {#if versions.hostName?.trim()}
+        <div class="about-version-row">
+          <dt>{settingsText.computerName}</dt>
+          <dd>{versions.hostName.trim()}</dd>
+        </div>
+      {/if}
+    </dl>
+    <button type="button" class="utility-button" onclick={copyVersions}>{text.aboutCopyVersions}</button>
+  </details>
   <p>
     {text.aboutSource}
     <ExternalLink href={PROJECT_REPOSITORY_URL} onOpenSettings={onNavigate}>
@@ -73,13 +81,6 @@
   {:else if update}
     <p>{settingsText.updateCurrent}</p>
   {/if}
-  {#if inline}
-    <div class="utility-actions">
-      <button type="button" class="utility-button" onclick={copyVersions}>
-        {text.aboutCopyVersions}
-      </button>
-    </div>
-  {/if}
   {#if copyStatus === "copied"}
     <p class="about-copy-status" role="status">{text.aboutVersionsCopied}</p>
   {:else if copyStatus === "failed"}
@@ -94,6 +95,15 @@
   }
   .about-content > p {
     margin: 0;
+  }
+  .version-details > summary {
+    cursor: pointer;
+  }
+  .version-details[open] > summary {
+    margin-block-end: var(--sp-3);
+  }
+  .version-details > button {
+    margin-block-start: var(--sp-3);
   }
   .about-versions {
     display: grid;

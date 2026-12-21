@@ -365,7 +365,7 @@
   <section class="utility-section" aria-labelledby="settings-about">
     <h2 id="settings-about">{t.about}</h2>
     <div class="settings-rows">
-      <AboutContent {settings} {update} {checkUpdate} inline showHostName />
+      <AboutContent {settings} {update} {checkUpdate} inline />
     </div>
   </section>
 </div>
