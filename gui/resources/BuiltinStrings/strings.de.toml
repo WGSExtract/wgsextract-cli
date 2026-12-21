@@ -6832,7 +6832,6 @@
 "next.ui.tools.preflight.no-time-or-space-estimate-for" = "Keine Zeit- oder Raumschätzung für dieses Tool."  # i18n-source-hash:97040ae5
 "next.ui.tools.preflight.operation-value1" = "Betrieb: %{value1}"  # i18n-source-hash:587eeaf5
 "next.ui.tools.preflight.planned-steps" = "Geplante Schritte"  # i18n-source-hash:142cd289
-"next.ui.tools.preflight.preflight-checks-passed" = "Eingabeprüfungen bestanden."  # i18n-source-hash:ef674909
 "next.ui.tools.preflight.preflight-details" = "Prüfdetails"  # i18n-source-hash:82c31483
 "next.ui.tools.preflight.space-by-filesystem" = "Raum nach Dateisystem"  # i18n-source-hash:c25adaff
 "next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline" = "WGS Extract prüft Ihre Eingaben, bevor Sie starten können."  # i18n-source-hash:95f2fa50
@@ -6922,7 +6921,6 @@
 "next.ui.tools.toolRunStrip.stopped" = "Angehalten"  # i18n-source-hash:51e9111b
 "next.ui.tools.toolRunStrip.stopping" = "Stoppen..."  # i18n-source-hash:827c9721
 "next.ui.tools.toolRunStrip.stopping-may-leave-partial-output-this" = "Stoppen kann teilweise Ausgabe hinterlassen. Dies entfernt Ihre Eingabedateien nicht."  # i18n-source-hash:112f93c4
-"next.ui.tools.toolRunStrip.the-job-was-stopped" = "Der Job wurde gestoppt."  # i18n-source-hash:78f0b75e
 "next.ui.tools.toolRunStrip.timerunning-elapsed" = " · %{timeRunning} verstrichen"  # i18n-source-hash:4cefc61d
 "next.ui.tools.toolRunStrip.view-job" = "View Job"  # i18n-source-hash:1c1b839b
 "next.ui.tools.toolRunStrip.view-result" = "Sichtergebnis"  # i18n-source-hash:a4a3e204

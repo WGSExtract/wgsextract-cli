@@ -1,7 +1,6 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { ChevronRight } from "@lucide/svelte";
-  import Status from "../components/Status.svelte";
   import type { JobsApi } from "../jobs/api.ts";
   import { stageLabel } from "../jobs/details.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
@@ -83,11 +82,6 @@
   <div class="sheet sheet-pad budget">
     <header>
       <h3>{message("next.ui.tools.preflight.before-you-run")}</h3>
-      {#if plan?.ready}
-        <span role="status">
-          <Status tone="ready">{message("next.ui.tools.preflight.preflight-checks-passed")}</Status>
-        </span>
-      {/if}
     </header>
     {#if !plan}
       <p>{message("next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline")}</p>

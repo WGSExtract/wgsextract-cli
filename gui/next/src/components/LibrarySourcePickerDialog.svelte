@@ -215,19 +215,6 @@
       {:else if view.groups.length === 0}
         <div class="source-picker-empty">
           <p>{message("next.ui.components.librarySourcePicker.no-matches")}</p>
-          {#if query}
-            <button
-              type="button"
-              class="ui-button"
-              data-size="small"
-              onclick={() => {
-                query = "";
-                searchInput?.focus();
-              }}
-            >
-              {message("next.ui.components.librarySourcePicker.clear-search")}
-            </button>
-          {/if}
         </div>
       {:else}
         {#each view.groups as group (group.id)}
@@ -381,6 +368,9 @@
   }
   .source-picker-search input[type="search"]:focus {
     outline: none;
+  }
+  .source-picker-search input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
   }
   .source-picker-toggle {
     display: inline-flex;

@@ -738,7 +738,13 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
         await input.waitFor();
       });
       assert.equal(returnEstimate.ok(), true);
-      await page.getByText("Input checks passed.").waitFor();
+      // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+      await page
+        .getByRole("region", { name: "Tool actions" })
+        .getByRole("status")
+        .filter({ hasText: /^Ready$/ })
+        .waitFor();
+      assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
       assert.equal(await input.inputValue(), "/fixture/sample.pod5");
       await page.goto(`${url}/next/programs`, { waitUntil: "domcontentloaded" });
       await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).click();

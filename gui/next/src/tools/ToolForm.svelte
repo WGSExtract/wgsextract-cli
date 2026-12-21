@@ -1142,7 +1142,7 @@
               </button>{/if}
           {:else}
             <button class="ui-button" type="submit" disabled={busy || checking || !!blocked}>
-              {checking ? formText.checking : attempted ? formText.recheck : formText.checkInputs}
+              {attempted ? formText.recheck : formText.checkInputs}
             </button>
             {#if dryRunAvailable}
               <button
@@ -1162,7 +1162,7 @@
               disabled={!checked || busy || checking || !!blocked || Boolean(incomplete)}
               onclick={() => run()}
             >
-              {phase === "starting" ? formText.starting : action}
+              {action}
             </button>
           {/if}
         </div>
