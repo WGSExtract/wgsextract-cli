@@ -325,7 +325,7 @@ def test_dbsnp_install_lookup_status_and_delete(
 ) -> None:
     from wgsextract_cli.api.data import DataGetParams
     from wgsextract_cli.api.ref import RefStatusParams
-    from wgsextract_cli.commands.ref.status import ref_status_values
+    from wgsextract_cli.commands.ref.library_status import ref_status_values
 
     vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
     md5 = hashlib.md5(vcf_bytes, usedforsecurity=False).hexdigest()

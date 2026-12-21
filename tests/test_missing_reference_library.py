@@ -1,6 +1,6 @@
 import logging
 
-from wgsextract_cli.commands.ref import library_commands
+from wgsextract_cli.commands.data_resources import datasets
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.ref_library import resolver as reference_resolver
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -25,5 +25,5 @@ def test_a_missing_configured_library_is_reported_once(tmp_path, monkeypatch, ca
 def test_downloading_into_a_new_library_says_so(tmp_path, caplog):
     new = tmp_path / "reference"
     with caplog.at_level(logging.INFO):
-        library_commands._run_downloader(str(new), "ClinVar", lambda reflib: True)
+        datasets._run_downloader(str(new), "ClinVar", lambda reflib: True)
     assert f"Creating a new reference library at {new}." in caplog.text

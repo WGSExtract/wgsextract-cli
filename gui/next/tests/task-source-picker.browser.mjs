@@ -175,6 +175,20 @@ test(
         assert.equal(styles.wrapperOutlineWidth, "2px");
         assert.equal(styles.overflow, false);
         assert.equal(styles.iconInside, true);
+        // #2907 C3: no matches retains one accessible clear action and restores search focus.
+        await search.fill("no-such-source");
+        await dialog.getByText("No people or files match that search.", { exact: true }).waitFor();
+        const clear = dialog.getByRole("button", { name: "Clear search", exact: true });
+        assert.equal(await clear.count(), 1);
+        assert.equal(await clear.isVisible(), true);
+        // #2907 C3: the native X is not a second clear target at the input's trailing edge.
+        const inputBox = await search.boundingBox();
+        assert.ok(inputBox);
+        await search.click({ position: { x: inputBox.width - 8, y: inputBox.height / 2 } });
+        assert.equal(await search.inputValue(), "no-such-source");
+        await clear.click();
+        assert.equal(await search.inputValue(), "");
+        assert.equal(await search.evaluate((el) => document.activeElement === el), true);
         await dialog.getByRole("heading").first().click();
         assert.equal(
           await search.evaluate(

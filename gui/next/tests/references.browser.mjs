@@ -1025,6 +1025,35 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     }
   );
 
+  test("#2907 E2: failed program checks keep one setup link and recover through the header", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const checks = [];
+    await page.route("**/api/next/tools", (route) => {
+      checks.push(route.request().postDataJSON());
+      return route.fulfill({ json: checks.length === 1 ? { status: "check_failed" } : { status: "ok", tools: [] } });
+    });
+    await page.goto(`${sharedUrl}/next/programs`, { waitUntil: "domcontentloaded" });
+    await page
+      .getByRole("alert")
+      .getByText("Couldn’t check installed programs. Open Setup to check the installation, then try again.", {
+        exact: true,
+      })
+      .waitFor();
+    // #2907 E2: setup remains beside the failure, not duplicated in the heading.
+    const setup = page.getByRole("link", { name: "Open setup", exact: true });
+    assert.equal(await setup.count(), 1);
+    assert.equal(await setup.getAttribute("href"), "/next/setup");
+    assert.equal(await page.locator(".heading").getByRole("link", { name: "Open setup", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Check again", exact: true }).click();
+    await page.getByRole("alert").waitFor({ state: "hidden" });
+    assert.equal(await setup.count(), 1);
+    assert.equal(await page.locator(".heading").getByRole("link", { name: "Open setup", exact: true }).count(), 1);
+    assert.deepEqual(checks, [{ diagnostics: true }, { diagnostics: true, force: true }]);
+  });
+
   test(
     "#2180: sidebar links, search and inline download cancel work across the three pages",
     { timeout: 45_000 },
@@ -1179,6 +1208,25 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       );
       const dataTable = page.getByRole("table", { name: "Reference data" });
       await dataTable.getByRole("row", { name: /Ancestral Roots reference/ }).waitFor();
+      // #2907 E12: non-annotation resources retain their purposes without the blanket annotation-only caption.
+      assert.equal(
+        await page
+          .getByText("Only annotation tools need these. Lineage, ancestry and microarray files don’t.", { exact: true })
+          .count(),
+        0
+      );
+      const geneMaps = dataTable
+        .getByRole("row")
+        .filter({ has: page.getByRole("rowheader", { name: "Gene maps", exact: true }) });
+      await geneMaps.locator("summary").getByText("Details", { exact: true }).click();
+      assert.equal(
+        await geneMaps
+          .getByText("RefSeq gene spans and exon models (GRCh37 & GRCh38) for gene filtering and the Genome Viewer.", {
+            exact: true,
+          })
+          .count(),
+        1
+      );
       await page.getByRole("searchbox", { name: "Filter reference data" }).fill("ClinVar");
       await dataTable.getByRole("row", { name: /ClinVar/ }).waitFor();
       assert.equal(await dataTable.getByRole("row", { name: /Gene maps/ }).count(), 0);
@@ -1190,7 +1238,22 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
         await nav.getByRole("link", { name: "Installed programs", exact: true }).getAttribute("aria-current"),
         "page"
       );
-      await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
+      // #2907 E1: one page-level check, no row copies of the same whole-inventory action.
+      const check = page.getByRole("button", { name: "Check again", exact: true });
+      await check.waitFor();
+      assert.equal(await check.count(), 1);
+      assert.equal(await page.getByRole("button", { name: "Check again: samtools", exact: true }).count(), 0); // locator-guard: dynamic — composed program action
+      assert.equal(
+        await page
+          .getByRole("table", { name: "Required and optional programs", exact: true })
+          .getByRole("row")
+          .filter({ has: page.getByRole("rowheader", { name: "samtools", exact: true }) })
+          .getByRole("button")
+          .count(),
+        0
+      );
+      const recheck = await waitForApiResponse(page, url, "/api/next/tools", () => check.click());
+      assert.deepEqual(recheck.request().postDataJSON(), { diagnostics: true, force: true });
       await assertMainFits(page);
 
       await page.setViewportSize({ width: 390, height: 844 });

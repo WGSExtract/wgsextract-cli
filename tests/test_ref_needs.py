@@ -633,7 +633,7 @@ def test_2167_lineage_mt_closest_needs_verified_mitoleaf_table(
 
 
 def test_ref_status_reports_all_tree_installs(tmp_path, library):
-    from wgsextract_cli.commands.ref.status import (
+    from wgsextract_cli.commands.ref.library_status import (
         _haplogrep_status,
         _yleaf_status,
     )

@@ -573,7 +573,7 @@ def _candidate_confirms_chry_m5(
 
 def find_fasta_by_signature(
     directories: Iterable[PathInput],
-    signature: str,
+    signature: str | None,
     *,
     header: str = "",
     probe: ReferenceProbe | None = None,
@@ -582,7 +582,10 @@ def find_fasta_by_signature(
     signature. When ``header`` disambiguates a shared CHM13 v2.0 signature
     (masked vs unmasked via chrY M5 or explicit filename), prefer the matching
     filename and reject the conflicting variant. When CHM13 v2.0 is ambiguous
-    and multiple variants are installed, return ``None`` rather than guessing."""
+    and multiple variants are installed, return ``None`` rather than guessing.
+    An empty or missing signature never matches."""
+    if not signature:
+        return None
     preferred = ""
     expected_chry_m5: str | None = None
     chm13_sig = "ed9f80c8e04c461cba35dd1b85a2e2e8"
@@ -632,7 +635,7 @@ def find_fasta_by_signature(
 
 
 def library_fasta_by_signature(
-    signature: str, *, header: str = "", probe: ReferenceProbe | None = None
+    signature: str | None, *, header: str = "", probe: ReferenceProbe | None = None
 ) -> str | None:
     """The FASTA ``find_fasta_by_signature`` finds in the configured reference
     library, else the built-in default one (``resolve_reference_library``)."""

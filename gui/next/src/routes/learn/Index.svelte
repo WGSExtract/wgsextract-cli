@@ -18,7 +18,6 @@
 <section class="v2-section">
   <div class="v2-section__head">
     <h2>{message("next.ui.routes.index.genomics-basics")}</h2>
-    <span class="v2-small v2-muted">{message("next.ui.routes.index.in-order-or-jump-to-any")}</span>
   </div>
   <nav class="v2-lesson-list" aria-label={message("next.ui.routes.index.genomics-basics-lessons")}>
     {#each lessons as lesson, index (lesson.id)}

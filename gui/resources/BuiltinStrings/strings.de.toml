@@ -2553,6 +2553,7 @@
 "next.fileOrigin.source" = "Datei"  # i18n-source-hash:2c3cafa4
 "next.fileOrigin.viewReport" = "Bericht ansehen"  # i18n-source-hash:7398c9b7
 "next.files.actionFailed" = "Die Datei konnte nicht geöffnet oder heruntergeladen werden. Versuche es erneut."  # i18n-source-hash:2ec0487a
+"next.files.allGeneratedHidden" = "Alle aufgeführten Dateien sind durch den Filter für generierte Dateien ausgeblendet."  # i18n-source-hash:d7106b3c
 "next.files.caller" = "Variant-Caller: %{caller}"  # i18n-source-hash:a03cd4b0
 "next.files.download" = "Herunterladen"  # i18n-source-hash:a479c9c3
 "next.files.estimateProportions" = "Mischung schätzen"  # i18n-source-hash:807f9061
@@ -2575,6 +2576,7 @@
 "next.files.saveAs" = "Speichern unter…"  # i18n-source-hash:d2002547
 "next.files.saveExists" = "Wählen Sie einen neuen Dateinamen: Dieser Pfad ist bereits vorhanden."  # i18n-source-hash:f9d53071
 "next.files.saveNotAFile" = "Wählen Sie einen Dateinamen: Dieser Pfad ist ein Ordner oder eine Verknüpfung."  # i18n-source-hash:cfb53535
+"next.files.showGenerated" = "Generierte Dateien anzeigen"  # i18n-source-hash:0396c176
 "next.files.staleIndex" = "Index ist älter als die Datei"  # i18n-source-hash:d9851083
 "next.files.useForAncestry" = "Für die Herkunftsanalyse verwenden"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Ansehen"  # i18n-source-hash:69bd4ef9
@@ -2748,6 +2750,7 @@
 "next.jobs.failure.sortRepair" = "Sortierwerkzeug öffnen"  # i18n-source-hash:fec7e165
 "next.jobs.failure.sortVcf" = "Dieses VCF muss sortiert werden, bevor es indiziert werden kann"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "VCF-Sortierung prüfen"  # i18n-source-hash:ba8ba12b
+"next.jobs.failure.sortedCopyTooLarge" = "Diese Datei oder ihre sortierte Kopie ist größer als 3 MiB. Die sortierte Kopie kann nicht auf Änderungen geprüft werden und wird deshalb nicht als verwendbare Kopie dieser Datei berücksichtigt." # i18n-source-hash:070d3854
 "next.jobs.failure.technical" = "Technische Details"  # i18n-source-hash:4be37be9
 "next.jobs.failure.tools" = "Ein benötigtes Programm fehlt"  # i18n-source-hash:4ed00e12
 "next.jobs.failure.toolsHelp" = "Installiere die fehlenden Programme unter Installierte Programme und starte den Auftrag erneut."  # i18n-source-hash:b5737e8a
@@ -2772,7 +2775,6 @@
 "next.jobs.headline.samples.other" = "%{count} Proben"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Y-Haplogruppe: %{haplogroup}"  # i18n-source-hash:f96a8f53
 "next.jobs.hideBackgroundChecks" = "Hintergrundprüfungen ausblenden"  # i18n-source-hash:169e0c25
-"next.jobs.hideLog" = "Protokoll ausblenden"  # i18n-source-hash:3798b632
 "next.jobs.history" = "Verlauf"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Bis zu 50 gespeicherte Läufe mit Warnungen und Links zu Ergebnissen."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} Eintrag aus dem Verlauf entfernt. Gespeicherte Ausgabedateien wurden behalten."  # i18n-source-hash:7887716c
@@ -2832,7 +2834,6 @@
 "next.jobs.pathIssue" = "WGS Extract kann keine Datei außerhalb Ihrer erlaubten Ordner öffnen."  # i18n-source-hash:2dba918e
 "next.jobs.posixShell" = "POSIX-Schale"  # i18n-source-hash:69486ac5
 "next.jobs.powerShell" = "PowerShell 7"  # i18n-ignore
-"next.jobs.previousJob" = "Vorheriger Versuch ansehen"  # i18n-source-hash:a045ae2a
 "next.jobs.progressFor" = "Fortschritt für %{op}"  # i18n-source-hash:f3521be2
 "next.jobs.queueAnalysisSlot" = "Wartet auf einen freien Analyseplatz"  # i18n-source-hash:45de5d83
 "next.jobs.queueBatchPending" = "Wartet auf die Vorbereitung des Stapels"  # i18n-source-hash:681bd08e
@@ -6336,7 +6337,6 @@
 "next.ui.routes.index.going-further" = "Weiter gehen"  # i18n-source-hash:48136ddd
 "next.ui.routes.index.h600-project-wiki" = "H600 Projekt Wiki"  # i18n-source-hash:f4f7ff4e
 "next.ui.routes.index.if-you-aren-t-sure-what" = "Wenn Sie nicht sicher sind, welche Art von Datei das Labor gesendet hat"  # i18n-source-hash:c894b0c6
-"next.ui.routes.index.in-order-or-jump-to-any" = "In Ordnung, oder springen Sie zu einem"  # i18n-source-hash:07dcfd15
 "next.ui.routes.index.is-kept-by-one-of-wgs" = "wird von einem der WGS Extract-Ersteller aufbewahrt. Es umfasst Testunternehmen, Dateiformate und Genom-Builds detaillierter als diese Lektionen und hat eine"  # i18n-source-hash:0eac7c45
 "next.ui.routes.index.itself" = "selbst."  # i18n-source-hash:8cd5a170
 "next.ui.routes.index.page-on-wgs-extract" = "Seite auf WGS Extract"  # i18n-source-hash:964ea56c
@@ -6353,7 +6353,6 @@
 "next.ui.routes.libraryEmpty.add-files" = "Dateien hinzufügen"  # i18n-source-hash:c06342c8
 "next.ui.routes.libraryEmpty.add-your-first-genome" = "Hinzufügen Ihres ersten Genoms"  # i18n-source-hash:8182d44a
 "next.ui.routes.libraryEmpty.try-an-example" = "Versuchen Sie ein Beispiel"  # i18n-source-hash:7a6b6b95
-"next.ui.routes.libraryPage.of-genome-files" = "Genom-Dateien"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Antragsformular"  # i18n-source-hash:4b484541
 "next.ui.routes.personAncestry.about-estimates" = "Über diese Abstammungsschätzungen"  # i18n-source-hash:96633022
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Abstammungs- und Abstammungsergebnisse"  # i18n-source-hash:32567e3d
@@ -6759,7 +6758,6 @@
 "next.ui.tools.jobReceipt.no-summary-facts-reported" = "Es wurden keine zusammenfassenden Fakten gemeldet."  # i18n-source-hash:b876fca9
 "next.ui.tools.jobReceipt.reading-job-status" = "Lesen Sie den Jobstatus..."  # i18n-source-hash:e0329b7b
 "next.ui.tools.jobReceipt.refresh-status" = "Auffrischungsstatus"  # i18n-source-hash:ade15a52
-"next.ui.tools.jobReceipt.result-saved" = "Gespeichertes Ergebnis"  # i18n-source-hash:fde29e01
 "next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or" = "Diese Auftragsbestätigung ist nicht verfügbar oder gehört zu einer anderen Operation."  # i18n-source-hash:5c934f40
 "next.ui.tools.jobReceipt.view-dry-run" = "Sicht trockener Lauf"  # i18n-source-hash:c859e284
 "next.ui.tools.jobReceipt.view-job" = "View Job"  # i18n-source-hash:1c1b839b
@@ -6831,7 +6829,6 @@
 "next.ui.tools.preflight.no-time-or-space-estimate-for" = "Keine Zeit- oder Raumschätzung für dieses Tool."  # i18n-source-hash:97040ae5
 "next.ui.tools.preflight.operation-value1" = "Betrieb: %{value1}"  # i18n-source-hash:587eeaf5
 "next.ui.tools.preflight.planned-steps" = "Geplante Schritte"  # i18n-source-hash:142cd289
-"next.ui.tools.preflight.preflight-checks-passed" = "Eingabeprüfungen bestanden."  # i18n-source-hash:ef674909
 "next.ui.tools.preflight.preflight-details" = "Prüfdetails"  # i18n-source-hash:82c31483
 "next.ui.tools.preflight.space-by-filesystem" = "Raum nach Dateisystem"  # i18n-source-hash:c25adaff
 "next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline" = "WGS Extract prüft Ihre Eingaben, bevor Sie starten können."  # i18n-source-hash:95f2fa50
@@ -6921,7 +6918,6 @@
 "next.ui.tools.toolRunStrip.stopped" = "Angehalten"  # i18n-source-hash:51e9111b
 "next.ui.tools.toolRunStrip.stopping" = "Stoppen..."  # i18n-source-hash:827c9721
 "next.ui.tools.toolRunStrip.stopping-may-leave-partial-output-this" = "Stoppen kann teilweise Ausgabe hinterlassen. Dies entfernt Ihre Eingabedateien nicht."  # i18n-source-hash:112f93c4
-"next.ui.tools.toolRunStrip.the-job-was-stopped" = "Der Job wurde gestoppt."  # i18n-source-hash:78f0b75e
 "next.ui.tools.toolRunStrip.timerunning-elapsed" = " · %{timeRunning} verstrichen"  # i18n-source-hash:4cefc61d
 "next.ui.tools.toolRunStrip.view-job" = "View Job"  # i18n-source-hash:1c1b839b
 "next.ui.tools.toolRunStrip.view-result" = "Sichtergebnis"  # i18n-source-hash:a4a3e204

@@ -126,6 +126,7 @@
       )
   );
   let hideGenerated = $state(false);
+  let hideGeneratedInput = $state<HTMLInputElement>();
   let originBusy = $state(false);
   let originError = $state("");
   const generatedCount = $derived(files.filter(isGeneratedFile).length);
@@ -726,7 +727,7 @@
         <h2>{text.filesHeading}</h2>
         {#if generatedCount > 0}
           <label class="hide-generated-toggle">
-            <input type="checkbox" bind:checked={hideGenerated} />
+            <input type="checkbox" bind:checked={hideGenerated} bind:this={hideGeneratedInput} />
             <span>{message("next.files.hideGenerated", { count: String(generatedCount) })}</span>
           </label>
         {/if}
@@ -756,6 +757,20 @@
           {refreshLibrary}
           preferred={alignment}
         />
+      {:else if files.length}
+        <div class="person-empty">
+          <p>{message("next.files.allGeneratedHidden")}</p>
+          <button
+            type="button"
+            class="ui-button"
+            onclick={() => {
+              hideGenerated = false;
+              hideGeneratedInput?.focus();
+            }}
+          >
+            {message("next.files.showGenerated")}
+          </button>
+        </div>
       {:else}
         <div class="person-empty">
           <p>{text.personNoFiles}</p>

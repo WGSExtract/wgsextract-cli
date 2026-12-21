@@ -176,10 +176,12 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       `Expected Program column (${colMetrics.programWidth}px) wider than Actions (${colMetrics.actionsWidth}px)`
     );
 
-    // Check right-alignment of both Check again and Install buttons inside their cells.
-    const actionCells = table.locator("tbody td[data-actions]");
+    // #2907 E1: installed samtools has no duplicate Check again; only Install needs button alignment.
+    assert.equal(await table.getByRole("button", { name: "Check again: samtools", exact: true }).count(), 0); // locator-guard: dynamic — composed program action
+    assert.equal(await table.locator("tbody td[data-actions][data-empty]").count(), 1);
+    const actionCells = table.locator("tbody td[data-actions]:not([data-empty])");
     const cellCount = await actionCells.count();
-    assert.equal(cellCount, 2);
+    assert.equal(cellCount, 1);
     for (let i = 0; i < cellCount; i += 1) {
       const cell = actionCells.nth(i);
       const metrics = await cell.evaluate((td) => {

@@ -1463,3 +1463,181 @@ def test_2836_former_bigwig_score_definitions_pickle_resolve_and_round_trip(
     assert legacy is moved
     assert moved.__module__ == "wgsextract_cli.commands.annotate.bigwig_scores"
     assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "run_aadr",
+        "run_somalier",
+        "run_ancestry_reference",
+        "run_yleaf_reference",
+        "run_haplogrep_reference",
+        "run_gnomad_sv",
+        "_delete",
+        "run_imputation",
+        "run_ybrowse",
+        "_record_ybrowse_snapshot",
+        "run_gene_map",
+        "_download_gene_maps",
+        "_delete_gene_maps",
+        "_run_downloader",
+        "run_clinvar",
+        "run_dbsnp",
+        "run_revel",
+        "run_phylop",
+        "run_gnomad",
+        "_delete_resource",
+        "run_spliceai",
+        "run_alphamissense",
+        "run_pharmgkb",
+        "run_cadd",
+        "run_gerp",
+        "run_bootstrap",
+        "run_microarray_targets",
+        "check_gnomad",
+        "remove_library_dataset",
+    ],
+)
+def test_2836_former_library_dataset_pickles_resolve_and_round_trip(name: str) -> None:
+    from wgsextract_cli.commands.data_resources import datasets
+
+    moved = getattr(datasets, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.ref.library_commands\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.data_resources.datasets"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "run_aadr",
+        "run_somalier",
+        "run_ancestry_reference",
+        "run_yleaf_reference",
+        "run_haplogrep_reference",
+        "run_gnomad_sv",
+        "run_imputation",
+        "run_ybrowse",
+        "run_gene_map",
+        "run_clinvar",
+        "run_dbsnp",
+        "run_revel",
+        "run_phylop",
+        "run_gnomad",
+        "run_spliceai",
+        "run_alphamissense",
+        "run_pharmgkb",
+        "run_cadd",
+        "run_gerp",
+        "run_microarray_targets",
+    ],
+)
+def test_2836_library_dataset_runtime_parameter_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.data import (
+        DataCheckParams,
+        DataGetParams,
+        DataRemoveParams,
+    )
+    from wgsextract_cli.commands.data_resources import datasets
+    from wgsextract_cli.commands.ref import library_commands
+
+    assert get_type_hints(getattr(datasets, name))["params"] == (
+        DataGetParams | DataCheckParams | DataRemoveParams
+    )
+    assert library_commands._DataOp is datasets._DataOp
+    assert get_type_hints(datasets.run_bootstrap)["params"] is DataGetParams
+    assert get_type_hints(datasets.check_gnomad)["params"] is DataCheckParams
+    assert get_type_hints(datasets.remove_library_dataset)["params"] is DataRemoveParams
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "build_ref_status",
+        "_build_ref_status",
+        "_ancestry_status",
+        "_cached_files",
+        "_yleaf_status",
+        "_mitoleaf_status",
+        "_haplogrep_status",
+        "_bootstrap_status",
+        "ref_status_values",
+        "print_ref_status",
+        "_annotation_label",
+        "_annotation_status",
+        "_gnomad_release_status",
+        "_annotation_build_status",
+        "_acmg_status",
+        "_chromosome_span",
+        "_ybrowse_status",
+        "_vep_cache_status",
+        "_pharmcat_status",
+        "_genome_status",
+        "_local_index_file",
+        "_index_build_active",
+        "_ploidy_status",
+        "_mappability_map_status",
+        "_path_status",
+        "_status_label",
+        "_json_bool",
+    ],
+)
+def test_2836_former_library_status_pickles_resolve_and_round_trip(name: str) -> None:
+    from wgsextract_cli.commands.ref import library_status as moved_module
+
+    moved = getattr(moved_module, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.ref.status\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.ref.library_status"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize("name", ["run_status", "cmd_ref_status"])
+def test_2836_former_status_runner_pickles_resolve_and_round_trip(name: str) -> None:
+    from wgsextract_cli.commands.ref import status_runner as moved_module
+
+    moved = getattr(moved_module, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.ref.status\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.ref.status_runner"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize("name", ["build_data_status"])
+def test_2836_former_data_status_pickles_resolve_and_round_trip(name: str) -> None:
+    from wgsextract_cli.commands.data_resources import status as moved_module
+
+    moved = getattr(moved_module, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.ref.status\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.data_resources.status"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+def test_2836_status_runtime_parameter_bindings_and_shared_exports() -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.data import DataStatusParams
+    from wgsextract_cli.api._specs.ref import RefStatusParams
+    from wgsextract_cli.commands.data_resources import status as data_status
+    from wgsextract_cli.commands.ref import library_status, status, status_runner
+
+    assert get_type_hints(data_status.build_data_status)["params"] is DataStatusParams
+    assert get_type_hints(status_runner.run_status)["params"] is RefStatusParams
+    assert get_type_hints(library_status.build_ref_status)["params"] is RefStatusParams
+    assert get_type_hints(library_status._build_ref_status)["params"] is RefStatusParams
+    assert status.ANNOTATION_DATA is library_status.ANNOTATION_DATA
+    assert status.resolve_status_library is library_status.resolve_status_library
+    assert status._cli_status is status_runner._cli_status

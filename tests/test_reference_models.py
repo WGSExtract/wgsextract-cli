@@ -179,6 +179,84 @@ def test_every_catalog_genome_is_identified_by_its_signature(row):
     )
 
 
+@pytest.mark.parametrize(
+    "unsigned_md5", [{}, {"md5": ""}, {"md5": None}], ids=["missing", "empty", "none"]
+)
+@pytest.mark.parametrize(
+    "signature", ["", None, "unmatched", "92c90b84dac3d9d8402bf2f2dbe95961"]
+)
+def test_2919_catalog_genome_for_requires_nonempty_signatures(
+    monkeypatch, unsigned_md5, signature
+):
+    from wgsextract_cli.core.ref_library import catalog
+
+    signed = {
+        "code": "hs37d5",
+        "final": "hs37d5.fa.gz",
+        "md5": "92c90b84dac3d9d8402bf2f2dbe95961",
+    }
+    genomes = [
+        {"code": "GRCh38", "final": "GRCh38.fa.gz", **unsigned_md5},
+        signed,
+    ]
+    monkeypatch.setattr(catalog, "get_available_genomes", lambda: genomes)
+
+    genome = catalog.catalog_genome_for("@SQ\tSN:1\tLN:249250621\n", signature)
+
+    assert genome == (signed if signature == signed["md5"] else None)
+
+
+@pytest.mark.parametrize("signature", ["", None])
+def test_2919_catalog_genome_for_keeps_header_fallback_without_signature(signature):
+    from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
+
+    genome = catalog_genome_for(_header(HG19, pad_to=84), signature)
+
+    assert genome is not None
+    assert genome["final"] == "human_g1k_v37.fasta.gz"
+
+
+@pytest.mark.parametrize(
+    "signature_kind", ["empty", "missing", "unmatched", "matching"]
+)
+def test_2919_find_fasta_by_signature_requires_nonempty_signature(
+    tmp_path, signature_kind
+):
+    from wgsextract_cli.core.ref_library.assets import (
+        find_fasta_by_signature,
+        sequence_signature,
+    )
+
+    unindexed = tmp_path / "a-unindexed.fa"
+    unindexed.write_text(">chr1\nACGT\n", encoding="utf-8")
+    indexed = tmp_path / "b-indexed.fa"
+    indexed.write_text(">chr1\nACGT\n", encoding="utf-8")
+    indexed.with_suffix(".fa.fai").write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
+    signature = {
+        "empty": "",
+        "missing": None,
+        "unmatched": "unmatched",
+        "matching": sequence_signature({"chr1": 4}),
+    }[signature_kind]
+
+    fasta = find_fasta_by_signature([tmp_path], signature)
+
+    assert fasta == (str(indexed) if signature_kind == "matching" else None)
+
+
+@pytest.mark.parametrize("signature", ["", None])
+def test_2919_missing_reference_error_does_not_suggest_grch38_for_grch37(signature):
+    from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+    error = missing_reference_error(
+        "variant calling", header="@SQ\tSN:1\tLN:249250621\n", signature=signature
+    )
+
+    assert error.code == "reference_missing"
+    assert "matching reference (GRCh37)" in str(error)
+    assert "GRCh38" not in str(error)
+
+
 def test_catalog_signatures_reach_ref_verify():
     from wgsextract_cli.core.ref_library.catalog import load_genomes_from_csv
 

@@ -1483,7 +1483,7 @@ def test_ploidy_write_failure_is_reported(tmp_path):
 def test_2758_empty_ploidy_file_is_not_installed_and_is_regenerated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.commands.ref.status import _ploidy_status
+    from wgsextract_cli.commands.ref.library_status import _ploidy_status
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
     def no_bcftools(*args, **kwargs):
@@ -1606,7 +1606,7 @@ def test_2758_online_only_ploidy_placeholder_falls_back_to_valid_local_file(
 ) -> None:
     import os
 
-    from wgsextract_cli.commands.ref.status import _ploidy_status
+    from wgsextract_cli.commands.ref.library_status import _ploidy_status
     from wgsextract_cli.core.ref_library import assets
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 

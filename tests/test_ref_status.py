@@ -4,7 +4,10 @@ from typing import Any
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
 from wgsextract_cli import api
 from wgsextract_cli.api import RefStatusParams
-from wgsextract_cli.commands.ref.status import print_ref_status, ref_status_values
+from wgsextract_cli.commands.ref.library_status import (
+    print_ref_status,
+    ref_status_values,
+)
 from wgsextract_cli.core import ancestry_reference, read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import (

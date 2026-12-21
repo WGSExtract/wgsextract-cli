@@ -700,6 +700,11 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   await history.getByText("Failed · Resolved").waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
   await pgs.getByRole("link", { name: "View job" }).click();
   await page.getByRole("heading", { name: /Polygenic scores/ }).waitFor();
+  // #2907 D3: only the descriptive origin links to the previous attempt.
+  const previousAttempt = page.locator(`main a[href="/next/jobs/${originalID.slice(0, 8)}"]`);
+  assert.equal(await previousAttempt.count(), 1);
+  assert.match(await previousAttempt.innerText(), /^Run again of the .+ run$/);
+  assert.equal(await page.getByRole("link", { name: "View previous attempt", exact: true }).count(), 0); // locator-guard: dynamic — #2907 D3 removed duplicate link regression
   await page.getByRole("button", { name: "Review download and run again" }).click();
   const resultConsent = page.getByRole("dialog");
   await resultConsent.getByText("https://www.pgscatalog.org").waitFor(); // locator-guard: dynamic — runtime URL
@@ -1256,6 +1261,7 @@ test(
       op: "microarray/make",
       status: "succeeded",
       created: "2026-01-01",
+      finished: "2026-01-01T00:01:00Z",
       result: {
         inputs: [{ path: source, role: "input" }],
         outputs: [
@@ -1350,6 +1356,11 @@ test(
       .getByRole("region", { name: "How it went" })
       .getByText("Made from example.vcf.gz (VCF, hg38).")
       .waitFor();
+    // #2907 D4: microarray's saved-format heading keeps status/time in the outcome instead.
+    const kitOutcome = page.getByRole("region", { name: "How it went", exact: true });
+    assert.equal(await kitOutcome.getByText("Finished", { exact: true }).count(), 1);
+    assert.equal(await kitOutcome.locator(`time[datetime="${job.finished}"]`).count(), 1);
+    assert.equal(await page.locator(".heading time").count(), 0);
     assert.doesNotMatch(await page.getByRole("main").innerText(), /\{\{/);
     assert.ok(
       await page
@@ -2775,4 +2786,42 @@ test("#2785: opening a completed job's JobLog fetches once and does not loop", {
   // Wait several frames/timers to verify no reactive $effect loop re-fetches the completed job's log.
   await page.waitForTimeout(500);
   assert.equal(logFetches, 1, "completed job's JobLog must fetch once and not loop");
+});
+
+test("#2907 D4: ordinary result status and finish time appear only in the heading", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+  });
+  const job = {
+    id: "outcome-dedup",
+    op: "reads/align",
+    status: "succeeded",
+    created: "2026-12-15T01:00:00Z",
+    started: "2026-12-15T01:00:00Z",
+    finished: "2026-12-15T01:01:00Z",
+    result: { metrics: {} },
+  };
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.route("**/api/next/jobs/outcome-dedup?connect=1", (route) => route.fulfill({ json: job }));
+  for (const status of ["succeeded", "failed", "interrupted"]) {
+    job.status = status;
+    await page.goto(`${url}/next/jobs/outcome-dedup`);
+    const outcome = page.getByRole("region", { name: "How it went", exact: true });
+    await outcome.waitFor();
+    // #2907 D4: preserve duration, without a second status or timestamp.
+    assert.deepEqual(await outcome.locator("dt").allTextContents(), ["Took"]);
+    assert.deepEqual(await outcome.locator("dd").allTextContents(), ["1 min"]);
+    assert.equal(await outcome.locator("time").count(), 0);
+    assert.equal(await page.locator(`.heading time[datetime="${job.finished}"]`).count(), 1);
+    assert.equal(await page.locator(`main time[datetime="${job.finished}"]`).count(), 1);
+    const label = { succeeded: "Finished", failed: "Failed", interrupted: "Interrupted" }[status];
+    assert.match(await page.locator(".heading").innerText(), new RegExp(label));
+  }
+  job.started = "";
+  job.finished = "";
+  await page.goto(`${url}/next/jobs/outcome-dedup`);
+  await page.locator(".heading").getByText("Interrupted", { exact: false }).waitFor();
+  // #2907 D4: no empty outcome sheet after removing the only duplicated fact.
+  assert.equal(await page.getByRole("region", { name: "How it went", exact: true }).count(), 0);
 });

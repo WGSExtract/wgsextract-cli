@@ -470,6 +470,12 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   void admixtureSchema.catch(() => undefined);
   await page.goto(`${url}/next/task/haplogroups`);
   await (await admixtureSchema).finished();
+  // #2907 C14: one shared prompt, with both lineage headings and no per-line duplicate.
+  const lineage = page.getByRole("region", { name: "Lineage", exact: true });
+  assert.equal(await lineage.getByText("Choose a source to see lineage results.", { exact: true }).count(), 1);
+  assert.equal(await lineage.locator(".lineage .lineage-empty").count(), 0);
+  assert.equal(await lineage.getByRole("heading", { level: 3 }).count(), 2);
+
   const source = page.getByLabel("Made from");
   const admixtureRegion = page.getByRole("region", {
     name: "Ancestral Roots (an Admixture calculator)",
@@ -501,7 +507,16 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   );
   await page.getByRole("link", { name: "View job" }).waitFor();
   await page.getByRole("cell", { name: "70%–90%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-  await page.getByRole("cell", { name: "Not reported" }).first().waitFor();
+  // #2907 C15: mixed results keep the interval column and each missing interval value.
+  await page.getByRole("columnheader", { name: "95% interval", exact: true }).waitFor();
+  const missingInterval = page
+    .locator(".guided-proportions tbody tr")
+    .filter({
+      has: page.getByRole("cell", { name: "20%", exact: true }), // locator-guard: dynamic — fixture share
+    })
+    .locator("td")
+    .nth(1);
+  assert.equal(await missingInterval.innerText(), "Not reported");
   await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
   await page.getByText("Synthetic sample result").waitFor();
   await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
@@ -693,6 +708,19 @@ test(
       .getByRole("row", { name: /fixture component/i })
       .getByRole("cell", { name: "Fixture population" }) // locator-guard: dynamic — fixture result value
       .waitFor();
+    // #2907 C15: no intervals means one explanation and no empty interval column/cells.
+    assert.equal(await page.getByText("This result does not report confidence intervals.", { exact: true }).count(), 1);
+    assert.equal(await page.getByRole("columnheader", { name: "95% interval", exact: true }).count(), 0);
+    assert.deepEqual(
+      (await page.locator(".guided-proportions").getByRole("columnheader").allTextContents()).map((label) =>
+        label.trim()
+      ),
+      ["Component", "Share", "Carried most by"]
+    );
+    assert.equal(
+      await page.locator(".guided-proportions").getByRole("cell", { name: "Not reported", exact: true }).count(),
+      0
+    );
     assert.equal(await page.getByRole("button", { name: "Use BAM for lineage" }).count(), 0);
     await page.getByRole("link", { name: "Fix the genome" }).click();
     await page.waitForURL(/\/next\/task\/check\/alex-[0-9a-z]{6}\/[^/?#]+\?tool=sort-index&op=reads%2Findex$/);

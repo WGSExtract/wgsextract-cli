@@ -754,7 +754,7 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
     import argparse
 
     from wgsextract_cli.api._specs.lineage import LineageYParams
-    from wgsextract_cli.commands.ref.status import _yleaf_status
+    from wgsextract_cli.commands.ref.library_status import _yleaf_status
     from wgsextract_cli.core.ref_library.needs import yleaf_need
     from wgsextract_cli.server.preflight_analysis_data import _yleaf_missing
     from wgsextract_cli.ydna.yleaf_native import data, trees

@@ -55,6 +55,9 @@
       </p>
     </div>
   {:else}
+    {#if !source}
+      <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.choose-a-source-to-see-lineage")}</p>
+    {/if}
     <div class="sheet guided-lines">
       {#each lineageOptions as line (line.key)}
         {@const params = paramsByOp[line.op]}
@@ -158,15 +161,13 @@
               <LineageExternalLinks op={line.op} metrics={result?.metrics} />
             {:else if blocked}
               <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable")}</p>
-            {:else if !source}
-              <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.choose-a-source-to-see-lineage")}</p>
-            {:else if !supported}
+            {:else if source && !supported}
               <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.use-a-bam-cram-or-vcf")}</p>
-            {:else if lookup.state === "ready"}
+            {:else if source && lookup.state === "ready"}
               <p class="lineage-empty">
                 {message("next.ui.guided.ancestryLineage.no-saved-lineage-result-matches-this")}
               </p>
-            {:else}
+            {:else if source}
               <p class="lineage-empty">
                 {message("next.ui.guided.ancestryLineage.no-lineage-result-loaded-for-this")}
               </p>

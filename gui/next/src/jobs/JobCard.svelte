@@ -2,7 +2,6 @@
   import { message } from "../locale.ts";
   import { tick } from "svelte";
   import Status from "../components/Status.svelte";
-  import { desktopLocation } from "../desktop-location.ts";
   import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import { formatJobErrorSummary } from "./action-errors.ts";
   import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
@@ -56,7 +55,6 @@
     dismiss?: () => void;
     refresh: () => void;
   } = $props();
-  const { remote } = desktopLocation();
   let alternate = $state(false);
   let logOpen = $state(false);
   let logSection = $state<HTMLDivElement>();
@@ -97,13 +95,11 @@
     }
   }
 
-  async function toggleLog() {
-    logOpen = !logOpen;
+  $effect(() => {
     if (logOpen) {
-      await tick();
-      scrollIntoScrollParent(logSection, { behavior: "smooth", block: "nearest" });
+      void tick().then(() => scrollIntoScrollParent(logSection, { behavior: "smooth", block: "nearest" }));
     }
-  }
+  });
 </script>
 
 <article class="job-card" aria-label={jobLabel(title, inputs)}>
@@ -193,21 +189,7 @@
       review={!demo && !download ? () => rerun(false, true) : undefined}
       reviewDisabled={rerunLocked || alternateStarted || !!rerunState}
       bind:reviewButton={reviewAction}
-    >
-      {#snippet actions()}
-        {#if !remote()}
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            aria-expanded={logOpen}
-            onclick={() => void toggleLog()}
-          >
-            {logOpen ? text.hideLog : text.viewLog}
-          </button>
-        {/if}
-      {/snippet}
-    </JobFailure>
+    />
     <div bind:this={logSection}>
       <JobLog id={job.id} {api} showCommand bind:open={logOpen} {errorSummary} />
     </div>

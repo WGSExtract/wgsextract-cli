@@ -590,8 +590,10 @@ func (s *Server) invalidateReferencesCache() {
 	}
 }
 
+// invalidateToolsCache drops the New UI tool inventory and Classic's cached `tools list` output.
 func (s *Server) invalidateToolsCache() {
 	if s.toolsProbeCache != nil {
 		s.toolsProbeCache.invalidate()
 	}
+	s.invalidateClassicToolsListCache()
 }

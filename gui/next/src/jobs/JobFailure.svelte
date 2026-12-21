@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
   import { message } from "../locale.ts";
   import type { Job } from "./api.ts";
   import FailureNotice from "./FailureNotice.svelte";
@@ -12,14 +11,12 @@
     review,
     reviewDisabled,
     reviewButton = $bindable(),
-    actions,
   }: {
     job: Job;
     inline?: boolean;
     review?: () => void;
     reviewDisabled?: boolean;
     reviewButton?: HTMLButtonElement;
-    actions?: Snippet;
   } = $props();
   const diagnostic = $derived({
     ...job.error,
@@ -37,7 +34,7 @@
   kind={job.status === "interrupted" ? "interrupted" : "failed"}
   announce={inline ? undefined : "status"}
   fallback={job.status === "cancelled" ? message("next.context.downloadStopped") : undefined}
-  actions={actions || needsPublicData(job) || canReviewDownload(job) ? fixes : undefined}
+  actions={needsPublicData(job) || canReviewDownload(job) ? fixes : undefined}
 />
 
 {#snippet fixes()}
@@ -58,5 +55,4 @@
   {:else if needsPublicData(job) && job.failure?.reason !== "offline"}
     <a class="ui-button" data-size="small" href={publicDataHref(job)}>{message("next.settings.reviewReferences")}</a>
   {/if}
-  {@render actions?.()}
 {/snippet}

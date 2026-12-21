@@ -303,7 +303,7 @@
       onManageError={(msg: string) => {
         actionError = msg;
       }}
-      {review}
+      review={issue && !remote() ? undefined : review}
       {unlist}
       toggleOrigin={libraryEdit?.version ? handleToggleOrigin : undefined}
       {moveFile}
@@ -435,7 +435,7 @@
           onManageError={(msg: string) => {
             actionError = msg;
           }}
-          {review}
+          review={issue && !remote() ? undefined : review}
           {unlist}
           toggleOrigin={libraryEdit?.version ? handleToggleOrigin : undefined}
           {moveFile}
