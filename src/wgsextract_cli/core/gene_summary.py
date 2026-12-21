@@ -396,16 +396,54 @@ def _depths(
     return depths
 
 
-def _stats(values: Sequence[int], threshold: float) -> dict[str, float | int]:
+def _stats(
+    values: Sequence[int],
+    threshold: float,
+    *,
+    start0: int = 0,
+    haploid_threshold: float | None = None,
+    pars: tuple[tuple[int, int], tuple[int, int]] | None = None,
+) -> dict[str, float | int]:
     if not values:
         return {"mean": 0.0, "min": 0, "callable_fraction": 0.0}
+    callable_bases = _callable_count(
+        values,
+        start0,
+        threshold,
+        threshold if haploid_threshold is None else haploid_threshold,
+        pars,
+    )
     return {
         "mean": round(sum(values) / len(values), 2),
         "min": min(values),
-        "callable_fraction": round(
-            sum(v >= threshold for v in values) / len(values), 4
-        ),
+        "callable_fraction": round(callable_bases / len(values), 4),
     }
+
+
+def _callable_count(
+    values: Sequence[int],
+    start0: int,
+    diploid_threshold: float,
+    haploid_threshold: float,
+    pars: tuple[tuple[int, int], tuple[int, int]] | None,
+) -> int:
+    if diploid_threshold == haploid_threshold:
+        return sum(v >= diploid_threshold for v in values)
+    if pars is None:
+        return sum(v >= haploid_threshold for v in values)
+    end0 = start0 + len(values)
+    if not _overlaps_par(start0, end0, pars):
+        return sum(v >= haploid_threshold for v in values)
+    start1 = start0 + 1
+    if any(lo <= start1 and end0 <= hi for lo, hi in pars):
+        return sum(v >= diploid_threshold for v in values)
+    callable_bases = 0
+    for offset, depth in enumerate(values):
+        pos1 = start1 + offset
+        in_par = any(lo <= pos1 <= hi for lo, hi in pars)
+        if depth >= (diploid_threshold if in_par else haploid_threshold):
+            callable_bases += 1
+    return callable_bases
 
 
 def _exon_coverage(
@@ -413,6 +451,9 @@ def _exon_coverage(
     start: int,
     transcripts: Iterable[Transcript],
     threshold: float,
+    *,
+    haploid_threshold: float | None = None,
+    pars: tuple[tuple[int, int], tuple[int, int]] | None = None,
 ) -> list[dict[str, object]]:
     """Each distinct exon once, with the transcripts that share it."""
     exons: dict[tuple[int, int], list[str]] = {}
@@ -421,7 +462,15 @@ def _exon_coverage(
             exons.setdefault(exon, []).append(t.accession)
     found: list[dict[str, object]] = []
     for (first, last), accessions in sorted(exons.items()):
-        stats = _stats(depths[max(0, first - start) : max(0, last - start)], threshold)
+        slice_start = max(0, first - start)
+        slice_end = max(0, last - start)
+        stats = _stats(
+            depths[slice_start:slice_end],
+            threshold,
+            start0=start + slice_start,
+            haploid_threshold=haploid_threshold,
+            pars=pars,
+        )
         found.append(
             {
                 "start": first + 1,
@@ -435,14 +484,25 @@ def _exon_coverage(
 
 
 def _bins(
-    depths: Sequence[int], start: int, threshold: float
+    depths: Sequence[int],
+    start: int,
+    threshold: float,
+    *,
+    haploid_threshold: float | None = None,
+    pars: tuple[tuple[int, int], tuple[int, int]] | None = None,
 ) -> list[dict[str, object]]:
     size = max(1, -(-len(depths) // BINS))
     return [
         {
             "start": start + offset + 1,
             "end": start + min(offset + size, len(depths)),
-            **_stats(depths[offset : offset + size], threshold),
+            **_stats(
+                depths[offset : offset + size],
+                threshold,
+                start0=start + offset,
+                haploid_threshold=haploid_threshold,
+                pars=pars,
+            ),
         }
         for offset in range(0, len(depths), size)
     ]
@@ -459,25 +519,33 @@ def _overlaps_par(
     return any(lo <= end0 and start1 <= hi for lo, hi in intervals)
 
 
-def _coverage_ploidy(build: str, region: GeneRegion, alignment: str) -> str:
-    """Expected ploidy for scaling the default callable-depth threshold:
-    ``'haploid'`` on non-PAR chrY, chrM, and male non-PAR chrX (when sex is
-    known in workspace context), else ``'diploid'``."""
+def _coverage_par_context(
+    build: str, region: GeneRegion, alignment: str
+) -> tuple[bool, tuple[tuple[int, int], tuple[int, int]] | None]:
+    """Return ``(haploid_outside_par, par_intervals)`` for a gene's contig."""
     kind = ploidy_contig_kind(region.locus.chrom)
     if kind == "M":
-        return "haploid"
+        return True, None
     if kind == "Y":
-        if _overlaps_par(region.locus.start, region.locus.end, y_par_intervals(build)):
-            return "diploid"
-        return "haploid"
+        return True, y_par_intervals(build)
     if kind == "X":
-        if _overlaps_par(region.locus.start, region.locus.end, x_par_intervals(build)):
-            return "diploid"
         fact = known("sex", alignment)
         if fact is not None and normalize_sex_label(str(fact.value)) == "Male":
-            return "haploid"
+            return True, x_par_intervals(build)
+        return False, None
+    return False, None
+
+
+def _coverage_ploidy(build: str, region: GeneRegion, alignment: str) -> str:
+    """Expected ploidy for scaling the default callable-depth threshold:
+    ``'haploid'`` when the gene lies entirely outside PAR on chrY, chrM, or
+    male chrX (when sex is known in workspace context), else ``'diploid'``."""
+    haploid_outside_par, pars = _coverage_par_context(build, region, alignment)
+    if not haploid_outside_par:
         return "diploid"
-    return "diploid"
+    if _overlaps_par(region.locus.start, region.locus.end, pars):
+        return "diploid"
+    return "haploid"
 
 
 def _coverage(
@@ -512,25 +580,51 @@ def _coverage(
         return {"status": "missing"}
     region = region_in_reads
     locus = region.locus
-    ploidy = _coverage_ploidy(build, region, query.alignment)
-    threshold = (
+    haploid_outside_par, pars = _coverage_par_context(build, region, query.alignment)
+    ploidy = (
+        "haploid"
+        if haploid_outside_par and not _overlaps_par(locus.start, locus.end, pars)
+        else "diploid"
+    )
+    diploid_threshold = query.min_depth
+    haploid_threshold = (
         query.min_depth
-        if query.min_depth_explicit or ploidy != "haploid"
+        if query.min_depth_explicit or not haploid_outside_par
         else query.min_depth * 0.5
     )
+    threshold = haploid_threshold if ploidy == "haploid" else diploid_threshold
     # Transcripts can reach past the annotated gene span.
     start = min([locus.start, *(t.start for t in transcripts)])
     end = max([locus.end, *(t.end for t in transcripts)])
     depths = _depths(query.alignment, reference, region.contig(), start, end)
     gene = depths[locus.start - start : locus.end - start]
-    exons = _exon_coverage(depths, start, transcripts, threshold)
+    exons = _exon_coverage(
+        depths,
+        start,
+        transcripts,
+        diploid_threshold,
+        haploid_threshold=haploid_threshold,
+        pars=pars,
+    )
     return {
         "status": "ok",
         "file": query.alignment,
         "threshold": threshold,
         "ploidy": ploidy,
-        "gene": _stats(gene, threshold),
-        "bins": _bins(gene, locus.start, threshold),
+        "gene": _stats(
+            gene,
+            diploid_threshold,
+            start0=locus.start,
+            haploid_threshold=haploid_threshold,
+            pars=pars,
+        ),
+        "bins": _bins(
+            gene,
+            locus.start,
+            diploid_threshold,
+            haploid_threshold=haploid_threshold,
+            pars=pars,
+        ),
         "exons": exons,
         "exons_below": sum(1 for exon in exons if exon["below"]),
     }

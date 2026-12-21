@@ -375,6 +375,30 @@ exit 2
 	if docMap["build"] != "hg38" {
 		t.Fatalf("unexpected gene document: %v", docMap)
 	}
+	// Verify parseGeneDocument preserves optional coverage.ploidy for haploid loci (#2930).
+	haploidParsed, err := parseGeneDocument(map[string]any{
+		"schema":      "wgsextract.gene/1",
+		"build":       "hg38",
+		"gene":        map[string]any{"symbol": "SRY", "chrom": "chrY", "start": float64(2786855), "end": float64(2787682), "locus": "chrY:2786855-2787682"},
+		"transcripts": map[string]any{"items": []any{}},
+		"variants":    map[string]any{"status": "missing"},
+		"coverage": map[string]any{
+			"status":    "ok",
+			"threshold": float64(5),
+			"ploidy":    "haploid",
+			"gene":      map[string]any{"mean": float64(23), "min": float64(6), "callable_fraction": float64(1)},
+			"bins":      []any{},
+			"exons":     []any{},
+		},
+		"notices": []any{},
+	})
+	if err != nil {
+		t.Fatalf("parseGeneDocument haploid: %v", err)
+	}
+	covMap, _ := haploidParsed["coverage"].(map[string]any)
+	if covMap["ploidy"] != "haploid" || covMap["threshold"] != float64(5) {
+		t.Fatalf("expected coverage.ploidy=haploid and threshold=5, got %v", covMap)
+	}
 	// Exported TSV must be remembered for /api/result/open!
 	r, _ = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/result/open", map[string]any{"path": exportPath}, hdr)
 	if r.StatusCode != http.StatusOK {

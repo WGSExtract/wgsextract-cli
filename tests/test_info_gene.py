@@ -523,3 +523,79 @@ def test_2930_lookup_gene_halves_default_depth_on_haploid_sry(
     assert cov_explicit["ploidy"] == "haploid"
     assert cov_explicit["threshold"] == 8.0
     assert cov_explicit["exons_below"] == 1
+
+
+def test_2930_par_boundary_gene_uses_interval_specific_thresholds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """XG on hg38 crosses the X PAR1 boundary (2,781,479). In a Male sample,
+    PAR bases require 10x while non-PAR bases require 5x; explicit overrides
+    still apply uniformly."""
+    from array import array
+
+    from wgsextract_cli.core import gene_summary as gs
+    from wgsextract_cli.core.gene_models import Transcript
+    from wgsextract_cli.core.sample_context import Fact
+
+    # XG spans chrX:2,752,039-2,816,500 (0-based); PAR1 ends at 2,781,479 (1-based).
+    xg_start, xg_end = 2752039, 2816500
+    par_end = 2781479
+    locus = panel.Locus(chrom="chrX", start=xg_start, end=xg_end, symbol="XG")
+    region = gs.GeneRegion(
+        locus=locus,
+        names={"chrX": "chrX"},
+        inputs={"fake.bam": {"chrX": "chrX"}},
+    )
+    tx = Transcript(
+        accession="NM_001141919",
+        symbol="XG",
+        chrom="chrX",
+        strand="+",
+        start=xg_start,
+        end=xg_end,
+        cds=(xg_start, xg_end),
+        exons=(
+            (2752039, 2752139),  # 100 bp fully inside PAR1
+            (2781429, 2781529),  # 100 bp straddling PAR1 boundary (50 PAR, 50 non-PAR)
+            (2816400, 2816500),  # 100 bp fully outside PAR1 (non-PAR)
+        ),
+    )
+    # Uniform 6x depth across XG: below 10x (PAR), callable at 5x (non-PAR).
+    uniform_6x = array("I", [6] * (xg_end - xg_start))
+    monkeypatch.setattr(gs, "_depths", lambda *_a, **_kw: uniform_6x)
+    monkeypatch.setattr(gs, "known", lambda _n, _p: Fact("sex", "Male", "detected"))
+
+    cov = gs._coverage(
+        gs.GeneQuery(symbol="XG", alignment="fake.bam", min_depth=10.0),
+        "hg38",
+        region,
+        None,
+        [tx],
+        gs.Notices(),
+    )
+    assert cov["status"] == "ok"
+    gene_stats = cov["gene"]
+    assert isinstance(gene_stats, dict)
+    expected_nonpar_fraction = round((xg_end - par_end) / (xg_end - xg_start), 4)
+    assert gene_stats["callable_fraction"] == expected_nonpar_fraction
+
+    exons = cov["exons"]
+    assert isinstance(exons, list)
+    assert exons[0]["callable_fraction"] == 0.0 and exons[0]["below"] is True
+    assert exons[1]["callable_fraction"] == 0.5 and exons[1]["below"] is True
+    assert exons[2]["callable_fraction"] == 1.0 and exons[2]["below"] is False
+    assert cov["exons_below"] == 2
+
+    # Explicit min_depth override (8x) applies uniformly across both PAR and non-PAR.
+    cov_explicit = gs._coverage(
+        gs.GeneQuery(
+            symbol="XG", alignment="fake.bam", min_depth=8.0, min_depth_explicit=True
+        ),
+        "hg38",
+        region,
+        None,
+        [tx],
+        gs.Notices(),
+    )
+    assert cov_explicit["gene"]["callable_fraction"] == 0.0  # type: ignore[index]
+    assert cov_explicit["exons_below"] == 3
