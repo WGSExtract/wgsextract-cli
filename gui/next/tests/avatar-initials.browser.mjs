@@ -178,15 +178,16 @@ test("Avatar initials keep readable geometric clearance in Jobs, person headings
               .locator(".avatar");
       await assertInitialsFit(avatar, text);
       // Exercise the shared typography at every rendered diameter used in the app.
+      // #2907 ann-1aefc2df: under 26 px shows one initial; hosted fonts overflow WW at 24 px.
       for (const diameter of [22, 23, 24, 28, 32, 34, 56, 64]) {
         await avatar.evaluate((element, size) => {
           element.style.inlineSize = `${size}px`;
           element.style.blockSize = `${size}px`;
         }, diameter);
         await t.test(
-          `${colorScheme}: ${text} at ${diameter}px${diameter < 24 ? " uses one initial" : ""}`,
+          `${colorScheme}: ${text} at ${diameter}px${diameter < 26 ? " uses one initial" : ""}`,
           async (caseTest) => {
-            const metrics = await assertInitialsFit(avatar, diameter < 24 ? Array.from(text)[0] : text);
+            const metrics = await assertInitialsFit(avatar, diameter < 26 ? Array.from(text)[0] : text);
             caseTest.diagnostic(JSON.stringify(metrics));
           }
         );

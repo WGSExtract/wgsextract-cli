@@ -28,8 +28,9 @@
   let renderedSize = $state<DOMRectReadOnly>();
   const text = $derived.by(() => {
     const letters = initials(person.name);
-    // Use the CSS circle, not the photo thumbnail size; wide glyphs also need one initial.
-    return (renderedSize && renderedSize.width < 24) ||
+    // Use the CSS circle, not the photo thumbnail size. Pairs need 26 px for wide glyphs
+    // at the 9 px floor in wider system fonts; wide scripts also use one initial.
+    return (renderedSize && renderedSize.width < 26) ||
       /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(letters)
       ? (Array.from(letters)[0] ?? "")
       : letters;
