@@ -16,3 +16,5 @@
   V2–V4 autosomal files (Y data ships separately), homozygous X now gives
   no sex result (`None`) instead of Male (XY). Male (XY) requires at least
   10 Y calls. The quick check still needs the genome build in the file header.
+  Previously saved sample-sex detections are recomputed with these rules,
+  even when the input file has not changed; declared sex overrides are kept.
