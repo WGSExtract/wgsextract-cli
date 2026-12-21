@@ -201,7 +201,15 @@ Explicit outputs must retain the input format: `.bam` for BAM, `.cram` for CRAM,
 or `.fastq`/`.fq` with an optional `.gz`, `.bgz` or `.bgzf` suffix for FASTQ.
 No existing read output, input or reference is replaced. Files are staged
 in the destination folder and published only after the complete rewrite;
-paired publication is guarded and rolls back if either destination conflicts.
+paired publication is guarded and rolls back if either destination conflicts,
+removing only files whose identity still matches this run's publication.
+Publication moves the staged file without a second byte copy, including on
+volumes without hard links such as exFAT/FAT. Native exclusive rename protects
+against destination races when supported (including Windows). On Unix volumes
+without exclusive rename, publication uses the existing lock-and-check guarantee:
+other WGS Extract publishers cannot race it, but an unrelated program creating
+the destination between the check and rename can have its file replaced. Avoid
+concurrent writes to those destination names.
 
 The normal [result manifest](result-manifest.md) records the preset name (or `custom`), exact resolved ranges, SHA-256
 input digest, input sizes, total size before and after, actual percentage saving

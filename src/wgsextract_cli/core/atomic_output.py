@@ -1,6 +1,7 @@
 """Publish completed outputs without replacing previous files on failure."""
 
 import contextlib
+import ctypes
 import errno
 import hashlib
 import json
@@ -382,6 +383,74 @@ def link_new_file(
             return final.lstat()
     finally:
         staged.unlink(missing_ok=True)
+
+
+def rename_noreplace(source: PathInput, destination: PathInput) -> None:
+    """Move atomically without replacing a name, or report unsupported operation.
+
+    Windows rename is exclusive already. Unix needs a native flag: ordinary
+    os.rename replaces an existing name. Filesystems may reject these flags.
+    """
+    if sys.platform == "win32":
+        os.rename(source, destination)
+        return
+    result: int
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        rename = libc.renameat2
+        rename.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        rename.restype = ctypes.c_int
+        result = rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rename = libc.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        result = rename(os.fsencode(source), os.fsencode(destination), 4)
+    else:
+        raise OSError(errno.ENOSYS, "Exclusive rename is unavailable")
+    if result != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(destination))
+
+
+def move_new_file(
+    source: PathInput, destination: PathInput, *, locked: bool = True
+) -> os.stat_result:
+    """Publish same-directory staging without copying its bytes.
+
+    Prefer an exclusive native rename, including Windows os.rename. Where a
+    filesystem does not support it (for example macOS exFAT), use the same
+    lock-and-check guarantee as link_new_file's no-hard-link fallback: cooperating
+    publishers cannot race, but an unrelated creator between check and rename
+    can be replaced on Unix. Returns the published stat identity for rollback.
+    With locked=False the caller must already hold the publication lock.
+    """
+    staged, final = Path(source), Path(destination)
+    if not staged.parent.samefile(final.parent):
+        raise ValueError("Staged output and destination must be in the same directory")
+    with _publishing_lock(final, locked):
+        try:
+            rename_noreplace(staged, final)
+        except OSError as error:
+            if error.errno not in {
+                errno.ENOSYS,
+                errno.EINVAL,
+                errno.ENOTSUP,
+                errno.EOPNOTSUPP,
+            }:
+                raise
+            if os.path.lexists(final):
+                raise FileExistsError(
+                    errno.EEXIST, os.strerror(errno.EEXIST), str(final)
+                ) from error
+            os.rename(staged, final)
+        return final.lstat()
 
 
 def publish_new_output_set(files: Mapping[Path, Path]) -> None:

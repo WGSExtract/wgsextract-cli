@@ -522,6 +522,12 @@ def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_s
     source.write_bytes(_fastq())
     mate.write_bytes(_fastq(2))
     first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    import shutil
+
+    from wgsextract_cli.core import atomic_output
+
+    copies = []
+    monkeypatch.setattr(shutil, "copy2", lambda *args: copies.append(args))
     real_rename = os.rename
 
     def refused_link(src, dst):
@@ -533,6 +539,7 @@ def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_s
         return real_rename(src, dst)
 
     monkeypatch.setattr(os, "link", refused_link)
+    monkeypatch.setattr(atomic_output, "rename_noreplace", refused_link)
     monkeypatch.setattr(os, "rename", rename)
     result = api.reads.bin_quality(
         api.ReadsBinQualityParams(
@@ -550,6 +557,7 @@ def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_s
         assert gzip.decompress(second.read_bytes()).startswith(b"@same/2")
     assert not list(tmp_path.glob(".wgse_fastq_*"))
     assert not list(tmp_path.glob(".*.partial"))
+    assert copies == []
 
 
 def test_alignment_preflight_stops_reader_above_sample_cap(tmp_path):
@@ -1269,3 +1277,33 @@ def test_sam_alignment_rewrite_does_not_need_pysam(tmp_path, monkeypatch):
     result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, ref=ref))
     assert result.status == "ok"
     assert Path(result.outputs[0].path).is_file()
+
+
+def test_move_publication_rollback_retains_replaced_first_mate(tmp_path, monkeypatch):
+    from wgsextract_cli.core import atomic_output
+
+    source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    source.write_bytes(_fastq())
+    mate.write_bytes(_fastq(2))
+    first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    native = atomic_output.rename_noreplace
+
+    def fail_second(src, dst):
+        if Path(dst) == second:
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(b"another publisher")
+            os.replace(replacement, first)
+            raise OSError("second publication failed")
+        native(src, dst)
+
+    monkeypatch.setattr(atomic_output, "rename_noreplace", fail_second)
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(
+            input=source, input_r2=mate, output=first, output_r2=second
+        ),
+        check=False,
+    )
+    assert result.status == "failed"
+    assert first.read_bytes() == b"another publisher"
+    assert not second.exists()
+    assert not list(tmp_path.glob(".wgse_fastq_*"))

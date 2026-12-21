@@ -592,7 +592,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
         for path in sources
     ]
     try:
-        with _stage_outputs(outputs, protected) as staged:
+        with _stage_outputs(outputs, protected, move=True) as staged:
             if fastq:
                 with ExitStack() as stack:
                     writers = [
