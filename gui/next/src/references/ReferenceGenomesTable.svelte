@@ -295,19 +295,24 @@
                       <ActionMenu label={t.actionsFor(row.name)} iconOnly>
                         {#snippet children(close: () => void)}
                           {#if row.local && !row.local.indexing}
-                            <label class="index-control">
-                              <span>{t.aligner(row.name)}</span>
-                              <select
-                                aria-label={t.aligner(row.name)}
-                                bind:value={aligners[row.file]}
-                                onkeydown={(event) => {
-                                  if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation();
-                                }}
+                            <div role="group" aria-label={t.aligner(row.name)}>
+                              <button
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={(aligners[row.file] ?? "bwa") === "bwa"}
+                                onclick={() => (aligners[row.file] = "bwa")}
                               >
-                                <option value="bwa">{message("next.ui.references.references.bwa")}</option>
-                                <option value="bwa-mem2">{message("next.ui.references.references.bwa-mem2")}</option>
-                              </select>
-                            </label>
+                                {message("next.ui.references.references.bwa")}
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={aligners[row.file] === "bwa-mem2"}
+                                onclick={() => (aligners[row.file] = "bwa-mem2")}
+                              >
+                                {message("next.ui.references.references.bwa-mem2")}
+                              </button>
+                            </div>
                             <button
                               type="button"
                               role="menuitem"
@@ -545,14 +550,6 @@
     outline: 1px solid var(--c-primary);
     outline-offset: -1px;
   }
-  .index-control {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 10px;
-    font-size: var(--fs-xs);
-  }
   @media (min-width: 721px) {
     .num,
     .state-col:not(.has-transfer),
@@ -567,11 +564,6 @@
     }
     .state-col.has-transfer {
       min-inline-size: 16ch;
-    }
-  }
-  @media (max-width: 720px) {
-    .index-control {
-      flex-wrap: wrap;
     }
   }
   .unmatched-panel {

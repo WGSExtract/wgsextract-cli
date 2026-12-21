@@ -4319,6 +4319,7 @@
 "next.references.catalogNote" = "Download sizes are estimates when available. The files and indexes can use more space on disk."
 "next.references.check" = "Check test genome"
 "next.references.checkFailed" = "Couldn’t start the check. Refresh the list, then try again."
+"next.references.checking" = "Checking…"
 "next.references.checks" = "Checks and indexes"
 "next.references.chooseFolder" = "Change library folders in Settings"
 "next.references.classic" = "Open Classic"

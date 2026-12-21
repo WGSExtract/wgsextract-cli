@@ -55,7 +55,8 @@
   }
 
   async function run(target: ResourceSelection) {
-    error = message = "";
+    error = "";
+    message = action === "remove" ? t.removing : t.checking;
     job = undefined;
     busy = true;
     onFeedback?.({ message, error, job });
@@ -74,6 +75,7 @@
       }
       changed();
     } catch (cause) {
+      message = "";
       if (!controller.signal.aborted) error = cause instanceof Error ? cause.message : t.checkFailed;
     } finally {
       busy = false;

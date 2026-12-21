@@ -535,6 +535,9 @@ export const referenceText = {
   get keep() {
     return message("next.references.keep");
   },
+  get checking() {
+    return message("next.references.checking");
+  },
   get removing() {
     return message("next.references.removing");
   },
