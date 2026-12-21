@@ -10,7 +10,7 @@
   import { localPath } from "../../guided/operations.ts";
   import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { Job, JobsApi, Progress } from "../../jobs/api.ts";
-  import { bytes, jobHref } from "../../jobs/format.ts";
+  import { jobHref } from "../../jobs/format.ts";
   import type { ActiveWork } from "../../jobs/rail.ts";
   import { sharedJobsStore } from "../../jobs/store.svelte.ts";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
@@ -24,7 +24,6 @@
   import { fileIssue, isMicroarray } from "./model.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
-  import { summarizeStorageBreakdown } from "./storage-breakdown.ts";
 
   let {
     people,
@@ -80,7 +79,6 @@
   const { remote } = desktopLocation();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
-  const storage = $derived(summarizeStorageBreakdown(files));
   const lineageOps = new Set(["lineage/y", "lineage/mt"]);
   const chipOps = new Set(["microarray/identify"]);
   const lineageFilesRevision = $derived(
@@ -304,19 +302,15 @@
     {refreshLibrary}
   />
 {/if}
-{#if disks.length || storage.totalBytes > 0}
+{#if disks.length}
   <ul class="disk-note library-storage" aria-label={text.diskSpace}>
-    {#if storage.totalBytes > 0}<li>
-        {bytes(storage.totalBytes)}
-        {message("next.ui.routes.libraryPage.of-genome-files")}
-      </li>{/if}
     {#each disks as disk (disk.id)}
       {@const budget = diskBudget(disk)}
       <li>{text.freeOn(diskSize(disk.free_gb), volumeName(disk.name) || text.local)}{budget ? ` · ${budget}` : ""}</li>
     {/each}
   </ul>
-  {#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
 {/if}
+{#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
 {#if files.length}
   <p class="disk-note library-file-help">
     <TermLink mode="tooltip" term="bam" /><span class="term-sep" aria-hidden="true">·</span><TermLink

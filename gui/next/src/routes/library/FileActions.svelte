@@ -21,7 +21,7 @@
     person?: Person;
     manage?: LibraryManage;
     onManageError?: (message: string) => void;
-    review: (files: GenomeFile[]) => void;
+    review?: (files: GenomeFile[]) => void;
     unlist: (file: GenomeFile) => void;
     toggleOrigin?: (file: GenomeFile) => void;
     moveFile?: (file: GenomeFile) => void;

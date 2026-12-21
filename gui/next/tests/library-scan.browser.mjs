@@ -434,6 +434,10 @@ test("#2198: create an empty person from the Library and from Add", async (t) =>
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 
   await page.goto(`${previewUrl}/next/`);
+  // #2907 B1: empty Library keeps its accessible Add files link, not the duplicate heading action.
+  await page.getByRole("heading", { name: "Add your first genome", exact: true }).waitFor();
+  assert.equal(await page.locator("main").getByRole("link", { name: "Add files", exact: true }).count(), 1);
+  assert.equal(await page.locator(".heading").getByRole("link", { name: "Add files", exact: true }).count(), 0);
   await page.getByRole("button", { name: "New person" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a person" });
   await dialog.waitFor();
@@ -443,6 +447,8 @@ test("#2198: create an empty person from the Library and from Add", async (t) =>
   await dialog.waitFor({ state: "detached" });
   const libraryTable = page.getByRole("table", { name: "Library" });
   await libraryTable.getByRole("link", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+  // #2907 B1: a populated Library still has its heading Add files action.
+  assert.equal(await page.locator(".heading").getByRole("link", { name: "Add files", exact: true }).count(), 1);
   await libraryTable.getByText("No files").waitFor();
 
   await page.goto(`${previewUrl}/next/add`);

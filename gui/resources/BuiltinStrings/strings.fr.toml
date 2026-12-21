@@ -2553,6 +2553,7 @@
 "next.fileOrigin.source" = "Fichier"  # i18n-source-hash:2c3cafa4
 "next.fileOrigin.viewReport" = "Voir le rapport"  # i18n-source-hash:7398c9b7
 "next.files.actionFailed" = "Impossible d’ouvrir ou de télécharger ce fichier. Réessayez."  # i18n-source-hash:2ec0487a
+"next.files.allGeneratedHidden" = "Tous les fichiers répertoriés sont masqués par le filtre des fichiers générés."  # i18n-source-hash:d7106b3c
 "next.files.caller" = "Outil d’appel : %{caller}"  # i18n-source-hash:a03cd4b0
 "next.files.download" = "Télécharger"  # i18n-source-hash:a479c9c3
 "next.files.estimateProportions" = "Estimer le mélange"  # i18n-source-hash:807f9061
@@ -2575,6 +2576,7 @@
 "next.files.saveAs" = "Enregistrer sous…"  # i18n-source-hash:d2002547
 "next.files.saveExists" = "Choisissez un nouveau nom de fichier : ce chemin existe déjà."  # i18n-source-hash:f9d53071
 "next.files.saveNotAFile" = "Choisissez un nom de fichier : ce chemin est un dossier ou un lien."  # i18n-source-hash:cfb53535
+"next.files.showGenerated" = "Afficher les fichiers générés"  # i18n-source-hash:0396c176
 "next.files.staleIndex" = "L'index est plus ancien que le fichier"  # i18n-source-hash:d9851083
 "next.files.useForAncestry" = "Utiliser pour l’analyse d’ascendance"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Afficher"  # i18n-source-hash:69bd4ef9
@@ -6353,7 +6355,6 @@
 "next.ui.routes.libraryEmpty.add-files" = "Ajouter des fichiers"  # i18n-source-hash:c06342c8
 "next.ui.routes.libraryEmpty.add-your-first-genome" = "Ajouter votre premier génome"  # i18n-source-hash:8182d44a
 "next.ui.routes.libraryEmpty.try-an-example" = "Essayez un exemple"  # i18n-source-hash:7a6b6b95
-"next.ui.routes.libraryPage.of-genome-files" = "des fichiers génomiques"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Soumission de nouveaux essais"  # i18n-source-hash:4b484541
 "next.ui.routes.personAncestry.about-estimates" = "À propos de ces estimations d’ascendance"  # i18n-source-hash:96633022
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Résultats de l'ascendance et de la lignée"  # i18n-source-hash:32567e3d
