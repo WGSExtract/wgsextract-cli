@@ -564,8 +564,8 @@ def run_pipeline(
     included in the error. An upstream SIGPIPE is secondary when a downstream
     stage failed or all downstream stages succeeded and stopped reading early.
     Cancellation kills and reaps every started stage before closing its files.
-    ``fail_fast`` also stops waiting for live stages on a real stage failure,
-    for streams whose upstream may otherwise wait indefinitely for input.
+    On a real stage failure, ``fail_fast`` briefly collects concurrent exits
+    before stopping live stages that may wait indefinitely for input.
     ``estimate`` returns the shares of the input read and output written,
     which the heartbeat shows until a stage reports its read count.
     ``keep_stderr`` maps a stage's index to a file that receives its whole

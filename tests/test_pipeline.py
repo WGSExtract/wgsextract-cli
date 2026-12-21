@@ -4,7 +4,8 @@ import signal
 import socket
 import subprocess
 import sys
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import Event
 
@@ -13,6 +14,7 @@ import pytest
 from tests.htslib_helpers import needs_htslib, snp_sample
 from wgsextract_cli.core import utils
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.pipeline_status import PipelineError
 from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
@@ -136,12 +138,8 @@ def test_1865_consumer_input_error_leads_when_producer_only_failed_writing(
     assert "unknown file type" in str(error.value)
 
 
-@pytest.mark.parametrize(
-    "producer_failure", ["after_consumer", "first", "before_cleanup"]
-)
-def test_1955_non_signal_pipeline_failures_follow_causal_exit_order(
-    producer_failure: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@contextmanager
+def _exit_gate(monkeypatch: pytest.MonkeyPatch, first_code: int) -> Iterator[str]:
     with socket.socket() as gate:
         gate.bind(("127.0.0.1", 0))
         gate.listen()
@@ -151,6 +149,47 @@ def test_1955_non_signal_pipeline_failures_follow_causal_exit_order(
             f"with socket.create_connection({gate.getsockname()!r}, timeout=10) as gate:\n"
             "    assert gate.recv(1) == b'x'\n"
         )
+        first_exited = False
+        live_polls = 0
+        released = False
+        original_poll = subprocess.Popen.poll
+
+        # Keep the second child alive through the first observation and its
+        # confirmation poll, then let it exit without a time-based delay.
+        def poll(proc: subprocess.Popen[bytes]) -> int | None:
+            nonlocal first_exited, live_polls, released
+            code = original_poll(proc)
+            args = proc.args
+            if not isinstance(args, (list, tuple)) or not args:
+                return code
+            if code == first_code:
+                first_exited = True
+            if (
+                code is None
+                and first_exited
+                and not released
+                and wait_for_gate in str(args[-1])
+            ):
+                live_polls += 1
+                if live_polls == 2:
+                    with gate.accept()[0] as child:
+                        child.sendall(b"x")
+                    released = True
+            return code
+
+        monkeypatch.setattr(subprocess.Popen, "poll", poll)
+        yield wait_for_gate
+        assert released
+
+
+@pytest.mark.parametrize(
+    "producer_failure", ["after_consumer", "first", "before_cleanup"]
+)
+def test_1955_non_signal_pipeline_failures_follow_causal_exit_order(
+    producer_failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_code = 3 if producer_failure == "first" else 5
+    with _exit_gate(monkeypatch, first_code) as wait_for_gate:
         if producer_failure == "after_consumer":
             producer = (
                 wait_for_gate
@@ -183,44 +222,45 @@ sys.exit("the downstream pipe was still open")
             producer += "sys.exit(3)"
             expected, exit_code = "upstream failed", 3
 
-        first, later, first_code = (
-            (producer, consumer, 3)
-            if producer_failure == "first"
-            else (consumer, producer, 5)
-        )
-        first_exited = False
-        live_polls = 0
-        released = False
-        original_poll = subprocess.Popen.poll
-
-        # Keep the second child alive through the first observation and its
-        # confirmation poll, then let it exit without a time-based delay.
-        def poll(proc: subprocess.Popen[bytes]) -> int | None:
-            nonlocal first_exited, live_polls, released
-            code = original_poll(proc)
-            args = proc.args
-            if not isinstance(args, (list, tuple)) or not args:
-                return code
-            if args[-1] == first and code == first_code:
-                first_exited = True
-            if args[-1] == later and code is None and first_exited and not released:
-                live_polls += 1
-                if live_polls == 2:
-                    with gate.accept()[0] as child:
-                        child.sendall(b"x")
-                    released = True
-            return code
-
-        monkeypatch.setattr(subprocess.Popen, "poll", poll)
         with pytest.raises(WGSExtractError) as error:
             run_pipeline([[PY, "-c", producer], [PY, "-c", consumer]])
 
     message = str(error.value)
-    assert released, message
     assert message.splitlines()[0].endswith(f"(exit {exit_code}):"), message
     assert message.splitlines()[1] == expected, message
     assert "(exit 3)" in message, message
     assert "(exit 5)" in message, message
+
+
+@pytest.mark.parametrize("first", ["norm", "sort"])
+def test_2923_fail_fast_reports_reference_mismatch_before_empty_input(
+    first: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _exit_gate(monkeypatch, 3 if first == "norm" else 5) as wait_for_gate:
+        norm = (
+            "import os, sys\n"
+            "print('Reference allele mismatch', file=sys.stderr, flush=True)\n"
+            "os.close(1)\n"
+        )
+        sort = (
+            "import sys\n"
+            "assert sys.stdin.buffer.read() == b''\n"
+            "print('Could not read VCF/BCF headers from -', file=sys.stderr)\n"
+        )
+        if first == "norm":
+            sort += wait_for_gate
+        else:
+            norm += wait_for_gate
+        with pytest.raises(PipelineError) as error:
+            run_pipeline(
+                [[PY, "-c", norm + "sys.exit(3)"], [PY, "-c", sort + "sys.exit(5)"]],
+                description="Normalize annotation query alleles",
+                fail_fast=True,
+            )
+        message = str(error.value)
+        assert message.splitlines()[1] == "Reference allele mismatch", message
+        assert "Could not read VCF/BCF headers" in message
+        assert [code for _, code in error.value.failed_stages] == [3, 5]
 
 
 @pytest.mark.parametrize("heartbeat", [False, True])
