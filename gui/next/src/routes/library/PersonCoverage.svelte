@@ -208,7 +208,10 @@
     {/if}
     {#if showSize && file.size_gb > 0}<p>{message("next.coverage.size")}: {bytes(file.size_gb * 1e9)}</p>{/if}
     {#if collapseSequencingDetails}
-      {@const depth = formatDepth(coverage?.mean_depth ?? file.depth, coverage?.sampled ?? file.depth_estimated)}
+      {@const depth = formatDepth(
+        coverage?.mean_depth ?? file.depth,
+        coverage ? coverage.depth_method === "sampled_windows" : file.depth_estimated
+      )}
       {#if depth}<p>{message("next.coverage.meanDepth")}: {depth}</p>{/if}
     {/if}
     <SequencingDetails

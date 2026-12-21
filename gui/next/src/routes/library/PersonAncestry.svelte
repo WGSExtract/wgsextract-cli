@@ -314,7 +314,7 @@
         <span class="ancestry-info">
           <TermLink mode="tooltip" term="admixture">
             <Info size={16} aria-hidden="true" />
-            <span class="visually-hidden">{message("next.ui.routes.personAncestry.ancestry-proportions")}</span>
+            <span class="visually-hidden">{message("next.ui.routes.personAncestry.about-estimates")}</span>
             {#snippet definitionContent()}
               <strong>{message("next.ui.routes.personAncestry.not-an-ethnicity")}</strong>
               {message("next.ui.routes.personAncestry.these-are-shares-of-reference-populations")}

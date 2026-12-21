@@ -6321,6 +6321,7 @@
 "next.ui.routes.libraryEmpty.try-an-example" = "Essayez un exemple"  # i18n-source-hash:7a6b6b95
 "next.ui.routes.libraryPage.of-genome-files" = "des fichiers génomiques"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Soumission de nouveaux essais"  # i18n-source-hash:4b484541
+"next.ui.routes.personAncestry.about-estimates" = "À propos de ces estimations d’ascendance"  # i18n-source-hash:96633022
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Résultats de l'ascendance et de la lignée"  # i18n-source-hash:32567e3d
 "next.ui.routes.personAncestry.ancestry-proportions" = "Ancestral Roots (un calculateur d’admixture)"  # i18n-source-hash:15012464
 "next.ui.routes.personAncestry.check-saved-results-again" = "Vérifiez à nouveau les résultats enregistrés"  # i18n-source-hash:390282bf
