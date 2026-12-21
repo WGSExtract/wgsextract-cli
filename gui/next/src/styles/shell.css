@@ -191,7 +191,7 @@ button:disabled {
 /* Initials follow the rendered circle, not the photo thumbnail or surrounding text size. */
 .avatar-initials {
   font-size: 12px;
-  font-size: max(9px, 32cqi);
+  font-size: max(9px, 30cqi);
   line-height: 1;
   letter-spacing: -0.02em;
 }
