@@ -1,4 +1,4 @@
-import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import { DesktopApiError, desktopFetch, desktopJson, desktopRequest } from "../desktop-api.ts";
 import { desktopToken, HttpStatusError } from "./api.ts";
 
 export const MIN_REMOTE_PASSWORD_LENGTH = 8;
@@ -66,20 +66,18 @@ export function isRemoteAccessClient(): boolean {
 }
 
 export async function readDesktopRemoteAccessStatus(signal?: AbortSignal): Promise<DesktopRemoteAccessStatus> {
-  const response = await desktopFetch("/api/remote-access/status", { signal });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const response = await desktopRequest("/api/remote-access/status", { signal });
   return desktopJson<DesktopRemoteAccessStatus>(response);
 }
 
 export async function readClientRemoteAccessStatus(
   signal?: AbortSignal
 ): Promise<ClientRemoteAccessStatus | { disabled: true }> {
-  const response = await desktopFetch("/api/remote-access/status", { signal });
-  if (response.status === 403) {
-    await response.body?.cancel();
-    return { disabled: true };
-  }
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const response = await desktopRequest("/api/remote-access/status", { signal }).catch((error: unknown) => {
+    if (error instanceof DesktopApiError && error.status === 403) return null;
+    throw error;
+  });
+  if (!response) return { disabled: true };
   return desktopJson<ClientRemoteAccessStatus>(response);
 }
 
@@ -123,15 +121,14 @@ export async function loginRemoteAccess(password: string, signal?: AbortSignal):
 }
 
 export async function logoutRemoteAccess(): Promise<void> {
-  const response = await desktopFetch("/api/remote-access/logout", {
+  await desktopRequest("/api/remote-access/logout", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),
+  }).catch((error: unknown) => {
+    if (error instanceof DesktopApiError) throw new HttpStatusError(error.status, undefined, error.code);
+    throw error;
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new HttpStatusError(response.status);
-  }
 }
 
 export async function updateRemoteAccessConfig(
@@ -146,30 +143,24 @@ export async function updateRemoteAccessConfig(
   remoteUrls?: RemoteAccessUrl[];
   remoteError?: string;
 }> {
-  const response = await desktopFetch("/api/remote-access/config", {
+  const response = await desktopRequest("/api/remote-access/config", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
+  }).catch((error: unknown) => {
+    if (error instanceof DesktopApiError) throw new RemoteAccessConfigError(error.status, error.message, error.code);
+    throw error;
   });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
-    throw new RemoteAccessConfigError(
-      response.status,
-      typeof body?.error === "string" && body.error.trim() ? body.error : `HTTP ${response.status}`,
-      typeof body?.code === "string" ? body.code : undefined
-    );
-  }
   return desktopJson(response);
 }
 
 export async function revokeRemoteSession(
   target: { id: string } | { all: true }
 ): Promise<{ sessions: RemoteSessionInfo[]; pendingRevocations?: boolean; sessionsUnreadable?: boolean }> {
-  const response = await desktopFetch("/api/remote-access/sessions/revoke", {
+  const response = await desktopRequest("/api/remote-access/sessions/revoke", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(target),
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return desktopJson(response);
 }

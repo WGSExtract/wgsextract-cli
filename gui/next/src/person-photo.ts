@@ -1,4 +1,4 @@
-import { desktopFetch, desktopJson, desktopProblem } from "./desktop-api.ts";
+import { DesktopApiError, desktopJson, desktopRequest } from "./desktop-api.ts";
 import { LibraryError } from "./library-edit.ts";
 import type { Person, PersonAvatar } from "./library.ts";
 
@@ -433,15 +433,13 @@ async function loadPersonPhotoEntry(
   };
   entry.promise = (async () => {
     try {
+      // Even a thumbnail can require a full library snapshot to resolve its owner.
       // Revalidate with the ETag so a remount reuses the browser HTTP cache instead of re-downloading.
-      const response = await desktopFetch(photoEndpoint(personId, avatar, remote, size), {
+      const response = await desktopRequest(photoEndpoint(personId, avatar, remote, size), {
         signal: controller.signal,
+        timeoutMs: null,
         cache: "no-cache",
       });
-      if (!response.ok) {
-        await response.body?.cancel();
-        return null;
-      }
       const fetched = await response.blob();
       if (fetched.size === 0 || controller.signal.aborted) return null;
       if (size !== undefined && !isServerThumbnail(response, size)) {
@@ -460,7 +458,7 @@ async function loadPersonPhotoEntry(
       storeEntry(slot, next);
       return next;
     } catch (error) {
-      if (controller.signal.aborted) return null;
+      if (controller.signal.aborted || error instanceof DesktopApiError) return null;
       throw error;
     }
   })().finally(() => {
@@ -525,21 +523,23 @@ export function createLinkedTimeoutSignal(
   };
 }
 
+// Photo reads and edits share the same snapshot lookup. Keep the caller's
+// operation-specific time budget (including 30 s uploads) and cancellation.
 export async function fetchPersonPhotoBlob(
   personId: string,
   avatar: PersonAvatar,
   remote: boolean,
   signal: AbortSignal
 ): Promise<Blob> {
-  const response = await desktopFetch(photoEndpoint(personId, avatar, remote), {
+  const response = await desktopRequest(photoEndpoint(personId, avatar, remote), {
     credentials: "same-origin",
     signal,
+    timeoutMs: null,
     cache: "no-cache",
+  }).catch((error: unknown) => {
+    if (error instanceof DesktopApiError) throw new LibraryError(error.status, error.code);
+    throw error;
   });
-  if (!response.ok) {
-    const { code } = await desktopProblem(response);
-    throw new LibraryError(response.status, code);
-  }
   const blob = await response.blob();
   if (blob.size === 0) {
     throw new LibraryError(404, "not_found");
@@ -558,16 +558,16 @@ export async function uploadPersonPhoto(personId: string, file: File, signal: Ab
     throw new LibraryError(413, "too_large");
   }
   const contentType = ALLOWED_UPLOAD_TYPES.has(file.type) ? file.type : "application/octet-stream";
-  const response = await desktopFetch(`/v1/library/people/${encodeURIComponent(personId)}/photo`, {
+  const response = await desktopRequest(`/v1/library/people/${encodeURIComponent(personId)}/photo`, {
     method: "POST",
     headers: { "content-type": contentType },
     body: file,
     signal,
+    timeoutMs: null,
+  }).catch((error: unknown) => {
+    if (error instanceof DesktopApiError) throw new LibraryError(error.status, error.code);
+    throw error;
   });
-  if (!response.ok) {
-    const { code } = await desktopProblem(response);
-    throw new LibraryError(response.status, code);
-  }
   invalidatePersonPhoto(personId);
   const { avatar } = await desktopJson<{ avatar: PersonAvatar }>(response);
   return avatar;
@@ -577,14 +577,14 @@ export async function removePersonPhoto(
   personId: string,
   signal: AbortSignal
 ): Promise<{ removed: boolean; avatar: PersonAvatar | null }> {
-  const response = await desktopFetch(`/v1/library/people/${encodeURIComponent(personId)}/photo`, {
+  const response = await desktopRequest(`/v1/library/people/${encodeURIComponent(personId)}/photo`, {
     method: "DELETE",
     signal,
+    timeoutMs: null,
+  }).catch((error: unknown) => {
+    if (error instanceof DesktopApiError) throw new LibraryError(error.status, error.code);
+    throw error;
   });
-  if (!response.ok) {
-    const { code } = await desktopProblem(response);
-    throw new LibraryError(response.status, code);
-  }
   invalidatePersonPhoto(personId);
   return desktopJson<{ removed: boolean; avatar: PersonAvatar | null }>(response);
 }

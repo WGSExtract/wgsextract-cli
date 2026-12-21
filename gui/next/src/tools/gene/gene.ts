@@ -3,8 +3,8 @@ import {
   type GeneDocument,
   type GeneFilter,
   type GeneTranscript,
-} from "../../../../app/shared/gene-page.js";
-import { desktopFetch } from "../../desktop-api.ts";
+} from "../../../../app/shared/gene-page.ts";
+import { desktopRequest } from "../../desktop-api.ts";
 import { formatNumber } from "../../locale.ts";
 
 export type GeneText = (key: string, values?: Record<string, string | number>) => string;
@@ -15,12 +15,17 @@ export type GeneResponse =
   | { document: GeneDocument; exportPath?: string; exportRows?: number }
   | { problem: string; message?: string; fileName?: string };
 
-export async function geneRequest<T>(route: string, body?: object, signal?: AbortSignal) {
-  const response = await desktopFetch(`/api/${route}`, {
+export async function geneRequest<T>(
+  route: "manifest" | "gene/open" | "result/open" | "gene/iobio/open",
+  body?: object,
+  signal?: AbortSignal
+) {
+  const response = await desktopRequest(`/api/${route}`, {
     ...(body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     signal,
+    // Lookups and exports run a request-bound CLI process with a 300 s daemon limit.
+    timeoutMs: route === "gene/open" ? null : undefined,
   });
-  if (!response.ok) throw new Error("Gene request failed");
   return response.json() as Promise<T>;
 }
 

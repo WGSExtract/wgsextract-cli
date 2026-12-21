@@ -1,4 +1,4 @@
-import { DesktopApiError, desktopFetch, desktopJson, desktopProblem, desktopRequest } from "./desktop-api.ts";
+import { DesktopApiError, desktopFetch, desktopJson, desktopRequest } from "./desktop-api.ts";
 import type { GenomeFile, Person } from "./library.ts";
 
 export interface Location {
@@ -302,16 +302,19 @@ export function deepScanStatus(id: string, signal: AbortSignal) {
 // Cancels a running deep scan or discards a retained plan. A scan the server
 // no longer has needs neither (undefined); any other failure throws.
 export async function cancelFolderScan(id: string): Promise<DeepScan | undefined> {
-  const response = await desktopFetch(`/v1/library/scan/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-    signal: AbortSignal.timeout(3_000),
-  });
-  if (response.status === 404) return undefined;
-  if (!response.ok) {
-    const { code } = await desktopProblem(response);
-    throw new LibraryError(response.status, code);
+  try {
+    const response = await desktopRequest(`/v1/library/scan/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      timeoutMs: 3_000,
+    });
+    return (await response.json().catch(() => undefined)) as DeepScan | undefined;
+  } catch (error) {
+    if (error instanceof DesktopApiError) {
+      if (error.status === 404) return undefined;
+      throw new LibraryError(error.status, error.code);
+    }
+    throw error;
   }
-  return (await response.json().catch(() => undefined)) as DeepScan | undefined;
 }
 
 // What the user decided for one proposal of a retained plan: its

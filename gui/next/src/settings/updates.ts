@@ -1,5 +1,5 @@
 import { networkAllowed } from "../../../app/shared/network-settings.ts";
-import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import { desktopRequest, desktopJson } from "../desktop-api.ts";
 import type { Network } from "./api.ts";
 
 export type UpdateResult = { currentVersion: string; availableVersion?: string | null; body?: string | null };
@@ -43,8 +43,7 @@ export function nativeUpdates(receive: (result: UpdateResult) => void, failed: (
       if (!core || (checked && !force) || pending || scope.signal.aborted) return;
       pending = true;
       try {
-        const response = await desktopFetch("/api/network-settings", { signal: scope.signal });
-        if (!response.ok) return;
+        const response = await desktopRequest("/api/network-settings", { signal: scope.signal });
         const settings = await desktopJson<Network>(response);
         if (!updatesEnabled(settings) || scope.signal.aborted) return;
         checked = true;
