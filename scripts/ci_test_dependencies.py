@@ -64,7 +64,6 @@ SITE_SOURCE_VALIDATORS = frozenset(
     {
         "scripts/site_source_validation.py",
         "scripts/validate_site_sources.py",
-        "gui/scripts/validate_site_sources.py",
     }
 )
 DOCS_TARGET_INPUTS = {
@@ -75,6 +74,10 @@ DOCS_TARGET_INPUTS = {
         "scripts/gen_config_docs.py",
         "scripts/site_certification.py",
         "scripts/site_references.py",
+        "scripts/site_markdown.py",
+        "scripts/site_layout.py",
+        "scripts/site_learn.py",
+        "scripts/site_links.py",
         "docs/data/configuration-guide.md",
         "site_src/api.md",
         "site_src/certification.md",
@@ -108,7 +111,8 @@ DOCS_TARGET_INPUTS = {
     ),
     "tests/test_update_site_release.py": (
         "scripts/update_site_release.py",
-        "gui/scripts/build_site.py",
+        "site_src/get.html",
+        "site_src/wgsextract.md",
     ),
     "tests/test_release_notes.py": (
         "scripts/release_notes.py",
@@ -145,6 +149,10 @@ DOCS_ONLY_SCRIPTS = frozenset(
         "scripts/gen_config_docs.py",
         "scripts/site_certification.py",
         "scripts/site_references.py",
+        "scripts/site_markdown.py",
+        "scripts/site_layout.py",
+        "scripts/site_learn.py",
+        "scripts/site_links.py",
         "scripts/build_site.py",
         "scripts/regen.py",
         "scripts/bump_version.py",

@@ -1,17 +1,36 @@
 # Static site source
 
-Edit the Markdown pages in `site_src/`, then run:
+The desktop app and command line share one site. From the repository root,
+with Node 24 and Pixi installed, run:
 
 ```bash
-pixi run site-build
+npm --prefix gui/next ci --ignore-scripts
+pixi run --locked -e dev python scripts/validate_site_sources.py
+pixi run --locked -e dev python scripts/build_site.py --check
 ```
 
-The generator (`scripts/build_site.py`) writes one HTML file per page into `site/`. Generated `site/*.html` is gitignored: build it locally for previews rather than committing stale copies. The Markdown renderer is intentionally small; it supports the components already used by the current pages, plus normal headings, paragraphs, links, inline code, fenced code blocks, lists, and tables.
+Open `site/index.html` in a browser. The build runs offline once its dependencies
+are installed. To preview elsewhere, pass `--output out/site`. Commit sources,
+not the generated `site/` directory.
 
-Common acronyms are defined once in `site_src/abbr.toml`. The generator adds matching abbreviation markup and fast site tooltips to generated HTML automatically, so Markdown pages should use plain acronym text rather than embedding abbreviation tags by hand.
+<a id="hand-maintained-files-in-site"></a>
 
-The site Markdown files use YAML-compatible front matter. Run `pixi run lint` before committing; it validates Python, site front matter, and `site_src/abbr.toml`, and the same site-source check runs from pre-commit and CI.
-The [desktop site check](../gui/devdocs/site_generation.md) uses the same front-matter validator.
+## Where to edit
+
+- `site_src/*.html` contains the main pages' contents, with a title and description
+  in front matter. `scripts/site_layout.py` supplies the shared navigation,
+  breadcrumbs, page titles and footer. `site_src/static/` holds scripts, styles,
+  screenshots, fonts and the files served at older asset URLs.
+- `site_src/*.md` contains the longer guides and reference page metadata.
+  `output` gives the path from the site root. `site_src/abbr.toml` supplies
+  abbreviations and links for these guides.
+- [Learn](../gui/devdocs/site_generation.md) uses the app's own Svelte components
+  and English catalogue. The site adds theme colours and layout in
+  `site_src/learn-tokens.css` and `site_src/learn.css`.
+- `site_src/get.html` has the published version. Use the
+  [release procedure](releasing.md) to update the pin and guides. Download
+  URLs use this version, not the candidate in `pyproject.toml`. Keep dated
+  release summaries with the release they describe.
 
 Detailed guides live in `docs/` (CLI back-end), `gui/docs/` (desktop app user
 docs), and `gui/devdocs/` (desktop app developer docs). `scripts/build_docs_html.py`
@@ -28,8 +47,11 @@ add a heading with that exact code to the
 URL fragment; keep it stable even if the message changes. A test checks
 that these URLs resolve in the locally rendered site without fetching them.
 
-New website landing pages in `site_src/` still need front matter with an `output`
-name and, when appropriate, an entry in `NAV_ITEMS` in `scripts/build_site.py`.
+Keep links from shipped versions working. For a move, add the old path to
+`REDIRECTS` in `scripts/site_links.py` and preserve section IDs. `--check`
+checks the completed site, including assets, fragments and the URL inventory
+in `tests/fixtures/site_urls_2871.txt`. Mockup previews are published separately
+under `app/mockups/` after these checks.
 
 The site build generates the command, Python API and configuration references,
 plus the CLI landing page's command cards. Edit the command registry and help
@@ -40,15 +62,6 @@ directory; the build links to their published GitHub pages.
 
 Run `pixi run -e dev python scripts/validate_site_sources.py --generated` to render
 and validate the generated pages without writing HTML.
-
-## Hand-maintained files in `site/`
-
-The generator only writes `site/*.html`. These files are maintained by hand and must stay committed:
-
-- `site/assets/site.css`: the stylesheet every page links to.
-- `site/assets/cli-screenshot.webp`: the home page screenshot.
-- `site/assets/social-preview.webp`: the Open Graph/Twitter preview image.
-- `site/.nojekyll`: tells GitHub Pages to serve the files as-is without Jekyll processing.
 
 ## The user docs screenshot
 

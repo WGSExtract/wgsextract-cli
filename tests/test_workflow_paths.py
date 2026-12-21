@@ -231,6 +231,11 @@ def test_1531_generated_inputs_and_helpers_trigger_pages_deployment() -> None:
         # Mockup git helper (#1778), shared site validator (#1781), screenshot & release helpers
         "scripts/maintainer_git.py",
         "scripts/site_source_validation.py",
+        "scripts/site_links.py",
+        "gui/next/scripts/build-learn-site.mjs",
+        "gui/next/src/routes/learn/Glossary.svelte",
+        "gui/resources/BuiltinStrings/strings.en.toml",
+        "site_src/get.html",
         "gui/app/scripts/capture-docs-screenshot.mjs",
         "scripts/update_site_release.py",
     )

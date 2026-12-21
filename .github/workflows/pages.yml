@@ -1,8 +1,7 @@
 name: GitHub Pages
 
-# The CLI's site at the root, the desktop app's site (gui/site_src) under
-# app/: https://wgsextract.github.io/wgsextract-cli/app/, and the UI redesign
-# mockups (gui/mockups) under app/mockups/, with previews of the mockups/*
+# One desktop and command-line site. UI redesign mockups stay separate under
+# app/mockups/, with previews of the mockups/*
 # branches under app/mockups/preview/<name>/. mockup_previews.yml starts this
 # workflow on main when such a branch is pushed or deleted.
 #
@@ -16,7 +15,6 @@ on:
     paths:
       - "README.md"
       - "docs/**"
-      - "site/**"
       - "site_src/**"
       - "src/wgsextract_cli/**"
       - "docs/data/configuration-guide.md"
@@ -24,19 +22,21 @@ on:
       - "scripts/build_site.py"
       - "scripts/build_docs_html.py"
       - "scripts/validate_site_sources.py"
-      - "scripts/site_source_validation.py"
-      - "scripts/site_references.py"
-      - "scripts/site_certification.py"
+      - "scripts/site_*.py"
+      - "tests/fixtures/site_urls_2871.txt"
       - "scripts/gen_api_docs.py"
       - "scripts/gen_config_docs.py"
       - "gui/README.md"
       - "gui/docs/**"
       - "gui/devdocs/**"
-      - "gui/site_src/**"
-      - "gui/site/assets/**"
-      - "gui/scripts/build_site.py"
-      - "gui/scripts/site_*.py"
-      - "gui/scripts/validate_site_sources.py"
+      - "gui/next/package*.json"
+      - "gui/next/scripts/build-learn-site.mjs"
+      - "gui/next/scripts/locale-catalogues.mjs"
+      - "gui/next/scripts/lucide-direct.mjs"
+      - "gui/next/src/routes/learn/**"
+      - "gui/next/src/icons/wgse/**"
+      - "gui/next/src/styles/v2-tokens.css"
+      - "gui/resources/BuiltinStrings/strings.en.toml"
       - "gui/app/scripts/capture-docs-screenshot.mjs"
       - "gui/mockups/**"
       - "scripts/build_mockup_previews.py"
@@ -77,6 +77,13 @@ jobs:
         with:
           python-version: "3.13"
 
+      - uses: ./.github/actions/setup-gui
+        with:
+          go: "false"
+          npm-install: node-only
+      - name: Install locked Learn renderer dependencies
+        run: npm --prefix gui/next ci --ignore-scripts
+
       - name: Install site build dependencies
         run: python -m pip install --quiet -e . 'markdown-it-py>=3,<5'
 
@@ -84,17 +91,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --pin-to-verified
-
-      - name: Build static site
-        run: python scripts/build_site.py
-
-      - name: Build the app's site under app/
-        run: |
-          python3 gui/scripts/validate_site_sources.py
-          python3 gui/scripts/build_site.py
-          rm -rf site/app
-          cp -R gui/site site/app
-          rm -f site/app/.nojekyll
 
       - name: Use the newest release's screenshot
         if: needs.screenshot.outputs.artifact-name != ''
@@ -104,8 +100,10 @@ jobs:
           name: ${{ needs.screenshot.outputs.artifact-name }}
           path: gui/docs
 
-      - name: Render Markdown documentation to HTML
-        run: python3 scripts/build_docs_html.py
+      - name: Validate and build the website
+        run: |
+          python scripts/validate_site_sources.py
+          python scripts/build_site.py --check
 
       # Static files as they are. Without serve.py, notes stay in the browser;
       # _pages.json lists the committed feedback files for the pages to show,
@@ -206,8 +204,39 @@ jobs:
         name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: repo
           persist-credentials: false
+
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - if: steps.key.outputs.set == 'true'
+        uses: ./.github/actions/setup-gui
+        with:
+          go: "false"
+          npm-install: node-only
+      - if: steps.key.outputs.set == 'true'
+        name: Install locked Learn renderer dependencies
+        run: npm --prefix gui/next ci --ignore-scripts
+
+      - if: steps.key.outputs.set == 'true' && needs.screenshot.outputs.artifact-name != ''
+        name: Use the newest release's screenshot
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.screenshot.outputs.artifact-name }}
+          path: gui/docs
+
+      - if: steps.key.outputs.set == 'true'
+        name: Build the website for the mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --quiet -e . 'markdown-it-py>=3,<5'
+          python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --pin-to-verified
+          python scripts/validate_site_sources.py
+          python scripts/build_site.py --check
 
       - if: steps.key.outputs.set == 'true'
         name: Checkout wgsextract.github.io
@@ -219,36 +248,10 @@ jobs:
           persist-credentials: true # allow-persist-credentials: publish rendered CLI and app pages with the main-site deploy key.
 
       - if: steps.key.outputs.set == 'true'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-
-      - if: steps.key.outputs.set == 'true' && needs.screenshot.outputs.artifact-name != ''
-        name: Use the newest release's screenshot
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.screenshot.outputs.artifact-name }}
-          path: repo/gui/docs
-
-      - if: steps.key.outputs.set == 'true'
-        name: Build and sync HTML into wgsextract-cli/
-        env:
-          GH_TOKEN: ${{ github.token }}
+        name: Sync HTML into wgsextract-cli/
         run: |
-          cd repo
-          python -m pip install --quiet -e . 'markdown-it-py>=3,<5'
-          python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --pin-to-verified
-          python scripts/build_site.py
-          python3 gui/scripts/validate_site_sources.py
-          python3 gui/scripts/build_site.py
-          rm -rf site/app
-          cp -R gui/site site/app
-          rm -f site/app/.nojekyll
-          python3 scripts/build_docs_html.py
-          cd ..
           mkdir -p main-site/wgsextract-cli
-          rsync -a --delete --exclude='.nojekyll' --exclude='/app/mockups/' repo/site/ main-site/wgsextract-cli/
+          rsync -a --delete --exclude='.nojekyll' --exclude='/app/mockups/' site/ main-site/wgsextract-cli/
           cd main-site
           git add -A wgsextract-cli
           if git diff --cached --quiet; then

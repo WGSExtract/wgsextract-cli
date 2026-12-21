@@ -20,11 +20,12 @@ site_release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(site_release)
 
 ROOT = Path(__file__).resolve().parents[1]
-GUI_BUILDER_FILES = [
-    "gui/scripts/build_site.py",
-    *(f"gui/scripts/{path.name}" for path in (ROOT / "gui/scripts").glob("site_*.py")),
-]
-SITE_DIRS = ["site_src", "gui/site_src", "gui/site"]
+
+
+def downloads(root: Path) -> str:
+    from scripts.build_site import landing_pages
+
+    return dict(landing_pages(root / "site_src"))["get.html"]
 
 
 def run_validator(root: Path) -> subprocess.CompletedProcess[str]:
@@ -73,12 +74,7 @@ def _release_payload(
 
 @pytest.fixture
 def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for rel in GUI_BUILDER_FILES:
-        dst = tmp_path / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel, dst)
-    for rel in SITE_DIRS:
-        shutil.copytree(ROOT / rel, tmp_path / rel)
+    shutil.copytree(ROOT / "site_src", tmp_path / "site_src")
     for rel in (
         "scripts/validate_site_sources.py",
         "scripts/site_source_validation.py",
@@ -92,13 +88,8 @@ def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # Keep the promotion fixture at v0.15.0 regardless of the committed release.
     # Normalize text directly so setup does not exercise the updater under test.
     for sources in (
-        ("site_src/index.md", "site_src/install.md"),
+        ("site_src/get.html", "site_src/install.md", "site_src/wgsextract.md"),
         ("docs/installation.md",),
-        (
-            "gui/site_src/index.md",
-            "gui/site_src/docs.md",
-            "gui/site_src/wgsextract.md",
-        ),
     ):
         home = (tmp_path / sources[0]).read_text(encoding="utf-8")
         pattern = (
@@ -197,15 +188,14 @@ def test_select_verified_version_checks_live_urls() -> None:
 
 
 def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) -> None:
-    # Start clean at v0.16.1, then promote once v0.17.0 is verified.
-    changed = site_release.update_site_files(site_tree, "0.17.0", rebuild_gui_site=True)
-    assert len(changed) == 6
+    # Promote once v0.17.0 is verified.
+    changed = site_release.update_site_files(site_tree, "0.17.0")
+    assert len(changed) == 4
     assert run_validator(site_tree).returncode == 0
-    cli_home = (site_tree / "site_src/index.md").read_text(encoding="utf-8")
+    cli_home = (site_tree / "site_src/get.html").read_text(encoding="utf-8")
     cli_install = (site_tree / "site_src/install.md").read_text(encoding="utf-8")
-    gui_home = (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8")
-    gui_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
-    assert "The current release is [v0.17.0]" in cli_home
+    gui_html = downloads(site_tree)
+    assert "published: v0.17.0" in cli_home
     assert "WGS Extract CLI v0.17.0 uses Pixi" in cli_install
     assert "Since v0.6.6" in cli_install
     install_doc = (site_tree / "docs/installation.md").read_text(encoding="utf-8")
@@ -217,22 +207,19 @@ def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) ->
         "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
         "v0.17.0/WGSExtract_0.17.0_x64-setup.exe"
     )
-    assert expected_url in gui_home
     assert expected_url in gui_html
 
     # Without allow_downgrade, public pages never move backwards.
     assert site_release.update_site_files(site_tree, "0.16.1") == []
 
     # With allow_downgrade (--pin-to-verified), pages revert cleanly to v0.16.1.
-    reverted = site_release.update_site_files(
-        site_tree, "0.16.1", allow_downgrade=True, rebuild_gui_site=True
-    )
-    assert len(reverted) == 6
+    reverted = site_release.update_site_files(site_tree, "0.16.1", allow_downgrade=True)
+    assert len(reverted) == 4
     assert run_validator(site_tree).returncode == 0
     assert "Published v0.16.1 `install_windows.bat`" in (
         site_tree / "docs/installation.md"
     ).read_text(encoding="utf-8")
-    reverted_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
+    reverted_html = downloads(site_tree)
     assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in reverted_html
     assert "0.17.0" not in reverted_html
 
@@ -245,8 +232,7 @@ def test_2787_update_site_files_does_not_partially_promote_without_install_marke
     paths = [
         site_tree / relative
         for relative in (
-            *site_release.CLI_SITE_FILES,
-            *site_release.GUI_SITE_FILES,
+            *site_release.SITE_FILES,
             *site_release.INSTALL_DOC_FILES,
         )
     ]
@@ -261,14 +247,14 @@ def test_2787_update_site_files_does_not_partially_promote_without_install_marke
 def test_main_refuses_unpublished_version_and_leaves_tree_unchanged(
     site_tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    before = (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8")
+    before = (site_tree / "site_src/get.html").read_text(encoding="utf-8")
     monkeypatch.setattr(
         site_release,
         "fetch_releases",
         lambda _repo: [_release_payload("0.16.1")],
     )
     assert site_release.main(["--version", "0.17.0"]) == 1
-    assert (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8") == before
+    assert (site_tree / "site_src/get.html").read_text(encoding="utf-8") == before
     assert not list(site_tree.rglob("*.sitebump"))
 
 
@@ -290,9 +276,7 @@ def test_main_from_github_prints_and_updates_only_complete_release(
 
     # Pinning leaves files on v0.16.1 when v0.17.0 is incomplete.
     assert site_release.main(["--from-github", "--pin-to-verified"]) == 0
-    assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in (
-        site_tree / "gui/site_src/index.md"
-    ).read_text(encoding="utf-8")
+    assert "v0.16.1/WGSExtract_0.16.1_x64-setup.exe" in downloads(site_tree)
 
 
 def test_2787_promotion_does_not_attribute_old_launcher_limit_to_next_release(
@@ -336,11 +320,9 @@ def test_2787_promotion_rolls_back_and_cleans_staging_after_last_replace_fails(
     paths = [
         site_tree / rel
         for rel in (
-            "site_src/index.md",
+            "site_src/get.html",
             "site_src/install.md",
-            "gui/site_src/index.md",
-            "gui/site_src/docs.md",
-            "gui/site_src/wgsextract.md",
+            "site_src/wgsextract.md",
             "docs/installation.md",
         )
     ]
@@ -351,7 +333,7 @@ def test_2787_promotion_rolls_back_and_cleans_staging_after_last_replace_fails(
 
     def fail_last_replace(source: Path, destination: Path) -> Path:
         if destination == paths[-1]:
-            assert len(replaced) == 5
+            assert len(replaced) == len(paths) - 1
             raise OSError("installation replacement failed")
         replaced.append(destination)
         return replace(source, destination)
@@ -372,3 +354,32 @@ def test_2787_promotion_rolls_back_and_cleans_staging_after_last_replace_fails(
     assert not list(site_tree.rglob("*.sitebump"))
     if restore_fails:
         assert "Could not restore" in capsys.readouterr().err
+
+
+def test_2871_new_release_updates_downloads_without_relabelling_the_summary(
+    site_tree: Path,
+) -> None:
+    from scripts.build_site import landing_pages
+
+    site_release.update_site_files(site_tree, "99.0.0")
+    pages = dict(landing_pages(site_tree / "site_src"))
+    expected = {
+        asset
+        for asset in site_release.required_asset_names("99.0.0")
+        if not asset.startswith("wgsextract-cli-source.")
+    }
+    assert (
+        set(re.findall(r'/releases/download/v99\.0\.0/([^"]+)', pages["get.html"]))
+        == expected
+    )
+    releases = pages["releases.html"]
+    assert (
+        'href="https://github.com/WGSExtract/wgsextract-cli/releases/tag/v99.0.0"'
+        in releases
+    )
+    assert (
+        releases.index("Version 99.0.0")
+        < releases.index("Version 0.17.2")
+        < releases.index("Before updating from 0.16.1")
+    )
+    assert "The current release." not in pages["history.html"]

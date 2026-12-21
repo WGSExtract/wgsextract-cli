@@ -41,7 +41,6 @@ from scripts.ci_changes import (  # noqa: E402
     removed_ci_policy_tests,
     routes,
     setup_checks,
-    site_validation,
 )
 from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
 from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests  # noqa: E402
@@ -623,11 +622,10 @@ def generic_commands(head: HeadSelection) -> list[list[str]]:
     site_routed = routes(
         paths, repository=repository, removed_ci_tests=head.removed_ci_tests
     )["site"]
-    if site_validation(paths) or site_routed:
-        commands.append([*pixi, "python", "gui/scripts/validate_site_sources.py"])
     if site_routed:
-        commands.append([*pixi, "-e", "dev", "python", "scripts/build_site.py"])
-        commands.append([*pixi, "python", "gui/scripts/build_site.py"])
+        commands.append(
+            [*pixi, "-e", "dev", "python", "scripts/build_site.py", "--check"]
+        )
         commands.append(
             [
                 *pixi,

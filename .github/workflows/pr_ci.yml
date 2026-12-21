@@ -389,7 +389,6 @@ jobs:
         if: needs.changes.outputs.site_validation == 'true'
         run: |
           python3 scripts/validate_site_sources.py
-          python3 gui/scripts/validate_site_sources.py
 
   python-lint:
     name: Changed Python lint
@@ -658,11 +657,15 @@ jobs:
         with:
           environments: ci-policy
           scope: ci-policy
+      - uses: ./.github/actions/setup-gui
+        with:
+          go: "false"
+          npm-install: node-only
+      - name: Install locked Learn renderer dependencies
+        run: npm --prefix gui/next ci --ignore-scripts
       - run: |
           pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py
-          pixi run --no-install -e ci-policy -x python scripts/build_site.py
-          pixi run --no-install -e ci-policy -x python gui/scripts/validate_site_sources.py
-          pixi run --no-install -e ci-policy -x python gui/scripts/build_site.py
+          pixi run --no-install -e ci-policy -x python scripts/build_site.py --check
           test -d gui/mockups
 
   # The PR check replays against its own parent, not the queue's stacked tree.

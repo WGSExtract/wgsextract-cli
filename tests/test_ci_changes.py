@@ -529,6 +529,24 @@ def test_757_reviewed_test_inputs_never_bypass_pytest(path: str) -> None:
         assert selected["cli"], path
 
 
+@pytest.mark.parametrize("source", ["site_src/abbr.toml", "site_src/get.html"])
+def test_2871_site_validation_inputs_select_source_checks(source: str) -> None:
+    assert "tests/test_ci_site_sources.py" in ci_test_targets([source])
+    assert routes([source])["site"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "gui/next/src/routes/learn/Glossary.svelte",
+        "gui/next/scripts/build-learn-site.mjs",
+        "gui/resources/BuiltinStrings/strings.en.toml",
+    ],
+)
+def test_2871_shared_learn_edits_exercise_the_website_build(source: str) -> None:
+    assert routes([source])["site"]
+
+
 def test_757_every_test_referenced_input_selects_pytest() -> None:
     for path, readers in referenced_inputs().items():
         if ci_path(path):

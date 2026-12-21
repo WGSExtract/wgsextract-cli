@@ -274,6 +274,36 @@
       "match": "kit",
       "contains": "sample or kit ID",
       "reason": "Sequencing lab sample or kit identifier passed to --sample-id."
+    },
+    {
+      "path": "site_src/architecture.md",
+      "rule": "ai-marketing-verbs",
+      "match": "elevates",
+      "contains": "Setup never elevates",
+      "reason": "Windows privilege elevation, not marketing language."
+    },
+    {
+      "path": "site_src/credits.html",
+      "rule": "ai-marketing-verbs",
+      "match": "transform",
+      "contains": "Burrows-Wheeler transform",
+      "reason": "Title of the BWA publication."
+    },
+    {
+      "path": "site_src/history.html",
+      "rule": "generic-kit",
+      "match": "Kit",
+      "contains": "BAM Analysis Kit",
+      "count": 2,
+      "reason": "Name of Felix Immanuel’s software."
+    },
+    {
+      "path": "site_src/credits.html",
+      "rule": "generic-kit",
+      "match": "Kit",
+      "contains": "BAM Analysis Kit",
+      "count": 1,
+      "reason": "Name of Felix Immanuel’s software."
     }
   ]
 }

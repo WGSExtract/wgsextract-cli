@@ -1,25 +1,17 @@
 ---
-output: 'reference.html'
-title: 'Reference | WGS Extract CLI'
+output: guides/reference.html
 description: 'WGS Extract glossary, file extension reference, tool reference, privacy notes, and troubleshooting guide.'
-eyebrow: 'Lookup pages'
 heading: 'Glossary, files, tools, privacy, data licences, and troubleshooting.'
 lede: 'Use this as a quick reference when a command mentions an unfamiliar acronym, file extension, external tool, reference-build concept, or common failure mode.'
-toc: 'Glossary|glossary; Files|files; Tools|tools; Privacy|privacy; Data licences|licences; Troubleshooting|troubleshooting'
-footer_title: 'WGS Extract Reference'
-footer_text: 'Glossary, files, tools, and troubleshooting.'
-footer_link_text: 'Back home'
-footer_link_href: 'index.html'
 ---
-
 ::: section id=cli-references
 ::: wrap
 ## CLI references
 
-- [Commands](commands.html): options, requirements, outputs and examples.
-- [Command certification](certification.html): evidence, platforms and limits.
-- [Python API](api.html): typed parameters, functions and results.
-- [Configuration](configuration.html): `config.toml` settings and defaults.
+- [Commands](../commands/index.html): options, requirements, outputs and examples.
+- [Command certification](../reference/certification.html): evidence, platforms and limits.
+- [Python API](../reference/api.html): typed parameters, functions and results.
+- [Configuration](../reference/configuration.html): `config.toml` settings and defaults.
 :::
 :::
 
@@ -239,7 +231,7 @@ Troubleshooting is faster when you reduce the problem. Run a command on a tiny r
 ::: grid two
 ::: card
 ### Command not found
-Use the launcher that matches your install (see [Running the CLI](install.html#running){.inline-link}). Then run `wgsextract tools check`; it lists missing tools and exits 3 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
+Use the launcher that matches your install (see [Running the CLI](../guides/install-command-line.html#running){.inline-link}). Then run `wgsextract tools check`; it lists missing tools and exits 3 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
 :::
 
 ::: card
@@ -256,7 +248,7 @@ Check chromosome naming. Some files use `chrM`, `chrY`, `chr1`; others use `MT`,
 ### Variant caller fails
 Confirm the alignment is coordinate sorted, indexed, readable, and aligned to the same reference passed with `--ref`. Also check memory, temporary disk space, and whether the selected caller supports the sequencing technology.
 
-For DeepVariant CRAM 3.1 decoding errors before v0.6.6, use BAM or convert to indexed CRAM 3.0; v0.6.6 stages CPU input automatically, see [calling notes](workflows.html#variants){.inline-link}. Linux ARM64 still gates GATK and Parabricks, but supports native CPU DeepVariant WGS with a locally built ARM64 image. Other models and `--checkpoint` are refused; no Java or x86 emulation fallback is silently used.
+For DeepVariant CRAM 3.1 decoding errors before v0.6.6, use BAM or convert to indexed CRAM 3.0; v0.6.6 stages CPU input automatically, see [calling notes](../guides/workflows.html#variants){.inline-link}. Linux ARM64 still gates GATK and Parabricks, but supports native CPU DeepVariant WGS with a locally built ARM64 image. Other models and `--checkpoint` are refused; no Java or x86 emulation fallback is silently used.
 :::
 
 ::: card

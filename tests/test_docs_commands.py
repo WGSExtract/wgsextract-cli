@@ -45,7 +45,7 @@ def user_docs() -> list[Path]:
             if path.name not in INTERNAL_DOCS
         ),
         *sorted((ROOT / "site_src").glob("*.md")),
-        *sorted((ROOT / "gui/site_src").glob("*.md")),
+        *sorted((ROOT / "site_src").glob("*.html")),
     ]
 
 

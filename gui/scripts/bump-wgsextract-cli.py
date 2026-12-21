@@ -6,7 +6,7 @@ Usage: scripts/bump-wgsextract-cli.py v0.4.4
 Updates the release tag setup installs, the bundle version that names the
 installers, and the tests and docs that pin them.
 
-Does NOT modify gui/site_src/ or rebuild gui/site/: public app download links
+Does NOT modify site_src/: public app download links
 stay on the previous published release until the new release's installer files
 actually exist on GitHub Releases.
 """

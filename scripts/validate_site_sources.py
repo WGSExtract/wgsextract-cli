@@ -12,7 +12,6 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.site_source_validation import (  # noqa: E402
-    CLI_DIAGNOSTICS,
     validate_published_versions,
     validate_site_sources,
 )
@@ -26,14 +25,13 @@ def main() -> None:
     args = parser.parse_args()
     validate_site_sources(
         ROOT,
-        CLI_DIAGNOSTICS,
         check_extra_sources=validate_extra_sources,
         check_generated=validate_generated if args.generated else None,
     )
 
 
 def validate_generated() -> None:
-    from scripts.site_references import built_pages
+    from scripts.build_site import built_pages
 
     for _ in built_pages():
         pass
