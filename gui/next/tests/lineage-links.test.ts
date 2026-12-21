@@ -23,6 +23,9 @@ test("#2907: service marks are bundled as small PNGs with source and trademark n
     assert.ok(notices.includes(`\`${name}.png\``));
   }
   assert.ok(notices.includes("2026-12-21"));
+  assert.match(notices, /App-drawn Y monogram/);
+  assert.match(notices, /HTML 404 pages, not icons/);
+  assert.doesNotMatch(notices, /YSEQ GmbH|Gene by Gene/);
   assert.equal((notices.match(/trademark of/g) ?? []).length, 3);
 });
 

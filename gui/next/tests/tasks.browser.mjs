@@ -328,6 +328,12 @@ test(
             const svg = row.querySelector(".task-copy svg");
             return {
               id: row.getAttribute("href").split("/").at(-1),
+              kindsAligned:
+                Math.abs(
+                  row.querySelector(".task-kinds").getBoundingClientRect().x +
+                    parseFloat(globalThis.getComputedStyle(row.querySelector(".task-kinds")).paddingInlineStart) -
+                    row.querySelector(".task-copy strong").getBoundingClientRect().x
+                ) <= 1,
               hidden: svg?.getAttribute("aria-hidden"),
               width: svg?.getBoundingClientRect().width,
               height: svg?.getBoundingClientRect().height,
@@ -343,6 +349,7 @@ test(
           "every listed task has an explicit shared icon"
         );
         for (const result of results) {
+          assert.equal(result.kindsAligned, true, `${result.id} metadata aligns with the title at ${width}px`);
           assert.equal(result.hidden, "true", `${result.id} icon is decorative`);
           assert.equal(result.width, 16, `${result.id} icon width`);
           assert.equal(result.height, 16, `${result.id} icon height`);

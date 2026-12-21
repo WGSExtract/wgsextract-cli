@@ -1,4 +1,6 @@
 import test from "node:test";
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { launchBrowser, assertMainFits } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
@@ -48,6 +50,11 @@ test(
           await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
           await assertMainFits(page);
           const group = page.locator(".lineage-external-links");
+          const output = new URL("../../../out/2907i/", import.meta.url);
+          await mkdir(output, { recursive: true });
+          await group.screenshot({
+            path: fileURLToPath(new URL(`review-service-${kind}-${theme}-${width}.png`, output)),
+          });
           for (const [service, label] of [
             ["yfull", "YFull"],
             ["hras", "HRAS"],
