@@ -1549,7 +1549,13 @@ test(
     assert.equal(await page.getByRole("button", { name: "Start realign" }).isDisabled(), true);
     assert.equal(submissions.length, 0);
     await page.getByRole("button", { name: "Recheck" }).click();
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     await page.getByText("Check details", { exact: true }).click();
     await page.getByText(/GPU: Metal/).waitFor();
     await page.getByRole("main").evaluate((main) => {
@@ -1782,7 +1788,13 @@ test(
     assert.equal(await readsInput.inputValue(), "");
     assert.equal(await vcfInput.inputValue(), calls);
     await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
 
     const sample = page.getByRole("textbox", { name: "Sample name" });
     await sample.fill("Sample");
@@ -1991,7 +2003,13 @@ test(
       );
       await edit();
       const { params } = (await request).postDataJSON();
-      await page.getByText(/Input checks passed/).waitFor();
+      // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+      await page
+        .getByRole("region", { name: "Tool actions" })
+        .getByRole("status")
+        .filter({ hasText: /^Ready$/ })
+        .waitFor();
+      assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
       return params;
     };
     assert.equal((await check(() => bed.fill("/fixture/targets.bed"))).bed, "/fixture/targets.bed");
@@ -2093,7 +2111,13 @@ test(
     );
     await page.goto(`${url}/next/task/variants?tool=deepvariant`);
     await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     assert.equal(await button("Start DeepVariant").isEnabled(), true);
     await page.getByRole("radio", { name: "Whole genome" }).focus();
     await page.keyboard.press("ArrowRight");
@@ -2101,7 +2125,13 @@ test(
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
     await page.getByText("Enter at least one chromosome.").waitFor();
     await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     await page.getByText("Type it", { exact: true }).click();
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
 
@@ -2158,7 +2188,13 @@ test(
     await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
     await button("Move REVEL earlier").click();
     assert.equal(await page.getByRole("button", { name: /Move GTEx/ }).count(), 0);
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     const submission = () =>
       page.waitForRequest((request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST");
     const dryRun = submission();
