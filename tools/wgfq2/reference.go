@@ -401,7 +401,8 @@ func readLayout(file io.ReaderAt, runs []lineRun, dst []byte, pos int, scratch *
 // spanCache serves prediction reads from the two most recent padded file
 // spans. A read's candidate window, its mate's window and a rescue window
 // around the mate usually lie within a few kilobytes, so this saves a
-// pread for many of them. The bytes are the same as a direct read.
+// pread for many of them. The count, bytes and error are those of a direct
+// read, including a short read at the end of the file.
 type spanCache struct {
 	file  *os.File
 	spans [2]struct {
@@ -428,7 +429,8 @@ func (c *spanCache) ReadAt(b []byte, off int64) (int, error) {
 	n, err := c.file.ReadAt(s.data, s.offset)
 	s.data = s.data[:n]
 	if int64(n) < end-s.offset {
-		return 0, err
+		// As a direct read: the bytes before the end of the file, if any.
+		return copy(b, s.data[min(n, int(off-s.offset)):]), err
 	}
 	return copy(b, s.data[off-s.offset:]), nil
 }

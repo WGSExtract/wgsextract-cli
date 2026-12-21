@@ -173,7 +173,8 @@ func TestDeterministicAcrossWorkers(t *testing.T) {
 }
 
 // Cached span reads must return exactly what a direct read returns,
-// including near and past the end of the file.
+// including near and past the end of the file, where the count and the
+// readable prefix come back with the error.
 func TestSpanCacheMatchesReadAt(t *testing.T) {
 	rng := rand.New(rand.NewPCG(8, 8))
 	data := make([]byte, 20000)
@@ -195,7 +196,7 @@ func TestSpanCacheMatchesReadAt(t *testing.T) {
 		want := make([]byte, len(b))
 		wantN, wantErr := f.ReadAt(want, off)
 		n, err := c.ReadAt(b, off)
-		if (err == nil) != (wantErr == nil) || err == nil && (n != wantN || !bytes.Equal(b, want)) {
+		if err != wantErr || n != wantN || !bytes.Equal(b[:n], want[:n]) {
 			t.Fatalf("read %d at %d: %d %v, want %d %v", len(b), off, n, err, wantN, wantErr)
 		}
 	}
