@@ -103,7 +103,11 @@ const lastSectionValues = new Map<string, ValueMap>();
 export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = [], reportSetupRequired?: ReportSetupRequired, shownMissingStatuses?: Set<string>) {
     const key = `section:${section.id}`;
     const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
-    if (section.dataSource) {
+    // Actions can also consume the options shown in the section's continuing subsections.
+    const subsectionControls = subsections.flatMap((child) => visibleControls(child, state.uiMode));
+    const expanded = isSectionExpanded(page, section, subsectionControls);
+    // A collapsed section's data source waits until it is opened, unless the section's visibility may depend on it.
+    if (section.dataSource && (expanded || section.visibleWhen?.length)) {
         ensureDataSource(key, location, commandContext());
     }
     const setupErrorReported = section.dataSource && reportDataSourceSetupError(key, reportSetupRequired);
@@ -121,8 +125,6 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         const payload = control.dataSource ? state.dataSourcePayloads.get(`control:${control.id}`) : undefined;
         return payload ? applyDataSourcePayload(control, payload) : control;
     });
-    // Actions can also consume the options shown in the section's continuing subsections.
-    const subsectionControls = subsections.flatMap((child) => visibleControls(child, state.uiMode));
     const context = withoutDisabledOptions(commandContext({}, sectionValues), [...shownControls, ...subsectionControls]);
     // Checked after the section's own data source starts, so visibleWhen can read the values it returns.
     if (!isSectionVisible(section, context)) {
@@ -132,7 +134,6 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         return `<section class="card"><button type="button" class="doc-link" data-page-id="${escapeAttribute(section.pageLink)}">${escapeHTML(section.title)}</button></section>`;
     }
     const collapsible = isSectionCollapsible(section);
-    const expanded = isSectionExpanded(page, section, subsectionControls);
     const titleID = `section-${section.id}`;
     const bodyID = sectionBodyID(section);
     const title = section.title ? renderIconTitle(section.title, section.iconName, section.textIcon, "▦") : "";

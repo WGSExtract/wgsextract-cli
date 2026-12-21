@@ -11,6 +11,7 @@ const { clearFileStateCache, clearStorageSummaryCache, requestStorageSummary } =
 const { renderActions } = await import("../dist/web/src/client/view/actions.js");
 const { renderLibraryList } = await import("../dist/web/src/client/view/library-list.js");
 const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
+const { renderPage } = await import("../dist/web/src/client/view/page.js");
 
 const toolsPage = JSON.parse(readFileSync(new URL("../../examples/WGSExtract/pages/tools.json", import.meta.url), "utf8"));
 
@@ -96,4 +97,30 @@ test("#2914: Settings calculates storage use only when asked, then keeps it curr
   renderSettingsStorageSection();
   await settle();
   assert.equal(requests.length, 3);
+});
+
+test("#2914: a collapsed section's data source loads only once the section is opened", async (t) => {
+  resetState();
+  const requests = recordRequests(t);
+  const page = {
+    id: "info-bam",
+    title: "BAM",
+    sections: [
+      { id: "coverage", title: "Coverage", dataSource: { path: "scripts/coverage.sh" }, controls: [{ id: "coverage_note", kind: "text", label: "Note" }] },
+      { id: "methylation", title: "Methylation", dataSource: { path: "scripts/state.sh" }, visibleWhen: [{ placeholder: "methylationReady", equals: "true" }] },
+    ],
+  };
+  state.manifest = { pages: [page] };
+
+  const collapsed = renderPage(page);
+  await settle();
+  assert.match(collapsed, /Coverage/);
+  // The section whose visibility its data source decides still loads while collapsed.
+  assert.deepEqual(requests.map(({ body }) => body.source.sectionID), ["methylation"]);
+
+  state.sectionExpansion["info-bam/coverage"] = true;
+  renderPage(page);
+  await settle();
+  assert.deepEqual(requests.map(({ body }) => body.source.sectionID), ["methylation", "coverage"]);
+  assert.ok(state.dataSourcePayloads.has("section:coverage"));
 });
