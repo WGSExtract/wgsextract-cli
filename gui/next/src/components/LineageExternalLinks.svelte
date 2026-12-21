@@ -7,6 +7,7 @@
     type LineageExternalLinkId,
   } from "../../../app/shared/lineage-links.ts";
   import { message } from "../locale.ts";
+  import ServiceMark from "../icons/ServiceMark.svelte";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
 
   let { op, metrics }: { op?: string; metrics?: Record<string, unknown> } = $props();
@@ -39,6 +40,7 @@
     {#each links as link (link.id)}
       {@const disclosure = linkDescription(link.id, haplogroup)}
       <ExternalLink href={link.href} button sampleDerived title={disclosure} description={disclosure}>
+        <ServiceMark service={link.id} />
         {linkLabel(link.id)}
         <ExternalIcon size={16} aria-hidden="true" />
       </ExternalLink>
