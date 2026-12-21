@@ -334,8 +334,8 @@ test(
     assert.equal(await unlinkedRowAfter.locator(".job-avatar").count(), 0);
     assert.equal(await unlinkedRowAfter.locator("img.avatar-img").count(), 0);
 
-    // Grace (no photo) falls back cleanly to initials "GH" with no <img>.
-    assert.equal((await graceRowAfter.locator(".job-avatar").textContent())?.trim(), "GH");
+    // #2907 ann-1aefc2df: avatars under 24 px show one initial, including Grace's photo fallback.
+    assert.equal((await graceRowAfter.locator(".job-avatar").textContent())?.trim(), "G");
     assert.equal(await graceRowAfter.locator(".job-avatar img").count(), 0);
 
     // Every 22px avatar on /next/jobs reused the single 64px photo cache entry from the Sidebar.
@@ -386,7 +386,8 @@ test(
     const searchByron = searchDialog.locator("ul.search-results a", { hasText: "Byron" }).first();
     const searchGrace = searchDialog.locator("ul.search-results a", { hasText: "Grace Hopper" }).first();
     await assertContainedAvatar(searchByron.locator(".search-avatar"));
-    assert.equal((await searchGrace.locator(".search-avatar").textContent())?.trim(), "GH");
+    // #2907 ann-1aefc2df: the 22 px search avatar also shows one initial.
+    assert.equal((await searchGrace.locator(".search-avatar").textContent())?.trim(), "G");
     await searchDialog.getByRole("button", { name: "Close" }).click();
 
     // 4. Tasks Batch Analysis Picker (MultiSources) + Batch Review Sheet (BatchSheet) via in-app navigation.

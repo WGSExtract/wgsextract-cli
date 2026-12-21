@@ -520,9 +520,22 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             .getByText("Install environment", { exact: true })
             .waitFor();
 
-          await snifflesRow.getByRole("button", { name: "Download and install" }).click();
+          await page
+            .locator("#tool-sniffles-install-disclosure")
+            .getByRole("button", { name: "Download and install" })
+            .click();
           await snifflesRow.getByRole("cell", { name: "Installed", exact: true }).waitFor();
           assert.deepEqual(received, [{ tool: "sniffles", action: "install" }]);
+          // Shared environment actions can target the same program, but belong to distinct rows.
+          const removeButtons = toolsTable.locator(".tool-action").filter({ hasText: "Remove environment" });
+          assert.equal(await removeButtons.count(), 2);
+          const ids = await removeButtons.evaluateAll((buttons) => buttons.map((button) => button.id));
+          assert.equal(new Set(ids).size, ids.length);
+          await snifflesRow.getByRole("button", { name: "Remove environment", exact: true }).click();
+          const snifflesRemoval = toolsTable.locator("#tool-sniffles-remove-disclosure");
+          await snifflesRemoval.getByRole("button", { name: "Remove environment", exact: true }).waitFor();
+          assert.equal(await toolsTable.locator("#tool-pbsv-remove-disclosure").isVisible(), false);
+          assert.equal(await snifflesRemoval.getAttribute("aria-labelledby"), "tool-sniffles-remove");
         }
       );
     }

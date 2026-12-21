@@ -5,9 +5,10 @@
   import { desktopLocation } from "../../desktop-location.ts";
   import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
+  import ActionMenu from "../../components/ActionMenu.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
-  import { guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
+  import { fileOriginOps, guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
@@ -163,11 +164,12 @@
       .sort()
       .join("|")
   );
+  const personHistoryOps = new Set([...guidedResultOps, ...fileOriginOps]);
   const history = useSavedResults(
     () => (remote() ? [] : savedSources.flatMap(({ path }) => (path ? [path] : []))),
     () => `${historyRevision}|${savedSourceRevision}`,
     () => installed && !remote(),
-    guidedResultOps
+    personHistoryOps
   );
   const calc = createPersonCalcRunner({
     person: () => person,
@@ -190,6 +192,10 @@
       )
       .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? ""))
   );
+  const coverageResults = $derived.by(() => {
+    const lookup = coverageFile?.path ? history.forSource(coverageFile.path) : undefined;
+    return lookup?.state === "ready" ? lookup.jobs : [];
+  });
   const kinds = $derived(new Set(files.map((file) => file.tag)));
 
   const fixes = $derived(files.filter(fileIssue));
@@ -257,7 +263,7 @@
   }
 
   let photoInput = $state<HTMLInputElement>();
-  let choosePhotoButton = $state<HTMLButtonElement>();
+  let choosePhotoButton = $state<HTMLElement>();
   const photoBusyByPerson = new SvelteMap<string, "upload" | "remove" | "load">();
   const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
   let photoError = $state("");
@@ -375,12 +381,12 @@
     await uploadPhotoDirectly(personId, file);
   }
 
-  async function onAdjustPhoto(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+  async function onAdjustPhoto() {
     const avatar = person.avatar;
     const personId = person.id;
     const personName = person.name;
     if (!avatar || !photoEditable || photoBusyByPerson.has(personId)) return;
-    const opener = event.currentTarget;
+    const opener = choosePhotoButton;
     const expectedAvatarKey = photoCacheKey(personId, avatar);
     const generation = ++photoRequestGeneration;
     activeLoadController?.abort();
@@ -492,41 +498,60 @@
     {#if edit}
       <div class="person-photo-actions">
         <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
-        <button
-          bind:this={choosePhotoButton}
-          type="button"
-          class="ui-button person-photo-trigger"
-          data-kind="quiet"
-          data-size="small"
-          disabled={photoBusy !== null}
-          onclick={() => photoInput?.click()}
-        >
-          {photoBusy === "upload" ? message("next.personPhoto.uploading") : message("next.personPhoto.choose")}
-        </button>
-        {#if canAdjustPhoto}
-          <button
-            type="button"
-            class="ui-button person-photo-trigger"
-            data-kind="quiet"
-            data-size="small"
+        {#key person.id}
+          <ActionMenu
+            bind:trigger={choosePhotoButton}
+            label={photoBusy === "upload"
+              ? message("next.personPhoto.uploading")
+              : photoBusy === "load"
+                ? message("next.personPhoto.loading")
+                : photoBusy === "remove"
+                  ? message("next.personPhoto.removing")
+                  : message("next.personPhoto.edit")}
             disabled={photoBusy !== null}
-            onclick={onAdjustPhoto}
           >
-            {photoBusy === "load" ? message("next.personPhoto.loading") : message("next.personPhoto.adjust")}
-          </button>
-        {/if}
-        {#if person.avatar?.removable}
-          <button
-            type="button"
-            class="ui-button person-photo-trigger person-photo-remove"
-            data-kind="quiet"
-            data-size="small"
-            disabled={photoBusy !== null}
-            onclick={onRemovePhoto}
-          >
-            {photoBusy === "remove" ? message("next.personPhoto.removing") : message("next.personPhoto.remove")}
-          </button>
-        {/if}
+            {#snippet children(close: () => void)}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={photoBusy !== null}
+                onclick={() => {
+                  close();
+                  photoInput?.click();
+                }}
+              >
+                {photoBusy === "upload" ? message("next.personPhoto.uploading") : message("next.personPhoto.choose")}
+              </button>
+              {#if canAdjustPhoto}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={photoBusy !== null}
+                  onclick={() => {
+                    close();
+                    void onAdjustPhoto();
+                  }}
+                >
+                  {photoBusy === "load" ? message("next.personPhoto.loading") : message("next.personPhoto.adjust")}
+                </button>
+              {/if}
+              {#if person.avatar?.removable}
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="file-overflow-danger"
+                  disabled={photoBusy !== null}
+                  onclick={() => {
+                    close();
+                    void onRemovePhoto();
+                  }}
+                >
+                  {photoBusy === "remove" ? message("next.personPhoto.removing") : message("next.personPhoto.remove")}
+                </button>
+              {/if}
+            {/snippet}
+          </ActionMenu>
+        {/key}
       </div>
     {/if}
   </div>
@@ -620,9 +645,11 @@
     {/if}
     {#if coverageFile}
       <PersonCoverage
+        showSex={false}
         {person}
         files={coverageFiles}
         file={coverageFile}
+        results={coverageResults}
         select={selectCoverage}
         {installed}
         linkFile
@@ -791,14 +818,12 @@
   .person-avatar-block :global(.person-avatar) {
     inline-size: 64px;
     block-size: 64px;
-    font-size: 20px;
     margin-block-start: 2px;
   }
   @container main (max-width: 560px) {
     .person-avatar-block :global(.person-avatar) {
       inline-size: 56px;
       block-size: 56px;
-      font-size: 18px;
       margin-block-start: 0;
     }
   }
@@ -807,25 +832,6 @@
     flex-direction: column;
     align-items: center;
     gap: 1px;
-  }
-  .person-photo-trigger {
-    color: var(--c-text-2);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-  .person-photo-trigger:hover:not(:disabled) {
-    color: var(--c-text);
-  }
-  .person-photo-remove:hover:not(:disabled) {
-    color: var(--c-danger);
-  }
-  @media (min-width: 801px) and (pointer: fine) {
-    .person-photo-trigger {
-      min-height: 22px;
-      padding: 1px 6px;
-      font-size: var(--fs-xs, 12px);
-      line-height: 1.3;
-    }
   }
   .person-photo-note {
     color: var(--c-text-2);

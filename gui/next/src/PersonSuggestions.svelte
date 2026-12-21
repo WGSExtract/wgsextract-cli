@@ -171,7 +171,6 @@
   .suggestion-choice :global(.suggestion-avatar) {
     width: 22px;
     height: 22px;
-    font-size: 11px;
     font-weight: 650;
   }
   .comparison [role="status"]:not(:empty) {

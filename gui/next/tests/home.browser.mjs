@@ -3067,10 +3067,14 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(strEstimate.postDataJSON().params.input, fixtureLocation);
 
   await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(foreignId)}`);
-  await source.getByText("Change source", { exact: true }).click();
-  const ownedAlignment = source.getByRole("radio", { name: /fixture\.cram/ });
-  assert.equal(await ownedAlignment.isChecked(), false);
-  assert.equal(await source.getByRole("radio", { name: /other\.bam/ }).count(), 0);
+  await source.getByRole("button", { name: "Change person or file…" }).click();
+  const sourceDialog = page.getByRole("dialog", { name: "Choose a person and file" });
+  const ownedAlignment = sourceDialog.getByRole("button", { name: /fixture\.cram/ });
+  assert.notEqual(await ownedAlignment.getAttribute("aria-pressed"), "true");
+  const foreignAlignment = sourceDialog.getByRole("button", { name: /other\.bam/ });
+  assert.equal(await foreignAlignment.count(), 1);
+  assert.notEqual(await foreignAlignment.getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
 
   await page.goto(ancestryUrl);
   await page.getByRole("link", { name: /Relatedness/ }).click();
@@ -3617,11 +3621,15 @@ test(
 
     await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter"); // locator-guard: dynamic — composed fixture alignment measurements
     assert.equal(await file.inputValue(), "original");
-    assert.ok(await coverage.getByRole("heading").evaluate((h) => h === document.activeElement));
+    assert.ok(
+      await coverage
+        .getByRole("heading", { name: "Coverage", exact: true })
+        .evaluate((h) => h === document.activeElement)
+    );
     await coverage.getByText("Mitochondrial DNA (MT)").waitFor();
     await coverage.getByRole("figure").getByText("≈ 2,140×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     const assertFactsFit = async () => {
-      for (const value of ["Paired · 2 × 148.8 bp", "GRCh38 · hs38DH"]) {
+      for (const value of ["148.8 bp", "Paired-end", "GRCh38 · hs38DH"]) {
         const fact = coverage.getByText(value, { exact: true });
         assert.equal(
           await fact.evaluate((element) => {
@@ -4430,15 +4438,16 @@ test(
       const realFetch = globalThis.fetch.bind(globalThis);
       globalThis.fetch = (input, init) => {
         const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (target.endsWith("/v1/jobs/job-gordon-realign/events")) {
+        if (target.endsWith("/api/next/jobs/events")) {
           const encoder = new globalThis.TextEncoder();
           const body = new globalThis.ReadableStream({
             start(controller) {
-              controller.enqueue(
-                encoder.encode(
-                  'id: 1\nevent: progress\ndata: {"stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
-                )
-              );
+              globalThis.sendLibraryProgress = () =>
+                controller.enqueue(
+                  encoder.encode(
+                    'id: 1\nevent: progress\ndata: {"job_id":"job-gordon-realign","stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
+                  )
+                );
               init?.signal?.addEventListener("abort", () => {
                 try {
                   controller.close();
@@ -4553,9 +4562,9 @@ test(
 
     // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
     const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
-    await page.waitForFunction(
-      () => !document.querySelector('table progress[aria-label="Job progress"]')?.hasAttribute("value")
-    );
+    await page.waitForFunction(() => typeof globalThis.sendLibraryProgress === "function");
+    await page.evaluate(() => globalThis.sendLibraryProgress());
+    await gordonRow.locator('progress[aria-label="Job progress"]:not([value])').waitFor();
     assert.equal(await progressBar.getAttribute("value"), null);
     const gordonText = await gordonRow.textContent();
     assert.doesNotMatch(gordonText ?? "", /90%/);

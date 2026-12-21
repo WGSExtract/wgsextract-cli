@@ -126,7 +126,7 @@
     {:else if outcome.artifact === "variants"}
       <p>{message("next.recipe.noVariantIndex")}</p>
     {:else if outcome.coverage}
-      <JobCoverage {id} {api} />
+      <JobCoverage {id} {api} {job} />
     {:else if outcome.inspection}
       <h4>
         {message(

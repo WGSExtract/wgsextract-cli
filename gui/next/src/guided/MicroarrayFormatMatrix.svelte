@@ -3,6 +3,7 @@
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { message } from "../locale.ts";
   import { referenceText as refText } from "../references/strings.ts";
+  import TermLink from "../routes/learn/TermLink.svelte";
   import {
     canonicalizeFormats,
     filterEnabledFormats,
@@ -10,7 +11,6 @@
     microarrayMatrixSections,
     normalizeFormatKey,
     presetSelection,
-    recommendedMicroarraySummary,
     combinedKitOmission,
     type FormatPreset,
   } from "./microarray-formats.ts";
@@ -85,7 +85,21 @@
         {message("next.ui.guided.dnaTest.select-none")}
       </button>
     </div>
-    <small class="matrix-recommended-note">{recommendedMicroarraySummary()}</small>
+    {#if showOfflineLink}
+      <div class="matrix-reference-help">
+        <TermLink
+          mode="tooltip"
+          term="reference"
+          definition={message("next.ui.guided.dnaTest.local-reference-data-note")}
+        >
+          <span aria-hidden="true">?</span>
+          <span class="visually-hidden">{message("next.ui.guided.dnaTest.about-reference-data")}</span>
+        </TermLink>
+        <a class="ui-button" data-kind="quiet" data-size="small" href="/next/references/data">
+          {message("next.ui.tools.referenceReadiness.reference-data")}
+        </a>
+      </div>
+    {/if}
   </div>
 
   <div class="sheet format-categories">
@@ -238,11 +252,6 @@
       {message("next.ui.guided.dnaTest.microarray-targets-missing")}
       <a href="/next/references/data">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
     </p>
-  {:else if showOfflineLink}
-    <p class="matrix-readiness">
-      {message("next.ui.guided.dnaTest.local-reference-data-note")}
-      <a href="/next/references/data">{message("next.ui.tools.referenceReadiness.reference-data")}</a>
-    </p>
   {/if}
 </div>
 
@@ -277,9 +286,17 @@
     flex-wrap: wrap;
     gap: 6px;
   }
-  .matrix-recommended-note {
-    color: var(--c-text-2);
-    font-size: 12px;
+  .matrix-reference-help {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .matrix-reference-help :global(button.term-link) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
   }
   .format-categories {
     overflow: clip;

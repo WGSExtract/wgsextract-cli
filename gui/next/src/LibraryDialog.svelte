@@ -353,7 +353,6 @@
   .dialog-header :global(.dialog-avatar) {
     width: 28px;
     height: 28px;
-    font-size: 12px;
     font-weight: 650;
   }
   .unlist-reveal-row {

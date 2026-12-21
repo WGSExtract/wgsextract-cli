@@ -531,7 +531,13 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           .first()
           .waitFor();
         await doradoRow.getByText("Review license for dorado", { exact: true }).click();
-        assert.equal(await doradoRow.getByRole("button", { name: "Accept license and install" }).isDisabled(), true);
+        assert.equal(
+          await page
+            .locator("#tool-dorado-install-disclosure")
+            .getByRole("button", { name: "Accept license and install" })
+            .isDisabled(),
+          true
+        );
 
         // 4. Settings prioritizes the failed-load Try again notice over stale cached settings and restores gates on recovery.
         await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
@@ -556,7 +562,13 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           .getByRole("link", { name: "Installed programs" })
           .click();
         await doradoRow.getByText("Review license for dorado", { exact: true }).click();
-        assert.equal(await doradoRow.getByRole("button", { name: "Accept license and install" }).isDisabled(), false);
+        assert.equal(
+          await page
+            .locator("#tool-dorado-install-disclosure")
+            .getByRole("button", { name: "Accept license and install" })
+            .isDisabled(),
+          false
+        );
       });
     }
   );
@@ -1019,7 +1031,10 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
             await doradoRow.getByText("Unavailable for commercial use.").first().waitFor();
             await doradoRow.getByText("Review license for dorado", { exact: true }).click();
             assert.equal(
-              await doradoRow.getByRole("button", { name: "Accept license and install" }).isDisabled(),
+              await page
+                .locator("#tool-dorado-install-disclosure")
+                .getByRole("button", { name: "Accept license and install" })
+                .isDisabled(),
               true
             );
 
@@ -1080,7 +1095,10 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
               .filter({ has: page.getByRole("rowheader", { name: "dorado", exact: true }) }); // locator-guard: dynamic — fixture program name
             await doradoPersonal.getByText("Review license for dorado", { exact: true }).click();
             assert.equal(
-              await doradoPersonal.getByRole("button", { name: "Accept license and install" }).isDisabled(),
+              await page
+                .locator("#tool-dorado-install-disclosure")
+                .getByRole("button", { name: "Accept license and install" })
+                .isDisabled(),
               false
             );
 

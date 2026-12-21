@@ -167,7 +167,7 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
     jobId = id;
     status = t.started;
     stopWatch?.();
-    stopWatch = watchJob(
+    stopWatch = (store?.watchJob ?? watchJob)(
       id,
       () => {},
       (terminal) => {

@@ -463,7 +463,7 @@
           {#key id}<JobRelatedness {job} {api} {people} />{/key}
         {/if}
         {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
-          {#key id}<JobCoverage {id} {api} />{/key}
+          {#key id}<JobCoverage {id} {api} {job} />{/key}
         {/if}
         {#if job.status === "succeeded" && lineageKindForOp(job.op) === "y" && typeof job.result.metrics?.haplogroup === "string"}
           {@const historic = historicYResultNotice(job, person, sourceFile)}

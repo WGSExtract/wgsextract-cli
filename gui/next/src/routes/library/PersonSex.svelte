@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import ActionMenu from "../../components/ActionMenu.svelte";
   import SexValue from "../../components/SexValue.svelte";
   import { Info } from "@lucide/svelte";
   import { active } from "../../jobs/api.ts";
@@ -51,7 +52,6 @@
   const sexValue = $derived(fact?.value ?? "Unknown");
   const sexKnown = $derived(Boolean(fact && fact.value && fact.value !== "Unknown"));
   const sourceText = $derived(sexSource(fact));
-  const reported = $derived(person.files.filter((file) => file.observed_sex));
   const choices = $derived(
     person.files.filter(
       (file) => file.path && file.status !== "being_made" && file.status !== "online_only" && file.tag !== "FASTQ"
@@ -372,26 +372,37 @@
     </p>
     {#if candidate || (editable && choices.length)}
       <div class="person-sex-actions">
-        {#if candidate}
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            disabled={busy}
-            onclick={() => void runDetect(true)}
+        {#key person.id}
+          <ActionMenu
+            label={message("next.ui.routes.personSex.adjust-sample-sex")}
+            disabled={busy && !(editable && choices.length)}
           >
-            {message(
-              sexKnown
-                ? "next.ui.routes.personSex.redetermine-sample-sex"
-                : "next.ui.routes.personSex.determine-sample-sex"
-            )}
-          </button>
-        {/if}
-        {#if editable && choices.length}
-          <a class="ui-button" data-size="small" href={correctionHref}>
-            {message("next.ui.routes.personSex.correct-sample-sex")}
-          </a>
-        {/if}
+            {#snippet children(close: () => void)}
+              {#if candidate}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onclick={() => {
+                    close();
+                    void runDetect(true);
+                  }}
+                >
+                  {message(
+                    sexKnown
+                      ? "next.ui.routes.personSex.redetermine-sample-sex"
+                      : "next.ui.routes.personSex.determine-sample-sex"
+                  )}
+                </button>
+              {/if}
+              {#if editable && choices.length}
+                <a role="menuitem" href={correctionHref} onclick={close}>
+                  {message("next.ui.routes.personSex.correct-sample-sex")}
+                </a>
+              {/if}
+            {/snippet}
+          </ActionMenu>
+        {/key}
       </div>
     {/if}
   </div>
@@ -400,23 +411,6 @@
   {/if}
   {#if errorMessage}
     <p class="person-sex-error" role="alert">{errorMessage}</p>
-  {/if}
-  {#if reported.length}
-    <details class="person-sex-details">
-      <summary>{message("next.ui.routes.personSex.sex-evidence-by-file")}</summary>
-      <ul>
-        {#each reported as file (file.id)}
-          <li>
-            <bdi>{file.name}</bdi>: <SexValue value={file.observed_sex?.value} /> ({sexSource(file.observed_sex)}
-            {#if file.observed_sex && file.observed_sex.value !== "Unknown"}; {`${file.observed_sex.confidence} ${message(
-                "next.ui.routes.personSex.confidence"
-              )}`}{/if}).
-            {#if file.sex_evidence?.declared}
-              {message("next.ui.routes.personSex.declared")} <SexValue value={file.sex_evidence.value} />.{/if}
-          </li>
-        {/each}
-      </ul>
-    </details>
   {/if}
 </div>
 
@@ -495,9 +489,6 @@
     flex: 0 1 auto;
     max-inline-size: 100%;
   }
-  .person-sex-actions > :global(.ui-button) {
-    white-space: nowrap;
-  }
   .person-sex-status,
   .person-sex-note {
     color: var(--c-text-2, var(--muted, #5c6370));
@@ -508,26 +499,5 @@
   }
   .person-sex-error {
     color: var(--c-danger, var(--danger, #b42318));
-  }
-  .person-sex-details {
-    margin: 6px 0 0;
-  }
-  .person-sex-details > summary {
-    cursor: pointer;
-    color: var(--c-text-2, var(--muted, #5c6370));
-    inline-size: fit-content;
-  }
-  ul {
-    margin: 4px 0 0;
-    padding-inline-start: 1.35em;
-  }
-  li {
-    overflow-wrap: anywhere;
-  }
-  @media (max-width: 420px) {
-    .person-sex-actions > :global(.ui-button) {
-      white-space: normal;
-      text-align: center;
-    }
   }
 </style>

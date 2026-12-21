@@ -160,7 +160,7 @@
 
     {#if hasAnyEntries}
       <div class="source-picker-controls">
-        <div class="source-picker-search">
+        <div class="inventory-search source-picker-search">
           <Search size={16} aria-hidden="true" class="source-picker-search-icon" />
           <label class="visually-hidden" for={searchId}>
             {message("next.ui.components.librarySourcePicker.search-label")}
@@ -356,11 +356,9 @@
     display: flex;
     align-items: center;
     gap: var(--sp-2);
+    inline-size: 100%;
     min-height: var(--v2-h);
     padding: 0 var(--sp-2);
-    border: 1px solid var(--c-border-strong);
-    border-radius: var(--v2-r);
-    background: var(--c-surface);
   }
   .source-picker-search:focus-within {
     outline: 2px solid var(--c-focus);
@@ -373,13 +371,15 @@
   .source-picker-search input {
     flex: 1;
     min-width: 0;
-    border: 0;
-    background: transparent;
     color: var(--c-text);
     font: inherit;
+  }
+  .source-picker-search input[type="search"] {
+    border: 0;
+    background: transparent;
     padding: var(--sp-1) 0;
   }
-  .source-picker-search input:focus {
+  .source-picker-search input[type="search"]:focus {
     outline: none;
   }
   .source-picker-toggle {
@@ -436,7 +436,6 @@
   .source-picker-group-head :global(.source-picker-avatar) {
     width: 32px;
     height: 32px;
-    font-size: 12px;
   }
   .source-picker-unassigned-icon {
     display: inline-grid;

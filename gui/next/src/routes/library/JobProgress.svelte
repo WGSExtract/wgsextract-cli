@@ -80,7 +80,11 @@
       {inputs}
     </small>{/if}
   {#if job.status === "running" && !job.cancel_requested && showProgress}
-    <progress aria-label={text.jobProgress} max="1" {value}></progress>
+    {#if value === undefined}
+      <progress aria-label={text.jobProgress} max="1"></progress>
+    {:else}
+      <progress aria-label={text.jobProgress} max="1" {value}></progress>
+    {/if}
     <small>{summary}</small>
   {:else}
     <small>{job.cancel_requested && job.status === "running" ? jobsText.stopping : statusLabel[job.status]}</small>

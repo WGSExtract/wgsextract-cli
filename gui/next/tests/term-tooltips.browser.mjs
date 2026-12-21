@@ -335,7 +335,7 @@ test(
       await page.getByRole("tooltip").waitFor();
     });
 
-    // Flow G: "Reads mapped" in CoverageFacts shows its glossary tooltip on hover/focus
+    // Flow G: "Reads mapped" in SequencingDetails shows its glossary tooltip on hover/focus
     // and "mapped" appears in /next/learn/glossary.
     await withPage(browser, { viewport: { width: 1280, height: 860 }, colorScheme: "light" }, async (page) => {
       await page.route("**/v1/library*", (route) =>
