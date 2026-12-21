@@ -2675,7 +2675,9 @@ test(
     const document = await page.goto(`${url}/next/`);
     assert.ok(!(await document.text()).includes(token));
     await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-    await page.getByText("2 GB of genome files", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture total
+    // #2907 B2: the legend owns the total; the footer retains free space and job budgets.
+    await page.getByText("Total 2 GB", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture total
+    assert.equal(await page.getByText("2 GB of genome files", { exact: true }).count(), 0); // locator-guard: dynamic — removed fixture total
     await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture disk measurements
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;

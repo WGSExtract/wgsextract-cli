@@ -2553,6 +2553,7 @@
 "next.fileOrigin.source" = "Arquivo"  # i18n-source-hash:2c3cafa4
 "next.fileOrigin.viewReport" = "Ver relatório"  # i18n-source-hash:7398c9b7
 "next.files.actionFailed" = "Não foi possível abrir ou baixar este arquivo. Tente novamente."  # i18n-source-hash:2ec0487a
+"next.files.allGeneratedHidden" = "Todos os arquivos listados estão ocultos pelo filtro de arquivos gerados."  # i18n-source-hash:d7106b3c
 "next.files.caller" = "Chamador de variantes: %{caller}"  # i18n-source-hash:a03cd4b0
 "next.files.download" = "Baixar"  # i18n-source-hash:a479c9c3
 "next.files.estimateProportions" = "Estimar mistura"  # i18n-source-hash:807f9061
@@ -2575,6 +2576,7 @@
 "next.files.saveAs" = "Salvar como…"  # i18n-source-hash:d2002547
 "next.files.saveExists" = "Escolha um novo nome de arquivo: esse caminho já existe."  # i18n-source-hash:f9d53071
 "next.files.saveNotAFile" = "Escolha um nome de arquivo: esse caminho é uma pasta ou um link."  # i18n-source-hash:cfb53535
+"next.files.showGenerated" = "Mostrar arquivos gerados"  # i18n-source-hash:0396c176
 "next.files.staleIndex" = "O índice é mais antigo que o arquivo"  # i18n-source-hash:d9851083
 "next.files.useForAncestry" = "Usar na análise de ancestralidade"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Visualizar"  # i18n-source-hash:69bd4ef9
@@ -6353,7 +6355,6 @@
 "next.ui.routes.libraryEmpty.add-files" = "Adicionar arquivos"  # i18n-source-hash:c06342c8
 "next.ui.routes.libraryEmpty.add-your-first-genome" = "Adicionar o seu primeiro genoma"  # i18n-source-hash:8182d44a
 "next.ui.routes.libraryEmpty.try-an-example" = "Tente um exemplo"  # i18n-source-hash:7a6b6b95
-"next.ui.routes.libraryPage.of-genome-files" = "de arquivos de genoma"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Repetir a apresentação"  # i18n-source-hash:4b484541
 "next.ui.routes.personAncestry.about-estimates" = "Sobre estas estimativas de ancestralidade"  # i18n-source-hash:96633022
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Resultados da ancestralidade e da linhagem"  # i18n-source-hash:32567e3d

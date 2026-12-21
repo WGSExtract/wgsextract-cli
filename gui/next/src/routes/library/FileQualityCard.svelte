@@ -268,7 +268,7 @@
           jobId={calcState.jobId}
           progress={calcState.progress}
           error={calcState.error}
-          {optionsHref}
+          optionsHref={remote() || file.status === "online_only" ? optionsHref : undefined}
           {api}
           onStarted={handlers.onStarted}
           onRetry={handlers.onRetry}

@@ -156,12 +156,13 @@ test(
           assert.match(libraryText ?? "", /Total 121 GB/);
           assert.match(libraryText ?? "", /1 online-only/);
 
-          // Bottom Disk space summary matches the breakdown total (excludes being_made/online_only)
+          // #2907 B2: total appears only in the legend; disk-specific free space stays below.
           const diskSummary = page.getByRole("list", { name: "Disk space" });
           await diskSummary.waitFor();
           const diskText = await diskSummary.textContent();
-          assert.match(diskText ?? "", /121 GB\s+of genome files/);
-          assert.doesNotMatch(diskText ?? "", /136 GB\s+of genome files/);
+          assert.equal(diskText?.trim(), "500 GB free on genomes · Job disk estimate unavailable");
+          assert.equal(await page.getByText("Total 121 GB", { exact: true }).count(), 1); // locator-guard: dynamic — fixture storage total
+          assert.equal(await page.getByText("121 GB of genome files", { exact: true }).count(), 0); // locator-guard: dynamic — removed fixture storage total
 
           // Segments use solid fills (never gradients)
           const segmentStyles = await libraryBreakdown.locator(".storage-segment").evaluateAll((elements) =>
