@@ -101,6 +101,7 @@ func (c *classicToolsListCache) get(
 	ctx context.Context,
 	keyFn func(epoch uint64) classicToolsListKey,
 	refresh bool,
+	needStorage bool,
 	run classicToolsListRun,
 ) (*classicToolsListEntry, error) {
 	c.mu.Lock()
@@ -112,7 +113,7 @@ func (c *classicToolsListCache) get(
 			if refresh {
 				c.removeLocked(key)
 				entry = nil
-			} else {
+			} else if needStorage {
 				entry = c.retryStorageLocked(key, entry)
 			}
 		default: // Join the running command below.
@@ -177,7 +178,7 @@ func (c *classicToolsListCache) populate(key classicToolsListKey, entry *classic
 }
 
 // Keep a failed walk's best-effort value only for callers already using it.
-// Give the next request a fresh walk without re-running the command.
+// Give the next storage consumer a fresh walk without re-running the command.
 func (c *classicToolsListCache) retryStorageLocked(key classicToolsListKey, entry *classicToolsListEntry) *classicToolsListEntry {
 	select {
 	case <-entry.storage.done:
@@ -324,7 +325,8 @@ func (s *Server) classicToolsListPayload(
 			ConfigFiles: s.classicToolsListConfigStamp(snap.bundleRoot, extraEnv),
 		}
 	}
-	entry, err := s.classicToolsList.get(ctx, keyFn, refresh, func(workCtx context.Context) (string, string, bool, error) {
+	needStorage := spec.Transform.Export == "items"
+	entry, err := s.classicToolsList.get(ctx, keyFn, refresh, needStorage, func(workCtx context.Context) (string, string, bool, error) {
 		// The run outlives a request that stops waiting for it, but not the bundle.
 		runCtx, cancel := context.WithCancel(workCtx)
 		defer cancel()
