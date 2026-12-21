@@ -522,6 +522,7 @@ test(
           const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
           const sidebarGrace = page.locator("nav.sidebar a.person-nav", { hasText: "Grace Hopper" });
 
+          const photoStatus = page.locator(".person-photo-actions").getByRole("status");
           const uploadGate = Promise.withResolvers();
           const uploadStarted = Promise.withResolvers();
           armUploadGate(uploadGate, uploadStarted);
@@ -534,12 +535,14 @@ test(
             });
             await uploadStarted.promise;
             await page.getByRole("button", { name: "Saving photo…", exact: true }).waitFor();
+            assert.equal(await photoStatus.textContent(), "Saving photo…");
             await sidebarGrace.click();
             await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
             assert.equal(
               await page.getByRole("button", { name: "Edit photo", exact: true }).getAttribute("aria-disabled"),
               "false"
             );
+            assert.equal(await photoStatus.textContent(), "");
             const uploadFailureDone = page.waitForResponse(
               (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "POST"
             );
@@ -567,6 +570,7 @@ test(
             await page.getByRole("menuitem", { name: "Remove photo" }).click();
             await deleteStarted.promise;
             await page.getByRole("button", { name: "Removing photo…", exact: true }).waitFor();
+            assert.equal(await photoStatus.textContent(), "Removing photo…");
             await sidebarGrace.click();
             await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
             assert.equal(

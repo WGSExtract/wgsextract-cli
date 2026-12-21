@@ -122,6 +122,13 @@
     background: var(--c-surface-2);
     border-color: var(--c-border-strong);
   }
+  .overlay > summary:focus-visible {
+    outline: none;
+  }
+  .overlay > summary:focus-visible span {
+    outline: 2px solid var(--c-focus);
+    outline-offset: 3px;
+  }
   .action-menu > summary[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;

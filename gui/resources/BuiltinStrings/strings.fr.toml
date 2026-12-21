@@ -6372,8 +6372,9 @@
 "next.ui.routes.personSex.determine-sample-sex" = "Déterminer le sexe de l’échantillon"  # i18n-source-hash:66721fc4
 "next.ui.routes.personSex.determining-sample-sex" = "Détermination du sexe de l’échantillon…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.redetermine-sample-sex" = "Redéterminer le sexe de l’échantillon"  # i18n-source-hash:ee524c41
-"next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon:"  # i18n-source-hash:b3a5cd67
+"next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon :"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-source" = "Source du sexe de l’échantillon"  # i18n-source-hash:01b94dee
+"next.ui.routes.personSex.sex-label" = "Sexe :"  # i18n-source-hash:e5af0395
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Un site manquant n'est pas le même qu'un appel de référence. Utilisez les appels où présents; la conversion, le réalignement et l'appel de variantes de lectures nécessite un BAM ou CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Les analyses utilisent %{file} ; gardez ces lectures au cas où vous voudriez les réaligner."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "La plupart des analyses nécessitent d’abord d’aligner ces lectures en BAM ou CRAM."  # i18n-source-hash:91683394

@@ -4,7 +4,7 @@
   import ActionMenu from "../../components/ActionMenu.svelte";
   import SexValue from "../../components/SexValue.svelte";
   import { sexIconName } from "../../components/sex-icon.ts";
-  import { Info, SlidersHorizontal } from "@lucide/svelte";
+  import { Hourglass, Info, SlidersHorizontal } from "@lucide/svelte";
   import { active } from "../../jobs/api.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { message } from "../../locale.ts";
@@ -304,7 +304,7 @@
         {#if sexIconName(sexValue)}
           <span class="visually-hidden">{message("next.ui.routes.personSex.sample-sex")}</span>
         {:else}
-          <span>{message("next.shell.sex")}:</span>
+          <span>{message("next.ui.routes.personSex.sex-label")}</span>
         {/if}
         <span class="person-sex-value"><SexValue value={sexValue} /></span>
       </span>
@@ -376,7 +376,7 @@
       <div class="person-sex-actions">
         {#key person.id}
           <ActionMenu
-            icon={SlidersHorizontal}
+            icon={busy ? Hourglass : SlidersHorizontal}
             label={message("next.ui.routes.personSex.adjust-sample-sex")}
             disabled={busy && !(editable && choices.length)}
           >
@@ -408,12 +408,10 @@
         {/key}
       </div>
     {/if}
-  </div>
-  {#if busy}
-    <span class="person-sex-status" role="status">
-      {message("next.ui.routes.personSex.determining-sample-sex")}
+    <span class="visually-hidden" role="status">
+      {busy ? message("next.ui.routes.personSex.determining-sample-sex") : ""}
     </span>
-  {/if}
+  </div>
   {#if statusMessage}
     <p class="person-sex-note" role="status">{statusMessage}</p>
   {/if}
@@ -490,13 +488,26 @@
     overflow-wrap: anywhere;
     overflow-y: auto;
   }
+  @container main (max-width: 560px) {
+    /* The narrow menu aligns with this row's end. Keep it beside the trigger. */
+    .person-sex-row {
+      inline-size: fit-content;
+      min-inline-size: min(12rem, 100%);
+    }
+  }
   @media (max-width: 800px), (pointer: coarse) {
+    .person-sex-row {
+      gap: 0;
+    }
+    .person-sex-fact {
+      /* Match the inset of the adjacent 16px icon without overlapping touch targets. */
+      gap: calc((var(--touch-target) - 16px) / 2);
+    }
     .person-sex-info {
       min-inline-size: var(--touch-target);
       min-block-size: var(--touch-target);
     }
   }
-  .person-sex-status,
   .person-sex-note {
     color: var(--c-text-2, var(--muted, #5c6370));
   }

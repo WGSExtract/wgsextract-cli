@@ -6374,6 +6374,7 @@
 "next.ui.routes.personSex.redetermine-sample-sex" = "Probengeschlecht neu bestimmen"  # i18n-source-hash:ee524c41
 "next.ui.routes.personSex.sample-sex" = "Geschlecht der Probe:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-source" = "Quelle für Probengeschlecht"  # i18n-source-hash:01b94dee
+"next.ui.routes.personSex.sex-label" = "Geschlecht:"  # i18n-source-hash:e5af0395
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Eine fehlende Seite ist nicht dasselbe wie ein Referenzaufruf. Verwenden Sie die Anrufe, wo vorhanden; Konvertieren, Neuausrichten und Aufrufen von Varianten aus Lesevorgängen erfordert ein BAM oder CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Analysen verwenden %{file}; behalten Sie diese Reads für eine mögliche Neuausrichtung."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "Die meisten Analysen brauchen diese Reads zuerst als alignierte BAM- oder CRAM-Datei."  # i18n-source-hash:91683394
