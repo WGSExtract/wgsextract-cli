@@ -228,6 +228,16 @@ export interface FileStateResponse {
     values?: ValueMap;
 }
 
+export interface ActionStatus {
+    alreadyRun?: boolean;
+    finishedAt?: string;
+    unavailableReason?: string;
+}
+
+export interface ActionStatusResponse {
+    statuses?: Record<string, ActionStatus>;
+}
+
 export interface TerminalStatus {
     severity?: string;
     symbol?: string;
@@ -390,6 +400,8 @@ export interface WebUIState {
     setupExpanded: boolean | null;
     fileStateValues: Map<string, ValueMap>;
     loadingFileStates: Set<string>;
+    actionStatuses: Map<string, ActionStatus>;
+    loadingActionStatuses: Set<string>;
     actionPrechecks: Map<string, PrecheckResult>;
     actionPrecheckErrors: Map<string, string>;
     /** What the last run of an action (by actionReferenceKey) asks the user to fix. */

@@ -119,7 +119,7 @@ test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header 
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree-links", "--tree", "yfull"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree-links", "--tree", "ftdna,isogg,yfull"]);
   assert.deepEqual(wgsCommand("info-bam", "run-yleaf", {}, {
     yleaf_tree: ["yfull", "ftdna"], yleaf_ancient: ["--ancient"], yleaf_no_ref_inference: ["--no-ref-inference"],
   }).slice(4), ["--tree-links", "--tree", "ftdna,yfull", "--ancient", "--no-ref-inference"]);
@@ -331,7 +331,7 @@ test("WGSExtract FastQC runs on R1, adds R2 when chosen and merges with MultiQC 
 });
 
 test("WGSExtract Run Haplogrep uses the Haplogrep installed with the CLI and default trees", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt", "--input", "sample.bam", "--tree-links", "--tree", "phylotree-fu-rcrs,yfull-mtree-rcrs"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt", "--input", "sample.bam", "--tree-links", "--tree", "mitoleaf-rcrs,mitotree-rcrs,phylotree-fu-rcrs,phylotree-rcrs,yfull-mtree-rcrs"]);
 });
 
 test("WGSExtract Realign re-aligns the BAM/CRAM chosen in Inputs", () => {

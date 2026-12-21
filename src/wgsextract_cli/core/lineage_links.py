@@ -21,19 +21,90 @@ _Y_TREE_LINK_IDS = _LINEAGE_POLICY.tree_link_ids_y
 _MT_TREE_LINK_IDS = _LINEAGE_POLICY.tree_link_ids_mt
 
 
+def phylotree_subtree_page(haplogroup: str) -> str:
+    """Map an mtDNA haplogroup to its PhyloTree Build 17 subtree page stem.
+
+    For example, ``H1a`` / ``HV0`` / ``V`` / ``R0a`` map to ``R0``
+    (``https://www.phylotree.org/tree/R0.htm``), ``K1a`` maps to ``U``,
+    and ``J1c`` / ``T2b`` map to ``JT``.
+    """
+    hg = haplogroup.strip().upper()
+    if not hg:
+        return "index"
+    for prefix, page in (
+        ("L0", "L0"),
+        ("L1", "L1"),
+        ("L2", "L2"),
+        ("L3", "L3"),
+        ("L4", "L4"),
+        ("L5", "L5"),
+        ("L6", "L6"),
+        ("M7", "M7"),
+        ("M8", "M8"),
+        ("M9", "M9"),
+        ("N1", "N1"),
+        ("N2", "N2"),
+        ("N9", "N9"),
+        ("R0", "R0"),
+        ("R9", "R9"),
+        ("HV", "R0"),
+        ("JT", "JT"),
+        ("CZ", "M8"),
+    ):
+        if hg.startswith(prefix):
+            return page
+    lead = hg[0]
+    if lead in ("H", "V"):
+        return "R0"
+    if lead in ("J", "T"):
+        return "JT"
+    if lead in ("U", "K"):
+        return "U"
+    if lead in ("C", "Z"):
+        return "M8"
+    if lead == "E":
+        return "M9"
+    if lead == "I":
+        return "N1"
+    if lead == "W":
+        return "N2"
+    if lead == "Y":
+        return "N9"
+    if lead == "F":
+        return "R9"
+    if lead in ("M", "Q"):
+        return "M"
+    if lead in ("N", "O", "S"):
+        return "N"
+    if lead in ("R", "P"):
+        return "R"
+    if lead in ("A", "B", "D", "G", "X"):
+        return lead
+    return "index"
+
+
 def _render_links(
     ids: Sequence[str],
     templates: Mapping[str, LineageLinkTemplate],
     encoded_haplogroup: str,
+    raw_haplogroup: str = "",
 ) -> list[tuple[str, str]]:
-    return [
-        (
-            templates[link_id].label,
-            templates[link_id].url_template.replace("{haplogroup}", encoded_haplogroup),
+    out: list[tuple[str, str]] = []
+    for link_id in ids:
+        if link_id not in templates:
+            continue
+        target = (
+            phylotree_subtree_page(raw_haplogroup or encoded_haplogroup)
+            if link_id == "phylotree"
+            else encoded_haplogroup
         )
-        for link_id in ids
-        if link_id in templates
-    ]
+        out.append(
+            (
+                templates[link_id].label,
+                templates[link_id].url_template.replace("{haplogroup}", target),
+            )
+        )
+    return out
 
 
 def _has_unsafe_code_points(value: str) -> bool:
@@ -110,8 +181,10 @@ def tree_links(
         return []
     value = quote(cleaned, safe="")
     if mitochondrial:
-        return _render_links(_MT_TREE_LINK_IDS["default"], _MT_TEMPLATES, value)
-    return _render_links(_Y_TREE_LINK_IDS["default"], _Y_TEMPLATES, value)
+        return _render_links(
+            _MT_TREE_LINK_IDS["default"], _MT_TEMPLATES, value, cleaned
+        )
+    return _render_links(_Y_TREE_LINK_IDS["default"], _Y_TEMPLATES, value, cleaned)
 
 
 def tree_links_for(
@@ -127,9 +200,9 @@ def tree_links_for(
         ids = _MT_TREE_LINK_IDS.get(policy_key)
         if ids is None:
             ids = _MT_TREE_LINK_IDS.get("phylotree", _MT_TREE_LINK_IDS["default"])
-        return _render_links(ids, _MT_TEMPLATES, value)
+        return _render_links(ids, _MT_TEMPLATES, value, cleaned)
     ids = _Y_TREE_LINK_IDS.get(policy_key, _Y_TREE_LINK_IDS["default"])
-    return _render_links(ids, _Y_TEMPLATES, value)
+    return _render_links(ids, _Y_TEMPLATES, value, cleaned)
 
 
 def candidate_link_target(candidate: Mapping[str, object], *, tree_id: str) -> str:

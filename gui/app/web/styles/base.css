@@ -19,7 +19,17 @@
   --button-bg-hover: #d0d0d7;
   --button-border: #c4c4cc;
   --button-text: #111113;
-  --button-primary-text: #111113;
+  --button-primary-text: #ffffff;
+  --button-ready-bg: #0071e3;
+  --button-ready-bg-hover: #0062c4;
+  --button-ready-text: #ffffff;
+  --button-done-bg: #e8f5ee;
+  --button-done-bg-hover: #d6efe1;
+  --button-done-border: #9fd3b8;
+  --button-done-text: #104c2e;
+  --button-disabled-bg: #f4f5f7;
+  --button-disabled-border: rgb(29 29 31 / 10%);
+  --button-disabled-text: rgb(29 29 31 / 42%);
   --button-danger-bg: #efc1bd;
   --button-danger-bg-hover: #e7aca7;
   --button-danger-border: #d18f89;

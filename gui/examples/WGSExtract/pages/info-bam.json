@@ -473,6 +473,7 @@
               "id": "ftdna",
               "title": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title",
               "tooltip": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip",
+              "selected": true,
               "disabledWhen": [
                 {
                   "placeholder": "yleaf_tree_file",
@@ -483,6 +484,7 @@
             {
               "id": "isogg",
               "title": "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title",
+              "selected": true,
               "disabledWhen": [
                 {
                   "placeholder": "yleaf_tree_file",
@@ -643,16 +645,25 @@
             {
               "id": "phylotree-fu-rcrs",
               "title": "options.cli.value.phylotree-fu-rcrs.title",
+              "tooltip": "options.cli.value.phylotree-fu-rcrs.tooltip",
               "selected": true
             },
             {
               "id": "phylotree-rcrs",
-              "title": "options.cli.value.phylotree-rcrs.title"
+              "title": "options.cli.value.phylotree-rcrs.title",
+              "selected": true
             },
             {
               "id": "mitotree-rcrs",
               "title": "options.cli.value.mitotree-rcrs.title",
-              "tooltip": "options.cli.value.mitotree-rcrs.tooltip"
+              "tooltip": "options.cli.value.mitotree-rcrs.tooltip",
+              "selected": true
+            },
+            {
+              "id": "mitoleaf-rcrs",
+              "title": "options.cli.value.mitoleaf-rcrs.title",
+              "tooltip": "options.cli.value.mitoleaf-rcrs.tooltip",
+              "selected": true
             },
             {
               "id": "yfull-mtree-rcrs",
@@ -775,6 +786,7 @@
           "role": "primary",
           "iconName": "ancestry",
           "resultCard": true,
+          "estimatedDurationMinutes": 20,
           "title": "actions.admixture.run.title",
           "advancedTitle": "actions.admixture.run.advancedTitle",
           "tooltip": "actions.admixture.run.tooltip",

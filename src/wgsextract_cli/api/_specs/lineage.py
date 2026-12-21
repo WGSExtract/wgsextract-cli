@@ -71,7 +71,7 @@ class LineageMtParams(DownloadParams):
     tree: str | None = param(
         None,
         help=f"Haplogrep 3 tree(s) (default: {DEFAULT_TREE}; {', '.join(TREE_IDS)}, or [mt_trees.<id>]). "
-        "mitotree-rcrs: non-commercial; yfull-mtree-rcrs always runs.",
+        "mitotree-rcrs: non-commercial; mitoleaf-rcrs: MIT; yfull-mtree-rcrs always runs.",
         config_key="haplogrep_tree",
         exclusive="tree",
     )

@@ -10,7 +10,7 @@ import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates,
 import { runSetup } from "./operations-setup.js";
 import { clearBundleSwitchingUI, completeBundleInstall, isBundleSwitching, syncBundleSwitchingUI, waitForSectionSaves } from "./operations-state.js";
 import { runAction } from "./operations-actions.js";
-import { beginActionPrecheckRender, clearActionPrecheckCache, clearStorageSummaryCache, endActionPrecheckRender } from "./operations-data.js";
+import { beginActionPrecheckRender, beginActionStatusRender, clearActionPrecheckCache, clearStorageSummaryCache, endActionPrecheckRender, endActionStatusRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
 import { displayedAppVersion } from "./view/app-version.js";
@@ -245,6 +245,7 @@ function render() {
     hideFloatingTooltip();
     const invocations: ActionInvocations = new Map();
     beginActionPrecheckRender();
+    beginActionStatusRender();
     try {
         const pageHTML = activePage
             ? networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : renderPagePreview(activePage)
@@ -282,6 +283,7 @@ function render() {
         setActionInvocations(app, invocations);
     } finally {
         endActionPrecheckRender();
+        endActionStatusRender();
     }
     refreshSplitterSizes(app);
     restoreRenderScrollSnapshot(scrollSnapshot, activePage?.id, activeTerminalID);

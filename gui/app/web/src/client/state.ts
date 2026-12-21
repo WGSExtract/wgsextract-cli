@@ -62,6 +62,8 @@ export function createInitialState(): WebUIState {
         setupExpanded: null,
         fileStateValues: new Map(),
         loadingFileStates: new Set(),
+        actionStatuses: new Map(),
+        loadingActionStatuses: new Set(),
         actionPrechecks: new Map(),
         actionPrecheckErrors: new Map(),
         actionResultNotices: new Map(),

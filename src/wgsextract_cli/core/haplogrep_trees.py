@@ -360,7 +360,13 @@ def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepT
     version = str(meta["version"])
     base = Path(library or resolve_reference_library())
     root = base / "haplogrep3" / "trees" / tree_id / version
-    return HaplogrepTree(tree_id, version, str(meta["name"]), root / "tree.yaml")
+    return HaplogrepTree(
+        tree_id,
+        version,
+        str(meta["name"]),
+        root / "tree.yaml",
+        haplogrep_id=meta.get("haplogrep_id"),
+    )
 
 
 def reference_library_for(ref: Path | None) -> str:

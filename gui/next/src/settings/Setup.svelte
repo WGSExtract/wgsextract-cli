@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { LibraryBig } from "@lucide/svelte";
+  import { ArrowRightLeft, LibraryBig } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
+  import { message } from "../locale.ts";
   import Logo from "../logo.svg";
-  import type { DesktopSettings, Network as NetworkChoice } from "./api.ts";
+  import { desktopToken, saveUIPreference, type DesktopSettings, type Network as NetworkChoice } from "./api.ts";
+  import { localWorkBusy } from "./local-work.ts";
   import Network from "./Network.svelte";
   import UseTypeControl from "./UseTypeControl.svelte";
   import WorkspaceMove from "./WorkspaceMove.svelte";
@@ -33,6 +35,22 @@
     changed({ network });
     await tick();
     continueLink?.focus();
+  }
+  const canSwitchUI = Boolean(desktopToken());
+  let switching = $state(false);
+  let switchError = $state(false);
+  async function switchToClassic() {
+    if ($localWorkBusy) return;
+    switching = true;
+    switchError = false;
+    try {
+      await saveUIPreference("classic");
+    } catch {
+      switching = false;
+      switchError = true;
+      return;
+    }
+    location.replace("/classic/");
   }
   function refreshAfterSetup() {
     recovered(true);
@@ -100,6 +118,34 @@
       </a>
       {#if canAdd}<a class="ui-button" data-kind="quiet" href="/next/add">{t.addFirst}</a>{/if}
       <a class="ui-button" data-kind="quiet" href="/next/settings#network">{t.networkSettings}</a>
+      {#if canSwitchUI && !settings.remote}
+        <button
+          type="button"
+          class="ui-button"
+          data-kind="quiet"
+          title={message("app.next.switchHelp")}
+          disabled={switching || $localWorkBusy}
+          onclick={switchToClassic}
+        >
+          <ArrowRightLeft size={16} aria-hidden="true" />{message("next.shell.switchClassic")}
+        </button>
+      {/if}
+    </div>
+  {:else if canSwitchUI && !settings.remote}
+    <div class="setup-next utility-actions">
+      <button
+        type="button"
+        class="ui-button"
+        data-kind="quiet"
+        title={message("app.next.switchHelp")}
+        disabled={switching || $localWorkBusy}
+        onclick={switchToClassic}
+      >
+        <ArrowRightLeft size={16} aria-hidden="true" />{message("next.shell.switchClassic")}
+      </button>
+      {#if switchError}
+        <p role="alert">{message("app.next.switchSaveError")}</p>
+      {/if}
     </div>
   {/if}
 </div>

@@ -1515,6 +1515,7 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/workspace-location/move", handler: (*Server).handleWorkspaceMove},
 	{method: http.MethodPost, path: "/api/datasource", handler: (*Server).handleDataSource},
 	{method: http.MethodPost, path: "/api/existing-output", handler: (*Server).handleExistingOutput},
+	{method: http.MethodPost, path: "/api/action-status", handler: (*Server).handleActionStatus},
 	{method: http.MethodPost, path: "/api/run/stream", handler: (*Server).handleRunStream},
 	{method: http.MethodPost, path: "/api/run/stop", handler: (*Server).handleRunStop},
 	{method: http.MethodPost, path: "/api/run/detach", handler: (*Server).handleRunDetach},

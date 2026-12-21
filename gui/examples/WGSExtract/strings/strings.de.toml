@@ -146,7 +146,7 @@
 "actions.microarray.microarray-formats.microarray-generate.title" = "Erzeugen"  # i18n-source-hash:fc45f9b7
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simulieren Sie Verbraucher-Mikroarray-Dateien aus WGS-Daten für Formate wie 23andMe, AncestryDNA und FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Wählen Sie die BAM- oder CRAM-Datendatei aus, nicht ihren .bai- oder .crai-Index."  # i18n-source-hash:2d5c2c4d
-"sections.ancestry.haplogroup-analysis.title" = "Haplogruppenanalyse"  # i18n-source-hash:0c5dd003
+"sections.ancestry.haplogroup-analysis.title" = "Väterliche (Y) Haplogruppe"  # i18n-source-hash:4ea85058
 "sections.ancestry.haplogroup-analysis-mt.title" = "Mütterliche (mtDNA) Haplogruppe"  # i18n-source-hash:145db2e7
 "sections.ancestry.y-str.title" = "Y-STR-Wiederholungszahlen"  # i18n-source-hash:7fb45a33
 "controls.ancestry.ancestry-inputs.bam_path.label" = "BAM/CRAM"  # i18n-ignore i18n-source-hash:9516dd2d
@@ -1352,6 +1352,9 @@
 "controls.cli.haplogrep_tree.label" = "Haplogrep-Baum"  # i18n-source-hash:936f6b37
 "controls.cli.haplogrep_tree.tooltip" = "Standard: PhyloTree 17 Forensic Update. mitotree-rcrs ist der Mitotree von FamilyTreeDNA (nur nicht kommerziell). Jeder Lauf bestimmt die Haplogruppe auch mit dem YFull MTree."  # i18n-source-hash:3b23c51a
 "options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu"  # i18n-ignore
+"options.cli.value.phylotree-fu-rcrs.tooltip" = "PhyloTree – Forensic Update für rCRS"  # i18n-source-hash:670b8996
+"options.cli.value.mitoleaf-rcrs.title" = "mitoLEAF"  # i18n-ignore #b59fbe9d
+"options.cli.value.mitoleaf-rcrs.tooltip" = "mitoLEAF v1.6 humaner mtDNA-Baum für rCRS (MIT-Lizenz; https://forensicgenomics.github.io/mitoLeaf/)."  # i18n-source-hash:9f5aaec8
 "options.cli.value.phylotree-rcrs.title" = "phylotree"  # i18n-ignore
 "options.cli.value.mitotree-rcrs.title" = "FTDNA mitotree"  # i18n-ignore
 "controls.cli.haplogrep_contamination.label" = "mtDNA-Kontamination mit haplocheck prüfen"  # i18n-source-hash:3e38c656
@@ -1607,10 +1610,10 @@
 "controls.admixture.bootstrap.label" = "Bootstrap-Wiederholungen"  # i18n-source-hash:0dfea926
 "controls.admixture.bootstrap.tooltip" = "Wiederholungen für die 95-%-Intervalle (Standard 100). 0 lässt die Intervalle weg und ist schneller."  # i18n-source-hash:a96cd238
 "sections.admixture.calculator.title" = "Ancestral Roots (ein Admixture-Rechner)"  # i18n-source-hash:9617823a
-"sections.admixture.calculator.subtitle" = "Referenzanteile bei K=7 (kontinental) und K=12 (subkontinental), aus den HGDP- und 1000-Genomes-Proben in gnomAD."  # i18n-source-hash:9622ceae
+"sections.admixture.calculator.subtitle" = "Referenz-Mischungsanteile bei K=7 (kontinental) und K=12 (subkontinental) aus HGDP + 1000 Genomes in gnomAD. Verwendet autosomale Chromosomen (chr1–chr22), die in der Eingabedatei vorhanden sein müssen."  # i18n-source-hash:06977f07
 "actions.admixture.run.title" = "Ihre Ancestral Roots finden"  # i18n-source-hash:1fa4c551
 "actions.admixture.run.advancedTitle" = "Ancestral Roots ausführen"  # i18n-source-hash:b2f10a43
-"actions.admixture.run.tooltip" = "Ancestral Roots, ein Admixture-Rechner: schätzt, welcher Anteil Ihres Genoms am besten zu jeder von 7 kontinentalen und 12 subkontinentalen Referenzkomponenten passt, mit 95-%-Intervallen (wgsextract ancestry admixture). Die Komponenten wurden mit dem ADMIXTURE-Modell aus 3.129 HGDP- und 1000-Genomes-Proben von 80 Populationen gelernt; Ihre Anteile werden an etwa 187.000 SNPs angepasst. Dies ist die Methode der Admixture-Rechner von GEDmatch, aber mit einer anderen Referenz, daher weichen die Zahlen von deren ab. Es sind Referenzanteile, keine Ethnie. Das Ergebnis öffnet sich als Karte; die Tabelle wird als <Name>.ancestry.tsv gespeichert."  # i18n-source-hash:a9908914
+"actions.admixture.run.tooltip" = "Ancestral Roots, ein Admixture-Rechner: schätzt, welcher Anteil Ihres Genoms am besten zu jeder von 7 kontinentalen und 12 subkontinentalen Referenzkomponenten passt, mit 95-%-Intervallen (wgsextract ancestry admixture). Die Komponenten wurden mit dem ADMIXTURE-Modell aus 3.129 HGDP- und 1000-Genomes-Proben von 80 Populationen gelernt; Ihre Anteile werden an etwa 187.000 SNPs angepasst. Dies ist die Methode der Admixture-Rechner von GEDmatch, aber mit einer anderen Referenz, daher weichen die Zahlen von deren ab. Es sind Referenzanteile, keine Ethnie. Das Ergebnis öffnet sich als Karte; die Tabelle wird als <Name>.ancestry.tsv gespeichert."  # i18n-source-hash:28e47f4c
 "actions.admixture.run.disabledTooltip" = "Wählen Sie die BAM/CRAM oder VCF selbst, nicht ihren Index."  # i18n-source-hash:4454f263
 "actions.library.ancestry-reference-install.tooltip" = "Die prüfsummengesicherte Ancestral-Roots-Referenz (HGDP + 1000 Genomes; etwa 16 MB, CC0, aus dem GitHub-Release dieses Projekts) in die Referenzdaten herunterladen und prüfen. Ancestral Roots benötigt sie, und polygene Scores nutzen sie für ihre abstammungsbereinigten Perzentile."  # i18n-source-hash:1de8f424
 "actions.library.ancestry-reference-delete.tooltip" = "Die installierte Ancestral-Roots-Referenz aus den Referenzdaten löschen."  # i18n-source-hash:fcb6c441

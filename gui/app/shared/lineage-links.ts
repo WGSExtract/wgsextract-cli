@@ -9,7 +9,7 @@ import { defaultPolicy, type LineageLinkTemplate } from "./policy.js";
  */
 
 export type LineageKind = "y" | "mt";
-export type LineageExternalLinkId = "yfull" | "hras" | "ftdna";
+export type LineageExternalLinkId = "yfull" | "hras" | "ftdna" | "phylotree" | "mitoleaf";
 export type LineageExternalLink = { id: LineageExternalLinkId; href: string };
 
 const lineagePolicy = defaultPolicy().network_links.lineage_links;
@@ -32,7 +32,7 @@ const mtTemplatesById: ReadonlyMap<string, LineageLinkTemplate> = new Map(
     lineagePolicy.mt_templates.map((tpl) => [tpl.id, tpl]),
 );
 
-const ALLOWED_LINK_ID_SET: ReadonlySet<string> = new Set<LineageExternalLinkId>(["yfull", "hras", "ftdna"]);
+const ALLOWED_LINK_ID_SET: ReadonlySet<string> = new Set<LineageExternalLinkId>(["yfull", "hras", "ftdna", "phylotree", "mitoleaf"]);
 
 function isLineageExternalLinkId(id: string): id is LineageExternalLinkId {
     return ALLOWED_LINK_ID_SET.has(id);

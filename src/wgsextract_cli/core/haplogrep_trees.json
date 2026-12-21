@@ -337,6 +337,109 @@
           "size": 231170
         }
       }
+    },
+    "mitoleaf-rcrs": {
+      "haplogrep_id": "mitoLEAF-rcrs",
+      "version": "1.6",
+      "name": "mitoLEAF",
+      "license": "MIT (https://github.com/forensicgenomics/mitoleaf-rcrs)",
+      "url": "https://github.com/forensicgenomics/mitoleaf-rcrs/releases/download/1.6/mitoleaf-rcrs-1.6.zip",
+      "sha256": "9af8d38a8eb63a54d3aff27b0277d0ccd82c1b72c8ac8431c4bc20aef75d82d1",
+      "size": 11880338,
+      "files": {
+        "annotations/MitImpact_db_3.1.0.sorted.txt.gz": {
+          "sha256": "df4bb7639566e3b4ab540307c16482e1bdb07533a78faf46ee21c3db9601e543",
+          "size": 9007245
+        },
+        "annotations/MitImpact_db_3.1.0.sorted.txt.gz.index": {
+          "sha256": "e3208c10ef4ae95f36d1b62b36357577164481022bf967ee913467bcbad4deaf",
+          "size": 92909
+        },
+        "annotations/gnomad.frequencies.txt.gz": {
+          "sha256": "2e2d2f77ffd3b0414ab52719a332eb52da90aceba8c5d7e0c996ff80a04dccfd",
+          "size": 865259
+        },
+        "annotations/gnomad.frequencies.txt.gz.index": {
+          "sha256": "77abbc4eb867feb6786428fe1164cea6ca116c68fbe6a6bb3af1a8832f856297",
+          "size": 79193
+        },
+        "annotations/gnomad.genomes.v3.1.sites.chrM.reduced_annotations.tsv.gz": {
+          "sha256": "c67bb1529ee297aaca04de9808e805c06cda1c13dadd5a4aadcde04bde5f5b80",
+          "size": 158649
+        },
+        "annotations/gnomad.genomes.v3.1.sites.chrM.reduced_annotations.tsv.gz.index": {
+          "sha256": "a6c7751ec81d7b74e7b13c1ead48b68b26b519a93b622fa6e63ac1208c90f61c",
+          "size": 61747
+        },
+        "annotations/rCRS_annotation_2023-02-16.txt.gz": {
+          "sha256": "3d282d3ca88714c81239040b3f295ac91bd7bd09ed01187404dc3e2d3c34215c",
+          "size": 1309619
+        },
+        "annotations/rCRS_annotation_2023-02-16.txt.gz.index": {
+          "sha256": "32f0bf5a35f3eb8aabe3d6c0f699f7c0d6ccf7846cd8704faffc4baecd1f0076",
+          "size": 156571
+        },
+        "annotations/template.html": {
+          "sha256": "648851748ba4da532059cf4411e836928b06cf4f1a1008bc7dcb67545e61724b",
+          "size": 7179
+        },
+        "mtdna.aac.txt": {
+          "sha256": "448679eafae8a4a0b579a36de48b5c3b5b1444af14b95ff12013fb6ebaf7f3b8",
+          "size": 1243
+        },
+        "mtdna.gff": {
+          "sha256": "ce41f9461ef6f13c829449f9b8fed3e8c2372c0684fe45ee378eea87dbdb7f12",
+          "size": 21329
+        },
+        "rcrs.dict": {
+          "sha256": "88061a2ce3e69c675105f99401e5acd53c70fffc6fab542bb262c872341df767",
+          "size": 126
+        },
+        "rcrs.fasta": {
+          "sha256": "d166066fe1de9ea37680965c96bfbf07858527269d85c3ca62c78926b2456844",
+          "size": 16852
+        },
+        "rcrs.fasta.amb": {
+          "sha256": "2c516f0426ece6f58530da64119b157aac7f1c5724e25be02dc74a799088f792",
+          "size": 19
+        },
+        "rcrs.fasta.ann": {
+          "sha256": "08227129eb3bb6f961eb6f63f0b9e9c7952961b12bdfafeb78127a2530a75849",
+          "size": 72
+        },
+        "rcrs.fasta.bwt": {
+          "sha256": "11c088677467e0c6f8a60718b0184481e4f05cd774f7a25f13314b1ba81a3edd",
+          "size": 16648
+        },
+        "rcrs.fasta.fai": {
+          "sha256": "4dd0094ceceefb4d3424c9778d65643ad5016dd577a1fef29a80b6ec5f7e5ea3",
+          "size": 20
+        },
+        "rcrs.fasta.pac": {
+          "sha256": "cfdf937b0b4a81d922453362994144f82a773b2f4fce2aa76704cfef11c4e7d1",
+          "size": 4144
+        },
+        "rcrs.fasta.sa": {
+          "sha256": "664a92ea47058c6a4a281334655feb977693181f7b68d0f2a3b5431584abdff4",
+          "size": 8336
+        },
+        "rules.csv": {
+          "sha256": "0a4834cdbc780b810e406b570a88597868d60e854bd38146930455518f35d43b",
+          "size": 2433
+        },
+        "tree.xml": {
+          "sha256": "ade8ddbfb5210bfd0f08e1544920bf5e10d31c865035f329a10eaf448ce7e257",
+          "size": 1792484
+        },
+        "tree.yaml": {
+          "sha256": "0e29f805b25db8fc00cff01b56673d4b66185568fb65f1051e050d1250f61600",
+          "size": 8639
+        },
+        "weights.txt": {
+          "sha256": "76e712d56d38ad60d4b1a70b6e62405ef9fb77722d3b2fc4b961b968c212253d",
+          "size": 152155
+        }
+      }
     }
   }
 }
