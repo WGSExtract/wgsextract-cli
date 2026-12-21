@@ -19,6 +19,12 @@ const magicV2 = "WGFQ-X\x02"
 
 var wrongReference = errors.New("missing or incorrect local FASTA reference")
 
+// encode writes an archive and may close inputs on a block-pipeline failure.
+// Any input Close must be safe concurrently with Read and return promptly.
+// To release a blocked Read on cancellation, Close must also interrupt it;
+// inputs without that behavior must make independent progress. Implementing
+// io.Closer alone is not sufficient (for example, io.NopCloser does not
+// interrupt Read). Output writes and reference reads are not interrupted.
 func encode(inputs []io.Reader, dst io.Writer, ref *reference) error {
 	if len(inputs) < 1 || len(inputs) > 2 {
 		return errors.New("expected one or two FASTQ files")
@@ -58,10 +64,13 @@ type encodeJob struct {
 }
 
 // pipelineStop records the first failure of a block pipeline and cancels
-// the rest of it. done stops dispatch, workers and the ordered writer, and
-// closing the inputs that implement io.Closer interrupts a read that is
-// waiting for more data, such as on a pipe. Inputs that cannot be closed
-// must not block indefinitely.
+// the rest of it. done stops dispatch, workers and the ordered writer.
+// On failure it calls Close on inputs implementing io.Closer, concurrently
+// with any pending Read. Close must be safe in that case and return promptly.
+// Cancellation releases a blocked Read only if Close interrupts it, as with
+// io.PipeReader and pollable *os.File inputs. Other reads must make independent
+// progress; satisfying io.Closer alone does not provide this guarantee.
+// Output writes and reference reads are not interrupted.
 type pipelineStop struct {
 	once   sync.Once
 	done   chan struct{}
@@ -98,7 +107,8 @@ func (s *pipelineStop) stopped() bool {
 // boundary, so GOMAXPROCS workers encode them concurrently and the frames
 // are written in input order. Each worker has its own compressor and
 // reference scratch; the archive bytes do not depend on the worker count.
-// sources are read on this goroutine; on failure, inputs are closed.
+// sources are read on this goroutine; on failure, inputs implementing
+// io.Closer are closed under the cancellation contract documented on encode.
 func encodeBlocks(sources, inputs []io.Reader, dst io.Writer, ref *reference) error {
 	stop := newPipelineStop(inputs...)
 	workers := max(1, runtime.GOMAXPROCS(0))
@@ -274,7 +284,12 @@ type decodeJob struct {
 // Outputs are private staging files until the caller has checked this result.
 // GOMAXPROCS workers restore blocks concurrently; this goroutine writes and
 // hashes them in archive order and reads the frames on another goroutine.
-// On failure, src is closed if it implements io.Closer.
+// On a block-pipeline failure, src is closed if it implements io.Closer.
+// Its Close must be safe concurrently with Read and return promptly. To
+// release a blocked Read on cancellation, Close must also interrupt it;
+// otherwise reads must make independent progress. io.Closer alone does not
+// guarantee this (for example, io.NopCloser does not interrupt Read).
+// Output writes and reference reads are not interrupted.
 func restoreBlocks(src io.Reader, dst []io.Writer, ref *reference, columns int) error {
 	var hashes []hash.Hash
 	var outputs []io.Writer
