@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Info } from "@lucide/svelte";
+  import TermLink from "../learn/TermLink.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import { ancestryRows, lineageOptions, percent, reportedTree, supportsLineage } from "../../guided/ancestry.ts";
@@ -306,7 +308,22 @@
     </dl>
   {/if}
   <div class="summary-head">
-    <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
+    <div class="ancestry-heading">
+      <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
+      {#if proportions && rows.length}
+        <span class="ancestry-info">
+          <TermLink mode="tooltip" term="admixture">
+            <Info size={16} aria-hidden="true" />
+            <span class="visually-hidden">{message("next.ui.routes.personAncestry.ancestry-proportions")}</span>
+            {#snippet definitionContent()}
+              <strong>{message("next.ui.routes.personAncestry.not-an-ethnicity")}</strong>
+              {message("next.ui.routes.personAncestry.these-are-shares-of-reference-populations")}
+              {proportions.file.name}.
+            {/snippet}
+          </TermLink>
+        </span>
+      {/if}
+    </div>
     {#if savedOnly && proportions}
       <a class="ui-button" data-size="small" href={jobHref(proportions.job.id)}>
         {message("next.personAncestry.viewResult")}
@@ -365,16 +382,6 @@
           </li>
         {/each}
       </ul>
-      <details class="summary-details">
-        <summary>{text.details}</summary>
-        <div class="summary-details-body">
-          <small>
-            <strong>{message("next.ui.routes.personAncestry.not-an-ethnicity")}</strong>
-            {message("next.ui.routes.personAncestry.these-are-shares-of-reference-populations")}
-            {proportions.file.name}.
-          </small>
-        </div>
-      </details>
     {:else if ancestryLoading}
       <div class="skeleton-ancestry-bar" aria-hidden="true">
         <span style:flex-grow={46}></span>
@@ -429,6 +436,18 @@
     align-items: center;
     gap: 8px;
     margin: var(--section-gap) 0 var(--section-heading-gap);
+  }
+  .ancestry-heading {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  .ancestry-info :global(button.term-link) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
   }
   .summary-actions {
     display: flex;
