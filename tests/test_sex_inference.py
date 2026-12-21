@@ -930,7 +930,8 @@ def test_2105_dense_gvcf_blocks_do_not_hide_sex_chromosome_evidence(
     [
         ("A", "A", "Male"),
         ("AG", "--", "Female"),
-        ("AG", None, "Unknown"),
+        ("AG", None, "Female"),
+        ("AA", None, "Unknown"),
         ("AA", "--", "Unknown"),
     ],
 )
