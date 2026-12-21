@@ -39,6 +39,7 @@ type classicToolsListKey struct {
 type classicToolsListEntry struct {
 	sourcePath string
 	stdout     string
+	storage    toolsStorageMemo
 }
 
 type classicToolsListFlight struct {
@@ -56,12 +57,15 @@ type classicToolsListCache struct {
 	entries map[classicToolsListKey]*classicToolsListEntry
 	order   []classicToolsListKey
 	flights map[classicToolsListKey]*classicToolsListFlight
+	// walkStorage measures the Tools storage fact for a cached output; tests replace it.
+	walkStorage func(stdout []byte) (string, error)
 }
 
 func newClassicToolsListCache() *classicToolsListCache {
 	return &classicToolsListCache{
-		entries: make(map[classicToolsListKey]*classicToolsListEntry),
-		flights: make(map[classicToolsListKey]*classicToolsListFlight),
+		entries:     make(map[classicToolsListKey]*classicToolsListEntry),
+		flights:     make(map[classicToolsListKey]*classicToolsListFlight),
+		walkStorage: classic.ToolsListStorage,
 	}
 }
 
@@ -80,7 +84,8 @@ type classicToolsListRun func() (sourcePath, stdout string, cacheable bool, err 
 
 // get returns the cached output for the key keyFn builds, joins a run under way for it,
 // or starts one (always, when refresh is set). Only a run that finished under the same
-// epoch and is still the newest for its key is kept.
+// epoch and is still the newest for its key is kept. Its storage walk starts in the
+// background, so the Tools table seldom waits for it.
 func (c *classicToolsListCache) get(
 	ctx context.Context,
 	keyFn func(epoch uint64) classicToolsListKey,
@@ -119,13 +124,18 @@ func (c *classicToolsListCache) get(
 		entry := &classicToolsListEntry{sourcePath: sourcePath, stdout: stdout}
 		fl.entry = entry
 		c.mu.Lock()
+		stored := false
 		if c.flights[key] == fl {
 			delete(c.flights, key)
 			if cacheable && c.epoch == epoch {
 				c.store(key, entry)
+				stored = true
 			}
 		}
 		c.mu.Unlock()
+		if stored {
+			entry.storage.start(c.walkStorage, []byte(stdout))
+		}
 	}()
 	return waitClassicToolsListFlight(ctx, fl)
 }
@@ -147,6 +157,69 @@ func waitClassicToolsListFlight(ctx context.Context, fl *classicToolsListFlight)
 		return fl.entry, fl.err
 	case <-ctx.Done():
 		return nil, &auth.HTTPError{Status: 503, Message: "Request cancelled.", Code: "cancelled"}
+	}
+}
+
+// toolsStorageMemo runs one Tools storage walk for a cached `tools list` output and keeps
+// its result. A walk that fails or panics is forgotten, so the next caller walks again.
+type toolsStorageMemo struct {
+	mu   sync.Mutex
+	walk *toolsStorageWalk
+}
+
+type toolsStorageWalk struct {
+	done  chan struct{}
+	value string
+	ok    bool
+}
+
+func (m *toolsStorageMemo) start(walk func(stdout []byte) (string, error), stdout []byte) *toolsStorageWalk {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.walk != nil {
+		return m.walk
+	}
+	w := &toolsStorageWalk{done: make(chan struct{})}
+	m.walk = w
+	go func() {
+		defer close(w.done)
+		defer func() {
+			if recover() != nil {
+				m.forget(w)
+			}
+		}()
+		value, err := walk(stdout)
+		if err != nil {
+			m.forget(w)
+			return
+		}
+		w.value, w.ok = value, true
+	}()
+	return w
+}
+
+func (m *toolsStorageMemo) forget(w *toolsStorageWalk) {
+	m.mu.Lock()
+	if m.walk == w {
+		m.walk = nil
+	}
+	m.mu.Unlock()
+}
+
+// toolsStorage returns the items transform's storage source for entry: the shared walk's
+// result, or a walk of its own when the shared one failed.
+func (c *classicToolsListCache) toolsStorage(ctx context.Context, entry *classicToolsListEntry) classic.ToolsStorageFunc {
+	return func(tools []map[string]any) string {
+		w := entry.storage.start(c.walkStorage, []byte(entry.stdout))
+		select {
+		case <-w.done:
+			if w.ok {
+				return w.value
+			}
+		case <-ctx.Done():
+			return ""
+		}
+		return classic.ToolsStorage(tools)
 	}
 }
 
@@ -253,7 +326,7 @@ func (s *Server) classicToolsListPayload(
 	if err != nil {
 		return nil, err
 	}
-	return classic.ApplyTransform(entry.sourcePath, spec.Transform.Module, spec.Transform.Export, []byte(entry.stdout))
+	return classic.ApplyTransformWithToolsStorage(entry.sourcePath, spec.Transform.Module, spec.Transform.Export, []byte(entry.stdout), s.classicToolsList.toolsStorage(ctx, entry))
 }
 
 // runClassicToolsListCommand runs the data source as handleDataSource does, including the
