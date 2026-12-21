@@ -14,7 +14,15 @@
   } from "./problem-report-open.ts";
   import { settingsText as t } from "./strings.ts";
 
-  let { settings }: { settings: DesktopSettings } = $props();
+  let {
+    settings,
+    initialDescription = "",
+    onDraftChange,
+  }: {
+    settings: DesktopSettings;
+    initialDescription?: string;
+    onDraftChange?: (dirty: boolean) => void;
+  } = $props();
   type Draft = { id: string; title: string; description: string | null; diagnostics: string; shortened: boolean };
 
   const { localDesktop, remote } = desktopLocation();
@@ -22,7 +30,9 @@
   const consentId = $props.id();
   let lastFailed = $state(false);
   let title = $state("");
-  let description = $state("");
+  // Initial route context is ordinary editable text, never an extra payload field.
+  // svelte-ignore state_referenced_locally
+  let description = $state(initialDescription);
   let logLines = $state<number>();
   let linkLimit = $state<number>();
   let draft = $state<Draft>();
@@ -42,6 +52,20 @@
   let previewButton: HTMLButtonElement | undefined = $state();
   let previewField: HTMLTextAreaElement | undefined = $state();
   let confirmBox: HTMLDivElement | undefined = $state();
+
+  $effect(() => {
+    onDraftChange?.(
+      Boolean(
+        !opened &&
+        (title.trim() ||
+          description.trim() !== initialDescription.trim() ||
+          lastFailed ||
+          logLines !== undefined ||
+          linkLimit !== undefined ||
+          draft)
+      )
+    );
+  });
 
   function clear() {
     draft = undefined;

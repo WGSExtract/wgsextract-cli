@@ -102,6 +102,7 @@ function resetBundleClientState() {
     state.libraryHideRows.clear();
     state.librarySorts.clear();
     state.setupExpanded = null;
+    state.storageSummaryRequested = false;
     state.terminalCopyFeedback = false;
     state.uiSwitchError = undefined;
     clearDataSourceCache();

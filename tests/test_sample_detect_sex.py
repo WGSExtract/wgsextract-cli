@@ -11,7 +11,13 @@ import pytest
 
 from wgsextract_cli import api
 from wgsextract_cli.core.paths import stat_identity_time_ns
-from wgsextract_cli.core.sample_workspace import FACTS, WORKSPACE_FILE, SampleWorkspace
+from wgsextract_cli.core.quick_sex import file_sex
+from wgsextract_cli.core.sample_workspace import (
+    FACTS,
+    SCHEMA_ID,
+    WORKSPACE_FILE,
+    SampleWorkspace,
+)
 from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.server import coverage_results
 from wgsextract_cli.server import library as server_library
@@ -42,6 +48,49 @@ def _write_microarray_raw(path: Path, *, male: bool) -> Path:
         lines.append(f"rsy{idx}\tY\t{pos}\t{gt}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def test_file_sex_recomputes_version_8_microarray_fact(tmp_path: Path) -> None:
+    raw = tmp_path / "microarray.txt"
+    raw.write_text(
+        "\n".join(
+            [
+                "# reference human assembly build 37",
+                "# rsid\tchromosome\tposition\tgenotype",
+                *(f"rsx{i}\tX\t{3_000_000 + i}\tAA" for i in range(100)),
+                *(
+                    f"rsy{i}\tY\t{3_000_000 + i}\t{'A' if i < 25 else '--'}"
+                    for i in range(100)
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    fingerprint = file_fingerprint(raw)
+    assert fingerprint is not None
+    workspace = SampleWorkspace(tmp_path)
+    workspace.path.write_text(
+        f'schema = "{SCHEMA_ID}"\n'
+        f'[detected."{raw.name}"]\n'
+        f'fingerprint = "{fingerprint}"\n'
+        f'[detected."{raw.name}".sex]\n'
+        'value = "Male"\n'
+        'method = "microarray sex-chromosome markers"\n'
+        'confidence = "medium"\n'
+        "version = 8\n"
+        'by = "wgsextract 0.1"\n'
+        'at = "2026-01-01T00:00:00+00:00"\n',
+        encoding="utf-8",
+    )
+
+    effective, observed = file_sex(raw, workspace=SampleWorkspace(tmp_path))
+
+    assert effective.value == "Unknown"
+    assert observed is not None and observed.value == "Unknown"
+    assert not effective.supported
+    assert file_fingerprint(raw) == fingerprint
+    assert SampleWorkspace(tmp_path).detected("sex", raw) is None
 
 
 def _signature_for(path: Path) -> dict[str, int | str]:

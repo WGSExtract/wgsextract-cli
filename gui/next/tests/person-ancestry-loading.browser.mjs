@@ -302,6 +302,7 @@ async function measurePersonCards(page) {
   return page.evaluate(() => {
     const lineage = document.querySelector("dl.lineage");
     const ancestry = document.querySelector(".ancestry-body");
+    const ancestryHeading = document.querySelector(".ancestry-heading");
     const coverage = document.querySelector("#person-coverage");
     const rect = (el) => {
       if (!el) return null;
@@ -314,6 +315,7 @@ async function measurePersonCards(page) {
     return {
       lineage: rect(lineage),
       ancestry: rect(ancestry),
+      ancestryHeading: rect(ancestryHeading),
       coverage: rect(coverage),
       lineageColumns,
       lineageBusy: lineage?.getAttribute("aria-busy") ?? null,
@@ -388,6 +390,8 @@ describe("Person page loading stability", () => {
         const afterLoad = await measurePersonCards(page);
         assert.equal(afterLoad.lineageBusy, null, "Expected Lineage aria-busy cleared after load");
         assert.equal(afterLoad.ancestryBusy, null, "Expected Ancestral Roots aria-busy cleared after load");
+        // #2907 ann-9aeca16a: the loaded tooltip target must not grow the heading.
+        assert.equal(afterLoad.ancestryHeading.height, during.ancestryHeading.height);
 
         const lineageShift = Math.abs(afterLoad.lineage.height - during.lineage.height);
         const ancestryShift = Math.abs(afterLoad.ancestry.height - during.ancestry.height);

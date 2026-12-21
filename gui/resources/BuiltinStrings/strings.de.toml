@@ -4104,7 +4104,6 @@
 "next.personPhoto.choose" = "Foto auswählen…"  # i18n-source-hash:e6271cb5
 "next.personPhoto.cropInstructions" = "Ziehen Sie das Bild in den Kreis. Nutzen Sie den Regler, das Mausrad oder die Pfeiltasten."  # i18n-source-hash:bd7b1793
 "next.personPhoto.cropStageLabel" = "Ausschnittsbereich des Fotos. Zum Verschieben ziehen oder Pfeiltasten verwenden."  # i18n-source-hash:28f33205
-"next.personPhoto.edit" = "Foto bearbeiten…"  # i18n-source-hash:18c35fc2
 "next.personPhoto.heicUnsupported" = "Dieser Browser kann keine HEIC/HEIF-Fotos anzeigen, daher werden stattdessen Initialen angezeigt. Wählen Sie ein JPEG-, PNG- oder WebP-Foto, um hier ein Bild anzuzeigen."  # i18n-source-hash:be8d55e8
 "next.personPhoto.loadFailed" = "Das aktuelle Foto konnte nicht geladen werden. Versuchen Sie es erneut."  # i18n-source-hash:da0b836d
 "next.personPhoto.loading" = "Foto wird geladen…"  # i18n-source-hash:3bfd9db4
@@ -4304,6 +4303,7 @@
 "next.referenceReadiness.genomeUnindexed" = "Installiert, aber die Indexdateien fehlen."  # i18n-source-hash:de9141c9
 "next.references.aadr" = "AADR v66.p1 SNP-Panels (HO, 1240K, 2M)"  # i18n-source-hash:6e3a1e88
 "next.references.action" = "Aktion"  # i18n-source-hash:97c89a4d
+"next.references.actionsFor" = "Aktionen für %{name}"  # i18n-source-hash:fd531094
 "next.references.activeTransfers" = "Aktive Downloads"  # i18n-source-hash:91cd970d
 "next.references.aligner" = "Aligner für %{name}"  # i18n-source-hash:d59db651
 "next.references.allBuilds" = "Alle Builds"  # i18n-source-hash:99fef0d3
@@ -4324,9 +4324,9 @@
 "next.references.browseDatasets" = "Datensätze durchsuchen"  # i18n-source-hash:dae107b5
 "next.references.build" = "Genom-Build"  # i18n-source-hash:bbd80cf7
 "next.references.buildFor" = "Build für %{name}"  # i18n-source-hash:d21c6068
-"next.references.buildLabel.hg18" = "NCBI36"  # i18n-ignore
-"next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
-"next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
+"next.references.buildLabel.hg18" = "Build 36"  # i18n-ignore
+"next.references.buildLabel.hg19" = "Build 37"  # i18n-ignore
+"next.references.buildLabel.hg38" = "Build 38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
 "next.references.builds" = "Verschiedene Builds nummerieren Positionen unterschiedlich: GRCh37 (2009), GRCh38 (2013) und T2T-CHM13. Referenzmodelle desselben Builds können unterschiedliche Decoys und alternative Sequenzen enthalten. Ein anderes Modell desselben Builds funktioniert nicht für ein CRAM."  # i18n-source-hash:40c13d65
 "next.references.bulk" = "%{label} prüfen …"  # i18n-source-hash:4b814176
@@ -4337,6 +4337,7 @@
 "next.references.catalogNote" = "Downloadgrößen sind Schätzungen, sofern verfügbar. Dateien und Indizes können mehr Speicherplatz belegen."  # i18n-source-hash:7d2e3d8f
 "next.references.check" = "Testgenom prüfen"  # i18n-source-hash:27f77c23
 "next.references.checkFailed" = "Die Prüfung konnte nicht gestartet werden. Aktualisieren Sie die Liste und versuchen Sie es erneut."  # i18n-source-hash:c425cb41
+"next.references.checking" = "Überprüfung…"  # i18n-source-hash:820d6004
 "next.references.checks" = "Kontrollen und Indizes"  # i18n-source-hash:af62739c
 "next.references.chooseFolder" = "Bibliotheksordner in den Einstellungen ändern"  # i18n-source-hash:2db7cef1
 "next.references.classic" = "Offene Klassiker"  # i18n-source-hash:8c7bdf4e
@@ -4366,6 +4367,7 @@
 "next.references.downloadSize" = "Download %{size}"  # i18n-ignore
 "next.references.downloadWith" = "Download explizit mit"  # i18n-source-hash:aa0d92f0
 "next.references.empty" = "In dieser Bibliothek sind keine Referenzgenome installiert."  # i18n-source-hash:ab413682
+"next.references.emptyData" = "Keine Referenzdaten aufgeführt."  # i18n-source-hash:01adf23a
 "next.references.engine" = "Programm"  # i18n-source-hash:c1f65ddb
 "next.references.exactUnknown" = "Genaue Referenz nicht überprüft"  # i18n-source-hash:c5991ee1
 "next.references.exampleFiles.one" = "%{count}-Datei"  # i18n-source-hash:765010c6
@@ -4520,6 +4522,7 @@
 "next.references.showPaths" = "Pfade anzeigen"  # i18n-source-hash:6a3ad335
 "next.references.size" = "Größe"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Unbekannt"  # i18n-source-hash:bc7819b3
+"next.references.someInstalled" = "Teilweise installiert"  # i18n-source-hash:fb93cdb9
 "next.references.species" = "Spezies"  # i18n-source-hash:83a72388
 "next.references.startDownload" = "Zulassen und Herunterladen"  # i18n-source-hash:c74ccce2
 "next.references.startRefused" = "Der Download wurde nicht gestartet. Überprüfen Sie es erneut, bevor Sie es versuchen."  # i18n-source-hash:7c7c325c
@@ -4529,7 +4532,7 @@
 "next.references.status.incomplete" = "Teilweiser Download"  # i18n-source-hash:9cc31890
 "next.references.status.installed" = "Installiert"  # i18n-source-hash:7bb4405c
 "next.references.status.missing" = "nicht installiert"  # i18n-source-hash:1aab9f18
-"next.references.status.unindexed" = "Bedarfsindex"  # i18n-source-hash:640d8259
+"next.references.status.unindexed" = "Indizes erforderlich"  # i18n-source-hash:e54353ab
 "next.references.status.unknown" = "Nicht geprüft"  # i18n-source-hash:22705e73
 "next.references.stopFailed" = "Der Download ließ sich nicht stoppen. Prüfen Sie den Status unter Aufträge."  # i18n-source-hash:bed09e6c
 "next.references.stopTransfer" = "Diesen Download stoppen?"  # i18n-source-hash:d6cf0254
@@ -4563,6 +4566,7 @@
 "next.references.verify" = "%{name} prüfen"  # i18n-source-hash:444666b0
 "next.references.verifyAction" = "Prüfen"  # i18n-source-hash:dda6ac27
 "next.references.versionPair" = "%{installed} installiert · %{available} verfügbar"  # i18n-source-hash:20176986
+"next.references.view" = "Ansicht"  # i18n-source-hash:69bd4ef9
 "next.references.viewerDataIntro" = "Genbereiche ermöglichen den direkten Sprung zu einem Gen, und Zytobänder beschriften Regionen auf dem Chromosom. Die Pfade unten sind relativ zu Ihrer konfigurierten Referenzbibliothek."  # i18n-source-hash:fd23ee36
 "next.references.viewerDataPrivacy" = "Die Daten für die ACMG-Annotation sind separat. Abfragen bei gnomAD und SpliceAI erfordern für jeden Lauf eine eigene Zustimmung, da sie Variantenpositionen an Google Cloud Storage und Ensembl senden."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Ansicht"  # i18n-source-hash:dbad9f12
@@ -4845,6 +4849,9 @@
 "next.settings.reportAttachImage" = "Bild anhängen"  # i18n-source-hash:92c6d901
 "next.settings.reportCaptureScreen" = "Bildschirm aufnehmen"  # i18n-source-hash:22eb5d7c
 "next.settings.reportCapturingScreen" = "Aufnahme läuft…"  # i18n-source-hash:d8f2a939
+"next.settings.reportDiscard" = "Entwurf verwerfen"  # i18n-source-hash:3a09ce0d
+"next.settings.reportDiscardTitle" = "Diesen ungesendeten Bericht verwerfen?"  # i18n-source-hash:a04eff0c
+"next.settings.reportKeepEditing" = "Weiter bearbeiten"  # i18n-source-hash:d4d9e382
 "next.settings.reportOpenDraftLink" = "Entwurf auf GitHub öffnen"  # i18n-source-hash:ca94e12a
 "next.settings.reportOpenExpired" = "Diese Berichtsvorschau ist abgelaufen, bevor sie geöffnet wurde. Aktualisieren Sie den Bericht für einen neuen Entwurf oder kopieren Sie den Berichtstext und öffnen Sie GitHub manuell."  # i18n-source-hash:924dc3c6
 "next.settings.reportOpenFallback" = "Der Entwurf konnte nicht automatisch geöffnet werden. Kopieren Sie den Berichtstext und öffnen Sie manuell ein neues GitHub-Issue."  # i18n-source-hash:a333e9a7
@@ -4853,6 +4860,7 @@
 "next.settings.reportOpenNetworkLink" = "Netzwerkeinstellungen öffnen"  # i18n-source-hash:9d5b4f58
 "next.settings.reportOpenNewIssueLink" = "Neues Issue auf GitHub öffnen"  # i18n-source-hash:77fd5d03
 "next.settings.reportOpenNewTabFallback" = "Falls sich der Entwurf nicht in einem neuen Tab geöffnet hat, öffnen Sie ihn hier."  # i18n-source-hash:925c4569
+"next.settings.reportPageContext" = "Seite: `%{page}`"  # i18n-source-hash:700394b3
 "next.settings.reportPageIntro" = "Erstellen Sie einen geschwärzten Diagnosebericht und optionale Screenshots, bevor Sie ein GitHub-Issue öffnen. Nichts wird automatisch hochgeladen."  # i18n-source-hash:eb4078b2
 "next.settings.reportPasteHint" = "Sie können einen Screenshot auch überall auf dieser Seite einfügen (Strg+V / Cmd+V). Bis zu %{max} Bilder (PNG, JPEG oder WebP, max. %{maxSize} pro Bild)."  # i18n-source-hash:9947f54b
 "next.settings.reportPreview" = "Redacted Report Preview"  # i18n-source-hash:a329aa05
@@ -4864,10 +4872,14 @@
 "next.settings.reportScreenshotErrorLimit" = "Sie können bis zu %{max} Screenshots anhängen."  # i18n-source-hash:4233aaf0
 "next.settings.reportScreenshotErrorSize" = "Jeder Screenshot darf höchstens %{maxSize} groß sein."  # i18n-source-hash:9902e130
 "next.settings.reportScreenshotErrorType" = "Es werden nur PNG-, JPEG- und WebP-Bilder unterstützt."  # i18n-source-hash:c58211db
+"next.settings.reportScreenshotNext" = "Nächster Screenshot"  # i18n-source-hash:ea23b3e8
 "next.settings.reportScreenshotPreviewAlt" = "Screenshot-Vorschau: %{name}"  # i18n-source-hash:36895798
+"next.settings.reportScreenshotPrevious" = "Vorheriger Screenshot"  # i18n-source-hash:0cd6661b
 "next.settings.reportScreenshotRemove" = "Entfernen"  # i18n-source-hash:e963907d
 "next.settings.reportScreenshotRemoveLabel" = "%{name} entfernen"  # i18n-source-hash:9009b203
+"next.settings.reportScreenshotRetake" = "Screenshot erneut aufnehmen"  # i18n-source-hash:66a777a2
 "next.settings.reportScreenshotSave" = "Als PNG speichern"  # i18n-source-hash:14543945
+"next.settings.reportScreenshotView" = "Screenshot ansehen: %{name}"  # i18n-source-hash:35735238
 "next.settings.reportScreenshots" = "Screenshots (optional)"  # i18n-ignore
 "next.settings.reportScreenshotsPrivacy" = "Screenshots bleiben auf diesem Computer und werden niemals automatisch hochgeladen. Prüfen Sie jedes Bild auf Namen oder persönliche Angaben und fügen Sie es nach dem Öffnen des Entwurfs per Einfügen (Strg+V / Cmd+V) oder Ziehen in das GitHub-Issue-Formular ein."  # i18n-source-hash:93a177bf
 "next.settings.restartRoots" = "Ordneränderungen wurden gespeichert. Sobald laufende Aufträge abgeschlossen sind, wählen Sie „Jetzt anwenden“ oder starten Sie WGS Extract neu."  # i18n-source-hash:058f8fca
@@ -4917,6 +4929,7 @@
 "next.settings.toolsAll" = "Alle"  # i18n-source-hash:6a720856
 "next.settings.toolsFound" = "%{found} von %{total} erforderlichen Programmen gefunden."  # i18n-source-hash:6bf6e4fe
 "next.settings.toolsHelp" = "Erforderliche und optionale Programme für Analysen."  # i18n-source-hash:bacc37b2
+"next.settings.toolsLastChecked" = "Zuletzt geprüft: %{time}"  # i18n-source-hash:7d42c79a
 "next.settings.toolsNoMatches" = "Keine Programme entsprechen diesem Filter."  # i18n-source-hash:295bf74d
 "next.settings.toolsNotInstalled" = "Nicht installiert"  # i18n-source-hash:1aab9f18
 "next.settings.toolsUnavailable" = " Überprüfen Sie diese fehlenden oder nicht nutzbaren Programme: %{names}."  # i18n-source-hash:f3bf632b
@@ -4938,16 +4951,17 @@
 "next.settings.useTypeSettingsHelp" = "Einige optionale Drittanbieter-Programme und Referenzdatensätze sind nur für private oder akademische Nutzung lizenziert. Dies ist Ihre eigene Angabe, bleibt auf diesem Computer und wirkt sofort."  # i18n-source-hash:db341e11
 "next.settings.workspace" = "Ihr Dateiordner"  # i18n-source-hash:f741c126
 "next.settings.workspaceHelp" = "Einstellungen, Meine Genome, Referenzbibliotheken und temporäre Dateien. Beim Verschieben dieses Ordners werden die enthaltenen Ordner mitverschoben."  # i18n-source-hash:e9d9c22a
-"next.shell.aboutAppVersion" = "App-Version"  # i18n-source-hash:0e25be38
+"next.shell.aboutAppVersion" = "Desktop-App"  # i18n-source-hash:f7a44c6b
 "next.shell.aboutAppVersionDev" = "%{version} (Entwicklung)"  # i18n-source-hash:290b4be0
-"next.shell.aboutBundleVersion" = "Paketversion"  # i18n-source-hash:e03af119
-"next.shell.aboutCliVersion" = "CLI-Version"  # i18n-source-hash:9d377be4
+"next.shell.aboutCliVersion" = "Kommandozeile"  # i18n-source-hash:f6fe35e2
 "next.shell.aboutCopyVersions" = "Versionen kopieren"  # i18n-source-hash:a9856a78
-"next.shell.aboutLicense" = "MIT-Lizenz"  # i18n-source-hash:1268d843
+"next.shell.aboutDaemonVersion" = "Hintergrunddienst"  # i18n-source-hash:7048f675
+"next.shell.aboutLicense" = "Freie, quelloffene Software unter der Lizenz GPL-3.0-or-later. Der Code der Desktop-Oberfläche ist auch unter der MIT-Lizenz verfügbar."  # i18n-source-hash:1aa41aba
+"next.shell.aboutNotices" = "Hinweise"  # i18n-source-hash:e94865d4
 "next.shell.aboutSource" = "Quelle:"  # i18n-source-hash:61bd4dc6
 "next.shell.aboutTitle" = "Über WGS Extract"  # i18n-source-hash:bd72c7aa
 "next.shell.aboutVersion" = "Version %{version}"  # i18n-ignore
-"next.shell.aboutVersionUnavailable" = "Nicht verfügbar"  # i18n-source-hash:d1a17af1
+"next.shell.aboutVersionDetails" = "Versionsdetails"  # i18n-source-hash:7745193a
 "next.shell.aboutVersionsCopied" = "Versionen kopiert."  # i18n-source-hash:63ad8622
 "next.shell.aboutVersionsCopyFailed" = "Versionen konnten nicht kopiert werden. Markieren und kopieren Sie stattdessen die Versionsangaben."  # i18n-source-hash:04b33b0b
 "next.shell.actions" = "Aktionen"  # i18n-source-hash:c3cd636a
@@ -5045,7 +5059,7 @@
 "next.shell.dropFiles" = "Drop-Dateien oder einen Ordner hier"  # i18n-source-hash:d3884dfc
 "next.shell.dropHelp" = "Dateien bleiben dort, wo sie sind. Wählen Sie sie aus einem erlaubten Ordner."  # i18n-source-hash:3dee096d
 "next.shell.droppedHelp" = "Bestätigen Sie die Dateien in einem zulässigen Ordner unten. Ein Drop kann keinen Zugriff auf neue Ordner gewähren."  # i18n-source-hash:10176e5c
-"next.shell.editPerson" = "Umbenennung, Notizen, Entfernen"  # i18n-source-hash:4baeb336
+"next.shell.editPerson" = "Name und Details bearbeiten…"  # i18n-source-hash:0d5e9823
 "next.shell.estimateDepth" = "Geschätzte Abdeckung"  # i18n-source-hash:3397be56
 "next.shell.failed" = "Konnte die Bibliothek nicht laden."  # i18n-source-hash:0f7b6d11
 "next.shell.file" = "Datei"  # i18n-source-hash:2c3cafa4
@@ -5132,13 +5146,13 @@
 "next.shell.people" = "Personen"  # i18n-source-hash:b37554f6
 "next.shell.peopleCount.one" = "%{count} Person"  # i18n-source-hash:ea1ece31
 "next.shell.peopleCount.other" = "%{count} Personen"  # i18n-source-hash:1db8320b
-"next.shell.personEditHelp" = "Wenn man eine Person entfernt, werden ihre Dateien nicht mehr zugewiesen. Genomdateien und Ergebnisse bleiben dort, wo sie sind."  # i18n-source-hash:30537dc1
 "next.shell.personFolder" = "Ordner:"  # i18n-source-hash:57cb579c
 "next.shell.personName" = "Name der neuen Person"  # i18n-source-hash:10289172
 "next.shell.personNoFiles" = "Keine aufgelisteten Dateien für diese Person."  # i18n-source-hash:0c837388
 "next.shell.personRemoved" = "Aus der Bibliothek entfernt. Die Dateien wurden nicht berührt."  # i18n-source-hash:dd3bc1d1
 "next.shell.personRepairFile" = "%{name} %{kind}"  # i18n-source-hash:ab4c6dc7
 "next.shell.personSaved" = "Gerettet"  # i18n-source-hash:c0ae8f6e
+"next.shell.personSettings" = "Personeneinstellungen"  # i18n-source-hash:977e009b
 "next.shell.personUnavailable" = "Diese Person ist in der Bibliothek nicht verfügbar."  # i18n-source-hash:f7f1c671
 "next.shell.possibleVariantSources.named" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek von %{person} erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek derselben Person erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:2a348181
@@ -6341,6 +6355,7 @@
 "next.ui.routes.libraryEmpty.try-an-example" = "Versuchen Sie ein Beispiel"  # i18n-source-hash:7a6b6b95
 "next.ui.routes.libraryPage.of-genome-files" = "Genom-Dateien"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Antragsformular"  # i18n-source-hash:4b484541
+"next.ui.routes.personAncestry.about-estimates" = "Über diese Abstammungsschätzungen"  # i18n-source-hash:96633022
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Abstammungs- und Abstammungsergebnisse"  # i18n-source-hash:32567e3d
 "next.ui.routes.personAncestry.ancestry-proportions" = "Ancestral Roots (ein Admixture-Rechner)"  # i18n-source-hash:15012464
 "next.ui.routes.personAncestry.check-saved-results-again" = "Gespeicherte Ergebnisse erneut überprüfen"  # i18n-source-hash:390282bf
@@ -6365,7 +6380,6 @@
 "next.ui.routes.personResults.result" = "Ergebnis"  # i18n-source-hash:5faa59d4
 "next.ui.routes.personResults.what" = "Was"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Wann"  # i18n-source-hash:769bb19e
-"next.ui.routes.personSex.adjust-sample-sex" = "Probengeschlecht anpassen…"  # i18n-source-hash:d08656e4
 "next.ui.routes.personSex.correct-sample-sex" = "Probengeschlecht korrigieren"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.determine-failed" = "Das Probengeschlecht konnte nicht bestimmt werden."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "Das Probengeschlecht ließ sich aus dieser Datei nicht bestimmen."  # i18n-source-hash:79f0d56c
@@ -6374,6 +6388,7 @@
 "next.ui.routes.personSex.redetermine-sample-sex" = "Probengeschlecht neu bestimmen"  # i18n-source-hash:ee524c41
 "next.ui.routes.personSex.sample-sex" = "Geschlecht der Probe:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-source" = "Quelle für Probengeschlecht"  # i18n-source-hash:01b94dee
+"next.ui.routes.personSex.sex-label" = "Geschlecht:"  # i18n-source-hash:e5af0395
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Eine fehlende Seite ist nicht dasselbe wie ein Referenzaufruf. Verwenden Sie die Anrufe, wo vorhanden; Konvertieren, Neuausrichten und Aufrufen von Varianten aus Lesevorgängen erfordert ein BAM oder CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Analysen verwenden %{file}; behalten Sie diese Reads für eine mögliche Neuausrichtung."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "Die meisten Analysen brauchen diese Reads zuerst als alignierte BAM- oder CRAM-Datei."  # i18n-source-hash:91683394

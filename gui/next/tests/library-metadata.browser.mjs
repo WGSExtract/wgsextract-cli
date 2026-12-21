@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
 
 async function runConcurrent(promises) {
@@ -370,13 +371,13 @@ test(
     assert.equal(await page.getByText("First tested 2020", { exact: false }).count(), 0);
 
     // 1. Edit first_tested metadata in LibraryDialog.
-    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    await choosePersonAction(page, "Edit name and details…");
     const dialog = page.getByRole("dialog");
     assert.equal(await dialog.getByLabel("First tested").inputValue(), "2020");
     await dialog.getByLabel("First tested").fill("2021-06");
     await dialog.getByRole("button", { name: "Done" }).click();
     await dialog.waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    await choosePersonAction(page, "Edit name and details…");
     assert.equal(await dialog.getByLabel("First tested").inputValue(), "2021-06");
     await dialog.getByRole("button", { name: "Done" }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -430,9 +431,8 @@ test(
     await page.locator(".source-files > li").filter({ hasText: "alice_calls.vcf.gz" }).waitFor({ state: "detached" });
 
     // 5. Remove person with separate explicit confirmed deletion of generated outputs.
-    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    await choosePersonAction(page, "Remove from library…");
     const removeDialog = page.getByRole("dialog");
-    await removeDialog.getByRole("button", { name: "Remove from library…" }).click();
     await removeDialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
 
     const deleteToggle = removeDialog.getByLabel("Also delete 1 generated output file");
@@ -507,9 +507,8 @@ test(
           await page.goto(`${url}${personRoute}`);
           // A person whose shared genome-config.toml can't be read carries a warning.
           await page.getByText("This person’s genome-config.toml can’t be read.", { exact: false }).waitFor();
-          await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+          await choosePersonAction(page, "Remove from library…");
           const dialog = page.getByRole("dialog");
-          await dialog.getByRole("button", { name: "Remove from library…" }).click();
           const toggle = dialog.getByLabel("Also delete 1 generated output file");
           assert.equal(await toggle.isDisabled(), true);
           assert.equal(await toggle.isChecked(), false);

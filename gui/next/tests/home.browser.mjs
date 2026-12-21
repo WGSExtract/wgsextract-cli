@@ -7,6 +7,7 @@ import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
+import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
 import { withPausedPollClock } from "./poll-clock.mjs";
 
@@ -2686,7 +2687,7 @@ test(
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
     await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.getByRole("listitem").getByText("2 GB", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-    assert.equal(await page.getByRole("button", { name: "Rename, notes, remove" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Person settings", exact: true }).count(), 0);
     people.length = 0;
     await page.goto(`${url}/next/`);
     await page.reload();
@@ -3173,6 +3174,12 @@ test("#1992: library exposes readiness and person pages show only known results"
     "Coverage sits above Files, like the other person sections"
   );
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
+  // #2907 ann-0da03122 keeps person sequencing details collapsed until requested.
+  const sequencingDetails = coverage.locator("details").filter({ hasText: "Sequencing details" });
+  assert.equal(await sequencingDetails.evaluate((details) => details.open), false);
+  assert.equal(await coverage.getByText("GRCh38 · hs38", { exact: true }).isVisible(), false); // locator-guard: dynamic — fixture-derived reference label
+  await sequencingDetails.locator("summary").click();
+  assert.equal(await sequencingDetails.evaluate((details) => details.open), true);
   await coverage.getByText("GRCh38 · hs38", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   await page
     .getByRole("row")
@@ -3684,7 +3691,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   const second = await browser.newPage();
   await page.goto(`${url}${personPage}`);
   await second.goto(`${url}${personPage}`);
-  const edit = (tab) => tab.getByRole("button", { name: "Rename, notes, remove" }).click();
+  const edit = (tab) => choosePersonAction(tab, "Edit name and details…");
   const dialog = page.getByRole("dialog");
   await edit(page);
   await dialog.getByLabel("Name", { exact: true }).fill("Stale name");
@@ -3706,15 +3713,30 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await mkdir(reviewOutput, { recursive: true });
   await page.screenshot({ path: `${reviewOutput}/person-edit-light.png`, animations: "disabled" });
 
-  await dialog.getByRole("button", { name: "Remove from library…" }).click();
-  await dialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const waitForPersonSettingsFocus = () =>
+    page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Person settings");
+  await waitForPersonSettingsFocus();
+  await edit(page);
+  await dialog.getByLabel("Name", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
+  await waitForPersonSettingsFocus();
+  await choosePersonAction(page, "Remove from library…");
+  const removeHeading = dialog.getByRole("heading", { name: "Remove this person from the library?", exact: true });
+  await removeHeading.waitFor();
+  assert.equal(await removeHeading.evaluate((heading) => heading === document.activeElement), true);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await waitForPersonSettingsFocus();
+  await choosePersonAction(page, "Remove from library…");
+  await removeHeading.waitFor();
+  assert.equal(await removeHeading.evaluate((heading) => heading === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await waitForPersonSettingsFocus();
   await page.getByRole("heading", { name: "Current name" }).waitFor(); // locator-guard: dynamic — fixture person name
   await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-  await edit(page);
-  await dialog.getByRole("button", { name: "Remove from library…" }).click();
+  await choosePersonAction(page, "Remove from library…");
   await page.screenshot({ path: `${reviewOutput}/person-remove-dark.png`, animations: "disabled" });
   await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
@@ -3773,7 +3795,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   }
   const second = await browser.newPage();
   await second.goto(`${url}${personPage}`);
-  await second.getByRole("button", { name: "Rename, notes, remove" }).click();
+  await choosePersonAction(second, "Edit name and details…");
   await second.getByRole("dialog").getByLabel("Note").fill("An edit from another tab");
   await second.getByRole("button", { name: "Done" }).click();
   await second.getByRole("dialog").waitFor({ state: "hidden" });

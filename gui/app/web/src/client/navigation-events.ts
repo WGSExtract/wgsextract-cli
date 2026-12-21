@@ -5,7 +5,7 @@ import { installGlobalBundleLoadHandler, loadBundleFromPicker, type Bootstrap } 
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { runningJobControls } from "./job-controls.js";
-import { clearDataSourceCache, clearFileStateCache, cancelSetup, openBundleWorkspace, persistBundleState, retryActionPrecheck, retryDataSource, runSetup } from "./operations.js";
+import { clearDataSourceCache, clearFileStateCache, cancelSetup, openBundleWorkspace, persistBundleState, requestStorageSummary, retryActionPrecheck, retryDataSource, runSetup } from "./operations.js";
 import { currentSetupContextRevision } from "./operations-setup.js";
 import { captureBundleToken, isBundleTokenCurrent, persistSectionExpansion, type BundleToken } from "./operations-state.js";
 import { clearSelection } from "./field-selection.js";
@@ -48,6 +48,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             dismissSetupPrompt();
         },
         "[data-open-bundle-workspace]": () => openBundleWorkspace(),
+        "[data-storage-summary-check]": () => requestStorageSummary(),
         "[data-allow-folder-add]": async () => { await addAllowedFolder(); },
         "[data-allow-folder-remove]": async (button) => { await removeAllowedFolder(requiredDataset(button, "allowFolderRemove")); },
         "[data-allow-folder-apply]": async () => { await applyAllowedFolders(); },

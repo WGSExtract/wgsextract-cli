@@ -12,7 +12,8 @@ without adding public aliases or changing command behavior. The historical
 | --- | --- |
 | Reads | `commands/reads/align.py`, `realign.py`, `basecall.py`, `pet.py`, `files.py`, `fastq.py`, `fastq_sets.py`, `_merge.py`, `_ubam.py` |
 | Workflow | `commands/workflow/run.py`, `_results.py`, `_sample.py`, `_types.py`, `_workflows.py` |
-| Tools | `commands/tools/manage.py`, `_status.py` |
+| Tools | `commands/tools/manage.py`, `_status.py`, `needs.py` |
+| Data resources | `commands/data_resources/vep.py`, `vep_rs_cache.py`, `acmg_data.py`, `cytobands.py`, `gtex.py`, `regulatory.py`, `recheck.py` |
 | Library | `commands/library/manage.py`, `facts.py`, `examples.py`, `mini_genome.py` |
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
@@ -62,6 +63,24 @@ The report CLI and `api.report` facades retain their existing invocations,
 parameter types and behavior. The ONNX CLI and `api.call` / `api.tools` facades
 also retain their invocations and parameter types; ARM64 platform selection
 tracks both task runners and their shared support module.
+
+## Tools readiness and dataset release rechecks (part 24)
+
+`commands/tools/needs.py` owns `tools needs` and its checked-command parsing
+and configuration helpers. `commands/data_resources/recheck.py` owns the
+`data recheck` runner. These implementations formerly lived under `commands/ref/`
+but do not manage reference genomes. Their core reference-readiness and release
+comparison mechanics remain shared, without duplication.
+
+The two former modules retain only import-only pickle lookups for their moved
+functions. CLI registration, API runner imports, data dispatch and command
+readiness use the task-owned implementations. Direct test imports and dependency
+guards follow the real bindings. Former-path pickle identities and round-trips,
+tracked consumer references (including dotted-string monkeypatches) and literal
+selector paths are covered by the move tests. Runtime annotations, function-local
+imports, tool arguments, CLI/help output and public declarations are unchanged.
+This slice does not alter the library examples or bigWig annotation moves in
+parts 22–23.
 
 ## Split private parameter declarations
 
@@ -204,7 +223,8 @@ moves.
 | [`core_commands.py`](../src/wgsextract_cli/commands/ref/core_commands.py), [`dense_sa.py`](../src/wgsextract_cli/commands/ref/dense_sa.py) | Own reference FASTA index/check/list operations and optional dense suffix-array indexing. Listing also reports related annotation availability. | Retain reference task runners and their reference-processing helpers; no duplicate indexing or download implementation. |
 | [`library_commands.py`](../src/wgsextract_cli/commands/ref/library_commands.py) | Remaining concrete runners accept data get/check/remove parameters for AADR, ancestry, Somalier, lineage trees, imputation, yBrowse, gene maps, annotation resources, bootstrap and microarray targets. `_delete` and `_run_downloader` support those dataset operations. | Dataset implementations remain a later split into `commands/data_resources/`. Former genome functions and CLI handlers are import-only pickle lookups from `genomes.py`; they are not active dispatch targets. The shared `_library` resolver also has one definition in `genomes.py`, reused by dataset runners. |
 | [`managed_resources.py`](../src/wgsextract_cli/commands/ref/managed_resources.py), [`status.py`](../src/wgsextract_cli/commands/ref/status.py) | Inventory, byte accounting, bootstrap/annotation verification and status building report the shared reference library. `status.py` exposes both reference and data status builders. | Retain shared support for this slice. A later data-status split must keep the shared library reporting and verification mechanics rather than copy them. |
-| `mini_genome.py`, `needs.py`, `recheck.py` | Their parameter types and runners implement `library examples --test-genome`, `tools needs` and `data recheck`, respectively. | Task-owned runners remain later moves to library, tools and data-resource modules; their core download/readiness/release helpers are shared support, not reference-genome runners. |
+| `mini_genome.py` | Its parameter types and runners implement `library examples --test-genome`. | Task-owned runners remain a later move to library modules; core download helpers are shared support, not reference-genome runners. |
+| `needs.py`, `recheck.py` | Contain only former-definition imports from `commands/tools/` and `commands/data_resources/`, respectively, completed in part 24. | Retain pickle compatibility lookups, not task implementations. |
 | `acmg_data.py`, `cytobands.py`, `gtex.py`, `regulatory.py` | Contain only former-definition imports from `commands/data_resources/`, completed in part 16. | Retain pickle compatibility lookups, not dataset implementations. |
 | [`__init__.py`](../src/wgsextract_cli/commands/ref/__init__.py) | Empty initializer, with no runtime imports or registration. | Retain the lightweight task package; this slice adds no package initializer. |
 

@@ -114,18 +114,20 @@
       "op": "ref/check",
       "dependsOn": ["download-hg19"],
       "actions": [
+        { "type": "click", "role": "button", "name": "Actions for hg19" },
         {
           "type": "click",
-          "role": "button",
+          "role": "menuitem",
           "name": "Verify hg19",
           "request": {
             "path": "/api/next/references/check",
             "body": { "file": "hg19.fa.gz", "action": "verify" }
           }
         },
+        { "type": "click", "role": "button", "name": "Actions for hg19" },
         {
           "type": "click",
-          "role": "button",
+          "role": "menuitem",
           "name": "Count N bases in hg19",
           "request": {
             "path": "/api/next/references/check",

@@ -59,7 +59,7 @@ _FAMILY_TOOLS = {
 def inspect_command(argv: list[str]) -> Report:
     """The readiness of the command line ``argv``."""
     from wgsextract_cli.cli.argv import config_path_from_argv
-    from wgsextract_cli.commands.ref.needs import command_config, parse_command_line
+    from wgsextract_cli.commands.tools.needs import command_config, parse_command_line
     from wgsextract_cli.core import sample_workspace
     from wgsextract_cli.core.results import redact_argv
 

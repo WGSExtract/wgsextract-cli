@@ -1201,6 +1201,68 @@ def test_2836_deepvariant_runners_keep_runtime_parameter_bindings() -> None:
     ("old_module", "new_module", "name"),
     [
         (
+            "wgsextract_cli.commands.ref.needs",
+            "wgsextract_cli.commands.tools.needs",
+            "command_config",
+        ),
+        (
+            "wgsextract_cli.commands.ref.needs",
+            "wgsextract_cli.commands.tools.needs",
+            "_with_config",
+        ),
+        (
+            "wgsextract_cli.commands.ref.needs",
+            "wgsextract_cli.commands.tools.needs",
+            "check_command",
+        ),
+        (
+            "wgsextract_cli.commands.ref.needs",
+            "wgsextract_cli.commands.tools.needs",
+            "_missing_tool",
+        ),
+        (
+            "wgsextract_cli.commands.ref.needs",
+            "wgsextract_cli.commands.tools.needs",
+            "parse_command",
+        ),
+        (
+            "wgsextract_cli.commands.ref.needs",
+            "wgsextract_cli.commands.tools.needs",
+            "parse_command_line",
+        ),
+        (
+            "wgsextract_cli.commands.ref.needs",
+            "wgsextract_cli.commands.tools.needs",
+            "run_needs",
+        ),
+        (
+            "wgsextract_cli.commands.ref.recheck",
+            "wgsextract_cli.commands.data_resources.recheck",
+            "run_recheck",
+        ),
+    ],
+)
+def test_2836_former_needs_recheck_definition_pickles_resolve_and_round_trip(
+    old_module: str, new_module: str, name: str
+) -> None:
+    from wgsextract_cli.commands.data_resources import recheck
+    from wgsextract_cli.commands.tools import needs
+
+    modules = {
+        "wgsextract_cli.commands.tools.needs": needs,
+        "wgsextract_cli.commands.data_resources.recheck": recheck,
+    }
+    moved = getattr(modules[new_module], name)
+    legacy = pickle.loads(("c" + old_module + "\n" + name + "\n.").encode())
+    assert legacy is moved
+    assert moved.__module__ == new_module
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    ("old_module", "new_module", "name"),
+    [
+        (
             "wgsextract_cli.commands.vcf.contig_calling",
             "wgsextract_cli.commands.call.contig_calling",
             "_cram_contigs",

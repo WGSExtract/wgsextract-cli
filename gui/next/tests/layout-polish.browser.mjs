@@ -237,7 +237,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     await assertMainFits(page);
   });
 
-  test("Reference data and genomes right-align Size and Action columns and sort build pills canonically", async (t) => {
+  test("Reference data and genomes align compact actions and list builds canonically", async (t) => {
     const page = await openPage(t, { viewport: { width: 1500, height: 920 } });
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -329,21 +329,10 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       `Expected Action header end-aligned: ${JSON.stringify(actionHeader)}`
     );
 
-    // 2. Canonical build pill order (GRCh37 -> GRCh38) on Gene maps, Microarray targets, VEP cache, ClinVar, gnomAD.
+    // Build labels retain canonical coordinate order without a badge for each build.
     for (const rowPattern of [/Gene maps/, /Microarray targets/, /VEP cache/, /ClinVar/, /gnomAD allele frequencies/]) {
       const row = dataTable.getByRole("row", { name: rowPattern });
-      const pills = await row.locator("td.build-cell .tag").evaluateAll((tags) =>
-        tags.map((el) => ({
-          text: el.textContent?.trim(),
-          y: Math.round(el.getBoundingClientRect().y),
-        }))
-      );
-      assert.deepEqual(
-        pills.map((item) => item.text),
-        ["GRCh37", "GRCh38"],
-        `Expected canonical GRCh37 -> GRCh38 pills for ${rowPattern}`
-      );
-      assert.equal(pills[0].y, pills[1].y, `Build pills must remain single-line for ${rowPattern}`);
+      assert.equal(await row.locator("td.build-cell .build-label").innerText(), "Build 37 · Build 38");
     }
 
     // 3. Size cells right-aligned + tabular-nums, vertical-align: top, and Action primary+secondary rows right-aligned.
@@ -352,7 +341,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       const sizeCell = tr.querySelector("td.num");
       const actionCell = tr.querySelector("td[data-actions]");
       const primary = actionCell?.querySelector(".action-primary");
-      const secondary = actionCell?.querySelector(".action-secondary");
+      const menuTrigger = actionCell?.querySelector(".action-menu > summary");
       const actionStyle = actionCell ? globalThis.getComputedStyle(actionCell) : null;
       const sizeStyle = sizeCell ? globalThis.getComputedStyle(sizeCell) : null;
       const cellRect = actionCell?.getBoundingClientRect();
@@ -361,10 +350,8 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       const primaryRight = primaryBtns.length
         ? Math.max(...primaryBtns.map((el) => el.getBoundingClientRect().right))
         : 0;
-      const secondaryBtns = secondary ? [...secondary.querySelectorAll("button")] : [];
-      const secondaryRight = secondaryBtns.length
-        ? Math.max(...secondaryBtns.map((el) => el.getBoundingClientRect().right))
-        : 0;
+      const menuRect = menuTrigger?.getBoundingClientRect();
+      const primaryRect = primary?.getBoundingClientRect();
       return {
         sizeAlign: sizeStyle?.textAlign,
         sizeTabular: sizeStyle?.fontVariantNumeric,
@@ -375,7 +362,10 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
         cellMid: cellRect ? cellRect.left + cellRect.width / 2 : 0,
         padRight,
         primaryRight,
-        secondaryRight,
+        primaryBottom: primaryRect?.bottom ?? 0,
+        menuTop: menuRect?.top ?? 0,
+        menuLeft: menuRect?.left ?? 0,
+        menuRight: menuRect?.right ?? 0,
       };
     });
     assert.ok(isEndAligned(gnomadMetrics.sizeAlign), `Expected Size td end-aligned, got ${gnomadMetrics.sizeAlign}`);
@@ -384,16 +374,18 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.equal(gnomadMetrics.actionVAlign, "top");
     assert.ok(isEndAligned(gnomadMetrics.actionAlign));
     assert.ok(
-      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.primaryRight) <= 4,
-      `Expected gnomAD primary action row flush right: ${JSON.stringify(gnomadMetrics)}`
+      gnomadMetrics.primaryRight <= gnomadMetrics.menuLeft || gnomadMetrics.primaryBottom <= gnomadMetrics.menuTop,
+      `Primary action precedes the row menu: ${JSON.stringify(gnomadMetrics)}`
     );
     assert.ok(
-      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.secondaryRight) <= 4,
-      `Expected gnomAD secondary action row flush right: ${JSON.stringify(gnomadMetrics)}`
+      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.menuRight) <= 4,
+      `Expected gnomAD row menu flush right: ${JSON.stringify(gnomadMetrics)}`
     );
+    assert.equal(await gnomadRow.getByRole("menuitem").count(), 0, "Maintenance actions stay collapsed");
+    await gnomadRow.getByRole("button", { name: "Actions for gnomAD allele frequencies" }).click();
 
     // 3b. Removal confirmation <dialog> inside a right-aligned action cell stays start-aligned (buttons end-aligned).
-    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
+    await gnomadRow.getByRole("menuitem", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
     const removeDialog = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" }); // locator-guard: dynamic — composed reference name and release
     await removeDialog.waitFor();
     const dialogMetrics = await removeDialog.evaluate((dialog) => {
@@ -462,7 +454,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.ok(
       Math.abs(genomeActionMetrics.cellRight - genomeActionMetrics.padRight - genomeActionMetrics.btnRight) <= 4
     );
-    assert.ok(genomeActionMetrics.btnMid > genomeActionMetrics.cellMid);
+    assert.ok(genomeActionMetrics.btnMid >= genomeActionMetrics.cellMid - 1);
 
     await assertMainFits(page);
   });
@@ -779,6 +771,81 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     );
     await assertMainFits(page);
   });
+
+  for (const width of [1440, 390]) {
+    test(`Genome viewer landing shares Reference genomes heading position and content gutters at ${width}px (#2907)`, async (t) => {
+      const page = await openPage(t, { viewport: { width, height: 900 } });
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "test-shell";
+      });
+      let files = [
+        {
+          id: "a".repeat(64),
+          name: "sample.cram",
+          location: "/fixtures/sample.cram",
+          kind: "CRAM",
+          build: "GRCh38",
+          size_bytes: 2_000_000,
+          status: "ready",
+        },
+      ];
+      await page.route("**/v1/library*", (route) =>
+        route.fulfill({ json: { version: "1", people: [], unassigned: files } })
+      );
+      await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+      await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+
+      await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: { viewerStrings: {} } } }));
+      await page.goto(`${sharedUrl}/next/references/genomes`);
+      await page.getByRole("heading", { level: 1, name: "Reference genomes", exact: true }).waitFor();
+      const reference = await page.locator(".page .heading").boundingBox();
+      const referenceTitle = await page.getByRole("heading", { level: 1 }).boundingBox();
+
+      await page.goto(`${sharedUrl}/next/viewer`);
+      await page.getByRole("button", { name: "Open sample.cram in genome viewer" }).waitFor(); // locator-guard: dynamic — fixture filename
+      const heading = await page.locator(".page .heading").boundingBox();
+      const title = await page.getByRole("heading", { level: 1 }).boundingBox();
+      const tracks = await page.locator(".track-list").boundingBox();
+      assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
+      assert.ok(Math.abs(title.y - referenceTitle.y) <= 1, "Landing title must use inventory page top padding");
+      assert.ok(Math.abs(title.x - referenceTitle.x) <= 1, "Landing title must use inventory centering and gutter");
+      assert.ok(Math.abs(heading.width - reference.width) <= 1, "Landing heading must span inventory content");
+      assert.ok(Math.abs(tracks.x - reference.x) <= 1, "Tracks must align with inventory left gutter");
+      assert.ok(Math.abs(tracks.width - reference.width) <= 1, "Tracks must span inventory content gutters");
+      const sources = page.locator(".source-choices");
+      await sources.locator("details.manual-files").waitFor();
+      assert.equal(
+        await sources.locator(":scope > details").count(),
+        2,
+        "Manual and remote remain separate disclosures"
+      );
+      const sourceBox = await sources.boundingBox();
+      assert.ok(sourceBox.y + sourceBox.height <= tracks.y, "Source choices must precede Library tracks");
+      assert.equal(await page.locator(".track-list.sheet-rows .sheet-row").count(), 1);
+      await assertMainFits(page);
+
+      files = [];
+      await page.reload();
+      const empty = page.locator("section[aria-labelledby='viewer-tracks'] > p");
+      await empty.waitFor();
+      assert.equal(await empty.evaluate((element) => element.closest(".sheet") === null), true);
+      await assertMainFits(page);
+
+      await page.route("**/api/manifest", (route) => route.fulfill({ status: 503, json: {} }));
+      await page.reload();
+      const failure = page.locator('.source-choices > p[role="alert"]');
+      await failure.waitFor();
+      const padding = await failure.evaluate((el) =>
+        Number.parseFloat(globalThis.getComputedStyle(el).paddingInlineStart)
+      );
+      assert.ok(padding >= 12, "Viewer label failure must have sheet padding");
+      const divider = await page
+        .locator(".source-choices > details")
+        .evaluate((el) => globalThis.getComputedStyle(el).borderBlockStartWidth);
+      assert.equal(divider, "1px", "Remote source must have a divider after the failure");
+      await assertMainFits(page);
+    });
+  }
 
   test("Genome viewer How to read it renders as a full-width two-column card on 1920px and stacks cleanly on 390px", async (t) => {
     const page = await openPage(t, { viewport: { width: 1920, height: 1080 } });

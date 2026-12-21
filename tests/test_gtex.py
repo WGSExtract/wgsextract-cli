@@ -32,7 +32,7 @@ from tests.server_helpers import _serve
 from tests.vcf_annotation_helpers import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.commands.annotate.gtex import grch38_reference
-from wgsextract_cli.commands.ref.needs import check_command
+from wgsextract_cli.commands.tools.needs import check_command
 from wgsextract_cli.core import (
     execution_context,
     gtex_data,

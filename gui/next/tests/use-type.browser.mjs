@@ -396,7 +396,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           .getByRole("row")
           .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
         await caddRow.getByText("Couldn’t load your intended use. Check Settings before continuing.").waitFor();
-        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
+        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
 
         const clinvarRow = dataTable
           .getByRole("row")
@@ -494,7 +494,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
         const caddRow = dataTable
           .getByRole("row")
           .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
-        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
 
         // 2. Trigger a settings refresh that fails (HTTP 500) while cached settings still hold personal.
         await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
@@ -512,7 +512,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           .getByRole("link", { name: "Reference data" })
           .click();
         await caddRow.getByText("Couldn’t load your intended use. Check Settings before continuing.").waitFor();
-        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
+        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
         const clinvarRow = dataTable
           .getByRole("row")
           .filter({ has: page.getByRole("rowheader", { name: "ClinVar", exact: true }) });
@@ -556,7 +556,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           .getByRole("navigation", { name: "WGS Extract" })
           .getByRole("link", { name: "Reference data" })
           .click();
-        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
         await page
           .getByRole("navigation", { name: "WGS Extract" })
           .getByRole("link", { name: "Installed programs" })
@@ -642,7 +642,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           .getByRole("table", { name: "Reference data" })
           .getByRole("row")
           .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
-        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
+        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
 
         // Clicking Personal repairs the invalid setting and unlocks CADD immediately in-app.
         await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
@@ -656,7 +656,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
           .getByRole("navigation", { name: "WGS Extract" })
           .getByRole("link", { name: "Reference data" })
           .click();
-        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+        assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
       });
     }
   );
@@ -997,7 +997,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
               .getByRole("row")
               .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
             await caddRow.getByText("Unavailable for commercial use.").waitFor();
-            assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
+            assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), true); // locator-guard: dynamic — composed reference name and build
             // Actionable licence terms link opens through desktop /api/docs/open with zero direct outbound fetches.
             const caddTermsBtn = caddRow.getByRole("button", { name: "https://cadd.gs.washington.edu/license" }); // locator-guard: dynamic — policy licence URL
             const docResponsePromise = page.waitForResponse((response) => response.url().endsWith("/api/docs/open"));
@@ -1084,7 +1084,10 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
               .filter({ has: page.getByRole("rowheader", { name: "CADD", exact: true }) });
             await caddPersonal.waitFor();
             assert.equal(await caddPersonal.getByText("Unavailable for commercial use.").count(), 0);
-            assert.equal(await caddPersonal.getByRole("button", { name: "Install CADD · GRCh38" }).isDisabled(), false); // locator-guard: dynamic — composed reference name and build
+            assert.equal(
+              await caddPersonal.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), // locator-guard: dynamic — fixture-derived name, path or reference build label
+              false
+            );
 
             // Revisit Installed programs in-app -> Dorado install enabled!
             await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();
