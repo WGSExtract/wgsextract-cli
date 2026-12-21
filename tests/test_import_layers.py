@@ -344,7 +344,7 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
             "wgsextract_cli.commands._vep_rs_cache",
             "wgsextract_cli.commands.data_resources.vep_rs_cache",
             "wgsextract_cli.commands.health",
-            "wgsextract_cli.commands.ref.library_commands",
+            "wgsextract_cli.commands.data_resources.datasets",
             "wgsextract_cli.commands.ref.genomes",
             "wgsextract_cli.commands.ref.status",
         },

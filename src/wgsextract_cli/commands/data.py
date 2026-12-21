@@ -22,6 +22,7 @@ from wgsextract_cli.commands.data_resources import (
 from wgsextract_cli.commands.data_resources import (
     cytobands as ref_cytobands,
 )
+from wgsextract_cli.commands.data_resources import datasets
 from wgsextract_cli.commands.data_resources import (
     gtex as ref_gtex,
 )
@@ -34,7 +35,6 @@ from wgsextract_cli.commands.data_resources.vep import (
     run_vep_verify,
 )
 from wgsextract_cli.commands.ref import (
-    library_commands,
     managed_resources,
 )
 from wgsextract_cli.commands.ref import (
@@ -240,35 +240,35 @@ def run_data_get(params: DataGetParams) -> None:
     if ds == "vep":
         run_vep_download(params)
     elif ds == "bootstrap":
-        library_commands.run_bootstrap(params)
+        datasets.run_bootstrap(params)
     elif ds == "aadr":
-        library_commands.run_aadr(params)
+        datasets.run_aadr(params)
     elif ds == "acmg-data":
         ref_acmg_data.run_acmg_data(params)
     elif ds == "alphamissense":
-        library_commands.run_alphamissense(params)
+        datasets.run_alphamissense(params)
     elif ds == "ancestry":
-        library_commands.run_ancestry_reference(params)
+        datasets.run_ancestry_reference(params)
     elif ds == "cadd":
-        library_commands.run_cadd(params)
+        datasets.run_cadd(params)
     elif ds == "clinvar":
-        library_commands.run_clinvar(params)
+        datasets.run_clinvar(params)
     elif ds == "cytobands":
         ref_cytobands.run_cytobands(params, download=True)
     elif ds == "dbsnp":
-        library_commands.run_dbsnp(params)
+        datasets.run_dbsnp(params)
     elif ds == "gene-map":
-        library_commands.run_gene_map(params)
+        datasets.run_gene_map(params)
     elif ds == "gerp":
-        library_commands.run_gerp(params)
+        datasets.run_gerp(params)
     elif ds == "gnomad":
-        library_commands.run_gnomad(params, download=True)
+        datasets.run_gnomad(params, download=True)
     elif ds == "gnomad-sv":
-        library_commands.run_gnomad_sv(params)
+        datasets.run_gnomad_sv(params)
     elif ds == "gtex":
         ref_gtex.run_gtex(params, download=True)
     elif ds == "haplogrep":
-        library_commands.run_haplogrep_reference(params)
+        datasets.run_haplogrep_reference(params)
     elif ds == "mitoleaf":
         from wgsextract_cli.core.mitoleaf import CREDIT, ensure_table
 
@@ -276,25 +276,25 @@ def run_data_get(params: DataGetParams) -> None:
         current_result().add_output(str(path), "reference_resource")
         human_output(CREDIT)
     elif ds == "imputation":
-        library_commands.run_imputation(params)
+        datasets.run_imputation(params)
     elif ds == "microarray-targets":
-        library_commands.run_microarray_targets(params)
+        datasets.run_microarray_targets(params)
     elif ds == "pharmgkb":
-        library_commands.run_pharmgkb(params)
+        datasets.run_pharmgkb(params)
     elif ds == "phylop":
-        library_commands.run_phylop(params)
+        datasets.run_phylop(params)
     elif ds == "regulatory":
         ref_regulatory.run_regulatory(params)
     elif ds == "revel":
-        library_commands.run_revel(params)
+        datasets.run_revel(params)
     elif ds == "somalier":
-        library_commands.run_somalier(params)
+        datasets.run_somalier(params)
     elif ds == "spliceai":
-        library_commands.run_spliceai(params)
+        datasets.run_spliceai(params)
     elif ds == "ybrowse":
-        library_commands.run_ybrowse(params)
+        datasets.run_ybrowse(params)
     elif ds == "yleaf":
-        library_commands.run_yleaf_reference(params)
+        datasets.run_yleaf_reference(params)
     else:
         raise UsageError(f"Unknown dataset: {ds!r}.")
 
@@ -318,7 +318,7 @@ def run_data_check(params: DataCheckParams) -> None:
         return
     if ds == "gnomad" and params.build is None and params.release is not None:
         # Preserve offline build/verification check of gnomAD when --build is omitted.
-        library_commands.check_gnomad(params)
+        datasets.check_gnomad(params)
         return
     library = resolve_status_library(params.ref)
     build = params.build if params.build is not None else "hg38"
@@ -347,7 +347,7 @@ def run_data_remove(params: DataRemoveParams) -> None:
     elif ds == "regulatory":
         ref_regulatory.remove_regulatory(params)
     else:
-        library_commands.remove_library_dataset(params)
+        datasets.remove_library_dataset(params)
 
 
 _cli_data_list = cli_handler(DataListParams, run_data_list)

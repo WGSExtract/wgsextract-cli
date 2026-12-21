@@ -4820,3 +4820,211 @@ def test_2836_bigwig_scores_guard_rejects_dotted_monkeypatch_target(
                 lambda *args, **kwargs: b"tests/bigwig_scores_consumer.py\0",
             )
             test_2836_bigwig_scores_consumers_use_annotation_module()
+
+
+def test_2836_library_commands_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/ref/library_commands.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {(node.level, node.module) for node in imports} == {
+        (0, "wgsextract_cli.commands.data_resources.datasets"),
+        (1, "genomes"),
+    }
+    assert {
+        alias.name for node in imports if node.level == 0 for alias in node.names
+    } == {
+        "_DataOp",
+        "run_aadr",
+        "run_somalier",
+        "run_ancestry_reference",
+        "run_yleaf_reference",
+        "run_haplogrep_reference",
+        "run_gnomad_sv",
+        "_delete",
+        "run_imputation",
+        "run_ybrowse",
+        "_record_ybrowse_snapshot",
+        "run_gene_map",
+        "_download_gene_maps",
+        "_delete_gene_maps",
+        "_run_downloader",
+        "run_clinvar",
+        "run_dbsnp",
+        "run_revel",
+        "run_phylop",
+        "run_gnomad",
+        "_delete_resource",
+        "run_spliceai",
+        "run_alphamissense",
+        "run_pharmgkb",
+        "run_cadd",
+        "run_gerp",
+        "run_bootstrap",
+        "run_microarray_targets",
+        "check_gnomad",
+        "remove_library_dataset",
+    }
+
+
+def _library_commands_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.ref"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "library_commands" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "ref"
+                )
+            elif module == former_package + ".library_commands":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".library_commands":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "library_commands":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_library_commands_consumers_use_data_module() -> None:
+    compatibility_paths = {
+        "docs/internal-command-modules.md",
+        "src/wgsextract_cli/commands/ref/library_commands.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.ref.library_commands",
+        b"wgsextract_cli/commands/ref/library_commands.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"library_commands" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _library_commands_former_imports(text, relative), relative
+            if relative == "tests/test_command_renames.py":
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(reference not in text for reference in retired_references), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .library_commands import run_aadr",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from . import library_commands as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.ref import library_commands as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.ref.library_commands as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import ref as former\nformer.library_commands.run_aadr",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.ref as former\nformer.library_commands.run_aadr",
+        ),
+    ],
+)
+def test_2836_library_commands_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _library_commands_former_imports(text.encode(), relative)
+
+
+def test_2836_library_commands_import_guard_accepts_data_and_reference_modules() -> (
+    None
+):
+    text = b"from wgsextract_cli.commands.data_resources import datasets\nfrom wgsextract_cli.commands.ref import genomes as helpers"
+    assert not _library_commands_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/library_commands_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.ref.library_commands.download_gnomad", downloader)',
+        ),
+        (
+            "paths.lock",
+            b"wgsextract_cli.commands.ref.library_commands:run_aadr",
+        ),
+        (
+            "paths.lock",
+            b"src/wgsextract_cli/commands/ref/library_commands.py",
+        ),
+    ],
+)
+def test_2836_library_commands_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text,
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_library_commands_consumers_use_data_module()
