@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { assertMainFits, launchBrowser, waitForLayoutSettled } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -176,14 +177,23 @@ test(
       await dialog.getByRole("button", { name: "Close", exact: true }).evaluate((el) => el === document.activeElement),
       true
     );
-    await dialog.getByRole("button", { name: "Next screenshot" }).click();
+    await dialog.getByRole("button", { name: "Next screenshot" }).focus();
+    await page.keyboard.press("Enter");
     const second = page.getByRole("dialog", { name: "second.png", exact: true });
     await second.waitFor();
     assert.equal(
       await second.locator("img").getAttribute("src"),
       await page.locator(".screenshot-thumb").nth(1).getAttribute("src")
     );
-    await second.getByRole("button", { name: "Previous screenshot" }).click();
+    assert.equal(
+      await second.getByRole("button", { name: "Previous screenshot" }).evaluate((el) => el === document.activeElement),
+      true
+    );
+    await page.keyboard.press("Enter");
+    assert.equal(
+      await dialog.getByRole("button", { name: "Next screenshot" }).evaluate((el) => el === document.activeElement),
+      true
+    );
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
@@ -205,7 +215,9 @@ test(
         assert.ok(
           bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 800
         );
-        await page.screenshot({ path: `../../out/2907s/viewer-${width}-${theme}.png` });
+        await page.screenshot({
+          path: fileURLToPath(new URL(`../../../out/2907s/viewer-${width}-${theme}.png`, import.meta.url)),
+        });
       }
     }
     await dialog.getByRole("button", { name: "Close", exact: true }).click();

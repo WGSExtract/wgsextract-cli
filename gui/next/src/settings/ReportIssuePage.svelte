@@ -68,6 +68,14 @@
     viewerThumbnail?.focus();
   }
 
+  async function moveScreenshot(offset: number) {
+    viewedId = screenshots[viewedIndex + offset]?.id;
+    await tick();
+    if (viewedIndex === 0 || viewedIndex === screenshots.length - 1) {
+      viewer.querySelector<HTMLButtonElement>(".viewer-navigation button:not(:disabled)")?.focus();
+    }
+  }
+
   function viewerKeydown(event: KeyboardEvent) {
     if (event.key !== "Tab") return;
     const buttons = [...viewer.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
@@ -397,12 +405,7 @@
     <img class="viewer-image" src={viewedShot.objectUrl} alt={t.reportScreenshotPreviewAlt(viewedShot.name)} />
     {#if screenshots.length > 1}
       <div class="viewer-navigation">
-        <button
-          class="ui-button"
-          type="button"
-          disabled={viewedIndex <= 0}
-          onclick={() => (viewedId = screenshots[viewedIndex - 1]?.id)}
-        >
+        <button class="ui-button" type="button" disabled={viewedIndex <= 0} onclick={() => void moveScreenshot(-1)}>
           <ChevronLeft size={18} aria-hidden="true" />{message("next.settings.reportScreenshotPrevious")}
         </button>
         <span aria-live="polite">{viewedIndex + 1} / {screenshots.length}</span>
@@ -410,7 +413,7 @@
           class="ui-button"
           type="button"
           disabled={viewedIndex >= screenshots.length - 1}
-          onclick={() => (viewedId = screenshots[viewedIndex + 1]?.id)}
+          onclick={() => void moveScreenshot(1)}
         >
           {message("next.settings.reportScreenshotNext")}<ChevronRight size={18} aria-hidden="true" />
         </button>
@@ -491,6 +494,9 @@
     justify-content: space-between;
     gap: var(--sp-3);
     flex-shrink: 0;
+  }
+  .viewer-navigation span {
+    white-space: nowrap;
   }
   .viewer-heading h2 {
     margin: 0;
