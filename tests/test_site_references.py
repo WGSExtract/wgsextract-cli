@@ -89,10 +89,22 @@ def test_2871_all_previous_urls_resolve(
     # Fixed inventory from the last two-site build, independent of the redirect map.
     write_site(tmp_path, site_pages.items())
     assert (tmp_path / "all-pages.html").is_file()
+    # Both published dFASTA URLs must lead to their cFASTA replacements (#2884).
+    old_guide = tmp_path / "docs/diploid-consensus-fasta.html"
+    assert 'content="0; url=consensus-fasta.html"' in old_guide.read_text(
+        encoding="utf-8"
+    )
+    assert (
+        '<tr id="command-consensus-cfasta">\n'
+        '<td id="command-consensus-dfasta"><code>consensus cfasta</code>'
+        in site_pages["reference/certification.html"]
+    )
+    previous = (ROOT / "tests/fixtures/site_urls_2871.txt").read_text(encoding="utf-8")
     for url in (
-        (ROOT / "tests/fixtures/site_urls_2871.txt")
-        .read_text(encoding="utf-8")
-        .splitlines()
+        *previous.splitlines(),
+        "docs/consensus-fasta.html",
+        "commands/consensus-cfasta.html",
+        "reference/certification.html#command-consensus-cfasta",
     ):
         name, _, anchor = url.partition("#")
         path = tmp_path / name

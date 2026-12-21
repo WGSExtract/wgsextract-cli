@@ -38,6 +38,14 @@ def command_cards(body: str) -> str:
     )
 
 
+def _certification_row(match: re.Match[str]) -> str:
+    command = match[1]
+    slug = command.replace(" ", "-")
+    # Keep pre-cFASTA bookmarks on the renamed command's row (#2884).
+    alias = ' id="command-consensus-dfasta"' if command == "consensus cfasta" else ""
+    return f'<tr id="command-{slug}">\n<td{alias}><code>{command}</code>'
+
+
 def reference_html(output_name: str, root: Path) -> str:
     from markdown_it import MarkdownIt
 
@@ -64,9 +72,7 @@ def reference_html(output_name: str, root: Path) -> str:
     if output_name == "certification.html":
         rendered = re.sub(
             r"<tr>\n<td><code>([a-z0-9 -]+)</code>",
-            lambda match: (
-                f'<tr id="command-{match[1].replace(" ", "-")}">\n<td><code>{match[1]}</code>'
-            ),
+            _certification_row,
             rendered,
         )
     rendered = rendered.replace("<table>", '<div class="table-wrap"><table>').replace(

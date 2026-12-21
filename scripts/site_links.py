@@ -21,6 +21,7 @@ REDIRECTS = {
     "api.html": "reference/api.html",
     "configuration.html": "reference/configuration.html",
     "certification.html": "reference/certification.html",
+    "docs/diploid-consensus-fasta.html": "docs/consensus-fasta.html",
     "app/index.html": "get.html",
     "app/docs.html": "docs.html",
     "app/wgsextract.html": "guides/desktop-app-history.html",
