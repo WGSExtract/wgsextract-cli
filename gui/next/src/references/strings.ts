@@ -8,6 +8,15 @@ export function referenceSize(bytes: number) {
 }
 
 export const referenceText = {
+  get view() {
+    return message("next.references.view");
+  },
+  get someInstalled() {
+    return message("next.references.someInstalled");
+  },
+  get emptyData() {
+    return message("next.references.emptyData");
+  },
   get intro() {
     return message("next.references.intro");
   },

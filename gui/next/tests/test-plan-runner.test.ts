@@ -1923,7 +1923,8 @@ test("executeBrowserStep checks each verify-hg19 click against its own ref/check
   const checks = (bodies: Array<Record<string, unknown>>, lateBody?: Record<string, unknown>) => {
     let clicks = 0;
     return createStepHarness({
-      onClick: (_clicked, harness) => {
+      onClick: (clicked, harness) => {
+        if (!clicked.includes("role=menuitem")) return;
         const body = bodies[clicks];
         clicks += 1;
         if (body) startedJob(harness, "/api/next/references/check", body, `check-${clicks}`);
@@ -2160,7 +2161,8 @@ test("a verify-hg19 click does not pass while its sibling ref/check request is u
   const firstClickSiblings = (second: (pending: PendingPost) => void) => {
     let clicks = 0;
     return createStepHarness({
-      onClick: (_clicked, harness) => {
+      onClick: (clicked, harness) => {
+        if (!clicked.includes("role=menuitem")) return;
         clicks += 1;
         if (clicks === 1) {
           const pending = harness.startPost("/api/next/references/check", { file: "WRONG.fa.gz", action: "verify" });

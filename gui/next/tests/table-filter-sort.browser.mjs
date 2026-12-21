@@ -336,7 +336,9 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
           const genomesTable = page.getByRole("table", { name: "Reference genomes" });
           await genomesTable.waitFor();
           const genomeNames = () =>
-            genomesTable.locator('tbody tr th[scope="row"] .inventory-row-title > span:first-child').allTextContents();
+            genomesTable
+              .locator('tbody tr th[scope="row"]')
+              .evaluateAll((cells) => cells.map((cell) => cell.getAttribute("aria-label")));
           const defaultGenomes = await genomeNames();
           assert.equal(defaultGenomes.length, 4);
 
@@ -417,7 +419,7 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             .getByRole("status")
             .filter({ hasText: `Showing 1 of ${defaultData.length}` })
             .waitFor();
-          assert.deepEqual(await dataNames(), ["dbSNP common rsIDs · GRCh38"]);
+          assert.deepEqual(await dataNames(), ["dbSNP common rsIDs"]);
 
           await dataSearch.fill("no-matching-data");
           await page.getByText("No items match this filter.", { exact: true }).waitFor();
@@ -559,8 +561,8 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             await genomesTable.waitFor();
             const genomeNames = () =>
               genomesTable
-                .locator('tbody tr th[scope="row"] .inventory-row-title > span:first-child')
-                .allTextContents();
+                .locator('tbody tr th[scope="row"]')
+                .evaluateAll((cells) => cells.map((cell) => cell.getAttribute("aria-label")));
             const defaultGenomes = await genomeNames();
 
             assert.equal(await genomesTable.getByRole("columnheader", { name: "Size" }).count(), 1);

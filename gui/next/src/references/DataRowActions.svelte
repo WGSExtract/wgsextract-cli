@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ActionMenu from "../components/ActionMenu.svelte";
   import { untrack } from "svelte";
   import type { Job } from "../jobs/api.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
@@ -75,6 +76,7 @@
   {#each builds as item (item.buildKey)}
     {#if item.state !== "missing"}
       <ResourceAction
+        menuItem
         action="verify"
         variant="quiet"
         copy={r}
@@ -93,20 +95,23 @@
 
 {#snippet multiVerifyRemove(resourceId: ResourceID, name: string, builds: DataBuildState[], present: boolean)}
   {#if present}
-    <div class="action-secondary">
-      {@render multiVerify(resourceId, name, builds)}
-      {#if canRemove}
-        <ResourceAction
-          action="remove"
-          variant="quiet"
-          copy={r}
-          label={name}
-          buttonLabel={removeLabel}
-          selection={{ resource: resourceId, expected: library }}
-          {changed}
-        />
-      {/if}
-    </div>
+    <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+      <div class="action-secondary">
+        {@render multiVerify(resourceId, name, builds)}
+        {#if canRemove}
+          <ResourceAction
+            menuItem
+            action="remove"
+            variant="quiet"
+            copy={r}
+            label={name}
+            buttonLabel={removeLabel}
+            selection={{ resource: resourceId, expected: library }}
+            {changed}
+          />
+        {/if}
+      </div>
+    </ActionMenu>
   {/if}
 {/snippet}
 
@@ -139,17 +144,20 @@
       </div>
     {/if}
     {#if row.state === "installed" || row.state === "update"}
-      <div class="action-secondary">
-        <ResourceAction
-          action="verify"
-          variant="quiet"
-          copy={r}
-          label={row.name}
-          buttonLabel={verifyLabel}
-          selection={{ resource: "bootstrap", expected: library }}
-          {changed}
-        />
-      </div>
+      <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+        <div class="action-secondary">
+          <ResourceAction
+            menuItem
+            action="verify"
+            variant="quiet"
+            copy={r}
+            label={row.name}
+            buttonLabel={verifyLabel}
+            selection={{ resource: "bootstrap", expected: library }}
+            {changed}
+          />
+        </div>
+      </ActionMenu>
     {/if}
   {:else if row.kind === "managed"}
     {@const present = row.builds.some((item) => item.state !== "missing")}
@@ -173,27 +181,15 @@
     {#if row.scope === "multi"}
       {@render multiVerifyRemove(row.resourceId, row.name, row.builds, present)}
     {:else if present}
-      <div class="action-secondary">
-        <ResourceAction
-          action="verify"
-          variant="quiet"
-          copy={r}
-          label={row.name}
-          buttonLabel={verifyLabel}
-          selection={{
-            resource: row.resourceId,
-            expected: library,
-            options: row.buildKey ? { build: row.buildKey } : undefined,
-          }}
-          {changed}
-        />
-        {#if canRemove}
+      <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+        <div class="action-secondary">
           <ResourceAction
-            action="remove"
+            menuItem
+            action="verify"
             variant="quiet"
             copy={r}
             label={row.name}
-            buttonLabel={removeLabel}
+            buttonLabel={verifyLabel}
             selection={{
               resource: row.resourceId,
               expected: library,
@@ -201,8 +197,24 @@
             }}
             {changed}
           />
-        {/if}
-      </div>
+          {#if canRemove}
+            <ResourceAction
+              menuItem
+              action="remove"
+              variant="quiet"
+              copy={r}
+              label={row.name}
+              buttonLabel={removeLabel}
+              selection={{
+                resource: row.resourceId,
+                expected: library,
+                options: row.buildKey ? { build: row.buildKey } : undefined,
+              }}
+              {changed}
+            />
+          {/if}
+        </div>
+      </ActionMenu>
     {/if}
   {:else if row.kind === "ancestry"}
     {#if row.state === "missing"}
@@ -218,28 +230,32 @@
         </button>
       </div>
     {:else}
-      <div class="action-secondary">
-        <ResourceAction
-          action="verify"
-          variant="quiet"
-          copy={r}
-          label={row.name}
-          buttonLabel={verifyLabel}
-          selection={{ resource: "ancestry", expected: library }}
-          {changed}
-        />
-        {#if canRemove}
+      <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+        <div class="action-secondary">
           <ResourceAction
-            action="remove"
+            menuItem
+            action="verify"
             variant="quiet"
             copy={r}
             label={row.name}
-            buttonLabel={removeLabel}
+            buttonLabel={verifyLabel}
             selection={{ resource: "ancestry", expected: library }}
             {changed}
           />
-        {/if}
-      </div>
+          {#if canRemove}
+            <ResourceAction
+              menuItem
+              action="remove"
+              variant="quiet"
+              copy={r}
+              label={row.name}
+              buttonLabel={removeLabel}
+              selection={{ resource: "ancestry", expected: library }}
+              {changed}
+            />
+          {/if}
+        </div>
+      </ActionMenu>
     {/if}
   {:else if row.kind === "vep"}
     {#if row.manageable}
@@ -249,8 +265,6 @@
           <VepCache cache={row.cache} copy={r} {canDownload} {canRemove} {busy} {review} {changed} />
         </div>
       </details>
-    {:else}
-      <span class="action-empty">—</span>
     {/if}
   {:else if row.kind === "annotation" && row.resourceId}
     {@const resourceId = row.resourceId}
@@ -288,28 +302,32 @@
         </button>
       </div>
       {#if buildPresent}
-        <div class="action-secondary">
-          <ResourceAction
-            action="verify"
-            variant="quiet"
-            copy={r}
-            label={targetLabel}
-            buttonLabel={verifyLabel}
-            selection={{ resource: resourceId, expected: library, options: { build: selectedBuild } }}
-            {changed}
-          />
-          {#if canRemove}
+        <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+          <div class="action-secondary">
             <ResourceAction
-              action="remove"
+              menuItem
+              action="verify"
               variant="quiet"
               copy={r}
               label={targetLabel}
-              buttonLabel={removeLabel}
+              buttonLabel={verifyLabel}
               selection={{ resource: resourceId, expected: library, options: { build: selectedBuild } }}
               {changed}
             />
-          {/if}
-        </div>
+            {#if canRemove}
+              <ResourceAction
+                menuItem
+                action="remove"
+                variant="quiet"
+                copy={r}
+                label={targetLabel}
+                buttonLabel={removeLabel}
+                selection={{ resource: resourceId, expected: library, options: { build: selectedBuild } }}
+                {changed}
+              />
+            {/if}
+          </div>
+        </ActionMenu>
       {/if}
     {:else if row.mode === "release-select"}
       {@const targetLabel = `${row.name} · v${selectedRelease}`}
@@ -343,20 +361,23 @@
         </button>
       </div>
       {#if releasePresent}
-        <div class="action-secondary">
-          {@render multiVerify(resourceId, row.name, releaseBuilds, selectedRelease)}
-          {#if canRemove}
-            <ResourceAction
-              action="remove"
-              variant="quiet"
-              copy={r}
-              label={targetLabel}
-              buttonLabel={`${removeLabel} v${selectedRelease}`}
-              selection={{ resource: resourceId, expected: library, options: { release: selectedRelease } }}
-              {changed}
-            />
-          {/if}
-        </div>
+        <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+          <div class="action-secondary">
+            {@render multiVerify(resourceId, row.name, releaseBuilds, selectedRelease)}
+            {#if canRemove}
+              <ResourceAction
+                menuItem
+                action="remove"
+                variant="quiet"
+                copy={r}
+                label={targetLabel}
+                buttonLabel={`${removeLabel} v${selectedRelease}`}
+                selection={{ resource: resourceId, expected: library, options: { release: selectedRelease } }}
+                {changed}
+              />
+            {/if}
+          </div>
+        </ActionMenu>
       {/if}
     {:else if row.mode === "single"}
       <div class="action-primary">
@@ -371,28 +392,32 @@
         </button>
       </div>
       {#if present}
-        <div class="action-secondary">
-          <ResourceAction
-            action="verify"
-            variant="quiet"
-            copy={r}
-            label={row.name}
-            buttonLabel={verifyLabel}
-            selection={{ resource: resourceId, expected: library }}
-            {changed}
-          />
-          {#if canRemove}
+        <ActionMenu label={t.actionsFor(row.name)} iconOnly>
+          <div class="action-secondary">
             <ResourceAction
-              action="remove"
+              menuItem
+              action="verify"
               variant="quiet"
               copy={r}
               label={row.name}
-              buttonLabel={removeLabel}
+              buttonLabel={verifyLabel}
               selection={{ resource: resourceId, expected: library }}
               {changed}
             />
-          {/if}
-        </div>
+            {#if canRemove}
+              <ResourceAction
+                menuItem
+                action="remove"
+                variant="quiet"
+                copy={r}
+                label={row.name}
+                buttonLabel={removeLabel}
+                selection={{ resource: resourceId, expected: library }}
+                {changed}
+              />
+            {/if}
+          </div>
+        </ActionMenu>
       {/if}
     {:else}
       <div class="action-primary">
@@ -408,20 +433,29 @@
       </div>
       {@render multiVerifyRemove(resourceId, row.name, row.builds, present)}
     {/if}
-  {:else}
-    <span class="action-empty">—</span>
   {/if}
 </div>
 
 <style>
+  .ref-action-stack {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .action-secondary {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  @media (max-width: 720px) {
+    .ref-action-stack {
+      justify-content: flex-start;
+    }
+  }
   .inline-select {
     max-inline-size: 100%;
     font-size: var(--fs-xs);
     padding: 4px 6px;
-  }
-  .action-empty {
-    color: var(--c-text-3);
-    font-size: var(--fs-xs);
   }
   .vep-inline {
     inline-size: 100%;
