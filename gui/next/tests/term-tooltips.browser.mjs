@@ -134,7 +134,7 @@ test(
       await bamTooltip.waitFor({ state: "hidden" });
     });
 
-    // Flow B: Reference genomes footnote keeps CRAM operational caveat visible outside tooltips.
+    // Flow B: The exact-reference requirement stays visible; Build help explains model differences.
     await withPage(browser, { viewport: { width: 1280, height: 800 }, colorScheme: "light" }, async (page) => {
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -158,7 +158,8 @@ test(
       await page.goto(`${url}/next/references/genomes`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Reference genomes", exact: true }).waitFor();
       assert.equal(await page.locator("details.ref-basics").count(), 0);
-      await page.getByText(/will not work for a CRAM/i).waitFor();
+      await page.getByText(/needs the exact reference to read a CRAM/i).waitFor();
+      assert.equal(await page.getByText(/will not work for a CRAM/i).isVisible(), false);
 
       const refTrigger = page.getByRole("button", { name: "Reference genome", exact: true });
       await refTrigger.hover();
@@ -171,7 +172,8 @@ test(
       const buildTrigger = page.getByRole("button", { name: "Genome build", exact: true });
       await buildTrigger.click();
       await refTooltip.waitFor();
-      assert.match(await refTooltip.innerText(), /Numbered release of a reference genome assembly/);
+      assert.match(await refTooltip.innerText(), /Different builds number positions differently/);
+      assert.match(await refTooltip.innerText(), /A different model from the same build will not work for a CRAM/);
       await page.keyboard.press("Escape");
       await refTooltip.waitFor({ state: "hidden" });
       assert.equal(

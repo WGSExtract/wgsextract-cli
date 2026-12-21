@@ -82,6 +82,7 @@
 
 <section class="table-section" aria-label={text.references}>
   <TableControls
+    compact
     bind:query
     searchLabel={t.searchData}
     {sort}
@@ -95,7 +96,7 @@
   >
     {#snippet filters()}
       <label class="inventory-filter">
-        <span>{t.filterStatus}</span>
+        <span>{t.state}</span>
         <select bind:value={filter}>
           <option value="all">{t.filterAll}</option>
           <option value="installed">{t.filterInstalled}</option>
@@ -128,6 +129,12 @@
               row.kind === "annotation" && row.mode === "release-select"
                 ? (selectedReleases[row.id] ?? (row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
                 : undefined}
+            {@const displayedBuilds =
+              row.kind === "annotation" && activeRelease
+                ? (row.releases?.[activeRelease] ?? [])
+                : row.kind === "annotation" || row.kind === "managed"
+                  ? row.builds
+                  : []}
             {@const displayedLicense = dataRowLicense(row, activeRelease)}
             {@const restriction = disallowedUse(
               dataRowPolicyId(row, activeRelease, activeBuild),
@@ -135,34 +142,55 @@
               activeLocale()
             )}
             {@const hasDetails = Boolean(
-              row.source || displayedLicense || row.version || row.note || (row.kind === "managed" && row.scopeNote)
+              row.purpose ||
+              row.source ||
+              displayedLicense ||
+              row.version ||
+              row.note ||
+              row.estimatedSize ||
+              row.kind === "bootstrap" ||
+              row.kind === "vep" ||
+              row.kind === "annotation" ||
+              (row.kind === "managed" && row.scopeNote)
             )}
             <tr>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
-                  <span class="row-name">{row.name}</span>
-                  {#if (row.kind === "bootstrap" && row.required) || row.viewer || restriction?.status === "disallowed"}
+                  <span class="row-name">{row.kind === "managed" ? (row.displayName ?? row.name) : row.name}</span>
+                  {#if (row.kind === "bootstrap" && row.required) || restriction?.status === "disallowed"}
                     <span class="row-pills">
                       {#if row.kind === "bootstrap" && row.required}
                         <span class="tag">{r.requiredTag}</span>
                       {/if}
-                      {#if row.viewer}<span class="tag" data-kind="plain">{t.viewerTag}</span>{/if}
                       {#if restriction?.status === "disallowed"}
                         <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
                       {/if}
                     </span>
                   {/if}
                 </div>
-                {#if row.kind === "bootstrap"}
-                  <small class="row-meta">{row.detail}</small>
-                {/if}
                 {#if row.purpose || hasDetails}
                   <div class="row-subline">
-                    {#if row.purpose}<span class="row-meta-inline">{row.purpose}</span>{/if}
                     {#if hasDetails}
                       <details class="row-details">
                         <summary>{t.details}</summary>
                         <div class="row-details-body">
+                          {#if row.purpose}<small class="detail-line">{row.purpose}</small>{/if}
+                          {#if row.viewer}<small class="detail-line">{t.viewerTag}</small>{/if}
+                          {#if row.kind === "bootstrap"}<small class="detail-line">{row.detail}</small>{/if}
+                          {#if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
+                            {#each displayedBuilds as item (item.buildKey)}
+                              <small class="detail-line">{item.buildLabel} · {t.status[item.state]}</small>
+                            {/each}
+                          {/if}
+                          {#if row.kind === "vep" && row.cache.versions.length}
+                            <small class="detail-line">
+                              {row.cache.versions
+                                .map((entry) =>
+                                  row.cache.states?.[entry] ? `${entry} · ${r.state(row.cache.states[entry])}` : entry
+                                )
+                                .join(", ")}
+                            </small>
+                          {/if}
                           {#if row.version}
                             <small class="detail-line"><strong>{r.metaVersion}:</strong> {row.version}</small>
                           {/if}
@@ -172,13 +200,7 @@
                           {#if displayedLicense}
                             <small class="detail-line"><strong>{r.metaLicense}:</strong> {displayedLicense}</small>
                           {/if}
-                          {#if row.diskBytes}
-                            <small class="detail-line">
-                              <strong>{r.metaInstalledSize}:</strong>
-                              {referenceSize(row.diskBytes)}
-                            </small>
-                          {/if}
-                          {#if row.estimatedSize}
+                          {#if row.diskBytes && row.estimatedSize}
                             <small class="detail-line">
                               <strong>{r.metaDownloadSize}:</strong>
                               {row.estimatedSize}
@@ -198,36 +220,15 @@
                 {#if restriction}
                   <UseTypeNotice restrictions={[restriction]} compact />
                 {/if}
-                {#if row.kind === "vep" && row.cache.versions.length}
-                  <small class="row-meta">
-                    {row.cache.versions
-                      .map((entry) =>
-                        row.cache.states?.[entry] ? `${entry} · ${r.state(row.cache.states[entry])}` : entry
-                      )
-                      .join(", ")}
-                  </small>
-                {/if}
               </th>
               <td class="build-cell" data-label={t.build}>
-                {#if row.build.includes(" / ")}
-                  <div class="build-pills">
-                    {#each row.build.split(" / ") as part (part)}
-                      <span class="tag">{part}</span>
-                    {/each}
-                  </div>
-                {:else if row.build === t.buildLabel.hg38 || row.build === t.buildLabel.hg19 || row.build === t.buildLabel.t2t}
-                  <span class="tag">{row.build}</span>
-                {:else}
-                  <span class="build-label">{row.build}</span>
-                {/if}
+                <span class="build-label">{row.build.replaceAll(" / ", " · ")}</span>
               </td>
               <td class="num" data-label={t.size}>
                 {#if row.diskBytes}
                   {referenceSize(row.diskBytes)}
                 {:else if row.estimatedSize}
                   {row.estimatedSize}
-                {:else}
-                  —
                 {/if}
               </td>
               <td class="state-col" class:has-transfer={Boolean(row.activeJob)} data-label={t.state}>
@@ -242,29 +243,22 @@
                         : t.status.missing}
                   </Status>
                 {:else if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
-                  {@const firstState = row.builds[0]?.state}
-                  {@const shared = Boolean(firstState) && row.builds.every((item) => item.state === firstState)}
-                  {#if shared && firstState}
-                    <Status
-                      tone={firstState === "installed" ? "ready" : firstState === "unindexed" ? "needs_fix" : "neutral"}
-                    >
-                      {t.status[firstState]}
-                    </Status>
-                  {:else}
-                    <div class="build-states">
-                      {#each row.builds as item (item.buildKey)}
-                        <Status
-                          tone={item.state === "installed"
-                            ? "ready"
-                            : item.state === "unindexed"
-                              ? "needs_fix"
-                              : "neutral"}
-                        >
-                          {item.buildLabel} · {t.status[item.state]}
-                        </Status>
-                      {/each}
-                    </div>
-                  {/if}
+                  {@const states = displayedBuilds}
+                  {@const selectedState = activeBuild
+                    ? states.find((item) => item.buildKey === activeBuild)?.state
+                    : undefined}
+                  {@const state =
+                    selectedState ??
+                    (states.some((item) => item.state === "unindexed")
+                      ? "unindexed"
+                      : states.some((item) => item.state === "installed")
+                        ? "installed"
+                        : "missing")}
+                  {@const mixed =
+                    !selectedState && state === "installed" && states.some((item) => item.state !== "installed")}
+                  <Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>
+                    {mixed ? t.someInstalled : t.status[state]}
+                  </Status>
                 {:else}
                   <Status
                     tone={row.state === "installed" ? "ready" : row.state === "unindexed" ? "needs_fix" : "neutral"}
@@ -303,12 +297,11 @@
       </table>
     </div>
   {:else if !rows.length}
-    <p role="status">{t.noMatches}</p>
+    <p role="status">{t.emptyData}</p>
   {/if}
 
-  <div class="sheet table-footnotes">
+  <div class="table-footnotes">
     <div class="footnote-notes">
-      <p class="utility-caption">{t.annotationNote}</p>
       {#if (inventory.status.managedResources || Object.keys(inventory.status.annotations ?? {}).length > 0) && !canRemove}
         <p class="utility-caption">{r.removalDisabled}</p>
       {/if}
@@ -352,13 +345,6 @@
     padding: 0 5px;
     font-size: 11px;
   }
-  .row-meta {
-    display: block;
-    color: var(--c-text-2);
-    font-size: var(--fs-xs);
-    font-weight: 400;
-    margin-top: 2px;
-  }
   .row-subline {
     display: flex;
     flex-wrap: wrap;
@@ -367,10 +353,6 @@
     margin-top: 3px;
     font-size: var(--fs-xs);
     line-height: 1.35;
-  }
-  .row-meta-inline {
-    color: var(--c-text-2);
-    font-weight: 400;
   }
   .row-details {
     font-size: var(--fs-xs);
@@ -396,25 +378,8 @@
     color: var(--c-text-2);
     overflow-wrap: anywhere;
   }
-  .build-pills {
-    display: inline-flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 5px;
-    white-space: nowrap;
-  }
-  .build-cell :global(.tag) {
-    border-color: var(--c-border);
-    background: var(--c-surface-2);
-  }
   .build-label {
     white-space: nowrap;
-  }
-  .build-states {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
   }
   @media (min-width: 721px) {
     .build-cell,
@@ -424,7 +389,7 @@
       width: 1%;
     }
     td[data-actions] {
-      min-inline-size: 14rem;
+      min-inline-size: 4rem;
     }
     .build-cell,
     .state-col:not(.has-transfer) :global(.status) {
@@ -435,9 +400,6 @@
     }
   }
   @media (max-width: 720px) {
-    .build-pills {
-      flex-wrap: wrap;
-    }
     .build-label {
       white-space: normal;
     }

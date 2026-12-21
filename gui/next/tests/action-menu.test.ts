@@ -11,6 +11,9 @@ test("ActionMenu compiles with menu semantics and reuses the file dropdown style
   assert.match(result.js.code, /aria-haspopup="menu"/);
   assert.match(result.js.code, /role="menu"/);
   assert.match(result.js.code, /file-overflow-menu/);
+  assert.match(result.js.code, /aria-label/);
+  assert.match(source, /iconOnly/);
+  assert.match(result.js.code, /popover="manual"/);
 });
 
 test("Person settings keeps English name and photo action labels", () => {

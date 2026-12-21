@@ -393,9 +393,6 @@
     {#if examples}
       <a class="ui-button" href="/next/references/data">{t.backToReferences}</a>
     {:else}
-      {#if section === "data"}
-        <a class="ui-button" href="/next/references/examples">{t.examplesLink}</a>
-      {/if}
       <button type="button" class="ui-button" disabled={loading || removing} onclick={() => void load(true)}>
         {t.refresh}
       </button>

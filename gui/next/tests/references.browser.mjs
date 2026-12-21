@@ -36,6 +36,37 @@ async function openPage(t, options = {}) {
   return page;
 }
 
+async function assertMenuInViewport(page) {
+  const menu = page.getByRole("menu");
+  await menu.waitFor();
+  const metrics = await menu.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const point = { x: bounds.right - 4, y: bounds.bottom - 4 };
+    return {
+      left: bounds.left,
+      right: bounds.right,
+      top: bounds.top,
+      bottom: bounds.bottom,
+      width: globalThis.innerWidth,
+      height: globalThis.innerHeight,
+      topLayer: element.matches(":popover-open"),
+      visibleAtEdge: element.contains(document.elementFromPoint(point.x, point.y)),
+    };
+  });
+  assert.equal(metrics.topLayer, true);
+  assert.equal(metrics.visibleAtEdge, true, "Table scroll regions must not clip the menu");
+  assert.ok(metrics.left >= 8 && metrics.top >= 8);
+  assert.ok(metrics.right <= metrics.width - 8 && metrics.bottom <= metrics.height - 8);
+}
+
+async function referenceAction(scope, name) {
+  const item = scope.getByRole("menuitem", { name, exact: true, includeHidden: true });
+  if (!(await item.isVisible())) {
+    await item.locator("xpath=ancestor::details[contains(@class, 'action-menu')]/summary").click();
+  }
+  return item;
+}
+
 async function waitForApiResponse(page, url, pathname, trigger) {
   const origin = new URL(url).origin;
   const response = page.waitForResponse((candidate) => {
@@ -179,10 +210,12 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       });
     });
     await page.goto(`${url}/next/references/data`, { waitUntil: "domcontentloaded" });
-    const browse = page.getByRole("link", { name: "Browse datasets" });
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    const browse = page.getByRole("menuitem", { name: "Browse datasets" });
     await browse.click();
     await page.getByRole("link", { name: "Back to reference data" }).click();
     await page.waitForURL(/\/next\/references\/data$/);
+    await page.getByRole("button", { name: "View", exact: true }).click();
     await browse.click();
     assert.equal(offered, false);
     const testGenome = page.getByRole("region", { name: "Small test genome" });
@@ -245,35 +278,78 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       })
     );
     let removed = false;
-    await page.route("**/api/next/references/resource", (route) => {
+    let verificationCalls = 0;
+    const verification = Promise.withResolvers();
+    t.after(() => verification.resolve());
+    await page.route("**/api/next/references/resource", async (route) => {
       const payload = route.request().postDataJSON();
       assert.equal(payload.resource, "dbsnp");
       assert.deepEqual(payload.options, { build: "hg38" });
-      if (payload.action === "verify") return route.fulfill({ json: { job: { id: "verify-dbsnp" } } });
+      if (payload.action === "verify") {
+        if (++verificationCalls > 1) return route.fulfill({ status: 500 });
+        await verification.promise;
+        return route.fulfill({ json: { job: { id: "verify-dbsnp" } } });
+      }
       assert.equal(payload.confirmed, true);
       removed = true;
       return route.fulfill({ json: { job: { id: "remove-fixture" } } });
     });
     await page.goto(`${url}/next/references/data`, { waitUntil: "domcontentloaded" });
     const data = page.getByRole("table", { name: "Reference data" });
+    await data
+      .getByRole("row", { name: /Starter reference files/ })
+      .locator("details.row-details > summary")
+      .click();
     await data.getByText(/Update available: 1\.0/).waitFor();
-    await data.getByText("Needs index", { exact: true }).waitFor();
+    await data.getByText("Needs indexes", { exact: true }).waitFor();
+    await data.getByRole("rowheader", { name: "VEP cache" }).locator("details.row-details > summary").click();
     await data.getByRole("rowheader", { name: "VEP cache" }).getByText("116_GRCh38 · Installed").waitFor(); // locator-guard: dynamic — fixture-derived reference label
     await data.getByText("Manage VEP cache", { exact: true }).click();
     await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
-    await data.getByRole("button", { name: "Verify dbSNP common rsIDs · GRCh38" }).click(); // locator-guard: dynamic — composed reference name and build
-    await data.locator('a[href="/next/jobs/verify-dbsnp"]').waitFor();
-    const remove = data.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }); // locator-guard: dynamic — composed reference name and build
+    assert.equal(await data.getByRole("menuitem", { name: "Verify dbSNP common rsIDs · Build 38" }).count(), 0);
+    const dbsnpRow = data.getByRole("row", { name: /dbSNP common rsIDs · Build 38/ });
+    const actions = dbsnpRow.getByRole("button", { name: "Actions for dbSNP common rsIDs · Build 38" });
+    await actions.focus();
+    await page.keyboard.press("Enter");
+    await assertMenuInViewport(page);
+    const verify = dbsnpRow.getByRole("menuitem", { name: "Verify dbSNP common rsIDs · Build 38", exact: true });
+    await verify.waitFor();
+    assert.equal(await verify.evaluate((element) => element === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    assert.equal(await actions.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await dbsnpRow.getByRole("link", { name: "View job result" }).count(), 0);
+    await dbsnpRow.getByRole("status").filter({ hasText: "Checking…" }).waitFor();
+    verification.resolve();
+    const result = dbsnpRow.getByRole("link", { name: "View job result" });
+    await result.waitFor();
+    assert.equal(await result.getAttribute("href"), "/next/jobs/verify-dbsnp");
+    await page.keyboard.press("Tab");
+    assert.equal(await result.evaluate((element) => element === document.activeElement), true);
+    await (await referenceAction(dbsnpRow, "Verify dbSNP common rsIDs · Build 38")).click();
+    await dbsnpRow.getByRole("alert").waitFor();
+    assert.notEqual((await dbsnpRow.getByRole("alert").innerText()).trim(), "");
+    assert.equal(await dbsnpRow.getByText("Checking…", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("menu").count(), 0);
+    const remove = await referenceAction(data, "Remove dbSNP common rsIDs · Build 38"); // locator-guard: dynamic — composed reference name and build
     await remove.click();
-    const dialog = page.getByRole("dialog", { name: "Remove dbSNP common rsIDs · GRCh38?" }); // locator-guard: dynamic — composed reference name and build
+    const dialog = page.getByRole("dialog", { name: "Remove dbSNP common rsIDs · Build 38?" }); // locator-guard: dynamic — composed reference name and build
+    await dialog.getByRole("button", { name: "Keep it" }).focus();
+    await page.keyboard.press("Tab");
+    assert.equal(
+      await dialog
+        .getByRole("button", { name: "Remove dbSNP common rsIDs · Build 38" })
+        .evaluate((element) => element === document.activeElement),
+      true
+    );
     await dialog.getByRole("button", { name: "Keep it" }).click();
     assert.equal(removed, false);
-    await remove.click();
-    await dialog.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }).click(); // locator-guard: dynamic — composed reference name and build
+    await (await referenceAction(data, "Remove dbSNP common rsIDs · Build 38")).click();
+    await dialog.getByRole("button", { name: "Remove dbSNP common rsIDs · Build 38" }).click(); // locator-guard: dynamic — composed reference name and build
     await data.locator('a[href="/next/jobs/remove-fixture"]').waitFor();
     assert.equal(removed, true);
-    await page.getByRole("combobox", { name: "Show" }).selectOption("viewer");
-    await data.getByRole("row", { name: /dbSNP common rsIDs · GRCh38/ }).waitFor();
+    await page.getByRole("combobox", { name: "Status", exact: true }).selectOption("viewer");
+    await data.getByRole("row", { name: /dbSNP common rsIDs · Build 38/ }).waitFor();
     assert.equal(await data.getByRole("row", { name: /VEP cache/ }).count(), 0);
     await assertMainFits(page);
     await mkdir(output, { recursive: true });
@@ -311,21 +387,60 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.equal(await page.getByText("/fixtures/genomes", { exact: true }).isVisible(), false); // locator-guard: dynamic — fixture path
     await page.getByText("Show paths", { exact: true }).click();
     await page.getByText("/fixtures/genomes", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
-    await page.getByRole("button", { name: "Verify custom.fa" }).click();
+    assert.equal(await page.getByRole("menuitem", { name: "Verify custom.fa" }).count(), 0);
+    await (await referenceAction(page, "Verify custom.fa")).click();
     const result = page.getByRole("link", { name: "View job result" });
     await result.waitFor();
     assert.equal(await result.getAttribute("href"), "/next/jobs/verify");
-    await page.getByRole("combobox", { name: "Aligner for custom.fa" }).selectOption("bwa-mem2");
+    const actions = page.getByRole("button", { name: "Actions for custom.fa" });
+    await actions.focus();
+    await page.keyboard.press("Enter");
+    await assertMenuInViewport(page);
+    const bwa = page.getByRole("menuitemradio", { name: "bwa", exact: true });
+    await bwa.waitFor();
+    assert.equal(await bwa.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await bwa.getAttribute("aria-checked"), "true");
+    assert.equal(await bwa.locator("svg").isVisible(), true);
+    await page
+      .getByRole("group", { name: "Aligner for custom.fa" })
+      .getByText("Aligner for custom.fa", { exact: true })
+      .waitFor();
+    await page.keyboard.press("ArrowDown");
+    const bwaMem2 = page.getByRole("menuitemradio", { name: "bwa-mem2", exact: true });
+    assert.equal(await bwaMem2.evaluate((element) => element === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await bwaMem2.getAttribute("aria-checked"), "true");
+    assert.equal(await bwa.getAttribute("aria-checked"), "false");
+    assert.equal(await bwaMem2.locator("svg").isVisible(), true);
+    assert.equal(await bwa.locator("svg").isVisible(), false);
+    await page.keyboard.press("ArrowDown");
+    const buildIndexes = page.getByRole("menuitem", { name: "Build indexes for custom.fa" });
+    assert.equal(await buildIndexes.evaluate((element) => element === document.activeElement), true);
     const indexCheck = await waitForApiResponse(page, url, "/api/next/references/check", () =>
-      page.getByRole("button", { name: "Build indexes for custom.fa" }).click()
+      page.keyboard.press("Enter")
     );
     assert.equal(indexCheck.ok(), true);
-    const countCheck = await waitForApiResponse(page, url, "/api/next/references/check", () =>
-      page.getByRole("button", { name: "Count N bases in custom.fa" }).click()
+    assert.equal(indexCheck.request().postDataJSON().aligner, "bwa-mem2");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    assert.equal(await actions.evaluate((element) => element === document.activeElement), true);
+    await actions.press("Enter");
+    await bwa.waitFor();
+    await page.keyboard.press("Tab");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    const countCheck = await waitForApiResponse(page, url, "/api/next/references/check", async () =>
+      (await referenceAction(page, "Count N bases in custom.fa")).click()
     );
     assert.equal(countCheck.ok(), true);
     await result.waitFor();
     assert.equal(await result.getAttribute("href"), "/next/jobs/count-ns");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await referenceAction(page, "Verify custom.fa");
+    await assertMenuInViewport(page);
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    const trigger = page.getByRole("button", { name: "Actions for custom.fa" });
+    assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
+    await assertMainFits(page);
     assert.deepEqual(requests, [
       ["verify", undefined],
       ["index", "bwa-mem2"],
@@ -365,7 +480,14 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       const missing = { code: "hs38d1", file: "hs38d1.fa.gz", build: "GRCh38", status: "missing", size_bytes: 0 };
       const listing = {
         genomes: [
-          { code: "hs38", file: "hs38.fa.gz", build: "GRCh38", status: "installed", size_bytes: 3_100_000_000 },
+          {
+            code: "hs38",
+            file: "hs38.fa.gz",
+            build: "GRCh38",
+            status: "installed",
+            size_bytes: 3_100_000_000,
+            removal_token: token,
+          },
           partial,
           missing,
           { ...missing, source: "another mirror" },
@@ -397,26 +519,32 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       unavailable = false;
       const refresh = page.getByRole("button", { name: "Refresh" });
       await refresh.click();
-      await page.getByText("Configured default").waitFor();
+      await page.getByRole("table", { name: "Reference genomes" }).waitFor();
       await assertMainFits(page);
       const table = page.getByRole("table", { name: "Reference genomes" });
       const missingGenome = table.getByRole("row").filter({ hasText: "hs38d1" });
       assert.equal(await missingGenome.count(), 1);
-      await missingGenome.getByText("Unknown", { exact: true }).waitFor();
+      assert.equal((await missingGenome.locator("td.num").innerText()).trim(), "");
       const filename = missingGenome.getByText("hs38d1.fa.gz", { exact: true }); // locator-guard: dynamic — fixture filename
       assert.equal(await filename.isVisible(), false);
       await missingGenome.locator("summary", { hasText: /^Details$/ }).click();
       await filename.waitFor();
       const genome = table.getByRole("row", { name: /^hs38 / });
-      assert.match(await genome.innerText(), /BGZF \(\.gzi\)/);
-      assert.equal(await page.getByRole("button", { name: /^Remove/ }).count(), 0);
+      assert.equal(await genome.getByText(/BGZF \(\.gzi\)/).isVisible(), false);
+      await genome.getByText("Configured default", { exact: true }).waitFor();
+      await genome.locator("details.row-details > summary").click();
+      await genome.getByText(/BGZF \(\.gzi\)/).waitFor();
+      assert.equal(await page.getByRole("menuitem", { name: /^Remove/, includeHidden: true }).count(), 0);
 
       removalAllowed = true;
       await refresh.click();
-      const remove = page.getByRole("button", { name: "Remove GRCh37 primary assembly" }); // locator-guard: dynamic — reference action composed with its display name
+      const remove = await referenceAction(page, "Remove GRCh37 primary assembly"); // locator-guard: dynamic — reference action composed with its display name
       await remove.waitFor();
       await page.getByRole("rowheader", { name: "GRCh37 primary assembly", exact: true }).waitFor();
-      assert.equal(await page.getByRole("button", { name: "Remove hs38", exact: true }).count(), 0);
+      assert.equal(
+        await page.getByRole("menuitem", { name: "Remove hs38", exact: true, includeHidden: true }).count(),
+        0
+      );
       await mkdir(output, { recursive: true });
       await page.screenshot({ path: `${output}/references-light.png` });
       await page.emulateMedia({ colorScheme: "dark" });
@@ -430,10 +558,10 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.doesNotMatch(warning, /%\{/);
       await confirm.getByRole("button", { name: "Keep it" }).click();
       assert.equal(attempts, 0);
-      await remove.click();
+      await (await referenceAction(page, "Remove GRCh37 primary assembly")).click();
       await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click(); // locator-guard: dynamic — reference action composed with its display name
       await page.getByText(/Couldn’t remove this reference/).waitFor();
-      await remove.click();
+      await (await referenceAction(page, "Remove GRCh37 primary assembly")).click();
       await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click(); // locator-guard: dynamic — reference action composed with its display name
       await page.getByText("GRCh37 primary assembly removed.").waitFor(); // locator-guard: dynamic — fixture reference name
       await table.getByRole("row", { name: /GRCh37 primary assembly.*Not installed/ }).waitFor();
@@ -443,8 +571,9 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByRole("heading", { name: "Reference data" }).waitFor();
       const dataTable = page.getByRole("table", { name: "Reference data" });
       const clinvar = dataTable.getByRole("row", { name: /ClinVar/ });
-      await clinvar.getByText("GRCh38 · Needs index", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
-      await clinvar.getByText("GRCh37 · Not installed", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
+      await clinvar.locator("details.row-details > summary").click();
+      await clinvar.getByText("Build 38 · Needs indexes", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
+      await clinvar.getByText("Build 37 · Not installed", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
       await page.locator("summary", { hasText: /^Viewer data$/ }).click();
       const viewerData = page.getByRole("region", { name: "Viewer data" });
       await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
@@ -458,7 +587,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       removalAllowed = false;
       await page.getByRole("button", { name: "Refresh" }).click();
       await page.getByText(/annotation library is unavailable/).waitFor();
-      assert.match(await table.getByRole("row", { name: /^hs38 / }).innerText(), /Needs index/);
+      assert.match(await table.getByRole("row", { name: /^hs38 / }).innerText(), /Needs indexes/);
     }
   );
 
@@ -649,7 +778,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.equal(await page.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" }).count(), 0);
       const buildOnly = page.getByRole("listitem").filter({ hasText: "build-only.cram" });
       await buildOnly.getByText("Exact reference not verified").waitFor();
-      assert.match(await buildOnly.innerText(), /Alex.*GRCh38/s);
+      assert.match(await buildOnly.innerText(), /Alex.*Build 38/s);
       assert.equal(await buildOnly.getByRole("button").count(), 0);
       await buildOnly.getByRole("link", { name: "Alex" }).waitFor(); // locator-guard: dynamic — fixture person name
       await buildOnly.getByRole("link", { name: "Identify reference" }).waitFor();
@@ -661,8 +790,9 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await intro.waitFor();
       assert.doesNotMatch(await intro.innerText(), /fixture-mount/);
       const hg19Row = table.getByRole("row", { name: /^hg19 / });
+      await hg19Row.locator("details.row-details > summary").click();
       await hg19Row.getByText(/early Dante/i).waitFor();
-      await hg19Row.getByText("Unknown").waitFor();
+      assert.equal((await hg19Row.locator("td.num").innerText()).trim(), "");
       // Filter to needed genomes keeps only the rows used by library files.
       await page.getByRole("combobox", { name: "Show" }).selectOption("needed");
       assert.equal(await table.getByRole("row", { name: /^hg19 / }).count(), 0);
@@ -1126,8 +1256,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       // gnomAD release selector forwards the selected release for Verify, install/update and Remove.
       const gnomadRow = table.getByRole("row", { name: /gnomAD allele frequencies/ });
       const gnomadSelect = gnomadRow.getByRole("combobox", { name: "Release for gnomAD allele frequencies" });
-      await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).waitFor(); // locator-guard: dynamic — composed reference name and release
-      await gnomadRow.getByRole("button", { name: "Verify gnomAD allele frequencies · v2.1.1 · GRCh38" }).click(); // locator-guard: dynamic — composed reference name, release, and build
+      await (await referenceAction(gnomadRow, "Remove gnomAD allele frequencies · v2.1.1")).waitFor(); // locator-guard: dynamic — composed reference name and release
+      await (await referenceAction(gnomadRow, "Verify gnomAD allele frequencies · v2.1.1 · Build 38")).click(); // locator-guard: dynamic — composed reference name, release, and build
       await gnomadRow.locator('a[href="/next/jobs/verify-gnomad"]').waitFor();
       assert.deepEqual(resourceCalls.at(-1), {
         resource: "gnomad",
@@ -1137,6 +1267,11 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       });
       // #2247: with only v2.1.1 installed, v4.1 offers Install, not Verify, Remove or Update.
       await gnomadSelect.selectOption("4.1");
+      const gnomadDetails = gnomadRow.locator("details.row-details");
+      await gnomadDetails.locator("summary").click();
+      await gnomadDetails.getByText("Build 38 · Not installed", { exact: true }).waitFor();
+      assert.equal(await gnomadDetails.getByText("Build 37 · Not installed", { exact: true }).count(), 0);
+      await gnomadDetails.locator("summary").click();
       await gnomadRow.getByRole("button", { name: "Install gnomAD allele frequencies · v4.1…" }).click(); // locator-guard: dynamic — composed reference name and release
       const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" }); // locator-guard: dynamic — composed reference name and release
       assert.match(await gnomadDialog.innerText(), /900 GB/);
@@ -1145,13 +1280,14 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await gnomadDialog.waitFor({ state: "hidden" });
       assert.deepEqual(
         await gnomadRow
-          .getByRole("button", { name: /v4\.1/ })
+          .getByRole("button", { name: /v4\.1/, includeHidden: true })
+          .or(gnomadRow.getByRole("menuitem", { name: /v4\.1/, includeHidden: true }))
           .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent)),
         ["Install gnomAD allele frequencies · v4.1…"]
       );
       await gnomadSelect.selectOption("2.1.1");
       await gnomadRow.getByRole("button", { name: "Update gnomAD allele frequencies · v2.1.1…" }).waitFor(); // locator-guard: dynamic — composed reference name and release
-      await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
+      await (await referenceAction(gnomadRow, "Remove gnomAD allele frequencies · v2.1.1")).click(); // locator-guard: dynamic — composed reference name and release
       const gnomadConfirm = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" }); // locator-guard: dynamic — composed reference name and release
       const gnomadRemove = await waitForApiResponse(
         page,
@@ -1172,18 +1308,23 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       // CADD build selector switches between GRCh38 (missing -> Install) and GRCh37 (installed -> Verify/Remove).
       const caddRow = table.getByRole("row", { name: /CADD/ });
       const caddSelect = caddRow.getByRole("combobox", { name: "Build for CADD" });
-      assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38…" }).count(), 1); // locator-guard: dynamic — composed reference name and build
-      assert.equal(await caddRow.getByRole("button", { name: /Remove CADD/ }).count(), 0);
+      assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38…" }).count(), 1); // locator-guard: dynamic — composed reference name and build
+      assert.equal(
+        await caddRow
+          .getByRole("menuitem", { name: "Remove CADD · Build 38", exact: true, includeHidden: true })
+          .count(),
+        0
+      );
       await caddSelect.selectOption("hg19");
-      await caddRow.getByRole("button", { name: "Verify CADD · GRCh37" }).click(); // locator-guard: dynamic — composed reference name and build
+      await (await referenceAction(caddRow, "Verify CADD · Build 37")).click(); // locator-guard: dynamic — composed reference name and build
       await caddRow.locator('a[href="/next/jobs/verify-cadd"]').waitFor();
-      await caddRow.getByRole("button", { name: "Remove CADD · GRCh37" }).click(); // locator-guard: dynamic — composed reference name and build
-      const caddConfirm = page.getByRole("dialog", { name: "Remove CADD · GRCh37?" }); // locator-guard: dynamic — composed reference name and build
+      await (await referenceAction(caddRow, "Remove CADD · Build 37")).click(); // locator-guard: dynamic — composed reference name and build
+      const caddConfirm = page.getByRole("dialog", { name: "Remove CADD · Build 37?" }); // locator-guard: dynamic — composed reference name and build
       const caddRemove = await waitForApiResponse(
         page,
         url,
         "/api/next/references/resource",
-        () => caddConfirm.getByRole("button", { name: "Remove CADD · GRCh37" }).click() // locator-guard: dynamic — composed reference name and build
+        () => caddConfirm.getByRole("button", { name: "Remove CADD · Build 37" }).click() // locator-guard: dynamic — composed reference name and build
       );
       assert.equal(caddRemove.ok(), true);
       await caddConfirm.waitFor({ state: "hidden" });
@@ -1197,8 +1338,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
 
       // Ancestral Roots supports verify and confirmed removal when installed.
       const ancestryRow = table.getByRole("row", { name: /Ancestral Roots reference/ });
-      await ancestryRow.getByRole("button", { name: "Verify Ancestral Roots reference" }).click(); // locator-guard: dynamic — reference action composed with its display name
-      await ancestryRow.getByRole("button", { name: "Remove Ancestral Roots reference" }).click(); // locator-guard: dynamic — reference action composed with its display name
+      await (await referenceAction(ancestryRow, "Verify Ancestral Roots reference")).click(); // locator-guard: dynamic — reference action composed with its display name
+      await (await referenceAction(ancestryRow, "Remove Ancestral Roots reference")).click(); // locator-guard: dynamic — reference action composed with its display name
       const ancestryConfirm = page.getByRole("dialog", { name: "Remove Ancestral Roots reference?" });
       const ancestryRemove = await waitForApiResponse(
         page,
@@ -1309,34 +1450,19 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
 
       // 2. Starter reference files reports Installed when status.bootstrap.installed === true (even without installedVersion).
       const bootstrapRow = dataTable.getByRole("row", { name: /Starter reference files/ });
-      await bootstrapRow.getByText("Installed", { exact: true }).first().waitFor();
+      await bootstrapRow.locator("td.state-col").getByText("Installed", { exact: true }).waitFor();
       assert.equal(await bootstrapRow.getByText("Not installed", { exact: true }).count(), 0);
       assert.equal(await bootstrapRow.getByRole("button", { name: /Install Starter reference files/ }).count(), 0);
-      await bootstrapRow.getByRole("button", { name: "Verify Starter reference files" }).waitFor(); // locator-guard: dynamic — interpolated aria-label for Starter reference files
+      await (await referenceAction(bootstrapRow, "Verify Starter reference files")).waitFor(); // locator-guard: dynamic — interpolated aria-label for Starter reference files
 
       // 3. Build pills and gnomAD multi-build statuses stay crisp without mid-token wrapping.
       const gnomadRow = dataTable.getByRole("row", { name: /gnomAD allele frequencies/ });
-      const buildMetrics = await gnomadRow.locator("td.build-cell .tag").evaluateAll((tags) =>
-        tags.map((el) => {
-          const rect = el.getBoundingClientRect();
-          return { text: el.textContent?.trim(), height: rect.height, y: Math.round(rect.y) };
-        })
-      );
-      assert.equal(buildMetrics.length, 2);
-      assert.equal(
-        buildMetrics[0].y,
-        buildMetrics[1].y,
-        "GRCh38 and GRCh37 build pills must sit on one horizontal line"
-      );
-      assert.ok(buildMetrics[0].height < 30 && buildMetrics[1].height < 30, "Build pills must not wrap vertically");
-
-      const statusHeights = await gnomadRow
-        .locator("td.state-col .status")
-        .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
-      assert.equal(statusHeights.length, 2);
-      for (const h of statusHeights) {
-        assert.ok(h <= 28, `Expected single-line gnomAD status row (<=28px), got ${h}px`);
-      }
+      assert.equal(await gnomadRow.locator(".build-label").innerText(), "Build 37 · Build 38");
+      await gnomadRow.getByText("Some installed", { exact: true }).waitFor();
+      assert.equal(await gnomadRow.locator("td.state-col .status").count(), 1);
+      await gnomadRow.locator("details.row-details > summary").click();
+      await gnomadRow.getByText("Build 37 · Not installed", { exact: true }).waitFor();
+      await gnomadRow.getByText("Build 38 · Installed", { exact: true }).waitFor();
 
       // 4. Zero redundant unprompted re-poll on initial historical job-store hydration.
       assert.equal(refRequests.length, 1, `Expected 1 initial reference read, got ${refRequests.length}`);
@@ -1370,7 +1496,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       const hg19Row = genomesTable.getByRole("row", { name: /hg19/ });
       const hg19Text = await hg19Row.innerText();
       assert.doesNotMatch(hg19Text, /42,180 bytes/);
-      assert.match(hg19Text, /Unknown/);
+      assert.equal((await hg19Row.locator("td.num").innerText()).trim(), "");
 
       await assertMainFits(page);
     }
@@ -1530,6 +1656,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
         false,
         "Cryptic raw catalog description must stay inside Details at rest"
       );
+      assert.equal(await grch37Row.locator(".row-name").innerText(), "Build 37");
+      assert.match(await grch37Row.locator(".row-model").innerText(), /GRCh37 primary assembly.*Y PAR masked/);
       const grch37RowHeight = await grch37Row.evaluate((tr) => Math.round(tr.getBoundingClientRect().height));
       assert.ok(grch37RowHeight <= 76, `Expected compact genome row height <= 76px at rest, got ${grch37RowHeight}px`);
       await grch37Row.locator("details.row-details > summary").click();
@@ -1605,9 +1733,15 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.goto(`${url}/next/references/data`, { waitUntil: "domcontentloaded" });
       await page.getByRole("table", { name: "Reference data" }).waitFor();
       assert.equal(await page.getByText("/fixtures/long/path/reference-data").isVisible(), false); // locator-guard: dynamic — fixture folder path
-      await page.locator(".folder-strip").getByRole("link", { name: "Change library folders in Settings" }).waitFor();
+      assert.equal(await page.locator(".folder-strip").count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Reset order", exact: true }).count(), 0);
+      await page.getByRole("button", { name: "View", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Change library folders in Settings" }).waitFor();
+      await page.getByRole("menuitem", { name: "Show paths" }).click();
+      await page.getByText("/fixtures/long/path/reference-data", { exact: true }).waitFor();
+      await page.locator("summary", { hasText: /^Viewer data$/ }).click();
       const dataFootnoteWidth = await page
-        .locator(".table-footnotes p.utility-caption")
+        .locator(".table-footnotes .viewer-data p")
         .first()
         .evaluate((p) => ({
           width: Math.round(p.getBoundingClientRect().width),

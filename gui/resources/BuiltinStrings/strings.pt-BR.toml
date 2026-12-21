@@ -4303,6 +4303,7 @@
 "next.referenceReadiness.genomeUnindexed" = "Instalado, mas faltam os arquivos de índice."  # i18n-source-hash:de9141c9
 "next.references.aadr" = "Painéis de SNPs AADR v66.p1 (HO, 1240K, 2M)"  # i18n-source-hash:6e3a1e88
 "next.references.action" = "Acção"  # i18n-source-hash:97c89a4d
+"next.references.actionsFor" = "Ações para %{name}"  # i18n-source-hash:fd531094
 "next.references.activeTransfers" = "Downloads ativos"  # i18n-source-hash:91cd970d
 "next.references.aligner" = "Alinhador para %{name}"  # i18n-source-hash:d59db651
 "next.references.allBuilds" = "Todas as versões"  # i18n-source-hash:99fef0d3
@@ -4323,9 +4324,9 @@
 "next.references.browseDatasets" = "Explorar conjuntos de dados"  # i18n-source-hash:dae107b5
 "next.references.build" = "Montagem"  # i18n-source-hash:bbd80cf7
 "next.references.buildFor" = "Build para %{name}"  # i18n-source-hash:d21c6068
-"next.references.buildLabel.hg18" = "NCBI36"  # i18n-ignore
-"next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
-"next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
+"next.references.buildLabel.hg18" = "Build 36"  # i18n-ignore
+"next.references.buildLabel.hg19" = "Build 37"  # i18n-ignore
+"next.references.buildLabel.hg38" = "Build 38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
 "next.references.builds" = "Builds diferentes numeram posições de forma diferente: GRCh37 (2009), GRCh38 (2013) e T2T-CHM13. Modelos de referência do mesmo build podem incluir diferentes sequências decoy e alternativas. Um modelo diferente do mesmo build não funcionará para um CRAM."  # i18n-source-hash:40c13d65
 "next.references.bulk" = "Revisar %{label}…"  # i18n-source-hash:4b814176
@@ -4336,6 +4337,7 @@
 "next.references.catalogNote" = "Os tamanhos de download são estimativas quando disponíveis. Os arquivos e índices podem ocupar mais espaço em disco."  # i18n-source-hash:7d2e3d8f
 "next.references.check" = "Verificar genoma de teste"  # i18n-source-hash:27f77c23
 "next.references.checkFailed" = "Não foi possível iniciar a verificação. Atualize a lista e tente novamente."  # i18n-source-hash:c425cb41
+"next.references.checking" = "Verificando…"  # i18n-source-hash:820d6004
 "next.references.checks" = "Controlos e índices"  # i18n-source-hash:af62739c
 "next.references.chooseFolder" = "Alterar pastas da biblioteca em Configurações"  # i18n-source-hash:2db7cef1
 "next.references.classic" = "Abrir o Clássico"  # i18n-source-hash:8c7bdf4e
@@ -4365,6 +4367,7 @@
 "next.references.downloadSize" = "Baixar %{size}"  # i18n-source-hash:a75b6e86
 "next.references.downloadWith" = "Baixar explicitamente com"  # i18n-source-hash:aa0d92f0
 "next.references.empty" = "Não são instalados genomas de referência nesta biblioteca."  # i18n-source-hash:ab413682
+"next.references.emptyData" = "Nenhum dado de referência listado."  # i18n-source-hash:01adf23a
 "next.references.engine" = "Mecanismo"  # i18n-source-hash:c1f65ddb
 "next.references.exactUnknown" = "Referência exacta não verificada"  # i18n-source-hash:c5991ee1
 "next.references.exampleFiles.one" = "Arquivo %{count}"  # i18n-source-hash:765010c6
@@ -4519,6 +4522,7 @@
 "next.references.showPaths" = "Mostrar caminhos"  # i18n-source-hash:6a3ad335
 "next.references.size" = "Tamanho"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Desconhecida"  # i18n-source-hash:bc7819b3
+"next.references.someInstalled" = "Alguns instalados"  # i18n-source-hash:fb93cdb9
 "next.references.species" = "Espécie"  # i18n-source-hash:83a72388
 "next.references.startDownload" = "Permitir e baixar"  # i18n-source-hash:c74ccce2
 "next.references.startRefused" = "O download não começou. Reveja-o novamente antes de tentar."  # i18n-source-hash:7c7c325c
@@ -4528,7 +4532,7 @@
 "next.references.status.incomplete" = "Transferência parcial"  # i18n-source-hash:9cc31890
 "next.references.status.installed" = "Instalado"  # i18n-source-hash:7bb4405c
 "next.references.status.missing" = "Não instalado"  # i18n-source-hash:1aab9f18
-"next.references.status.unindexed" = "Necessita de índice"  # i18n-source-hash:640d8259
+"next.references.status.unindexed" = "Precisa de índices"  # i18n-source-hash:e54353ab
 "next.references.status.unknown" = "Não verificado"  # i18n-source-hash:22705e73
 "next.references.stopFailed" = "Não foi possível interromper o download. Confira o estado em Trabalhos."  # i18n-source-hash:bed09e6c
 "next.references.stopTransfer" = "Interromper este download?"  # i18n-source-hash:d6cf0254
@@ -4562,6 +4566,7 @@
 "next.references.verify" = "Verificar %{name}"  # i18n-source-hash:444666b0
 "next.references.verifyAction" = "Verificar"  # i18n-source-hash:dda6ac27
 "next.references.versionPair" = "%{installed} instalado · %{available} disponível"  # i18n-source-hash:20176986
+"next.references.view" = "Exibir"  # i18n-source-hash:69bd4ef9
 "next.references.viewerDataIntro" = "Os intervalos gênicos permitem ir diretamente a um gene, e as citobandas rotulam regiões no cromossomo. Os caminhos abaixo são relativos à sua biblioteca de referências configurada."  # i18n-source-hash:fd23ee36
 "next.references.viewerDataPrivacy" = "Os dados de anotação ACMG são separados. As consultas ao gnomAD e ao SpliceAI exigem consentimento separado para cada execução, pois enviam posições de variantes ao Google Cloud Storage e ao Ensembl."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Visualizador"  # i18n-source-hash:dbad9f12

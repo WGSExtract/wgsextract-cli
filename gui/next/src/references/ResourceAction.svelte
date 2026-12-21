@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy } from "svelte";
+  import ResourceRemovalDialog from "./ResourceRemovalDialog.svelte";
+  import type { ResourceActionFeedback, ResourceRemovalConfirmation } from "./resource-action.ts";
   import { jobHref } from "../jobs/format.ts";
   import { manageResource, removeReferenceResource, type ResourceSelection } from "./api.ts";
   import type { resourceText } from "./resource-text.ts";
@@ -14,6 +16,10 @@
     checkLabel,
     buttonLabel,
     variant = "default",
+    menuItem = false,
+    close,
+    onFeedback,
+    onConfirm,
     copy,
   }: {
     action: "remove" | "verify";
@@ -24,12 +30,15 @@
     checkLabel?: string;
     buttonLabel?: string;
     variant?: "default" | "quiet";
+    menuItem?: boolean;
+    close?: () => void;
+    onFeedback?: (feedback: ResourceActionFeedback) => void;
+    onConfirm?: (confirmation: ResourceRemovalConfirmation) => void;
     copy: ReturnType<typeof resourceText>;
   } = $props();
   const controller = new AbortController();
   onDestroy(() => controller.abort());
-  let dialog = $state<HTMLDialogElement>();
-  let confirming = $state<ResourceSelection>();
+  let confirming = $state<ResourceRemovalConfirmation>();
   let busy = $state(false);
   let message = $state("");
   let error = $state("");
@@ -37,16 +46,20 @@
   const name = $derived(action === "remove" ? copy.remove(label) : (checkLabel ?? copy.verify(label)));
 
   async function open() {
+    close?.();
     if (action === "verify") return run(selection);
-    confirming = { ...selection, options: selection.options ? { ...selection.options } : undefined };
-    await tick();
-    dialog?.showModal();
+    const target = { ...selection, options: selection.options ? { ...selection.options } : undefined };
+    const confirmation = { label, selection: target, run: () => void run(target) };
+    if (onConfirm) onConfirm(confirmation);
+    else confirming = confirmation;
   }
 
   async function run(target: ResourceSelection) {
-    error = message = "";
+    error = "";
+    message = action === "remove" ? t.removing : t.checking;
     job = undefined;
     busy = true;
+    onFeedback?.({ message, error, job });
     try {
       const result =
         action === "remove"
@@ -62,9 +75,11 @@
       }
       changed();
     } catch (cause) {
+      message = "";
       if (!controller.signal.aborted) error = cause instanceof Error ? cause.message : t.checkFailed;
     } finally {
       busy = false;
+      onFeedback?.({ message, error, job });
     }
   }
 
@@ -78,6 +93,8 @@
 
 <button
   class={variant === "quiet" ? (action === "remove" ? "action-quiet action-danger" : "action-quiet") : "utility-button"}
+  class:file-overflow-danger={menuItem && action === "remove"}
+  role={menuItem ? "menuitem" : undefined}
   type="button"
   disabled={disabled || busy}
   aria-label={name}
@@ -85,32 +102,13 @@
 >
   {buttonLabel ?? name}
 </button>
-{#if message}<small class="resource-feedback" role="status">
+{#if !onFeedback && message}<small class="resource-feedback" role="status">
     {message}
     {#if job}<a class="ui-button" data-size="small" href={jobHref(job)}>{copy.result}</a>{/if}
   </small>{/if}
-{#if error}<small class="resource-feedback" role="alert">{error}</small>{/if}
-{#if action === "remove"}
-  <dialog class="job-dialog" bind:this={dialog} aria-label={copy.confirm(label)}>
-    {#if confirming}
-      {@const target = confirming}
-      <h2>{copy.confirm(label)}</h2>
-      <p>{copy.impact(target.expected)}</p>
-      <div class="job-row job-dialog-actions">
-        <button type="button" class="job-button" onclick={() => dialog?.close()}>{copy.keep}</button>
-        <button
-          type="button"
-          class="job-button job-danger"
-          onclick={() => {
-            dialog?.close();
-            void run(target);
-          }}
-        >
-          {copy.remove(label)}
-        </button>
-      </div>
-    {/if}
-  </dialog>
+{#if !onFeedback && error}<small class="resource-feedback" role="alert">{error}</small>{/if}
+{#if action === "remove" && !onConfirm}
+  <ResourceRemovalDialog confirmation={confirming} {copy} onClose={() => (confirming = undefined)} />
 {/if}
 
 <style>
@@ -119,8 +117,5 @@
     align-items: center;
     gap: 6px;
     white-space: nowrap;
-  }
-  dialog {
-    text-align: start;
   }
 </style>
