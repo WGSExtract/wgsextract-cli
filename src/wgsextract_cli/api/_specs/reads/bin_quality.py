@@ -11,7 +11,9 @@ from wgsextract_cli.api._shared import (
     ref_param,
     threads_param,
 )
+from wgsextract_cli.core.fastq_reads import is_fastq_path
 from wgsextract_cli.core.quality_binning import resolve_bins
+from wgsextract_cli.core.utils import UsageError
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,3 +50,23 @@ class ReadsBinQualityParams(Params):
     def __post_init__(self) -> None:
         super().__post_init__()
         resolve_bins(self.scheme, self.bins)
+        fastq = is_fastq_path(self.input)
+        suffix = self.input.suffix.lower()
+        for option, output in (
+            ("--output", self.output),
+            ("--output-r2", self.output_r2),
+        ):
+            if output is None:
+                continue
+            if fastq and not is_fastq_path(output):
+                raise UsageError(
+                    f"{option} must use a FASTQ suffix (.fastq/.fq, optionally .gz/.bgz/.bgzf)."
+                )
+            if (
+                not fastq
+                and suffix in (".bam", ".cram")
+                and output.suffix.lower() != suffix
+            ):
+                raise UsageError(
+                    f"{option} must end in {suffix} to match the input format."
+                )

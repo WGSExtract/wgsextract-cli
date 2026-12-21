@@ -1,6 +1,7 @@
 """How an alignment was made: duplicates marked, quality binning, the warnings."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -153,3 +154,27 @@ def test_info_shows_map_and_base_quality_as_v5_did():
     )  # fmt: skip
     assert "Map Quality                 Q13 ± 19" in text
     assert "Base Quality                92% >=Q30; 100% >=Q20" in text
+
+
+@pytest.mark.parametrize(
+    "program_id", ["wgsextract-bin-quality", "wgsextract-bin-quality.1"]
+)
+@pytest.mark.parametrize("indexed", [False, True])
+def test_bin_quality_program_marks_nine_levels_as_binned(
+    monkeypatch, program_id, indexed
+):
+    header = f"@SQ\tSN:chr1\tLN:248956422\n@PG\tID:{program_id}\tPN:wgsextract\n"
+    read = "read\t0\tchr1\t20000001\t60\t9M\t*\t0\t0\tAAAAAAAAA\t!\"'07<BFI\n"
+    monkeypatch.setattr(health_module, "alt_unaware", lambda *_a: None)
+    monkeypatch.setattr(health_module, "alignment_index", lambda *_a: indexed)
+    monkeypatch.setattr(
+        health_module,
+        "run_command",
+        lambda args, **_kw: SimpleNamespace(stdout=header if "-H" in args else read),
+    )
+    health = alignment_health("binned.bam")
+    assert health["quality_binned"] is True
+    assert health["quality_levels"] == (9 if indexed else None)
+    text = render_info({"alignment_health": health})
+    assert "9 (binned)" in text if indexed else "binned (reads bin-quality @PG)" in text
+    assert "full resolution" not in text

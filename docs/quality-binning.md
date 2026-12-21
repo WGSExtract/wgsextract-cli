@@ -21,7 +21,7 @@ wgsextract reads bin-quality --input sample.bam --bins "0-2=2,3-14=12,15-29=23,3
 
 ## What changes
 
-Only QUAL changes. Read order, names, sequences, alignment fields and tags stay
+Only QUAL changes. Read order, names, sequences, alignment fields and tag values stay
 unchanged. Each `N` or `n` base keeps its original quality, including unusual
 no-call values. Missing BAM/CRAM qualities remain missing. BAM and CRAM headers
 are retained, with an added `@PG` line recording the preset name (or `custom`)
@@ -59,11 +59,11 @@ Illumina white paper below. Its stored-quality checks sample away from the
 first reads, avoiding initial reference N regions:
 
 ```sh
-samtools view your.bam | head -8000 | tail +4000 | \
-  cut -f11 | sed 's/\(.\)/\1\n/g' | sort | uniq -c | tail -n +2 | pr -aT7
+samtools view your.bam | head -n 8000 | tail -n +4000 | \
+  cut -f11 | fold -w1 | sort | uniq -c
 
-zcat your_R1.fastq.gz | awk 'NR % 4 == 0' | head -8000 | tail +4000 | \
-  cut -c2- | sed 's/\(.\)/\1\n/g' | sort | uniq -c | tail -n +2 | pr -aT7
+gzip -dc your_R1.fastq.gz | awk 'NR % 4 == 0' | head -n 8000 | tail -n +4000 | \
+  cut -c2- | fold -w1 | sort | uniq -c
 ```
 
 Repeat with the new output filename to compare distributions. For CRAM, add
@@ -101,6 +101,9 @@ more than eight distinct scores when the input has unusual no-call qualities.
 | Q30–34 | Q33 |
 | Q35–39 | Q37 |
 | Q40 and above | Q40 |
+
+The ≥Q10, ≥Q20 and ≥Q30 fractions are preserved, but ≥Q15 rises when Q10–14
+map up to Q15; `rta3` preserves both ≥Q15 and ≥Q30.
 
 ### `rta3`
 
@@ -166,12 +169,17 @@ sample has no quality values to bin (for example, every BAM/CRAM QUAL is `*`),
 in which case it refuses to write. This is a bounded-sample
 heuristic, not proof of an instrument's scheme; a sufficiently large
 low-diversity slice of full-resolution data can also be refused. There is no
-override for this refusal.
+override for this refusal. BAM/CRAM files with a `@PG ID:wgsextract-bin-quality*`
+record are also recognised as already binned by `inspect` and refused by
+`bin-quality`, regardless of sample size or level count. FASTQ has no embedded
+marker: re-binning a binned FASTQ is not detected when it has more than 8 levels.
 
 Default outputs are `<input stem>_illumina8.bam`, `.cram` or `.fastq.gz` (or
 `_rta3` or `_custom`), in `WGSEv6/` beside the primary input. Existing `WGSEv6/` and legacy
 `wgse/` folders are reused. `--outdir` or the configured output directory selects
 another folder; `--output` and `--output-r2` select explicit new filenames.
+Explicit outputs must retain the input format: `.bam` for BAM, `.cram` for CRAM,
+or `.fastq`/`.fq` with an optional `.gz`, `.bgz` or `.bgzf` suffix for FASTQ.
 No existing read output, input or reference is replaced. Files are staged
 in the destination folder and published only after the complete rewrite;
 paired publication is guarded and rolls back if either destination conflicts.

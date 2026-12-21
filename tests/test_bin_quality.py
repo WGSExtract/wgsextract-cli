@@ -3,6 +3,7 @@
 import errno
 import gzip
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -134,7 +135,7 @@ def _alignment(tmp_path, fmt, version):
         "HD": {"VN": "1.6", "SO": "unsorted"},
         "SQ": [{"SN": "chr1", "LN": 1000}],
         "RG": [{"ID": "rg", "SM": "sample"}],
-        "PG": [{"ID": "wgsextract-bin-quality", "PN": "original"}],
+        "PG": [{"ID": "original", "PN": "original"}],
         "CO": ["Keep this comment"],
     }
     with pysam.AlignmentFile(str(bam), "wb", header=header) as output:
@@ -213,7 +214,7 @@ def test_alignment_only_qual_changes(tmp_path, fmt, version, scheme):
     headers_before = [line for line in before if line.startswith(b"@")]
     headers_after = [line for line in after if line.startswith(b"@")]
     assert headers_after[:-1] == headers_before
-    assert b"ID:wgsextract-bin-quality.1" in headers_after[-1]
+    assert b"ID:wgsextract-bin-quality\t" in headers_after[-1]
     assert scheme.encode() in headers_after[-1]
     records_before = [line.split(b"\t") for line in before if not line.startswith(b"@")]
     records_after = [line.split(b"\t") for line in after if not line.startswith(b"@")]
@@ -279,7 +280,11 @@ def test_refuses_mismatched_pairs_without_publishing(tmp_path):
         api.ReadsBinQualityParams(input=source, input_r2=mate), check=False
     )
     assert result.status == "failed"
+    assert "Quality binning failed:" in result.error.message
+    assert "do not match" in result.error.message
+    assert "unexpected error" not in result.error.message
     assert not result.outputs
+    assert not list(tmp_path.rglob("*illumina8*"))
 
 
 def test_bin_quality_help(capsys):
@@ -810,3 +815,138 @@ def test_killed_process_wait_timeout_does_not_escape(caplog):
     _kill_process(cast(subprocess.Popen[bytes], process))
     assert process.killed
     assert "did not exit after being killed" in caplog.text
+
+
+@pytest.mark.parametrize("fmt", ["bam", "cram"])
+def test_illumina8_alignment_output_with_nine_levels_refuses_rebinning(tmp_path, fmt):
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\n" + "A" * 1000 + "\n")
+    pysam.faidx(str(ref))
+    source = tmp_path / f"full.{fmt}"
+    header = {"SQ": [{"SN": "chr1", "LN": 1000}]}
+    with pysam.AlignmentFile(
+        source,
+        "wb" if fmt == "bam" else "wc",
+        header=header,
+        reference_filename=str(ref),
+    ) as writer:
+        read = pysam.AlignedSegment(writer.header)
+        read.query_name = "read"
+        read.query_sequence = "A" * 41
+        read.query_qualities = list(range(41))
+        read.flag = 4
+        writer.write(read)
+    first = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, ref=ref))
+    output = Path(first.outputs[0].path)
+    with pysam.AlignmentFile(output, reference_filename=str(ref)) as reader:
+        assert len(set(next(reader).query_qualities)) == 9
+    second = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=output, ref=ref, scheme="rta3"), check=False
+    )
+    assert second.status == "failed"
+    assert "already binned (@PG" in second.error.message
+    assert not second.outputs
+    assert not list(tmp_path.rglob("*rta3*"))
+
+
+def test_program_record_collision_suffix_is_recognised():
+    from wgsextract_cli.commands.reads.bin_quality import _write_pg
+    from wgsextract_cli.core.quality_binning import has_bin_quality_program
+
+    stream = io.BytesIO()
+    _write_pg(stream, {b"wgsextract-bin-quality"}, "illumina8", None)
+    header = stream.getvalue().decode()
+    assert "ID:wgsextract-bin-quality.1\t" in header
+    assert has_bin_quality_program(header)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["@CO\twgsextract-bin-quality", "@PG\tID:other\tPN:wgsextract-bin-quality"],
+)
+def test_only_bin_quality_program_id_marks_binning(header):
+    from wgsextract_cli.core.quality_binning import has_bin_quality_program
+
+    assert not has_bin_quality_program(header)
+
+
+def test_binned_fastq_above_eight_levels_has_no_rebinning_detection(tmp_path):
+    source = tmp_path / "full.fastq"
+    source.write_bytes(
+        (b"@read\n" + b"A" * 41 + b"\n+\n" + bytes(range(33, 74)) + b"\n") * 300
+    )
+    first = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+    output = Path(first.outputs[0].path)
+    assert len(set(gzip.decompress(output.read_bytes()).splitlines()[3])) == 9
+    second = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=output, scheme="rta3")
+    )
+    assert second.status == "ok"
+    assert second.metrics["quality_levels"] == 9
+
+
+@pytest.mark.parametrize("records", [1, 30_000], ids=["preflight", "rewrite"])
+def test_truncated_gzip_reports_real_error_without_publishing(
+    tmp_path, monkeypatch, records
+):
+    from wgsextract_cli.commands.reads import bin_quality
+
+    monkeypatch.setattr(bin_quality, "get_tool_path", lambda _name: None)
+    source = tmp_path / "input.fastq.gz"
+    source.write_bytes(gzip.compress(_fastq() * records, mtime=0)[:-8])
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
+    assert result.status == "failed"
+    assert "Quality binning failed:" in result.error.message
+    assert "end-of-stream marker" in result.error.message
+    assert "unexpected error" not in result.error.message
+    assert not result.outputs
+    assert not list(tmp_path.rglob("*illumina8*"))
+
+
+@pytest.mark.parametrize(
+    "input_suffix,output_suffix,mate",
+    [
+        (".bam", ".cram", False),
+        (".cram", ".bam", False),
+        (".bam", ".fastq.gz", False),
+        (".fastq", ".bam", False),
+        (".fastq", ".txt.gz", False),
+        (".fastq", ".cram", True),
+    ],
+)
+def test_mismatched_output_suffix_is_usage_error(
+    tmp_path, capsys, input_suffix, output_suffix, mate
+):
+    if input_suffix in (".bam", ".cram"):
+        source, _ = _alignment(tmp_path, input_suffix[1:], "3.0")
+    else:
+        source = tmp_path / f"input{input_suffix}"
+        source.write_bytes(_fastq())
+    output = tmp_path / f"output{output_suffix}"
+    arguments = [
+        "reads",
+        "bin-quality",
+        "--input",
+        str(source),
+        "--output-r2" if mate else "--output",
+        str(output),
+    ]
+    with pytest.raises(SystemExit) as error:
+        main(arguments)
+    assert error.value.code == 2
+    assert "must" in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "suffix", [".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgzf"]
+)
+def test_fastq_output_suffix_variants_are_accepted(tmp_path, suffix):
+    source = tmp_path / "input.fastq"
+    source.write_bytes(_fastq())
+    output = tmp_path / f"output{suffix}"
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=source, output=output)
+    )
+    assert result.status == "ok"
+    assert gzip.decompress(output.read_bytes()).startswith(b"@same/1")

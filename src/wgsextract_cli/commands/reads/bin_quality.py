@@ -6,6 +6,7 @@ import hashlib
 import logging
 import subprocess
 import tempfile
+import zlib
 from collections.abc import Generator, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -27,7 +28,6 @@ from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.fastq_archive import (
-    FastqArchiveError,
     batches,
     line_content,
     open_fastq,
@@ -39,8 +39,10 @@ from wgsextract_cli.core.output_location import (
 )
 from wgsextract_cli.core.process_registry import wait_with_cancel
 from wgsextract_cli.core.quality_binning import (
+    BIN_QUALITY_PG_ID,
     bin_qualities,
     bins_spec,
+    has_bin_quality_program,
     resolve_bins,
     sample_quality,
     translate_table,
@@ -222,6 +224,19 @@ def _sam_records(
         )
 
 
+def _alignment_sample_records(
+    reader: IO[bytes], table: bytes
+) -> Iterator[tuple[bytes, bytes, bytes, bytes]]:
+    for record in _sam_records(reader, table):
+        if record[2].startswith(b"@"):
+            if has_bin_quality_program(record[2].decode("utf-8", errors="replace")):
+                raise WGSExtractError(
+                    "Input is already binned (@PG records reads bin-quality). No output written."
+                )
+        else:
+            yield record
+
+
 def _rewrite_alignment(
     source: Path,
     staged: IO[bytes],
@@ -297,10 +312,10 @@ def _rewrite_alignment(
 def _write_pg(
     stream: IO[bytes], ids: set[bytes], scheme: str, mapping: str | None
 ) -> None:
-    identifier = b"wgsextract-bin-quality"
+    identifier = BIN_QUALITY_PG_ID.encode()
     suffix = 1
     while identifier in ids:
-        identifier = f"wgsextract-bin-quality.{suffix}".encode()
+        identifier = f"{BIN_QUALITY_PG_ID}.{suffix}".encode()
         suffix += 1
     resolved = mapping or bins_spec(resolve_bins(scheme, None)[1])
     command = (
@@ -386,22 +401,22 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     # Each mate has its own codec process; share the stage's budget between them.
     read_threads = max(1, read_threads // len(sources))
     write_threads = max(1, write_threads // len(sources))
-    if fastq:
-        records = _fastq_records(sources, table, read_threads, bgzip=bgzip)
-        try:
-            sample = sample_quality(
-                (seq, qual, before, after) for _, seq, qual, before, after in records
-            )
-        finally:
-            records.close()
-    else:
-        verify_dependencies(["samtools"])
-        with _sam_reader(sources[0], ref, read_threads, sample=True) as reader:
-            sample = sample_quality(
-                record
-                for record in _sam_records(reader, table)
-                if not record[2].startswith(b"@")
-            )
+    try:
+        if fastq:
+            records = _fastq_records(sources, table, read_threads, bgzip=bgzip)
+            try:
+                sample = sample_quality(
+                    (seq, qual, before, after)
+                    for _, seq, qual, before, after in records
+                )
+            finally:
+                records.close()
+        else:
+            verify_dependencies(["samtools"])
+            with _sam_reader(sources[0], ref, read_threads, sample=True) as reader:
+                sample = sample_quality(_alignment_sample_records(reader, table))
+    except (OSError, EOFError, zlib.error, ValueError) as exc:
+        raise WGSExtractError(f"Quality binning failed: {exc}") from exc
     logging.info(
         "Sample: %d records, %d distinct quality levels (%s); estimated compressed saving %.1f%% (sample zlib estimate, not a BAM/CRAM prediction).",
         sample.records,
@@ -471,7 +486,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                     write_threads,
                     mapping,
                 )
-    except (OSError, FastqArchiveError, ValueError) as exc:
+    except (OSError, EOFError, zlib.error, ValueError) as exc:
         raise WGSExtractError(f"Quality binning failed: {exc}") from exc
     before_size = sum(path.stat().st_size for path in sources)
     after_size = sum(path.stat().st_size for path in outputs)

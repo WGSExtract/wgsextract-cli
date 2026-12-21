@@ -7,11 +7,23 @@ from dataclasses import dataclass
 
 from wgsextract_cli.core.utils import UsageError
 
+BIN_QUALITY_PG_ID = "wgsextract-bin-quality"
+
 QualityRange = tuple[int, int, int]
 PRESET_SPECS = {
     "illumina8": "0-0=0,1-1=1,2-9=6,10-19=15,20-24=22,25-29=27,30-34=33,35-39=37,40-93=40",
     "rta3": "0-2=2,3-14=11,15-29=25,30-93=37",
 }
+
+
+def has_bin_quality_program(header: str) -> bool:
+    """Recognise our quality rewrite's @PG ID, including collision suffixes."""
+    return any(
+        field.startswith(f"ID:{BIN_QUALITY_PG_ID}")
+        for line in header.splitlines()
+        if line.startswith("@PG\t")
+        for field in line.split("\t")[1:]
+    )
 
 
 def parse_bins(spec: str) -> tuple[QualityRange, ...]:
