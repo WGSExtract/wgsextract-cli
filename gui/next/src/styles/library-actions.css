@@ -10,12 +10,8 @@
 .person small {
   overflow-wrap: anywhere;
 }
-.quiet.danger,
 .library-edit-error {
   color: var(--c-danger);
-}
-.quiet.danger:hover:enabled {
-  background: var(--c-danger-soft);
 }
 .primary.danger-action:enabled {
   color: var(--c-danger);
@@ -57,9 +53,6 @@
   justify-content: flex-end;
   gap: var(--sp-2);
   border-top: 1px solid var(--c-border);
-}
-.library-dialog .push-start {
-  margin-inline-end: auto;
 }
 .library-dialog-body {
   display: grid;

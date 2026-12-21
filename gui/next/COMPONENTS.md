@@ -4,9 +4,11 @@ The v2 mockups are the visual reference. `src/styles/v2-tokens.css` defines the
 paper, navy rail, semantic colours, type scale, spacing and page widths. The
 shell in `App.svelte` and `src/styles/shell.css` owns layout and navigation.
 
-- Use the shell's standard 1080px width for Library, person pages, tools and
-  reference data. Settings, results and guided forms use 760px. Viewer uses
-  the available width. These widths include the gutters. `<main id="main">`
+- Use the shell's standard 1360px width for Library, person pages and tools.
+  Reference genomes, Reference data, Installed programs and the Genome viewer landing page
+  use the 1440px inventory width. Settings, results and guided forms use the
+  920px narrow width. An open viewer uses the available width. These widths
+  include the gutters. `<main id="main">`
   is the scroll container; store offsets there, not on `window`.
 - Use `.heading` for title, subtitle and optional actions, then
   `--section-gap` between sections and `--section-heading-gap` below headings.

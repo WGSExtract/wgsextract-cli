@@ -52,7 +52,7 @@ def register(
     )
     add("needs", "cmd_tools-needs", ToolsNeedsParams).set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.ref.needs", "run_needs", ToolsNeedsParams
+            "wgsextract_cli.commands.tools.needs", "run_needs", ToolsNeedsParams
         )
     )
     add("install", "cmd_tools-install", ToolsInstallParams).set_defaults(

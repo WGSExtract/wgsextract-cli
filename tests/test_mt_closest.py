@@ -2,7 +2,9 @@
 
 import os
 import random
+from unittest.mock import Mock
 
+import psutil
 import pytest
 
 from wgsextract_cli.core.mt_closest import (
@@ -753,15 +755,75 @@ def test_pool_size_respects_budget_groups_and_windows_limit() -> None:
 def _worker_children() -> list:
     """Live child processes of this test, except multiprocessing's resource
     tracker, which lives as long as the parent by design."""
-    import psutil
+    workers = []
+    for child in psutil.Process().children(recursive=True):
+        try:
+            if (
+                not child.is_running()
+                or child.status() == psutil.STATUS_ZOMBIE
+                or "resource_tracker" in " ".join(child.cmdline())
+            ):
+                continue
+        except psutil.NoSuchProcess:
+            # Includes ZombieProcess: a child can exit between inspection calls.
+            continue
+        except psutil.AccessDenied:
+            # An unreadable child is not evidence that the worker is gone.
+            pass
+        workers.append(child)
+    return workers
 
-    return [
-        child
-        for child in psutil.Process().children(recursive=True)
-        if child.is_running()
-        and child.status() != psutil.STATUS_ZOMBIE
-        and "resource_tracker" not in " ".join(child.cmdline())
-    ]
+
+@pytest.mark.parametrize("method", ["is_running", "status", "cmdline"])
+@pytest.mark.parametrize("error_type", [psutil.NoSuchProcess, psutil.ZombieProcess])
+def test_2910_worker_children_ignores_child_that_exits_during_inspection(
+    monkeypatch, method, error_type
+) -> None:
+    exited = Mock(spec=psutil.Process)
+    exited.is_running.return_value = True
+    exited.status.return_value = psutil.STATUS_RUNNING
+    getattr(exited, method).side_effect = error_type(pid=123)
+    live = Mock(spec=psutil.Process)
+    live.is_running.return_value = True
+    live.status.return_value = psutil.STATUS_RUNNING
+    live.cmdline.return_value = ["python", "worker.py"]
+    monkeypatch.setattr(
+        psutil.Process, "children", lambda self, recursive: [exited, live]
+    )
+
+    assert _worker_children() == [live]
+
+
+@pytest.mark.parametrize("method", ["is_running", "status", "cmdline"])
+def test_worker_children_keeps_child_with_access_denied(monkeypatch, method) -> None:
+    child = Mock(spec=psutil.Process)
+    child.is_running.return_value = True
+    child.status.return_value = psutil.STATUS_RUNNING
+    getattr(child, method).side_effect = psutil.AccessDenied(pid=123)
+    monkeypatch.setattr(psutil.Process, "children", lambda self, recursive: [child])
+
+    assert _worker_children() == [child]
+
+
+@pytest.mark.parametrize(
+    ("running", "status", "cmdline", "is_worker"),
+    [
+        (False, psutil.STATUS_RUNNING, ["python", "worker.py"], False),
+        (True, psutil.STATUS_ZOMBIE, ["python", "worker.py"], False),
+        (True, psutil.STATUS_RUNNING, ["python", "resource_tracker"], False),
+        (True, psutil.STATUS_RUNNING, ["python", "worker.py"], True),
+    ],
+)
+def test_worker_children_filters_only_gone_children_and_resource_tracker(
+    monkeypatch, running, status, cmdline, is_worker
+) -> None:
+    child = Mock(spec=psutil.Process)
+    child.is_running.return_value = running
+    child.status.return_value = status
+    child.cmdline.return_value = cmdline
+    monkeypatch.setattr(psutil.Process, "children", lambda self, recursive: [child])
+
+    assert _worker_children() == ([child] if is_worker else [])
 
 
 def _exit_abruptly() -> None:
@@ -858,6 +920,62 @@ def test_worker_that_exits_abruptly_fails_promptly() -> None:
     with pytest.raises(WGSExtractError, match="ended unexpectedly"):
         _within(60, m._align_groups, keys, 2)
     assert _worker_children() == []
+
+
+def test_worker_exit_during_shutdown_keeps_unexpected_exit_error(monkeypatch) -> None:
+    from concurrent.futures import Future
+    from concurrent.futures.process import BrokenProcessPool
+
+    from wgsextract_cli.core import mt_closest as m
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    class ExitingWorker:
+        pid = 12345
+        alive = True
+        joined = False
+
+        def is_alive(self):
+            alive = self.alive
+            # The executor's manager ends the worker just after this check.
+            self.alive = False
+            return alive
+
+        def terminate(self):
+            # multiprocessing tolerates an already-exited Windows process.
+            self.alive = False
+
+        def join(self, timeout):
+            assert not self.alive
+            self.joined = True
+
+    worker = ExitingWorker()
+    shutdowns = []
+
+    class BrokenExecutor:
+        def __init__(self, **kwargs):
+            self._processes = {worker.pid: worker}
+
+        def submit(self, function, batch):
+            future = Future()
+            future.set_exception(BrokenProcessPool("worker exited"))
+            return future
+
+        def shutdown(self, *, wait, cancel_futures):
+            shutdowns.append((wait, cancel_futures))
+            self._processes = None
+
+    def windows_kill(pid, sig):
+        assert pid == worker.pid
+        assert not worker.alive
+        raise PermissionError(5, "Access is denied: worker already exited")
+
+    monkeypatch.setattr(m, "ProcessPoolExecutor", BrokenExecutor)
+    monkeypatch.setattr(os, "kill", windows_kill)
+    with pytest.raises(WGSExtractError, match="ended unexpectedly") as error:
+        rank_closest(sample("73G"), [record("A"), record("B", "263G")], workers=2)
+    assert isinstance(error.value.__cause__, BrokenProcessPool)
+    assert worker.joined
+    assert shutdowns == [(False, True)]
 
 
 def test_worker_error_surfaces_before_other_chunks_finish() -> None:

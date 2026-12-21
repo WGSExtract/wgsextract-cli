@@ -109,6 +109,7 @@ export interface ImportItem {
 
 export type LibraryAction =
   | { kind: "person"; person: Person }
+  | { kind: "remove_person"; person: Person }
   | { kind: "new_person" }
   | { kind: "file"; file: GenomeFile; listed: boolean }
   | { kind: "move"; file: GenomeFile; currentPersonId?: string };

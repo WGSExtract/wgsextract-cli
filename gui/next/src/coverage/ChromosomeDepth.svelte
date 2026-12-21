@@ -1,6 +1,7 @@
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
-  import { ChevronUp } from "@lucide/svelte";
+  import { ChevronUp, Info } from "@lucide/svelte";
+  import TermLink from "../routes/learn/TermLink.svelte";
   import { message } from "../locale.ts";
   import { chromosomeDepthScale, formatDepth, formatPercent, type CoverageSummary } from "./model.ts";
   import "./tables.css";
@@ -18,6 +19,7 @@
   } = $props();
   const instanceId = $props.id();
   const tooltipId = `${instanceId}-tooltip`;
+  const descriptionId = `${instanceId}-description`;
   const { nuclear, mitochondrial, ceiling } = $derived(chromosomeDepthScale(summary.chromosomes));
   const hasDepth = $derived(nuclear.length > 0 || mitochondrial.length > 0);
   const hasClipped = $derived(nuclear.some(({ clipped }) => clipped));
@@ -383,12 +385,15 @@
 
 {#if summary.chromosomes.length}
   {#if hasDepth}
-    <figure>
+    <figure aria-describedby={descriptionId}>
       <div class="depth-panels">
         {#if nuclear.length}
           <div class="nuclear">
             <div class="plot-heading">
-              <strong>{message("next.coverage.nuclear")}</strong>
+              <span class="chart-label">
+                <strong>{message("next.coverage.nuclear")}</strong>
+                {@render chartInfo()}
+              </span>
               <span class="scale-limit">{formatDepth(ceiling)}</span>
             </div>
             <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide chromosome plots.) -->
@@ -496,7 +501,10 @@
         {/if}
         {#if mitochondrial.length}
           <dl class="mitochondrial">
-            <dt>{message("next.coverage.mitochondrial")}</dt>
+            <dt class="chart-label">
+              {message("next.coverage.mitochondrial")}
+              {#if !nuclear.length}{@render chartInfo()}{/if}
+            </dt>
             {#each mitochondrial as row (row.name)}
               <dd>
                 {#if mitochondrial.length > 1}<small>{row.name}:</small>{/if}
@@ -506,9 +514,17 @@
           </dl>
         {/if}
       </div>
-      <figcaption>{message("next.coverage.chartNote")}</figcaption>
+      <figcaption id={descriptionId} class="visually-hidden">{message("next.coverage.chartNote")}</figcaption>
     </figure>
   {/if}
+  {#snippet chartInfo()}
+    <span class="chart-info">
+      <TermLink mode="tooltip" term="depth" definition={message("next.coverage.chartNote")}>
+        <Info size={16} aria-hidden="true" />
+        <span class="visually-hidden">{message("next.coverage.meanDepth")}</span>
+      </TermLink>
+    </span>
+  {/snippet}
   {#snippet table()}
     {#if sexDepthNote}
       <p class="coverage-table-note">{sexDepthNote}</p>
@@ -585,6 +601,19 @@
     align-items: baseline;
     gap: 6px;
     font-size: 13px;
+  }
+  .chart-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .chart-info :global(button.term-link) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+    vertical-align: middle;
   }
   .scale-limit {
     color: var(--c-text-2);
@@ -815,13 +844,9 @@
       margin: 0;
     }
   }
-  figcaption,
   summary {
     font-size: 13px;
     color: var(--c-text-2);
-  }
-  figcaption {
-    margin-block-start: 8px;
   }
   details {
     margin-block-start: 7px;

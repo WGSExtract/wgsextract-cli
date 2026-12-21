@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -105,6 +106,7 @@ func (s *Server) cachedNextToolsWithProgress(
 	onProgress func(toolCheckProgress),
 ) (json.RawMessage, error) {
 	ws := s.snapshotWorkspace()
+	workspace := s.activeWorkspaceDir()
 	return s.toolsProbeCache.getOrProbe(
 		ctx,
 		ws,
@@ -123,6 +125,13 @@ func (s *Server) cachedNextToolsWithProgress(
 				}
 			} else {
 				inv = s.checkNextToolsWithProgress(probeCtx, diagnostics, onProgress)
+			}
+			inv["checkedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
+			if probeCtx.Err() == nil && s.isCurrentWorkspace(ws.generation) {
+				if err := s.rememberToolsCheck(workspace, inv); err != nil {
+					// Errors can include private settings paths; keep the log path-free.
+					log.Print("wgsextractd: could not save last programs check")
+				}
 			}
 			isOK := inv["status"] == "ok"
 			if diagnostics && isOK {

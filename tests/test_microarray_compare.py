@@ -37,9 +37,11 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_c
     # 55 non-PAR X sites (doubled homozygous male calls, positions > 2,700,000)
     for i in range(55):
         ancestry_lines.append(f"rs_x_{i}\t23\t{5_000_000 + i * 100}\tG\tG")
-    # 2 Y sites + 1 MT site
+    # 10 Y sites + 1 MT site
     ancestry_lines.append("rs_y1\t24\t7985781\tG\tG")
     ancestry_lines.append("rs_y2\t24\t7985900\tC\tC")
+    for i in range(8):
+        ancestry_lines.append(f"rs_y_{i}\t24\t{8_000_000 + i}\tA\tA")
     ancestry_lines.append("rs_mt1\t26\t73\tA\tA")
     ancestry.write_text("\n".join(ancestry_lines) + "\n", encoding="utf-8")
 
@@ -67,9 +69,11 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_c
         t23_lines.append(f"rs_x_{i}\tX\t{5_000_000 + i * 100}\tG")
     t23_lines.append(f"rs_x_53\tX\t{5_000_000 + 53 * 100}\tGA")
     t23_lines.append(f"rs_x_54\tX\t{5_000_000 + 54 * 100}\tA")
-    # Y: 1 mismatch (T vs GG), 1 exact (C vs CC); MT: 1 exact (A vs AA)
+    # Y: 1 mismatch (T vs GG), 9 exact; MT: 1 exact (A vs AA)
     t23_lines.append("rs_y1\tY\t7985781\tT")
     t23_lines.append("rs_y2\tY\t7985900\tC")
+    for i in range(8):
+        t23_lines.append(f"rs_y_{i}\tY\t{8_000_000 + i}\tA")
     t23_lines.append("rs_mt1\tMT\t73\tA")
 
     t23_zip = tmp_path / "male_23andme.zip"
@@ -103,8 +107,8 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_c
     assert details["match_mode"] == "coordinates"
 
     # Overlap invariants
-    assert details["common_snps"] == 68
-    assert details["comparable_snps"] == 67
+    assert details["common_snps"] == 76
+    assert details["comparable_snps"] == 75
     assert details["only_in_file1"] == 1
     assert details["only_in_file2"] == 1
 
@@ -130,7 +134,7 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_c
         "matching_pct": round(100.0 * 53 / 55, 4),
         "ploidy_mode": "haploid",
     }
-    assert by_chr["Y"]["exact"] == 1
+    assert by_chr["Y"]["exact"] == 9
     assert by_chr["Y"]["mismatch"] == 1
     assert by_chr["Y"]["ploidy_mode"] == "haploid"
     assert by_chr["MT"]["exact"] == 1
@@ -229,7 +233,8 @@ def test_microarray_compare_build_mismatch_sex_mismatch_and_duplicates(
         lines37.append(f"rs_x_{i}\tX\t{5_000_000 + i * 100}\t{gt_f}")
         lines38.append(f"rs_x_{i}\tX\t{5_100_000 + i * 100}\tA")
     lines37.append("rs_y_0\tY\t7000000\t--")
-    lines38.append("rs_y_0\tY\t7100000\tG")
+    for i in range(10):
+        lines38.append(f"rs_y_{i}\tY\t{7_100_000 + i}\tG")
     f37.write_text("\n".join(lines37) + "\n", encoding="utf-8")
     f38.write_text("\n".join(lines38) + "\n", encoding="utf-8")
 

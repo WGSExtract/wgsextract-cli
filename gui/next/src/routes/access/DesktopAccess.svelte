@@ -57,30 +57,37 @@
     <header class="heading">
       <div>
         <h1>{viewer.title}</h1>
-        <p>{viewer.intro}</p>
+        <p>
+          {viewer.intro}
+          {#if open}{viewer.data}{/if}
+        </p>
+        {#if !open}
+          <p>{remote() ? message("next.access.viewer.onDesktop") : viewer.demo}</p>
+        {/if}
       </div>
     </header>
-    <p>{open ? viewer.data : remote() ? message("next.access.viewer.onDesktop") : viewer.demo}</p>
     {#if open}
-      <ManualViewer {open} disabled={launchDisabled} />
-      {#if !remote()}
-        <RemoteViewer {open} bind:connecting={remoteOpening} />
-      {/if}
+      <div class="sheet sheet-rows source-choices">
+        <ManualViewer {open} disabled={launchDisabled} />
+        {#if !remote()}
+          <RemoteViewer {open} bind:connecting={remoteOpening} />
+        {/if}
+      </div>
       <section aria-labelledby="viewer-tracks">
         <h2 id="viewer-tracks">{viewer.tracks}</h2>
         {#if tracks.length}
-          <ul class="sheet track-list">
+          <ul class="sheet sheet-rows track-list">
             {#each tracks as { file, person } (file.id)}
               <li>
                 <button
                   type="button"
-                  class="track-choice"
+                  class="sheet-row track-choice"
                   disabled={launchDisabled}
                   aria-label={viewer.viewFile(file.name)}
                   onclick={(event) => chooseTrack(file, person?.name, event.currentTarget)}
                 >
                   <ScanLine size={16} aria-hidden="true" />
-                  <span class="filename">{file.name}</span>
+                  <span class="sheet-row-main filename">{file.name}</span>
                   {#if person || file.status === "online_only"}
                     <small class="track-owner">
                       {#if person}<Avatar {person} size={64} class="track-avatar" />{/if}
@@ -116,26 +123,25 @@
 </div>
 
 <style>
-  .access-page {
-    max-width: 860px;
-  }
-  .access-page p {
-    max-width: none;
-  }
-  .heading {
-    flex-wrap: wrap;
-  }
+  .source-choices,
   .access-notes {
     margin-block: var(--section-gap);
   }
-  h2 {
-    margin: 0 0 8px;
-    font-size: 19px;
-    line-height: 1.3;
+  .source-choices > :global(details) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
   }
-  p,
-  ul {
-    line-height: 1.6;
+  .source-choices > :global(p[role="alert"]) {
+    margin: 0;
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .source-choices > :global(* + details) {
+    border-block-start: 1px solid var(--c-border);
+  }
+  h2 {
+    margin: 0 0 var(--section-heading-gap);
   }
   .access-notes :is(p, ul) {
     margin: 0;
@@ -145,31 +151,18 @@
   .access-notes p + p {
     margin-top: 8px;
   }
-  ul {
-    padding-inline-start: 20px;
-  }
-  li + li {
-    margin-top: 8px;
-  }
   .track-list {
     list-style: none;
     padding: 0;
     margin: 0;
   }
-  .track-list li + li {
-    margin: 0;
-    border-top: 1px solid var(--c-border);
-  }
   .track-choice {
-    display: flex;
-    align-items: baseline;
-    gap: 6px 10px;
     flex-wrap: wrap;
     width: 100%;
-    padding: 9px 12px;
     color: inherit;
     background: none;
     border: 0;
+    border-radius: 0;
     text-align: start;
     cursor: pointer;
   }

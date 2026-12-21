@@ -4264,6 +4264,27 @@ def test_2836_deepvariant_task_modules_select_real_consumers(
 @pytest.mark.parametrize(
     ("path", "behavior_test"),
     [
+        ("src/wgsextract_cli/commands/tools/needs.py", "tests/test_ref_needs.py"),
+        ("src/wgsextract_cli/commands/tools/needs.py", "tests/test_vcf_chain.py"),
+        ("src/wgsextract_cli/commands/tools/needs.py", "tests/test_gtex.py"),
+        (
+            "src/wgsextract_cli/commands/data_resources/recheck.py",
+            "tests/test_release_recheck_delta.py",
+        ),
+    ],
+)
+def test_2836_needs_recheck_task_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
         (
             "src/wgsextract_cli/commands/call/contig_calling.py",
             "tests/test_contig_calling.py",

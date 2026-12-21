@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { deflateSync } from "node:zlib";
 import test from "node:test";
 import { launchBrowser as openBrowser, slugFor } from "./browser.mjs";
+import { openPhotoChooser } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
 
 const adaId = "a".repeat(32);
@@ -265,15 +266,16 @@ test(
       await page.goto(adaUrl, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
 
-      const fileInput = page.locator("header.person-heading input[type=file]");
+      const choosePhoto = async (file) => (await openPhotoChooser(page)).setFiles(file);
       const dialog = page.locator("dialog.photo-crop-dialog");
       const stage = dialog.locator(".crop-stage");
       const zoomSlider = dialog.getByLabel("Zoom", { exact: true });
 
       // 0. Oversized (> 20 MiB) photo selection fails immediately without creating a blob URL, decoding, or POSTing.
       const blobCreatesBeforeOversized = await page.evaluate(() => globalThis.__BLOB_CREATE_COUNT__());
-      await page.evaluate(() => {
-        const input = document.querySelector("header.person-heading input[type=file]");
+      const chooser = await openPhotoChooser(page);
+      // Create the oversized file in the page instead of transferring 20 MiB through Playwright.
+      await chooser.element().evaluate((input) => {
         const dt = new globalThis.DataTransfer();
         dt.items.add(
           new globalThis.File([new Uint8Array(20 * 1024 * 1024 + 1)], "oversized.png", { type: "image/png" })
@@ -295,7 +297,7 @@ test(
       );
 
       // 1. Choosing a rectangular PNG opens the circular crop editor dialog without uploading yet.
-      await fileInput.setInputFiles({ name: "wide.png", mimeType: "image/png", buffer: widePng });
+      await choosePhoto({ name: "wide.png", mimeType: "image/png", buffer: widePng });
       await dialog.waitFor({ state: "visible" });
       assert.equal(uploads.length, 0, "picking a decodable photo must not upload before Save photo");
       assert.equal(await dialog.getAttribute("aria-modal"), "true");
@@ -310,7 +312,7 @@ test(
       const activeUrlsAfterEscape = await page.evaluate(() => globalThis.__ACTIVE_BLOB_URLS__());
       assert.equal(activeUrlsAfterEscape.includes(previewUrlOnOpen), false, "preview blob URL must be revoked");
 
-      await fileInput.setInputFiles({ name: "wide.png", mimeType: "image/png", buffer: widePng });
+      await choosePhoto({ name: "wide.png", mimeType: "image/png", buffer: widePng });
       await dialog.waitFor({ state: "visible" });
       const previewUrlCancel = await dialog.locator("img.crop-image").getAttribute("src");
       await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -320,7 +322,7 @@ test(
       assert.equal(activeUrlsAfterCancel.includes(previewUrlCancel), false, "preview blob URL must be revoked");
 
       // 3. Re-open, pan right (revealing the RED left half of wide.png) + zoom in, then save cropped square.
-      await fileInput.setInputFiles({ name: "wide.png", mimeType: "image/png", buffer: widePng });
+      await choosePhoto({ name: "wide.png", mimeType: "image/png", buffer: widePng });
       await dialog.waitFor({ state: "visible" });
       const previewUrlSecond = await dialog.locator("img.crop-image").getAttribute("src");
 
@@ -364,7 +366,7 @@ test(
       // 4. Avatar renders and exposes "Adjust photo" to re-open the crop editor on the saved avatar.
       await page.locator("header.person-heading img.avatar-img.ready").waitFor();
       const adjustButton = page.getByRole("menuitem", { name: "Adjust photo" });
-      await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
+      await page.getByRole("button", { name: "Person settings", exact: true }).click();
       await adjustButton.waitFor();
 
       // 4a. Delayed-GET regression: navigating A -> B -> A while Adjust photo GET is in-flight must NOT reopen a stale dialog.
@@ -376,6 +378,7 @@ test(
       delayedAdjustStarted = adjustStarted;
       await adjustButton.click();
       await adjustStarted.promise;
+      assert.equal((await page.locator("header.person-heading .person-busy").textContent()).trim(), "Loading photo…");
       await sidebarGrace.click();
       await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
       await sidebarAda.click();
@@ -387,18 +390,18 @@ test(
       );
       assert.equal(await dialog.count(), 0, "stale delayed Adjust photo GET after A->B->A must not open crop dialog");
 
-      // 4b. Cancelling restores focus to the persistent Edit photo menu trigger.
-      await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
+      // 4b. Cancelling restores focus to the persistent Person settings menu trigger.
+      await page.getByRole("button", { name: "Person settings", exact: true }).click();
       await adjustButton.waitFor();
       await adjustButton.click();
       await dialog.waitFor({ state: "visible" });
       assert.ok(fetchedSizes.includes("full"), "Adjust photo fetches full-resolution avatar blob");
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await dialog.waitFor({ state: "hidden" });
-      await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Edit photo…");
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Person settings");
 
       // 4c. Re-open Adjust photo, zoom with mouse wheel (waiting for readout/slider update) and +, pan with keyboard, then save.
-      await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
+      await page.getByRole("button", { name: "Person settings", exact: true }).click();
       await adjustButton.click();
       await dialog.waitFor({ state: "visible" });
       const recropBox = await stage.boundingBox();
@@ -420,7 +423,7 @@ test(
       assert.equal(uploads.length, 2, "re-cropping existing avatar uploads a new cropped photo");
 
       // 5. Animated GIF freezes to its first frame (red) for both preview and exported crop.
-      await fileInput.setInputFiles({ name: "animated.gif", mimeType: "image/gif", buffer: animatedTwoFrameGif });
+      await choosePhoto({ name: "animated.gif", mimeType: "image/gif", buffer: animatedTwoFrameGif });
       await dialog.waitFor({ state: "visible" });
       const gifPreviewUrl = await dialog.locator("img.crop-image").getAttribute("src");
       assert.ok(gifPreviewUrl?.startsWith("blob:"), "frozen GIF preview uses blob URL");
@@ -439,7 +442,7 @@ test(
       );
 
       // 6. Transparent PNG preserves PNG alpha output instead of flattening to JPEG.
-      await fileInput.setInputFiles({ name: "alpha.png", mimeType: "image/png", buffer: transparentPng(120) });
+      await choosePhoto({ name: "alpha.png", mimeType: "image/png", buffer: transparentPng(120) });
       await dialog.waitFor({ state: "visible" });
       await dialog.getByRole("button", { name: "Save photo" }).click();
       await dialog.waitFor({ state: "hidden" });
@@ -447,7 +450,7 @@ test(
       assert.equal(uploads[3].contentType, "image/png", "transparent PNG stays image/png");
 
       // 7. Undecodable HEIC falls back cleanly to direct upload without opening the crop dialog.
-      await fileInput.setInputFiles({ name: "iphone.heic", mimeType: "image/heic", buffer: fakeHeic });
+      await choosePhoto({ name: "iphone.heic", mimeType: "image/heic", buffer: fakeHeic });
       await page.locator("header.person-heading .person-photo-note").waitFor();
       assert.equal(await dialog.count(), 0, "undecodable HEIC must bypass the crop dialog");
       assert.equal(uploads.length, 5, "HEIC fallback uploads directly");

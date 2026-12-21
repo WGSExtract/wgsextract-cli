@@ -37,6 +37,14 @@ export function clearStorageSummaryCache() {
     state.loadingStorageSummary = false;
 }
 
+/** Calculates storage use again on the user's request, and from then on whenever it goes stale. */
+export function requestStorageSummary() {
+    if (!isBundleTokenCurrent(captureBundleToken())) return;
+    state.storageSummaryRequested = true;
+    clearStorageSummaryCache();
+    scheduleRender();
+}
+
 export function ensureStorageSummary(key: string, onSettled?: () => void) {
     const bundle = captureBundleToken();
     if (!isBundleTokenCurrent(bundle)) {
@@ -105,16 +113,21 @@ function invalidateDataSource(key: string) {
     sourcePages.delete(key);
 }
 
-export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
-    const bundle = captureBundleToken();
-    if (!isBundleTokenCurrent(bundle)) {
-        return;
-    }
+/** Drops a data source's cached result, failure or load when another page started it. */
+export function dropDataSourceOfOtherPage(key: string, source: ManifestLocation) {
     // Two pages can reuse a field ID without sharing its data source or its failure.
     const previousPage = sourcePages.get(key);
     if (previousPage !== undefined && previousPage !== source.pageID) {
         invalidateDataSource(key);
     }
+}
+
+export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
+    dropDataSourceOfOtherPage(key, source);
     if (state.dataSourcePayloads.has(key) || state.dataSourceErrors.has(key) || state.loadingDataSources.has(key)) {
         return;
     }
@@ -262,6 +275,23 @@ export function contextWithFileState(context: CommandContext): CommandContext {
     ensureFileState(key, context);
     const fileStateValues = state.fileStateValues.get(key);
     return fileStateValues ? { ...context, fileStateValues } : context;
+}
+
+/** The file-state properties `/api/file-state` reports for each path value, read as `{{bam_path.isIndexed}}`. */
+const fileStateProperties = ["pathExtension", "isIndexed", "isSorted", "isUnaligned", "isGvcf", "isBgzf", "isOnlineOnly", "exists", "fileSize", "fileSizeGB", "parentDir"];
+const fileStatePlaceholder = new RegExp(`\\.(?:${fileStateProperties.join("|")})\\b`);
+
+/** Whether any of the action's conditions, command, precheck or text reads a file-state value. */
+function actionReadsFileState(action: ActionSpec): boolean {
+    return fileStatePlaceholder.test(JSON.stringify(action));
+}
+
+/**
+ * The context these actions are judged and run with: file state is requested only when one of them reads it, so a
+ * table's rows (each its own request) don't ask the daemon to inspect files no action looks at.
+ */
+export function contextWithFileStateFor(actions: readonly ActionSpec[], context: CommandContext): CommandContext {
+    return actions.some(actionReadsFileState) ? contextWithFileState(context) : context;
 }
 function ensureFileState(key: string, context: CommandContext) {
     const bundle = captureBundleToken();

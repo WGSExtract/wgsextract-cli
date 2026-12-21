@@ -4150,6 +4150,209 @@ def test_2836_deepvariant_import_guard_accepts_task_and_format_helpers() -> None
     assert not _deepvariant_former_imports(text, "scripts/consumer.py")
 
 
+_NEEDS_RECHECK_MODULES = ("needs", "recheck")
+_NEEDS_RECHECK_FORMER_PATHS = tuple(
+    "src/wgsextract_cli/commands/ref/" + name + ".py" for name in _NEEDS_RECHECK_MODULES
+)
+
+
+def test_2836_needs_recheck_former_modules_are_import_only() -> None:
+    import ast
+
+    expected = {
+        "needs": [
+            "command_config",
+            "_with_config",
+            "check_command",
+            "_missing_tool",
+            "parse_command",
+            "parse_command_line",
+            "run_needs",
+        ],
+        "recheck": ["run_recheck"],
+    }
+    for relative in _NEEDS_RECHECK_FORMER_PATHS:
+        tree = ast.parse((ROOT / relative).read_bytes())
+        assert isinstance(tree.body[0], ast.Expr)
+        assert {
+            alias.name
+            for node in tree.body[1:]
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        } == set(expected[Path(relative).stem])
+        for node in tree.body[1:]:
+            assert isinstance(node, ast.ImportFrom), relative
+            assert node.level == 0
+            assert node.module is not None
+            assert (
+                node.module
+                == {
+                    "needs": "wgsextract_cli.commands.tools.needs",
+                    "recheck": "wgsextract_cli.commands.data_resources.recheck",
+                }[Path(relative).stem]
+            )
+            assert all(alias.name == alias.asname for alias in node.names)
+
+
+def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.ref"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name in _NEEDS_RECHECK_MODULES for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "ref"
+                )
+            elif any(
+                module == former_package + "." + name for name in _NEEDS_RECHECK_MODULES
+            ):
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif any(
+                    alias.name == former_package + "." + name
+                    for name in _NEEDS_RECHECK_MODULES
+                ):
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _NEEDS_RECHECK_MODULES:
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    if relative != "tests/test_command_renames.py":
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if any(
+                    "wgsextract_cli.commands.ref." + name in node.value
+                    for name in _NEEDS_RECHECK_MODULES
+                ):
+                    failures.append(node.lineno)
+    return failures
+
+
+def test_2836_needs_recheck_consumers_use_task_modules() -> None:
+    retired_references = tuple(
+        reference.encode()
+        for module in _NEEDS_RECHECK_MODULES
+        for reference in (
+            "wgsextract_cli.commands.ref." + module,
+            "wgsextract_cli/commands/ref/" + module.replace(".", "/") + ".py",
+        )
+    )
+    compatibility_paths = {
+        *_NEEDS_RECHECK_FORMER_PATHS,
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"needs" not in text and b"recheck" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _needs_recheck_former_imports(text, relative), relative
+            if relative == "tests/test_command_renames.py":
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(reference not in text for reference in retired_references), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .needs import check_command",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from . import needs as caller",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.ref import recheck as models",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.ref.needs as runtime",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import ref as former\nformer.recheck.run_recheck",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.ref as former\nformer.needs.check_command",
+        ),
+    ],
+)
+def test_2836_needs_recheck_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _needs_recheck_former_imports(text.encode(), relative)
+
+
+def test_2836_needs_recheck_import_guard_accepts_task_and_reference_helpers() -> None:
+    text = b"from wgsextract_cli.commands.tools import needs\nfrom wgsextract_cli.commands.data_resources import recheck\nfrom wgsextract_cli.commands.ref import managed_resources"
+    assert not _needs_recheck_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize("module", ["needs", "recheck"])
+def test_2836_needs_recheck_guard_rejects_dotted_monkeypatches(
+    module: str,
+) -> None:
+    reference = "wgsextract_cli.commands.ref." + module + ".run_" + module
+    assert _needs_recheck_former_imports(
+        ("monkeypatch.setattr(" + repr(reference) + ", fake)").encode(),
+        "tests/consumer.py",
+    )
+
+
+@pytest.mark.parametrize("module", ["needs", "recheck"])
+def test_2836_needs_recheck_guard_rejects_former_source_paths(
+    module: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    relative = "docs/consumer.md"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_text("src/wgsextract_cli/commands/ref/" + module + ".py")
+    monkeypatch.setattr(__name__ + ".ROOT", tmp_path)
+    monkeypatch.setattr(
+        __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+    )
+    with pytest.raises(AssertionError, match="docs/consumer.md"):
+        test_2836_needs_recheck_consumers_use_task_modules()
+
+
 _BCFTOOLS_MODULES = ("contig_calling", "call_cleanup")
 _BCFTOOLS_FORMER_PATHS = (
     "src/wgsextract_cli/commands/vcf/contig_calling.py",

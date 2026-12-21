@@ -1,7 +1,7 @@
 import { allControls, contextValue, disabledReason, displayCommand, isActionVisible, isPrecheckReady, missingPlaceholders } from "../../../../shared/rendering.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { formatLabel, renderIcon, renderInlineError, renderLoadingInline } from "../model.js";
-import { actionPrecheckKey, contextWithFileState, ensureActionPrecheck } from "../operations.js";
+import { actionPrecheckKey, contextWithFileStateFor, ensureActionPrecheck } from "../operations.js";
 import { actionNoticeKey, renderResultNotice } from "../result-view.js";
 import { state } from "../state.js";
 import { renderCertificationBadge } from "./certification-badge.js";
@@ -37,7 +37,7 @@ export function isCheckSelectionAction(action: ActionSpec): boolean {
 
 /** Renders standalone checkbox-selecting buttons (e.g. Select All / Deselect All) inline beside a control row. */
 export function renderInlineCheckSelectionActions(actions: ActionSpec[], context: CommandContext): string {
-  const resolvedContext = contextWithFileState(context);
+  const resolvedContext = contextWithFileStateFor(actions, context);
   const buttons = actions
     .filter((action) => isActionVisible(action, resolvedContext))
     .flatMap((action) => {
@@ -59,7 +59,7 @@ export function renderActions(
   hideInlineStatus = false,
   shownMissingStatuses?: Set<string>,
 ) {
-  const resolvedContext = contextWithFileState(context);
+  const resolvedContext = contextWithFileStateFor(actions, context);
   // A checkbox-selecting action (Select all, Deselect all, Recommended) sits on the button line of the action before it.
   const companions = new Map<ActionSpec, string[]>();
   let previous: ActionSpec | undefined;

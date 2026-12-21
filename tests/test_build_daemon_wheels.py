@@ -90,3 +90,18 @@ def test_verify_binary_header_rejects_macos_deployment_target_above_tag() -> Non
         too_new = _make_macho64_with_build_version(cputype, 14, 0, 0)
         with pytest.raises(ValueError, match="14.0.0"):
             wheels.verify_binary_header(target, too_new)
+
+
+def test_cross_compile_daemon_embeds_release_version(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(wheels.subprocess, "run", lambda *a, **k: calls.append((a, k)))
+    wheels.cross_compile_daemon(
+        wheels.TARGETS_BY_KEY["linux/amd64"],
+        tmp_path / "wgsextractd",
+        daemon_dir=tmp_path,
+        version="v0.17.2",
+    )
+    ((args, kwargs),) = calls
+    assert "-ldflags=-s -w -X main.releaseVersion=0.17.2" in args[0]
+    assert kwargs["cwd"] == tmp_path
+    assert kwargs["env"]["CGO_ENABLED"] == "0"

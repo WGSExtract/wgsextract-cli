@@ -41,6 +41,7 @@ export const LearnPageRoute = makeLazy(async () => {
   return mod;
 });
 export const ReferencesRoute = makeLazy(() => import("./references/References.svelte"));
+export const ReportIssuePanelRoute = makeLazy(() => import("./settings/ReportIssuePanel.svelte"));
 export const ReportIssuePageRoute = makeLazy(() => import("./settings/ReportIssuePage.svelte"));
 export const SettingsPageRoute = makeLazy(() => import("./settings/SettingsPage.svelte"));
 export const StatesPageRoute = makeLazy(() => import("./jobs/StatesPage.svelte"));

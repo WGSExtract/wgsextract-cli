@@ -19,7 +19,6 @@ from __future__ import annotations
 import contextlib
 import math
 import multiprocessing
-import signal
 import sys
 from collections.abc import Iterable, Sequence
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
@@ -45,7 +44,6 @@ from wgsextract_cli.core.mt_variant_normalization import (
     normalize_variant,
 )
 from wgsextract_cli.core.operation_signals import checkpoint
-from wgsextract_cli.core.process_registry import safe_kill_pid
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -644,7 +642,9 @@ def _stop_workers(executor: ProcessPoolExecutor) -> None:
     for process in processes:
         if process.is_alive() and process.pid is not None:
             with contextlib.suppress(ProcessLookupError, ValueError):
-                safe_kill_pid(process.pid, signal.SIGTERM)
+                # multiprocessing handles Windows access-denied errors when
+                # the worker exits between is_alive() and termination.
+                process.terminate()
     for process in processes:
         process.join(timeout=5)
 
