@@ -132,7 +132,7 @@ func (r *reference) scan(index bool) error {
 		r.seeds = make([]uint64, n)
 		paceCollections(len(r.seeds) * 8)
 	}
-	in := bufio.NewReaderSize(r.file, maxLine)
+	in := fastaLines{file: r.file, buf: make([]byte, maxLine)}
 	// Names can each be nearly maxLine long, so keep only where they are
 	// and reread them for the identity, as the workers reread sequences.
 	var names []nameSpan
@@ -194,8 +194,8 @@ func (r *reference) scan(index bool) error {
 		return nil
 	}
 	for {
-		raw, e := in.ReadSlice('\n')
-		if e != nil && e != io.EOF {
+		raw, e := in.next()
+		if e != nil {
 			return stop(e)
 		}
 		if len(raw) == 0 {
@@ -237,6 +237,22 @@ func (r *reference) scan(index bool) error {
 					flush(false)
 				}
 			}
+			offset += int64(len(raw))
+			// Take the following lines of the same layout in one step.
+			if a := r.runs[len(r.runs)-1]; raw[len(raw)-1] == '\n' {
+				lines := in.sameLayout(a.width, a.stride, (1<<32-1-total)/a.width)
+				for k := 0; k < len(lines); k += a.stride {
+					total += a.width
+					if index {
+						pending = append(pending, lines[k:k+a.width]...)
+						if len(pending) >= 1<<20 {
+							flush(false)
+						}
+					}
+				}
+				offset += int64(len(lines))
+			}
+			continue
 		}
 		offset += int64(len(raw))
 	}
@@ -267,6 +283,75 @@ func (r *reference) scan(index bool) error {
 }
 
 var errCoordinate = errors.New("reference interval outside contig")
+
+// fastaLines splits a FASTA file into lines in one buffer of maxLine bytes,
+// with the line limits of a bufio.Reader of that size: a terminated line
+// may fill the buffer, an unterminated last line must be shorter.
+type fastaLines struct {
+	file   io.Reader
+	buf    []byte
+	r, w   int
+	failed error // read error or io.EOF, after the buffered bytes
+}
+
+// next returns the next line including its LF, or an empty line at the end.
+func (in *fastaLines) next() ([]byte, error) {
+	for {
+		if i := bytes.IndexByte(in.buf[in.r:in.w], '\n'); i >= 0 {
+			line := in.buf[in.r : in.r+i+1]
+			in.r += i + 1
+			return line, nil
+		}
+		if in.failed != nil {
+			line := in.buf[in.r:in.w]
+			in.r = in.w
+			if in.failed != io.EOF {
+				return nil, in.failed
+			}
+			return line, nil
+		}
+		if in.w-in.r == len(in.buf) {
+			return nil, bufio.ErrBufferFull
+		}
+		in.w = copy(in.buf, in.buf[in.r:in.w])
+		in.r = 0
+		n, err := in.file.Read(in.buf[in.w:])
+		in.w += n
+		if err != nil {
+			in.failed = err
+		}
+	}
+}
+
+// fastLayoutBytes bounds one sameLayout step, so that a file of lines
+// that each break the layout costs linear time.
+const fastLayoutBytes = 64 << 10
+
+// sameLayout consumes at most limit whole buffered lines that each have
+// width bases and stride bytes and are not headers, exactly as next would
+// split them, and returns them. It checks the expected terminator bytes of
+// each line, then counts the line feeds once to rule out any other split.
+func (in *fastaLines) sameLayout(width, stride, limit int) []byte {
+	b := in.buf[in.r:min(in.w, in.r+fastLayoutBytes)]
+	n := min(len(b)/stride, limit)
+	crlf := stride == width+2
+	if stride != width+1 && !crlf {
+		return nil
+	}
+	k := 0
+	for ; k < n; k++ {
+		line := b[k*stride : (k+1)*stride]
+		if line[0] == '>' || line[stride-1] != '\n' || (line[stride-2] == '\r') != crlf {
+			break
+		}
+	}
+	b = b[:k*stride]
+	if bytes.Count(b, []byte{'\n'}) != k {
+		return nil
+	}
+	in.r += len(b)
+	return b
+}
 
 // gcHeadroom bounds the garbage allowed on top of the seed table.
 const gcHeadroom = 256 << 20

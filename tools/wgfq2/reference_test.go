@@ -8,12 +8,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func fasta(t testing.TB, data string) string {
@@ -209,6 +212,216 @@ func TestPredict(t *testing.T) {
 		p, err := r.predict(seq, dst)
 		if err != nil || p != (prediction{position: 1, reverse: rev}) || !bytes.Equal(dst, seq) {
 			t.Fatalf("prediction %+v: %v", p, err)
+		}
+	}
+}
+
+// scanOracle is the line parse of scan before the same-layout step, one
+// bufio.Reader line at a time, hashing inline. It returns false where scan
+// must fail.
+func scanOracle(data []byte) (ends []int, runs []lineRun, id [32]byte, seqs [][]byte, ok bool) {
+	in := bufio.NewReaderSize(bytes.NewReader(data), maxLine)
+	identity := sha256.New()
+	identity.Write([]byte("WGFQ2-FASTA\x01"))
+	var name, seq []byte
+	var offset int64
+	total, start := 0, 0
+	finish := func() bool {
+		if total == start {
+			return false
+		}
+		sum := sha256.Sum256(seq)
+		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(name))))
+		identity.Write(name)
+		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(total-start)))
+		identity.Write(sum[:])
+		ends, seqs, start, seq = append(ends, total), append(seqs, seq), total, nil
+		return true
+	}
+	for {
+		raw, err := in.ReadSlice('\n')
+		if err != nil && err != io.EOF {
+			return
+		}
+		if len(raw) == 0 {
+			break
+		}
+		line := bytes.TrimSuffix(bytes.TrimSuffix(raw, []byte("\n")), []byte("\r"))
+		switch {
+		case len(line) == 0:
+			return
+		case line[0] == '>':
+			if offset != 0 && !finish() {
+				return
+			}
+			name = line[1:]
+			if j := bytes.IndexAny(name, " \t"); j >= 0 {
+				name = name[:j]
+			}
+			if len(name) == 0 {
+				return
+			}
+			name = bytes.Clone(name)
+		default:
+			if offset == 0 {
+				return
+			}
+			if total == start || runs[len(runs)-1].width != len(line) || runs[len(runs)-1].stride != len(raw) {
+				runs = append(runs, lineRun{total, len(line), len(raw), offset})
+			}
+			total += len(line)
+			seq = append(seq, line...)
+		}
+		offset += int64(len(raw))
+	}
+	if !finish() {
+		return
+	}
+	copy(id[:], identity.Sum(nil))
+	return ends, runs, id, seqs, true
+}
+
+// randomFasta mixes long runs of one layout, which scan takes in
+// same-layout steps, with every line shape that must end such a step.
+func randomFasta(rng *rand.Rand) []byte {
+	var b bytes.Buffer
+	for c := range 1 + rng.IntN(4) {
+		fmt.Fprintf(&b, ">c%d d\n", c)
+		width := 1 + rng.IntN(80)
+		lines := rng.IntN(40)
+		if rng.IntN(6) == 0 {
+			lines = 3000 + rng.IntN(30000) // past fastLayoutBytes and a 1 MiB seed batch
+		}
+		eol := "\n"
+		if rng.IntN(3) == 0 {
+			eol = "\r\n"
+		}
+		for range lines {
+			line := make([]byte, width)
+			for i := range line {
+				line[i] = "ACGTNacgt"[rng.IntN(9)]
+			}
+			switch rng.IntN(400) {
+			case 0:
+				line[0] = '>'
+			case 1:
+				line[len(line)-1] = '\r'
+			case 2:
+				line[rng.IntN(len(line))] = '\n'
+			case 3:
+				line = line[:rng.IntN(len(line))]
+			case 4:
+				width = 1 + rng.IntN(80)
+			case 5:
+				eol = "\r\n"
+			case 6:
+				eol = "\n"
+			}
+			b.Write(line)
+			b.WriteString(eol)
+		}
+	}
+	if rng.IntN(4) == 0 {
+		b.Truncate(b.Len() - 1 - rng.IntN(min(b.Len(), 3)))
+	}
+	return b.Bytes()
+}
+
+// The same-layout step must split, accept and reject exactly as the line
+// parse it shortcuts, with and without the seed index.
+func TestScanMatchesLineOracle(t *testing.T) {
+	rng := rand.New(rand.NewPCG(32, 5))
+	for trial := range 300 {
+		data := randomFasta(rng)
+		if trial%10 == 0 {
+			// Over 1 MiB of bases in one contig, so the seed index takes
+			// several batches within same-layout steps.
+			data = append(data, ">big\n"...)
+			for range 20000 {
+				for range 61 {
+					data = append(data, "ACGT"[rng.IntN(4)])
+				}
+				data = append(data, '\n')
+			}
+		}
+		ends, runs, id, seqs, ok := scanOracle(data)
+		index := trial%2 == 0
+		r, err := openReference(fasta(t, string(data)), index)
+		if (err == nil) != ok {
+			t.Fatalf("trial %d: error %v, oracle accepts %v", trial, err, ok)
+		}
+		if !ok {
+			continue
+		}
+		r.file.Close()
+		if r.id != id || !slices.Equal(r.ends, ends) || !slices.Equal(r.runs, runs) {
+			t.Fatalf("trial %d: ends %v runs %d, want %v runs %d", trial, r.ends, len(r.runs), ends, len(runs))
+		}
+		if index {
+			want := reference{seeds: make([]uint64, len(r.seeds))}
+			for i, seq := range seqs {
+				want.addSeeds(seq, ends[i]-len(seq))
+			}
+			if !slices.Equal(r.seeds, want.seeds) {
+				t.Fatalf("trial %d: seed table differs", trial)
+			}
+		}
+	}
+}
+
+// fastaLines must split lines and report oversized ones exactly as a
+// bufio.Reader of the same size, through short reads and buffer refills.
+func TestFastaLinesMatchesBufio(t *testing.T) {
+	rng := rand.New(rand.NewPCG(6, 1))
+	for trial := range 500 {
+		data := randomFasta(rng)
+		if len(data) > 200<<10 {
+			data = data[:200<<10]
+		}
+		size := 16 + rng.IntN(200)
+		want := bufio.NewReaderSize(iotest.HalfReader(bytes.NewReader(data)), size)
+		got := fastaLines{file: iotest.OneByteReader(bytes.NewReader(data)), buf: make([]byte, size)}
+		if trial%2 == 0 {
+			got.file = bytes.NewReader(data)
+		}
+		var queue [][]byte
+		for {
+			if len(queue) == 0 {
+				line, err := got.next()
+				queue = append(queue, line)
+				if err == nil && len(line) > 0 && line[len(line)-1] == '\n' {
+					width := len(bytes.TrimSuffix(line[:len(line)-1], []byte("\r")))
+					if width > 0 {
+						limit := rng.IntN(1000)
+						step := got.sameLayout(width, len(line), limit)
+						if len(step) > limit*len(line) {
+							t.Fatalf("trial %d: %d bytes past a limit of %d lines", trial, len(step), limit)
+						}
+						for k := 0; k < len(step); k += len(line) {
+							queue = append(queue, step[k:k+len(line)])
+						}
+					}
+				}
+				if err != nil {
+					wantLine, wantErr := want.ReadSlice('\n')
+					if wantErr != err {
+						t.Fatalf("trial %d: error %v, want %v after %q", trial, err, wantErr, wantLine)
+					}
+					break
+				}
+			}
+			line := queue[0]
+			queue = queue[1:]
+			wantLine, wantErr := want.ReadSlice('\n')
+			if wantErr != nil && wantErr != io.EOF {
+				t.Fatalf("trial %d: line %q, want error %v", trial, line, wantErr)
+			}
+			if !bytes.Equal(line, wantLine) {
+				t.Fatalf("trial %d: line %q, want %q", trial, line, wantLine)
+			}
+			if len(line) == 0 {
+				break
+			}
 		}
 	}
 }
