@@ -35,12 +35,16 @@ mappings that would write single-base Q9 are also refused. The check covers
 the entire rewrite, so a record beyond the preflight sample still aborts
 without publishing output. Keep the original alignment for these cases.
 
-BAMs and CRAMs with float auxiliary tags (`f` or `B:f`) are refused for now:
-the samtools SAM-text round trip can change float precision (for example,
-`0.123456789` prints as `0.123457`). This includes minimap2's `de:f`, PacBio's
-`rq:f` and some Dorado BAMs, and therefore WGS Extract's own long-read
-`reads align` output. This check applies to every record, not just the preflight
-sample; a later float tag aborts the rewrite without publishing the staged output.
+BAMs and CRAMs with float auxiliary tags (`f` or `B:f`), including minimap2's
+`de:f` and PacBio's `rq:f`, use a binary rewrite that preserves auxiliary bytes
+exactly. This needs the **optional pysam package on macOS/Linux**. Native Windows
+and minimal installations without pysam still refuse these inputs, with no
+published output. No dependency is installed automatically.
+
+Inputs without float tags keep the faster samtools SAM-text path. A float tag
+found after preflight restarts the rewrite from the original input using the
+binary path; the partial text-path output is discarded. The binary path also
+retains the single-base refusal above. Float tags are never rounded for output.
 
 CRAM requires a **local reference FASTA** matching the input. The output retains
 the input's CRAM version. BAM/CRAM use the existing samtools installation and
@@ -197,7 +201,15 @@ Explicit outputs must retain the input format: `.bam` for BAM, `.cram` for CRAM,
 or `.fastq`/`.fq` with an optional `.gz`, `.bgz` or `.bgzf` suffix for FASTQ.
 No existing read output, input or reference is replaced. Files are staged
 in the destination folder and published only after the complete rewrite;
-paired publication is guarded and rolls back if either destination conflicts.
+paired publication is guarded and rolls back if either destination conflicts,
+removing only files whose identity still matches this run's publication.
+Publication moves the staged file without a second byte copy, including on
+volumes without hard links such as exFAT/FAT. Native exclusive rename protects
+against destination races when supported (including Windows). On Unix volumes
+without exclusive rename, publication uses the existing lock-and-check guarantee:
+other WGS Extract publishers cannot race it, but an unrelated program creating
+the destination between the check and rename can have its file replaced. Avoid
+concurrent writes to those destination names.
 
 The normal [result manifest](result-manifest.md) records the preset name (or `custom`), exact resolved ranges, SHA-256
 input digest, input sizes, total size before and after, actual percentage saving

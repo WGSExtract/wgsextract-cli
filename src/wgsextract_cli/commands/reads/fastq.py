@@ -15,7 +15,11 @@ from wgsextract_cli.api._specs.reads import (
     ReadsArchiveParams,
     ReadsRestoreParams,
 )
-from wgsextract_cli.core.atomic_output import link_new_file, publication_lock
+from wgsextract_cli.core.atomic_output import (
+    link_new_file,
+    move_new_file,
+    publication_lock,
+)
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.fastq_archive import (
     FastqArchiveError,
@@ -76,7 +80,7 @@ def _validate_manifest(sources: tuple[Path, ...], outputs: tuple[Path, ...]) -> 
 
 @contextmanager
 def _stage_outputs(
-    paths: tuple[Path, ...], sources: tuple[Path, ...]
+    paths: tuple[Path, ...], sources: tuple[Path, ...], *, move: bool = False
 ) -> Iterator[tuple[FastqWriter, ...]]:
     keys = [_destination_key(path) for path in paths]
     if len(set(keys)) != len(paths):
@@ -116,9 +120,8 @@ def _stage_outputs(
         complete = False
         try:
             for temporary, path in zip(staged_paths, paths, strict=True):
-                # Linking publishes the validated file without replacing a name
-                # created by another process while this run was working.
-                identity = link_new_file(temporary, path)
+                publish = move_new_file if move else link_new_file
+                identity = publish(temporary, path)
                 published.append((path, identity))
             # A new mate can only alias a sidecar by file identity once it exists.
             _validate_manifest(sources, paths)
