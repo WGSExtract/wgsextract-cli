@@ -15,6 +15,7 @@
     reference,
     depth,
     estimated = false,
+    collapsed = false,
   }: {
     job?: SavedResult;
     originJob?: SavedResult;
@@ -24,15 +25,16 @@
     reference?: string;
     depth?: number | null;
     estimated?: boolean;
+    collapsed?: boolean;
   } = $props();
   const groups = $derived(
     sequencingGroups({ job, originJob, showSex, showReference, summary, reference, depth, estimated })
   );
 </script>
 
-{#if groups.length}
+{#snippet panel()}
   <section class="sequencing-details" aria-label={message("next.sequencing.section")}>
-    <h3>{message("next.sequencing.section")}</h3>
+    {#if !collapsed}<h3>{message("next.sequencing.section")}</h3>{/if}
     {#each groups as group (group.label)}
       <div class="group">
         <h4>{group.label}</h4>
@@ -57,9 +59,35 @@
       </div>
     {/each}
   </section>
+{/snippet}
+
+{#if groups.length}
+  {#if collapsed}
+    <details>
+      <summary>{message("next.sequencing.section")}</summary>
+      {@render panel()}
+    </details>
+  {:else}
+    {@render panel()}
+  {/if}
 {/if}
 
 <style>
+  summary {
+    width: fit-content;
+    font-size: 13px;
+    color: var(--c-text-2);
+    cursor: pointer;
+  }
+  details .sequencing-details {
+    margin-block-start: 10px;
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    summary {
+      min-block-size: var(--touch-target);
+      align-content: center;
+    }
+  }
   .sequencing-details {
     display: grid;
     gap: 10px;

@@ -198,6 +198,27 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
       await chartTooltip.waitFor({ state: "hidden" });
       await info.evaluate((button) => button.blur());
       const panel = page.getByRole("region", { name: "Sequencing details", exact: true });
+      const output = new URL("../../../out/2907c/", import.meta.url);
+      await mkdir(output, { recursive: true });
+      if (surface === "person") {
+        const disclosure = coverage.locator("details").filter({ hasText: "Sequencing details" });
+        assert.equal(await disclosure.getAttribute("open"), null);
+        assert.equal(await panel.isVisible(), false);
+        assert.equal(await coverage.getByText("Mean depth: 30.4×", { exact: true }).isVisible(), true); // locator-guard: dynamic — fixture mean depth summary
+        for (const theme of ["light", "dark"]) {
+          await page.evaluate((value) => {
+            document.documentElement.dataset.theme = value;
+          }, theme);
+          await coverage.screenshot({
+            path: fileURLToPath(new URL(`sequencing-collapsed-${theme}.png`, output)),
+            animations: "disabled",
+          });
+        }
+        await disclosure.locator("summary").click();
+        assert.equal(await disclosure.getAttribute("open"), "");
+      } else {
+        assert.equal(await panel.locator("xpath=ancestor::details").count(), 0, `${surface} details stay inline`);
+      }
       await panel
         .getByText("Illumina NovaSeq", { exact: true }) // locator-guard: dynamic — fixture sequencer estimate
         .waitFor({ timeout: 10000 })
@@ -274,20 +295,18 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
       await page.keyboard.press("Escape");
       await assertMainFits(page);
       assert.equal(starts, 0, "Displaying details must not start analysis");
-      const output = new URL("../../../out/2907c/", import.meta.url);
-      await mkdir(output, { recursive: true });
       for (const theme of ["light", "dark"]) {
         await page.evaluate((value) => {
           document.documentElement.dataset.theme = value;
         }, theme);
         await coverage.screenshot({
-          path: fileURLToPath(new URL(`caption-${surface}-${theme}.png`, output)),
+          path: fileURLToPath(new URL(`sequencing-expanded-${surface}-${theme}.png`, output)),
           animations: "disabled",
         });
         await info.focus();
         await chartTooltip.waitFor();
         await page.screenshot({
-          path: fileURLToPath(new URL(`caption-tooltip-${surface}-${theme}.png`, output)),
+          path: fileURLToPath(new URL(`sequencing-tooltip-${surface}-${theme}.png`, output)),
           animations: "disabled",
         });
         await page.keyboard.press("Escape");
