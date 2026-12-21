@@ -161,15 +161,15 @@ test(
       "base64"
     );
     await page.locator('input[type="file"]').setInputFiles([
-      { name: "first.png", mimeType: "image/png", buffer: png },
-      { name: "second.png", mimeType: "image/png", buffer: png },
+      { name: "first.png", mimeType: "image/png", buffer: png }, // locator-guard: dynamic — fixture-derived name, path or reference build label
+      { name: "second.png", mimeType: "image/png", buffer: png }, // locator-guard: dynamic — fixture-derived name, path or reference build label
     ]);
     const thumbnail = page.getByRole("button", { name: "View screenshot: first.png", exact: true });
     await thumbnail.waitFor();
     const source = await thumbnail.locator("img").getAttribute("src");
     assert.ok(source.startsWith("blob:"));
     await thumbnail.click();
-    const dialog = page.getByRole("dialog", { name: "first.png", exact: true });
+    const dialog = page.getByRole("dialog", { name: "first.png", exact: true }); // locator-guard: dynamic — fixture-derived name, path or reference build label
     await dialog.waitFor();
     assert.equal(await dialog.locator("img").getAttribute("src"), source);
     await dialog.getByRole("button", { name: "Close", exact: true }).focus();
@@ -185,7 +185,7 @@ test(
     );
     await dialog.getByRole("button", { name: "Next screenshot" }).focus();
     await page.keyboard.press("Enter");
-    const second = page.getByRole("dialog", { name: "second.png", exact: true });
+    const second = page.getByRole("dialog", { name: "second.png", exact: true }); // locator-guard: dynamic — fixture-derived name, path or reference build label
     await second.waitFor();
     assert.equal(
       await second.locator("img").getAttribute("src"),
@@ -214,7 +214,7 @@ test(
       await page.waitForFunction(() => !document.querySelector(".screenshot-viewer")?.hasAttribute("aria-label"));
       assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
     }
-    await page.getByRole("button", { name: "first.png", exact: true }).click();
+    await page.getByRole("button", { name: "first.png", exact: true }).click(); // locator-guard: dynamic — fixture-derived name, path or reference build label
     await dialog.waitFor();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 800 });

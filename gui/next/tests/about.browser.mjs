@@ -185,7 +185,7 @@ describe("about", { concurrency: 2 }, () => {
         await aboutSection.getByText("WGS Extract 0.14.0", { exact: true }).waitFor();
         const details = aboutSection.locator("details.version-details");
         assert.equal(await details.getAttribute("open"), null);
-        assert.equal(await aboutSection.getByText("Lab desktop", { exact: true }).isVisible(), false);
+        assert.equal(await aboutSection.getByText("Lab desktop", { exact: true }).isVisible(), false); // locator-guard: dynamic — fixture-derived name, path or reference build label
         await aboutSection
           .getByText(
             "Free, open-source software under the GPL-3.0-or-later licence. The desktop interface code is also available under the MIT licence.",
@@ -277,7 +277,7 @@ describe("about", { concurrency: 2 }, () => {
           await mkdir(output, { recursive: true });
           await page.screenshot({ path: fileURLToPath(new URL(`about-${colorScheme}-${width}.png`, output)) });
           await details.locator("summary").click();
-          await about.getByText("Lab desktop", { exact: true }).waitFor();
+          await about.getByText("Lab desktop", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived name, path or reference build label
           await assertMainFits(page);
           await about.scrollIntoViewIfNeeded();
           await page.screenshot({ path: fileURLToPath(new URL(`about-${colorScheme}-${width}-details.png`, output)) });

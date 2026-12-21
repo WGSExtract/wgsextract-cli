@@ -1085,7 +1085,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
             await caddPersonal.waitFor();
             assert.equal(await caddPersonal.getByText("Unavailable for commercial use.").count(), 0);
             assert.equal(
-              await caddPersonal.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(),
+              await caddPersonal.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), // locator-guard: dynamic — fixture-derived name, path or reference build label
               false
             ); // locator-guard: dynamic — composed reference name and build
 

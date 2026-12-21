@@ -306,13 +306,13 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await data.getByRole("rowheader", { name: "VEP cache" }).getByText("116_GRCh38 · Installed").waitFor(); // locator-guard: dynamic — fixture-derived reference label
     await data.getByText("Manage VEP cache", { exact: true }).click();
     await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
-    assert.equal(await data.getByRole("menuitem", { name: "Verify dbSNP common rsIDs · Build 38" }).count(), 0);
+    assert.equal(await data.getByRole("menuitem", { name: "Verify dbSNP common rsIDs · Build 38" }).count(), 0); // locator-guard: dynamic — fixture-derived name, path or reference build label
     const dbsnpRow = data.getByRole("row", { name: /dbSNP common rsIDs · Build 38/ });
-    const actions = dbsnpRow.getByRole("button", { name: "Actions for dbSNP common rsIDs · Build 38" });
+    const actions = dbsnpRow.getByRole("button", { name: "Actions for dbSNP common rsIDs · Build 38" }); // locator-guard: dynamic — fixture-derived name, path or reference build label
     await actions.focus();
     await page.keyboard.press("Enter");
     await assertMenuInViewport(page);
-    const verify = dbsnpRow.getByRole("menuitem", { name: "Verify dbSNP common rsIDs · Build 38", exact: true });
+    const verify = dbsnpRow.getByRole("menuitem", { name: "Verify dbSNP common rsIDs · Build 38", exact: true }); // locator-guard: dynamic — fixture-derived name, path or reference build label
     await verify.waitFor();
     assert.equal(await verify.evaluate((element) => element === document.activeElement), true);
     await page.keyboard.press("Enter");
@@ -338,7 +338,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.keyboard.press("Tab");
     assert.equal(
       await dialog
-        .getByRole("button", { name: "Remove dbSNP common rsIDs · Build 38" })
+        .getByRole("button", { name: "Remove dbSNP common rsIDs · Build 38" }) // locator-guard: dynamic — fixture-derived name, path or reference build label
         .evaluate((element) => element === document.activeElement),
       true
     );
@@ -1281,8 +1281,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await gnomadSelect.selectOption("4.1");
       const gnomadDetails = gnomadRow.locator("details.row-details");
       await gnomadDetails.locator("summary").click();
-      await gnomadDetails.getByText("Build 38 · Not installed", { exact: true }).waitFor();
-      assert.equal(await gnomadDetails.getByText("Build 37 · Not installed", { exact: true }).count(), 0);
+      await gnomadDetails.getByText("Build 38 · Not installed", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived name, path or reference build label
+      assert.equal(await gnomadDetails.getByText("Build 37 · Not installed", { exact: true }).count(), 0); // locator-guard: dynamic — fixture-derived name, path or reference build label
       await gnomadDetails.locator("summary").click();
       await gnomadRow.getByRole("button", { name: "Install gnomAD allele frequencies · v4.1…" }).click(); // locator-guard: dynamic — composed reference name and release
       const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" }); // locator-guard: dynamic — composed reference name and release
@@ -1323,7 +1323,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.equal(await caddRow.getByRole("button", { name: "Install CADD · Build 38…" }).count(), 1); // locator-guard: dynamic — composed reference name and build
       assert.equal(
         await caddRow
-          .getByRole("menuitem", { name: "Remove CADD · Build 38", exact: true, includeHidden: true })
+          .getByRole("menuitem", { name: "Remove CADD · Build 38", exact: true, includeHidden: true }) // locator-guard: dynamic — fixture-derived name, path or reference build label
           .count(),
         0
       );
@@ -1473,8 +1473,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await gnomadRow.getByText("Some installed", { exact: true }).waitFor();
       assert.equal(await gnomadRow.locator("td.state-col .status").count(), 1);
       await gnomadRow.locator("details.row-details > summary").click();
-      await gnomadRow.getByText("Build 37 · Not installed", { exact: true }).waitFor();
-      await gnomadRow.getByText("Build 38 · Installed", { exact: true }).waitFor();
+      await gnomadRow.getByText("Build 37 · Not installed", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived name, path or reference build label
+      await gnomadRow.getByText("Build 38 · Installed", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived name, path or reference build label
 
       // 4. Zero redundant unprompted re-poll on initial historical job-store hydration.
       assert.equal(refRequests.length, 1, `Expected 1 initial reference read, got ${refRequests.length}`);
@@ -1750,7 +1750,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByRole("button", { name: "View", exact: true }).click();
       await page.getByRole("menuitem", { name: "Change library folders in Settings" }).waitFor();
       await page.getByRole("menuitem", { name: "Show paths" }).click();
-      await page.getByText("/fixtures/long/path/reference-data", { exact: true }).waitFor();
+      await page.getByText("/fixtures/long/path/reference-data", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived name, path or reference build label
       await page.locator("summary", { hasText: /^Viewer data$/ }).click();
       const dataFootnoteWidth = await page
         .locator(".table-footnotes .viewer-data p")
