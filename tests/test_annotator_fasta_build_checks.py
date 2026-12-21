@@ -22,7 +22,7 @@ from tests.vcf_annotation_helpers import (
 )
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf.matching import normalized_inputs
+from wgsextract_cli.commands.annotate.matching import normalized_inputs
 from wgsextract_cli.core.utils import UsageError
 
 pytestmark = [

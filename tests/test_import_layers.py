@@ -353,6 +353,14 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
             "wgsextract_cli.commands.data_resources.status",
             "wgsextract_cli.commands.vcf.resource_ref_check",
             "wgsextract_cli.commands.annotate.resource_ref_check",
+            "wgsextract_cli.commands.vcf.annotation_helpers",
+            "wgsextract_cli.commands.annotate.annotation_helpers",
+            "wgsextract_cli.commands.vcf.matching",
+            "wgsextract_cli.commands.annotate.matching",
+            "wgsextract_cli.commands.vcf.matching_tables",
+            "wgsextract_cli.commands.annotate.matching_tables",
+            "wgsextract_cli.commands.vcf.resource_cache",
+            "wgsextract_cli.commands.annotate.resource_cache",
         },
     )
     assert not violations, "\n".join(violations)

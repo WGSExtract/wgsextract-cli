@@ -4424,3 +4424,73 @@ def test_2836_annotation_resource_ref_check_selects_consumers(expected: str) -> 
     )
     assert isinstance(selected, list)
     assert expected in selected
+
+
+@pytest.mark.parametrize(
+    ("source", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_vcf_annotations.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_vcf_bcf_inputs.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_prepared_input_identity.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_vcf_acmg.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_clinvar_matching.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_resource_ref_mismatch.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_annotator_fasta_build_checks.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_vcf_annotations.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_analyze_workflows.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching_tables.py",
+            "tests/test_resource_ref_mismatch.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching_tables.py",
+            "tests/test_clinvar_matching.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/resource_cache.py",
+            "tests/test_clinvar_review_regressions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/resource_cache.py",
+            "tests/test_prepared_input_identity.py",
+        ),
+    ],
+)
+def test_2836_annotation_matching_modules_select_consumers(
+    source: str, behavior_test: str
+) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
