@@ -4040,6 +4040,7 @@
 "next.libraryMeta.deleteOutputsPathBlocked" = "Löschen einer Datei außerhalb erlaubter Ordner oder über einen symbolischen Link abgelehnt."  # i18n-source-hash:1ae5ba0c
 "next.libraryMeta.deleteOutputsToggle.one" = "Auch %{count} erzeugte Ausgabedatei löschen"  # i18n-source-hash:4e15f137
 "next.libraryMeta.deleteOutputsToggle.other" = "Auch %{count} erzeugte Ausgabedateien löschen"  # i18n-source-hash:2a1d4b10
+"next.libraryMeta.editorOpenFailed" = "Der Editor konnte nicht geöffnet werden. Versuchen Sie es erneut."  # i18n-source-hash:e38b5103
 "next.libraryMeta.firstTested" = "Erstmals getestet"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "z. B. 2021 oder 2021-06"  # i18n-source-hash:176beaf7
 "next.libraryMeta.loadingOutputs" = "Erzeugte Ausgaben werden geprüft…"  # i18n-source-hash:01c873ca

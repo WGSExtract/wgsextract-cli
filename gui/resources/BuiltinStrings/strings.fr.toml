@@ -4040,6 +4040,7 @@
 "next.libraryMeta.deleteOutputsPathBlocked" = "Suppression refusée pour un fichier hors des dossiers autorisés ou via un lien symbolique."  # i18n-source-hash:1ae5ba0c
 "next.libraryMeta.deleteOutputsToggle.one" = "Supprimer aussi %{count} fichier de sortie généré"  # i18n-source-hash:4e15f137
 "next.libraryMeta.deleteOutputsToggle.other" = "Supprimer aussi %{count} fichiers de sortie générés"  # i18n-source-hash:2a1d4b10
+"next.libraryMeta.editorOpenFailed" = "Impossible d’ouvrir l’éditeur. Réessayez."  # i18n-source-hash:e38b5103
 "next.libraryMeta.firstTested" = "Premier test"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "ex. 2021 ou 2021-06"  # i18n-source-hash:176beaf7
 "next.libraryMeta.loadingOutputs" = "Vérification des sorties générées…"  # i18n-source-hash:01c873ca

@@ -1236,7 +1236,14 @@
               />
             {/if}
             {#if editor}
-              <LazyView loader={LibraryDialogView} loadingLabel={text.loading}>
+              <LazyView loader={LibraryDialogView}>
+                {#snippet fallback()}{/snippet}
+                {#snippet failed()}
+                  {#await Promise.resolve().then(() => {
+                    dismissEditor();
+                    feedback = message("next.libraryMeta.editorOpenFailed");
+                  })}{/await}
+                {/snippet}
                 {#snippet children(LibraryDialog)}
                   {#if editor}
                     <LibraryDialog
@@ -1275,7 +1282,9 @@
   {/snippet}
 </Shell>
 {#if aboutOpen}
-  <LazyView loader={AboutDialogView} loadingLabel={text.loading}>
+  <LazyView loader={AboutDialogView}>
+    {#snippet fallback()}{/snippet}
+    {#snippet failed()}{#await Promise.resolve().then(() => (aboutOpen = false))}{/await}{/snippet}
     {#snippet children(AboutDialog)}
       <AboutDialog
         {demo}
