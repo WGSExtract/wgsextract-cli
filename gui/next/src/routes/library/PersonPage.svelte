@@ -8,7 +8,7 @@
   import ActionMenu from "../../components/ActionMenu.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
-  import { guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
+  import { fileOriginOps, guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
@@ -164,11 +164,12 @@
       .sort()
       .join("|")
   );
+  const personHistoryOps = new Set([...guidedResultOps, ...fileOriginOps]);
   const history = useSavedResults(
     () => (remote() ? [] : savedSources.flatMap(({ path }) => (path ? [path] : []))),
     () => `${historyRevision}|${savedSourceRevision}`,
     () => installed && !remote(),
-    guidedResultOps
+    personHistoryOps
   );
   const calc = createPersonCalcRunner({
     person: () => person,
@@ -191,6 +192,10 @@
       )
       .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? ""))
   );
+  const coverageResults = $derived.by(() => {
+    const lookup = coverageFile?.path ? history.forSource(coverageFile.path) : undefined;
+    return lookup?.state === "ready" ? lookup.jobs : [];
+  });
   const kinds = $derived(new Set(files.map((file) => file.tag)));
   const fixes = $derived(files.filter(fileIssue));
   const realign = $derived(work?.op === "reads/realign" && active(work) ? work : undefined);
@@ -643,6 +648,7 @@
         {person}
         files={coverageFiles}
         file={coverageFile}
+        results={coverageResults}
         select={selectCoverage}
         {installed}
         linkFile

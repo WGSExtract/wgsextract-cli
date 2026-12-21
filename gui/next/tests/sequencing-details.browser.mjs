@@ -64,11 +64,24 @@ const inspectJob = {
   },
 };
 
-for (const surface of ["job", "person", "file"]) {
+for (const surface of ["job", "person", "file", "person-inspect-only"]) {
   test(
     `#2908: SequencingDetails appears on the ${surface} page with saved fixture data`,
     { timeout: 120_000 },
     async (t) => {
+      const inspectionOnly = surface === "person-inspect-only";
+      const foreignInspect = {
+        ...inspectJob,
+        id: "other-inspect",
+        finished: "2026-12-07T10:01:00Z",
+        params: { input: "/fixture/other.bam" },
+        inputs: { paths: ["/fixture/other.bam"] },
+        result: {
+          ...inspectJob.result,
+          inputs: [{ role: "input", path: "/fixture/other.bam" }],
+          details: { file_origin: { machine: "Other sequencer", platform: "DNBSEQ", paired: true, insert_size: 999 } },
+        },
+      };
       const url = await startPreview(t);
       const browser = await launchBrowser(t);
       const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
@@ -104,7 +117,7 @@ for (const surface of ["job", "person", "file"]) {
                 status: "ready",
                 build: "GRCh38",
                 ref: "hs38DH",
-                coverage: summary,
+                coverage: inspectionOnly ? undefined : summary,
               },
             ],
           },
@@ -112,11 +125,32 @@ for (const surface of ["job", "person", "file"]) {
         unassigned: [],
         unlisted: [],
       };
+      if (inspectionOnly)
+        library.people[0].files.push({
+          id: "other-file",
+          name: "other.bam",
+          kind: "BAM",
+          location: "/fixture/other.bam",
+          size_bytes: 4096,
+          status: "ready",
+          build: "GRCh38",
+          ref: "hs38DH",
+        });
       for (const path of ["**/v1/library*", "**/api/next/library*"])
         await page.route(path, (route) => route.fulfill({ json: library }));
       for (const path of ["**/v1/jobs?*", "**/api/next/jobs?*"])
-        await page.route(path, (route) => route.fulfill({ json: { jobs: [inspectJob, job], complete: true } }));
+        await page.route(path, (route) => {
+          const source = new URL(route.request().url()).searchParams.get("source");
+          const receipts = inspectionOnly ? [inspectJob, foreignInspect] : [inspectJob, job];
+          return route.fulfill({
+            json: {
+              jobs: source ? receipts.filter((receipt) => receipt.inputs.paths.includes(source)) : receipts,
+              complete: true,
+            },
+          });
+        });
       for (const prefix of ["v1", "api/next"]) {
+        await page.route(`**/${prefix}/jobs/${foreignInspect.id}*`, (route) => route.fulfill({ json: foreignInspect }));
         await page.route(`**/${prefix}/jobs/${inspectJob.id}*`, (route) => route.fulfill({ json: inspectJob }));
         await page.route(`**/${prefix}/jobs/${jobId}*`, (route) => route.fulfill({ json: job }));
         await page.route(`**/${prefix}/jobs/${jobId}/coverage`, (route) =>
@@ -132,7 +166,7 @@ for (const surface of ["job", "person", "file"]) {
       const path =
         surface === "job"
           ? `/next/jobs/${jobId}`
-          : surface === "person"
+          : surface.startsWith("person")
             ? `/next/people/${slugFor(personId)}`
             : `/next/people/${slugFor(personId)}/files/${slugFor(fileId)}`;
       await page.goto(`${url}${path}`);
@@ -151,6 +185,21 @@ for (const surface of ["job", "person", "file"]) {
           .waitFor();
       }
       const content = await panel.innerText();
+      if (inspectionOnly) {
+        assert.match(content, /Illumina NovaSeq/);
+        assert.match(content, /Illumina/);
+        assert.match(content, /350 bp/);
+        assert.doesNotMatch(content, /Other sequencer|DNBSEQ|999 bp/);
+        const selection = page.getByRole("region", { name: "Coverage", exact: true }).getByLabel("Sequencing file");
+        await selection.selectOption("other-file");
+        await panel.getByText("Other sequencer", { exact: true }).waitFor(); // locator-guard: dynamic — another file's saved sequencer
+        assert.doesNotMatch(await panel.innerText(), /Illumina NovaSeq|350 bp/);
+        await selection.selectOption(fileId);
+        await panel.getByText("Illumina NovaSeq", { exact: true }).waitFor(); // locator-guard: dynamic — selected file's saved sequencer
+        assert.doesNotMatch(await panel.innerText(), /Other sequencer|DNBSEQ|999 bp/);
+        assert.equal(starts, 0, "inspection-only details must not launch an analysis");
+        return;
+      }
       for (const value of [
         "Likely sequencer (estimate)",
         "150 bp",

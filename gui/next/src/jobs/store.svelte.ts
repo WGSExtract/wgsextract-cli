@@ -55,6 +55,9 @@ interface JobSubscriber {
 const FOCUS_DEBOUNCE_MS = 100;
 const WAIT_FOR_JOB_MAX_RETRIES = 3;
 const WAIT_FOR_JOB_RETRY_BASE_MS = 250;
+const MISSING_JOB_MAX_RETRIES = 5;
+const MISSING_JOB_RETRY_BASE_MS = 250;
+const MISSING_JOB_RETRY_MAX_MS = 2_000;
 
 function abortError(signal: AbortSignal, fallbackMessage = "Aborted"): Error {
   return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage, "AbortError");
@@ -580,25 +583,62 @@ export function createJobsStore(api: JobsApi) {
       let done = false;
       let unsub: () => void = () => {};
       let checkedMissing = false;
+      let failures = 0;
+      let retryPending = false;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const cancelRetry = () => {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        retryPending = false;
+      };
+      const cleanup = () => {
+        cancelRetry();
+        unsub();
+        scope.signal.removeEventListener("abort", onDispose);
+        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      };
+      const onDispose = () => {
+        done = true;
+        cleanup();
+      };
+      const scheduleRetry = () => {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        if (done || scope.signal.aborted || isHidden() || !retryPending) return;
+        const delay = Math.min(MISSING_JOB_RETRY_BASE_MS * 2 ** Math.max(0, failures - 1), MISSING_JOB_RETRY_MAX_MS);
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          if (isHidden()) return;
+          retryPending = false;
+          checkedMissing = false;
+          checkMissing();
+        }, delay);
+      };
+      const onVisibility = () => scheduleRetry();
 
       const finish = (status: TerminalStatus) => {
         if (done) return;
         done = true;
-        unsub();
+        cleanup();
         onFinished(status);
       };
 
       const stop = () => {
         if (done) return;
         done = true;
-        unsub();
+        cleanup();
         onStopped?.();
       };
 
-      // A healthy global stream can suppress further snapshots, so check a missing
-      // job directly once rather than waiting for another complete list.
+      // A healthy global stream can suppress snapshots. Retry transient lookups
+      // independently, with a bounded backoff paused while this window is hidden.
       const checkMissing = () => {
         if (done || checkedMissing || !complete || scope.signal.aborted) return;
+        if (isHidden()) {
+          retryPending = true;
+          return;
+        }
         checkedMissing = true;
         void api
           .get(id, scope.signal)
@@ -609,16 +649,14 @@ export function createJobsStore(api: JobsApi) {
           })
           .catch((error: unknown) => {
             if (done || scope.signal.aborted) return;
-            if (
-              error &&
-              typeof error === "object" &&
-              "status" in error &&
-              typeof error.status === "number" &&
-              error.status >= 400 &&
-              error.status < 500
-            )
-              stop();
-            else checkedMissing = false;
+            if (isNonRetryableFetchError(error)) stop();
+            else {
+              failures += 1;
+              if (failures <= MISSING_JOB_MAX_RETRIES) {
+                retryPending = true;
+                scheduleRetry();
+              }
+            }
           });
       };
 
@@ -647,7 +685,9 @@ export function createJobsStore(api: JobsApi) {
             checkMissing();
             return;
           }
+          cancelRetry();
           checkedMissing = false;
+          failures = 0;
           if (isTerminalStatus(job.status)) {
             finish(job.status);
           } else if (job.progress) {
@@ -655,6 +695,9 @@ export function createJobsStore(api: JobsApi) {
           }
         },
       });
+
+      scope.signal.addEventListener("abort", onDispose, { once: true });
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
 
       if (!existing) {
         if (complete) checkMissing();
@@ -664,7 +707,7 @@ export function createJobsStore(api: JobsApi) {
       return () =>
         untrack(() => {
           done = true;
-          unsub();
+          cleanup();
         });
     });
   }

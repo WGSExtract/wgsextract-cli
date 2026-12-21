@@ -425,7 +425,7 @@ test("#2785: watchJob stops vanished jobs after one targeted 4xx lookup while th
   assert.deepEqual(stopped, ["missing", "gone"], "onStopped must run once");
 });
 
-test("#2785: watchJob retries transient failures on the next complete snapshot and stops after a 4xx", async (t) => {
+test("#2785: watchJob retries transient failures on a timer and stops after a 4xx", async (t) => {
   const { createJobsStore } = await loadCompiledJobsStore();
   const timers = installFakeTimers(t);
   let complete = false;
@@ -469,7 +469,10 @@ test("#2785: watchJob retries transient failures on the next complete snapshot a
   assert.equal(stops, 0, "server failures do not mean the job vanished");
   await store.refresh();
   await timers.flushMicrotasks();
-  assert.equal(lookups, 2, "the next complete snapshot retries the targeted lookup");
+  assert.equal(lookups, 1, "fresh snapshots must not bypass the retry backoff");
+  assert.equal(timers.fireByDelay(250), true);
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 2, "the retry timer performs the targeted lookup");
   assert.equal(stops, 1, "a later 4xx stops the watcher");
   await store.refresh();
   await timers.flushMicrotasks();
@@ -554,3 +557,188 @@ test("#2785: watchJob ignores a vanished-job lookup after unsubscribe", async (t
   await timers.flushMicrotasks();
   assert.equal(stops, 0, "unsubscribed watchers must not reload their caller");
 });
+
+for (const failure of [408, 429, 503, "network"] as const) {
+  test(`#2785: watchJob retries ${failure} without list polling or stopping`, async (t) => {
+    const { createJobsStore } = await loadCompiledJobsStore();
+    const timers = installFakeTimers(t);
+    let lookups = 0;
+    let stops = 0;
+    const finished: string[] = [];
+    const store = createJobsStore(
+      makeFakeApi({
+        get(id) {
+          lookups += 1;
+          if (lookups === 1)
+            return Promise.reject(
+              failure === "network" ? new Error("offline") : new JobRequestError(failure, "busy", undefined, "retry")
+            );
+          return Promise.resolve({ id, op: "qc/coverage", status: "succeeded", created: "2026-12-16T00:00:00Z" });
+        },
+        followGlobal(_signal, _update, onOpen) {
+          onOpen?.();
+          return new Promise(() => {});
+        },
+      })
+    );
+    t.after(() => store.dispose());
+    store.start();
+    await timers.flushMicrotasks();
+    store.watchJob(
+      "missing",
+      () => {},
+      (status) => finished.push(status),
+      () => {
+        stops += 1;
+      }
+    );
+    await timers.flushMicrotasks();
+    assert.equal(store.globalStreamHealthy, true);
+    assert.equal(stops, 0);
+    assert.equal(lookups, 1);
+    assert.deepEqual(
+      timers.entries().map(({ delay }) => delay),
+      [250],
+      "only the targeted retry is scheduled"
+    );
+    assert.equal(timers.fireByDelay(250), true);
+    await timers.flushMicrotasks();
+    assert.equal(lookups, 2);
+    assert.equal(stops, 0);
+    assert.deepEqual(finished, ["succeeded"]);
+    assert.deepEqual(timers.entries(), [], "completion cancels retry timers");
+  });
+}
+
+test("#2785: watchJob caps transient retry delays and attempts even with fresh snapshots", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  let lookups = 0;
+  let stops = 0;
+  const store = createJobsStore(
+    makeFakeApi({
+      get() {
+        lookups += 1;
+        return Promise.reject(new Error("offline"));
+      },
+    })
+  );
+  t.after(() => store.dispose());
+  await store.refresh();
+  store.watchJob(
+    "missing",
+    () => {},
+    () => {},
+    () => {
+      stops += 1;
+    }
+  );
+  await timers.flushMicrotasks();
+  for (const delay of [250, 500, 1_000, 2_000, 2_000]) {
+    await store.refresh();
+    await timers.flushMicrotasks();
+    assert.deepEqual(
+      timers.entries().map((entry) => entry.delay),
+      [delay]
+    );
+    assert.equal(timers.fireByDelay(delay), true);
+    await timers.flushMicrotasks();
+  }
+  await store.refresh();
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 6, "initial lookup plus five retries");
+  assert.equal(stops, 0, "transient failure never means the job vanished");
+  assert.deepEqual(timers.entries(), []);
+});
+
+test("#2785: watchJob pauses missing-job retries while hidden and resumes when visible", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: document });
+  t.after(() => {
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  });
+  let lookups = 0;
+  const store = createJobsStore(
+    makeFakeApi({
+      get() {
+        lookups += 1;
+        return Promise.reject(new Error("offline"));
+      },
+    })
+  );
+  t.after(() => store.dispose());
+  await store.refresh();
+  const unsubscribe = store.watchJob(
+    "missing",
+    () => {},
+    () => {}
+  );
+  await timers.flushMicrotasks();
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(timers.entries(), []);
+  timers.fireAll();
+  await store.refresh();
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 1);
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(timers.fireByDelay(250), true);
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 2);
+  unsubscribe();
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(timers.entries(), [], "unsubscribe removes timer and visibility listener");
+});
+
+for (const action of ["unsubscribe", "completion", "dispose"] as const) {
+  test(`#2785: watchJob cancels a pending transient retry on ${action}`, async (t) => {
+    const { createJobsStore } = await loadCompiledJobsStore();
+    const timers = installFakeTimers(t);
+    let lookups = 0;
+    let pushGlobal: ((event: GlobalStreamUpdate) => void) | undefined;
+    const finished: string[] = [];
+    const store = createJobsStore(
+      makeFakeApi({
+        get() {
+          lookups += 1;
+          return Promise.reject(new Error("offline"));
+        },
+        followGlobal(_signal, update, onOpen) {
+          pushGlobal = update;
+          onOpen?.();
+          return new Promise(() => {});
+        },
+      })
+    );
+    t.after(() => store.dispose());
+    store.start();
+    await timers.flushMicrotasks();
+    const unsubscribe = store.watchJob(
+      "missing",
+      () => {},
+      (status) => finished.push(status)
+    );
+    await timers.flushMicrotasks();
+    assert.deepEqual(
+      timers.entries().map(({ delay }) => delay),
+      [250]
+    );
+    if (action === "unsubscribe") unsubscribe();
+    else if (action === "dispose") store.dispose();
+    else {
+      assert.ok(pushGlobal);
+      pushGlobal({ type: "status", jobId: "missing", status: "succeeded" });
+    }
+    await timers.flushMicrotasks();
+    assert.deepEqual(timers.entries(), []);
+    timers.fireAll();
+    await timers.flushMicrotasks();
+    assert.equal(lookups, 1);
+    assert.deepEqual(finished, action === "completion" ? ["succeeded"] : []);
+  });
+}
