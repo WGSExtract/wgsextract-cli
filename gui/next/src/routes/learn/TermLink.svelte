@@ -8,11 +8,13 @@
   let {
     term,
     definition,
+    definitionContent,
     mode = "link",
     children,
   }: {
     term: keyof typeof glossary;
     definition?: string;
+    definitionContent?: Snippet;
     mode?: "link" | "tooltip";
     children?: Snippet;
   } = $props();
@@ -139,7 +141,7 @@
       {#if children}{@render children()}{:else}{message(glossary[term].term)}{/if}
     </a>
   {/if}{#if visible}<span class="definition" role="tooltip" id={tooltipId} bind:this={tooltip}>
-      {definitionText}
+      {#if definitionContent}{@render definitionContent()}{:else}{definitionText}{/if}
     </span>{/if}
 </span>
 
