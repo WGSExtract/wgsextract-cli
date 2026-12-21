@@ -260,6 +260,15 @@
   let choosePhotoButton = $state<HTMLElement>();
   const photoBusyByPerson = new SvelteMap<string, "upload" | "remove" | "load">();
   const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
+  const photoStatus = $derived(
+    photoBusy === "upload"
+      ? message("next.personPhoto.uploading")
+      : photoBusy === "load"
+        ? message("next.personPhoto.loading")
+        : photoBusy === "remove"
+          ? message("next.personPhoto.removing")
+          : ""
+  );
   let photoError = $state("");
   let photoDecodeFailed = $state(false);
   let photoDisplayed = $state(false);
@@ -492,18 +501,13 @@
     {#if edit}
       <div class="person-photo-actions">
         <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
+        <span class="visually-hidden" role="status" aria-live="polite">{photoStatus}</span>
         {#key person.id}
           <ActionMenu
             bind:trigger={choosePhotoButton}
             icon={photoBusy ? Hourglass : Camera}
             overlay
-            label={photoBusy === "upload"
-              ? message("next.personPhoto.uploading")
-              : photoBusy === "load"
-                ? message("next.personPhoto.loading")
-                : photoBusy === "remove"
-                  ? message("next.personPhoto.removing")
-                  : message("next.personPhoto.edit")}
+            label={photoStatus || message("next.personPhoto.edit")}
             disabled={photoBusy !== null}
           >
             {#snippet children(close: () => void)}
@@ -516,7 +520,7 @@
                   photoInput?.click();
                 }}
               >
-                {photoBusy === "upload" ? message("next.personPhoto.uploading") : message("next.personPhoto.choose")}
+                {photoBusy === "upload" ? photoStatus : message("next.personPhoto.choose")}
               </button>
               {#if canAdjustPhoto}
                 <button
@@ -528,7 +532,7 @@
                     void onAdjustPhoto();
                   }}
                 >
-                  {photoBusy === "load" ? message("next.personPhoto.loading") : message("next.personPhoto.adjust")}
+                  {photoBusy === "load" ? photoStatus : message("next.personPhoto.adjust")}
                 </button>
               {/if}
               {#if person.avatar?.removable}
@@ -542,7 +546,7 @@
                     void onRemovePhoto();
                   }}
                 >
-                  {photoBusy === "remove" ? message("next.personPhoto.removing") : message("next.personPhoto.remove")}
+                  {photoBusy === "remove" ? photoStatus : message("next.personPhoto.remove")}
                 </button>
               {/if}
             {/snippet}
@@ -765,7 +769,7 @@
   .person-heading {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
+    align-items: start;
     column-gap: var(--sp-4);
   }
   .person-avatar-block {

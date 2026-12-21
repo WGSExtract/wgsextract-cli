@@ -6354,6 +6354,7 @@
 "next.ui.routes.personSex.redetermine-sample-sex" = "Redeterminar sexo da amostra"  # i18n-source-hash:ee524c41
 "next.ui.routes.personSex.sample-sex" = "Sexo da amostra:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-source" = "Origem do sexo da amostra"  # i18n-source-hash:01b94dee
+"next.ui.routes.personSex.sex-label" = "Sexo:"  # i18n-source-hash:e5af0395
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Um site em falta não é o mesmo que uma chamada de referência. Use as chamadas onde presente; converter, realinhar e chamar variantes de leituras requer um BAM ou CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "As análises usam %{file}; guarde estas leituras caso queira realinhá-las."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "A maioria das análises precisa primeiro dessas leituras alinhadas em um BAM ou CRAM."  # i18n-source-hash:91683394

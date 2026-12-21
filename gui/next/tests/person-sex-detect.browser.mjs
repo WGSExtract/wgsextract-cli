@@ -324,13 +324,21 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     },
   ];
 
-  // 1. Auto-detects on Unknown person (Byron), shows inline status, updates once finished;
+  // 1. Auto-detects on Unknown person (Byron), announces progress, updates once finished;
   //    declared precedence (Claire); manual click (Toni); inconclusive detail fetch + sessionStorage reload dedup.
   await withSexDetectApp(browser, { remote: false, initialPeople }, async (page, ctrl) => {
     ctrl.setPendingMode(true);
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
 
-    await page.getByText("Determining sample sex…").waitFor({ state: "visible" });
+    const heading = page.locator("header.person-heading");
+    const progress = heading.getByRole("status").filter({ hasText: "Determining sample sex…" });
+    await progress.waitFor();
+    await heading.getByText(/Sex:\s*Unknown/i).waitFor();
+    const headingBoxes = () =>
+      settledBoundingBoxes(page, [heading, heading.locator(".person-avatar"), heading.locator("h1")]);
+    const busyDesktop = await headingBoxes();
+    await page.setViewportSize({ width: 390, height: 800 });
+    const busyPhone = await headingBoxes();
     assert.equal(await page.locator(".person-sex-value svg").count(), 0);
     await page.getByRole("button", { name: "Adjust sample sex", exact: true }).click();
     assert.equal(await page.getByRole("menuitem", { name: "Determine sample sex", exact: true }).isDisabled(), true);
@@ -344,6 +352,9 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     assert.equal(await page.locator(".person-sex-value .lucide-mars").count(), 1);
     assert.equal(await page.locator(".person-sex-value svg").getAttribute("aria-hidden"), "true");
     await page.getByText("Determining sample sex…").waitFor({ state: "hidden" });
+    assert.deepEqual(await headingBoxes(), busyPhone, "Detection should not move the phone heading");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    assert.deepEqual(await headingBoxes(), busyDesktop, "Detection should not move the desktop heading");
     // Provenance is tucked inside the Sample sex source tooltip, and button switches to Redetermine.
     assert.equal(
       await page
@@ -714,7 +725,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     const source = page.getByRole("button", { name: "Sample sex source", exact: true });
     assert.equal(await photo.getAttribute("title"), "Edit photo");
     assert.equal(await adjust.getAttribute("title"), "Adjust sample sex");
-    for (const width of [1280, 390, 360]) {
+    for (const width of [1280, 560, 390, 360]) {
       await page.setViewportSize({ width, height: 800 });
       const [header, avatar, camera, value, info, action] = await settledBoundingBoxes(page, [
         page.locator("header.person-heading"),
@@ -731,10 +742,21 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
       assert.ok(value.x > avatar.x + avatar.width);
       assert.ok(Math.abs(value.y + value.height / 2 - (action.y + action.height / 2)) < 1);
       assert.ok(action.x >= info.x + info.width && action.x - (info.x + info.width) <= 8);
+      if (width === 390) {
+        const [infoIcon, adjustIcon] = await settledBoundingBoxes(page, [source.locator("svg"), adjust.locator("svg")]);
+        const valueGap = infoIcon.x - (value.x + value.width);
+        const iconGap = adjustIcon.x - (infoIcon.x + infoIcon.width);
+        assert.ok(Math.abs(valueGap - iconGap) < 1, "Phone sex row should space the icons evenly");
+      }
+      await adjust.click();
+      const menuBox = await page.getByRole("menu").boundingBox();
+      assert.ok(menuBox && menuBox.x >= 0 && menuBox.x + menuBox.width <= width);
+      assert.ok(
+        menuBox.x < action.x + action.width && menuBox.x + menuBox.width > action.x,
+        `Adjust menu should overlap its trigger horizontally at ${width}px`
+      );
+      await page.keyboard.press("Escape");
     }
-    await adjust.click();
-    const menuBox = await page.getByRole("menu").boundingBox();
-    assert.ok(menuBox && menuBox.x >= 0 && menuBox.x + menuBox.width <= 360);
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
     );

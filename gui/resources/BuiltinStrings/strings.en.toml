@@ -6354,6 +6354,7 @@
 "next.ui.routes.personSex.redetermine-sample-sex" = "Redetermine sample sex"
 "next.ui.routes.personSex.sample-sex" = "Sample sex:"
 "next.ui.routes.personSex.sex-evidence-source" = "Sample sex source"
+"next.ui.routes.personSex.sex-label" = "Sex:"
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "A missing site isn’t the same as a reference call. Use the calls where present; converting, realigning and calling variants from reads requires a BAM or CRAM."
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Analyses use %{file}; keep these reads if you may want to realign."
 "next.ui.routes.personSources.raw-reads-without-alignment" = "Most analyses need these reads aligned into a BAM or CRAM first."
