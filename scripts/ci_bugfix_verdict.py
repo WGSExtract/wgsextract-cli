@@ -189,7 +189,7 @@ def no_supported_tests_verdict(
 def parse_junit(
     junit_path: Path,
     *,
-    call_only_modules: frozenset[str] = frozenset(),
+    call_only: bool = False,
 ) -> tuple[
     frozenset[tuple[str, str]],
     frozenset[tuple[str, str]],
@@ -220,16 +220,9 @@ def parse_junit(
                 continue
             # Pytest reports test-body exceptions as failures and fixture
             # exceptions as errors; neither may turn a missing import into red.
-            if (
-                problem.tag == "error"
-                and any(
-                    classname == module or classname.endswith("." + module)
-                    for module in call_only_modules
-                )
-                and message != "collection failure"
-            ):
-                # Reconstructed modules can supply evidence only from pytest's
-                # call phase (<failure>), never fixture setup/teardown (<error>).
+            if problem.tag == "error" and call_only and message != "collection failure":
+                # Unchanged fixtures can call a reconstructed helper from any
+                # module, so only call-phase failures count across this replay.
                 collection_errors.append(
                     (classname, name, f"same-file setup/teardown: {message.strip()}")
                 )

@@ -770,7 +770,7 @@ def run_pytest(
     python_executable: str = sys.executable,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
-    call_only_modules: frozenset[str] = frozenset(),
+    call_only: bool = False,
 ) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
@@ -828,7 +828,7 @@ def run_pytest(
             ):
                 break
         passed, failed, skipped, collection_errors = parse_junit(
-            junit_path, call_only_modules=call_only_modules
+            junit_path, call_only=call_only
         )
         startup_error = (
             used_xdist
@@ -851,7 +851,7 @@ def run_pytest(
                     serial_command, cwd=tree, env=env, timeout=remaining
                 )
                 passed, failed, skipped, collection_errors = parse_junit(
-                    junit_path, call_only_modules=call_only_modules
+                    junit_path, call_only=call_only
                 )
                 used_xdist = False
     runner_errors = parse_junit_runner_errors(
@@ -1352,9 +1352,7 @@ def _run_verification_with_head(
                     python_executable=python_executable,
                     timeout=timeout,
                     extra_args=PARENT_PYTEST_ARGS,
-                    call_only_modules=frozenset(
-                        path[:-3].replace("/", ".") for path in plan.modules
-                    ),
+                    call_only=bool(plan.modules),
                 )
             python_verdict = evaluate_red_green(
                 python_head,

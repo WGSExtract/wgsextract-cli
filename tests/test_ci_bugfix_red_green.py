@@ -2206,6 +2206,50 @@ def test_2290_fixture_repo_same_file_worker_children(
         assert not verdict.passed and verdict.classification == "green-green"
 
 
+def test_2290_fixture_repo_same_file_overlay_rejects_indirect_fixture_errors(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_items.py"
+    # Only the unchanged conftest connects the two changed modules.
+    _write_files(
+        repo,
+        {
+            path: "def first(items): return items[0]\n",
+            "tests/conftest.py": (
+                "import pytest\n"
+                "from test_items import first\n"
+                "@pytest.fixture\ndef empty():\n    return first([])\n"
+                "@pytest.fixture\ndef cleanup():\n    yield\n    first([])\n"
+            ),
+        },
+    )
+    base = _commit(repo, "fixtures inspect empty lists")
+    _write_files(
+        repo,
+        {
+            path: (
+                "def first(items): return items[0] if items else None\n"
+                "def test_nonempty(): assert first([1]) == 1\n"
+            ),
+            "tests/test_consumer.py": (
+                "def test_setup(empty): assert empty is None\n"
+                "class TestConsumer:\n    def test_teardown(self, cleanup): pass\n"
+            ),
+        },
+    )
+    head = _commit(repo, "handle empty lists but directly test only a nonempty list")
+    verdict = verify_red_green(repo=repo, base=base, head=head)
+    assert not verdict.passed, verdict.summary
+    assert verdict.classification == "parent-error", verdict.summary
+    assert verdict.red_tests == ()
+    assert path + "::test_nonempty" in verdict.targets
+    assert {error.partition(":")[0] for error in verdict.collection_errors} == {
+        "test_setup",
+        "test_teardown",
+    }
+
+
 @pytest.mark.parametrize(
     ("old", "new", "reason"),
     [
@@ -3882,7 +3926,7 @@ def test_2666_gui_browser_timeout_scales_independently_and_honors_small_override
         python_executable: str = sys.executable,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         extra_args: tuple[str, ...] = (),
-        call_only_modules: frozenset[str] = frozenset(),
+        call_only: bool = False,
     ) -> ReplayRunResult:
         del junit_path, basetemp, python_executable, extra_args
         recorded_python.append(timeout)
