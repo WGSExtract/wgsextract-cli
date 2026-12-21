@@ -780,6 +780,67 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     await assertMainFits(page);
   });
 
+  for (const width of [1440, 390]) {
+    test(`Genome viewer landing shares Reference genomes heading position and content gutters at ${width}px (#2907)`, async (t) => {
+      const page = await openPage(t, { viewport: { width, height: 900 } });
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "test-shell";
+      });
+      let files = [
+        {
+          id: "a".repeat(64),
+          name: "sample.cram",
+          location: "/fixtures/sample.cram",
+          kind: "CRAM",
+          build: "GRCh38",
+          size_bytes: 2_000_000,
+          status: "ready",
+        },
+      ];
+      await page.route("**/v1/library*", (route) =>
+        route.fulfill({ json: { version: "1", people: [], unassigned: files } })
+      );
+      await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+      await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+
+      await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: { viewerStrings: {} } } }));
+      await page.goto(`${sharedUrl}/next/references/genomes`);
+      await page.getByRole("heading", { level: 1, name: "Reference genomes", exact: true }).waitFor();
+      const reference = await page.locator(".page .heading").boundingBox();
+      const referenceTitle = await page.getByRole("heading", { level: 1 }).boundingBox();
+
+      await page.goto(`${sharedUrl}/next/viewer`);
+      await page.getByRole("button", { name: "Open sample.cram in genome viewer" }).waitFor(); // locator-guard: dynamic — fixture filename
+      const heading = await page.locator(".page .heading").boundingBox();
+      const title = await page.getByRole("heading", { level: 1 }).boundingBox();
+      const tracks = await page.locator(".track-list").boundingBox();
+      assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
+      assert.ok(Math.abs(title.y - referenceTitle.y) <= 1, "Landing title must use inventory page top padding");
+      assert.ok(Math.abs(title.x - referenceTitle.x) <= 1, "Landing title must use inventory centering and gutter");
+      assert.ok(Math.abs(heading.width - reference.width) <= 1, "Landing heading must span inventory content");
+      assert.ok(Math.abs(tracks.x - reference.x) <= 1, "Tracks must align with inventory left gutter");
+      assert.ok(Math.abs(tracks.width - reference.width) <= 1, "Tracks must span inventory content gutters");
+      const sources = page.locator(".source-choices");
+      await sources.locator("details.manual-files").waitFor();
+      assert.equal(
+        await sources.locator(":scope > details").count(),
+        2,
+        "Manual and remote remain separate disclosures"
+      );
+      const sourceBox = await sources.boundingBox();
+      assert.ok(sourceBox.y + sourceBox.height <= tracks.y, "Source choices must precede Library tracks");
+      assert.equal(await page.locator(".track-list.sheet-rows .sheet-row").count(), 1);
+      await assertMainFits(page);
+
+      files = [];
+      await page.reload();
+      const empty = page.locator("section[aria-labelledby='viewer-tracks'] > p");
+      await empty.waitFor();
+      assert.equal(await empty.evaluate((element) => element.closest(".sheet") === null), true);
+      await assertMainFits(page);
+    });
+  }
+
   test("Genome viewer How to read it renders as a full-width two-column card on 1920px and stacks cleanly on 390px", async (t) => {
     const page = await openPage(t, { viewport: { width: 1920, height: 1080 } });
     await page.addInitScript(() => {
