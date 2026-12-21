@@ -87,3 +87,27 @@ test("#2914 settings cache: explicit setting aliases and custom commands still i
   assert.equal(state.dataSourcePayloads.has("control:custom"), false);
   assert.equal(state.dataSourcePayloads.has("control:reference_genomes"), true);
 });
+
+for (const placeholder of ["{{wgs_settings.keep_awake}}", "{{ config.wgs_settings.keep_awake }}"]) {
+  test(`#2914 settings cache: qualified placeholder ${placeholder} drops a cached result`, async (t) => {
+    reset(t);
+    state.manifest.pages[0].sections[0].controls[0].dataSource.optionalArguments = [[placeholder]];
+    await configSettingChanged("true", settings.settings.find((s) => s.id === "keep_awake"), settings);
+    assert.equal(state.dataSourcePayloads.has("control:tools"), false);
+    assert.equal(state.dataSourcePayloads.has("control:reference_genomes"), true);
+  });
+}
+
+test("#2914 settings cache: qualified setting edit prevents an in-flight list from restoring stale values", async (t) => {
+  reset(t);
+  state.manifest.pages[0].sections[0].controls[0].dataSource.optionalArguments = [["{{config.wgs_settings.keep_awake}}"]];
+  state.dataSourcePayloads.delete("control:tools");
+  const pending = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (url) => url === "/api/datasource" ? pending.promise : Response.json({ path: "/workspace/config.toml" }));
+  ensureDataSource("control:tools", { pageID: "tools", controlID: "tools" }, {});
+  await configSettingChanged("true", settings.settings.find((s) => s.id === "keep_awake"), settings);
+  assert.equal(state.loadingDataSources.has("control:tools"), false);
+  pending.resolve(Response.json({ rows: [{ id: "stale" }] }));
+  await new Promise(setImmediate);
+  assert.equal(state.dataSourcePayloads.has("control:tools"), false);
+});

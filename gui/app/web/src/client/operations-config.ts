@@ -196,7 +196,7 @@ async function saveSetting(value: string, setting: ConfigSetting, control: Contr
         delete state.fieldValues[id];
         state.autoFilledFieldIDs.delete(id);
     }
-    invalidateAfterSettingChange(setting, staleSampleFields);
+    invalidateAfterSettingChange(setting, [configValueKey(control, setting), ...staleSampleFields]);
     clearFileStateCache();
     if (fieldKey || staleSampleFields.length > 0) {
         if (fieldKey) state.fieldValues[fieldKey] = value;
