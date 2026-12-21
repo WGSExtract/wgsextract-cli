@@ -457,7 +457,9 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 		},
 	)
 
-	s.invalidateToolsCache()
+	if !completed {
+		s.invalidateToolsCache()
+	}
 
 	// Persist non-quiet run history in bundleRoot/state.json.
 	if historyJobID != "" {

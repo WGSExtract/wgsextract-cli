@@ -600,7 +600,7 @@ func New(cfg Config) (*Server, error) {
 		libraryScans:         newLibraryScanStore(),
 		refProbeCache:        newReferenceProbeCache(),
 		toolsProbeCache:      newToolsProbeCache(),
-		classicToolsList:     newClassicToolsListCache(),
+		classicToolsList:     newClassicToolsListCache(serverCtx),
 		comparisonSlot:       newComparisonSlot(),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,

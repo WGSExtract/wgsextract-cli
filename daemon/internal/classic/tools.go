@@ -1,6 +1,7 @@
 package classic
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -517,8 +518,12 @@ func ToolsItemsWithStorage(doc map[string]any, toolsStorage ToolsStorageFunc) (m
 }
 
 // ToolsListStorage decodes `wgsextract --json tools list` stdout and returns its "Tools storage"
-// fact, as the items transform would show it.
-func ToolsListStorage(stdout []byte) (string, error) {
+// fact, as the items transform would show it. On an incomplete walk the fact is
+// still usable for this response, but must not be cached.
+func ToolsListStorage(ctx context.Context, stdout []byte) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if len(stdout) > MaxTransformInputBytes {
 		return "", fmt.Errorf("tools list output exceeds %d byte limit", MaxTransformInputBytes)
 	}
@@ -530,7 +535,12 @@ func ToolsListStorage(stdout []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ToolsStorage(toolsList), nil
+	walk := diskUsageWalk{ctx: ctx}
+	value := walk.toolsStorage(toolsList)
+	if err := ctx.Err(); err != nil {
+		return value, err
+	}
+	return value, walk.err
 }
 
 // CheckToolsList reports whether stdout is a `wgsextract --json tools list` document the
@@ -698,17 +708,28 @@ func isInsideJartools(filePath string) bool {
 // ToolsStorage sums the disk space of the installed tools' Pixi environments and jar folders,
 // walking them recursively, and formats it as the Tools table's "Tools storage" fact ("" for none).
 func ToolsStorage(tools []map[string]any) string {
-	rawEnvRoots := make([]string, 0, 2)
+	walk := diskUsageWalk{ctx: context.Background()}
+	return walk.toolsStorage(tools)
+}
+
+func (w *diskUsageWalk) toolsStorage(tools []map[string]any) string {
+	// The catalog names possible environments even for missing or externally
+	// installed tools. Only expect a directory when a tool points into it.
+	type envRoot struct{ path, required string }
+	rawEnvRoots := make([]envRoot, 0, 2)
 	toolEnvs := map[string]struct{}{"default": {}}
 	rawJarTargets := make([]string, 0, 4)
 
 	if appDir := strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")); appDir != "" && !isUnsafeFSPath(appDir) {
 		if abs, err := filepath.Abs(filepath.Join(appDir, ".pixi", "envs")); err == nil {
-			rawEnvRoots = append(rawEnvRoots, abs)
+			rawEnvRoots = append(rawEnvRoots, envRoot{path: abs})
 		}
 	}
 
 	for _, tool := range tools {
+		if w.ctx.Err() != nil {
+			return ""
+		}
 		env := asString(tool["environment"])
 		if env != "" && env != "jartools" {
 			toolEnvs[env] = struct{}{}
@@ -729,7 +750,7 @@ func ToolsStorage(tools []map[string]any) string {
 			mp := unquoteToken(tokens[manifestIdx+1])
 			if !isUnsafeFSPath(mp) {
 				if abs, err := filepath.Abs(filepath.Join(filepath.Dir(mp), ".pixi", "envs")); err == nil {
-					rawEnvRoots = append(rawEnvRoots, abs)
+					rawEnvRoots = append(rawEnvRoots, envRoot{path: abs, required: env})
 				}
 			}
 		} else {
@@ -741,7 +762,8 @@ func ToolsStorage(tools []map[string]any) string {
 				cleaned := unquoteToken(candidate)
 				if m := pixiEnvsRe.FindStringSubmatch(cleaned); len(m) > 1 && !isUnsafeFSPath(m[1]) {
 					if abs, err := filepath.Abs(m[1]); err == nil {
-						rawEnvRoots = append(rawEnvRoots, abs)
+						name, _, _ := strings.Cut(filepath.ToSlash(cleaned[len(m[0]):]), "/")
+						rawEnvRoots = append(rawEnvRoots, envRoot{path: abs, required: name})
 					}
 				}
 			}
@@ -784,12 +806,20 @@ func ToolsStorage(tools []map[string]any) string {
 		}
 	}
 
+	requiredEnvs := make(map[string]bool)
 	envRoots := make(map[string]string, len(rawEnvRoots))
 	envRootOrder := make([]string, 0, len(rawEnvRoots))
 	for _, candidate := range rawEnvRoots {
-		canon := CanonicalPath(candidate)
+		if w.ctx.Err() != nil {
+			return ""
+		}
+		canon := CanonicalPath(candidate.path)
 		if canon == "" {
+			w.failed(os.ErrInvalid)
 			continue
+		}
+		if candidate.required != "" {
+			requiredEnvs[PathKey(filepath.Join(canon, candidate.required))] = true
 		}
 		key := PathKey(canon)
 		if _, exists := envRoots[key]; !exists {
@@ -801,8 +831,12 @@ func ToolsStorage(tools []map[string]any) string {
 	uniqueJars := make(map[string]string, len(rawJarTargets))
 	jarOrder := make([]string, 0, len(rawJarTargets))
 	for _, candidate := range rawJarTargets {
+		if w.ctx.Err() != nil {
+			return ""
+		}
 		canon := CanonicalPath(candidate)
 		if canon == "" {
+			w.failed(os.ErrInvalid)
 			continue
 		}
 		key := PathKey(canon)
@@ -818,6 +852,9 @@ func ToolsStorage(tools []map[string]any) string {
 	}
 	topJarTargets := make([]string, 0, len(jarList))
 	for _, target := range jarList {
+		if w.ctx.Err() != nil {
+			return ""
+		}
 		nested := false
 		for _, other := range jarList {
 			if other != target && PathContains(other, target) {
@@ -830,7 +867,7 @@ func ToolsStorage(tools []map[string]any) string {
 		}
 	}
 
-	seenInodes := make(map[string]struct{})
+	opts := &DiskUsageOptions{SeenInodes: make(map[string]struct{})}
 	var defaultBytes, optionalBytes int64
 	sortedEnvs := make([]string, 0, len(toolEnvs))
 	for env := range toolEnvs {
@@ -840,15 +877,21 @@ func ToolsStorage(tools []map[string]any) string {
 	}
 	sort.Strings(sortedEnvs)
 
+	envBytes := func(path string) int64 {
+		return w.directoryBytes(path, opts, !requiredEnvs[PathKey(path)])
+	}
 	for _, key := range envRootOrder {
+		if w.ctx.Err() != nil {
+			break
+		}
 		envsRoot := envRoots[key]
-		defaultBytes += RecursiveDirectoryBytes(filepath.Join(envsRoot, "default"), &DiskUsageOptions{SeenInodes: seenInodes})
+		defaultBytes += envBytes(filepath.Join(envsRoot, "default"))
 		for _, env := range sortedEnvs {
-			optionalBytes += RecursiveDirectoryBytes(filepath.Join(envsRoot, env), &DiskUsageOptions{SeenInodes: seenInodes})
+			optionalBytes += envBytes(filepath.Join(envsRoot, env))
 		}
 	}
 	for _, target := range topJarTargets {
-		optionalBytes += RecursiveDirectoryBytes(target, &DiskUsageOptions{SeenInodes: seenInodes})
+		optionalBytes += w.directoryBytes(target, opts, false)
 	}
 
 	total := defaultBytes + optionalBytes
