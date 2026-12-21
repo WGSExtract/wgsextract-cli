@@ -345,6 +345,14 @@ def _statement_source(lines: list[str], node: ast.stmt) -> str:
     return "".join(lines[min(_node_span(node)) - 1 : node.end_lineno]).rstrip("\r\n")
 
 
+def _is_plain_helper(node: ast.FunctionDef) -> bool:
+    return not (
+        node.name.startswith(("test_", "pytest_", "setup_", "teardown_"))
+        or node.name in {"setUpModule", "tearDownModule"}
+        or node.decorator_list
+    )
+
+
 def _helper_change(old: ast.stmt, node: ast.stmt) -> str:
     if isinstance(old, (ast.Import, ast.ImportFrom)):
         raise ValueError(f"removed or changed import at parent line {old.lineno}")
@@ -354,11 +362,7 @@ def _helper_change(old: ast.stmt, node: ast.stmt) -> str:
         and old.name == node.name
     ):
         raise ValueError(f"changed or removed module statement near line {node.lineno}")
-    if (
-        node.name.startswith(("test_", "pytest_", "setup_", "teardown_"))
-        or node.decorator_list
-        or old.decorator_list
-    ):
+    if not _is_plain_helper(node) or not _is_plain_helper(old):
         raise ValueError(f"changed existing test, fixture or hook {node.name}")
     signature = copy.copy(node)
     signature.body = old.body
@@ -397,6 +401,10 @@ def _checked_replay(
     return replay
 
 
+class _NotSameFileCandidate(ValueError):
+    """Ordinary test edits do not need overlay diagnostics."""
+
+
 def _same_file_overlay(before: str, after: str) -> _SameFileOverlay:
     """Insert only new tests and imports into the parent, in head statement order."""
     parent = ast.parse(before)
@@ -410,7 +418,20 @@ def _same_file_overlay(before: str, after: str) -> _SameFileOverlay:
         and n.name not in existing
     ]
     if not tests:
-        raise ValueError("no new top-level test functions")
+        raise _NotSameFileCandidate("no new top-level test functions")
+    parent_helpers = {
+        n.name: n
+        for n in parent.body
+        if isinstance(n, ast.FunctionDef) and _is_plain_helper(n)
+    }
+    if not any(
+        isinstance(n, ast.FunctionDef)
+        and _is_plain_helper(n)
+        and n.name in parent_helpers
+        and ast.dump(n) != ast.dump(parent_helpers[n.name])
+        for n in head.body
+    ):
+        raise _NotSameFileCandidate("no changed ordinary top-level helper")
     reserved = set(_global_names(symtable.symtable(before, "<parent>", "exec")))
     test_names = tuple(n.name for n in tests)
     if reserved.intersection(test_names):
@@ -548,7 +569,7 @@ def select_changed_test_targets(
     # Plan against the ordinary capped selection. Expanding one module must not
     # evict any other target or cause a helper consumer to be selected twice.
     selected = list(dict.fromkeys(targets))[:MAX_TARGETS]
-    root_setup_changed: bool | None = None
+    all_changed_paths: list[str] | None = None
     for path, before in candidates.items():
         after = sources[path]
         if path not in selected:
@@ -559,12 +580,13 @@ def select_changed_test_targets(
             overlay = _same_file_overlay(before, after)
             if len(selected) - 1 + len(overlay.tests) > MAX_TARGETS:
                 raise ValueError("expanded targets would exceed the target cap")
-            if root_setup_changed is None:
-                root_setup_changed = "conftest.py" in changed_paths(
-                    repo, parent_sha, head_sha
+            if all_changed_paths is None:
+                all_changed_paths = changed_paths(repo, parent_sha, head_sha)
+            if any(not _is_test_entry(p) for p in all_changed_paths):
+                raise ValueError(
+                    "non-test files changed, so the helper could be setup rather "
+                    "than the fix"
                 )
-            if root_setup_changed:
-                raise ValueError("changed root conftest.py")
             # A changed shared setup file or a consumer of this module can
             # turn a fixture mismatch into a false red elsewhere in the batch.
             for status, other in entries:
@@ -583,9 +605,11 @@ def select_changed_test_targets(
                     sources.get(other, ""),
                 ):
                     raise ValueError(f"possible test dependency with {other}")
+        except _NotSameFileCandidate:
+            continue
         except (SyntaxError, ValueError) as exc:
             plan.notes.append(
-                f"{path}: unsupported same-file overlay ({exc}); using whole file."
+                f"{path}: same-file overlay unavailable: {exc}; using whole file."
             )
             continue
         plan.modules[path] = overlay
@@ -1224,7 +1248,20 @@ def verify_red_green(
                 timeout=timeout,
                 bug_issues=bug_issues,
             )
-        return replace(verdict, summary=" ".join([verdict.summary, *plan.notes]))
+        notes = list(plan.notes)
+        if verdict.passed:
+            for path, overlay in plan.modules.items():
+                module = path.removesuffix(".py").replace("/", ".")
+                if any(
+                    case.partition("::")[0] == module
+                    or case.partition("::")[0].endswith("." + module)
+                    for case in verdict.red_tests
+                ):
+                    notes.append(
+                        f"{path}: same-file red came from parent helper(s) "
+                        f"{', '.join(overlay.helpers)}."
+                    )
+        return replace(verdict, summary=" ".join([verdict.summary, *notes]))
 
 
 def _head_run_failed(run: ReplayRunResult) -> bool:
