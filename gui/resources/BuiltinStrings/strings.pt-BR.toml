@@ -4338,6 +4338,7 @@
 "next.references.catalogNote" = "Os tamanhos de download são estimativas quando disponíveis. Os arquivos e índices podem ocupar mais espaço em disco."  # i18n-source-hash:7d2e3d8f
 "next.references.check" = "Verificar genoma de teste"  # i18n-source-hash:27f77c23
 "next.references.checkFailed" = "Não foi possível iniciar a verificação. Atualize a lista e tente novamente."  # i18n-source-hash:c425cb41
+"next.references.checking" = "A verificar..."  # i18n-source-hash:820d6004
 "next.references.checks" = "Controlos e índices"  # i18n-source-hash:af62739c
 "next.references.chooseFolder" = "Alterar pastas da biblioteca em Configurações"  # i18n-source-hash:2db7cef1
 "next.references.classic" = "Abrir o Clássico"  # i18n-source-hash:8c7bdf4e

@@ -19,7 +19,7 @@
   let details = $state<HTMLDetailsElement>();
   let open = $state(false);
   let menu = $state<HTMLDivElement>();
-  const focusableItems = '[role="menuitem"]:not(:disabled), select:not(:disabled)';
+  const focusableItems = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
   let position = $state({ left: 8, top: 8 });
 
   function reposition() {

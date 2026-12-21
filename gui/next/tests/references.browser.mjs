@@ -319,6 +319,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.getByRole("menu").waitFor({ state: "hidden" });
     assert.equal(await actions.evaluate((element) => element === document.activeElement), true);
     assert.equal(await dbsnpRow.getByRole("link", { name: "View job result" }).count(), 0);
+    await dbsnpRow.getByRole("status").filter({ hasText: "Checking…" }).waitFor();
     verification.resolve();
     const result = dbsnpRow.getByRole("link", { name: "View job result" });
     await result.waitFor();
@@ -328,6 +329,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await (await referenceAction(dbsnpRow, "Verify dbSNP common rsIDs · Build 38")).click();
     await dbsnpRow.getByRole("alert").waitFor();
     assert.notEqual((await dbsnpRow.getByRole("alert").innerText()).trim(), "");
+    assert.equal(await dbsnpRow.getByText("Checking…", { exact: true }).count(), 0);
     assert.equal(await page.getByRole("menu").count(), 0);
     const remove = await referenceAction(data, "Remove dbSNP common rsIDs · Build 38"); // locator-guard: dynamic — composed reference name and build
     await remove.click();
@@ -390,25 +392,34 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     const result = page.getByRole("link", { name: "View job result" });
     await result.waitFor();
     assert.equal(await result.getAttribute("href"), "/next/jobs/verify");
-    await referenceAction(page, "Build indexes for custom.fa");
-    await assertMenuInViewport(page);
-    const aligner = page.getByRole("combobox", { name: "Aligner for custom.fa" });
-    assert.equal(await aligner.evaluate((element) => element === document.activeElement), true);
-    await page.keyboard.press("ArrowDown");
-    assert.equal(await aligner.inputValue(), "bwa-mem2");
-    await page.keyboard.press("Escape");
-    await page.getByRole("menu").waitFor({ state: "hidden" });
     const actions = page.getByRole("button", { name: "Actions for custom.fa" });
-    assert.equal(await actions.evaluate((element) => element === document.activeElement), true);
-    await actions.press("Enter");
-    await aligner.waitFor();
-    assert.equal(await aligner.evaluate((element) => element === document.activeElement), true);
-    await page.keyboard.press("Tab");
-    await page.getByRole("menu").waitFor({ state: "hidden" });
-    const indexCheck = await waitForApiResponse(page, url, "/api/next/references/check", async () =>
-      (await referenceAction(page, "Build indexes for custom.fa")).click()
+    await actions.focus();
+    await page.keyboard.press("Enter");
+    await assertMenuInViewport(page);
+    const bwa = page.getByRole("menuitemradio", { name: "bwa", exact: true });
+    await bwa.waitFor();
+    assert.equal(await bwa.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await bwa.getAttribute("aria-checked"), "true");
+    await page.keyboard.press("ArrowDown");
+    const bwaMem2 = page.getByRole("menuitemradio", { name: "bwa-mem2", exact: true });
+    assert.equal(await bwaMem2.evaluate((element) => element === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await bwaMem2.getAttribute("aria-checked"), "true");
+    assert.equal(await bwa.getAttribute("aria-checked"), "false");
+    await page.keyboard.press("ArrowDown");
+    const buildIndexes = page.getByRole("menuitem", { name: "Build indexes for custom.fa" });
+    assert.equal(await buildIndexes.evaluate((element) => element === document.activeElement), true);
+    const indexCheck = await waitForApiResponse(page, url, "/api/next/references/check", () =>
+      page.keyboard.press("Enter")
     );
     assert.equal(indexCheck.ok(), true);
+    assert.equal(indexCheck.request().postDataJSON().aligner, "bwa-mem2");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    assert.equal(await actions.evaluate((element) => element === document.activeElement), true);
+    await actions.press("Enter");
+    await bwa.waitFor();
+    await page.keyboard.press("Tab");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
     const countCheck = await waitForApiResponse(page, url, "/api/next/references/check", async () =>
       (await referenceAction(page, "Count N bases in custom.fa")).click()
     );
