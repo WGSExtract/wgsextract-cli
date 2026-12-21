@@ -30,12 +30,23 @@ function renderSettingsStorageBody() {
   return `<dl class="library-facts">${facts.map(([label, value, folderPath]) => `<div${folderPath ? ` data-tooltip="${escapeAttribute(folderPath)}"` : ""}><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join("")}</dl>`;
 }
 
+/** The storage card's button: storage use is calculated only when the user asks, then refreshed the same way. */
+function storageSummaryButtonTitle() {
+  const strings = state.labels.nextSettingsStrings;
+  return state.storageSummary ? strings?.refreshUsage ?? "Refresh disk use" : strings?.checkUsage ?? "Check disk use";
+}
+
 /** Updates only the storage summary card and folder size badges in place so focused controls on Settings are never detached. */
 export function syncStorageSummaryInDOM() {
   if (typeof document === "undefined") return;
   const body = document.querySelector<HTMLElement>("[data-storage-summary-body]");
   if (body) {
     body.innerHTML = renderSettingsStorageBody();
+  }
+  const button = document.querySelector<HTMLButtonElement>("[data-storage-summary-check]");
+  if (button) {
+    button.textContent = storageSummaryButtonTitle();
+    button.disabled = state.loadingStorageSummary;
   }
   const wsBadge = document.querySelector<HTMLElement>("[data-workspace-storage-size]");
   if (wsBadge) {
@@ -115,13 +126,18 @@ export function renderAllowedFoldersSection() {
 }
 
 export function renderSettingsStorageSection() {
-  ensureStorageSummary(storageSummaryCacheKey(), syncStorageSummaryInDOM);
+  if (state.storageSummaryRequested) {
+    ensureStorageSummary(storageSummaryCacheKey(), syncStorageSummaryInDOM);
+  }
   const title = state.labels.storageSummaryTitle ?? "Storage Used";
   return `
     <section class="card storage-summary-card">
-      <header class="section-header">
-        <h3>${renderIconTitle(title, "internaldrive", undefined, "💽")}</h3>
-      </header>
+      <div class="setup-status-header">
+        <div><h3>${renderIconTitle(title, "internaldrive", undefined, "💽")}</h3></div>
+        <div class="setup-actions">
+          <button type="button" class="action-button secondary" data-storage-summary-check${state.loadingStorageSummary ? " disabled" : ""}>${escapeHTML(storageSummaryButtonTitle())}</button>
+        </div>
+      </div>
       <div data-storage-summary-body>${renderSettingsStorageBody()}</div>
     </section>
   `;

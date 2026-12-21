@@ -7,15 +7,17 @@ globalThis.window = { innerHeight: 900 };
 globalThis.document = { querySelector() { return null; }, querySelectorAll() { return []; } };
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-const { clearFileStateCache } = await import("../dist/web/src/client/operations-data.js");
+const { clearFileStateCache, clearStorageSummaryCache, requestStorageSummary } = await import("../dist/web/src/client/operations-data.js");
 const { renderActions } = await import("../dist/web/src/client/view/actions.js");
 const { renderLibraryList } = await import("../dist/web/src/client/view/library-list.js");
+const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
 
 const toolsPage = JSON.parse(readFileSync(new URL("../../examples/WGSExtract/pages/tools.json", import.meta.url), "utf8"));
 
 function resetState() {
   Object.assign(state, createInitialState(), { manifest: { pages: [toolsPage] }, labels: {}, bundleRootPath: "/bundle", uiMode: "advanced" });
   clearFileStateCache();
+  clearStorageSummaryCache();
 }
 
 /** Records the daemon requests the client makes, answering each with an empty object. */
@@ -60,4 +62,38 @@ test("#2914: actions that read file state still request it, once per context", a
   assert.deepEqual(requests.map(({ url }) => url), ["/api/file-state"]);
   assert.equal(requests[0].body.context.fieldValues.bam_path, "/data/sample.bam");
   assert.deepEqual([...state.fileStateValues.values()], [{}]);
+});
+
+test("#2914: Settings calculates storage use only when asked, then keeps it current", async (t) => {
+  resetState();
+  state.labels = { nextSettingsStrings: { checkUsage: "Check disk use", refreshUsage: "Refresh disk use" } };
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(url);
+    return Response.json({ totalBytes: 2048, appData: { bytes: 1024, path: "/app" }, runtime: { bytes: 512, path: "/runtime" }, workspace: { bytes: 512, path: "/workspace" } });
+  });
+
+  const unrequested = renderSettingsStorageSection();
+  await settle();
+  assert.deepEqual(requests, []);
+  assert.match(unrequested, /data-storage-summary-check[^>]*>Check disk use</);
+
+  requestStorageSummary();
+  renderSettingsStorageSection();
+  await settle();
+  assert.deepEqual(requests, ["/api/storage/summary"]);
+  assert.match(renderSettingsStorageSection(), /data-storage-summary-check[^>]*>Refresh disk use</);
+  assert.match(renderSettingsStorageSection(), /2(\.0)? KB/);
+
+  // A finished action or a settings change drops the summary; once asked for, it is calculated again.
+  clearStorageSummaryCache();
+  renderSettingsStorageSection();
+  await settle();
+  assert.deepEqual(requests, ["/api/storage/summary", "/api/storage/summary"]);
+
+  // The Refresh button calculates again even when nothing went stale.
+  requestStorageSummary();
+  renderSettingsStorageSection();
+  await settle();
+  assert.equal(requests.length, 3);
 });

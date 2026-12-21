@@ -37,6 +37,14 @@ export function clearStorageSummaryCache() {
     state.loadingStorageSummary = false;
 }
 
+/** Calculates storage use again on the user's request, and from then on whenever it goes stale. */
+export function requestStorageSummary() {
+    if (!isBundleTokenCurrent(captureBundleToken())) return;
+    state.storageSummaryRequested = true;
+    clearStorageSummaryCache();
+    scheduleRender();
+}
+
 export function ensureStorageSummary(key: string, onSettled?: () => void) {
     const bundle = captureBundleToken();
     if (!isBundleTokenCurrent(bundle)) {
