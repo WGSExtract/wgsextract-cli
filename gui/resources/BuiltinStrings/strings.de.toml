@@ -4041,6 +4041,7 @@
 "next.libraryMeta.deleteOutputsPathBlocked" = "Löschen einer Datei außerhalb erlaubter Ordner oder über einen symbolischen Link abgelehnt."  # i18n-source-hash:1ae5ba0c
 "next.libraryMeta.deleteOutputsToggle.one" = "Auch %{count} erzeugte Ausgabedatei löschen"  # i18n-source-hash:4e15f137
 "next.libraryMeta.deleteOutputsToggle.other" = "Auch %{count} erzeugte Ausgabedateien löschen"  # i18n-source-hash:2a1d4b10
+"next.libraryMeta.editorOpenFailed" = "Der Editor konnte nicht geöffnet werden. Versuchen Sie es erneut."  # i18n-source-hash:e38b5103
 "next.libraryMeta.firstTested" = "Erstmals getestet"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "z. B. 2021 oder 2021-06"  # i18n-source-hash:176beaf7
 "next.libraryMeta.loadingOutputs" = "Erzeugte Ausgaben werden geprüft…"  # i18n-source-hash:01c873ca
@@ -4369,6 +4370,7 @@
 "next.references.downloadWith" = "Download explizit mit"  # i18n-source-hash:aa0d92f0
 "next.references.empty" = "In dieser Bibliothek sind keine Referenzgenome installiert."  # i18n-source-hash:ab413682
 "next.references.emptyData" = "Keine Referenzdaten aufgeführt."  # i18n-source-hash:01adf23a
+"next.references.emptyExamples" = "Keine öffentlichen Beispieldaten aufgeführt."  # i18n-source-hash:c33f22c1
 "next.references.engine" = "Programm"  # i18n-source-hash:c1f65ddb
 "next.references.exactUnknown" = "Genaue Referenz nicht überprüft"  # i18n-source-hash:c5991ee1
 "next.references.exampleFiles.one" = "%{count}-Datei"  # i18n-source-hash:765010c6
@@ -4928,6 +4930,7 @@
 "next.settings.toolVersion" = "Version"  # i18n-ignore
 "next.settings.toolVersionUnknown" = "Nicht gemeldete Version"  # i18n-source-hash:7bb5a7fc
 "next.settings.toolsAll" = "Alle"  # i18n-source-hash:6a720856
+"next.settings.toolsEmpty" = "Keine Programme aufgeführt."  # i18n-source-hash:8a62f6fc
 "next.settings.toolsFound" = "%{found} von %{total} erforderlichen Programmen gefunden."  # i18n-source-hash:6bf6e4fe
 "next.settings.toolsHelp" = "Erforderliche und optionale Programme für Analysen."  # i18n-source-hash:bacc37b2
 "next.settings.toolsLastChecked" = "Zuletzt geprüft: %{time}"  # i18n-source-hash:7d42c79a

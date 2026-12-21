@@ -32,6 +32,8 @@ export function makeLazy<T>(factory: () => Promise<{ default: T }>): LazyCompone
   };
 }
 
+export const AboutDialogView = makeLazy(() => import("./AboutDialog.svelte"));
+export const LibraryDialogView = makeLazy(() => import("./LibraryDialog.svelte"));
 export const AddGenomeRoute = makeLazy(() => import("./AddGenome.svelte"));
 export const DesktopAccessRoute = makeLazy(() => import("./routes/access/DesktopAccess.svelte"));
 export const JobResultRoute = makeLazy(() => import("./jobs/JobResult.svelte"));

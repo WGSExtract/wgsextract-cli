@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,8 @@ from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.process_registry import is_sigpipe, uses_windows_processes
 from wgsextract_cli.core.windows_app_control import blocked_child
+
+FAILURE_GRACE_SECONDS = 0.5
 
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 _UNKNOWN_STDIN = "Failed to read from standard input: unknown file type"
@@ -107,6 +110,7 @@ def wait_for_pipeline(
 ) -> PipelineStatus:
     batches: list[int | None] = [None] * len(procs)
     batch = 0
+    failure_deadline: float | None = None
     while True:
         stop.checkpoint()
         if cancel_event is not None and cancel_event.is_set():
@@ -129,17 +133,24 @@ def wait_for_pipeline(
             (proc for proc, code in zip(procs, codes, strict=True) if code is None),
             None,
         )
-        if waiting is None or (
-            fail_fast
-            and any(
-                code not in (0, None)
-                and (index == len(procs) - 1 or not is_sigpipe(code))
-                for index, code in enumerate(codes)
-            )
-        ):
+        if waiting is None:
             break
+        timeout = 0.05
+        if fail_fast and any(
+            code not in (0, None) and (index == len(procs) - 1 or not is_sigpipe(code))
+            for index, code in enumerate(codes)
+        ):
+            # A producer can close stdout before its exit status is available.
+            # Collect concurrent failures under one deadline: a live stage may
+            # be blocked on input and must not hold up fail-fast cleanup.
+            now = time.monotonic()
+            if failure_deadline is None:
+                failure_deadline = now + FAILURE_GRACE_SECONDS
+            if now >= failure_deadline:
+                break
+            timeout = min(timeout, failure_deadline - now)
         try:
-            waiting.wait(timeout=0.05)
+            waiting.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             pass
         batch += 1

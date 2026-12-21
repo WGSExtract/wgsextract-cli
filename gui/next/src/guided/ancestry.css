@@ -1,8 +1,5 @@
-.guided-section {
-  margin-block: var(--section-gap);
-}
-.guided-ancestry > .guided-source-card {
-  margin-block: var(--sp-3) var(--section-gap);
+.guided-ancestry > :is(.notice, .guided-note) {
+  margin-block: 0;
 }
 .guided-section .guided-disclosure {
   margin-block-start: var(--sp-3);

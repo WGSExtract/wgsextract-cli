@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import test, { after, before, describe } from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, waitForLayoutSettled } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const repoURL = "https://github.com/WGSExtract/wgsextract-cli";
@@ -171,6 +171,89 @@ describe("about", { concurrency: 2 }, () => {
     if (errors.length > 1) throw new globalThis.AggregateError(errors, "About suite teardown failed");
   });
 
+  test("#2785: About dialog code loads on demand and is reused after closing", async () => {
+    await withAboutPage({}, async ({ page, url }) => {
+      const dialogRequests = [];
+      page.on("request", (request) => {
+        if (/\/assets\/AboutDialog-[^/]+\.js$/.test(new URL(request.url()).pathname)) {
+          dialogRequests.push(request.url());
+        }
+      });
+      await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      const opener = page.getByRole("link", { name: "Settings", exact: true });
+      await opener.waitFor();
+      assert.deepEqual(dialogRequests, [], "Library startup must not load the About dialog");
+      await opener.focus();
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
+      const dialog = page.getByRole("dialog", { name: "About WGS Extract" });
+      await dialog.waitFor();
+      assert.equal(dialogRequests.length, 1);
+      assert.equal(await dialog.evaluate((element) => element.contains(document.activeElement)), true);
+      await dialog.getByRole("button", { name: "Done" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await opener.evaluate((element) => element === document.activeElement), true);
+
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
+      await dialog.waitFor();
+      assert.equal(dialogRequests.length, 1, "Reopening must reuse the loaded dialog");
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+    });
+  });
+
+  test("#2785: a failed About chunk leaves no layout fallback and the next open retries", async () => {
+    await withAboutPage({}, async ({ page, url }) => {
+      const chunk = /\/assets\/AboutDialog-[^/]+\.js$/;
+      const held = Promise.withResolvers();
+      const requested = Promise.withResolvers();
+      const pageErrors = [];
+      page.on("pageerror", (error) => pageErrors.push(error.message));
+      await page.route(
+        chunk,
+        async (route) => {
+          requested.resolve();
+          await held.promise;
+          await route.abort();
+        },
+        { times: 1 }
+      );
+      await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      const opener = page.getByRole("link", { name: "Settings", exact: true });
+      await opener.waitFor();
+      await waitForLayoutSettled(page);
+      const before = await page.locator(".app").boundingBox();
+      const followingText = () =>
+        page.locator(".app").evaluate((el) => el.nextElementSibling?.textContent?.trim() ?? "");
+      const originalFollowingText = await followingText();
+      await opener.focus();
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
+      await requested.promise;
+      const failedRequest = page.waitForEvent("requestfailed", (request) => chunk.test(request.url()));
+      try {
+        await waitForLayoutSettled(page);
+        assert.equal(await page.locator(".app ~ .loading-state, .app ~ .state-notice").count(), 0);
+        assert.deepEqual(await page.locator(".app").boundingBox(), before);
+        assert.equal(await followingText(), originalFollowingText);
+      } finally {
+        held.resolve();
+        await failedRequest;
+      }
+      await waitForLayoutSettled(page);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.equal(await page.locator(".app ~ .loading-state, .app ~ .state-notice").count(), 0);
+      assert.deepEqual(await page.locator(".app").boundingBox(), before);
+      assert.equal(await followingText(), originalFollowingText);
+      assert.equal(await opener.evaluate((element) => element === document.activeElement), true);
+
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
+      const dialog = page.getByRole("dialog", { name: "About WGS Extract" });
+      await dialog.waitFor();
+      await dialog.getByRole("button", { name: "Done" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.deepEqual(pageErrors, []);
+    });
+  });
+
   test("#2204/#2652: About section inline in Settings shows versions, computer name, copies versions and opens static project link on click", async () => {
     await withAboutPage(
       { docsStatus: 200, settings: { hostName: "Lab desktop", daemonVersion: "abc123" } },
@@ -233,7 +316,10 @@ describe("about", { concurrency: 2 }, () => {
         assert.equal(await repoButton.getAttribute("href"), null);
         await repoButton.evaluate((element) => element.click());
         assert.deepEqual(openedLinks, [], "Synthetic click must not open external links");
-        await repoButton.click();
+        await Promise.all([
+          page.waitForResponse((response) => new URL(response.url()).pathname === "/api/docs/open"),
+          repoButton.click(),
+        ]);
         assert.deepEqual(openedLinks, [{ url: repoURL }]);
         assert.equal(
           await aboutSection

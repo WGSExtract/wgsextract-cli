@@ -107,7 +107,7 @@
     align-items: center;
     gap: 6px;
     max-inline-size: 560px;
-    margin-block: 0 var(--sp-4);
+    margin-block: 0 var(--section-gap);
     background: var(--c-surface);
     border: 1px solid var(--c-border-strong);
     border-radius: var(--v2-r);
@@ -126,11 +126,11 @@
     background: transparent;
   }
   .task-group {
-    margin-block: 0 var(--sp-4);
+    margin-block: 0 var(--section-gap);
   }
   h2 {
-    margin: 0 0 var(--sp-2);
-    font-size: var(--subheading-size);
+    margin: 0 0 var(--section-heading-gap);
+    font-size: var(--section-heading-size);
     line-height: var(--heading-leading);
   }
   .task-list {

@@ -202,7 +202,7 @@
   }
 </script>
 
-<article class="guided guided-ancestry">
+<article class="guided guided-task guided-ancestry">
   {@render header(
     person
       ? message("next.ui.guided.ancestry.ancestry-and-lineage-for-value1", { value1: person.name })
