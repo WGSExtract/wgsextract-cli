@@ -257,11 +257,12 @@ def held_oom_cleanup(docker, monkeypatch):
                 containers.run_container(
                     "image", ["tool"], [], oom_error="out of memory"
                 )
-        except Exception as error:
+        except (KeyboardInterrupt, Exception) as error:
             cleanup.errors.append(error)
         finally:
             cleanup.trace.append("caller-return")
 
+    cleanup.run = run
     cleanup.caller = threading.Thread(target=run, daemon=True)
 
     def wait(event, timeout=None):
@@ -294,7 +295,11 @@ def held_oom_cleanup(docker, monkeypatch):
         cleanup.release_kill.set()
         cleanup.release_removal.set()
         for thread in (cleanup.caller, cleanup.watcher):
-            if thread is not None and thread.ident is not None:
+            if (
+                thread is not None
+                and thread is not threading.current_thread()
+                and thread.ident is not None
+            ):
                 original_join(thread, timeout=5)
                 assert not thread.is_alive(), "cleanup thread did not finish"
 
@@ -396,29 +401,53 @@ def test_cancel_in_the_same_wait_as_the_oom_kill_keeps_the_cancellation(
     ]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
-def test_ctrl_c_during_a_slow_oom_kill_interrupts_the_wait(docker):
-    # #796: the wait polled only the API cancel token, so a CLI stop request
-    # (stop.signum from SIGINT or SIGTERM) waited out the kill and the OOM
-    # error replaced the interrupt.
-    (docker / "exit-on-oom").touch()
-    (docker / "kill-delay").write_text("1", encoding="utf-8")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="container runtime fakes are exercised on POSIX lanes",
+)
+def test_ctrl_c_during_a_slow_oom_kill_interrupts_the_wait(held_oom_cleanup):
+    # #796: polling only the API cancel token let the OOM replace a CLI interrupt.
+    cleanup = held_oom_cleanup
+    # CLI checkpoints intentionally ignore helper threads.
+    cleanup.caller = threading.main_thread()
+    controller_errors = []
 
     def interrupt():
-        stop.signum = signal.SIGINT
+        try:
+            cleanup.wait_for(cleanup.wait_entered)
+            cleanup.trace.append("signal")
+            stop.signum = signal.SIGINT
+            cleanup.release_kill.set()
+            # The same held wait must return True, without another poll.
+            cleanup.watcher.join(timeout=5)
+            assert not cleanup.watcher.is_alive()
+            cleanup.trace.append("cleanup-complete")
+        except Exception as error:
+            controller_errors.append(error)
+        finally:
+            cleanup.release_wait.set()
 
+    worker = threading.Thread(target=interrupt, daemon=True)
     stop.reset(installed=True)
-    worker = during_the_oom_kill_wait(docker, interrupt)
     try:
-        with pytest.raises(KeyboardInterrupt):
-            containers.run_container(
-                "image", ["tool"], [str(docker)], oom_error="out of memory"
-            )
+        worker.start()
+        cleanup.run()
     finally:
-        worker.join()
+        cleanup.release_kill.set()
+        cleanup.release_wait.set()
+        worker.join(timeout=5)
         stop.reset()
-    assert (docker / "killed").exists()
-    assert len((docker / "kill-calls").read_text(encoding="utf-8").splitlines()) == 1
+    assert not worker.is_alive()
+    assert controller_errors == []
+    assert [type(error) for error in cleanup.errors] == [KeyboardInterrupt]
+    assert cleanup.trace == [
+        "kill",
+        "wait-entered",
+        "signal",
+        "cleanup-complete",
+        "wait-True",
+        "caller-return",
+    ]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
@@ -510,19 +539,6 @@ def test_issue_1207_oom_stops_container_with_refusing_registry(docker):
         proc_registry.accept_new(scope)
     assert not (docker / "running").exists()
     assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
-
-
-def during_the_oom_kill_wait(docker, action):
-    """Run ``action`` once the failed run's OOM kill has started, while
-    run_container waits for that kill."""
-
-    def act():
-        wait_for_file(docker / "kill-calls")
-        action()
-
-    worker = threading.Thread(target=act, daemon=True)
-    worker.start()
-    return worker
 
 
 def wait_for_file(path):
