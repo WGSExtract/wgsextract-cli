@@ -76,6 +76,7 @@ def run_gene(params: LookupGeneParams) -> None:
             if params.min_depth is not None
             else typed_settings().confidence_min_depth
         ),
+        min_depth_explicit=params.min_depth is not None,
     )
     result = current_result()
     for path, kind in ((params.input, "alignment"), (params.vcf_input, "vcf")):
@@ -117,9 +118,10 @@ def run_gene(params: LookupGeneParams) -> None:
         )
     if coverage["status"] == "ok":
         stats = coverage["gene"]
+        ploidy_note = " (haploid)" if coverage.get("ploidy") == "haploid" else ""
         human_output(
             f"  Coverage: mean {stats['mean']}x, "
-            f"{stats['callable_fraction']:.1%} of bases >= {coverage['threshold']:g}x; "
+            f"{stats['callable_fraction']:.1%} of bases >= {coverage['threshold']:g}x{ploidy_note}; "
             f"{coverage['exons_below']} of {len(coverage['exons'])} exons below"
         )
     if params.export:

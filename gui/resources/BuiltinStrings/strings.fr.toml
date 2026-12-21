@@ -594,6 +594,7 @@
 "gene.col.status" = "État"  # i18n-source-hash:bae7d5be
 "gene.col.zygosity" = "Zygotie"  # i18n-source-hash:d01fe4c1
 "gene.coverageSummary" = "Profondeur moyenne %{mean}x ; %{fraction} des bases du gène ont au moins %{threshold} lectures."  # i18n-source-hash:53e345b3
+"gene.coverageSummaryHaploid" = "Profondeur moyenne %{mean}x ; %{fraction} des bases du gène ont au moins %{threshold} lectures (haploïde)."  # i18n-source-hash:82cc9f0b
 "gene.coverageTitle" = "Couverture de lecture"  # i18n-source-hash:1b258e67
 "gene.diagram" = "Exons de %{accession} le long du gène, colorés selon la couverture de lecture, avec vos variants marqués au-dessus"  # i18n-source-hash:eb9d8980
 "gene.exonsBelow" = "%{count} des %{total} exons de ce transcrit ont des bases sous %{threshold} lectures."  # i18n-source-hash:bd30a964

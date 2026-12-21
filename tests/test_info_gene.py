@@ -64,7 +64,12 @@ def _load_brca_annotations(build: str) -> panel.Annotations:
     filtered = b"".join(
         line
         for line in raw.splitlines(keepends=True)
-        if line.startswith((b"#", b"chrom\t")) or b"\tBRCA" in line
+        if line.startswith((b"#", b"chrom\t"))
+        or b"\tBRCA" in line
+        or b"\tSRY\t" in line
+        or b"\tMT-CO1\t" in line
+        or b"\tSHOX\t" in line
+        or b"\tDMD\t" in line
     )
     payload = gzip.compress(filtered, compresslevel=1)
     with pytest.MonkeyPatch.context() as mp:
@@ -385,3 +390,136 @@ def test_1166_reads_and_variants_named_differently_both_count(
     assert len(page["variants"]["rows"]) == 3
     assert page["coverage"]["exons_below"] == 2
     assert page["notices"] == []
+
+
+def test_2930_coverage_ploidy_classifies_haploid_and_par_loci(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import gene_summary as gs
+    from wgsextract_cli.core.sample_context import Fact
+
+    def region_for(chrom: str, start: int, end: int, symbol: str) -> gs.GeneRegion:
+        locus = panel.Locus(chrom=chrom, start=start, end=end, symbol=symbol)
+        return gs.GeneRegion(locus=locus, names={chrom: chrom})
+
+    bam = str(tmp_path / "sample.bam")
+    monkeypatch.setattr(gs, "known", lambda _name, _path: None)
+
+    # Non-PAR chrY (SRY) and chrM (MT-CO1) are haploid; autosomes and PAR1 are diploid.
+    assert (
+        gs._coverage_ploidy("hg38", region_for("chrY", 2786854, 2787682, "SRY"), bam)
+        == "haploid"
+    )
+    assert (
+        gs._coverage_ploidy("hg38", region_for("chrM", 5903, 7445, "MT-CO1"), bam)
+        == "haploid"
+    )
+    assert (
+        gs._coverage_ploidy(
+            "hg38", region_for("chr17", 43044294, 43170327, "BRCA1"), bam
+        )
+        == "diploid"
+    )
+    assert (
+        gs._coverage_ploidy("hg38", region_for("chrY", 624343, 659411, "SHOX"), bam)
+        == "diploid"
+    )
+    assert (
+        gs._coverage_ploidy("hg38", region_for("chrX", 624343, 659411, "SHOX"), bam)
+        == "diploid"
+    )
+
+    # Non-PAR chrX (DMD) stays diploid when sex is unknown or Female, haploid when Male.
+    dmd = region_for("chrX", 31119221, 33339388, "DMD")
+    assert gs._coverage_ploidy("hg38", dmd, bam) == "diploid"
+    monkeypatch.setattr(
+        gs, "known", lambda _name, _path: Fact("sex", "Female", "detected")
+    )
+    assert gs._coverage_ploidy("hg38", dmd, bam) == "diploid"
+    monkeypatch.setattr(
+        gs, "known", lambda _name, _path: Fact("sex", "Male", "detected")
+    )
+    assert gs._coverage_ploidy("hg38", dmd, bam) == "haploid"
+    # Even for Male samples, chrX PAR1 remains diploid.
+    assert (
+        gs._coverage_ploidy("hg38", region_for("chrX", 624343, 659411, "SHOX"), bam)
+        == "diploid"
+    )
+
+
+@needs_htslib
+def test_2930_lookup_gene_halves_default_depth_on_haploid_sry(
+    tmp_path: Path,
+) -> None:
+    """Default confidence_min_depth (10x) halves to 5x on chrY SRY, while
+    an explicit --min-depth override is honored verbatim."""
+    sry_start, sry_end = 2786854, 2787682
+    chr_y_len = 57227415
+    refgene_row = "\t".join(
+        [
+            "0",
+            "NM_003140",
+            "chrY",
+            "-",
+            str(sry_start),
+            str(sry_end),
+            str(sry_start + 100),
+            str(sry_end - 100),
+            "1",
+            f"{sry_start},",
+            f"{sry_end},",
+            "0",
+            "SRY",
+            "cmpl",
+            "cmpl",
+            "0,",
+        ]
+    )
+    reflib = tmp_path / "reference"
+    with serving(
+        None, {"refGene.txt.gz": gzip.compress((refgene_row + "\n").encode())}
+    ) as server:
+        with pytest.MonkeyPatch.context() as mp:
+            for build in gm.GENE_MAP_URLS:
+                mp.setitem(gm.GENE_MAP_URLS, build, server.url_for("refGene.txt.gz"))
+            assert download_gene_maps(str(reflib))
+
+    # Build a BAM with uniform 6x depth across SRY (callable at 5x, below at 10x or 8x).
+    sam_lines = [
+        "@HD\tVN:1.6\tSO:unsorted",
+        f"@SQ\tSN:chr1\tLN:{CHR1}",
+        f"@SQ\tSN:chrY\tLN:{chr_y_len}",
+    ]
+    reads = 0
+    for first in range(sry_start - 49, sry_end):
+        if (first - sry_start) % 50 == 0:
+            for _ in range(6):
+                reads += 1
+                sam_lines.append(
+                    f"r{reads}\t0\tchrY\t{first + 1}\t60\t50M\t*\t0\t0\t"
+                    f"{'A' * 50}\t{'I' * 50}"
+                )
+    bam = sam_to_bam(sam_lines, tmp_path / "sry.bam")
+    cfg = _config(tmp_path, reflib)
+
+    # Default threshold: 10x * 0.5 = 5x -> 6x exon is callable.
+    res = _gene(cfg, "--gene", "SRY", "--input", bam)
+    cov = res["details"]["coverage"]
+    assert cov["ploidy"] == "haploid"
+    assert cov["threshold"] == 5.0
+    assert cov["gene"]["callable_fraction"] == 1.0
+    assert cov["exons_below"] == 0
+
+    # Human output shows "(haploid)".
+    code, stdout, stderr = run_cli_in_process(
+        ["lookup", "gene", "--config", str(cfg), "--gene", "SRY", "--input", bam]
+    )
+    assert code == 0, stderr
+    assert ">= 5x (haploid)" in stdout
+
+    # Explicit --min-depth 8 is NOT halved -> 6x exon is below.
+    explicit = _gene(cfg, "--gene", "SRY", "--input", bam, "--min-depth", "8")
+    cov_explicit = explicit["details"]["coverage"]
+    assert cov_explicit["ploidy"] == "haploid"
+    assert cov_explicit["threshold"] == 8.0
+    assert cov_explicit["exons_below"] == 1

@@ -62,6 +62,7 @@ export interface GeneDocument {
     coverage: {
         status: "ok" | "missing";
         threshold: number;
+        ploidy?: "haploid" | "diploid" | undefined;
         gene: GeneCoverageStats | null;
         bins: GeneBin[];
         exons: GeneExonCoverage[];
@@ -149,6 +150,7 @@ export function geneDocument(value: unknown): GeneDocument {
         coverage: {
             status: coverageOk ? "ok" : "missing",
             threshold: coverageOk ? number(coverage.threshold, "threshold") : 0,
+            ploidy: coverageOk && (coverage.ploidy === "haploid" || coverage.ploidy === "diploid") ? coverage.ploidy : undefined,
             gene: coverageOk ? stats(coverage.gene, "gene coverage") : null,
             bins: coverageOk ? list(coverage.bins, "bins").map((value) => {
                 const item = record(value, "bin");

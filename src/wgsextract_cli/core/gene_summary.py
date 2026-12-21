@@ -28,8 +28,11 @@ from wgsextract_cli.core.gene_models import (
     source_note,
     transcripts_path,
 )
+from wgsextract_cli.core.par_regions import x_par_intervals, y_par_intervals
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.sample_context import known
+from wgsextract_cli.core.sample_ploidy import normalize_sex_label, ploidy_contig_kind
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import is_pathogenic
 from wgsextract_cli.core.variant_table import (
@@ -63,6 +66,7 @@ class GeneQuery:
     build: str | None = None
     sample: str | None = None
     min_depth: float = 10.0
+    min_depth_explicit: bool = False
 
 
 @dataclass(frozen=True)
@@ -444,8 +448,41 @@ def _bins(
     ]
 
 
+def _overlaps_par(
+    start0: int,
+    end0: int,
+    intervals: tuple[tuple[int, int], tuple[int, int]] | None,
+) -> bool:
+    if intervals is None:
+        return False
+    start1 = start0 + 1
+    return any(lo <= end0 and start1 <= hi for lo, hi in intervals)
+
+
+def _coverage_ploidy(build: str, region: GeneRegion, alignment: str) -> str:
+    """Expected ploidy for scaling the default callable-depth threshold:
+    ``'haploid'`` on non-PAR chrY, chrM, and male non-PAR chrX (when sex is
+    known in workspace context), else ``'diploid'``."""
+    kind = ploidy_contig_kind(region.locus.chrom)
+    if kind == "M":
+        return "haploid"
+    if kind == "Y":
+        if _overlaps_par(region.locus.start, region.locus.end, y_par_intervals(build)):
+            return "diploid"
+        return "haploid"
+    if kind == "X":
+        if _overlaps_par(region.locus.start, region.locus.end, x_par_intervals(build)):
+            return "diploid"
+        fact = known("sex", alignment)
+        if fact is not None and normalize_sex_label(str(fact.value)) == "Male":
+            return "haploid"
+        return "diploid"
+    return "diploid"
+
+
 def _coverage(
     query: GeneQuery,
+    build: str,
     region: GeneRegion,
     reference: str | None,
     transcripts: Sequence[Transcript],
@@ -475,18 +512,25 @@ def _coverage(
         return {"status": "missing"}
     region = region_in_reads
     locus = region.locus
+    ploidy = _coverage_ploidy(build, region, query.alignment)
+    threshold = (
+        query.min_depth
+        if query.min_depth_explicit or ploidy != "haploid"
+        else query.min_depth * 0.5
+    )
     # Transcripts can reach past the annotated gene span.
     start = min([locus.start, *(t.start for t in transcripts)])
     end = max([locus.end, *(t.end for t in transcripts)])
     depths = _depths(query.alignment, reference, region.contig(), start, end)
     gene = depths[locus.start - start : locus.end - start]
-    exons = _exon_coverage(depths, start, transcripts, query.min_depth)
+    exons = _exon_coverage(depths, start, transcripts, threshold)
     return {
         "status": "ok",
         "file": query.alignment,
-        "threshold": query.min_depth,
-        "gene": _stats(gene, query.min_depth),
-        "bins": _bins(gene, locus.start, query.min_depth),
+        "threshold": threshold,
+        "ploidy": ploidy,
+        "gene": _stats(gene, threshold),
+        "bins": _bins(gene, locus.start, threshold),
         "exons": exons,
         "exons_below": sum(1 for exon in exons if exon["below"]),
     }
@@ -526,7 +570,7 @@ def summarise_gene(query: GeneQuery) -> GeneSummary:
         if query.alignment
         else None
     )
-    coverage = _coverage(query, region, reference, transcripts, notices)
+    coverage = _coverage(query, build, region, reference, transcripts, notices)
     locus = region.locus
     document: dict[str, object] = {
         "schema": SCHEMA,

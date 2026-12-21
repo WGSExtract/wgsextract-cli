@@ -133,7 +133,8 @@ function renderCoverage(doc: GeneDocument, transcript: GeneTranscript | undefine
     const { coverage } = doc;
     if (coverage.status !== "ok" || !coverage.gene) return "";
     const threshold = number(coverage.threshold, 1);
-    const summary = text("coverageSummary", { mean: number(coverage.gene.mean, 1), fraction: percent(coverage.gene.callableFraction), threshold });
+    const summaryKey = coverage.ploidy === "haploid" ? "coverageSummaryHaploid" : "coverageSummary";
+    const summary = text(summaryKey, { mean: number(coverage.gene.mean, 1), fraction: percent(coverage.gene.callableFraction), threshold });
     if (!transcript) return `<section class="gene-coverage"><h3>${escapeHTML(text("coverageTitle"))}</h3><p>${escapeHTML(summary)}</p></section>`;
     const stats = new Map(coverage.exons.map((exon) => [`${exon.start}-${exon.end}`, exon]));
     const numbers = exonNumbers(transcript);

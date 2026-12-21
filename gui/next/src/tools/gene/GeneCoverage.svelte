@@ -72,7 +72,7 @@
   <section class="gene-section" aria-labelledby="gene-coverage">
     <h3 id="gene-coverage">{t("coverageTitle")}</h3>
     {#if coverage.status === "ok" && coverage.gene}<p>
-        {t("coverageSummary", {
+        {t(coverage.ploidy === "haploid" ? "coverageSummaryHaploid" : "coverageSummary", {
           mean: number(coverage.gene.mean),
           fraction: percent(coverage.gene.callableFraction),
           threshold,
