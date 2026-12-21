@@ -594,6 +594,8 @@
 "gene.col.status" = "Status"  # i18n-ignore
 "gene.col.zygosity" = "Zygotie"  # i18n-source-hash:d01fe4c1
 "gene.coverageSummary" = "Mittlere Tiefe %{mean}x; %{fraction} der Basen des Gens haben mindestens %{threshold} Reads."  # i18n-source-hash:53e345b3
+"gene.coverageSummaryHaploid" = "Mittlere Tiefe %{mean}x; %{fraction} der Basen des Gens haben mindestens %{threshold} Reads (haploid)."  # i18n-source-hash:82cc9f0b
+"gene.coverageSummaryMixed" = "Mittlere Tiefe %{mean}x; %{fraction} der Basen des Gens erreichen die auswertbare Tiefe (%{threshold}x PAR / %{haploidThreshold}x haploid)."  # i18n-source-hash:c689d7f5
 "gene.coverageTitle" = "Read-Abdeckung"  # i18n-source-hash:1b258e67
 "gene.diagram" = "Exons von %{accession} entlang des Gens, nach Read-Abdeckung gefärbt, mit Ihren Varianten darüber markiert"  # i18n-source-hash:eb9d8980
 "gene.exonsBelow" = "%{count} der %{total} Exons dieses Transkripts haben Basen unter %{threshold} Reads."  # i18n-source-hash:bd30a964
