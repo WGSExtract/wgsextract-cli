@@ -5,7 +5,7 @@ import { api } from "./api.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { requestGeneIobio } from "./gene-iobio.js";
 import { createGenePrerequisitesController, type GenePageInputs, type GenePageProblem, type PendingGenePrerequisites } from "./gene-page-prerequisites.js";
-import { openGenomeViewer } from "./genome-viewer-launcher.js";
+import { openGenomeViewer } from "./feature-modules.js";
 import { renderGeneDocument, type GeneText } from "./gene-page-view.js";
 import { createModalFocusBinder } from "./modal-focus.js";
 import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert } from "./operations-state.js";
