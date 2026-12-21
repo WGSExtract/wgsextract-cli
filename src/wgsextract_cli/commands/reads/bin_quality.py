@@ -318,6 +318,7 @@ def _rewrite_alignment(
             stderr=error,
         )
         assert writer.stdin is not None
+        restart = False
         try:
             pg_ids: set[bytes] = set()
             inserted = False
@@ -339,11 +340,22 @@ def _rewrite_alignment(
                 raise WGSExtractError(
                     f"samtools writer failed (exit {writer.returncode}): {_tail(error)}"
                 )
+        except _FloatAuxTags:
+            restart = True
+            raise
         except BrokenPipeError as exc:
             raise WGSExtractError(f"samtools writer failed: {_tail(error)}") from exc
         finally:
             if writer.poll() is None:
                 _kill_process(writer)
+            if restart and writer.poll() is None:
+                # The binary rewrite truncates the same staged file. A live
+                # writer could still append stale bytes after that truncation.
+                raise WGSExtractError(
+                    "samtools writer did not exit after being killed. "
+                    "Cannot restart quality binning while it is still running. "
+                    "No output written."
+                )
 
 
 def _rewrite_alignment_binary(
@@ -362,13 +374,25 @@ def _rewrite_alignment_binary(
     staged.seek(0)
     staged.truncate()
     numeric_table = bytes(table[q + 33] - 33 if q <= 93 else q for q in range(256))
-    with pysam.AlignmentFile(
-        str(source),
-        reference_filename=str(ref) if ref else None,
-        threads=read_threads,
-        format_options=[b"decode_md=0"] if version else [],
-    ) as reader:
-        header = str(reader.header)
+    try:
+        reader = pysam.AlignmentFile(
+            str(source),
+            reference_filename=str(ref) if ref else None,
+            threads=read_threads,
+            format_options=[b"decode_md=0"] if version else [],
+            check_sq=False,
+        )
+    except (OSError, ValueError) as exc:
+        raise WGSExtractError(
+            f"Cannot open BAM/CRAM input for quality binning: {source}. "
+            "Check that the file is readable and valid and, for CRAM, that "
+            "--ref matches its reference. No output written."
+        ) from exc
+    with reader:
+        # pysam appends a blank line to SQ-less headers; it cannot precede @PG.
+        header = str(reader.header).rstrip("\n")
+        if header:
+            header += "\n"
         pg = io.BytesIO()
         ids = {entry["ID"].encode() for entry in reader.header.to_dict().get("PG", [])}
         _write_pg(pg, ids, scheme, mapping)
@@ -385,7 +409,7 @@ def _rewrite_alignment_binary(
                 else []
             ),
         ) as writer:
-            for count, record in enumerate(reader):
+            for count, record in enumerate(reader.fetch(until_eof=True)):
                 if not count % 10_000:
                     checkpoint()
                 quality = record.query_qualities

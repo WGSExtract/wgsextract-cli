@@ -705,6 +705,84 @@ def test_float_aux_bytes_preserved(tmp_path, fmt, version):
 
 
 @pytest.mark.parametrize(
+    "fmt,version", [("bam", None), ("cram", "2.1"), ("cram", "3.0"), ("cram", "3.1")]
+)
+@pytest.mark.parametrize("header", ["", "@HD\tVN:1.6\n@RG\tID:reads\n"])
+def test_unaligned_without_sq_float_aux_bytes_preserved(tmp_path, fmt, version, header):
+    pysam = pytest.importorskip("pysam")
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\n" + "A" * 100 + "\n")
+    pysam.faidx(str(ref))
+    source = tmp_path / f"unaligned.{fmt}"
+    with pysam.AlignmentFile(
+        source,
+        "wc" if version else "wb",
+        header=pysam.AlignmentHeader.from_text(header),
+        reference_filename=str(ref),
+        format_options=[f"version={version}".encode()] if version else [],
+    ) as writer:
+        read = pysam.AlignedSegment(writer.header)
+        read.query_name = "unaligned"
+        read.flag = 4
+        read.query_sequence = "ACGT" * 10 + "NN"
+        read.query_qualities = list(range(40)) + [0, 1]
+        read.set_tag("rq", 0.999876543, value_type="f")
+        read.set_tag("de", 0.123456789, value_type="f")
+        read.set_tag("XF", array("f", [0.123456789, -0.987654321]))
+        writer.write(read)
+    original = source.read_bytes()
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, ref=ref))
+    assert result.status == "ok"
+    output = Path(result.outputs[0].path)
+    assert _bam_aux_bytes(source, ref) == _bam_aux_bytes(output, ref)
+    with (
+        pysam.AlignmentFile(source, check_sq=False) as before,
+        pysam.AlignmentFile(output, check_sq=False) as after,
+    ):
+        assert before.references == after.references == ()
+        old_header, new_header = before.header.to_dict(), after.header.to_dict()
+        assert new_header.pop("PG")[-1]["ID"] == "wgsextract-bin-quality"
+        assert new_header == old_header
+        old, new = next(before), next(after)
+        assert new.to_string().split("\t")[:10] == old.to_string().split("\t")[:10]
+        assert list(new.query_qualities) == [
+            q - 33
+            for q in bin_qualities(
+                old.query_sequence.encode(),
+                bytes(q + 33 for q in old.query_qualities),
+                quality_table("illumina8"),
+            )
+        ]
+    assert source.read_bytes() == original
+    if version:
+        assert output.read_bytes()[:6] == source.read_bytes()[:6]
+
+
+def test_binary_reader_error_has_user_facing_advice(tmp_path, monkeypatch):
+    pysam = pytest.importorskip("pysam")
+    source = tmp_path / "float.bam"
+    subprocess.run(
+        ["samtools", "view", "--no-PG", "-b", "-o", str(source), "-"],
+        input=b"read\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\t!5?I\trq:f:0.999877\n",
+        check=True,
+    )
+
+    def unreadable(*args, **kwargs):
+        raise ValueError(
+            "file has no sequences defined. Consider opening with check_sq=False"
+        )
+
+    monkeypatch.setattr(pysam, "AlignmentFile", unreadable)
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
+    assert result.status == "failed"
+    assert "Cannot open BAM/CRAM input" in result.error.message
+    assert "--ref" in result.error.message
+    assert "check_sq" not in result.error.message
+    assert not result.outputs
+    assert not list(tmp_path.rglob(".wgse_fastq_*"))
+
+
+@pytest.mark.parametrize(
     "tag", [b"de:f:0.123457", b"rq:f:0.999877", b"XF:B:f,0.123457"]
 )
 def test_float_tags_without_pysam_refused(monkeypatch, tmp_path, tag):
@@ -818,6 +896,68 @@ def test_float_tag_after_preflight_uses_binary_or_refuses(
         assert result.status == "failed"
         assert "optional pysam" in result.error.message
         assert not destination.exists()
+    assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+def test_late_float_refuses_restart_while_samtools_writer_lives(tmp_path, monkeypatch):
+    pysam = pytest.importorskip("pysam")
+    from wgsextract_cli.commands.reads import bin_quality
+
+    source, _ = _alignment(tmp_path, "bam", None)
+    late = tmp_path / "late-float.bam"
+    with (
+        pysam.AlignmentFile(source) as reader,
+        pysam.AlignmentFile(late, "wb", header=reader.header) as writer,
+    ):
+        read = next(reader)
+        for _ in range(10_000):
+            writer.write(read)
+        read.set_tag("rq", 0.999876543, value_type="f")
+        writer.write(read)
+
+    class StuckWriter:
+        pid = 12345
+
+        def __init__(self):
+            self.stdin = io.BytesIO()
+            self.killed = False
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout):
+            raise subprocess.TimeoutExpired("samtools", timeout)
+
+    stuck = StuckWriter()
+    real_popen = bin_quality.popen
+    real_alignment_file = pysam.AlignmentFile
+    binary_opens = []
+
+    def popen(command, **kwargs):
+        if command[-1] == "-" and "-b" in command:
+            return stuck
+        return real_popen(command, **kwargs)
+
+    def alignment_file(*args, **kwargs):
+        binary_opens.append(args)
+        return real_alignment_file(*args, **kwargs)
+
+    monkeypatch.setattr(bin_quality, "popen", popen)
+    monkeypatch.setattr(pysam, "AlignmentFile", alignment_file)
+    destination = tmp_path / "binned.bam"
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=late, output=destination), check=False
+    )
+    assert result.status == "failed"
+    assert "samtools writer did not exit" in result.error.message
+    assert "Cannot restart" in result.error.message
+    assert stuck.killed
+    assert binary_opens == []
+    assert not destination.exists()
+    assert not result.outputs
     assert not list(tmp_path.glob(".wgse_fastq_*"))
 
 
