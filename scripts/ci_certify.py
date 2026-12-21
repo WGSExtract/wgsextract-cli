@@ -213,6 +213,9 @@ def run_layer_result(
         for index, command in enumerate(commands):
             xml = directory / f"tests-{index}.xml"
             optional_reports: list[Path] = []
+            if command[-2:] == ["scripts/build_site.py", "--check"]:
+                output = tempfile.mkdtemp(prefix="site-", dir=directory)
+                command = [*command, "--output", output]
             if command[:5] == [
                 "pixi",
                 "run",

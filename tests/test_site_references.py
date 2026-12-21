@@ -2,6 +2,7 @@
 
 import re
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,28 @@ def test_2871_docs_check_reports_markdown_fragments_and_root_targets(
         "guides/check.html -> ../readme.html#missing-anchor (missing anchor in readme.html)",
         "guides/check.html -> ../missing.html (missing file)",
     ]
+
+
+def test_2871_check_rebuilds_default_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site_pages: dict[str, str]
+) -> None:
+    output = tmp_path / "site"
+    monkeypatch.setattr(build_site, "DEFAULT_OUTPUT", output)
+    monkeypatch.setattr(sys, "argv", ["build_site.py", "--check"])
+    # Use the Python-only render and link check so docs CI needs no Node install.
+    monkeypatch.setattr(build_site, "built_pages", site_pages.items)
+    monkeypatch.setattr(build_site, "build_learn", lambda _: ())
+    monkeypatch.setattr(
+        build_site, "check_site", partial(build_site.check_site, docs_only=True)
+    )
+    build_site.main()
+    index = output / "index.html"
+    index.unlink()
+    stale = output / "obsolete.html"
+    stale.touch()
+    build_site.main()
+    assert index.is_file()
+    assert not stale.exists()
 
 
 def test_2871_check_rejects_stale_output(

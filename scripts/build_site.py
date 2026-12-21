@@ -36,6 +36,7 @@ from scripts.site_references import (  # noqa: E402
 from scripts.site_source_validation import PUBLISHED_VERSION_ANCHOR  # noqa: E402
 
 SOURCE = ROOT / "site_src"
+DEFAULT_OUTPUT = ROOT / "site"
 
 
 def _icon(match: re.Match[str]) -> str:
@@ -243,14 +244,21 @@ def check_site(output: Path, *, docs_only: bool = False) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "site")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
         "--check",
         action="store_true",
         help="Check the built site, including links published before unification.",
     )
     args = parser.parse_args()
-    if args.check and args.output.exists() and any(args.output.iterdir()):
+    if args.check and args.output == DEFAULT_OUTPUT:
+        if args.output.is_symlink() or args.output.is_junction():
+            parser.error(
+                "Cannot rebuild a linked site directory; choose a fresh --output"
+            )
+        if args.output.is_dir():
+            shutil.rmtree(args.output)
+    elif args.check and args.output.exists() and any(args.output.iterdir()):
         parser.error(
             "--check requires an empty output directory; choose a fresh --output"
         )

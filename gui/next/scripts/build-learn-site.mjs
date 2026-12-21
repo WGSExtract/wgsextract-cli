@@ -1,6 +1,6 @@
 // Render the Learn lessons and glossary for the project website.
 // Usage: node scripts/build-learn-site.mjs OUTPUT.json [--locale en] [--site-root ../] [--client-dir DIR]
-// Writes {locale, pages: [{path, title, description, body, css, scripts}]}; the site build wraps each page in its
+// Writes {locale, modules, pages: [{path, title, description, body, css, scripts}]}; the site build wraps each page in its
 // chrome. --client-dir also builds the island scripts the pages load (learn-<island>.js) into DIR.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
@@ -39,6 +39,17 @@ const siteExternalLink = {
   enforce: "pre",
   resolveId: (id) => (id.endsWith("/ExternalLink.svelte") ? siteExternalLinkPath : undefined),
 };
+// Include both the server-rendered lessons and the browser islands in the routing regression.
+const repository = path.resolve(root, "../..");
+const modules = new Set();
+const recordModules = {
+  name: "learn-site-modules",
+  transform(_code, id) {
+    if (!path.isAbsolute(id)) return;
+    const file = path.relative(repository, id.split("?")[0]).split(path.sep).join("/");
+    if (file.startsWith("gui/") && !file.includes("/node_modules/")) modules.add(file);
+  },
+};
 const server = await createServer({
   root,
   configFile: false,
@@ -49,7 +60,7 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true, entries: [] },
   ssr: { optimizeDeps: { noDiscovery: true } },
   // Injected component CSS lets render() return each component's styles for the website pages.
-  plugins: [siteExternalLink, lucideDirectImports(), svelte({ compilerOptions: { css: "injected" } })],
+  plugins: [recordModules, siteExternalLink, lucideDirectImports(), svelte({ compilerOptions: { css: "injected" } })],
 });
 // One classic script per island (no modules, no imports at run time), so the pages also work from file://.
 async function buildIslandScript(name, module, outDir) {
@@ -76,6 +87,7 @@ async function buildIslandScript(name, module, outDir) {
               `hydrateLearnIsland(${JSON.stringify(name)}, Island);\n`
             : undefined,
       },
+      recordModules,
       siteExternalLink,
       lucideDirectImports(),
       // The pages already carry the component CSS from the server render.
@@ -101,9 +113,6 @@ try {
     siteRoot: values["site-root"],
     desktopOnly: values["desktop-only"],
   });
-  mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
-  writeFileSync(output, `${JSON.stringify({ locale: values.locale, pages }, null, 1)}\n`);
-  console.log(`Learn website pages: ${pages.length} (${values.locale}) -> ${output}`);
   if (values["client-dir"]) {
     const { learnIslands } = await server.ssrLoadModule("/src/routes/learn/site-islands.ts");
     const outDir = path.resolve(values["client-dir"]);
@@ -112,6 +121,9 @@ try {
       console.log(`Learn island script: ${script.fileName} ${script.bytes} bytes (${script.gzip} gzip)`);
     }
   }
+  mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
+  writeFileSync(output, `${JSON.stringify({ locale: values.locale, modules: [...modules].sort(), pages }, null, 1)}\n`);
+  console.log(`Learn website pages: ${pages.length} (${values.locale}) -> ${output}`);
 } finally {
   await server.close();
 }

@@ -10,9 +10,10 @@ pixi run --locked -e dev python scripts/build_site.py --check
 ```
 
 Open `site/index.html` in a browser. The build runs offline once its dependencies
-are installed. To preview elsewhere, pass `--output out/site`. Commit sources,
-not the generated `site/` directory. `--check` needs a new or empty output
-directory so that old files cannot hide missing pages.
+are installed. Each `--check` run clears the generated `site/` directory before
+rebuilding so old files cannot hide missing pages. To preview elsewhere, pass
+`--output out/site`. Choose a new or empty directory for that preview. Commit
+sources, not the generated files.
 
 To check Markdown links and fragments without installing Node, run
 `pixi run --locked -e ci-policy -x python scripts/validate_site_sources.py --check-links`.

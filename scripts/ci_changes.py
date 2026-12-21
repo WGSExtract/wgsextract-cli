@@ -50,9 +50,28 @@ SITE_PREFIXES = (
     "gui/site_src/",
     "gui/mockups/",
     "gui/next/src/routes/learn/",
-    "gui/next/src/locale.ts",
-    "gui/next/src/tasks/routes.ts",
+    "gui/app/shared/generated/policy-bundle.ts",
+    "gui/app/shared/policy.ts",
+    "gui/next/src/desktop-api.ts",
+    "gui/next/src/guided/dna-test.ts",
+    "gui/next/src/guided/hirisplex-s.ts",
+    "gui/next/src/guided/microarray-formats.ts",
+    "gui/next/src/guided/operations.ts",
+    "gui/next/src/jobs/consent.ts",
+    "gui/next/src/jobs/format.ts",
+    "gui/next/src/jobs/origin.ts",
     "gui/next/src/json.ts",
+    "gui/next/src/locale.ts",
+    "gui/next/src/router.ts",
+    "gui/next/src/sha256.ts",
+    "gui/next/src/slugs.ts",
+    "gui/next/src/tasks/registry.ts",
+    "gui/next/src/tasks/routes.ts",
+    "gui/next/src/tools/choice-labels.ts",
+    "gui/next/src/tools/field-labels.ts",
+    "gui/next/src/tools/operation-field-copy.ts",
+    "gui/next/src/tools/recipe-copy.ts",
+    "gui/next/src/tools/schema.ts",
     "gui/next/src/icons/wgse/",
 )
 SITE_SCRIPTS = (
@@ -190,6 +209,9 @@ def site_validation(paths: list[str]) -> bool:
         or (
             path.endswith(".md")
             and path.startswith(("docs/", "gui/docs/", "gui/devdocs/"))
+            and not path.startswith(
+                ("docs/release-notes/unreleased/", "gui/docs/changelog/unreleased/")
+            )
         )
         for path in paths
     )

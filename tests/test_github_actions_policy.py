@@ -1213,4 +1213,19 @@ def test_2871_node_only_downloads_do_not_fill_the_gui_cache() -> None:
     steps = yaml.safe_load(action.read_text(encoding="utf-8"))["runs"]["steps"]
     cache = next(step for step in steps if step.get("with", {}).get("path") == ".npm")
     # Contract: Pages installs only gui/next; it must not seed the full GUI key.
-    assert "inputs.npm-install == 'node-only' && 'node-only-'" in cache["with"]["key"]
+    assert cache["with"]["key"] == (
+        "npm-v3-${{ runner.os }}-${{ runner.arch }}-"
+        "${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}"
+    )
+    assert cache["with"]["save"] == "${{ inputs.npm-install != 'node-only' }}"
+    downloads = WORKFLOWS.parent / "actions/download-cache/action.yml"
+    action_spec = yaml.safe_load(downloads.read_text(encoding="utf-8"))
+    assert action_spec["inputs"]["save"]["default"] == "true"
+    restore, save = action_spec["runs"]["steps"][:2]
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert "if" not in restore
+    assert save["uses"].startswith("actions/cache@")
+    assert save["if"] == (
+        "github.ref == 'refs/heads/main' && inputs.save == 'true' && "
+        "steps.restore.outputs.cache-hit != 'true'"
+    )

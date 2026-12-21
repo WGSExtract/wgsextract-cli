@@ -8,7 +8,7 @@ inputs:
   npm-install:
     description: >-
       Install the locked GUI npm dependencies: "ci", "ci-ignore-scripts" (lint and
-      tests, no install scripts), "node-only" (Node and npm cache, no npm ci),
+      tests, no install scripts), "node-only" (Node and restore-only npm cache),
       or "none" (skip Node and npm setup).
     required: false
     default: ci
@@ -66,7 +66,8 @@ runs:
       with:
         path: .npm
         # Node-only jobs may populate just gui/next, not the full GUI cache.
-        key: npm-v3-${{ inputs.npm-install == 'node-only' && 'node-only-' || '' }}${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+        save: ${{ inputs.npm-install != 'node-only' }}
+        key: npm-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
 
     # The hosted runners ship rustup; Tauri builds with the current stable.
     - name: Set up Rust
