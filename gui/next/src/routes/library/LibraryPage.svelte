@@ -310,7 +310,7 @@
     {/each}
   </ul>
 {/if}
-{#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
+{#if disksStale && (disks.length || files.length)}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
 {#if files.length}
   <p class="disk-note library-file-help">
     <TermLink mode="tooltip" term="bam" /><span class="term-sep" aria-hidden="true">·</span><TermLink

@@ -437,7 +437,8 @@ test("#2198: create an empty person from the Library and from Add", async (t) =>
   // #2907 B1: empty Library keeps its accessible Add files link, not the duplicate heading action.
   await page.getByRole("heading", { name: "Add your first genome", exact: true }).waitFor();
   assert.equal(await page.locator("main").getByRole("link", { name: "Add files", exact: true }).count(), 1);
-  assert.equal(await page.locator(".heading").getByRole("link", { name: "Add files", exact: true }).count(), 0);
+  // The real-API preview enables both demo and library edits; count buttons as well as links.
+  assert.equal(await page.locator(".heading").getByText("Add files", { exact: true }).count(), 0);
   await page.getByRole("button", { name: "New person" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a person" });
   await dialog.waitFor();
