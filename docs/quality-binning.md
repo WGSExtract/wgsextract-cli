@@ -23,11 +23,17 @@ wgsextract reads bin-quality --input sample.bam --bins "0-2=2,3-14=12,15-29=23,3
 
 Only QUAL changes. Read order, names, sequences, alignment fields and tag values stay
 unchanged. Each `N` or `n` base keeps its original quality, including unusual
-no-call values. Missing BAM/CRAM qualities remain missing. BAM and CRAM headers
-are retained, with an added `@PG` line recording the preset name (or `custom`)
+no-call values. Missing BAM/CRAM qualities remain missing, except for the
+ambiguous single-base case described below. BAM and CRAM headers are retained, with an added `@PG` line recording the preset name (or `custom`)
 and the exact resolved mapping. For CRAM, htslib updates `@SQ UR` to the chosen
 local reference path if it differs from the original; `M5` and other header
 fields remain unchanged.
+
+Single-base BAM/CRAM records with SAM QUAL `*` are refused: SAM text cannot
+distinguish a real Q9 from a missing quality, including at an N base. Custom
+mappings that would write single-base Q9 are also refused. The check covers
+the entire rewrite, so a record beyond the preflight sample still aborts
+without publishing output. Keep the original alignment for these cases.
 
 BAMs and CRAMs with float auxiliary tags (`f` or `B:f`) are refused for now:
 the samtools SAM-text round trip can change float precision (for example,
@@ -40,8 +46,10 @@ CRAM requires a **local reference FASTA** matching the input. The output retains
 the input's CRAM version. BAM/CRAM use the existing samtools installation and
 `--threads`; no tool, reference or other data is downloaded. FASTQ inputs must
 use **Phred+33** qualities, have four lines per read and may be plain, gzip or BGZF.
-Once the sample contains at least 10,000 quality-bearing bases, it is refused
-as possible Phred+64 only when the minimum quality byte is at least ASCII 64
+Each input is sampled and checked separately, so one mate cannot hide another
+mate's encoding. Once an input's sample contains at least 10,000 quality-bearing
+bases, it is refused as possible Phred+64 only when the minimum quality byte is
+at least ASCII 64
 (`@`) and the maximum is above ASCII 75 (`K`) but at most ASCII 104 (`h`).
 Phred+33 samples using only `@`–`J`, or containing values above `h`, are not
 refused by this check. Smaller samples do not establish Phred+64 evidence.
@@ -156,9 +164,11 @@ have qualified, not just to make the smallest file.
 ## Preflight and outputs
 
 Before rewriting, the command samples at most 10,000 records or approximately
-8 MiB of serialized reads. It reports the distinct quality levels and a
-compressed-size estimate based on zlib-compressing the original and binned
-sample records. This is not a prediction of the BAM/CRAM codec's saving; header
+8 MiB of serialized reads per input. It reports the combined distinct quality
+levels and record counts, and a compressed-size estimate based on
+zlib-compressing each input's original and binned sample records. For paired
+FASTQ, the reported saving estimate is the base-count-weighted mean of the
+two estimates. This is not a prediction of the BAM/CRAM codec's saving; header
 size, compression settings and the rest of the reads affect the actual result.
 For small inputs, the output can be larger than the input.
 
@@ -173,6 +183,11 @@ override for this refusal. BAM/CRAM files with a `@PG ID:wgsextract-bin-quality*
 record are also recognised as already binned by `inspect` and refused by
 `bin-quality`, regardless of sample size or level count. FASTQ has no embedded
 marker: re-binning a binned FASTQ is not detected when it has more than 8 levels.
+
+Existing destination alignment indexes are refused even when the output BAM
+or CRAM is absent. This includes short-name indexes such as `sample.bai`,
+which may belong to another alignment; no index is deleted. Choose a different
+output name instead.
 
 Default outputs are `<input stem>_illumina8.bam`, `.cram` or `.fastq.gz` (or
 `_rta3` or `_custom`), in `WGSEv6/` beside the primary input. Existing `WGSEv6/` and legacy

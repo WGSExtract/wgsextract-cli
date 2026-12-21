@@ -12,8 +12,6 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import IO, cast
 
-import pysam
-
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.reads.bin_quality import ReadsBinQualityParams
@@ -24,6 +22,7 @@ from wgsextract_cli.commands.reads.fastq import (
     _validate_sources,
 )
 from wgsextract_cli.core.alignment.publication import refuse_output_aliases
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index_candidates
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -40,6 +39,7 @@ from wgsextract_cli.core.output_location import (
 from wgsextract_cli.core.process_registry import wait_with_cancel
 from wgsextract_cli.core.quality_binning import (
     BIN_QUALITY_PG_ID,
+    QualitySample,
     bin_qualities,
     bins_spec,
     has_bin_quality_program,
@@ -172,6 +172,14 @@ def _bgzf_writer(
     staged: IO[bytes], threads: int, *, bgzip: bool
 ) -> Iterator[IO[bytes]]:
     if not bgzip:
+        try:
+            import pysam
+        except ImportError as exc:
+            raise WGSExtractError(
+                "BGZF output needs bgzip on PATH or the optional pysam package. "
+                "Install bgzip (available on Windows, macOS and Linux), or pysam "
+                "on macOS/Linux, then retry."
+            ) from exc
         with pysam.BGZFile(str(staged.name), "wb", index=None) as writer:
             yield cast(IO[bytes], writer)
         return
@@ -216,6 +224,14 @@ def _sam_records(
         quality = fields[10]
         if quality != b"*":
             fields[10] = bin_qualities(fields[9], quality, table)
+        # SAM uses '*' for both a single Q9 and missing QUAL. This also
+        # covers custom bins that would create Q9, not just input qualities.
+        if len(fields[9]) == 1 and fields[9] != b"*" and fields[10] == b"*":
+            raise WGSExtractError(
+                "Ambiguous single-base QUAL '*': SAM cannot distinguish Q9 from "
+                "missing quality. This input or mapping cannot be rewritten "
+                "without risking quality loss. No output written."
+            )
         yield (
             fields[9],
             quality if quality != b"*" else b"",
@@ -393,6 +409,13 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
             raise WGSExtractError(
                 f"Output already exists: {output}; choose a new output."
             )
+        if not fastq:
+            for index_path in alignment_index_candidates(output):
+                if index_path.exists() or index_path.is_symlink():
+                    raise WGSExtractError(
+                        f"Output index already exists: {index_path}; choose a new output. "
+                        "Existing indexes will not be changed."
+                    )
     table = translate_table(ranges)
     read_threads, _, write_threads = split_pipeline_threads(
         configured_compression_threads(params.threads), (1, 1, 2), caps=(None, 1, None)
@@ -403,14 +426,38 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     write_threads = max(1, write_threads // len(sources))
     try:
         if fastq:
-            records = _fastq_records(sources, table, read_threads, bgzip=bgzip)
-            try:
-                sample = sample_quality(
-                    (seq, qual, before, after)
-                    for _, seq, qual, before, after in records
+            samples = []
+            for source_path in sources:
+                records = _fastq_records(
+                    (source_path,), table, read_threads, bgzip=bgzip
                 )
-            finally:
-                records.close()
+                try:
+                    mate_sample = sample_quality(
+                        (seq, qual, before, after)
+                        for _, seq, qual, before, after in records
+                    )
+                finally:
+                    records.close()
+                if (
+                    mate_sample.bases >= 10_000
+                    and min(mate_sample.levels) + 33 >= 64
+                    and 75 < max(mate_sample.levels) + 33 <= 104
+                ):
+                    raise WGSExtractError(
+                        f"FASTQ sample for {source_path} has quality bytes consistent "
+                        "with Phred+64 input (minimum >=64, 75 < maximum <=104). "
+                        "Input must be Phred+33. No output written."
+                    )
+                samples.append(mate_sample)
+            bases = sum(item.bases for item in samples)
+            sample = QualitySample(
+                tuple(sorted({level for item in samples for level in item.levels})),
+                sum(item.records for item in samples),
+                bases,
+                sum(item.saving_percent * item.bases for item in samples) / bases
+                if bases
+                else 0.0,
+            )
         else:
             verify_dependencies(["samtools"])
             with _sam_reader(sources[0], ref, read_threads, sample=True) as reader:
@@ -436,15 +483,6 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     if not sample.bases:
         raise WGSExtractError(
             "Input contains no quality values to bin. No output written."
-        )
-    if (
-        fastq
-        and sample.bases >= 10_000
-        and min(sample.levels) + 33 >= 64
-        and 75 < max(sample.levels) + 33 <= 104
-    ):
-        raise WGSExtractError(
-            "FASTQ sample has quality bytes consistent with Phred+64 input (minimum >=64, 75 < maximum <=104). Input must be Phred+33. No output written."
         )
     if len(sample.levels) <= 8:
         if sample.bases >= 10_000:

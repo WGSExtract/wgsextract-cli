@@ -34,7 +34,7 @@ _OUTPUT_FOLDERS = frozenset({OUTPUT_FOLDER.lower(), LEGACY_OUTPUT_FOLDER})
 # does: a checksum manifest (and its signature) lists the files around it.
 BESIDE_INPUT_COMMANDS = frozenset({"sign create"})
 
-_COMPRESSED = (".gz", ".bgz", ".zip", ".bz2", ".xz", ".zst")
+_COMPRESSED = (".gz", ".bgz", ".bgzf", ".zip", ".bz2", ".xz", ".zst")
 # The primary file kinds, in the order that picks the output folder when a
 # command reads more than one: alignments, then reads, then variants, then
 # microarray results.
