@@ -742,6 +742,9 @@ describe("Person page loading stability", () => {
 
       const during = await measureMicroarray();
       assert.equal(during.busy, "true", "Expected Microarray stats card to set aria-busy while loading");
+      // #2907 B14: retain measured-fact placeholders, not copies of the header's known chip/build.
+      assert.equal(await statsSection.getByText("23andMe v5", { exact: true }).count(), 0); // locator-guard: dynamic — fixture chip label
+      assert.equal(await statsSection.locator(".skeleton-bar").count(), 6);
       assert.equal(
         await statsSection
           .getByText(

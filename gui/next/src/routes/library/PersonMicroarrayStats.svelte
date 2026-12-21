@@ -23,6 +23,7 @@
     loading = false,
     installed = false,
     showSource = true,
+    showFileFacts = true,
     calc,
     api,
     onSubmitted,
@@ -36,6 +37,7 @@
     loading?: boolean;
     installed?: boolean;
     showSource?: boolean;
+    showFileFacts?: boolean;
     calc?: PersonCalcRunner;
     api?: JobsApi;
     onSubmitted?: (id: string) => void;
@@ -55,8 +57,8 @@
   );
 
   const loadingFacts = $derived.by(() => {
-    const knownChip = file.kit?.trim() || undefined;
-    const knownBuild = file.build ? (buildName(file.build) ?? file.build) : undefined;
+    const knownChip = showFileFacts ? file.kit?.trim() || undefined : undefined;
+    const knownBuild = showFileFacts && file.build ? (buildName(file.build) ?? file.build) : undefined;
     return [
       { key: "chip", label: message("next.microarrayStats.chip"), value: knownChip, skeletonWidth: "160px" },
       { key: "build", label: message("next.microarrayStats.build"), value: knownBuild, skeletonWidth: "72px" },
@@ -69,12 +71,12 @@
 
   const facts = $derived.by(() => {
     const items: { key: string; label: string; value: string }[] = [];
-    const chip = summary?.chip ?? (file.kit?.trim() || undefined);
+    const chip = summary?.chip ?? (showFileFacts ? file.kit?.trim() || undefined : undefined);
     const build = summary?.build
       ? summary.buildAssumed
         ? message("next.microarrayStats.buildAssumed", { build: summary.build })
         : summary.build
-      : file.build
+      : showFileFacts && file.build
         ? (buildName(file.build) ?? file.build)
         : undefined;
     if (chip) items.push({ key: "chip", label: message("next.microarrayStats.chip"), value: chip });
@@ -105,7 +107,7 @@
     if (summary?.sex) {
       items.push({ key: "sex", label: message("next.microarrayStats.sex"), value: summary.sex });
     }
-    if (!summary && file.size_gb > 0) {
+    if (showFileFacts && !summary && file.size_gb > 0) {
       items.push({
         key: "size",
         label: message("next.microarrayStats.size"),
@@ -132,117 +134,115 @@
   }
 </script>
 
-<section class="person-section" id="person-microarray-stats" aria-labelledby="person-microarray-stats-heading">
-  <div class="person-section-head">
-    <h2 id="person-microarray-stats-heading" tabindex="-1" bind:this={heading}>
-      {message("next.microarrayStats.section")}
-    </h2>
-  </div>
-  <div class="sheet sheet-pad microarray-stats" aria-busy={statsLoading || undefined}>
-    {#if showSource}
-      {#if files.length > 1}
-        <div class="microarray-stats-source">
-          <label for="microarray-stats-file">{message("next.microarrayStats.source")}</label>
-          <select id="microarray-stats-file" value={file.id} onchange={(event) => select(event.currentTarget.value)}>
-            {#each files as source (source.id)}
-              <option value={source.id}>{source.name}</option>
-            {/each}
-          </select>
-        </div>
-      {:else}
-        <p class="microarray-stats-file">{file.name}</p>
+{#if !remote() || summary}
+  <section class="person-section" id="person-microarray-stats" aria-labelledby="person-microarray-stats-heading">
+    <div class="person-section-head">
+      <h2 id="person-microarray-stats-heading" tabindex="-1" bind:this={heading}>
+        {message("next.microarrayStats.section")}
+      </h2>
+    </div>
+    <div class="sheet sheet-pad microarray-stats" aria-busy={statsLoading || undefined}>
+      {#if showSource}
+        {#if files.length > 1}
+          <div class="microarray-stats-source">
+            <label for="microarray-stats-file">{message("next.microarrayStats.source")}</label>
+            <select id="microarray-stats-file" value={file.id} onchange={(event) => select(event.currentTarget.value)}>
+              {#each files as source (source.id)}
+                <option value={source.id}>{source.name}</option>
+              {/each}
+            </select>
+          </div>
+        {:else}
+          <p class="microarray-stats-file">{file.name}</p>
+        {/if}
       {/if}
-    {/if}
-    <div class="microarray-stats-actions">
-      {#if canLaunch && file.path}
-        <button
-          type="button"
-          class="ui-button"
-          data-size="small"
-          data-kind={latestJob ? undefined : "primary"}
-          disabled={calcState?.busy}
-          onclick={() => file.path && void calc?.launch("microarray/identify", scopeKey, file.path)}
-        >
-          {calcState?.starting
-            ? message("next.ui.guided.guidedRun.starting")
-            : latestJob
-              ? message("next.personCalc.recalculate")
-              : message("next.microarrayStats.calculate")}
-        </button>
-        <a class="ui-button" data-size="small" href={optionsHref}>
-          {message("next.personCalc.options")}
-        </a>
-      {:else if !remote()}
-        <a class="ui-button" data-size="small" data-kind={latestJob ? undefined : "primary"} href={optionsHref}>
-          {message("next.microarrayStats.optionsAction")}
-        </a>
+      <div class="microarray-stats-actions">
+        {#if canLaunch && file.path}
+          <button
+            type="button"
+            class="ui-button"
+            data-size="small"
+            data-kind={latestJob ? undefined : "primary"}
+            disabled={calcState?.busy}
+            onclick={() => file.path && void calc?.launch("microarray/identify", scopeKey, file.path)}
+          >
+            {latestJob ? message("next.personCalc.recalculate") : message("next.microarrayStats.calculate")}
+          </button>
+          <a class="ui-button" data-size="small" href={optionsHref}>
+            {message("next.personCalc.options")}
+          </a>
+        {:else if !remote()}
+          <a class="ui-button" data-size="small" data-kind={latestJob ? undefined : "primary"} href={optionsHref}>
+            {message("next.microarrayStats.optionsAction")}
+          </a>
+        {/if}
+        {#if latestJob}
+          <a class="ui-button" data-kind="primary" data-size="small" href={jobHref(latestJob.id)}>
+            {summary?.htmlOutput
+              ? message("next.microarrayStats.openReport")
+              : message("next.microarrayStats.openResult")}
+          </a>
+        {:else if statsLoading}
+          <span class="microarray-stats-loading" role="status">
+            <StateSpinner />
+            <span>{message("next.fileOrigin.loading")}</span>
+          </span>
+        {/if}
+      </div>
+      {#if onlineOnlyMessage}
+        <p>{onlineOnlyMessage}</p>
       {/if}
-      {#if latestJob}
-        <a class="ui-button" data-kind="primary" data-size="small" href={jobHref(latestJob.id)}>
-          {summary?.htmlOutput
-            ? message("next.microarrayStats.openReport")
-            : message("next.microarrayStats.openResult")}
-        </a>
-      {:else if statsLoading}
-        <span class="microarray-stats-loading" role="status">
-          <StateSpinner />
-          <span>{message("next.fileOrigin.loading")}</span>
-        </span>
+      {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
+        {@const handlers = boundStatsCallbacks(scopeKey, file.path)}
+        {#key `${person?.id ?? "unassigned"}:microarray/identify:${file.id}:${file.path ?? ""}`}
+          <PersonCalcStatus
+            op="microarray/identify"
+            starting={calcState.starting}
+            job={calcState.job}
+            jobId={calcState.jobId}
+            progress={calcState.progress}
+            error={calcState.error}
+            optionsHref={remote() ? optionsHref : undefined}
+            {api}
+            onStarted={handlers.onStarted}
+            onRetry={handlers.onRetry}
+            onRepairSubmitted={onSubmitted}
+          />
+        {/key}
+      {/if}
+      {#if statsLoading}
+        <dl class="microarray-stats-facts">
+          {#each loadingFacts as fact (fact.key)}
+            <div class:microarray-stats-fact-wide={fact.key === "chip"}>
+              <dt>{fact.label}</dt>
+              <dd>
+                {#if fact.value}
+                  {fact.value}
+                {:else}
+                  <span class="skeleton-bar" style:inline-size={fact.skeletonWidth} aria-hidden="true"></span>
+                {/if}
+              </dd>
+            </div>
+          {/each}
+        </dl>
+      {:else if facts.length}
+        <dl class="microarray-stats-facts">
+          {#each facts as fact (fact.key)}
+            <div class:microarray-stats-fact-wide={fact.key === "chip"}>
+              <dt>{fact.label}</dt>
+              <dd>
+                {#if fact.key === "sex"}<SexValue value={fact.value} />{:else}{fact.value}{/if}
+              </dd>
+            </div>
+          {/each}
+        </dl>
+      {/if}
+      {#if !latestJob && !statsLoading && !onlineOnlyMessage && !remote()}
+        <p>{message("next.microarrayStats.measurePrompt")}</p>
       {/if}
     </div>
-    {#if onlineOnlyMessage}
-      <p>{onlineOnlyMessage}</p>
-    {/if}
-    {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
-      {@const handlers = boundStatsCallbacks(scopeKey, file.path)}
-      {#key `${person?.id ?? "unassigned"}:microarray/identify:${file.id}:${file.path ?? ""}`}
-        <PersonCalcStatus
-          op="microarray/identify"
-          starting={calcState.starting}
-          job={calcState.job}
-          jobId={calcState.jobId}
-          progress={calcState.progress}
-          error={calcState.error}
-          optionsHref={remote() ? optionsHref : undefined}
-          {api}
-          onStarted={handlers.onStarted}
-          onRetry={handlers.onRetry}
-          onRepairSubmitted={onSubmitted}
-        />
-      {/key}
-    {/if}
-    {#if statsLoading}
-      <dl class="microarray-stats-facts">
-        {#each loadingFacts as fact (fact.key)}
-          <div class:microarray-stats-fact-wide={fact.key === "chip"}>
-            <dt>{fact.label}</dt>
-            <dd>
-              {#if fact.value}
-                {fact.value}
-              {:else}
-                <span class="skeleton-bar" style:inline-size={fact.skeletonWidth} aria-hidden="true"></span>
-              {/if}
-            </dd>
-          </div>
-        {/each}
-      </dl>
-    {:else if facts.length}
-      <dl class="microarray-stats-facts">
-        {#each facts as fact (fact.key)}
-          <div class:microarray-stats-fact-wide={fact.key === "chip"}>
-            <dt>{fact.label}</dt>
-            <dd>
-              {#if fact.key === "sex"}<SexValue value={fact.value} />{:else}{fact.value}{/if}
-            </dd>
-          </div>
-        {/each}
-      </dl>
-    {/if}
-    {#if !latestJob && !statsLoading && !onlineOnlyMessage && !remote()}
-      <p>{message("next.microarrayStats.measurePrompt")}</p>
-    {/if}
-  </div>
-</section>
+  </section>
+{/if}
 
 <style>
   .microarray-stats {
@@ -288,6 +288,7 @@
     color: var(--c-text-2);
   }
   .microarray-stats-facts dd {
+    min-block-size: 1lh;
     margin: 2px 0 0;
     font-size: 14px;
     font-weight: 600;

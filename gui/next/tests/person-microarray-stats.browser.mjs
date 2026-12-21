@@ -640,8 +640,12 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await page.getByRole("heading", { level: 1, name: "23andme_v5.zip", exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
           const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
-          await stats.getByText("23andMe v5", { exact: true }).waitFor(); // locator-guard: dynamic — fixture chip label
-          await stats.getByText("GRCh37", { exact: true }).waitFor(); // locator-guard: dynamic — fixture build
+          // #2907 B14: remote header facts remain; no empty stats section replaces the duplicate fallback.
+          assert.equal(await stats.count(), 0);
+          await page.locator(".file-header-card").getByText("23andMe v5", { exact: true }).waitFor(); // locator-guard: dynamic — fixture chip label
+          await page.locator(".file-header-card").getByText("GRCh37", { exact: true }).waitFor(); // locator-guard: dynamic — fixture build
+          assert.equal(await stats.getByText("23andMe v5", { exact: true }).count(), 0); // locator-guard: dynamic — fixture chip label
+          assert.equal(await stats.locator("dl").count(), 0);
           assert.equal(await stats.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(), 0);
           assert.equal(await stats.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
           assert.equal(await stats.getByRole("link", { name: "Options…", exact: true }).count(), 0);

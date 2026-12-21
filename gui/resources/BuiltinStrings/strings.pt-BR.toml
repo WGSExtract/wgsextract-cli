@@ -5701,7 +5701,6 @@
 "next.ui.guided.convert.reference" = "Referência"  # i18n-source-hash:db1c7845
 "next.ui.guided.convert.result" = "resultado"  # i18n-source-hash:37a5301a
 "next.ui.guided.convert.save-under" = "Salvar em"  # i18n-source-hash:f26cefdd
-"next.ui.guided.convert.saved-conversion" = "Conversão salva ·"  # i18n-source-hash:cb81e8dc
 "next.ui.guided.convert.saved-conversions" = "Conversões salvas"  # i18n-source-hash:3e440d4e
 "next.ui.guided.convert.saved-conversions-couldn-t-be-checked" = "Conversões salvas não puderam ser verificadas."  # i18n-source-hash:6e9c8c7e
 "next.ui.guided.convert.server-default" = "Padrão"  # i18n-source-hash:808d7dca

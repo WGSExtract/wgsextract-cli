@@ -994,4 +994,164 @@ describe("file-detail-page", { concurrency: 2 }, () => {
       );
     }
   });
+  test("#2907 B10: multiple FASTQ groups share one alignment instruction", async () => {
+    const files = ["lane1.fastq.gz", "lane2.fastq.gz"].map((name, index) => ({
+      id: String(index + 1).repeat(64),
+      kind: "FASTQ",
+      name,
+      location: `/fixture/${name}`,
+      size_bytes: 2e9,
+      status: "ready",
+    }));
+    await withFileDetailApp({ people: () => [{ id: personId, name: "Mina Chen", files }] }, async (page, url) => {
+      await page.goto(`${url}/next/people/${slugFor(personId)}`);
+      await page.locator(".source-files .file-row").first().waitFor();
+      assert.equal(
+        await page
+          .getByText("Most analyses need these reads aligned into a BAM or CRAM first.", { exact: true })
+          .count(),
+        1
+      );
+      assert.equal(await page.locator(".source-files .file-row").count(), 2);
+      files.push({
+        id: "9".repeat(64),
+        kind: "CRAM",
+        name: "alignment.cram",
+        location: cramPath,
+        size_bytes: 2e9,
+        status: "ready",
+      });
+      await page.reload();
+      await page
+        .getByText("Analyses use alignment.cram; keep these reads if you may want to realign.", { exact: true })
+        .waitFor();
+      assert.equal(
+        await page
+          .getByText("Analyses use alignment.cram; keep these reads if you may want to realign.", { exact: true })
+          .count(),
+        1
+      );
+      assert.equal(
+        await page
+          .getByText("Most analyses need these reads aligned into a BAM or CRAM first.", { exact: true })
+          .count(),
+        0
+      );
+      files.splice(0, 2);
+      await page.reload();
+      await page.locator(".source-files .file-row").waitFor();
+      assert.equal(await page.locator(".reads-note").count(), 0);
+    });
+  });
+
+  test("#2907 B14: file detail omits only header-derived microarray fallback facts", async () => {
+    const file = {
+      id: rawId,
+      kind: "RAW",
+      name: "mina_23andme_v5.zip",
+      location: rawPath,
+      size_bytes: 2e9,
+      status: "ready",
+      build: "hg19",
+      kit: "23andMe v5",
+    };
+    await withFileDetailApp(
+      { people: () => [{ id: personId, name: "Mina Chen", files: [file] }] },
+      async (page, url) => {
+        await page.goto(`${url}/next/people/${slugFor(personId)}/files/${slugFor(rawId)}`);
+        const card = page.locator("#person-microarray-stats");
+        await card.getByRole("button", { name: "Calculate microarray stats", exact: true }).waitFor();
+        await card.getByText("Calculate microarray stats to see", { exact: false }).waitFor();
+        assert.equal(await card.locator("dl").count(), 0);
+        assert.match(await page.locator(".file-header-card").textContent(), /23andMe v5/);
+      }
+    );
+  });
+
+  for (const assumed of [false, true]) {
+    test(`#2907 B14: measured microarray facts retain differing values and assumed build (${assumed})`, async () => {
+      const file = {
+        id: rawId,
+        kind: "RAW",
+        name: "mina_23andme_v5.zip",
+        location: rawPath,
+        size_bytes: 2e9,
+        status: "ready",
+        build: "hg19",
+        kit: "23andMe v5",
+      };
+      await withFileDetailApp(
+        {
+          people: () => [{ id: personId, name: "Mina Chen", files: [file] }],
+          getJobs: () => [
+            { id: "measured-chip", op: "microarray/identify", status: "succeeded", inputs: { paths: [rawPath] } },
+          ],
+          getSaved: () => [
+            {
+              source: rawPath,
+              summary: { id: "measured-chip", op: "microarray/identify", status: "succeeded", created: "2026-01-01" },
+              result: {
+                metrics: { probes: 700000, nocalls: 7000, build: "hg38" },
+                details: { vendor_version: "Measured chip", ...(assumed ? { build_source: "assumed default" } : {}) },
+              },
+            },
+          ],
+        },
+        async (page, url) => {
+          await page.goto(`${url}/next/people/${slugFor(personId)}/files/${slugFor(rawId)}`);
+          const card = page.locator("#person-microarray-stats");
+          await card.getByText("Measured chip", { exact: true }).waitFor(); // locator-guard: dynamic — fixture measured chip differs from header
+          assert.match(await card.locator("dl").textContent(), /700,000/);
+          assert.match(await card.locator("dl").textContent(), /99%/);
+          const build = card.locator("dl > div").filter({ has: page.getByText("Build", { exact: true }) });
+          assert.match(await build.locator("dd").textContent(), /38/);
+          assert.equal((await build.locator("dd").textContent()).includes("assumed"), assumed);
+          assert.match(await page.locator(".file-header-card").textContent(), /23andMe v5/);
+        }
+      );
+    });
+  }
+
+  for (const [kind, name, location, section, action] of [
+    ["CRAM", "mina_30x.cram", cramPath, "#person-coverage", "Calculate coverage"],
+    ["RAW", "mina_23andme_v5.zip", rawPath, "#person-microarray-stats", "Calculate microarray stats"],
+    ["VCF", "mina.vcf.gz", vcfPath, "#file-vcf-qc", "Check VCF stats"],
+  ]) {
+    test(`#2907 B16: ${kind} keeps one live starting label and its disabled action`, async () => {
+      let release;
+      const pending = new Promise((resolve) => {
+        release = resolve;
+      });
+      try {
+        await withFileDetailApp(
+          {
+            people: () => [
+              {
+                id: personId,
+                name: "Mina Chen",
+                files: [{ id: cramId, kind, name, location, size_bytes: 2e9, status: "ready" }],
+              },
+            ],
+            onStart: async () => {
+              await pending;
+              return { status: 500, json: { error: { code: "internal", message: "Could not start." } } };
+            },
+          },
+          async (page, url) => {
+            await page.goto(`${url}/next/people/${slugFor(personId)}/files/${slugFor(cramId)}`);
+            const card = page.locator(section);
+            await card.getByRole("button", { name: action, exact: true }).click(); // locator-guard: dynamic — calculation action matrix
+            await card.getByRole("status").getByText("Starting…", { exact: true }).waitFor();
+            assert.equal(await card.getByText("Starting…", { exact: true }).count(), 1);
+            assert.equal(await card.getByRole("button", { name: action, exact: true }).isDisabled(), true); // locator-guard: dynamic — calculation action matrix
+            release();
+            await card.getByRole("alert").waitFor();
+            assert.equal(await card.getByRole("button", { name: action, exact: true }).isEnabled(), true); // locator-guard: dynamic — calculation action matrix
+          }
+        );
+      } finally {
+        release();
+      }
+    });
+  }
 });

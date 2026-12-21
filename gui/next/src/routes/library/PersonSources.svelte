@@ -132,7 +132,6 @@
           {person}
           preferred={preferred?.id === file.id}
           ancestry={file.tag === "RAW" || (mixed && isAlignment(file))}
-          helper={file.tag === "FASTQ" ? readsNote : undefined}
           {job}
           fraction={fraction(work?.id === job?.id ? work?.progress : job?.progress)}
           showProgress={!job || progressOwnerByJob.get(job.id) === file.id}
@@ -155,6 +154,9 @@
     </li>
   {/each}
 </ul>
+{#if files.some((file) => file.tag === "FASTQ")}
+  <p class="reads-note">{readsNote}</p>
+{/if}
 {#if callsOnly}
   <aside class="notice calls-note">
     <Info size={18} aria-hidden="true" />
@@ -222,6 +224,11 @@
     .source-row-check {
       padding-inline-start: var(--sp-3);
     }
+  }
+  .reads-note {
+    margin: var(--sp-2) 0 0;
+    font-size: var(--fs-sm);
+    color: var(--c-text-2);
   }
   .calls-note {
     align-items: flex-start;
