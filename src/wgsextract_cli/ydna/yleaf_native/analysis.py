@@ -22,11 +22,11 @@ from typing import Any
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.chromosomes import match_chromosome_name
-from wgsextract_cli.core.raw.diploid_codes import INSERTION_FLAG_LOWER
+from wgsextract_cli.core.raw.consensus_codes import INSERTION_FLAG_LOWER
 from wgsextract_cli.core.raw.reader import (
-    DFASTA_SUFFIXES,
-    DiploidFastaReader,
-    is_dfasta_path,
+    CFASTA_SUFFIXES,
+    ConsensusFastaReader,
+    is_cfasta_path,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import warn
@@ -150,19 +150,19 @@ def _alignment_calls(
     return calls, total_reads
 
 
-def _dfasta_calls(
+def _cfasta_calls(
     path: Path, positions: set[int], *, min_reads: int
 ) -> tuple[dict[int, Call], str]:
-    """Read haploid Y marker calls directly from a diploid consensus FASTA."""
+    """Read haploid Y marker calls directly from a consensus FASTA."""
     if not positions:
         raise WGSExtractError("The Y marker panel contains no positions.")
     calls: dict[int, Call] = {}
     nominal_reads = max(min_reads, 1)
-    with DiploidFastaReader(path) as reader:
+    with ConsensusFastaReader(path) as reader:
         if reader.indexed:
             name = reader.resolve_contig("Y")
             if not name:
-                raise WGSExtractError("Input dFASTA has no Y chromosome.")
+                raise WGSExtractError("Input cFASTA has no Y chromosome.")
             contig_len = reader.contig_lengths[name]
             site_keys = [
                 (name, pos) for pos in sorted(positions) if 1 <= pos <= contig_len
@@ -199,8 +199,8 @@ def _dfasta_calls(
                         calls[pos] = Call(ch, nominal_reads, 100.0)
                 break
             if not found_y:
-                raise WGSExtractError("Input dFASTA has no Y chromosome.")
-    return calls, "dFASTA"
+                raise WGSExtractError("Input cFASTA has no Y chromosome.")
+    return calls, "cFASTA"
 
 
 def _load_tree_markers(
@@ -386,7 +386,7 @@ def analyze(
             "Invalid Yleaf read/quality/majority/prediction threshold."
         )
     is_vcf = is_vcf_path(input_path)
-    is_dfasta = is_dfasta_path(input_path)
+    is_cfasta = is_cfasta_path(input_path)
     if vcf_sample is not None and not is_vcf:
         raise WGSExtractError("--sample requires VCF input.")
     if assume_reference and (no_ref_inference or not is_vcf):
@@ -396,11 +396,11 @@ def analyze(
         )
     if (
         not is_vcf
-        and not is_dfasta
+        and not is_cfasta
         and input_path.suffix.lower() not in (".bam", ".cram")
     ):
         raise WGSExtractError(
-            "Native Yleaf accepts BAM, CRAM, dFASTA, or single-sample VCF/BCF."
+            "Native Yleaf accepts BAM, CRAM, cFASTA, or single-sample VCF/BCF."
         )
     if (
         is_vcf and not no_ref_inference or input_path.suffix.lower() == ".cram"
@@ -458,7 +458,7 @@ def analyze(
         selected.tree_file, selected.qc if engine == "yleaf" else None
     )
     sample = input_path.name
-    for suffix in (*VCF_SUFFIXES, ".bcf", ".bam", ".cram", *DFASTA_SUFFIXES):
+    for suffix in (*VCF_SUFFIXES, ".bcf", ".bam", ".cram", *CFASTA_SUFFIXES):
         if sample.lower().endswith(suffix):
             sample = sample[: -len(suffix)]
             break
@@ -508,8 +508,8 @@ def analyze(
                                 ),
                             )
                 total_reads = "VCF"
-            elif is_dfasta:
-                calls, total_reads = _dfasta_calls(
+            elif is_cfasta:
+                calls, total_reads = _cfasta_calls(
                     input_path, all_positions, min_reads=min_reads
                 )
                 marker_depths = {}
@@ -538,7 +538,7 @@ def analyze(
                 calls,
                 min_reads=min_reads,
                 majority=majority,
-                report_absence=is_vcf or is_dfasta,
+                report_absence=is_vcf or is_cfasta,
             )
         ordered = write_marker_tables(folder, sample, predictor.tree, passing, failed)
         haplotypes = link_markers(
@@ -578,7 +578,7 @@ def analyze(
                 polarity=polarity,
                 min_reads=min_reads,
                 majority=majority,
-                report_absence=is_vcf or is_dfasta,
+                report_absence=is_vcf or is_cfasta,
                 quality=quality,
                 ancient=ancient,
                 reference_inference=is_vcf and not no_ref_inference,
@@ -593,7 +593,7 @@ def analyze(
                 calls,
                 min_reads=min_reads,
                 majority=majority,
-                report_absence=is_vcf or is_dfasta,
+                report_absence=is_vcf or is_cfasta,
             )
             extra_predictor = Predictor(extra_tree.tree_file, extra_tree.qc)
             extra_ordered = order_markers(extra_predictor.tree, extra_passing)

@@ -1,13 +1,6 @@
 {
   "exceptions": [
     {
-      "path": "docs/diploid-consensus-fasta.md",
-      "rule": "ai-marketing-verbs",
-      "match": "Transform",
-      "contains": "& Transform",
-      "reason": "Reference to the Classic UI 'RAW: Extract & Transform' page name."
-    },
-    {
       "path": "docs/fastq-archive.md",
       "rule": "ai-marketing-verbs",
       "match": "transformed",
@@ -145,7 +138,7 @@
     {
       "path": "gui/examples/WGSExtract/strings/strings.en.toml",
       "rule": "ai-marketing-verbs",
-      "location": "sections.cli.dfna-generate.subtitle",
+      "location": "sections.cli.cfa-generate.subtitle",
       "match": "Transform",
       "reason": "Reference to the Classic UI 'RAW: Extract & Transform' page name."
     },

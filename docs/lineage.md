@@ -223,7 +223,7 @@ negative, no immediate children were tested, or child evidence is partial or
 conflicting. These descriptions do not implement Clade Finder's separate
 basal check and do not establish that all descendants were tested.
 
-This first version accepts the same BAM/CRAM, dFASTA and VCF/BCF inputs as
+This first version accepts the same BAM/CRAM, cFASTA and VCF/BCF inputs as
 native Yleaf; microarray RAW ingestion and automatic dual-engine agreement
 are not included. There is no reference-tool parity or accuracy claim.
 Anything requiring YSEQ's actual code or data, including product-panel

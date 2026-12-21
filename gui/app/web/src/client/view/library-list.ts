@@ -38,7 +38,7 @@ export function hiddenRowTags(control: ControlSpec, checked: boolean | undefined
     return hide.tags.map(String);
 }
 
-export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map()) {
+export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map(), headerActions = "") {
     const listed = withoutRemovedRows(control, modeRows(control, state.manifest, state.uiMode));
     const key = `control:${control.id}`;
     const hide = control.hideRows as { label?: unknown; tooltip?: unknown; advancedOnly?: boolean } | undefined;
@@ -50,7 +50,10 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
     if (state.loadingDataSources.has(key) && !state.dataSourcePayloads.has(key)) {
         return `
       <div class="library-list">
-        <div class="control-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</div>
+        <div class="library-list-header">
+          <div class="control-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</div>
+          ${headerActions ? `<div class="row-actions">${headerActions}</div>` : ""}
+        </div>
         ${renderLoadingBox(state.labels.loadingTitle)}
       </div>
     `;
@@ -82,6 +85,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         ${showHide
         ? `<label class="library-hide-rows"><input type="checkbox" data-library-hide-rows="${escapeAttribute(key)}" ${hiddenTags.length ? "checked" : ""}> ${escapeHTML(String(hide?.label ?? ""))}${typeof hide?.tooltip === "string" ? renderTooltip(hide.tooltip) : ""}</label>`
         : ""}
+        ${headerActions ? `<div class="row-actions">${headerActions}</div>` : ""}
       </div>
       ${listed.length
         ? `<p class="empty" role="status" data-library-no-matches="${escapeAttribute(key)}" ${matches ? "hidden" : ""}>${escapeHTML(state.labels.libraryNoMatchesTitle)}</p>`

@@ -30,9 +30,9 @@ export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
 export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
 export const isMicroarray = ({ tag }: GenomeFile) => tag.trim().toUpperCase() === "RAW";
-export const isDfasta = ({ tag }: Pick<GenomeFile, "tag">) => {
+export const isCfasta = ({ tag }: Pick<GenomeFile, "tag">) => {
   const upper = tag.trim().toUpperCase();
-  return upper === "DFASTA" || upper === "DFNA";
+  return upper === "CFASTA" || upper === "CFA";
 };
 export const isHfasta = ({ tag }: Pick<GenomeFile, "tag">) => {
   const upper = tag.trim().toUpperCase();
@@ -126,13 +126,13 @@ export function canMakeDna(file: GenomeFile) {
   return file.status === "ready" && !file.compressed_copy_id && !fileIssue(file) && acceptsDna(file.name);
 }
 
-export function canMakeDfasta(file: GenomeFile) {
+export function canMakeCfasta(file: GenomeFile) {
   return (
     file.status === "ready" &&
     !file.compressed_copy_id &&
     !fileIssue(file) &&
     !referenceIssue(file) &&
-    compatibleFile(file, "consensus/dfasta", "input")
+    compatibleFile(file, "consensus/cfasta", "input")
   );
 }
 
@@ -170,8 +170,8 @@ export function fileKind(kind: string) {
     ? text.alignmentSource
     : kind === "RAW"
       ? text.chipSource
-      : isDfasta({ tag: kind })
-        ? "dFASTA"
+      : isCfasta({ tag: kind })
+        ? "cFASTA"
         : isHfasta({ tag: kind })
           ? "hFASTA"
           : kind === "FASTQ"

@@ -419,7 +419,7 @@ func withExtensionReplaced(base, newSuffix string) string {
 // filenames for a verified genomic FileKind (matching library_mygenomes.py:520-533).
 func companionIndexNamesForFile(base string, kind FileKind) []string {
 	lower := strings.ToLower(base)
-	if kind == KindDFASTA || kind == KindHFASTA {
+	if kind == KindCFASTA || kind == KindHFASTA {
 		out := []string{base + ".fai"}
 		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
 			out = append(out, base+".gzi")
@@ -2685,7 +2685,7 @@ func roleForFileKind(kind FileKind) string {
 		return "fastq"
 	case KindRAW:
 		return "microarray"
-	case KindDFASTA, KindHFASTA:
+	case KindCFASTA, KindHFASTA:
 		return "fasta"
 	default:
 		return ""

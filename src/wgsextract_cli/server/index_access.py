@@ -17,7 +17,7 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
         "cram": (".crai",),
         "bcf": (".csi", ".tbi"),
         "vcf": (".tbi", ".csi"),
-        "dfasta": (".fai", ".gzi")
+        "cfasta": (".fai", ".gzi")
         if path.name.lower().endswith((".gz", ".bgz"))
         else (".fai",),
         "hfasta": (".fai", ".gzi")
@@ -32,7 +32,7 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
     for suffix in suffixes[kind]:
         sidecars = (
             (Path(f"{path}{suffix}"),)
-            if kind in ("dfasta", "hfasta")
+            if kind in ("cfasta", "hfasta")
             else (Path(f"{path}{suffix}"), path.with_suffix(suffix))
         )
         for sidecar in sidecars:
@@ -54,7 +54,7 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
     try:
         if kind in {"bam", "cram"}:
             retired_alignment_indexes(path)
-        elif kind in ("dfasta", "hfasta"):
+        elif kind in ("cfasta", "hfasta"):
             return None
         elif any(
             (short := path.with_suffix(extension)).is_file()

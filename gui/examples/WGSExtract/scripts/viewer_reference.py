@@ -252,6 +252,49 @@ def _vcf_fallback_fasta(
     return None, pending
 
 
+def _is_cfasta_path(path: str) -> bool:
+    lower = path.lower()
+    return lower.endswith((".cfa", ".cfa.gz", ".bfa", ".bfa.gz"))
+
+
+def _cfasta_lengths_and_locus(input_path: str) -> tuple[dict[str, int], str]:
+    from wgsextract_cli.core.raw.reader import ConsensusFastaReader
+
+    with ConsensusFastaReader(input_path) as reader:
+        lengths = dict(reader.known_contig_lengths)
+        if not lengths:
+            return {}, ""
+        preferred = next(
+            (name for name in ("chr1", "1", "CHR1") if name in lengths),
+            next(iter(lengths)),
+        )
+        chrom_len = lengths[preferred]
+        window = min(120, chrom_len)
+        # Probe a few positions past the telomere for a called (non-N) base.
+        probes = (
+            [1_000_000, 10_000_000, 50_000_000, 100_000, 10_000, 0]
+            if chrom_len > 2_000_000
+            else [0, chrom_len // 4, chrom_len // 2]
+        )
+        chosen_start = 0
+        if reader.indexed:
+            for probe in probes:
+                if probe >= chrom_len:
+                    continue
+                probe_end = min(chrom_len, probe + 2_000)
+                region = reader.fetch_region(preferred, probe + 1, probe_end)
+                for idx, ch in enumerate(region.sequence):
+                    if ch not in ("N", "n"):
+                        chosen_start = max(0, probe + idx - 20)
+                        break
+                else:
+                    continue
+                break
+        start1 = chosen_start + 1
+        end1 = min(chrom_len, start1 + window - 1)
+        return lengths, f"{preferred}:{start1}-{end1}"
+
+
 def resolve_reference(
     input_path: str,
     config_path: str,
@@ -278,25 +321,47 @@ def resolve_reference(
     set_config_path(config_path)
     reload_settings()
     approvals = OnlineOnlyApprovals(approved_online_only)
+    is_cfasta = _is_cfasta_path(input_path)
     is_cram = input_path.lower().endswith(".cram")
     is_alignment = is_cram or input_path.lower().endswith(".bam")
-    kind = "cram" if is_cram else "bam" if is_alignment else "vcf"
-    track_blocked = approvals.unapproved(
-        [Path(input_path), *map(Path, index_paths(input_path, kind))]
+    kind = (
+        "cfasta"
+        if is_cfasta
+        else "cram"
+        if is_cram
+        else "bam"
+        if is_alignment
+        else "vcf"
     )
+    extra_indexes = (
+        [p for p in (f"{input_path}.fai", f"{input_path}.gzi") if Path(p).is_file()]
+        if is_cfasta
+        else list(index_paths(input_path, kind))
+    )
+    track_blocked = approvals.unapproved([Path(input_path), *map(Path, extra_indexes)])
     if track_blocked:
         return _online_only_problem(track_blocked, approvals)
-    tool = get_tool_path("samtools" if is_alignment else "bcftools")
-    if not tool:
-        return {"problem": "headerToolMissing"}
-    header = (
-        get_bam_header(input_path)
-        if is_alignment
-        else run_command([tool, "view", "-h", input_path], capture_output=True).stdout
-    )
-    lengths = sequence_lengths(header)
-    if not lengths and is_alignment:
-        return {"problem": "referenceMissing"}
+    cfasta_locus = ""
+    if is_cfasta:
+        tool = None
+        header = ""
+        lengths, cfasta_locus = _cfasta_lengths_and_locus(input_path)
+        if not lengths:
+            return {"problem": "referenceMissing"}
+    else:
+        tool = get_tool_path("samtools" if is_alignment else "bcftools")
+        if not tool:
+            return {"problem": "headerToolMissing"}
+        header = (
+            get_bam_header(input_path)
+            if is_alignment
+            else run_command(
+                [tool, "view", "-h", input_path], capture_output=True
+            ).stdout
+        )
+        lengths = sequence_lengths(header)
+        if not lengths and is_alignment:
+            return {"problem": "referenceMissing"}
     library = ReferenceLibrary(
         None,
         md5_sig=sequence_signature(lengths) if lengths else None,
@@ -370,7 +435,9 @@ def resolve_reference(
 
             return {
                 "fasta": fasta,
-                "locus": choose_initial_locus(
+                "locus": cfasta_locus
+                if is_cfasta and cfasta_locus
+                else choose_initial_locus(
                     input_path,
                     fasta,
                     lengths,
@@ -385,7 +452,7 @@ def resolve_reference(
                     {"mitoOrigin": mitochondrial_origin(fasta, lengths)} if mito else {}
                 ),
             }
-    if not is_alignment:
+    if not is_alignment and not is_cfasta:
         matched, fallback_pending = _vcf_fallback_fasta(
             input_path, header, lengths, candidates, directories, root, approvals
         )

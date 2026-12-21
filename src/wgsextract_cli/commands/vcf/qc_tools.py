@@ -21,6 +21,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.output_location import reports_dir_for
 from wgsextract_cli.core.paths import absolute_path, append_suffix, expand_path
 from wgsextract_cli.core.ref_library.assets import (
     is_fasta_path,
@@ -176,8 +177,9 @@ def run_variantqc(params: QcVcfParams) -> None:
     current_result().set_reference(resolved_ref, detection.build)
 
     outdir = Path(os.fspath(params.outdir)) if params.outdir else vcf_path.parent
-    outdir.mkdir(parents=True, exist_ok=True)
-    out_html = outdir / f"{_vcf_stem(vcf_path)}.variantqc.html"
+    report_dir = reports_dir_for(outdir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    out_html = report_dir / f"{_vcf_stem(vcf_path)}.variantqc.html"
 
     ped = os.fspath(params.pedigree) if params.pedigree else None
     if ped:
@@ -409,8 +411,9 @@ def run_granite_qc(params: QcVcfParams) -> None:
         )
 
     outdir = Path(os.fspath(params.outdir)) if params.outdir else vcf_path.parent
-    outdir.mkdir(parents=True, exist_ok=True)
-    out_json = outdir / f"{_vcf_stem(vcf_path)}.granite_qc.json"
+    report_dir = reports_dir_for(outdir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    out_json = report_dir / f"{_vcf_stem(vcf_path)}.granite_qc.json"
 
     detection = identify_vcf_reference(vcf_path)
     if detection.build:

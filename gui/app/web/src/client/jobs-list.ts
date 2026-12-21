@@ -3,6 +3,7 @@ import { renderStopJob } from "./job-controls.js";
 import { formatLabel } from "./model.js";
 import { captureBundleToken, isBundleTokenCurrent, saveStatePatch, type BundleToken } from "./operations-state.js";
 import { state } from "./state.js";
+import { saveSessionTerminalState } from "./terminal.js";
 import { renderTerminalTabLabel } from "./terminal-tab-label.js";
 import type { JobSummary } from "../../../shared/job-history.js";
 import type { TerminalEntry } from "../../../shared/types.js";
@@ -128,6 +129,7 @@ export async function deleteCheckedJobs(bundleToken: BundleToken = captureBundle
     state.terminalEntries = state.terminalEntries.filter((entry) => !liveIDs.has(entry.id));
     state.activeTerminalIndex = Math.max(0, state.terminalEntries.findIndex((entry) => entry === active));
     state.savedJobHistory = state.savedJobHistory.filter((job) => !savedIDs.includes(job.id));
+    saveSessionTerminalState();
     state.checkedJobs = new Set();
     if (savedIDs.length) {
         await saveStatePatch({ removedJobIDs: savedIDs }, bundleToken);

@@ -203,7 +203,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         # consensus
         "consensus apply": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
         "consensus to-gvcf": _n(MINUTES, "bgzip", "samtools", "tabix"),
-        "consensus dfasta": _n(
+        "consensus cfasta": _n(
             MINUTES,
             "bcftools",
             "bgzip",
@@ -222,7 +222,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         ),
         "consensus mt": _n(MINUTES, *_CALL, optional="sambamba"),
         "consensus compare": _n(
-            SECONDS, scale=" (minutes for two whole-genome .dfna files)"
+            SECONDS, scale=" (minutes for two whole-genome .cfa files)"
         ),
         "consensus phase": _n(MINUTES, "bgzip", "samtools"),
         # annotate

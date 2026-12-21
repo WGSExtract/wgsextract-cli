@@ -8,7 +8,7 @@ import pytest
 
 from wgsextract_cli.core import sample_ploidy, sex_inference
 from wgsextract_cli.core.microarray import raw_compare, raw_info, raw_parse, templates
-from wgsextract_cli.core.raw import dfasta_info
+from wgsextract_cli.core.raw import cfasta_info
 from wgsextract_cli.core.ref_library import processing
 
 _PACKAGED_TEMPLATES = (
@@ -281,35 +281,35 @@ def test_single_authoritative_par_table_consistent_across_all_six_consumers(
         "t2t": par_regions.PAR_REGIONS["T2T-CHM13v2.0"].x_pars,
     }
 
-    # Consumer 3: core/raw/dfasta_info.py — full public analyze_dfasta_file path
+    # Consumer 3: core/raw/cfasta_info.py — full public analyze_cfasta_file path
     # selects canonical build-specific PAR boundaries itself.
     # Slice chrX:2700000-2700099 lies inside GRCh38 PAR1 (<= 2,781,479) but
     # outside GRCh37 PAR1 (> 2,699,520).
-    grch38_par1_dfna = tmp_path / "grch38_par1.dfna"
-    grch38_par1_dfna.write_text(
+    grch38_par1_cfa = tmp_path / "grch38_par1.cfa"
+    grch38_par1_cfa.write_text(
         ">chrX:2700000-2700099 [LN=100] [reference=GRCh38]\n" + ("R" * 100) + "\n",
         encoding="utf-8",
         newline="\n",
     )
-    grch37_nonpar_dfna = tmp_path / "grch37_nonpar.dfna"
-    grch37_nonpar_dfna.write_text(
+    grch37_nonpar_cfa = tmp_path / "grch37_nonpar.cfa"
+    grch37_nonpar_cfa.write_text(
         ">chrX:2700000-2700099 [LN=100] [reference=GRCh37]\n" + ("R" * 100) + "\n",
         encoding="utf-8",
         newline="\n",
     )
     assert (
-        dfasta_info.analyze_dfasta_file(grch38_par1_dfna, detailed=True).inferred_sex
+        cfasta_info.analyze_cfasta_file(grch38_par1_cfa, detailed=True).inferred_sex
         is None
     )
     assert (
-        dfasta_info.analyze_dfasta_file(grch37_nonpar_dfna, detailed=True).inferred_sex
+        cfasta_info.analyze_cfasta_file(grch37_nonpar_cfa, detailed=True).inferred_sex
         == "Female (XX)"
     )
 
     # Straddling GRCh38's exact PAR1 boundary (2,781,479 | 2,781,480): het calls
     # strictly inside PAR1 with homozygous non-PAR and called chrY infer Male (XY).
-    grch38_border_dfna = tmp_path / "grch38_border.dfna"
-    grch38_border_dfna.write_text(
+    grch38_border_cfa = tmp_path / "grch38_border.cfa"
+    grch38_border_cfa.write_text(
         ">chrX:2781380-2781579 [LN=200] [reference=GRCh38]\n"
         + ("R" * 100)
         + ("A" * 100)
@@ -321,7 +321,7 @@ def test_single_authoritative_par_table_consistent_across_all_six_consumers(
         newline="\n",
     )
     assert (
-        dfasta_info.analyze_dfasta_file(grch38_border_dfna, detailed=True).inferred_sex
+        cfasta_info.analyze_cfasta_file(grch38_border_cfa, detailed=True).inferred_sex
         == "Male (XY)"
     )
 

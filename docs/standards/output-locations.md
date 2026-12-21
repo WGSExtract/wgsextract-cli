@@ -3,7 +3,12 @@
 These rules apply to the CLI, Python API, server and both desktop views.
 
 1. **Keep results beside the lab originals.** With no output folder chosen,
-   put results in `WGSEv6/` inside the folder holding the primary input.
+   put generated bioinformatic genome files (BAM/CRAM, FASTQ, VCF/gVCF,
+   cFASTA, microarray RAW) in `WGSEv6/` inside the folder holding the primary
+   input. Put user-readable reports and result cards (`*.card.html`, QC HTML
+   reports such as VariantQC, FastQC, fastp, MultiQC, comparison reports, and
+   personal reports) in `WGSEv6/reports/`, and machine-readable bookkeeping
+   (`*.manifest.json`, `*.wgse_info.json`, lock guards) in `WGSEv6/manifests/`.
    Adding a file to the Library does not move its output folder. Do not
    overwrite lab originals. Required sidecar indexes may sit beside their
    input. If the input is already in `WGSEv6/` or the older `wgse/`, reuse it.

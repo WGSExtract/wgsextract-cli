@@ -1,4 +1,4 @@
-"""Stream a diploid consensus multi-FASTA back into a standard gVCF."""
+"""Stream a consensus multi-FASTA (``.cfa`` / ``.bfa``) back into a standard gVCF."""
 
 from __future__ import annotations
 
@@ -24,17 +24,19 @@ from ._io import (
     scan_insertions_and_metadata,
     write_gvcf_header,
 )
-from .diploid_codes import (
+from .consensus_codes import (
     CANONICAL_BASES,
     DELETION_CHARS,
     INSERTION_FLAG_LOWER,
     INSERTION_FLAG_UPPER,
     MICROARRAY_INDEL_CODES,
     align_allele_to_ref,
-    decode_diploid_base,
+    decode_consensus_base,
     decode_insertion_seq,
-    encode_diploid_pair,
+    encode_consensus_pair,
     encode_insertion_pair,
+    strip_insertion_flag,
+    to_insertion_anchor,
 )
 
 if TYPE_CHECKING:
@@ -60,7 +62,7 @@ class _UnrepresentableSpanError(WGSExtractError):
 
 @dataclass
 class FastaToGvcfStats:
-    """Summary counters collected during diploid consensus FASTA -> gVCF conversion."""
+    """Summary counters collected during consensus FASTA -> gVCF conversion."""
 
     contigs_processed: int = 0
     ref_blocks_written: int = 0
@@ -157,7 +159,7 @@ def _reencode_span(
     slots1, ins1 = align_allele_to_ref(ref_slice, hap1)
     slots2, ins2 = align_allele_to_ref(ref_slice, hap2)
     chars = [
-        encode_diploid_pair(slots1[k], slots2[k], ref_base=ref_slice[k])
+        encode_consensus_pair(slots1[k], slots2[k], ref_base=ref_slice[k])
         for k in range(len(ref_slice))
     ]
     raw_ins: dict[int, tuple[str, str]] = {}
@@ -171,8 +173,8 @@ def _reencode_span(
     ins_map: dict[int, str] = {}
     for offset, (s1, s2) in raw_ins.items():
         code = encode_insertion_pair(s1, s2)
-        if code and chars[offset].upper() in INSERTION_FLAG_UPPER:
-            chars[offset] = chars[offset].lower()
+        if code and strip_insertion_flag(chars[offset]) in INSERTION_FLAG_UPPER:
+            chars[offset] = to_insertion_anchor(chars[offset])
             ins_map[span_start_pos1 + offset] = code
     return "".join(chars), ins_map
 
@@ -205,7 +207,7 @@ def _reconstruct_span(
     trial_consumed: list[tuple[str, int]] = []
 
     for idx in range(span_start, span_end + 1):
-        ch = cons_seq[idx].upper() if ignore_insertions else cons_seq[idx]
+        ch = strip_insertion_flag(cons_seq[idx]) if ignore_insertions else cons_seq[idx]
         pos1 = region_start1 + idx
         ref_b = ref_seq[idx]
         if ch == "N":
@@ -213,7 +215,7 @@ def _reconstruct_span(
                 f"Cannot anchor deletion across unread position {chrom}:{pos1} "
                 "without fabricating a reference call."
             )
-        a1, a2 = decode_diploid_base(ch)
+        a1, a2 = decode_consensus_base(ch)
         has_ins = ch in INSERTION_FLAG_LOWER
         ins1 = ins2 = ""
         locked = False
@@ -226,14 +228,16 @@ def _reconstruct_span(
                     f"Lowercase insertion flag at {chrom}:{pos1} has no matching insertion contig.",
                 )
                 stats.warnings.append(f"missing_insertion_contig:{chrom}:{pos1}")
-                expected_cons.append(ch.upper())
+                expected_cons.append(strip_insertion_flag(ch))
             else:
                 trial_consumed.append(key)
                 expected_cons.append(ch)
                 expected_ins[pos1] = ins_entry.seq
                 if ins_entry.anchor_alleles is not None:
                     p1, p2 = ins_entry.anchor_alleles
-                    if encode_diploid_pair(p1[0], p2[0], ref_base=ref_b) != ch.upper():
+                    if encode_consensus_pair(
+                        p1[0], p2[0], ref_base=ref_b
+                    ) != strip_insertion_flag(ch):
                         raise WGSExtractError(
                             f"Modifier [anchor_alleles={p1},{p2}] at {chrom}:{pos1} "
                             f"conflicts with anchor base '{ch}'."
@@ -323,7 +327,7 @@ def _decompose_deletion_span(
 ) -> list[tuple[int, str, str, str]]:
     """Decompose a deletion span into a spanning het deletion plus '*' overrides."""
     ref_slice = ref_seq[span_start : span_end + 1]
-    start_u = cons_seq[span_start].upper()
+    start_u = strip_insertion_flag(cons_seq[span_start])
     if start_u in DELETION_CHARS:
         raise _UnrepresentableSpanError(
             f"Deletion span '{cons_seq[span_start : span_end + 1]}' cannot be decomposed."
@@ -332,14 +336,14 @@ def _decompose_deletion_span(
         (region_start1 + span_start, ref_slice, ref_slice[0], ref_slice)
     ]
     if start_u != ref_slice[0]:
-        a1, a2 = decode_diploid_base(start_u)
+        a1, a2 = decode_consensus_base(start_u)
         records.append((region_start1 + span_start, ref_slice[0], a1, a2))
     for idx in range(span_start + 1, span_end + 1):
-        ch_u = cons_seq[idx].upper()
+        ch_u = strip_insertion_flag(cons_seq[idx])
         ref_b = ref_seq[idx]
-        if ch_u == encode_diploid_pair(ref_b, "-", ref_base=ref_b):
+        if ch_u == encode_consensus_pair(ref_b, "-", ref_base=ref_b):
             continue
-        b1, b2 = decode_diploid_base(ch_u)
+        b1, b2 = decode_consensus_base(ch_u)
         records.append(
             (
                 region_start1 + idx,
@@ -373,7 +377,9 @@ def _reconstruct_span_records(
     eff_cons = cons_seq
     if skip_trailing_ins and cons_seq[span_end] in INSERTION_FLAG_LOWER:
         eff_cons = (
-            cons_seq[:span_end] + cons_seq[span_end].upper() + cons_seq[span_end + 1 :]
+            cons_seq[:span_end]
+            + strip_insertion_flag(cons_seq[span_end])
+            + cons_seq[span_end + 1 :]
         )
     try:
         hap1, hap2 = _reconstruct_span(
@@ -538,7 +544,9 @@ def _emit_contig_gvcf(
         nocall_start = None
 
     def is_deletion_at(index: int) -> bool:
-        return index < length and cons_seq[index].upper() in DELETION_CHARS
+        return (
+            index < length and strip_insertion_flag(cons_seq[index]) in DELETION_CHARS
+        )
 
     def is_uncalled_at(index: int) -> bool:
         return index < length and cons_seq[index] == "N"
@@ -701,7 +709,7 @@ def _emit_contig_gvcf(
                     run_idx += 1
 
         ch = cons_seq[i]
-        ch_u = ch.upper()
+        ch_u = strip_insertion_flag(ch)
         ref_b = ref_seq[i]
 
         if ch_u in MICROARRAY_INDEL_CODES:
@@ -795,7 +803,7 @@ def _emit_contig_gvcf(
 
         # Single-base SNV (hom-alt, het, or multiallelic het)
         flush_ref_block(i - 1)
-        a1, a2 = decode_diploid_base(ch)
+        a1, a2 = decode_consensus_base(ch)
         rec = _format_variant_record(
             chrom,
             region_start1 + i,
@@ -815,7 +823,7 @@ def _emit_contig_gvcf(
     stats.contigs_processed += 1
 
 
-def diploid_fasta_to_gvcf(
+def consensus_fasta_to_gvcf(
     fasta_path: str,
     ref_path: str,
     out_stream: IO[str],
@@ -827,7 +835,7 @@ def diploid_fasta_to_gvcf(
     withhold_haploid_hets: bool = False,
     verify_md5: bool = True,
 ) -> FastaToGvcfStats:
-    """Transform a diploid consensus multi-FASTA back into a VCFv4.2 gVCF stream."""
+    """Transform a consensus multi-FASTA (``.cfa`` / ``.bfa``) back into a VCFv4.2 gVCF stream."""
     stats = FastaToGvcfStats()
     ref_lengths = reference_contig_lengths(ref_path)
     ref_contig_list = list(ref_lengths)
@@ -851,11 +859,11 @@ def diploid_fasta_to_gvcf(
             matched = match_chromosome_name(name, ref_contig_list)
             haploid_set.add(matched or name)
 
-    # Fast O(1) random-access path when extracting a region from an indexed .dfna(.gz).
+    # Fast O(1) random-access path when extracting a region from an indexed .cfa(.gz) / .bfa.
     if filter_chrom is not None and not verify_md5:
-        from .reader import DiploidFastaReader
+        from .reader import ConsensusFastaReader
 
-        with DiploidFastaReader(fasta_path) as reader:
+        with ConsensusFastaReader(fasta_path) as reader:
             if reader.indexed and reader.main_contigs:
                 resolved = reader.resolve_contig(filter_chrom)
                 if resolved is not None:
@@ -869,7 +877,7 @@ def diploid_fasta_to_gvcf(
                             raise WGSExtractError(
                                 f"Length mismatch on '{resolved}': consensus has "
                                 f"{entry.length} bp, reference '{filter_chrom}' has "
-                                f"{ref_len} bp. Diploid consensus FASTA must preserve "
+                                f"{ref_len} bp. Consensus FASTA must preserve "
                                 "exact reference coordinates."
                             )
                         sample_name = sanitize_vcf_sample(
@@ -963,7 +971,7 @@ def diploid_fasta_to_gvcf(
         if len(cons_seq) != len(ref_seq):
             raise WGSExtractError(
                 f"Length mismatch on '{header.name}': consensus has {len(cons_seq)} bp, "
-                f"reference '{target}' has {len(ref_seq)} bp. Diploid consensus FASTA "
+                f"reference '{target}' has {len(ref_seq)} bp. Consensus FASTA "
                 "must preserve exact reference coordinates."
             )
         if verify_md5 and (declared_m5 := header.modifiers.get("M5")):
@@ -1019,7 +1027,7 @@ def diploid_fasta_to_gvcf(
             stats.warnings.append(f"orphan_insertion_contigs:{len(orphans)}")
 
     logging.info(
-        "Wrote gVCF from diploid consensus FASTA: %d contig(s), %d ref block(s), %d variant(s).",
+        "Wrote gVCF from consensus FASTA: %d contig(s), %d ref block(s), %d variant(s).",
         stats.contigs_processed,
         stats.ref_blocks_written,
         stats.variant_records_written,

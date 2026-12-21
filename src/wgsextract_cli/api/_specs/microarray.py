@@ -48,7 +48,7 @@ def _formats_type(text: str) -> str:
 @dataclass(frozen=True, kw_only=True)
 class MicroarrayMakeParams(Params):
     """Generate a CombinedKit file and the selected vendor or AADR
-    formats from a BAM, CRAM, VCF/gVCF, or diploid consensus FASTA (.dfna).
+    formats from a BAM, CRAM, VCF/gVCF, or consensus FASTA (.cfa).
 
     Fields left at ``None`` fall back to config.toml (``microarray_*``
     settings) and then to the documented default. liftOver chains come from
@@ -57,7 +57,7 @@ class MicroarrayMakeParams(Params):
 
     COMMAND = "microarray make"
 
-    input: Path = input_param("BAM, CRAM, VCF/gVCF, or dFASTA (.dfna) to genotype.")
+    input: Path = input_param("BAM, CRAM, VCF/gVCF, or cFASTA (.cfa) to genotype.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()

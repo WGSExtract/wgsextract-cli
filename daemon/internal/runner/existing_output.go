@@ -87,7 +87,7 @@ var (
 		{".bam", ".cram", ".sam"},
 		{".fastq", ".fq", ".ora"},
 		{".vcf", ".bcf", ".gvcf"},
-		{".txt", ".csv", ".tsv", ".dfna", ".hfna"},
+		{".txt", ".csv", ".tsv", ".cfa", ".bfa", ".hfna"},
 	}
 	subcommandWordRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	negNumStartRe    = regexp.MustCompile(`^-\d`)

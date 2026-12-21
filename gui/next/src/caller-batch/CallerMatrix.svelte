@@ -12,7 +12,16 @@
   import { estimateCaller, type Operation } from "../tools/api.ts";
   import { compatibleFile, libraryChoices, sourcePath } from "../tools/context.ts";
   import PathPicker from "../tools/PathPicker.svelte";
-  import { callers, callerPlan, candidatesFor, cellLabel, columns, variantType, type CallerCheck } from "./matrix.ts";
+  import {
+    callers,
+    callerPlan,
+    candidatesFor,
+    cellLabel,
+    columns,
+    variantType,
+    variantTypeTooltip,
+    type CallerCheck,
+  } from "./matrix.ts";
 
   let {
     route,
@@ -245,7 +254,9 @@
         <thead>
           <tr>
             <th scope="col">{label("caller")}</th>
-            {#each columns as column (column)}<th scope="col">{variantType(column)}</th>{/each}
+            {#each columns as column (column)}<th scope="col" title={variantTypeTooltip(column)}>
+                {variantType(column)}
+              </th>{/each}
             <th scope="col">{label("gpu")}</th>
           </tr>
         </thead>

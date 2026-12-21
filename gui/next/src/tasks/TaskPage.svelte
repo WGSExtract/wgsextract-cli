@@ -84,9 +84,9 @@
       (!requested || requested === "yfull") &&
       (!requestedOp || requestedOp === "reads/extract") &&
       (!requestedSelector || requestedSelector === "ymt")) ||
-      (guidedKind === "dfasta" &&
-        (!requested || requested === "diploid-consensus") &&
-        (!requestedOp || requestedOp === "consensus/dfasta"))
+      (guidedKind === "cfasta" &&
+        (!requested || requested === "consensus-fasta") &&
+        (!requestedOp || requestedOp === "consensus/cfasta"))
   );
   const linkedTool = $derived(
     Boolean(query.get("receipt") || query.get("callers") || (!guidedExportLink && (requested || requestedOp)))

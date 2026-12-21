@@ -6,7 +6,7 @@ wired into PR CI workflows.
 
 Usage:
   python scripts/fuzz_parsers.py --iterations 1000 --seed 1
-  python scripts/fuzz_parsers.py --target dfasta --iterations 2000 --seed 42
+  python scripts/fuzz_parsers.py --target cfasta --iterations 2000 --seed 42
 """
 
 from __future__ import annotations
@@ -65,19 +65,19 @@ from wgsextract_cli.core.raw._io import (  # noqa: E402
     build_insertion_contig,
     iter_main_sequences,
     parse_region_spec,
-    peek_dfna_header_stream,
+    peek_cfa_header_stream,
     scan_insertions_and_metadata,
 )
-from wgsextract_cli.core.raw.diploid_codes import (  # noqa: E402
+from wgsextract_cli.core.raw.consensus_codes import (  # noqa: E402
     align_allele_to_ref,
-    decode_diploid_base,
+    decode_consensus_base,
     decode_insertion_seq,
     parse_fasta_header,
     parse_insertion_anchor,
 )
 from wgsextract_cli.core.raw.reader import (  # noqa: E402
     _GziIndex,
-    is_dfasta_header,
+    is_cfasta_header,
     parse_fai,
 )
 from wgsextract_cli.core.utils import WGSExtractError  # noqa: E402
@@ -97,7 +97,7 @@ from wgsextract_cli.server.listener import (  # noqa: E402
 )
 from wgsextract_cli.server.path_guard import RequestError  # noqa: E402
 
-TARGETS: tuple[str, ...] = ("dfasta", "microarray", "bgzf", "http", "mygenomes")
+TARGETS: tuple[str, ...] = ("cfasta", "microarray", "bgzf", "http", "mygenomes")
 
 _INTERESTING_BYTES: tuple[bytes, ...] = (
     b"\x00",
@@ -212,9 +212,9 @@ def _encode_itf8(value: int) -> bytes:
 
 
 def _seed_corpus() -> dict[str, list[bytes]]:
-    dfna_plain = (
+    cfa_plain = (
         b">chr1 [LN=10] [M5=0123456789abcdef0123456789abcdef] "
-        b"[format=wgse-diploid-fasta/1] [assembly_type=diploid]\n"
+        b"[format=wgse-consensus-fasta/1] [assembly_type=diploid]\n"
         b"ACGTaRY-NB\n"
         b">chr1_5 [LN=2] [anchor=chr1:5] [alleles=AT,G]\n"
         b"WB\n"
@@ -305,9 +305,9 @@ def _seed_corpus() -> dict[str, list[bytes]]:
     mtdna_fasta = b">chrM\n" + (b"ACGT" * 20) + b"\n"
 
     return {
-        "dfasta": [
-            dfna_plain,
-            gzip.compress(dfna_plain),
+        "cfasta": [
+            cfa_plain,
+            gzip.compress(cfa_plain),
             fai_valid,
             gzi_valid,
             b">HLA-A*01:01:01:01:1-10 [LN=10]\nACGTACGTAC\n",
@@ -428,8 +428,8 @@ def _case_timeout(seconds: float) -> Iterator[None]:
             )
 
 
-def _fuzz_dfasta(payload: bytes, workdir: Path) -> bool:
-    """Exercise dFASTA header, code, region, FAI, GZI, and streaming parsers.
+def _fuzz_cfasta(payload: bytes, workdir: Path) -> bool:
+    """Exercise cFASTA header, code, region, FAI, GZI, and streaming parsers.
 
     Returns True if all sub-calls succeeded without expected parse errors.
     """
@@ -440,7 +440,7 @@ def _fuzz_dfasta(payload: bytes, workdir: Path) -> bool:
     known = {"chr1", "chr2", "chrX", "HLA-A*01:01:01:01"}
 
     header = parse_fasta_header(first_line)
-    is_dfasta_header(first_line)
+    is_cfasta_header(first_line)
     try:
         parse_insertion_anchor(header, known)
     except WGSExtractError:
@@ -448,7 +448,7 @@ def _fuzz_dfasta(payload: bytes, workdir: Path) -> bool:
 
     for ch in text[:12]:
         try:
-            decode_diploid_base(ch)
+            decode_consensus_base(ch)
         except WGSExtractError:
             expected_hit = True
 
@@ -474,27 +474,27 @@ def _fuzz_dfasta(payload: bytes, workdir: Path) -> bool:
     except WGSExtractError:
         expected_hit = True
 
-    peek_dfna_header_stream(io.BytesIO(payload), max_bytes=4096)
+    peek_cfa_header_stream(io.BytesIO(payload), max_bytes=4096)
 
-    fai_path = workdir / "sample.dfna.fai"
+    fai_path = workdir / "sample.cfa.fai"
     fai_path.write_bytes(payload)
     try:
         parse_fai(fai_path)
     except WGSExtractError:
         expected_hit = True
 
-    gzi_path = workdir / "sample.dfna.gzi"
+    gzi_path = workdir / "sample.cfa.gzi"
     gzi_path.write_bytes(payload)
     try:
         _GziIndex.load(gzi_path)
     except WGSExtractError:
         expected_hit = True
 
-    dfna_path = workdir / "sample.dfna"
-    dfna_path.write_bytes(payload)
+    cfa_path = workdir / "sample.cfa"
+    cfa_path.write_bytes(payload)
     try:
-        scan_insertions_and_metadata(str(dfna_path), known)
-        list(iter_main_sequences(str(dfna_path), known))
+        scan_insertions_and_metadata(str(cfa_path), known)
+        list(iter_main_sequences(str(cfa_path), known))
     except (WGSExtractError, OSError, EOFError, gzip.BadGzipFile, zlib.error):
         expected_hit = True
 
@@ -628,7 +628,7 @@ def _fuzz_mygenomes(payload: bytes, workdir: Path) -> bool:
 
 
 _RUNNERS: dict[str, Callable[[bytes, Path], bool]] = {
-    "dfasta": _fuzz_dfasta,
+    "cfasta": _fuzz_cfasta,
     "microarray": _fuzz_microarray,
     "bgzf": _fuzz_bgzf,
     "http": _fuzz_http,

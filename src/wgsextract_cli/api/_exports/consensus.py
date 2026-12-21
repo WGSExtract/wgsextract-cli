@@ -5,10 +5,10 @@ from ..consensus import (
     ConsensusApplyParams as ConsensusApplyParams,
 )
 from ..consensus import (
-    ConsensusCompareParams as ConsensusCompareParams,
+    ConsensusCfastaParams as ConsensusCfastaParams,
 )
 from ..consensus import (
-    ConsensusDfastaParams as ConsensusDfastaParams,
+    ConsensusCompareParams as ConsensusCompareParams,
 )
 from ..consensus import (
     ConsensusHfastaParams as ConsensusHfastaParams,

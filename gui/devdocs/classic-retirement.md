@@ -17,7 +17,7 @@ the objective criteria for freezing and eventually retiring Classic.
 | --- | --- | --- | --- |
 | Library, people, file assignment, primary selection, repair flows | Bundle page tables & forms | Native Library, Person pages, File Detail, Fix Review | Parity reached; New UI is primary |
 | Analysis tools & CLI operations | JSON bundle pages (`examples/WGSExtract/pages/*.json`) | Task Registry & curated recipes (`gui/next/src/tasks/`, verified by `tasks.test.ts` that every API op is reachable) | Parity reached; verified by automated coverage test |
-| Guided flows (DNA tests, Convert, Ancestry, YFull/dFASTA, HIrisPlex-S) | Multi-step bundle pages | Dedicated guided views in `gui/next/src/guided/` | Parity reached |
+| Guided flows (DNA tests, Convert, Ancestry, YFull/cFASTA, HIrisPlex-S) | Multi-step bundle pages | Dedicated guided views in `gui/next/src/guided/` | Parity reached |
 | Jobs, live progress, logs, reruns, alternate output, history removal | Classic job status strip & terminal stream | Shared global SSE Jobs store, incremental log tail, failure advice, step timeline | Parity reached |
 | Reference genomes & reference data | Bundle prerequisite pages & install tables | Native Reference genomes & Reference data pages with consent dialogs | Parity reached |
 | Installed programs & setup | Classic setup & prerequisites modal | Native Installed programs & onboarding setup flow | Parity reached |

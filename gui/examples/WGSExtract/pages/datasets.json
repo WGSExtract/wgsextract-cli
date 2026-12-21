@@ -615,6 +615,7 @@
           "id": "mygenomes-close-entry",
           "title": "actions.mygenomes.mygenomes-close-entry.title",
           "tooltip": "actions.mygenomes.mygenomes-close-entry.tooltip",
+          "inControlHeader": "mygenomes_entry_files",
           "setFields": {
             "mygenomes_view": "",
             "mygenomes_entry_files_selected": ""

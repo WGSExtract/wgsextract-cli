@@ -7,10 +7,10 @@ from wgsextract_cli.api._specs.consensus import (
     ConsensusApplyParams as ConsensusApplyParams,
 )
 from wgsextract_cli.api._specs.consensus import (
-    ConsensusCompareParams as ConsensusCompareParams,
+    ConsensusCfastaParams as ConsensusCfastaParams,
 )
 from wgsextract_cli.api._specs.consensus import (
-    ConsensusDfastaParams as ConsensusDfastaParams,
+    ConsensusCompareParams as ConsensusCompareParams,
 )
 from wgsextract_cli.api._specs.consensus import (
     ConsensusHfastaParams as ConsensusHfastaParams,
@@ -54,15 +54,15 @@ def apply(
     return execute(params, run_to_fasta, progress=progress, cancel=cancel, check=check)
 
 
-def dfasta(
-    params: ConsensusDfastaParams,
+def cfasta(
+    params: ConsensusCfastaParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Convert a gVCF or VCF into a diploid consensus FASTA (``.dfna.gz``)."""
-    from wgsextract_cli.commands.consensus.dfasta import run_to_fasta
+    """Convert a gVCF or VCF into a consensus FASTA (``.cfa.gz``)."""
+    from wgsextract_cli.commands.consensus.cfasta import run_to_fasta
 
     return execute(params, run_to_fasta, progress=progress, cancel=cancel, check=check)
 
@@ -87,8 +87,8 @@ def to_gvcf(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Convert a diploid consensus FASTA (``.dfna``/``.dfna.gz``) back into a gVCF."""
-    from wgsextract_cli.commands.consensus.dfasta import run_from_fasta
+    """Convert a consensus FASTA (``.cfa``/``.cfa.gz``) back into a gVCF."""
+    from wgsextract_cli.commands.consensus.cfasta import run_from_fasta
 
     return execute(
         params, run_from_fasta, progress=progress, cancel=cancel, check=check
@@ -102,7 +102,7 @@ def compare(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Compare two ``.dfna`` files, or a ``.dfna`` and a microarray RAW file."""
+    """Compare two ``.cfa`` files, or a ``.cfa`` and a microarray RAW file."""
     from wgsextract_cli.commands.consensus.compare import run_raw_compare
 
     return execute(
@@ -117,7 +117,7 @@ def phase(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Phase a child ``.dfna`` into maternal and paternal haploid FASTAs."""
+    """Phase a child ``.cfa`` into maternal and paternal haploid FASTAs."""
     from wgsextract_cli.commands.consensus.phase import run_raw_phase
 
     return execute(params, run_raw_phase, progress=progress, cancel=cancel, check=check)

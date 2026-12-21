@@ -55,6 +55,9 @@ type Options struct {
 	MaxFiles int
 	// Workers bounds concurrent header inspection goroutines per directory (default min(GOMAXPROCS, 8)).
 	Workers int
+	// AllowedRootsAccessOnly limits automatic library discovery to MyGenomesRoot
+	// while keeping AllowedRoots active for file access, browsing, and viewing.
+	AllowedRootsAccessOnly bool
 	// AllowDestructive permits confirmed deletion of verified generated output files.
 	AllowDestructive bool
 	// IsOnlineOnlyPath optionally overrides platform cloud-offline detection (useful in tests).
@@ -303,6 +306,30 @@ func (s *Service) Close() error {
 	return s.flushDiskCacheSync()
 }
 
+// SetAllowedRootsAccessOnly toggles whether AllowedRoots are used for access only
+// (without automatically scanning them into the library) and invalidates the cache.
+func (s *Service) SetAllowedRootsAccessOnly(accessOnly bool) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	s.diskWriteMu.Lock()
+	defer s.diskWriteMu.Unlock()
+
+	s.cfgMu.Lock()
+	changed := s.opts.AllowedRootsAccessOnly != accessOnly
+	s.opts.AllowedRootsAccessOnly = accessOnly
+	s.cfgMu.Unlock()
+
+	if changed {
+		s.cache.invalidate()
+		if err := s.flushDiskCacheLocked(true); err != nil {
+			_ = s.unlinkStaleDiskCacheLocked()
+			s.cache.mu.Lock()
+			s.cache.markDirtyLocked()
+			s.cache.mu.Unlock()
+		}
+	}
+}
+
 // SetAllowedRoots replaces the configured allowed roots and immediately invalidates the cache.
 // Serializes against in-flight mutations via policyMu and against disk-cache flushes via diskWriteMu
 // so root revocation cannot complete while a mutation or cache write operates on prior roots.
@@ -478,6 +505,16 @@ func stateDirInRoots(regPath string, roots []string) bool {
 // effectiveScanRoots returns the roots scanned for library inventory and catalog provenance:
 // all normalized AllowedRoots plus MyGenomesRoot (if configured and not already nested inside
 // an AllowedRoot), without adding MyGenomesRoot to browsable AllowedRoots.
+func inventoryScanRoots(normRoots []string, normMG string, accessOnly bool) []string {
+	if accessOnly {
+		if normMG == "" {
+			return nil
+		}
+		return []string{normMG}
+	}
+	return effectiveScanRoots(normRoots, normMG)
+}
+
 func effectiveScanRoots(normRoots []string, normMG string) []string {
 	if normMG == "" {
 		return normRoots
@@ -1351,7 +1388,7 @@ func (s *Service) loadFullSnapshotLocked(
 		normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 		normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 		normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
-		scanRoots := effectiveScanRoots(normRoots, normMG)
+		scanRoots := inventoryScanRoots(normRoots, normMG, opts.AllowedRootsAccessOnly)
 
 		// Read optional library.json and distinguish absent vs unavailable policy.
 		regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
@@ -1665,7 +1702,7 @@ func applyObservedSexWithOptions(f *LibraryFile, observed *LibrarySex, overwrite
 
 func isSexEnrichableKind(kind FileKind) bool {
 	switch kind {
-	case KindBAM, KindCRAM, KindVCF, KindGVCF, KindRAW, KindDFASTA:
+	case KindBAM, KindCRAM, KindVCF, KindGVCF, KindRAW, KindCFASTA:
 		return true
 	default:
 		return false
@@ -2990,7 +3027,7 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
 	normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
-	scanRoots := effectiveScanRoots(normRoots, normMG)
+	scanRoots := inventoryScanRoots(normRoots, normMG, opts.AllowedRootsAccessOnly)
 
 	regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
 	switch regRes.Status {

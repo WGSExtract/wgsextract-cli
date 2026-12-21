@@ -14,7 +14,7 @@ from wgsextract_cli.core.quick_sex import (
     combine_sex,
     file_sex,
 )
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.sample_context import recording_paused
@@ -45,7 +45,7 @@ def resolve_y_lineage_reference(path: Path, ref: Path | None) -> ReferenceLibrar
         return ReferenceLibrary(
             ref,
             None
-            if (is_vcf_path(path) or is_dfasta_path(path))
+            if (is_vcf_path(path) or is_cfasta_path(path))
             else calculate_bam_md5(path),
             skip_full_search=True,
             input_path=path,

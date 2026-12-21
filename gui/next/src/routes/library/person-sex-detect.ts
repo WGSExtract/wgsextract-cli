@@ -5,7 +5,7 @@ import type { GenomeFile, Person } from "../../library.ts";
 import { sampleSex } from "../../sample-sex.ts";
 import type { ToolJob } from "../../tools/api.ts";
 import type { Params } from "../../tools/schema.ts";
-import { isAlignment, isDfasta, isGeneratedFile, isVariant } from "./model.ts";
+import { isAlignment, isCfasta, isGeneratedFile, isVariant } from "./model.ts";
 
 export const SAMPLE_DETECT_SEX_OP = "library/facts/detect-sex";
 
@@ -38,7 +38,7 @@ function writeStoredAttempts(keys: Set<string>): void {
   }
 }
 
-const DFASTA_MAX_UNINDEXED_BYTES = 2 * 1024 * 1024;
+const CFASTA_MAX_UNINDEXED_BYTES = 2 * 1024 * 1024;
 
 function hasConfirmedIndex(file: GenomeFile): boolean {
   const r = file.readiness;
@@ -71,10 +71,10 @@ function candidateTier(file: GenomeFile): number | undefined {
     }
     return 2;
   }
-  if (isDfasta(file)) {
+  if (isCfasta(file)) {
     if (hasConfirmedIndex(file)) return 3;
     const compressed = /\.(?:gz|bgz)$/i.test(file.name);
-    if (!compressed && file.size_gb * 1e9 <= DFASTA_MAX_UNINDEXED_BYTES) {
+    if (!compressed && file.size_gb * 1e9 <= CFASTA_MAX_UNINDEXED_BYTES) {
       return 3;
     }
     return undefined;
@@ -84,7 +84,7 @@ function candidateTier(file: GenomeFile): number | undefined {
 
 /**
  * Pick the fastest best local inspectable file for quick sample sex screening:
- * indexed BAM/CRAM, then microarray raw file, then indexed VCF, then dFASTA.
+ * indexed BAM/CRAM, then microarray raw file, then indexed VCF, then cFASTA.
  * Checks detector index prerequisites directly (including generated files) and
  * never selects online-only, in-progress, unindexed, or FASTQ files.
  */

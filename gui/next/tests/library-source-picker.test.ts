@@ -56,10 +56,10 @@ const ladanOnlyFastq = makeFile({
   tag: "FASTQ",
   size_gb: 28,
 });
-const orphanDfasta = makeFile({
-  id: "orphan-dfasta",
-  name: "mystery.dfna.gz",
-  tag: "dFASTA",
+const orphanCfasta = makeFile({
+  id: "orphan-cfasta",
+  name: "mystery.cfa.gz",
+  tag: "cFASTA",
   build: "t2t",
   size_gb: 0.9,
 });
@@ -75,7 +75,7 @@ const acceptsMicroarray = (file: GenomeFile) => Boolean(file.path && acceptsDna(
 test("filters compatible files per person and includes compatible unassigned files", () => {
   const view = buildLibrarySourceGroups({
     people,
-    unassigned: [orphanDfasta],
+    unassigned: [orphanCfasta],
     accepts: acceptsMicroarray,
   });
 
@@ -87,7 +87,7 @@ test("filters compatible files per person and includes compatible unassigned fil
     [
       ["Byron", ["byron-cram"]],
       ["Ken McDonald", ["ken-vcf"]],
-      ["Unassigned files", ["orphan-dfasta"]],
+      ["Unassigned files", ["orphan-cfasta"]],
     ]
   );
 });
@@ -95,7 +95,7 @@ test("filters compatible files per person and includes compatible unassigned fil
 test("floats selected person to the top and marks the selected file", () => {
   const view = buildLibrarySourceGroups({
     people,
-    unassigned: [orphanDfasta],
+    unassigned: [orphanCfasta],
     accepts: acceptsMicroarray,
     selectedPersonId: "ken",
     selectedPath: kenVcf.path,
@@ -111,7 +111,7 @@ test("floats selected person to the top and marks the selected file", () => {
 test("search matches person name, filename, file tag, reference build and multi-token queries", () => {
   const byName = buildLibrarySourceGroups({
     people,
-    unassigned: [orphanDfasta],
+    unassigned: [orphanCfasta],
     accepts: acceptsMicroarray,
     query: "mcdonald",
   });
@@ -122,9 +122,9 @@ test("search matches person name, filename, file tag, reference build and multi-
 
   const byTag = buildLibrarySourceGroups({
     people,
-    unassigned: [orphanDfasta],
+    unassigned: [orphanCfasta],
     accepts: acceptsMicroarray,
-    query: "dfasta",
+    query: "cfasta",
   });
   assert.deepEqual(
     byTag.groups.map((group) => group.id),
@@ -133,7 +133,7 @@ test("search matches person name, filename, file tag, reference build and multi-
 
   const byBuildAlias = buildLibrarySourceGroups({
     people,
-    unassigned: [orphanDfasta],
+    unassigned: [orphanCfasta],
     accepts: acceptsMicroarray,
     query: "grch38",
   });
@@ -144,7 +144,7 @@ test("search matches person name, filename, file tag, reference build and multi-
 
   const byMultiToken = buildLibrarySourceGroups({
     people,
-    unassigned: [orphanDfasta],
+    unassigned: [orphanCfasta],
     accepts: acceptsMicroarray,
     query: "byron cram hg38",
   });
@@ -231,13 +231,13 @@ test("findLibrarySourceByPath resolves both assigned and unassigned files via pa
     name: "Remote",
     files: [{ id: "f1", name: "r.cram", location: "/srv/r.cram", tag: "CRAM", size_gb: 1, status: "ready" }],
   };
-  const foundPerson = findLibrarySourceByPath([...people, located], [orphanDfasta], "/srv/r.cram");
+  const foundPerson = findLibrarySourceByPath([...people, located], [orphanCfasta], "/srv/r.cram");
   assert.equal(foundPerson?.person?.id, "remote-person");
   assert.equal(foundPerson?.file.id, "f1");
 
-  const foundUnassigned = findLibrarySourceByPath(people, [orphanDfasta], "/data/mystery.dfna.gz");
+  const foundUnassigned = findLibrarySourceByPath(people, [orphanCfasta], "/data/mystery.cfa.gz");
   assert.equal(foundUnassigned?.person, undefined);
-  assert.equal(foundUnassigned?.file.id, "orphan-dfasta");
+  assert.equal(foundUnassigned?.file.id, "orphan-cfasta");
 
-  assert.equal(findLibrarySourceByPath(people, [orphanDfasta], "/data/other.vcf"), undefined);
+  assert.equal(findLibrarySourceByPath(people, [orphanCfasta], "/data/other.vcf"), undefined);
 });

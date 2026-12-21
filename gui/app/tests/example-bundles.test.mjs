@@ -57,7 +57,7 @@ describe("example bundles", { concurrency: true }, () => {
       import("../dist/shared/ui-mode.js"),
       loadLocalizedBundleFixture("en", repoRoot, path.join(repoRoot, "examples", "WGSExtract")),
     ]);
-    assert.equal(visiblePages(manifest, "basic")[0]?.id, "info-bam");
+    assert.equal(visiblePages(manifest, "basic")[0]?.id, "datasets");
     assert.equal(shouldRenderInPageBundleLoader(manifest.hideBundleLoader, {}), false);
   });
 

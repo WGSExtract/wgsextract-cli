@@ -27,7 +27,7 @@ from wgsextract_cli.core.quick_sex import (
 from wgsextract_cli.core.quick_sex import (
     detect_sex as screen_file_sex,
 )
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.results import current_result, fingerprint, human_output
 from wgsextract_cli.core.sample_context import current_workspace
 from wgsextract_cli.core.sample_types import OverrideChanges
@@ -162,7 +162,7 @@ def run_unset(params: LibraryFactsUnsetParams) -> None:
 
 def _is_microarray_raw_candidate(path: Path) -> bool:
     suffix = path.suffix.lower()
-    if suffix in {".bam", ".cram", ".bcf"} or is_vcf_path(path) or is_dfasta_path(path):
+    if suffix in {".bam", ".cram", ".bcf"} or is_vcf_path(path) or is_cfasta_path(path):
         return False
     return path.name.lower().endswith(_RAW_CANDIDATE_SUFFIXES)
 
@@ -178,7 +178,7 @@ def _has_online_only_fasta_index(fasta: Path) -> bool:
 def _has_online_only_sidecar_index(path: Path, *, is_raw: bool) -> bool:
     if is_raw:
         return False
-    if is_dfasta_path(path):
+    if is_cfasta_path(path):
         return _has_online_only_fasta_index(path)
     suffix = path.suffix.lower()
     if suffix in {".bam", ".cram"}:

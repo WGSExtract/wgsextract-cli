@@ -456,13 +456,15 @@ func runServe(args []string) error {
 				return fmt.Errorf("invalid --mygenomes-dir / mygenomes_library: %w", err)
 			}
 		}
+		accessOnly, _ := effectiveDoc["server_allowed_paths_access_only"].(bool)
 		nativeLibrarySvc = library.NewService(library.Options{
-			AllowedRoots:     nativeAllowed,
-			BrowseRoots:      browseAllowed,
-			MyGenomesRoot:    mgDir,
-			RegistryPath:     regPath,
-			CacheDir:         resolveLocalLibraryCacheDir(regPath, *appSupportDir, *cliOnly),
-			AllowDestructive: *allowDestructive,
+			AllowedRoots:           nativeAllowed,
+			BrowseRoots:            browseAllowed,
+			MyGenomesRoot:          mgDir,
+			RegistryPath:           regPath,
+			CacheDir:               resolveLocalLibraryCacheDir(regPath, *appSupportDir, *cliOnly),
+			AllowedRootsAccessOnly: accessOnly,
+			AllowDestructive:       *allowDestructive,
 		})
 		defer func() {
 			_ = nativeLibrarySvc.Close()

@@ -250,6 +250,83 @@ body {
   margin: 0;
 }
 
+.viewer-selection-banner {
+  margin-block: 0 var(--space-2);
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.viewer-resource-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+  padding-block: 2px;
+}
+
+.viewer-resource-pill {
+  position: relative;
+  appearance: none;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.viewer-resource-pill[data-tip]:hover::after,
+.viewer-resource-pill[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: max-content;
+  max-width: min(360px, 75vw);
+  white-space: normal;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 450;
+  line-height: 1.35;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
+.viewer-resource-pill.missing {
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--accent-soft);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.viewer-resource-pill.missing:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, var(--panel));
+}
+
+.viewer-resource-pill.installed,
+.viewer-resource-pill[aria-disabled="true"],
+.viewer-resource-pill:disabled {
+  border: 1px solid var(--border);
+  background: var(--panel-subtle);
+  color: var(--muted);
+  opacity: 0.8;
+  cursor: help;
+}
+
 @media (max-width: 640px) {
   .genome-viewer {
     padding: var(--space-4);

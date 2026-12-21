@@ -3,7 +3,9 @@
   "title": "pages.info-bam.title",
   "summary": "pages.info-bam.summary",
   "headerTitle": "pages.info-bam.header",
-  "sidebarGroup": "sidebar.groups.bam",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "bam",
+  "tabGroupTitle": "sidebar.groups.bam",
   "iconName": "alignment-info",
   "textIcon": "🔎",
   "sections": [
@@ -418,55 +420,10 @@
       "textIcon": "🌳",
       "controls": [
         {
-          "id": "lineage_tree_links",
-          "label": "controls.ancestry.post-v063.tree-links.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--tree-links",
-              "title": "controls.ancestry.post-v063.tree-links.label"
-            }
-          ],
-          "tooltip": "controls.ancestry.post-v063.tree-links.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "qc_min_depth",
           "label": "controls.cli.qc_min_depth.label",
           "kind": "text",
           "tooltip": "controls.cli.qc_min_depth.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "admixture_build",
-          "label": "controls.admixture.build.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "hg19",
-              "title": "options.cli.value.hg19.title"
-            },
-            {
-              "id": "hg38",
-              "title": "options.cli.value.hg38.title"
-            },
-            {
-              "id": "t2t",
-              "title": "options.cli.value.t2t.title"
-            }
-          ],
-          "tooltip": "controls.admixture.build.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "admixture_bootstrap",
-          "label": "controls.admixture.bootstrap.label",
-          "kind": "text",
-          "tooltip": "controls.admixture.bootstrap.tooltip",
           "advancedOnly": true
         },
         {
@@ -603,97 +560,9 @@
           "kind": "text",
           "tooltip": "controls.cli.yleaf_min_score.tooltip",
           "advancedOnly": true
-        },
-        {
-          "id": "haplogrep_tree",
-          "label": "controls.cli.haplogrep_tree.label",
-          "kind": "checkboxGroup",
-          "layout": "inline",
-          "options": [
-            {
-              "id": "phylotree-fu-rcrs",
-              "title": "options.cli.value.phylotree-fu-rcrs.title",
-              "selected": true
-            },
-            {
-              "id": "phylotree-rcrs",
-              "title": "options.cli.value.phylotree-rcrs.title"
-            },
-            {
-              "id": "mitotree-rcrs",
-              "title": "options.cli.value.mitotree-rcrs.title",
-              "tooltip": "options.cli.value.mitotree-rcrs.tooltip"
-            }
-          ],
-          "tooltip": "controls.cli.haplogrep_tree.tooltip"
-        },
-        {
-          "id": "haplogrep_path",
-          "label": "controls.ancestry.ancestry-inputs.haplogrep_path.label",
-          "kind": "path",
-          "tooltip": "controls.ancestry.ancestry-inputs.haplogrep_path.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "haplogrep_contamination",
-          "label": "controls.cli.haplogrep_contamination.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--contamination",
-              "title": "controls.cli.haplogrep_contamination.label"
-            }
-          ],
-          "tooltip": "controls.cli.haplogrep_contamination.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "haplocheck_path",
-          "label": "controls.cli.haplocheck_path.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.haplocheck_path.tooltip",
-          "advancedOnly": true
         }
       ],
       "actions": [
-        {
-          "id": "run-admixture",
-          "role": "primary",
-          "iconName": "ancestry",
-          "resultCard": true,
-          "title": "actions.admixture.run.title",
-          "advancedTitle": "actions.admixture.run.advancedTitle",
-          "tooltip": "actions.admixture.run.tooltip",
-          "afterControl": "admixture_bootstrap",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "ancestry",
-              "admixture",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--build",
-                "{{admixture_build}}"
-              ],
-              [
-                "--bootstrap",
-                "{{admixture_bootstrap}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
         {
           "id": "run-yleaf",
           "resultCard": true,
@@ -706,12 +575,10 @@
               "lineage",
               "y",
               "--input",
-              "{{bam_path}}"
+              "{{bam_path}}",
+              "--tree-links"
             ],
             "optionalArguments": [
-              [
-                "{{lineage_tree_links}}"
-              ],
               [
                 "--pos-file",
                 "{{yleaf_pos}}"
@@ -757,7 +624,69 @@
             ]
           },
           "afterControl": "yleaf_min_score"
+        }
+      ]
+    },
+    {
+      "id": "haplogroup-analysis-mt",
+      "subsection": true,
+      "title": "sections.ancestry.haplogroup-analysis-mt.title",
+      "iconName": "ancestry-tree",
+      "textIcon": "🌳",
+      "controls": [
+        {
+          "id": "haplogrep_tree",
+          "label": "controls.cli.haplogrep_tree.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "phylotree-fu-rcrs",
+              "title": "options.cli.value.phylotree-fu-rcrs.title",
+              "selected": true
+            },
+            {
+              "id": "phylotree-rcrs",
+              "title": "options.cli.value.phylotree-rcrs.title"
+            },
+            {
+              "id": "mitotree-rcrs",
+              "title": "options.cli.value.mitotree-rcrs.title",
+              "tooltip": "options.cli.value.mitotree-rcrs.tooltip"
+            },
+            {
+              "id": "yfull-mtree-rcrs",
+              "title": "options.cli.value.yfull-mtree-rcrs.title",
+              "tooltip": "options.cli.value.yfull-mtree-rcrs.tooltip",
+              "selected": true,
+              "locked": true
+            }
+          ],
+          "tooltip": "controls.cli.haplogrep_tree.tooltip"
         },
+        {
+          "id": "haplogrep_contamination",
+          "label": "controls.cli.haplogrep_contamination.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--contamination",
+              "title": "controls.cli.haplogrep_contamination.label"
+            }
+          ],
+          "tooltip": "controls.cli.haplogrep_contamination.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "haplogrep_closest",
+          "label": "controls.cli.haplogrep_closest.label",
+          "kind": "text",
+          "placeholder": "10",
+          "tooltip": "controls.cli.haplogrep_closest.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
         {
           "id": "run-haplogrep",
           "iconName": "mt-dna",
@@ -771,16 +700,10 @@
               "lineage",
               "mt",
               "--input",
-              "{{bam_path}}"
+              "{{bam_path}}",
+              "--tree-links"
             ],
             "optionalArguments": [
-              [
-                "--haplogrep-path",
-                "{{haplogrep_path}}"
-              ],
-              [
-                "{{lineage_tree_links}}"
-              ],
               [
                 "--outdir",
                 "{{out_dir}}"
@@ -793,16 +716,96 @@
                 "{{haplogrep_contamination}}"
               ],
               [
-                "--haplocheck-path",
-                "{{haplocheck_path}}"
-              ],
-              [
                 "--qc-min-depth",
                 "{{qc_min_depth}}"
+              ],
+              [
+                "--closest",
+                "{{haplogrep_closest}}"
               ]
             ]
           },
           "afterControl": "haplocheck_path"
+        }
+      ]
+    },
+    {
+      "id": "haplogroup-analysis-admixture",
+      "subsection": true,
+      "title": "sections.admixture.calculator.title",
+      "iconName": "ancestry",
+      "textIcon": "🧑‍🤝‍🧑",
+      "controls": [
+        {
+          "id": "admixture_build",
+          "label": "controls.admixture.build.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
+            },
+            {
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
+            },
+            {
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
+            }
+          ],
+          "tooltip": "controls.admixture.build.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "admixture_bootstrap",
+          "label": "controls.admixture.bootstrap.label",
+          "kind": "text",
+          "tooltip": "controls.admixture.bootstrap.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-admixture",
+          "role": "primary",
+          "iconName": "ancestry",
+          "resultCard": true,
+          "title": "actions.admixture.run.title",
+          "advancedTitle": "actions.admixture.run.advancedTitle",
+          "tooltip": "actions.admixture.run.tooltip",
+          "afterControl": "admixture_bootstrap",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "ancestry",
+              "admixture",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--build",
+                "{{admixture_build}}"
+              ],
+              [
+                "--bootstrap",
+                "{{admixture_bootstrap}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
         }
       ]
     },

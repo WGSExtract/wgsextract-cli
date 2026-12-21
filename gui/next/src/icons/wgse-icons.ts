@@ -2,7 +2,7 @@ export const WGSE_ICON_NAMES = [
   "ancestry",
   "chromosome",
   "coverage",
-  "dfasta",
+  "cfasta",
   "fastq",
   "genome",
   "haplogroup",
@@ -60,9 +60,9 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
     case "RAW":
     case "KIT":
       return "microarray";
-    case "DFASTA":
-    case "DFNA":
-      return "dfasta";
+    case "CFASTA":
+    case "CFA":
+      return "cfasta";
     case "HFASTA":
     case "HFNA":
       return "hfasta";
@@ -106,7 +106,7 @@ const slugIcons: Readonly<Record<string, WgseIconName>> = {
   relatedness: "relatives",
   "vcf-quality": "vcf",
   "compare-raw": "microarray",
-  "dfasta-compare": "dfasta",
+  "cfasta-compare": "cfasta",
   "reference-n-counts": "reference-genome",
   gene: "chromosome",
   "file-info": "genome",
@@ -134,8 +134,8 @@ const slugIcons: Readonly<Record<string, WgseIconName>> = {
   "read-subset": "genome",
   "chromosome-set": "chromosome",
   consensus: "genome",
-  "diploid-consensus": "dfasta",
-  "dfasta-phase": "dfasta",
+  "consensus-fasta": "cfasta",
+  "cfasta-phase": "cfasta",
   yfull: "yfull-upload",
   // Lineage
   "y-haplogroup": "haplogroup",

@@ -36,7 +36,7 @@ from wgsextract_cli.core.output_checks import (
     bam_has_reads,
     warn_if_no_reads,
 )
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.region_selection import (
     is_region_file,
@@ -204,17 +204,45 @@ def run_ydna_bam(params: ReadsExtractParams) -> None:
     _published_y(out_bam, "y_bam", selection, bam=out_bam)
 
 
+def _is_variant_input_path(path: str) -> bool:
+    lower = path.lower()
+    return lower.endswith(
+        (
+            ".g.vcf.gz",
+            ".g.vcf.bgz",
+            ".gvcf.gz",
+            ".gvcf.bgz",
+            ".vcf.gz",
+            ".vcf.bgz",
+            ".g.vcf",
+            ".gvcf",
+            ".vcf",
+            ".bcf",
+        )
+    )
+
+
 def run_y_mt_extract(params: ReadsExtractParams) -> None:
     input_path = str(params.input)
-    if is_dfasta_path(input_path):
-        from wgsextract_cli.commands.reads._yfull import y_mt_from_dfasta
+    if is_cfasta_path(input_path):
+        from wgsextract_cli.commands.reads._yfull import y_mt_from_cfasta
 
         outdir = str(
             (params.outdir or Path(input_path).expanduser().absolute().parent)
             .expanduser()
             .absolute()
         )
-        y_mt_from_dfasta(input_path, outdir, ref=params.ref, t2t=params.t2t)
+        y_mt_from_cfasta(input_path, outdir, ref=params.ref, t2t=params.t2t)
+        return
+    if _is_variant_input_path(input_path):
+        from wgsextract_cli.commands.reads._yfull import y_mt_from_gvcf
+
+        outdir = str(
+            (params.outdir or Path(input_path).expanduser().absolute().parent)
+            .expanduser()
+            .absolute()
+        )
+        y_mt_from_gvcf(input_path, outdir, ref=params.ref, t2t=params.t2t)
         return
     base = _setup(params, _SAMTOOLS)
 

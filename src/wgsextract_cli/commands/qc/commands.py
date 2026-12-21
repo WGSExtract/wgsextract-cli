@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 import os
@@ -131,13 +132,20 @@ def run_fastp(params: FastpParams) -> None:
     logging.debug(f"Input file (R1): {str(absolute_path(r1))}")
     if r2:
         logging.debug(f"Input file (R2): {str(absolute_path(r2))}")
+    from wgsextract_cli.core.output_location import reports_dir_for
+
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
-    Path(outdir).mkdir(parents=True, exist_ok=True)
+    outdir_path = Path(outdir)
+    outdir_existed = outdir_path.exists()
+    report_dir = reports_dir_for(outdir)
+    report_dir_existed = report_dir.exists()
+    outdir_path.mkdir(parents=True, exist_ok=True)
+    report_dir.mkdir(parents=True, exist_ok=True)
 
     base_name = fastp_stem(r1, r2)
     out_r1 = str(Path(outdir, f"{base_name}_fp_1.fastq.gz"))
-    out_json = str(Path(outdir, f"{base_name}_fastp.json"))
-    out_html = str(Path(outdir, f"{base_name}_fastp.html"))
+    out_json = str(report_dir / f"{base_name}_fastp.json")
+    out_html = str(report_dir / f"{base_name}_fastp.html")
 
     cmd = [
         "fastp",
@@ -167,8 +175,16 @@ def run_fastp(params: FastpParams) -> None:
                 raise WGSExtractError(
                     f"fastp found no reads in {r1}: is it a FASTQ file?"
                 )
-    except (OSError, subprocess.SubprocessError) as e:
-        raise WGSExtractError(f"fastp failed: {e}") from e
+    except BaseException as e:
+        if not report_dir_existed:
+            with contextlib.suppress(OSError):
+                report_dir.rmdir()
+        if not outdir_existed:
+            with contextlib.suppress(OSError):
+                outdir_path.rmdir()
+        if isinstance(e, (OSError, subprocess.SubprocessError)):
+            raise WGSExtractError(f"fastp failed: {e}") from e
+        raise
     result = current_result()
     result.add_output(out_r1, "trimmed_fastq_r1")
     if r2:
@@ -226,13 +242,16 @@ def run_fastqc(params: FastqcParams) -> None:
     from wgsextract_cli.core.variant_files import verify_paths_exist
 
     verify_paths_exist({"--input": input_path, **({"--r2": r2} if r2 else {})})
+    from wgsextract_cli.core.output_location import reports_dir_for
+
     outdir = (
         fspath(params.outdir)
         if params.outdir
         else str(absolute_path(input_path).parent)
     )
+    report_dir = reports_dir_for(outdir)
     inputs = [input_path, r2] if r2 else [input_path]
-    _check_fastqc_report_collisions(inputs, outdir)
+    _check_fastqc_report_collisions(inputs, str(report_dir))
     multiqc = bool(r2 and params.multiqc)
     tools = ["fastqc", *(["multiqc"] if multiqc else [])]
     verify_dependencies(tools)
@@ -241,19 +260,29 @@ def run_fastqc(params: FastqcParams) -> None:
     threads = get_resource_threads(params.threads)
 
     logging.debug(f"Input file: {str(absolute_path(input_path))}")
-    logging.debug(f"Output directory: {str(absolute_path(outdir))}")
-    Path(outdir).mkdir(parents=True, exist_ok=True)
+    logging.debug(f"Output directory: {str(absolute_path(report_dir))}")
+    outdir_path = Path(outdir)
+    outdir_existed = outdir_path.exists()
+    report_dir_existed = report_dir.exists()
+    report_dir.mkdir(parents=True, exist_ok=True)
 
     if r2:
         current_result().add_input(r2, "fastq_r2")
-    summaries = _fastqc_reports(inputs, outdir, threads)
+    try:
+        summaries = _fastqc_reports(inputs, str(report_dir), threads)
+    except BaseException:
+        if not report_dir_existed:
+            with contextlib.suppress(OSError):
+                report_dir.rmdir()
+        if not outdir_existed:
+            with contextlib.suppress(OSError):
+                outdir_path.rmdir()
+        raise
     current_result().add_metrics(**summaries[0])
     if r2:
         current_result().add_metrics(**{f"r2_{k}": v for k, v in summaries[1].items()})
     if multiqc:
-        _multiqc_report(
-            MultiqcParams(input=Path(outdir), outdir=Path(outdir), force=True)
-        )
+        _multiqc_report(MultiqcParams(input=report_dir, outdir=report_dir, force=True))
 
 
 def _fastqc_reports(
@@ -350,7 +379,9 @@ def _multiqc_metrics(params: MultiqcParams) -> None:
         raise WGSExtractError(
             f"--input must be an existing file or directory: {source}."
         )
-    outdir = (
+    from wgsextract_cli.core.output_location import reports_dir_for
+
+    outdir = reports_dir_for(
         absolute_path(params.outdir)
         if params.outdir
         else (source if source.is_dir() else source.parent)
@@ -406,7 +437,9 @@ def _multiqc_report(params: MultiqcParams) -> int:
         raise WGSExtractError(
             f"--input must be an existing file or directory: {source}."
         )
-    outdir = (
+    from wgsextract_cli.core.output_location import reports_dir_for
+
+    outdir = reports_dir_for(
         absolute_path(params.outdir)
         if params.outdir
         else (source if source.is_dir() else source.parent)

@@ -12,11 +12,31 @@
     changed: (patch: Partial<DesktopSettings>) => void;
     disabled: boolean;
   } = $props();
-  let pending = $state<Exclude<AllowedRootsChange, { action: "apply" }>>();
+  let pending = $state<Exclude<AllowedRootsChange, { action: "apply" } | { action: "set_access_only" }>>();
   let busy = $state(false);
   let applied = $state(false);
   let stillBusy = $state(false);
   let error = $state("");
+
+  async function toggleAccessOnly(accessOnly: boolean) {
+    if (busy || disabled || settings.remote) return;
+    busy = true;
+    error = "";
+    try {
+      const { rootsRestartFailed, ...patch } = await updateAllowedRoots(settings, {
+        action: "set_access_only",
+        accessOnly,
+      });
+      changed(patch);
+      if (rootsRestartFailed) error = t.rootsRestartFailed;
+    } catch (cause) {
+      error = allowedRootsError(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  // Preserve the user's saved access-only preference across UI switches; only the checkbox changes it.
 
   async function pick() {
     busy = true;
@@ -78,6 +98,15 @@
 <div class="utility-field allowed-roots">
   <span>{t.roots}<small>{t.rootsHelp}</small></span>
   <div>
+    <label class="roots-access-only" style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.5rem;">
+      <input
+        type="checkbox"
+        checked={Boolean(settings.allowedRootsAccessOnly)}
+        disabled={busy || disabled || !!settings.remote}
+        onchange={(event) => void toggleAccessOnly(event.currentTarget.checked)}
+      />
+      <span>{t.rootsAccessOnly}</span>
+    </label>
     {#if settings.allowedRoots?.length}
       <ul class="roots-list">
         {#each settings.allowedRoots as folder, index (`${index}:${folder}`)}

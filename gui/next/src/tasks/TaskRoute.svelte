@@ -81,7 +81,7 @@
         {/snippet}
       </LazyView>
     {/key}
-  {:else if kind === "yfull" || kind === "dfasta"}
+  {:else if kind === "yfull" || kind === "cfasta"}
     {#key parsed.path}
       <LazyView loader={GenomeExportView} loadingLabel={text.loading}>
         {#snippet children(GenomeExport)}

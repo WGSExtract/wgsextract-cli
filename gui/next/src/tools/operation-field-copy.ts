@@ -143,7 +143,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "report/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
     "microarray/make": ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
     ...forOps(
-      ["consensus/dfasta", "consensus/hfasta"],
+      ["consensus/cfasta", "consensus/hfasta"],
       ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"]
     ),
   },
@@ -213,7 +213,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "lineage/y-private",
         "lookup/variant",
         "microarray/make",
-        "consensus/dfasta",
+        "consensus/cfasta",
         "consensus/hfasta",
         "report/make",
         "annotate/chain",

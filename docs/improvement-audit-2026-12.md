@@ -123,7 +123,7 @@ Correctness and duplication, S, read.
   `commands/_lineage/ydna.py:203`, `commands/_lineage/ystr.py:105`.
 - Checked in sibling commands: `commands/ancestry/roh.py:133-140`,
   `commands/_lineage/yprivate.py:134-146`,
-  `core/raw/dfasta_ancestry.py:60-64`.
+  `core/raw/cfasta_ancestry.py:60-64`.
 - The chrY-length-to-build table exists three times with different conflict
   rules: `commands/_extract_poz.py:11`, `ydna/ystr/analysis.py:25`,
   `core/mygenomes/facts.py:36`.
@@ -178,7 +178,7 @@ Performance, S to M, read (measured).
 Correctness, S to M, read. The template bug needs its own regression test.
 
 - Tables: `core/sample_ploidy.py:296`, `core/microarray/raw_parse.py:68`,
-  `core/raw/dfasta_info.py:77`, `core/microarray/templates.py:88`,
+  `core/raw/cfasta_info.py:77`, `core/microarray/templates.py:88`,
   `core/sex_inference.py:16`, `core/ref_library/processing.py:106`.
 - Reported bug: `core/microarray/templates.py:936-942` passes the template's
   own-build position to `_haploid_letter`, which tests it against GRCh37

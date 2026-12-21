@@ -1289,8 +1289,8 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const browser = await launchBrowser(t);
-    // Generating dFASTA now opens the guided page; converting dFASTA to gVCF still uses the full tool form.
-    const dfastaToolHref = toolTaskHref("diploid-consensus", { op: "consensus/to-gvcf" });
+    // Generating cFASTA now opens the guided page; converting cFASTA to gVCF still uses the full tool form.
+    const cfastaToolHref = toolTaskHref("consensus-fasta", { op: "consensus/to-gvcf" });
     const iconGroups = [
       [
         [
@@ -1342,17 +1342,17 @@ test(
         await fastqLink.waitFor();
         assert.equal(await fastqLink.locator("svg").count(), 0);
 
-        await page.goto(`${url}${dfastaToolHref}`);
+        await page.goto(`${url}${cfastaToolHref}`);
         await parts.waitFor();
         assert.equal(
           await parts
-            .getByRole("link", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
-            .locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]')
+            .getByRole("link", { name: "Generate cFASTA (consensus FASTA, .cfa)", exact: true })
+            .locator('svg[data-wgse-icon="cfasta"][aria-hidden="true"]')
             .count(),
           1,
-          "Tool Generate dFASTA (diploid consensus FASTA, .dfna) should render dfasta"
+          "Tool Generate cFASTA (consensus FASTA, .cfa) should render cfasta"
         );
-        const activeIcon = parts.locator('[aria-current="page"] svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
+        const activeIcon = parts.locator('[aria-current="page"] svg[data-wgse-icon="cfasta"][aria-hidden="true"]');
         await activeIcon.waitFor();
         const iconState = await activeIcon.evaluate((svg) => {
           const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];

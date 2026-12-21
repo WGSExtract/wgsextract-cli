@@ -15,7 +15,7 @@ func TestOpenDirNoFollowReadDirAndMetaWindows(t *testing.T) {
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	samplePath := filepath.Join(personDir, "alice.dfna")
+	samplePath := filepath.Join(personDir, "alice.cfa")
 	const wantContent = ">chr1\nACGT\n"
 	if err := os.WriteFile(samplePath, []byte(wantContent), 0o644); err != nil {
 		t.Fatalf("write sample: %v", err)
@@ -57,17 +57,17 @@ func TestOpenDirNoFollowReadDirAndMetaWindows(t *testing.T) {
 		t.Fatalf("unexpected childMeta: %+v", childMeta)
 	}
 
-	fileMeta, err := StatChildNoFollow(childFD, "alice.dfna")
+	fileMeta, err := StatChildNoFollow(childFD, "alice.cfa")
 	if err != nil {
-		t.Fatalf("StatChildNoFollow(alice.dfna): %v", err)
+		t.Fatalf("StatChildNoFollow(alice.cfa): %v", err)
 	}
 	if !fileMeta.IsRegular || fileMeta.IsDir || fileMeta.IsSymlink {
 		t.Fatalf("unexpected fileMeta: %+v", fileMeta)
 	}
 
-	f, err := OpenChildFileNoFollow(childFD, "alice.dfna", false)
+	f, err := OpenChildFileNoFollow(childFD, "alice.cfa", false)
 	if err != nil {
-		t.Fatalf("OpenChildFileNoFollow(alice.dfna): %v", err)
+		t.Fatalf("OpenChildFileNoFollow(alice.cfa): %v", err)
 	}
 	defer f.Close()
 

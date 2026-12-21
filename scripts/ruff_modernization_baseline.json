@@ -150,9 +150,6 @@
   "src/wgsextract_cli/core/pinned_folder.py": {
     "UP043": 1
   },
-  "src/wgsextract_cli/core/raw/dfasta_targets.py": {
-    "UP047": 1
-  },
   "src/wgsextract_cli/core/ref_library/segmented.py": {
     "UP017": 1
   },

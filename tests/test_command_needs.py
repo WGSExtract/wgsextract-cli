@@ -91,7 +91,7 @@ def _preflight(path: str) -> set[str]:
     if not checks_alignment_input(path):
         return set()
     has_non_alignment = any(
-        re.search(r"(--input|-i) \S+\.(fastq|fq|vcf|gvcf|bcf|dfna)\b", ex)
+        re.search(r"(--input|-i) \S+\.(fastq|fq|vcf|gvcf|bcf|cfa)\b", ex)
         for ex in examples
     )
     alignment = any(re.search(r"(--input|-i) \S+\.(bam|cram)\b", ex) for ex in examples)

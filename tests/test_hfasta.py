@@ -12,7 +12,7 @@ from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.consensus import (
-    ConsensusDfastaParams,
+    ConsensusCfastaParams,
     ConsensusHfastaParams,
 )
 from wgsextract_cli.api._specs.inspect import InspectParams
@@ -23,11 +23,11 @@ from wgsextract_cli.core.input_kinds import detect_input_kind, input_kind
 from wgsextract_cli.core.mygenomes.facts import file_facts
 from wgsextract_cli.core.mygenomes.files import classify
 from wgsextract_cli.core.raw._io import detect_format_tags, query_vcf_records
-from wgsextract_cli.core.raw.diploid_codes import HAPLOID_FASTA_FORMAT_VERSION
-from wgsextract_cli.core.raw.gvcf_to_hfasta import dfasta_to_haploid_fasta
+from wgsextract_cli.core.raw.consensus_codes import HAPLOID_FASTA_FORMAT_VERSION
+from wgsextract_cli.core.raw.gvcf_to_hfasta import cfasta_to_haploid_fasta
 from wgsextract_cli.core.raw.reader import (
-    DiploidFastaReader,
-    is_dfasta_header,
+    ConsensusFastaReader,
+    is_cfasta_header,
     is_hfasta_header,
     is_hfasta_path,
 )
@@ -122,7 +122,7 @@ def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
     assert res.metrics["unread_bases"] == 7  # 6 uncalled tail + 1 masked het
     assert any(w.code == "haploid_het_calls_resolved" for w in res.warnings)
 
-    with DiploidFastaReader(hfna) as reader:
+    with ConsensusFastaReader(hfna) as reader:
         assert reader.indexed is True
         assert reader.metadata["format"] == HAPLOID_FASTA_FORMAT_VERSION
         assert reader.metadata["assembly_type"] == "haploid"
@@ -146,7 +146,7 @@ def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
             input=gvcf, target="mt", ref=ref, outdir=out_alt, het_policy="alt"
         )
     )
-    with DiploidFastaReader(out_alt / "ada_chrM.hfna.gz") as reader_alt:
+    with ConsensusFastaReader(out_alt / "ada_chrM.hfna.gz") as reader_alt:
         alt_seq = reader_alt.fetch_region("chrM", 1, len(chrm_ref)).sequence
         assert alt_seq[17] == "T"
 
@@ -223,7 +223,7 @@ def test_consensus_hfasta_chry_from_bam_with_indels(tmp_path: Path) -> None:
     unread = res.metrics["unread_bases"]
     assert isinstance(unread, int) and unread > 0
 
-    with DiploidFastaReader(hfna) as reader:
+    with ConsensusFastaReader(hfna) as reader:
         assert reader.metadata["target"] == "chrY"
         assert reader.metadata["caller"] == "bcftools"
         sliced = reader.fetch_region("chrY", 1, len(chry_ref), include_insertions=True)
@@ -237,12 +237,12 @@ def test_consensus_hfasta_chry_from_bam_with_indels(tmp_path: Path) -> None:
 
 @needs_htslib
 def test_consensus_hfasta_female_chry_safeguard_and_warning(tmp_path: Path) -> None:
-    # Female dFASTA: heterozygous non-PAR chrX + all-N chrY.
+    # Female cFASTA: heterozygous non-PAR chrX + all-N chrY.
     x_seq = "ACGT" * 250
     x_seq = "R" + x_seq[1:500] + "Y" + x_seq[501:]
     y_seq = "N" * 500
-    dfna = tmp_path / "female.dfna"
-    dfna.write_text(
+    cfa = tmp_path / "female.cfa"
+    cfa.write_text(
         f">chrX [LN={len(x_seq)}] [format=wgse-diploid-fasta/1] [assembly_type=diploid] [name=Jane] [reference=hs38]\n"
         f"{x_seq}\n"
         f">chrY [LN={len(y_seq)}]\n"
@@ -250,23 +250,23 @@ def test_consensus_hfasta_female_chry_safeguard_and_warning(tmp_path: Path) -> N
         encoding="ascii",
         newline="\n",
     )
-    run_command(["samtools", "faidx", str(dfna)], capture_output=True)
+    run_command(["samtools", "faidx", str(cfa)], capture_output=True)
 
     out_dir = tmp_path / "female_y"
     res = api.consensus.hfasta(
-        ConsensusHfastaParams(input=dfna, target="y", outdir=out_dir)
+        ConsensusHfastaParams(input=cfa, target="y", outdir=out_dir)
     )
     assert res.exit_code == 0
     assert res.metrics["called_bases"] == 0
     assert res.metrics["unread_bases"] == len(y_seq)
     warn_codes = {w.code for w in res.warnings}
     assert "chry_no_called_bases" in warn_codes
-    with DiploidFastaReader(out_dir / "female_chrY.hfna.gz") as reader:
+    with ConsensusFastaReader(out_dir / "female_chrY.hfna.gz") as reader:
         assert reader.fetch_region("chrY", 1, len(y_seq)).sequence == "N" * len(y_seq)
 
 
 @needs_htslib
-def test_consensus_hfasta_from_dfasta_plain_no_compress(tmp_path: Path) -> None:
+def test_consensus_hfasta_from_cfasta_plain_no_compress(tmp_path: Path) -> None:
     chrm_ref = "GATCACAGGTCTATCACCCT"
     ref = _write_ref(tmp_path / "hs38.fa", {"chrM": chrm_ref})
     body = (
@@ -275,13 +275,13 @@ def test_consensus_hfasta_from_dfasta_plain_no_compress(tmp_path: Path) -> None:
         "chrM\t8\t.\tG\tGAA\t50\tPASS\t.\tGT:DP:GQ\t1/1:30:50\n"
     )
     gvcf = _write_gvcf(tmp_path / "s.g.vcf.gz", body, {"chrM": len(chrm_ref)})
-    dfna_dir = tmp_path / "dfna"
-    api.consensus.dfasta(ConsensusDfastaParams(input=gvcf, ref=ref, outdir=dfna_dir))
+    cfa_dir = tmp_path / "cfa"
+    api.consensus.cfasta(ConsensusCfastaParams(input=gvcf, ref=ref, outdir=cfa_dir))
 
     hfna_dir = tmp_path / "hfna"
     res = api.consensus.hfasta(
         ConsensusHfastaParams(
-            input=dfna_dir / "s.dfna.gz",
+            input=cfa_dir / "s.cfa.gz",
             target="mt",
             compress=False,
             outdir=hfna_dir,
@@ -292,7 +292,7 @@ def test_consensus_hfasta_from_dfasta_plain_no_compress(tmp_path: Path) -> None:
     assert plain.is_file()
     assert Path(f"{plain}.fai").is_file()
     assert not Path(f"{plain}.gzi").exists()
-    with DiploidFastaReader(plain) as reader:
+    with ConsensusFastaReader(plain) as reader:
         sliced = reader.fetch_region("chrM", 1, len(chrm_ref), include_insertions=True)
         assert sliced.sequence[2] == "C"
         assert sliced.sequence[7] == "g"
@@ -306,11 +306,11 @@ def test_hfasta_recognition_and_strict_integrity_check(tmp_path: Path) -> None:
 
     assert is_hfasta_path(hfna_gz) is True
     assert is_hfasta_header(header) is True
-    assert is_dfasta_header(header) is False
+    assert is_cfasta_header(header) is False
     # Phased .hfna header (wgse-diploid-fasta/1 + assembly_type=haploid) is also hFASTA!
     phased_hdr = ">chr1 [format=wgse-diploid-fasta/1] [assembly_type=haploid] [haplotype=maternal] [LN=4]"
     assert is_hfasta_header(phased_hdr) is True
-    assert is_dfasta_header(phased_hdr) is False
+    assert is_cfasta_header(phased_hdr) is False
 
     assert input_kind(hfna_gz) == "hfasta"
     assert detect_input_kind(hfna_gz) == "hfasta"
@@ -404,8 +404,8 @@ def test_consensus_hfasta_conflicting_insertions_deterministic_both_orders(
     assert any(w.code == "conflicting_insertion_dropped" for w in res_ba.warnings)
 
     with (
-        DiploidFastaReader(tmp_path / "ab" / "ab_chrM.hfna.gz") as r_ab,
-        DiploidFastaReader(tmp_path / "ba" / "ba_chrM.hfna.gz") as r_ba,
+        ConsensusFastaReader(tmp_path / "ab" / "ab_chrM.hfna.gz") as r_ab,
+        ConsensusFastaReader(tmp_path / "ba" / "ba_chrM.hfna.gz") as r_ba,
     ):
         s_ab = r_ab.fetch_region("chrM", 1, len(chrm_ref), include_insertions=True)
         s_ba = r_ba.fetch_region("chrM", 1, len(chrm_ref), include_insertions=True)
@@ -416,7 +416,7 @@ def test_consensus_hfasta_conflicting_insertions_deterministic_both_orders(
 
 
 @needs_htslib
-def test_dfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
+def test_cfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
     tmp_path: Path,
 ) -> None:
     # Ref positions (1-based):
@@ -431,8 +431,8 @@ def test_dfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
     # pos 5: 'm' (A/C) + ins H with [anchor_alleles=A,CG] over ref A -> ALT is 'CG' ('c' + 'G')
     # pos 6: 'm' (A/C) + ins H with [anchor_alleles=AG,C] over ref C -> ALT is 'AG' ('a' + 'G')
     # pos 7: 'm' (A/C) + ins H with [anchor_alleles=AG,C] over ref A -> 1/2 must pick real source allele ('AG'), never fabricated 'CG'
-    dfna = tmp_path / "het_indels.dfna"
-    dfna.write_text(
+    cfa = tmp_path / "het_indels.cfa"
+    cfa.write_text(
         ">chrM [LN=10] [format=wgse-diploid-fasta/1] [assembly_type=diploid] [name=S1]\n"
         "BDBammmGTG\n"
         ">chrM_4 [LN=2] [anchor=chrM:4] [alleles=AT,GC]\n"
@@ -446,17 +446,17 @@ def test_dfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
         encoding="ascii",
         newline="\n",
     )
-    run_command(["samtools", "faidx", str(dfna)], capture_output=True)
+    run_command(["samtools", "faidx", str(cfa)], capture_output=True)
 
     # het_policy="alt" with reference FASTA
     alt_buf = io.StringIO()
-    dfasta_to_haploid_fasta(
-        dfna, alt_buf, target="mt", ref_path=str(ref), het_policy="alt"
+    cfasta_to_haploid_fasta(
+        cfa, alt_buf, target="mt", ref_path=str(ref), het_policy="alt"
     )
     alt_hfna = tmp_path / "alt.hfna"
     alt_hfna.write_text(alt_buf.getvalue(), encoding="ascii", newline="\n")
     run_command(["samtools", "faidx", str(alt_hfna)], capture_output=True)
-    with DiploidFastaReader(alt_hfna) as reader:
+    with ConsensusFastaReader(alt_hfna) as reader:
         sliced = reader.fetch_region("chrM", 1, len(chrm_ref), include_insertions=True)
         assert sliced.sequence[0] == "-"  # B over ref A -> deletion
         assert sliced.sequence[1] == "-"  # D over ref C -> deletion
@@ -477,13 +477,13 @@ def test_dfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
 
     # het_policy="alt" WITHOUT reference FASTA masks reference-dependent het calls to N
     noref_buf = io.StringIO()
-    dfasta_to_haploid_fasta(
-        dfna, noref_buf, target="mt", ref_path=None, het_policy="alt"
+    cfasta_to_haploid_fasta(
+        cfa, noref_buf, target="mt", ref_path=None, het_policy="alt"
     )
     noref_hfna = tmp_path / "noref.hfna"
     noref_hfna.write_text(noref_buf.getvalue(), encoding="ascii", newline="\n")
     run_command(["samtools", "faidx", str(noref_hfna)], capture_output=True)
-    with DiploidFastaReader(noref_hfna) as reader:
+    with ConsensusFastaReader(noref_hfna) as reader:
         sliced_nr = reader.fetch_region(
             "chrM", 1, len(chrm_ref), include_insertions=True
         )
@@ -495,11 +495,11 @@ def test_dfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
 
     # het_policy="n" masks all het sites including BDHV, alleles, and anchor_alleles
     n_buf = io.StringIO()
-    dfasta_to_haploid_fasta(dfna, n_buf, target="mt", ref_path=str(ref), het_policy="n")
+    cfasta_to_haploid_fasta(cfa, n_buf, target="mt", ref_path=str(ref), het_policy="n")
     n_hfna = tmp_path / "n.hfna"
     n_hfna.write_text(n_buf.getvalue(), encoding="ascii", newline="\n")
     run_command(["samtools", "faidx", str(n_hfna)], capture_output=True)
-    with DiploidFastaReader(n_hfna) as reader:
+    with ConsensusFastaReader(n_hfna) as reader:
         sliced_n = reader.fetch_region(
             "chrM", 1, len(chrm_ref), include_insertions=True
         )
@@ -563,7 +563,7 @@ def test_consensus_hfasta_multisample_alignment_subsets_selected_sample(
     )
     assert res_a.exit_code == 0
     assert res_a.metrics["sample"] == "SampleA"
-    with DiploidFastaReader(out_a / "cohort_chrY.hfna.gz") as reader_a:
+    with ConsensusFastaReader(out_a / "cohort_chrY.hfna.gz") as reader_a:
         got_a = reader_a.fetch_region("chrY", 1, len(chry_ref)).sequence
         assert got_a[10] == "A"
         assert got_a[20] == chry_ref[20]
@@ -577,7 +577,7 @@ def test_consensus_hfasta_multisample_alignment_subsets_selected_sample(
     )
     assert res_b.exit_code == 0
     assert res_b.metrics["sample"] == "SampleB"
-    with DiploidFastaReader(out_b / "cohort_chrY.hfna.gz") as reader_b:
+    with ConsensusFastaReader(out_b / "cohort_chrY.hfna.gz") as reader_b:
         got_b = reader_b.fetch_region("chrY", 1, len(chry_ref)).sequence
         assert got_b[10] == chry_ref[10]
         assert got_b[20] == "G"
@@ -890,8 +890,8 @@ def test_consensus_hfasta_multisample_alignment_isolates_mpileup_from_high_depth
     assert mpileup_sample_filters == [["SampleA"]]
 
     with (
-        DiploidFastaReader(solo_dir / "solo_chrY.hfna.gz") as r_solo,
-        DiploidFastaReader(cohort_dir / "high_depth_cohort_chrY.hfna.gz") as r_cohort,
+        ConsensusFastaReader(solo_dir / "solo_chrY.hfna.gz") as r_solo,
+        ConsensusFastaReader(cohort_dir / "high_depth_cohort_chrY.hfna.gz") as r_cohort,
     ):
         s_solo = r_solo.fetch_region("chrY", 1, len(chry_ref), include_insertions=True)
         s_cohort = r_cohort.fetch_region(

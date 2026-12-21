@@ -7,7 +7,7 @@ import type { Params } from "../tools/schema.ts";
 
 export const entrySlugs = new Set(["call-variants", "deepvariant", "gatk", "clair3"]);
 
-export const columns = ["snp", "indel", "small", "sv", "cnv"] as const;
+export const columns = ["snp", "indel", "small", "cnv", "sv"] as const;
 type VariantType = (typeof columns)[number];
 type Cell = { id: string; op: string; type: VariantType; options?: Params };
 type Caller = { name: string; gpu?: boolean; cells: Cell[] };
@@ -52,8 +52,8 @@ export const callers: Caller[] = [
   {
     name: "Delly",
     cells: [
-      { id: "delly-sv", op: "call/sv", type: "sv", options: { caller: "delly" } },
       { id: "delly-cnv", op: "call/cnv", type: "cnv" },
+      { id: "delly-sv", op: "call/sv", type: "sv", options: { caller: "delly" } },
     ],
   },
   { name: "Sniffles", cells: [{ id: "sniffles", op: "call/sv", type: "sv", options: { caller: "sniffles" } }] },
@@ -64,10 +64,18 @@ const variantTypeKeys = {
   snp: "next.callers.type.snp",
   indel: "next.callers.type.indel",
   small: "next.callers.type.small",
-  sv: "next.callers.type.sv",
   cnv: "next.callers.type.cnv",
+  sv: "next.callers.type.sv",
+};
+const variantTypeTooltipKeys = {
+  snp: "next.callers.type.snp.tooltip",
+  indel: "next.callers.type.indel.tooltip",
+  small: "next.callers.type.small.tooltip",
+  cnv: "next.callers.type.cnv.tooltip",
+  sv: "next.callers.type.sv.tooltip",
 };
 export const variantType = (type: VariantType) => message(variantTypeKeys[type]);
+export const variantTypeTooltip = (type: VariantType) => message(variantTypeTooltipKeys[type]);
 export const cellLabel = (caller: Caller, cell: Cell) => `${caller.name} · ${variantType(cell.type)}`;
 
 export interface Candidate {

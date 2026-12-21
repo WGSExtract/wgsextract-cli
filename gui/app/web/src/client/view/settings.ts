@@ -1,4 +1,5 @@
 import { escapeAttribute, escapeHTML } from "../dom.js";
+import { allowedFoldersState, ensureAllowedFoldersLoaded } from "../allowed-folders.js";
 import { renderIcon, renderIconTitle } from "../model.js";
 import { state } from "../state.js";
 import { desktopText } from "../desktop-text.js";
@@ -60,6 +61,57 @@ export function syncStorageSummaryInDOM() {
       badge.hidden = true;
     }
   }
+}
+
+export function renderAllowedFoldersSection() {
+  ensureAllowedFoldersLoaded();
+  const af = allowedFoldersState();
+  const title = desktopText("desktop.allowedFolders.title");
+  const help = desktopText("desktop.allowedFolders.help");
+  const addLabel = desktopText("desktop.allowedFolders.add");
+  const removeLabel = desktopText("desktop.allowedFolders.remove");
+  const applyLabel = desktopText("desktop.allowedFolders.apply");
+  let body: string;
+  if (af.loading && !af.loaded) {
+    body = `<p class="muted">${escapeHTML(desktopText("desktop.allowedFolders.loading"))}</p>`;
+  } else if (!af.allowedRoots.length) {
+    body = `<p class="muted">${escapeHTML(desktopText("desktop.allowedFolders.empty"))}</p>`;
+  } else {
+    body = `<ul class="allowed-folders-list" style="list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px;">${af.allowedRoots
+      .map((folder, index) => {
+        const label = af.allowedRootLabels[index] || folder;
+        return `<li style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border:1px solid var(--border,#d8dee6);border-radius:6px;">
+          <span title="${escapeAttribute(folder)}" style="word-break:break-all;font-family:var(--mono,monospace);font-size:12px;">${escapeHTML(label)}</span>
+          <button type="button" class="action-button secondary" data-allow-folder-remove="${escapeAttribute(folder)}"${af.busy ? " disabled" : ""}>${escapeHTML(removeLabel)}</button>
+        </li>`;
+      })
+      .join("")}</ul>`;
+  }
+  const restartNote = af.rootsRestartRequired
+    ? `<p class="muted" style="margin-top:8px;">${escapeHTML(desktopText("desktop.allowedFolders.restartNote"))} <button type="button" class="action-button primary" data-allow-folder-apply${af.busy ? " disabled" : ""}>${escapeHTML(applyLabel)}</button></p>`
+    : "";
+  const errorLine = af.error
+    ? `<p class="error-text" style="margin-top:8px;">${escapeHTML(af.error)}</p>`
+    : "";
+  const accessOnlyLabel = desktopText("desktop.allowedFolders.accessOnly");
+  const accessOnlyRow = `<label style="display:flex;align-items:center;gap:8px;margin:8px 0 4px;font-size:13px;"><input type="checkbox" checked disabled><span>${escapeHTML(accessOnlyLabel)}</span></label>`;
+  return `
+    <section class="card allowed-folders-card">
+      <div class="setup-status-header">
+        <div>
+          <h3>${renderIconTitle(title, "folder", undefined, "📁")}</h3>
+          <p class="muted">${escapeHTML(help)}</p>
+        </div>
+        <div class="setup-actions">
+          <button type="button" class="action-button primary" data-allow-folder-add${af.busy ? " disabled" : ""}>${renderIcon("folder", undefined, "📁")}${escapeHTML(addLabel)}</button>
+        </div>
+      </div>
+      ${accessOnlyRow}
+      ${body}
+      ${restartNote}
+      ${errorLine}
+    </section>
+  `;
 }
 
 export function renderSettingsStorageSection() {

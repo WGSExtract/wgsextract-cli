@@ -70,9 +70,9 @@ func TestRemoteHTTPResponseRedactsEmbeddedPathsExclusionsAndNativeOnlyKeys(t *te
 	if err := os.WriteFile(filepath.Join(aliceDir, "excluded_secret.bam"), bamBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// dFASTA with embedded Unix path in caller and Windows path in reference.
-	dfnaContent := ">chr1 [LN=248956422] [reference=C:\\Refs\\private\\hs38.fa] [caller=/opt/custom/bin/caller]\nACGT\n"
-	if err := os.WriteFile(filepath.Join(aliceDir, "custom.dfna"), []byte(dfnaContent), 0o644); err != nil {
+	// cFASTA with embedded Unix path in caller and Windows path in reference.
+	cfaContent := ">chr1 [LN=248956422] [reference=C:\\Refs\\private\\hs38.fa] [caller=/opt/custom/bin/caller]\nACGT\n"
+	if err := os.WriteFile(filepath.Join(aliceDir, "custom.cfa"), []byte(cfaContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Compute wgse-fp1 for alice.bam so wgsextract.sample.toml facts apply!

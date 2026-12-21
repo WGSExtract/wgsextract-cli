@@ -1,9 +1,11 @@
-"""Indexed random-access and streaming reader for diploid consensus FASTA (``.dfna``).
+"""Indexed random-access and streaming reader for consensus FASTA (``.cfa`` / ``.bfa``).
 
-Supports plain ``.dfna`` (with ``.fai``) and BGZF-compressed ``.dfna.gz`` /
-``.dfna.bgz`` (with ``.fai`` + ``.gzi``) natively in pure Python across Linux,
-macOS, and Windows with no subprocess overhead per query, while also exposing a
-streaming ``iter_contigs()`` path that works on unindexed files.
+Supports plain ``.cfa`` (with ``.fai``), BGZF-compressed ``.cfa.gz`` /
+``.cfa.bgz`` (with ``.fai`` + ``.gzi``), and binary ``.bfa`` / ``.bfa.gz``
+(with embedded seekable ``BFAI`` index footer) natively in pure Python across
+Linux, macOS, and Windows with no subprocess overhead per query, while also
+exposing streaming ``iter_contigs()`` and ``iter_binary_contigs()`` paths that
+work on unindexed files.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from bisect import bisect_right
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 
 from wgsextract_cli.core.bgzf import is_bgzf_stream
 from wgsextract_cli.core.builds import (
@@ -31,20 +33,39 @@ from ._io import (
     build_insertion_contig,
     iter_main_sequences,
     parse_region_spec,
-    peek_dfna_header,
+    peek_cfa_header,
     scan_insertions_and_metadata,
 )
-from .diploid_codes import (
+from .bfa import (
+    BfaContigIndex,
+    decode_bfa_to_ascii,
+    encode_ascii_to_bfa,
+    is_bfa_file,
+    iter_bfa_file,
+    read_bfa_footer,
+)
+from .consensus_codes import (
     DELETION_CHARS,
     HET_DELETION_CODES,
     INSERTION_FLAG_LOWER,
     FastaHeader,
-    decode_diploid_base,
+    decode_consensus_base,
     parse_fasta_header,
     parse_insertion_anchor,
+    strip_insertion_flag,
 )
 
-DFASTA_SUFFIXES: tuple[str, ...] = (".dfna", ".dfna.gz", ".dfna.bgz")
+if TYPE_CHECKING:
+    import numpy as np
+
+CFASTA_SUFFIXES: tuple[str, ...] = (
+    ".cfa",
+    ".cfa.gz",
+    ".cfa.bgz",
+    ".bfa",
+    ".bfa.gz",
+    ".bfa.bgz",
+)
 HFASTA_SUFFIXES: tuple[str, ...] = (".hfna", ".hfna.gz", ".hfna.bgz")
 _GZI_READ_CHUNK = 65_536
 _HEADER_LOOKBACK = 4096
@@ -52,9 +73,9 @@ _DEFAULT_MERGE_GAP = 65_536
 _DEFAULT_MAX_SPAN = 1_048_576
 
 
-def is_dfasta_path(path: str | Path) -> bool:
-    """Whether ``path`` carries a diploid consensus FASTA suffix."""
-    return str(path).lower().endswith(DFASTA_SUFFIXES)
+def is_cfasta_path(path: str | Path) -> bool:
+    """Whether ``path`` carries a consensus FASTA (``.cfa`` / ``.bfa``) suffix."""
+    return str(path).lower().endswith(CFASTA_SUFFIXES)
 
 
 def is_hfasta_path(path: str | Path) -> bool:
@@ -63,8 +84,8 @@ def is_hfasta_path(path: str | Path) -> bool:
 
 
 def is_consensus_fasta_path(path: str | Path) -> bool:
-    """Whether ``path`` carries a ``.dfna`` or ``.hfna`` consensus FASTA suffix."""
-    return is_dfasta_path(path) or is_hfasta_path(path)
+    """Whether ``path`` carries a ``.cfa``/``.bfa`` or ``.hfna`` consensus FASTA suffix."""
+    return is_cfasta_path(path) or is_hfasta_path(path)
 
 
 def is_hfasta_header(header: FastaHeader | str | None) -> bool:
@@ -78,44 +99,46 @@ def is_hfasta_header(header: FastaHeader | str | None) -> bool:
     return parsed.modifiers.get("assembly_type", "").lower() == "haploid"
 
 
-def is_dfasta_header(header: FastaHeader | str | None) -> bool:
-    """Whether a parsed header (or raw ``>`` line) declares the ``.dfna`` format."""
+def is_cfasta_header(header: FastaHeader | str | None) -> bool:
+    """Whether a parsed header (or raw ``>`` line) declares the ``.cfa`` / ``.bfa`` format."""
     if header is None:
         return False
     parsed = parse_fasta_header(header) if isinstance(header, str) else header
     if is_hfasta_header(parsed):
         return False
     fmt = parsed.modifiers.get("format", "")
-    if fmt.startswith("wgse-diploid-fasta/"):
+    if fmt.startswith(("wgse-consensus-fasta/", "wgse-consensus-fasta/")):
         return True
     return parsed.modifiers.get("assembly_type", "").lower() == "diploid"
 
 
-def is_dfasta_file(path: str | Path) -> bool:
-    """Recognize a ``.dfna`` file by suffix or first-line diploid header tags."""
-    if is_dfasta_path(path):
+def is_cfasta_file(path: str | Path) -> bool:
+    """Recognize a ``.cfa`` / ``.bfa`` file by suffix, magic, or first-line header tags."""
+    if is_cfasta_path(path):
         return True
     if is_hfasta_path(path):
         return False
     target = Path(path)
     if not target.is_file():
         return False
-    return is_dfasta_header(peek_dfna_header(target))
+    if is_bfa_file(target):
+        return True
+    return is_cfasta_header(peek_cfa_header(target))
 
 
 def is_hfasta_file(path: str | Path) -> bool:
     """Recognize a ``.hfna`` file by suffix or first-line haploid header tags."""
     if is_hfasta_path(path):
         return True
-    if is_dfasta_path(path):
+    if is_cfasta_path(path):
         return False
     target = Path(path)
     if not target.is_file():
         return False
-    return is_hfasta_header(peek_dfna_header(target))
+    return is_hfasta_header(peek_cfa_header(target))
 
 
-def infer_dfasta_build(
+def infer_cfasta_build(
     metadata: dict[str, str], contig_lengths: dict[str, int] | None = None
 ) -> str | None:
     """Infer genome build (e.g. ``hg38``, ``hg19``, ``t2t``) from header + contigs."""
@@ -168,7 +191,7 @@ class SiteCall:
 
     @property
     def upper_code(self) -> str:
-        return self.code.upper()
+        return strip_insertion_flag(self.code)
 
     @property
     def is_unread(self) -> bool:
@@ -213,7 +236,7 @@ class RegionSlice:
             chrom=self.chrom,
             pos=pos1,
             code=ch,
-            alleles=decode_diploid_base(ch),
+            alleles=decode_consensus_base(ch),
             has_insertion=has_ins,
             insertion=self.insertions.get(pos1) if has_ins else None,
         )
@@ -372,40 +395,57 @@ def _split_fai_contigs(
     return main, insertions
 
 
-class DiploidFastaReader:
-    """Indexed random-access and streaming reader for ``.dfna`` / ``.dfna.gz``."""
+class ConsensusFastaReader:
+    """Indexed random-access and streaming reader for ``.cfa`` / ``.cfa.gz`` / ``.bfa``."""
 
     def __init__(self, path: str | Path, *, reference: bool = False) -> None:
         self.path = Path(path)
         self._sample = not reference
         if not self.path.is_file():
-            raise WGSExtractError(f"Diploid consensus FASTA not found: {self.path}")
+            raise WGSExtractError(f"Consensus FASTA not found: {self.path}")
 
         self._gzi_path = Path(f"{self.path}.gzi")
+        self.is_binary = is_bfa_file(self.path, sample=self._sample)
+        self._bfa_entries: dict[str, BfaContigIndex] = {}
+
         with (
             fasta_body_read(self.path, sample=self._sample),
             self.path.open("rb") as probe,
         ):
             self.compressed = probe.read(2) == b"\x1f\x8b"
             has_bgzf_index = False
-            if self.compressed and self._gzi_path.is_file():
+            if self.is_binary and not self.compressed:
+                self._bfa_entries = read_bfa_footer(probe)
+            elif self.compressed and self._gzi_path.is_file():
                 probe.seek(0)
                 has_bgzf_index = is_bgzf_stream(probe)
 
-        self.header = peek_dfna_header(self.path, sample=self._sample)
+        self.header = peek_cfa_header(self.path, sample=self._sample)
         self.metadata: dict[str, str] = (
             dict(self.header.modifiers) if self.header is not None else {}
         )
 
         self._fai_path = Path(f"{self.path}.fai")
-        self.fai_entries: dict[str, FaiEntry] = (
-            parse_fai(self._fai_path) if self._fai_path.is_file() else {}
-        )
+        if self.is_binary:
+            self.fai_entries = {
+                name: FaiEntry(
+                    name=name,
+                    length=entry.length,
+                    offset=entry.seq_offset,
+                    line_bases=max(1, entry.length),
+                    line_bytes=max(1, entry.length),
+                )
+                for name, entry in self._bfa_entries.items()
+            }
+        else:
+            self.fai_entries = (
+                parse_fai(self._fai_path) if self._fai_path.is_file() else {}
+            )
         self.main_contigs, self.insertion_index = _split_fai_contigs(self.fai_entries)
         self._gzi = _GziIndex.load(self._gzi_path) if has_bgzf_index else None
         self._fh: BinaryIO | None = None
 
-    def __enter__(self) -> DiploidFastaReader:
+    def __enter__(self) -> ConsensusFastaReader:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -418,7 +458,9 @@ class DiploidFastaReader:
 
     @property
     def indexed(self) -> bool:
-        """Whether O(1) random-access indexes (``.fai``, plus ``.gzi`` if BGZF) exist."""
+        """Whether O(1) random-access indexes exist (``.fai``/``.gzi`` or ``.bfa`` footer)."""
+        if self.is_binary:
+            return bool(self._bfa_entries) and not self.compressed
         if not self.fai_entries:
             return False
         if self.compressed:
@@ -432,7 +474,14 @@ class DiploidFastaReader:
         if name:
             return name
         stem = self.path.name
-        for suffix in (".dfna.gz", ".dfna.bgz", ".dfna"):
+        for suffix in (
+            ".cfa.gz",
+            ".cfa.bgz",
+            ".cfa",
+            ".bfa.gz",
+            ".bfa.bgz",
+            ".bfa",
+        ):
             if stem.lower().endswith(suffix):
                 return stem[: -len(suffix)]
         return input_stem(self.path)
@@ -448,8 +497,8 @@ class DiploidFastaReader:
 
     @property
     def known_contig_lengths(self) -> dict[str, int]:
-        """Contig lengths available without scanning the body: ``.fai`` entries
-        (even when a compressed dFASTA has no ``.gzi``), else the first FASTA
+        """Contig lengths available without scanning the body: ``.fai``/``.bfa`` entries
+        (even when a compressed cFASTA has no ``.gzi``), else the first FASTA
         header's ``LN`` tag when present."""
         if self.contig_lengths:
             return dict(self.contig_lengths)
@@ -465,7 +514,7 @@ class DiploidFastaReader:
     @property
     def build(self) -> str | None:
         lengths = self.known_contig_lengths or None
-        return infer_dfasta_build(self.metadata, lengths)
+        return infer_cfasta_build(self.metadata, lengths)
 
     def resolve_contig(self, chrom: str) -> str | None:
         """Match a chromosome name (e.g. ``1`` / ``chr1``, ``MT`` / ``chrM``)."""
@@ -502,8 +551,25 @@ class DiploidFastaReader:
             )
         return data
 
+    def fetch_binary_slice(self, entry: FaiEntry, start0: int, end0: int) -> np.ndarray:
+        """Fetch 8-bit ``.bfa`` encoded ``uint8`` bases ``[start0, end0)`` from an indexed contig."""
+        import numpy as np
+
+        if start0 < 0 or end0 > entry.length or start0 > end0:
+            raise WGSExtractError(
+                f"Slice [{start0}, {end0}) out of bounds for contig '{entry.name}' "
+                f"(length {entry.length})."
+            )
+        if start0 == end0:
+            return np.empty(0, dtype=np.uint8)
+        if self.is_binary:
+            raw = self._read_uncompressed(entry.offset + start0, end0 - start0)
+            return np.frombuffer(raw, dtype=np.uint8).copy()
+        seq = self.fetch_raw_slice(entry, start0, end0)
+        return encode_ascii_to_bfa(seq)
+
     def fetch_raw_slice(self, entry: FaiEntry, start0: int, end0: int) -> str:
-        """Fetch raw case-preserving bases ``[start0, end0)`` from an indexed contig."""
+        """Fetch raw case-preserving ASCII bases ``[start0, end0)`` from an indexed contig."""
         if start0 < 0 or end0 > entry.length or start0 > end0:
             raise WGSExtractError(
                 f"Slice [{start0}, {end0}) out of bounds for contig '{entry.name}' "
@@ -511,6 +577,9 @@ class DiploidFastaReader:
             )
         if start0 == end0:
             return ""
+        if self.is_binary:
+            raw = self._read_uncompressed(entry.offset + start0, end0 - start0)
+            return decode_bfa_to_ascii(raw).decode("ascii")
         b_start = entry.byte_offset(start0)
         b_last = entry.byte_offset(end0 - 1)
         raw = self._read_uncompressed(b_start, b_last - b_start + 1)
@@ -529,7 +598,15 @@ class DiploidFastaReader:
         return seq
 
     def fetch_header_for_entry(self, entry: FaiEntry) -> FastaHeader:
-        """Read the ``>...`` header line immediately preceding ``entry.offset``."""
+        """Read the header immediately preceding ``entry.offset``."""
+        if self.is_binary:
+            bfa_ent = self._bfa_entries.get(entry.name)
+            if bfa_ent is None:
+                return FastaHeader(entry.name, {})
+            hlen_raw = self._read_uncompressed(bfa_ent.header_offset, 4)
+            (hlen,) = struct.unpack("<I", hlen_raw)
+            hdr_bytes = self._read_uncompressed(bfa_ent.header_offset + 4, hlen)
+            return parse_fasta_header(hdr_bytes.decode("utf-8", errors="replace"))
         if entry.offset <= 0:
             return FastaHeader(entry.name, {})
         lookback = _HEADER_LOOKBACK
@@ -578,7 +655,7 @@ class DiploidFastaReader:
         resolved = self.resolve_contig(chrom)
         if resolved is None:
             raise WGSExtractError(
-                f"Contig '{chrom}' not found in diploid consensus FASTA {self.path.name}."
+                f"Contig '{chrom}' not found in consensus FASTA {self.path.name}."
             )
         entry = self.main_contigs[resolved]
         hi = entry.length if end1 is None else min(end1, entry.length)
@@ -588,7 +665,7 @@ class DiploidFastaReader:
             )
         seq = self.fetch_raw_slice(entry, start1 - 1, hi)
         insertions: dict[int, InsertionContig] = {}
-        if include_insertions and not seq.isupper():
+        if include_insertions and ("=" in seq or not seq.isupper()):
             for idx, ch in enumerate(seq):
                 if ch in INSERTION_FLAG_LOWER:
                     anchor_pos = start1 + idx
@@ -693,7 +770,7 @@ class DiploidFastaReader:
                 chrom=resolved,
                 pos=pos1,
                 code=ch,
-                alleles=decode_diploid_base(ch),
+                alleles=decode_consensus_base(ch),
                 has_insertion=has_ins,
                 insertion=ins,
             )
@@ -703,7 +780,7 @@ class DiploidFastaReader:
     ) -> Iterator[tuple[FastaHeader, str, dict[int, InsertionContig]]]:
         """Stream all main contigs with their headers and anchored insertion contigs.
 
-        Works on both indexed and unindexed ``.dfna`` / ``.dfna.gz`` files.
+        Works on both indexed and unindexed ``.cfa`` / ``.cfa.gz`` / ``.bfa`` files.
         """
         known = set(self.main_contigs)
         insertions, _meta, _headers = scan_insertions_and_metadata(
@@ -720,3 +797,32 @@ class DiploidFastaReader:
                 header.name, known_contigs=known, strict=False
             )
             yield header, seq, by_chrom.get(header.name) or by_chrom.get(base_chrom, {})
+
+    def iter_binary_contigs(
+        self,
+    ) -> Iterator[tuple[FastaHeader, np.ndarray, dict[int, InsertionContig]]]:
+        """Stream all main contigs as 8-bit ``.bfa`` ``uint8`` arrays."""
+        import numpy as np
+
+        if self.is_binary:
+            known = set(self.main_contigs)
+            insertions, _meta, _headers = scan_insertions_and_metadata(
+                str(self.path), known, sample=self._sample
+            )
+            known.update(h.name for h in _headers)
+            by_chrom: dict[str, dict[int, InsertionContig]] = {}
+            for (chrom, pos1), contig in insertions.items():
+                by_chrom.setdefault(chrom, {})[pos1] = contig
+            for header, seq_bytes in iter_bfa_file(self.path, sample=self._sample):
+                if parse_insertion_anchor(header, known) is None:
+                    base_chrom, _, _ = parse_region_spec(
+                        header.name, known_contigs=known, strict=False
+                    )
+                    yield (
+                        header,
+                        np.frombuffer(seq_bytes, dtype=np.uint8),
+                        by_chrom.get(header.name) or by_chrom.get(base_chrom, {}),
+                    )
+            return
+        for header, seq_str, ins_map in self.iter_contigs():
+            yield header, encode_ascii_to_bfa(seq_str), ins_map

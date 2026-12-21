@@ -27,14 +27,14 @@ from wgsextract_cli.api import (
 )
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import online_only as cli_online_only
-from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
+from wgsextract_cli.commands.ancestry._cfasta_relate import resolve_relate_reference
 from wgsextract_cli.commands.ref.core_commands import run_check
 from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
-from wgsextract_cli.core.raw.reader import DiploidFastaReader
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 from wgsextract_cli.core.ref_library.annotation_resolver import (
     require_annotation_fingerprint_access,
 )
@@ -417,11 +417,11 @@ def test_ref_verify_refuses_parent_path_when_cloud_status_is_unconfirmed(
 
 
 @pytest.mark.parametrize("source_online_only", [False, True], ids=["local", "cloud"])
-def test_cli_discloses_both_dfasta_indexes_without_approving_the_sample(
+def test_cli_discloses_both_cfasta_indexes_without_approving_the_sample(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_online_only: bool
 ) -> None:
     source = tmp_path / "consensus.fa.gz"
-    source.write_bytes(_bgzf_bytes(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n"))
+    source.write_bytes(_bgzf_bytes(b">chr1 [format=wgse-consensus-fasta/1.0]\nACGT\n"))
     indexes = {Path(f"{source}.fai"), Path(f"{source}.gzi")}
     for index in indexes:
         index.touch()
@@ -439,10 +439,10 @@ def test_cli_discloses_both_dfasta_indexes_without_approving_the_sample(
     assert attempts == []
 
 
-def test_raw_info_cli_can_read_the_explicit_online_only_dfasta_body(
+def test_raw_info_cli_can_read_the_explicit_online_only_cfasta_body(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sample = tmp_path / "sample.dfna"
+    sample = tmp_path / "sample.cfa"
     sample.write_bytes(b">chr1\nACGT\n")
     Path(f"{sample}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
     _offline(monkeypatch, sample)
@@ -460,19 +460,19 @@ def test_raw_info_cli_can_read_the_explicit_online_only_dfasta_body(
     )
     assert json.loads(capsys.readouterr().out)["status"] == "ok"
     with execution_context.bound(cli_run=True):
-        with DiploidFastaReader(sample) as reader:
+        with ConsensusFastaReader(sample) as reader:
             assert reader.fetch_region("chr1", 1, 4).sequence == "ACGT"
         with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
-            DiploidFastaReader(sample, reference=True)
+            ConsensusFastaReader(sample, reference=True)
 
 
 @needs_tools("samtools")
 @pytest.mark.parametrize("approved", [False, True], ids=["refused", "approved"])
-def test_relate_cli_guards_gzip_dfasta_reference_after_selection(
+def test_relate_cli_guards_gzip_cfasta_reference_after_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved: bool
 ) -> None:
-    source = tmp_path / "sample.dfna"
-    source.write_bytes(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n")
+    source = tmp_path / "sample.cfa"
+    source.write_bytes(b">chr1 [format=wgse-consensus-fasta/1.0]\nACGT\n")
     fasta = tmp_path / "ref.fa.gz"
     contents = b">chr1\nACGT\n"
     fasta.write_bytes(gzip.compress(contents))
@@ -499,7 +499,7 @@ def test_relate_cli_guards_gzip_dfasta_reference_after_selection(
         monkeypatch.setattr(ReferenceLibrary, "verify_fasta", verify_then_evict)
         if approved:
             prepared = resolve_relate_reference(
-                str(source), "dfasta", fasta, str(tmp_path), stack, {}
+                str(source), "cfasta", fasta, str(tmp_path), stack, {}
             )
             assert Path(prepared).read_bytes() == contents
             assert Path(f"{prepared}.fai").is_file()
@@ -509,7 +509,7 @@ def test_relate_cli_guards_gzip_dfasta_reference_after_selection(
                 OnlineOnlyError, match="--allow-online-only PATH"
             ) as denied:
                 resolve_relate_reference(
-                    str(source), "dfasta", fasta, str(tmp_path), stack, {}
+                    str(source), "cfasta", fasta, str(tmp_path), stack, {}
                 )
             assert f"\n  {fasta}" in str(denied.value)
             access.assert_disclosed()
@@ -517,15 +517,15 @@ def test_relate_cli_guards_gzip_dfasta_reference_after_selection(
 
 @pytest.mark.parametrize("locus", ["1", "1-2"], ids=["site", "region"])
 @pytest.mark.parametrize("approved", [False, True], ids=["refused", "approved"])
-def test_lookup_cli_guards_dfasta_reference_after_admission(
+def test_lookup_cli_guards_cfasta_reference_after_admission(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     locus: str,
     approved: bool,
 ) -> None:
-    source = tmp_path / "sample.dfna"
-    source.write_bytes(b">chr1 [format=wgse-diploid-fasta/1.0]\nTCGT\n")
+    source = tmp_path / "sample.cfa"
+    source.write_bytes(b">chr1 [format=wgse-consensus-fasta/1.0]\nTCGT\n")
     fasta = tmp_path / "ref.fa"
     fasta.write_bytes(b">chr1\nACGT\n")
     Path(f"{fasta}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")

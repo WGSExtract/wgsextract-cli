@@ -1,4 +1,4 @@
-"""Stream a gVCF/VCF or dFASTA into a single-contig guaranteed-haploid FASTA (``.hfna``).
+"""Stream a gVCF/VCF or cFASTA into a single-contig guaranteed-haploid FASTA (``.hfna``).
 
 Designed for guaranteed-haploid targets (**chrM / mtDNA** and **chrY**):
 
@@ -40,18 +40,22 @@ from ._io import (
     reference_contig_lengths,
     write_wrapped_sequence,
 )
-from .diploid_codes import (
+from .consensus_codes import (
     CANONICAL_BASES,
     HAPLOID_FASTA_FORMAT_VERSION,
     HAPLOID_INSERTION_FLAG_UPPER,
     INSERTION_FLAG_LOWER,
     align_allele_to_ref,
-    decode_diploid_base,
     decode_insertion_seq,
-    encode_diploid_pair,
     format_insertion_header,
     format_ref_header,
     normalize_allele_char,
+)
+from .consensus_codes import (
+    decode_consensus_base as decode_diploid_base,
+)
+from .consensus_codes import (
+    encode_consensus_pair as encode_diploid_pair,
 )
 from .gvcf_to_fasta import (
     _init_contig_buffer,
@@ -61,7 +65,7 @@ from .gvcf_to_fasta import (
     _split_gt,
     _validate_ref_bases,
 )
-from .reader import DiploidFastaReader
+from .reader import ConsensusFastaReader
 
 _GVCF_SYMBOLIC_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 _HAPLOID_ALLELE_CHARS = frozenset({"A", "C", "G", "T", "-"})
@@ -494,8 +498,8 @@ def gvcf_to_haploid_fasta(
     return stats
 
 
-def dfasta_to_haploid_fasta(
-    dfna_path: str | Path,
+def cfasta_to_haploid_fasta(
+    cfa_path: str | Path,
     output_stream: IO[str],
     *,
     target: str,
@@ -506,7 +510,7 @@ def dfasta_to_haploid_fasta(
     mask_bed: str | None = None,
     metadata: Mapping[str, str] | None = None,
 ) -> GvcfToHfastaStats:
-    """Extract a single guaranteed-haploid contig from a ``.dfna`` into ``.hfna``."""
+    """Extract a single guaranteed-haploid contig from a ``.cfa`` into ``.hfna``."""
     canon_target = canonical_haploid_target(target)
     target_label = target_display_name(canon_target)
 
@@ -518,7 +522,7 @@ def dfasta_to_haploid_fasta(
     src_ref_code: str | None = None
     src_meta: dict[str, str] = {}
 
-    with DiploidFastaReader(dfna_path) as reader:
+    with ConsensusFastaReader(cfa_path) as reader:
         src_sample = reader.sample
         src_ref_code = reader.reference_code
         src_meta = dict(reader.metadata)
@@ -545,7 +549,7 @@ def dfasta_to_haploid_fasta(
 
     if contig_name is None or seq_str is None:
         raise WGSExtractError(
-            f"{Path(dfna_path).name} has no contig matching {target_label}."
+            f"{Path(cfa_path).name} has no contig matching {target_label}."
         )
 
     safe_ref: bytes | None = None

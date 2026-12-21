@@ -460,7 +460,7 @@ func localizeManifestRaw(raw map[string]any, table map[string]string) map[string
 			if !ok || pm == nil {
 				continue
 			}
-			localizeStringField(pm, table, "title", "summary", "headerTitle", "sidebarGroup")
+			localizeStringField(pm, table, "title", "summary", "headerTitle", "sidebarGroup", "tabGroupTitle")
 			if sections, ok := pm["sections"].([]any); ok {
 				for _, sec := range sections {
 					sm, ok := sec.(map[string]any)

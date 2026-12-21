@@ -176,28 +176,28 @@ const entries = [
     keywords: "google deep learning",
   },
   {
-    slug: "dfasta-compare",
+    slug: "cfasta-compare",
     get label() {
-      return message("next.data.catalog.compare-dfasta");
+      return message("next.data.catalog.compare-cfasta");
     },
     ops: ["consensus/compare"],
-    keywords: "dfasta dfna compare microarray concordance differences",
+    keywords: "cfasta cfa compare microarray concordance differences",
   },
   {
-    slug: "dfasta-phase",
+    slug: "cfasta-phase",
     get label() {
-      return message("next.data.catalog.trio-phase-dfasta");
+      return message("next.data.catalog.trio-phase-cfasta");
     },
     ops: ["consensus/phase"],
-    keywords: "dfasta dfna hfna trio duo phase mendelian haploid parents",
+    keywords: "cfasta cfa hfna trio duo phase mendelian haploid parents",
   },
   {
-    slug: "diploid-consensus",
+    slug: "consensus-fasta",
     get label() {
-      return message("next.data.catalog.diploid-consensus-fasta-dfna");
+      return message("next.data.catalog.consensus-fasta-cfa");
     },
-    ops: ["consensus/dfasta", "consensus/to-gvcf"],
-    keywords: "generate dfasta dfna diploid consensus fasta consensus dfasta from-fasta gvcf",
+    ops: ["consensus/cfasta", "consensus/to-gvcf"],
+    keywords: "generate cfasta cfa diploid consensus fasta consensus cfasta from-fasta gvcf",
   },
   {
     slug: "file-info",
@@ -205,7 +205,7 @@ const entries = [
       return message("next.data.catalog.file-info-reference");
     },
     ops: ["inspect", "inspect/build", "microarray/identify"],
-    keywords: "analyze & report identify integrity header md5 dfasta dfna fastq vcf bam cram",
+    keywords: "analyze & report identify integrity header md5 cfasta cfa fastq vcf bam cram",
   },
   {
     slug: "filter-vcf",

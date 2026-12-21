@@ -224,7 +224,7 @@ def test_inspect_vcf_does_not_displace_alignment_metrics_in_multiqc_or_report(tm
     assert qc["ard_mapped"] == 31.4
     assert qc["reads_mapped_pct"] == 99.2
 
-    # Extensionless alignment and .fa.gz dFASTA carrying inspect_kind are classified accurately.
+    # Extensionless alignment and .fa.gz cFASTA carrying inspect_kind are classified accurately.
     ext_dir = tmp_path / "ext"
     ext_dir.mkdir()
     ext_bam = _manifest(
@@ -254,7 +254,7 @@ def test_inspect_vcf_does_not_displace_alignment_metrics_in_multiqc_or_report(tm
         "inspect",
         "HG004.fa.gz",
         finished="2026-12-01T00:00:00+00:00",
-        inspect_kind="dfasta",
+        inspect_kind="cfasta",
         sex="Female",
     )
     df_src = [

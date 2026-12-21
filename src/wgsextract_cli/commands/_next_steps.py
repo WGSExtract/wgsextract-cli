@@ -42,7 +42,7 @@ INSPECT_NEXT_STEPS: dict[str, tuple[str, ...]] = {
         "wgsextract reads align --r1 {fastq_single}",
     ),
     "vcf": ("wgsextract annotate clinvar --vcf-input {vcf_in}",),
-    "dfasta": (_TO_CHIP, _MT),
+    "cfasta": (_TO_CHIP, _MT),
 }
 
 NEXT_STEPS: dict[str, tuple[str, ...]] = {

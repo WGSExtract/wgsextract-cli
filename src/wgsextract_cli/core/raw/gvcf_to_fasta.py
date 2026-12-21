@@ -1,10 +1,11 @@
-"""Stream a gVCF (or VCF) into a coordinate-preserving diploid consensus FASTA."""
+"""Stream a gVCF (or VCF) into a coordinate-preserving consensus FASTA (``.cfa`` / ``.bfa``)."""
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -32,15 +33,18 @@ from ._io import (
     reference_contig_lengths,
     write_wrapped_sequence,
 )
-from .diploid_codes import (
+from .bfa import BfaWriter
+from .consensus_codes import (
     DELETION_CHARS,
     INSERTION_FLAG_UPPER,
     align_allele_to_ref,
-    encode_diploid_pair,
+    encode_consensus_pair,
     encode_insertion_pair,
     format_insertion_header,
     format_ref_header,
     insertion_needs_allele_metadata,
+    strip_insertion_flag,
+    to_insertion_anchor,
 )
 
 if TYPE_CHECKING:
@@ -49,6 +53,7 @@ if TYPE_CHECKING:
 _GVCF_SYMBOLIC_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 _N_ORD = ord("N")
 _DASH_ORD = ord("-")
+_EQ_ORD = ord("=")
 _TALLY_CHUNK_BASES = 4_194_304
 
 
@@ -80,7 +85,7 @@ def _sanitize_ref_for_consensus(ref_bytes: bytes) -> bytes:
 
 @dataclass
 class GvcfToFastaStats:
-    """Summary counters collected during gVCF -> diploid consensus FASTA conversion."""
+    """Summary counters collected during gVCF -> consensus FASTA conversion."""
 
     contigs_written: int = 0
     total_ref_bases: int = 0
@@ -94,6 +99,20 @@ class GvcfToFastaStats:
     records_applied: int = 0
     records_filtered: int = 0
     warnings: list[str] = field(default_factory=list)
+
+    def merge(self, other: GvcfToFastaStats) -> None:
+        self.contigs_written += other.contigs_written
+        self.total_ref_bases += other.total_ref_bases
+        self.called_ref_bases += other.called_ref_bases
+        self.called_het_snvs += other.called_het_snvs
+        self.called_hom_alt_snvs += other.called_hom_alt_snvs
+        self.called_hom_del_bases += other.called_hom_del_bases
+        self.called_het_del_bases += other.called_het_del_bases
+        self.insertion_contigs += other.insertion_contigs
+        self.unread_bases += other.unread_bases
+        self.records_applied += other.records_applied
+        self.records_filtered += other.records_filtered
+        self.warnings.extend(other.warnings)
 
     def to_metrics(self) -> dict[str, int]:
         return {
@@ -193,6 +212,7 @@ def _validate_ref_bases(
 
 
 def _apply_records_to_contig(
+    chrom: str,
     ref_bytes: bytes,
     records: Iterable[
         tuple[str, int, int, str, str, str, str, int | None, int | None, int | None]
@@ -368,7 +388,7 @@ def _apply_records_to_contig(
                     b2 = "-"
                 else:
                     b2 = ref_ch
-                code = encode_diploid_pair(b1, b2, ref_base=ref_ch)
+                code = encode_consensus_pair(b1, b2, ref_base=ref_ch)
                 buf[local_i] = ord(code)
             if ins1 is not None:
                 anchor_pos1 = pos1 + ins1[0]
@@ -424,7 +444,9 @@ def _apply_records_to_contig(
                 continue
             local_i = abs_i - region_start0
             ref_ch = chr(safe_ref[local_i])
-            code = encode_diploid_pair(slots1[offset], slots2[offset], ref_base=ref_ch)
+            code = encode_consensus_pair(
+                slots1[offset], slots2[offset], ref_base=ref_ch
+            )
             # On decomposed same-POS records (e.g. SNV followed by pure insertion),
             # preserve an already-called variant base at the shared anchor instead
             # of overwriting it back to REF.
@@ -505,16 +527,47 @@ def _apply_records_to_contig(
             buf[local_idx] = _N_ORD
             warn(
                 "undetermined_insertion_dropped",
-                f"Insertion at position {anchor_pos1} contains undetermined bases and was marked unread.",
+                f"Insertion at {chrom}:{anchor_pos1} contains undetermined bases and was marked unread.",
             )
-            stats.warnings.append(f"undetermined_insertion_dropped:{anchor_pos1}")
+            stats.warnings.append(
+                f"undetermined_insertion_dropped:{chrom}:{anchor_pos1}"
+            )
             continue
         anchor_ch = chr(buf[local_idx])
-        if anchor_ch.upper() in INSERTION_FLAG_UPPER:
-            buf[local_idx] = ord(anchor_ch.lower())
+        if anchor_ch == "N":
+            # Aligned reads overlapping a reference N boundary: overwrite the N
+            # (and any immediately following N's) with the called insertion bases.
+            filled = 0
+            while (
+                filled < len(ins_code)
+                and local_idx + filled < len(buf)
+                and buf[local_idx + filled] == _N_ORD
+            ):
+                buf[local_idx + filled] = ord(ins_code[filled])
+                filled += 1
+            rem_code = ins_code[filled:]
+            if not rem_code:
+                continue
+            new_local_idx = local_idx + filled - 1
+            new_anchor_pos1 = region_start0 + new_local_idx + 1
+            new_anchor_ch = chr(buf[new_local_idx])
+            if strip_insertion_flag(new_anchor_ch) in INSERTION_FLAG_UPPER:
+                buf[new_local_idx] = ord(to_insertion_anchor(new_anchor_ch))
+                rem_ins1 = ins1_s[filled:]
+                rem_ins2 = ins2_s[filled:]
+                alleles_meta = (
+                    (rem_ins1, rem_ins2)
+                    if insertion_needs_allele_metadata(rem_ins1, rem_ins2, rem_code)
+                    else None
+                )
+                encoded_insertions[new_anchor_pos1] = (rem_code, alleles_meta, None)
+            continue
+        anchor_upper = strip_insertion_flag(anchor_ch)
+        if anchor_upper in INSERTION_FLAG_UPPER:
+            buf[local_idx] = ord(to_insertion_anchor(anchor_ch))
             pairing = anchor_pairings.get(anchor_pos1)
             if pairing is not None and (
-                encode_diploid_pair(pairing[0][0], pairing[1][0]) != anchor_ch.upper()
+                encode_consensus_pair(pairing[0][0], pairing[1][0]) != anchor_upper
                 or encode_insertion_pair(pairing[0][1:], pairing[1][1:]) != ins_code
             ):
                 pairing = None
@@ -531,9 +584,9 @@ def _apply_records_to_contig(
         else:
             warn(
                 "unanchored_insertion_dropped",
-                f"Insertion at position {anchor_pos1} could not be anchored on '{anchor_ch}' and was dropped.",
+                f"Insertion at {chrom}:{anchor_pos1} could not be anchored on '{anchor_ch}' and was dropped.",
             )
-            stats.warnings.append(f"unanchored_insertion_dropped:{anchor_pos1}")
+            stats.warnings.append(f"unanchored_insertion_dropped:{chrom}:{anchor_pos1}")
 
     _tally_contig_stats(
         buf, safe_ref, len(encoded_insertions), stats, ref_sanitized=True
@@ -596,7 +649,7 @@ def _tally_contig_stats(
             sub_b = b_chunk[diff_idx]
             sub_r = r_chunk[diff_idx]
             sub_counts = np.bincount(sub_b, minlength=256)
-            hom_del += int(sub_counts[_DASH_ORD])
+            hom_del += int(sub_counts[_DASH_ORD]) + int(sub_counts[_EQ_ORD])
             het_del += int(sub_counts[het_del_ords].sum())
             het_snv += int(sub_counts[het_snv_ords].sum())
             sub_acgt = int(sub_counts[acgt_anycase_ords].sum())
@@ -615,10 +668,22 @@ def _tally_contig_stats(
     stats.called_ref_bases += called_ref
 
 
-def gvcf_to_diploid_fasta(
+def _write_contig(
+    output_stream: IO[str] | BfaWriter,
+    header_line: str,
+    seq_data: bytes | bytearray | str,
+) -> None:
+    if isinstance(output_stream, BfaWriter):
+        output_stream.write_contig_ascii(header_line, seq_data)
+    else:
+        output_stream.write(header_line + "\n")
+        write_wrapped_sequence(output_stream, seq_data)
+
+
+def gvcf_to_consensus_fasta(
     vcf_path: str,
     ref_path: str,
-    output_stream: IO[str],
+    output_stream: IO[str] | BfaWriter,
     *,
     sample: str | None = None,
     sample_label: str = "sample",
@@ -630,8 +695,9 @@ def gvcf_to_diploid_fasta(
     min_gq: int = 0,
     mask_bed: str | None = None,
     metadata: Mapping[str, str] | None = None,
+    omit_contigs: Collection[str] | None = None,
 ) -> GvcfToFastaStats:
-    """Transform a gVCF/VCF + reference FASTA into a diploid consensus multi-FASTA.
+    """Transform a gVCF/VCF + reference FASTA into a consensus multi-FASTA (``.cfa`` or ``.bfa``).
 
     Writes all reference contigs first (each with ``[LN=...] [M5=...]``, and
     assembly metadata on the first sequence), followed by all insertion contigs
@@ -672,6 +738,7 @@ def gvcf_to_diploid_fasta(
         )
         mask_map = read_mask_bed(mask_bed, [contig]) if mask_bed else {}
         buf, ins_map = _apply_records_to_contig(
+            contig,
             ref_bytes,
             records,
             region_start0=region_start0,
@@ -686,11 +753,11 @@ def gvcf_to_diploid_fasta(
         reg_meta = dict(first_meta)
         if span:
             reg_meta["region"] = header_name
-        output_stream.write(
-            format_ref_header(header_name, len(ref_bytes), md5, metadata=reg_meta)
-            + "\n"
+        _write_contig(
+            output_stream,
+            format_ref_header(header_name, len(ref_bytes), md5, metadata=reg_meta),
+            buf,
         )
-        write_wrapped_sequence(output_stream, buf)
         for pos1, (ins_seq, alleles_meta, anchor_meta) in ins_map.items():
             all_insertions.append((contig, pos1, ins_seq, alleles_meta, anchor_meta))
     else:
@@ -727,43 +794,56 @@ def gvcf_to_diploid_fasta(
             )
         mask_map = read_mask_bed(mask_bed, ref_contigs) if mask_bed else {}
 
-        # Stream the reference FASTA sequentially, querying only contigs present in VCF.
+        # Stream the reference FASTA sequentially, writing only contigs that have
+        # called records in the source file and are not explicitly omitted.
+        omitted = set(omit_contigs or ())
         is_first = True
         for ref_chrom, ref_bytes in iter_reference_fasta(ref_path):
+            if ref_chrom in omitted:
+                logging.info("Omitting %s from consensus FASTA.", ref_chrom)
+                continue
             vcf_chrom = ref_to_vcf.get(ref_chrom)
-            records = (
-                query_vcf_records(
-                    vcf_path,
-                    sample,
-                    format_tags,
-                    region=format_bcftools_region(vcf_chrom),
-                )
-                if vcf_chrom
-                else iter(())
+            if not vcf_chrom:
+                continue
+            rec_iter = query_vcf_records(
+                vcf_path,
+                sample,
+                format_tags,
+                region=format_bcftools_region(vcf_chrom),
             )
+            first_rec = next(rec_iter, None)
+            if first_rec is None:
+                continue
+            contig_stats = GvcfToFastaStats()
             buf, ins_map = _apply_records_to_contig(
+                ref_chrom,
                 ref_bytes,
-                records,
+                itertools.chain((first_rec,), rec_iter),
                 region_start0=0,
                 uncalled=uncalled,
                 include_filtered=include_filtered,
                 min_dp=min_dp,
                 min_gq=min_gq,
                 mask_intervals=mask_map.get(ref_chrom),
-                stats=stats,
+                stats=contig_stats,
             )
+            if contig_stats.records_applied == 0:
+                stats.records_filtered += contig_stats.records_filtered
+                stats.warnings.extend(contig_stats.warnings)
+                continue
+            stats.merge(contig_stats)
             md5 = hashlib.md5(ref_bytes).hexdigest()
-            output_stream.write(
+            _write_contig(
+                output_stream,
                 format_ref_header(
                     ref_chrom,
                     len(ref_bytes),
                     md5,
                     metadata=first_meta if is_first else None,
-                )
-                + "\n"
+                ),
+                buf,
             )
             is_first = False
-            write_wrapped_sequence(output_stream, buf)
             for pos1, (ins_seq, alleles_meta, anchor_meta) in ins_map.items():
                 all_insertions.append(
                     (ref_chrom, pos1, ins_seq, alleles_meta, anchor_meta)
@@ -771,20 +851,20 @@ def gvcf_to_diploid_fasta(
 
     # Write all insertion contigs after all reference contigs, per specification.
     for ins_chrom, pos1, ins_seq, alleles_meta, anchor_meta in all_insertions:
-        output_stream.write(
+        _write_contig(
+            output_stream,
             format_insertion_header(
                 ins_chrom,
                 pos1,
                 len(ins_seq),
                 alleles=alleles_meta,
                 anchor_alleles=anchor_meta,
-            )
-            + "\n"
+            ),
+            ins_seq,
         )
-        write_wrapped_sequence(output_stream, ins_seq)
 
     logging.info(
-        "Wrote diploid consensus FASTA: %d contig(s), %d insertion contig(s), %d record(s).",
+        "Wrote consensus FASTA: %d contig(s), %d insertion contig(s), %d record(s).",
         stats.contigs_written,
         stats.insertion_contigs,
         stats.records_applied,

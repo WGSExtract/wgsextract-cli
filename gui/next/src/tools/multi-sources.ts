@@ -34,7 +34,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     get accepts() {
       return message("next.tools.multiSources.relate.accepts");
     },
-    formats: [...reads, "VCF", "BCF", "DFASTA", "SOMALIER"],
+    formats: [...reads, "VCF", "BCF", "CFASTA", "SOMALIER"],
     minimum: 2,
     oneFilePerPerson: true,
     indexedReads: true,
@@ -144,7 +144,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     get accepts() {
       return message("next.tools.multiSources.signCreate.accepts");
     },
-    formats: [...reads, ...variants, "DFASTA", "RAW", "FASTQ", "OTHER"],
+    formats: [...reads, ...variants, "CFASTA", "RAW", "FASTQ", "OTHER"],
     minimum: 1,
     folders: true,
     anyFile: true,
@@ -183,7 +183,7 @@ const pathFormats = {
   VCF: /\.vcf(?:\.(?:gz|bgz))?$/i,
   GVCF: /(?:\.g\.vcf|\.gvcf)(?:\.(?:gz|bgz))?$|\.g\.bcf$/i,
   BCF: /\.bcf$/i,
-  DFASTA: /\.dfna(?:\.(?:gz|bgz))?$/i,
+  CFASTA: /\.(?:cfa|bfa)(?:\.(?:gz|bgz))?$/i,
   SOMALIER: /\.somalier$/i,
   RAW: rawKit,
   KIT: rawKit,

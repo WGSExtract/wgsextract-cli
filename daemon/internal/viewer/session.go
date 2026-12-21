@@ -54,9 +54,10 @@ type OpenLibraryOptions struct {
 }
 
 type libraryTrack struct {
-	input  string
-	index  string
-	format string
+	input           string
+	index           string
+	compressedIndex string
+	format          string
 }
 
 // ReferenceArgs builds the argument vector for scripts/viewer-reference.{sh,ps1}.
@@ -192,8 +193,46 @@ func resolveLibraryTrack(
 		format = "cram"
 	case vcfBgzipRe.MatchString(lower):
 		format = "vcf"
+	case cfastaFileRe.MatchString(lower):
+		if strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") || strings.HasSuffix(lower, ".bfa.bgz") {
+			format = "bfa"
+		} else {
+			format = "cfasta"
+		}
 	default:
 		return nil, &ProblemResult{Problem: "unsupportedFile", FileName: filepath.Base(input)}, nil
+	}
+
+	var index string
+	var compressedIndex string
+	if format == "cfasta" || format == "bfa" {
+		if format == "cfasta" {
+			found, err := firstExistingFile([]string{input + ".fai"})
+			if err != nil {
+				return nil, nil, err
+			}
+			if found == "" {
+				return nil, &ProblemResult{Problem: "indexMissing", FileName: filepath.Base(input)}, nil
+			}
+			if _, err := authorize(found); err != nil {
+				return nil, nil, err
+			}
+			index = found
+		}
+		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
+			found, err := firstExistingFile([]string{input + ".gzi"})
+			if err != nil {
+				return nil, nil, err
+			}
+			if found == "" {
+				return nil, &ProblemResult{Problem: "indexMissing", FileName: filepath.Base(input)}, nil
+			}
+			if _, err := authorize(found); err != nil {
+				return nil, nil, err
+			}
+			compressedIndex = found
+		}
+		return &libraryTrack{input: input, index: index, compressedIndex: compressedIndex, format: format}, nil, nil
 	}
 
 	var candidates []string
@@ -208,7 +247,8 @@ func resolveLibraryTrack(
 		candidates = []string{input + ".tbi", input + ".csi"}
 	}
 
-	index, err := firstExistingFile(candidates)
+	var err error
+	index, err = firstExistingFile(candidates)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -344,7 +384,7 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 	eligibleApproved := make([]string, 0, len(opts.ApprovedOnlineOnly))
 	if len(opts.ApprovedOnlineOnly) > 0 {
 		primaryAllowed := make(map[string]struct{}, 10)
-		for _, p := range []string{track.input, track.index, fasta, fai, gzi} {
+		for _, p := range []string{track.input, track.index, track.compressedIndex, fasta, fai, gzi} {
 			if p == "" {
 				continue
 			}
@@ -478,11 +518,20 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		}
 	}
 
-	localFiles := []string{track.input, track.index}
+	localFiles := []string{track.input}
+	if track.index != "" {
+		localFiles = append(localFiles, track.index)
+	}
+	if track.compressedIndex != "" {
+		localFiles = append(localFiles, track.compressedIndex)
+	}
 	for _, tr := range supplemental {
 		localFiles = append(localFiles, tr.URL)
 		if tr.IndexURL != "" {
 			localFiles = append(localFiles, tr.IndexURL)
+		}
+		if tr.CompressedIndexURL != "" {
+			localFiles = append(localFiles, tr.CompressedIndexURL)
 		}
 	}
 
@@ -528,30 +577,48 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 	if err != nil {
 		return OpenResult{}, err
 	}
-	primaryIdxURL, err := urlFor(track.index)
-	if err != nil {
-		return OpenResult{}, err
+	var primaryIdxURL string
+	if track.index != "" {
+		primaryIdxURL, err = urlFor(track.index)
+		if err != nil {
+			return OpenResult{}, err
+		}
+	}
+	var primaryGziURL string
+	if track.compressedIndex != "" {
+		primaryGziURL, err = urlFor(track.compressedIndex)
+		if err != nil {
+			return OpenResult{}, err
+		}
 	}
 
 	primaryType := "alignment"
-	if track.format == "vcf" {
+	switch track.format {
+	case "vcf":
 		primaryType = "variant"
+	case "cfasta", "bfa":
+		primaryType = "cfasta"
+		primaryURL = strings.Replace(primaryURL, "/viewer-data/", "/viewer-cfasta/", 1)
 	}
 
 	sessionTracks := make([]Track, 0, 1+len(extraTracks))
 	sessionTracks = append(sessionTracks, Track{
-		Name:     EscapeTrackName(filepath.Base(track.input)),
-		Format:   track.format,
-		Type:     primaryType,
-		Indexed:  true,
-		URL:      primaryURL,
-		IndexURL: primaryIdxURL,
-		Headers:  grant.Headers,
+		Name:               EscapeTrackName(filepath.Base(track.input)),
+		Format:             track.format,
+		Type:               primaryType,
+		Indexed:            true,
+		URL:                primaryURL,
+		IndexURL:           primaryIdxURL,
+		CompressedIndexURL: primaryGziURL,
+		Headers:            grant.Headers,
 	})
 	for _, tr := range extraTracks {
 		u, uerr := urlFor(tr.URL)
 		if uerr != nil {
 			return OpenResult{}, uerr
+		}
+		if tr.Type == "cfasta" {
+			u = strings.Replace(u, "/viewer-data/", "/viewer-cfasta/", 1)
 		}
 		var idxU string
 		if tr.IndexURL != "" {
@@ -560,15 +627,23 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 				return OpenResult{}, uerr
 			}
 		}
+		var gziU string
+		if tr.CompressedIndexURL != "" {
+			gziU, uerr = urlFor(tr.CompressedIndexURL)
+			if uerr != nil {
+				return OpenResult{}, uerr
+			}
+		}
 		sessionTracks = append(sessionTracks, Track{
-			Name:             tr.Name,
-			Type:             tr.Type,
-			Format:           tr.Format,
-			URL:              u,
-			IndexURL:         idxU,
-			Headers:          grant.Headers,
-			Indexed:          tr.Indexed,
-			ReferenceLengths: tr.ReferenceLengths,
+			Name:               tr.Name,
+			Type:               tr.Type,
+			Format:             tr.Format,
+			URL:                u,
+			IndexURL:           idxU,
+			CompressedIndexURL: gziU,
+			Headers:            grant.Headers,
+			Indexed:            tr.Indexed,
+			ReferenceLengths:   tr.ReferenceLengths,
 		})
 	}
 
