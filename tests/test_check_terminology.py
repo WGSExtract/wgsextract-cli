@@ -167,7 +167,7 @@ def test_scoped_exceptions_are_respected(tmp_path: Path) -> None:
         f.rule
         for f in scan_text(
             "A next-generation workflow.",
-            path="site_src/index.md",
+            path="site_src/index.html",
             scope="site",
             line=1,
             rules=rules,
@@ -390,3 +390,21 @@ def test_terminology_guard_routes_to_ci_policy() -> None:
         assert ci_path(path)
         assert "tests/test_check_terminology.py" in ci_test_targets([path])
     assert "tests/test_check_terminology.py" in docs_test_targets(["README.md"])
+
+
+def test_2871_site_templates_and_download_script_are_checked(tmp_path: Path) -> None:
+    from scripts.check_terminology import scan_repository
+
+    source = tmp_path / "site_src"
+    (source / "static").mkdir(parents=True)
+    (source / "index.html").write_text(
+        "<p>Supercharge your workflow.</p>", encoding="utf-8"
+    )
+    (source / "static/get.js").write_text(
+        'hint.textContent = "Select a DNA kit";', encoding="utf-8"
+    )
+    findings = scan_repository(tmp_path, load_rules())
+    assert {(item.path, item.rule) for item in findings} == {
+        ("site_src/index.html", "ai-marketing-verbs"),
+        ("site_src/static/get.js", "generic-kit"),
+    }

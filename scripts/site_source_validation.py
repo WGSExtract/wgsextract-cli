@@ -1,11 +1,10 @@
-"""Shared source checks for the CLI and desktop static sites."""
+"""Source checks for the WGS Extract website."""
 
 from __future__ import annotations
 
 import re
 import sys
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 FRONT_MATTER_DELIMITER = "---"
@@ -13,18 +12,9 @@ KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 INSTALL_DOC_VERSION_ANCHOR = re.compile(
     r"Published v(\d+\.\d+\.\d+) `install_windows\.bat`"
 )
-GUI_VERSION_ANCHOR = re.compile(
-    r"^### Current app and CLI: v(\d+\.\d+\.\d+)$", re.MULTILINE
-)
-PUBLISHED_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
-PUBLISHED_VERSION_FILES = (
-    "site_src/index.md",
-    "site_src/install.md",
-    "gui/site_src/index.md",
-    "gui/site_src/docs.md",
-    "gui/site_src/wgsextract.md",
-    "docs/installation.md",
-)
+PUBLISHED_VERSION_ANCHOR = re.compile(r"^published: v(\d+\.\d+\.\d+)$", re.MULTILINE)
+SITE_FILES = ("site_src/get.html", "site_src/install.md", "site_src/wgsextract.md")
+PUBLISHED_VERSION_FILES = (*SITE_FILES, "docs/installation.md")
 # Check present-release claims, not historical statements such as "Since v0.6.6".
 PUBLISHED_VERSION_PATTERNS = (
     PUBLISHED_VERSION_ANCHOR,
@@ -58,7 +48,7 @@ def published_version_matches(line: str) -> Iterator[re.Match[str]]:
 
 
 def validate_published_versions(root: Path) -> list[str]:
-    """Keep public release claims on the CLI home page's published-release pin.
+    """Keep public release claims on the download page's published-release pin.
 
     The pin can lag pyproject.toml until publication has verified all assets.
     Validation reads only local sources and never resolves GitHub's latest tag.
@@ -78,11 +68,6 @@ def validate_published_versions(root: Path) -> list[str]:
             continue
         text = path.read_text(encoding="utf-8")
         if (
-            relative == "gui/site_src/docs.md"
-            and len(GUI_VERSION_ANCHOR.findall(text)) != 1
-        ):
-            errors.append(f"{relative}: expected one current app and CLI marker")
-        if (
             relative == "docs/installation.md"
             and len(INSTALL_DOC_VERSION_ANCHOR.findall(text)) != 1
         ):
@@ -94,45 +79,13 @@ def validate_published_versions(root: Path) -> list[str]:
             for version in sorted(versions - {published}):
                 errors.append(
                     f"{relative}:{number}: published version v{version} disagrees with "
-                    f"site_src/index.md current release v{published}"
+                    f"site_src/get.html current release v{published}"
                 )
     return errors
 
 
-@dataclass(frozen=True)
-class FrontMatterDiagnostics:
-    indentation: str
-    check_indented_values: bool
-    single_unterminated: str
-    single_escaping: str
-    double_unterminated: str
-    nested_mapping: str
-
-
-CLI_DIAGNOSTICS = FrontMatterDiagnostics(
-    indentation="site front matter must use simple top-level key/value lines",
-    check_indented_values=True,
-    single_unterminated="unterminated single-quoted YAML value",
-    single_escaping="single quotes inside YAML single-quoted values must be doubled",
-    double_unterminated="unterminated double-quoted YAML value",
-    nested_mapping=(
-        "quote front matter values containing ': ' "
-        "so YAML parsers do not treat them as nested mappings"
-    ),
-)
-DESKTOP_DIAGNOSTICS = FrontMatterDiagnostics(
-    indentation="front matter must be top-level",
-    check_indented_values=False,
-    single_unterminated="unterminated single-quoted value",
-    single_escaping="single quotes must be doubled",
-    double_unterminated="unterminated double-quoted value",
-    nested_mapping="quote front matter values containing ': '",
-)
-
-
 def validate_site_sources(
     root: Path,
-    diagnostics: FrontMatterDiagnostics,
     *,
     check_extra_sources: Callable[[Path], list[str]] | None = None,
     check_generated: Callable[[], None] | None = None,
@@ -142,8 +95,8 @@ def validate_site_sources(
     if not source_dir.is_dir():
         errors.append(f"Missing site source directory: {source_dir.relative_to(root)}")
     else:
-        for path in sorted(source_dir.glob("*.md")):
-            errors.extend(validate_markdown_front_matter(path, root, diagnostics))
+        for path in sorted([*source_dir.glob("*.md"), *source_dir.glob("*.html")]):
+            errors.extend(validate_front_matter(path, root))
         if check_extra_sources is not None:
             errors.extend(check_extra_sources(source_dir))
 
@@ -158,14 +111,12 @@ def validate_site_sources(
     print("Site source validation passed.")
 
 
-def validate_markdown_front_matter(
-    path: Path, root: Path, diagnostics: FrontMatterDiagnostics
-) -> list[str]:
+def validate_front_matter(path: Path, root: Path) -> list[str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     relative = path.relative_to(root)
 
     if not lines or lines[0].strip() != FRONT_MATTER_DELIMITER:
-        return [f"{relative}:1: Markdown source must start with YAML front matter"]
+        return [f"{relative}:1: Site source must start with YAML front matter"]
 
     try:
         end_index = next(
@@ -181,21 +132,19 @@ def validate_markdown_front_matter(
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        errors.extend(
-            validate_front_matter_line(relative, line_number, line, diagnostics)
-        )
+        errors.extend(validate_front_matter_line(relative, line_number, line))
     return errors
 
 
 def validate_front_matter_line(
-    relative: Path, line_number: int, line: str, diagnostics: FrontMatterDiagnostics
+    relative: Path, line_number: int, line: str
 ) -> list[str]:
     location = f"{relative}:{line_number}"
     errors: list[str] = []
     if line[0].isspace():
-        errors.append(f"{location}: {diagnostics.indentation}")
-        if not diagnostics.check_indented_values:
-            return errors
+        errors.append(
+            f"{location}: site front matter must use simple top-level key/value lines"
+        )
 
     key, separator, raw_value = line.partition(":")
     if not separator:
@@ -206,21 +155,21 @@ def validate_front_matter_line(
     if not KEY_PATTERN.fullmatch(key):
         errors.append(f"{location}: invalid front matter key {key!r}")
 
-    error = yaml_scalar_error(raw_value.strip(), diagnostics)
+    error = yaml_scalar_error(raw_value.strip())
     if error is not None:
         errors.append(f"{location}: {error}")
     return errors
 
 
-def yaml_scalar_error(value: str, diagnostics: FrontMatterDiagnostics) -> str | None:
+def yaml_scalar_error(value: str) -> str | None:
     if value.startswith("'"):
         if len(value) < 2 or not value.endswith("'"):
-            return diagnostics.single_unterminated
+            return "unterminated single-quoted YAML value"
         if "'" in value[1:-1].replace("''", ""):
-            return diagnostics.single_escaping
+            return "single quotes inside YAML single-quoted values must be doubled"
     elif value.startswith('"'):
         if len(value) < 2 or not value.endswith('"'):
-            return diagnostics.double_unterminated
+            return "unterminated double-quoted YAML value"
     elif ": " in value or value.endswith(":"):
-        return diagnostics.nested_mapping
+        return "quote front matter values containing ': ' so YAML parsers do not treat them as nested mappings"
     return None

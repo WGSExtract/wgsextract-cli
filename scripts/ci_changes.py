@@ -44,13 +44,50 @@ from scripts.ci_test_dependencies import (  # noqa: E402
 from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS  # noqa: E402
 
 HELP_BUDGET_TEST = "tests/test_cli_help.py::test_help_stays_token_efficient"
-SITE_PREFIXES = ("site/", "site_src/", "gui/site_src/", "gui/mockups/")
+SITE_PREFIXES = (
+    "site/",
+    "site_src/",
+    "gui/site_src/",
+    "gui/mockups/",
+    "gui/next/src/routes/learn/",
+    "gui/app/shared/generated/policy-bundle.ts",
+    "gui/app/shared/policy.ts",
+    "gui/next/src/desktop-api.ts",
+    "gui/next/src/guided/dna-test.ts",
+    "gui/next/src/guided/hirisplex-s.ts",
+    "gui/next/src/guided/microarray-formats.ts",
+    "gui/next/src/guided/operations.ts",
+    "gui/next/src/jobs/consent.ts",
+    "gui/next/src/jobs/format.ts",
+    "gui/next/src/jobs/origin.ts",
+    "gui/next/src/json.ts",
+    "gui/next/src/locale.ts",
+    "gui/next/src/router.ts",
+    "gui/next/src/sha256.ts",
+    "gui/next/src/slugs.ts",
+    "gui/next/src/tasks/registry.ts",
+    "gui/next/src/tasks/routes.ts",
+    "gui/next/src/tools/choice-labels.ts",
+    "gui/next/src/tools/field-labels.ts",
+    "gui/next/src/tools/operation-field-copy.ts",
+    "gui/next/src/tools/recipe-copy.ts",
+    "gui/next/src/tools/schema.ts",
+    "gui/next/src/icons/wgse/",
+)
 SITE_SCRIPTS = (
     "scripts/build_site.py",
     "scripts/build_docs_html.py",
     "scripts/build_mockup_previews.py",
     "scripts/update_site_release.py",
     "gui/scripts/build_site.py",
+    "tests/fixtures/site_urls_2871.txt",
+    "gui/next/scripts/build-learn-site.mjs",
+    "gui/next/scripts/locale-catalogues.mjs",
+    "gui/next/scripts/lucide-direct.mjs",
+    "gui/next/src/styles/v2-tokens.css",
+    "gui/next/package.json",
+    "gui/next/package-lock.json",
+    "gui/resources/BuiltinStrings/strings.en.toml",
     *SITE_SOURCE_VALIDATORS,
 )
 INSTALL_FILES = {
@@ -168,7 +205,14 @@ def site_validation(paths: list[str]) -> bool:
     return any(
         path.startswith(("site_src/", "gui/site_src/"))
         or path in SITE_SOURCE_VALIDATORS
-        or path == "docs/installation.md"
+        or path in {"README.md", "gui/README.md"}
+        or (
+            path.endswith(".md")
+            and path.startswith(("docs/", "gui/docs/", "gui/devdocs/"))
+            and not path.startswith(
+                ("docs/release-notes/unreleased/", "gui/docs/changelog/unreleased/")
+            )
+        )
         for path in paths
     )
 
@@ -253,7 +297,10 @@ def routes(
         if (
             path.startswith(SITE_PREFIXES)
             or path in SITE_SCRIPTS
-            or (path.startswith("gui/scripts/site_") and path.endswith(".py"))
+            or (
+                path.startswith(("scripts/site_", "gui/scripts/site_"))
+                and path.endswith(".py")
+            )
         ):
             result["site"] = True
             continue

@@ -658,7 +658,7 @@ with QUAL ≥ 30 and depth ≥ 10, Ti/Tv 1.99); and 916,621 indels (842,400 with
 QUAL ≥ 30 and depth ≥ 10). v0.8.5 published only rounded counts, so this run
 does not show record-for-record identity.
 
-# Windows ARM64
+## Windows ARM64
 
 Native Windows ARM64 (`win-arm64`) is being qualified separately in
 [`packaging/windows-arm64`](../packaging/windows-arm64/README.md). It is not yet

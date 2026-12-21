@@ -283,7 +283,7 @@ Former top-level settings, including `dev_download_cache` and
 `dev_download_cache_ttl_seconds`, now fail with their `[dev]` replacement.
 
 `wgsextract dev fake-data` generates BAM/CRAM/VCF/FASTQ for tests and reports;
-see [testing workflows](https://wgsextract.github.io/wgsextract-cli/workflows.html#testing).
+see [the command reference](https://wgsextract.github.io/wgsextract-cli/commands/dev-fake-data.html).
 
 ### Filesystem paths
 

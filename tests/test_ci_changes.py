@@ -529,6 +529,27 @@ def test_757_reviewed_test_inputs_never_bypass_pytest(path: str) -> None:
         assert selected["cli"], path
 
 
+@pytest.mark.parametrize("source", ["site_src/abbr.toml", "site_src/get.html"])
+def test_2871_site_validation_inputs_select_source_checks(source: str) -> None:
+    assert "tests/test_ci_site_sources.py" in ci_test_targets([source])
+    assert routes([source])["site"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "gui/next/src/routes/learn/Glossary.svelte",
+        "gui/next/src/locale.ts",
+        "gui/next/src/tasks/routes.ts",
+        "gui/next/src/json.ts",
+        "gui/next/scripts/build-learn-site.mjs",
+        "gui/resources/BuiltinStrings/strings.en.toml",
+    ],
+)
+def test_2871_shared_learn_edits_exercise_the_website_build(source: str) -> None:
+    assert routes([source])["site"]
+
+
 def test_757_every_test_referenced_input_selects_pytest() -> None:
     for path, readers in referenced_inputs().items():
         if ci_path(path):
@@ -684,14 +705,21 @@ def test_757_diff_routes_both_sides_of_a_cross_area_rename(
 @pytest.mark.parametrize(
     ("paths", "validate"),
     [
-        (["README.md", "docs/developer_setup.md", "gui/docs/CHANGELOG.md"], False),
+        (["README.md"], True),
+        (["gui/README.md"], True),
+        (["docs/nested/guide.md"], True),
+        (["gui/docs/CHANGELOG.md"], True),
+        (["docs/release-notes/unreleased/2871-site.md"], False),
+        (["gui/docs/changelog/unreleased/2871-site.md"], False),
+        (["docs/release-notes/v0.17.2.md"], True),
+        (["gui/devdocs/architecture.md"], True),
         (["site_src/index.md", "site_src/install.md"], True),
         (["gui/site_src/index.md"], True),
         (["docs/installation.md"], True),
         (["native/deepvariant/README.md"], False),
     ],
 )
-def test_913_prose_runs_only_repository_guards_and_validates_site_sources(
+def test_913_prose_runs_repository_guards_and_checks_published_links(
     paths: list[str], validate: bool
 ) -> None:
     selected = routes(paths)

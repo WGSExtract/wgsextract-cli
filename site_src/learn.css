@@ -1,0 +1,10 @@
+.learn-wrap { padding-block: var(--s6) var(--s8); }
+.learn-wrap .learn { max-width: 52rem; margin-inline: 0; }
+.learn-wrap .learn p, .learn-wrap .learn li { max-width: var(--measure); }
+.learn-wrap .learn .v2-head h1, #glossary-title { font-size: var(--step-4); font-weight: 700; margin: 0; }
+.learn-wrap svg text, .learn-wrap button { font-family: inherit; }
+.learn-desktop-only { font-weight: 700; }
+.learn-wrap .term-link { color: inherit; }
+/* Without JavaScript the islands show their first state; their controls appear once hydrated. */
+.learn-island:not([data-hydrated]) :is(.presets, .controls, .learn-search) { display: none; }
+@media (max-width: 480px) { .learn-wrap .learn .v2-head h1, #glossary-title { font-size: var(--step-3); } }
