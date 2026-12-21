@@ -1641,3 +1641,230 @@ def test_2836_status_runtime_parameter_bindings_and_shared_exports() -> None:
     assert status.ANNOTATION_DATA is library_status.ANNOTATION_DATA
     assert status.resolve_status_library is library_status.resolve_status_library
     assert status._cli_status is status_runner._cli_status
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "reference_lengths",
+        "check_contig_lengths",
+        "warn_skipped_contigs",
+        "record_count",
+        "_spread_lines",
+        "_refuse_wrong_build",
+        "check_table_build",
+        "ref_mismatch_warning",
+        "_known_primary_lengths",
+        "_builds_conflict",
+        "_builds_verified_match",
+        "_combine_compatible_builds",
+        "_collapse_build_set",
+        "_extract_major_builds",
+        "_exact_assembly_build",
+        "_filename_major_build",
+        "_primary_build_from_lengths",
+        "_vcf_header_metadata_build",
+        "_resolve_vcf_header_build",
+        "_is_bgzf_file",
+        "_table_build",
+        "_sample_table_lines",
+        "_probe_indexed_out_of_bounds",
+        "_check_table_coordinate_bounds",
+        "_warn_build_unverified",
+        "check_bigwig_build_concordance",
+        "check_annotation_build_concordance",
+    ],
+)
+def test_2836_former_resource_ref_check_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.annotate import resource_ref_check
+
+    moved = getattr(resource_ref_check, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.resource_ref_check\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.annotate.resource_ref_check"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    implementation = getattr(moved, "__wrapped__", moved)
+    assert implementation.__globals__ is vars(resource_ref_check)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_PRIMARY_CONTIG_ORDER",
+        "_GNOMAD_V4_RE",
+        "_GNOMAD_V2_RE",
+        "_BUILD_COLUMN_NAMES",
+        "_FASTA_SUFFIX_RE",
+        "_MAJOR_BUILD_PATTERNS",
+        "_BARE_T2T_RE",
+        "_TBI_MAX_COORD",
+        "_CSI_MAX_COORD",
+        "_WRONG_BUILD_MIN_RECORDS",
+        "_BUILD_SAMPLE_ROWS",
+        "_BUILD_SAMPLE_BLOCKS",
+        "_BGZF_HEADER",
+    ],
+)
+def test_2836_resource_ref_check_constants_are_shared(name: str) -> None:
+    from wgsextract_cli.commands.annotate import resource_ref_check as current
+    from wgsextract_cli.commands.vcf import resource_ref_check as former
+
+    assert getattr(former, name) is getattr(current, name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "annotation_context",
+        "resource",
+        "require_annotation_file",
+        "_staged_output",
+        "_move_into_place",
+        "_prepare_plain_annotation",
+        "prepare_tabix_annotation",
+        "_index_tabix_annotation",
+        "annotation_chromosomes",
+        "_contigs_by_size",
+        "_run_annotate",
+        "_with_original_ad",
+        "_is_unnormalized_non_snv",
+        "_split_and_count_non_snvs",
+        "annotate_vcf",
+        "_clear_annotations",
+        "record_annotated",
+        "run_filter",
+        "run_min_score_filter",
+    ],
+)
+def test_2836_former_annotation_helpers_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.annotate import annotation_helpers
+
+    moved = getattr(annotation_helpers, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.annotation_helpers\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.annotate.annotation_helpers"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    implementation = getattr(moved, "__wrapped__", moved)
+    assert implementation.__globals__ is vars(annotation_helpers)
+
+
+@pytest.mark.parametrize("name", ["_GVCF_REF_ALTS"])
+def test_2836_annotation_helpers_constants_are_shared(name: str) -> None:
+    from wgsextract_cli.commands.annotate import annotation_helpers as current
+    from wgsextract_cli.commands.vcf import annotation_helpers as former
+
+    assert getattr(former, name) is getattr(current, name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_write_vcf",
+        "_bcftools_at_least",
+        "_sort_command",
+        "_normalized_query_file_identity",
+        "_normalized_query_marker",
+        "is_query_normalized",
+        "mark_query_normalized",
+        "_reuse_normalized_query",
+        "_normalize_query",
+        "_stream_resource",
+        "_normalize_resource",
+        "_compose",
+        "_combined",
+        "normalized_clinvar_resource",
+        "normalized_inputs",
+    ],
+)
+def test_2836_former_matching_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.annotate import matching
+
+    moved = getattr(matching, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.matching\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.annotate.matching"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    implementation = getattr(moved, "__wrapped__", moved)
+    assert implementation.__globals__ is vars(matching)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_CLINICAL_TAGS",
+        "_REF_BLOCK_ALTS",
+        "_NORMALIZED_QUERY_SCHEMA",
+        "_NORMALIZED_QUERY_CACHE_LIMIT",
+    ],
+)
+def test_2836_matching_constants_are_shared(name: str) -> None:
+    from wgsextract_cli.commands.annotate import matching as current
+    from wgsextract_cli.commands.vcf import matching as former
+
+    assert getattr(former, name) is getattr(current, name)
+
+
+@pytest.mark.parametrize("name", ["select_snv_rows", "write_table"])
+def test_2836_former_matching_tables_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.annotate import matching_tables
+
+    moved = getattr(matching_tables, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.matching_tables\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.annotate.matching_tables"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    implementation = getattr(moved, "__wrapped__", moved)
+    assert implementation.__globals__ is vars(matching_tables)
+
+
+@pytest.mark.parametrize("name", ["normalized_resource"])
+def test_2836_former_resource_cache_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.annotate import resource_cache
+
+    moved = getattr(resource_cache, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.resource_cache\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.annotate.resource_cache"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    implementation = getattr(moved, "__wrapped__", moved)
+    assert implementation.__globals__ is vars(resource_cache)

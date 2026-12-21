@@ -57,11 +57,7 @@
     resetCheck();
     checking = true;
     try {
-      const checkedPlan = await api.checkAlternate(
-        parent,
-        selected,
-        AbortSignal.any([scope.signal, AbortSignal.timeout(20_000)])
-      );
+      const checkedPlan = await api.checkAlternate(parent, selected, scope.signal);
       if (scope.signal.aborted) return false;
       plan = checkedPlan;
       const ok = checkedPlan.ready && !checkedPlan.diagnostics.some(({ code }) => diskShortfall(code));

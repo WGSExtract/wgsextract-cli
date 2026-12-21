@@ -6,7 +6,7 @@ from wgsextract_cli.api._specs.annotate import (
     AnnotatePharmgkbParams,
     AnnotateSpliceaiParams,
 )
-from wgsextract_cli.commands.vcf.annotation_helpers import (
+from wgsextract_cli.commands.annotate.annotation_helpers import (
     annotate_vcf,
     annotation_context,
     prepare_tabix_annotation,

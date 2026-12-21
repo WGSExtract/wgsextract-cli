@@ -22,7 +22,7 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.commands.vcf.annotation_helpers import annotate_vcf
+from wgsextract_cli.commands.annotate.annotation_helpers import annotate_vcf
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path

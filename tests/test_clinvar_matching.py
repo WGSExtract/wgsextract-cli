@@ -34,7 +34,7 @@ from wgsextract_cli.api.annotate import (
     cadd,
     clinvar,
 )
-from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
+from wgsextract_cli.commands.annotate.matching import normalized_clinvar_resource
 from wgsextract_cli.core import (
     personal_report,
     process_registry,
@@ -516,7 +516,7 @@ def test_1926_matching_preserves_utf8_annotations(
     work.mkdir()
     script = """
 import sys
-from wgsextract_cli.commands.vcf.matching import normalized_inputs
+from wgsextract_cli.commands.annotate.matching import normalized_inputs
 
 sample, ref, work = sys.argv[1:]
 normalized_inputs(sample, "unused.tsv", ref, work, clinical=False)

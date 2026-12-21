@@ -85,12 +85,12 @@ Performance, M, read (measured).
 
 Correctness, S, read.
 
-- `commands/vcf/annotation_helpers.py:367-386`: `normalized_inputs(...)`
+- `75aa5c97b:commands/vcf/annotation_helpers.py:367-386`: `normalized_inputs(...)`
   runs only under `if reference:`.
 - ClinVar requires a FASTA (`commands/annotate/clinvar_revel.py:82-85`).
   REVEL, CADD, gnomAD, SpliceAI, AlphaMissense and PharmGKB pass
   `lib.fasta`, which may be `None`.
-- `commands/vcf/matching.py:734-737` returns early for tables without
+- `75aa5c97b:commands/vcf/matching.py:734-737` returns early for tables without
   REF/ALT, so a user PhyloP table gets no build check.
 - Change: require a FASTA as ClinVar does, or compare the query and resource
   header builds and warn in the result. Not yet known: how often `lib.fasta`
@@ -145,12 +145,12 @@ Performance, S, read by one reviewer only.
 
 Performance, M, read (not timed).
 
-- `commands/vcf/matching.py:219-239`: a per-record Python rewrite to an
+- `75aa5c97b:commands/vcf/matching.py:219-239`: a per-record Python rewrite to an
   uncompressed file, then three separate compressed files (split,
   left-align, sort).
-- `commands/vcf/annotation_helpers.py:387-395` splits the already-split
+- `75aa5c97b:commands/vcf/annotation_helpers.py:387-395` splits the already-split
   query again.
-- `commands/vcf/matching.py:169-186` tags every untagged record, including
+- `75aa5c97b:commands/vcf/matching.py:169-186` tags every untagged record, including
   gVCF reference blocks that the annotate step excludes.
 - `commands/annotate/chain.py:561-590` runs each annotator as a child, so
   only the resource side is cached.

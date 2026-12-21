@@ -281,12 +281,14 @@ export function createJobsApi(
   const headerTimeoutMs = streamTimeouts?.headerMs ?? STREAM_HEADER_TIMEOUT_MS;
   const heartbeatTimeoutMs = streamTimeouts?.heartbeatMs ?? STREAM_HEARTBEAT_TIMEOUT_MS;
 
-  async function alternate(id: string, outdir: string, signal: AbortSignal, jobId?: string) {
+  async function alternate(id: string, outdir: string, signal?: AbortSignal, jobId?: string) {
     const response = await desktopFetch(`/v1/jobs${path(id)}/alternate-output${jobId ? "" : "?check=1"}`, {
       method: "POST",
       headers: { "content-type": "application/json", ...(jobId ? { "x-wgse-job-id": jobId } : {}) },
       signal,
       body: JSON.stringify({ outdir }),
+      // Check and submit both use jobs.DefaultPreflightTimeout; keep receipt recovery bounded.
+      timeoutMs: 30_000,
     });
     return checked(response, onUnauthorized);
   }
@@ -397,7 +399,7 @@ export function createJobsApi(
       return desktopJson<Estimate>(await alternate(id, outdir, signal));
     },
     async startAlternate(id: string, outdir: string, jobId: string): Promise<Job> {
-      return desktopJson<Job>(await alternate(id, outdir, AbortSignal.timeout(20_000), jobId));
+      return desktopJson<Job>(await alternate(id, outdir, undefined, jobId));
     },
     async log(id: string, signal: AbortSignal, previous?: LogSnapshot): Promise<LogSnapshot> {
       if (previous?.offset !== undefined && !demo) {

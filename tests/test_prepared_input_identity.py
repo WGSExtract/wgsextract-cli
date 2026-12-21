@@ -30,7 +30,7 @@ from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf.annotation_helpers import prepare_tabix_annotation
+from wgsextract_cli.commands.annotate.annotation_helpers import prepare_tabix_annotation
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings

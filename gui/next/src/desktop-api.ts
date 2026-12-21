@@ -186,14 +186,7 @@ export async function readDesktopManifest<T>(signal?: AbortSignal, options: { fr
   if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
   const now = Date.now();
   if (options.fresh || !cachedManifest || cachedManifest.expiresAt <= now) {
-    const promise: Promise<unknown> = desktopFetch("/api/manifest").then(async (response) => {
-      if (!response.ok) {
-        if (response.status === 401) notifyUnauthorized();
-        if (cachedManifest?.promise === promise) cachedManifest = undefined;
-        throw new DesktopApiError(response.status, { message: `Manifest unavailable (${response.status})` });
-      }
-      return (await response.json()) as unknown;
-    });
+    const promise: Promise<unknown> = desktopRequest("/api/manifest").then(desktopJson);
     promise.catch(() => {
       if (cachedManifest?.promise === promise) cachedManifest = undefined;
     });
@@ -219,11 +212,6 @@ export async function readDesktopManifest<T>(signal?: AbortSignal, options: { fr
 }
 
 export async function desktopBrowsePicker(url: `/v1/browse?${string}`, signal: AbortSignal) {
-  const response = await desktopFetch(url, { signal, timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS });
-  if (!response.ok) {
-    if (response.status === 401) notifyUnauthorized();
-    await response.body?.cancel();
-    throw new DesktopApiError(response.status, { message: "Folder listing unavailable" });
-  }
+  const response = await desktopRequest(url, { signal });
   return desktopJson<BrowsePickerListing>(response);
 }
