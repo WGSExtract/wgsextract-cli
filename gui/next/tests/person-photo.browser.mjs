@@ -376,17 +376,34 @@ test(
           assert.equal(await page.getByRole("menuitem", { name: "Remove photo" }).count(), 0);
           await page.keyboard.press("Escape");
           await page.getByRole("menu").waitFor({ state: "hidden" });
+          // Native details visibility changes before its toggle event updates Svelte state and focus.
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "false"
+          );
+          assert.equal(await editPhoto.evaluate((el) => el.closest("details").open), false);
           assert.equal(await editPhoto.evaluate((el) => el === document.activeElement), true);
           assert.equal(await editPhoto.getAttribute("aria-expanded"), "false");
           await page.keyboard.press("Space");
           await chooseItem.waitFor();
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "true"
+          );
+          assert.equal(await editPhoto.evaluate((el) => el.closest("details").open), true);
           assert.equal(await chooseItem.evaluate((el) => el === document.activeElement), true);
           await page.mouse.click(1200, 750);
           await page.getByRole("menu").waitFor({ state: "hidden" });
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "false"
+          );
+          assert.equal(await editPhoto.evaluate((el) => el.closest("details").open), false);
           assert.equal(await editPhoto.getAttribute("aria-expanded"), "false");
           await editPhoto.focus();
           await page.keyboard.press("ArrowDown");
           await chooseItem.waitFor();
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "true"
+          );
+          assert.equal(await editPhoto.evaluate((el) => el.closest("details").open), true);
           assert.equal(await chooseItem.evaluate((el) => el === document.activeElement), true);
           await page.keyboard.press("Tab");
           await page.getByRole("menu").waitFor({ state: "hidden" });
