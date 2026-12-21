@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import test from "node:test";
 import { assertMainFits, launchBrowser, waitForLayoutSettled } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
@@ -135,5 +136,80 @@ test(
     await directPage.getByRole("heading", { name: "Report issue", level: 1 }).waitFor();
     await assertViewportPinned(directPage, "legacy #report-issue redirect");
     await directPage.close();
+  }
+);
+
+test(
+  "Report screenshot viewer opens locally by pointer and keyboard, traps focus and returns it on Escape",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    t.after(() => page.close());
+    await stubDesktopSettings(page, new URL(url).origin);
+    await page.goto(`${url}/next/report-issue`);
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: "first.png", mimeType: "image/png", buffer: png },
+      { name: "second.png", mimeType: "image/png", buffer: png },
+    ]);
+    const thumbnail = page.getByRole("button", { name: "View screenshot: first.png", exact: true });
+    await thumbnail.waitFor();
+    const source = await thumbnail.locator("img").getAttribute("src");
+    assert.ok(source.startsWith("blob:"));
+    await thumbnail.click();
+    const dialog = page.getByRole("dialog", { name: "first.png", exact: true });
+    await dialog.waitFor();
+    assert.equal(await dialog.locator("img").getAttribute("src"), source);
+    await dialog.getByRole("button", { name: "Close", exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(
+      await dialog.getByRole("button", { name: "Next screenshot" }).evaluate((el) => el === document.activeElement),
+      true
+    );
+    await page.keyboard.press("Tab");
+    assert.equal(
+      await dialog.getByRole("button", { name: "Close", exact: true }).evaluate((el) => el === document.activeElement),
+      true
+    );
+    await dialog.getByRole("button", { name: "Next screenshot" }).click();
+    const second = page.getByRole("dialog", { name: "second.png", exact: true });
+    await second.waitFor();
+    assert.equal(
+      await second.locator("img").getAttribute("src"),
+      await page.locator(".screenshot-thumb").nth(1).getAttribute("src")
+    );
+    await second.getByRole("button", { name: "Previous screenshot" }).click();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
+    for (const key of ["Enter", "Space"]) {
+      await page.keyboard.press(key);
+      await dialog.waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
+    }
+    await page.getByRole("button", { name: "first.png", exact: true }).click();
+    await dialog.waitFor();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const theme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: theme });
+        await waitForLayoutSettled(page);
+        const bounds = await dialog.boundingBox();
+        assert.ok(
+          bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 800
+        );
+        await page.screenshot({ path: `../../out/2907s/viewer-${width}-${theme}.png` });
+      }
+    }
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
   }
 );

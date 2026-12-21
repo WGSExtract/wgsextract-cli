@@ -4822,10 +4822,13 @@
 "next.settings.reportScreenshotErrorLimit" = "Sie können bis zu %{max} Screenshots anhängen."  # i18n-source-hash:4233aaf0
 "next.settings.reportScreenshotErrorSize" = "Jeder Screenshot darf höchstens %{maxSize} groß sein."  # i18n-source-hash:9902e130
 "next.settings.reportScreenshotErrorType" = "Es werden nur PNG-, JPEG- und WebP-Bilder unterstützt."  # i18n-source-hash:c58211db
+"next.settings.reportScreenshotNext" = "Nächster Screenshot"  # i18n-source-hash:ea23b3e8
 "next.settings.reportScreenshotPreviewAlt" = "Screenshot-Vorschau: %{name}"  # i18n-source-hash:36895798
+"next.settings.reportScreenshotPrevious" = "Vorheriger Screenshot"  # i18n-source-hash:0cd6661b
 "next.settings.reportScreenshotRemove" = "Entfernen"  # i18n-source-hash:e963907d
 "next.settings.reportScreenshotRemoveLabel" = "%{name} entfernen"  # i18n-source-hash:9009b203
 "next.settings.reportScreenshotSave" = "Als PNG speichern"  # i18n-source-hash:14543945
+"next.settings.reportScreenshotView" = "Screenshot ansehen: %{name}"  # i18n-source-hash:35735238
 "next.settings.reportScreenshots" = "Screenshots (optional)"  # i18n-ignore
 "next.settings.reportScreenshotsPrivacy" = "Screenshots bleiben auf diesem Computer und werden niemals automatisch hochgeladen. Prüfen Sie jedes Bild auf Namen oder persönliche Angaben und fügen Sie es nach dem Öffnen des Entwurfs per Einfügen (Strg+V / Cmd+V) oder Ziehen in das GitHub-Issue-Formular ein."  # i18n-source-hash:93a177bf
 "next.settings.restartRoots" = "Ordneränderungen wurden gespeichert. Sobald laufende Aufträge abgeschlossen sind, wählen Sie „Jetzt anwenden“ oder starten Sie WGS Extract neu."  # i18n-source-hash:058f8fca

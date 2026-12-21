@@ -4822,10 +4822,13 @@
 "next.settings.reportScreenshotErrorLimit" = "Você pode anexar até %{max} capturas de tela."  # i18n-source-hash:4233aaf0
 "next.settings.reportScreenshotErrorSize" = "Cada captura de tela deve ter no máximo %{maxSize}."  # i18n-source-hash:9902e130
 "next.settings.reportScreenshotErrorType" = "Apenas imagens PNG, JPEG e WebP são compatíveis."  # i18n-source-hash:c58211db
+"next.settings.reportScreenshotNext" = "Próxima captura"  # i18n-source-hash:ea23b3e8
 "next.settings.reportScreenshotPreviewAlt" = "Prévia da captura de tela: %{name}"  # i18n-source-hash:36895798
+"next.settings.reportScreenshotPrevious" = "Captura anterior"  # i18n-source-hash:0cd6661b
 "next.settings.reportScreenshotRemove" = "Remover"  # i18n-source-hash:e963907d
 "next.settings.reportScreenshotRemoveLabel" = "Remover %{name}"  # i18n-source-hash:9009b203
 "next.settings.reportScreenshotSave" = "Salvar PNG"  # i18n-source-hash:14543945
+"next.settings.reportScreenshotView" = "Ver captura de tela: %{name}"  # i18n-source-hash:35735238
 "next.settings.reportScreenshots" = "Capturas de tela (opcional)"  # i18n-source-hash:7200d38c
 "next.settings.reportScreenshotsPrivacy" = "As capturas de tela ficam neste computador e nunca são enviadas automaticamente. Verifique se há nomes ou dados pessoais em cada imagem e cole (Ctrl+V / Cmd+V) ou arraste-as para o formulário da issue no GitHub após abrir o rascunho."  # i18n-source-hash:93a177bf
 "next.settings.restartRoots" = "As alterações de pasta foram salvas. Quando as tarefas em execução terminarem, escolha “Aplicar agora” ou reinicie o WGS Extract."  # i18n-source-hash:058f8fca

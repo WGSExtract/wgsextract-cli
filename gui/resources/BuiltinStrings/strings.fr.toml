@@ -4822,10 +4822,13 @@
 "next.settings.reportScreenshotErrorLimit" = "Vous pouvez joindre jusqu’à %{max} captures d’écran."  # i18n-source-hash:4233aaf0
 "next.settings.reportScreenshotErrorSize" = "Chaque capture d’écran doit faire %{maxSize} ou moins."  # i18n-source-hash:9902e130
 "next.settings.reportScreenshotErrorType" = "Seules les images PNG, JPEG et WebP sont prises en charge."  # i18n-source-hash:c58211db
+"next.settings.reportScreenshotNext" = "Capture suivante"  # i18n-source-hash:ea23b3e8
 "next.settings.reportScreenshotPreviewAlt" = "Aperçu de la capture d’écran : %{name}"  # i18n-source-hash:36895798
+"next.settings.reportScreenshotPrevious" = "Capture précédente"  # i18n-source-hash:0cd6661b
 "next.settings.reportScreenshotRemove" = "Retirer"  # i18n-source-hash:e963907d
 "next.settings.reportScreenshotRemoveLabel" = "Retirer %{name}"  # i18n-source-hash:9009b203
 "next.settings.reportScreenshotSave" = "Enregistrer en PNG"  # i18n-source-hash:14543945
+"next.settings.reportScreenshotView" = "Voir la capture d’écran : %{name}"  # i18n-source-hash:35735238
 "next.settings.reportScreenshots" = "Captures d’écran (facultatif)"  # i18n-source-hash:7200d38c
 "next.settings.reportScreenshotsPrivacy" = "Les captures d’écran restent sur cet ordinateur et ne sont jamais envoyées automatiquement. Vérifiez chaque image pour retirer tout nom ou détail personnel, puis collez-les (Ctrl+V / Cmd+V) ou glissez-les dans le formulaire GitHub après avoir ouvert le brouillon."  # i18n-source-hash:93a177bf
 "next.settings.restartRoots" = "Les modifications de dossier sont enregistrées. Une fois les tâches en cours terminées, choisissez « Appliquer maintenant » ou redémarrez WGS Extract."  # i18n-source-hash:058f8fca

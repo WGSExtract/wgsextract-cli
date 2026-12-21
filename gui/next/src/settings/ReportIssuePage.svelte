@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { Camera, Copy, Download, ImagePlus, Trash2 } from "@lucide/svelte";
+  import { Camera, ChevronLeft, ChevronRight, Copy, Download, ImagePlus, Trash2, X } from "@lucide/svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { bytes as formatBytes } from "../jobs/format.ts";
   import { message } from "../locale.ts";
@@ -49,6 +49,39 @@
   let fileInput: HTMLInputElement | undefined = $state();
   let attachButton: HTMLButtonElement | undefined = $state();
   let screenshotList: HTMLUListElement | undefined = $state();
+  let viewer: HTMLDialogElement;
+  let viewedId = $state<string>();
+  const viewedShot = $derived(screenshots.find((shot) => shot.id === viewedId));
+  const viewedIndex = $derived(screenshots.findIndex((shot) => shot.id === viewedId));
+  let viewerThumbnail: HTMLButtonElement | undefined;
+
+  async function openScreenshot(shot: ReportScreenshot) {
+    viewedId = shot.id;
+    viewerThumbnail =
+      screenshotList?.querySelector<HTMLButtonElement>(`button[data-screenshot-view="${shot.id}"]`) ?? undefined;
+    await tick();
+    if (!destroyed) viewer.showModal();
+  }
+
+  function closeViewer() {
+    viewedId = undefined;
+    viewerThumbnail?.focus();
+  }
+
+  function viewerKeydown(event: KeyboardEvent) {
+    if (event.key !== "Tab") return;
+    const buttons = [...viewer.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+    const first = buttons[0];
+    const last = buttons.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+
   let nextIndex = 0;
   let destroyed = false;
   const unmountController = new AbortController();
@@ -280,11 +313,25 @@
           <ul class="screenshot-list" bind:this={screenshotList}>
             {#each screenshots as shot (shot.id)}
               <li class="screenshot-card">
-                <div class="screenshot-thumb-wrap">
+                <button
+                  class="screenshot-thumb-wrap"
+                  type="button"
+                  data-screenshot-view={shot.id}
+                  aria-label={message("next.settings.reportScreenshotView", { name: shot.name })}
+                  aria-haspopup="dialog"
+                  onclick={() => void openScreenshot(shot)}
+                >
                   <img class="screenshot-thumb" src={shot.objectUrl} alt={t.reportScreenshotPreviewAlt(shot.name)} />
-                </div>
+                </button>
                 <div class="screenshot-meta">
-                  <strong class="screenshot-name">{shot.name}</strong>
+                  <button
+                    class="screenshot-name"
+                    type="button"
+                    aria-haspopup="dialog"
+                    onclick={() => void openScreenshot(shot)}
+                  >
+                    {shot.name}
+                  </button>
                   <span class="screenshot-details">
                     {#if shot.width && shot.height}{shot.width} × {shot.height} ·
                     {/if}{formatBytes(shot.sizeBytes)}
@@ -333,6 +380,45 @@
   </div>
 {/if}
 
+<dialog
+  bind:this={viewer}
+  class="screenshot-viewer"
+  aria-label={viewedShot?.name}
+  onclose={closeViewer}
+  onkeydown={viewerKeydown}
+>
+  {#if viewedShot}
+    <header class="viewer-heading">
+      <h2>{viewedShot.name}</h2>
+      <button class="ui-button" type="button" aria-label={text.close} onclick={() => viewer.close()}>
+        <X size={16} aria-hidden="true" />
+      </button>
+    </header>
+    <img class="viewer-image" src={viewedShot.objectUrl} alt={t.reportScreenshotPreviewAlt(viewedShot.name)} />
+    {#if screenshots.length > 1}
+      <div class="viewer-navigation">
+        <button
+          class="ui-button"
+          type="button"
+          disabled={viewedIndex <= 0}
+          onclick={() => (viewedId = screenshots[viewedIndex - 1]?.id)}
+        >
+          <ChevronLeft size={18} aria-hidden="true" />{message("next.settings.reportScreenshotPrevious")}
+        </button>
+        <span aria-live="polite">{viewedIndex + 1} / {screenshots.length}</span>
+        <button
+          class="ui-button"
+          type="button"
+          disabled={viewedIndex >= screenshots.length - 1}
+          onclick={() => (viewedId = screenshots[viewedIndex + 1]?.id)}
+        >
+          {message("next.settings.reportScreenshotNext")}<ChevronRight size={18} aria-hidden="true" />
+        </button>
+      </div>
+    {/if}
+  {/if}
+</dialog>
+
 <style>
   .report-issue-page p {
     max-width: none;
@@ -380,12 +466,54 @@
     border-radius: var(--v2-r-lg);
     background: var(--c-surface);
   }
+  .screenshot-viewer {
+    width: min(1200px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    max-height: calc(100dvh - 32px);
+    padding: var(--sp-4);
+    border: 1px solid var(--c-border);
+    border-radius: var(--v2-r-lg);
+    background: var(--c-surface);
+    color: var(--c-text);
+  }
+  .screenshot-viewer[open] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .screenshot-viewer::backdrop {
+    background: rgb(0 0 0 / 65%);
+  }
+  .viewer-heading,
+  .viewer-navigation {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    flex-shrink: 0;
+  }
+  .viewer-heading h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .viewer-image {
+    display: block;
+    width: 100%;
+    min-height: 0;
+    object-fit: contain;
+    flex: 1 1 auto;
+  }
   .screenshot-thumb-wrap {
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: hidden;
     aspect-ratio: 16 / 10;
+    width: 100%;
+    padding: 0;
+    cursor: pointer;
     border: 1px solid var(--c-border);
     border-radius: var(--v2-r);
     background: var(--c-surface-2);
@@ -402,6 +530,15 @@
     min-width: 0;
   }
   .screenshot-name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--c-text);
+    text-align: start;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    justify-self: start;
     overflow-wrap: anywhere;
   }
   .screenshot-details {
