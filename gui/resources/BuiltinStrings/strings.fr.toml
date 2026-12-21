@@ -4803,6 +4803,9 @@
 "next.settings.reportAttachImage" = "Joindre une image"  # i18n-source-hash:92c6d901
 "next.settings.reportCaptureScreen" = "Capturer l’écran"  # i18n-source-hash:22eb5d7c
 "next.settings.reportCapturingScreen" = "Capture en cours…"  # i18n-source-hash:d8f2a939
+"next.settings.reportDiscard" = "Supprimer le brouillon"  # i18n-source-hash:3a09ce0d
+"next.settings.reportDiscardTitle" = "Supprimer ce rapport non envoyé ?"  # i18n-source-hash:a04eff0c
+"next.settings.reportKeepEditing" = "Continuer la modification"  # i18n-source-hash:d4d9e382
 "next.settings.reportOpenDraftLink" = "Ouvrir le brouillon sur GitHub"  # i18n-source-hash:ca94e12a
 "next.settings.reportOpenExpired" = "Cet aperçu du rapport a expiré avant d’être ouvert. Actualisez le rapport pour créer un nouveau brouillon, ou copiez le texte du rapport et ouvrez GitHub manuellement."  # i18n-source-hash:924dc3c6
 "next.settings.reportOpenFallback" = "Impossible d’ouvrir le brouillon automatiquement. Copiez le texte du rapport et ouvrez manuellement un nouveau ticket GitHub."  # i18n-source-hash:a333e9a7
@@ -4811,6 +4814,7 @@
 "next.settings.reportOpenNetworkLink" = "Ouvrir les paramètres réseau"  # i18n-source-hash:9d5b4f58
 "next.settings.reportOpenNewIssueLink" = "Ouvrir un nouveau ticket sur GitHub"  # i18n-source-hash:77fd5d03
 "next.settings.reportOpenNewTabFallback" = "Si le brouillon ne s’est pas ouvert dans un nouvel onglet, ouvrez-le ici."  # i18n-source-hash:925c4569
+"next.settings.reportPageContext" = "Page : %{page}"  # i18n-source-hash:e0645178
 "next.settings.reportPageIntro" = "Préparez un rapport de diagnostic expurgé et des captures d’écran facultatives avant d’ouvrir un ticket GitHub. Rien n’est envoyé automatiquement."  # i18n-source-hash:eb4078b2
 "next.settings.reportPasteHint" = "Vous pouvez aussi coller une capture d’écran n’importe où sur cette page (Ctrl+V / Cmd+V). Jusqu’à %{max} images (PNG, JPEG ou WebP, %{maxSize} max par image)."  # i18n-source-hash:9947f54b
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05
@@ -4827,6 +4831,7 @@
 "next.settings.reportScreenshotPrevious" = "Capture précédente"  # i18n-source-hash:0cd6661b
 "next.settings.reportScreenshotRemove" = "Retirer"  # i18n-source-hash:e963907d
 "next.settings.reportScreenshotRemoveLabel" = "Retirer %{name}"  # i18n-source-hash:9009b203
+"next.settings.reportScreenshotRetake" = "Reprendre la capture d’écran"  # i18n-source-hash:66a777a2
 "next.settings.reportScreenshotSave" = "Enregistrer en PNG"  # i18n-source-hash:14543945
 "next.settings.reportScreenshotView" = "Voir la capture d’écran : %{name}"  # i18n-source-hash:35735238
 "next.settings.reportScreenshots" = "Captures d’écran (facultatif)"  # i18n-source-hash:7200d38c

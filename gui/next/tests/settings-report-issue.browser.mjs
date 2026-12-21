@@ -118,13 +118,14 @@ test(
     assert.deepEqual(afterAttempt, { windowScrollY: 0, htmlScrollTop: 0, bodyScrollTop: 0 });
     await hashPage.close();
 
-    // 2. Click sidebar "Report issue" link and verify /next/report-issue keeps viewport pinned.
+    // 2. Sidebar opens the shared form over the Library without changing its route.
     const navPage = await browser.newPage({ viewport: { width: 1280, height: 700 } });
     await stubDesktopSettings(navPage, origin);
     await navPage.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const nav = navPage.getByRole("navigation", { name: "WGS Extract" });
     await nav.getByRole("link", { name: "Report issue", exact: true }).click();
-    await navPage.waitForURL(/\/next\/report-issue$/);
+    await navPage.locator(".report-issue-panel[open]").waitFor();
+    assert.equal(new URL(navPage.url()).pathname, "/next/");
     await navPage.getByRole("heading", { name: "Report issue", level: 1 }).waitFor();
     await assertViewportPinned(navPage, "sidebar Report issue click");
     await navPage.close();
@@ -135,6 +136,9 @@ test(
     await directPage.goto(`${url}/next/settings#report-issue`, { waitUntil: "domcontentloaded" });
     await directPage.waitForURL(/\/next\/report-issue$/);
     await directPage.getByRole("heading", { name: "Report issue", level: 1 }).waitFor();
+    await directPage.getByRole("link", { name: "Report issue", exact: true }).click();
+    assert.equal(await directPage.locator(".report-issue-panel").count(), 0);
+    assert.equal(await directPage.locator("form").count(), 1);
     await assertViewportPinned(directPage, "legacy #report-issue redirect");
     await directPage.close();
   }
@@ -223,5 +227,207 @@ test(
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
+  }
+);
+
+async function mockReportCapture(page, cancel = false) {
+  await page.addInitScript(
+    ({ cancel }) => {
+      globalThis.__reportCaptures = [];
+      globalThis.__cancelReportCapture = cancel;
+      Object.defineProperty(globalThis.navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getDisplayMedia: async () => {
+            globalThis.__reportCaptures.push({
+              path: globalThis.location.pathname,
+              panelOpen: Boolean(document.querySelector(".report-issue-panel[open]")),
+              drawerOpen: Boolean(document.querySelector("#navigation-drawer[open]")),
+            });
+            if (globalThis.__cancelReportCapture) throw new globalThis.DOMException("Cancelled", "NotAllowedError");
+            const canvas = document.createElement("canvas");
+            canvas.width = 640;
+            canvas.height = 360;
+            const context = canvas.getContext("2d");
+            context.fillStyle = globalThis.__reportCaptures.length === 1 ? "#124578" : "#986532";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            return canvas.captureStream(30);
+          },
+        },
+      });
+    },
+    { cancel }
+  );
+}
+
+test(
+  "Report issue panel captures the underlying page, shares the editable form, retakes locally and confirms unsent drafts",
+  { timeout: 90_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    t.after(() => page.close());
+    await stubDesktopSettings(page, new URL(url).origin);
+    await mockReportCapture(page);
+    const originalPath = "/next/people/byron-3zxkr3/files/private-genome";
+    await page.goto(`${url}${originalPath}?source=secret#secret`, { waitUntil: "domcontentloaded" });
+    const opener = page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Report issue", exact: true });
+    await opener.evaluate((el) => {
+      el.click();
+      el.click();
+    });
+    const panel = page.locator(".report-issue-panel");
+    await panel.waitFor();
+    await panel.locator(".screenshot-name").filter({ hasText: "screenshot-1" }).waitFor();
+    assert.equal(new URL(page.url()).pathname, originalPath);
+    assert.equal(await panel.locator("form").count(), 1);
+    assert.equal(await panel.locator("#report-description").inputValue(), "Page: /next/people/<person>/files/<file>");
+    assert.equal((await panel.locator("#report-description").inputValue()).includes("byron-3zxkr3"), false);
+    assert.equal((await panel.locator("#report-description").inputValue()).includes("private-genome"), false);
+    assert.deepEqual(await page.evaluate(() => globalThis.__reportCaptures), [
+      { path: originalPath, panelOpen: false, drawerOpen: false },
+    ]);
+    const closeButton = panel.getByRole("button", { name: "Close", exact: true });
+    const removeButton = panel.getByRole("button", { name: /Remove screenshot/ });
+    await closeButton.focus();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await removeButton.evaluate((el) => el === document.activeElement), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await closeButton.evaluate((el) => el === document.activeElement), true);
+    await panel.locator("#report-title").fill("Keep this draft");
+    const originalImage = await panel.locator(".screenshot-thumb").getAttribute("src");
+    await panel.getByRole("button", { name: "Retake screenshot", exact: true }).click();
+    await page.waitForFunction(
+      (previous) =>
+        document.querySelector(".screenshot-thumb")?.getAttribute("src") !== previous &&
+        document.querySelector(".report-issue-panel[open]"),
+      originalImage
+    );
+    assert.equal(await panel.locator("#report-title").inputValue(), "Keep this draft");
+    const retakenImage = await panel.locator(".screenshot-thumb").getAttribute("src");
+    await page.evaluate(() => {
+      globalThis.__cancelReportCapture = true;
+    });
+    await panel.getByRole("button", { name: "Retake screenshot", exact: true }).click();
+    await panel.waitFor();
+    assert.equal(await panel.locator(".screenshot-thumb").getAttribute("src"), retakenImage);
+    assert.ok(
+      (await page.evaluate(() => globalThis.__reportCaptures)).every(
+        (capture) => !capture.panelOpen && !capture.drawerOpen
+      )
+    );
+    await panel.locator(".screenshot-thumb-wrap").click();
+    await page.locator(".screenshot-viewer[open]").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".screenshot-viewer").waitFor({ state: "hidden" });
+    assert.equal(await panel.getAttribute("open"), "");
+    await page.keyboard.press("Escape");
+    await panel.getByRole("alertdialog").waitFor();
+    await panel.getByRole("button", { name: "Keep editing", exact: true }).click();
+    assert.equal(await panel.locator("#report-title").inputValue(), "Keep this draft");
+    assert.equal(await panel.locator(".screenshot-thumb-wrap").evaluate((el) => el === document.activeElement), true);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: theme });
+        await waitForLayoutSettled(page);
+        const bounds = await panel.boundingBox();
+        assert.ok(
+          bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 900
+        );
+        if (width === 390) assert.equal(bounds.width, width);
+        await panel.evaluate((el) => {
+          el.scrollTop = 0;
+        });
+        await page.screenshot({
+          path: fileURLToPath(new URL(`../../../out/2907s/panel-${width}-${theme}.png`, import.meta.url)),
+        });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.keyboard.press("Escape");
+    await panel.getByRole("button", { name: "Discard draft", exact: true }).click();
+    await panel.waitFor({ state: "hidden" });
+    assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
+    await page.evaluate(() => {
+      globalThis.__cancelReportCapture = false;
+    });
+    await opener.click();
+    await panel.locator(".screenshot-card").waitFor();
+    await panel.getByRole("button", { name: /Remove screenshot/ }).click();
+    await panel.locator("#report-description").fill("");
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+    assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
+  }
+);
+
+test(
+  "Report issue panel opens after capture cancellation and restores its mobile sidebar opener on empty-draft Escape",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    t.after(() => page.close());
+    await stubDesktopSettings(page, new URL(url).origin);
+    await mockReportCapture(page, true);
+    await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    const opener = page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Report issue", exact: true });
+    await opener.click();
+    const panel = page.locator(".report-issue-panel");
+    await panel.waitFor();
+    assert.equal(new URL(page.url()).pathname, "/next/settings");
+    assert.equal(await panel.locator(".screenshot-card").count(), 0);
+    assert.deepEqual(await page.evaluate(() => globalThis.__reportCaptures), [
+      { path: "/next/settings", panelOpen: false, drawerOpen: false },
+    ]);
+    await panel.locator("#report-description").fill("");
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+    await page.locator("#navigation-drawer[open]").waitFor();
+    assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
+  }
+);
+
+test(
+  "Report issue panel retains one form and its draft when the desktop menu navigates to the full-page entry",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    t.after(() => page.close());
+    await stubDesktopSettings(page, new URL(url).origin);
+    await mockReportCapture(page, true);
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    await page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Report issue", exact: true })
+      .click();
+    const panel = page.locator(".report-issue-panel");
+    await panel.waitFor();
+    await panel.locator("#report-title").fill("Keep the existing panel");
+    // The desktop menu navigates to this same full-page entry through the app router.
+    await page.evaluate(() => {
+      globalThis.history.pushState(null, "", "/next/report-issue");
+      globalThis.dispatchEvent(new globalThis.PopStateEvent("popstate"));
+    });
+    await page.waitForURL(/\/next\/report-issue$/);
+    assert.equal(await page.locator(".problem-report form").count(), 1);
+    assert.equal(await page.locator(".report-issue-panel[open]").count(), 1);
+    assert.equal(await panel.locator("#report-title").inputValue(), "Keep the existing panel");
+    await panel.getByRole("button", { name: "Close", exact: true }).click();
+    await panel.getByRole("button", { name: "Discard draft", exact: true }).click();
+    await panel.waitFor({ state: "hidden" });
+    await page.locator("main .problem-report form").waitFor();
+    assert.equal(await page.locator(".problem-report form").count(), 1);
+    assert.equal(await page.locator("#report-title").inputValue(), "");
   }
 );

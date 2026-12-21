@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { Camera, ChevronLeft, ChevronRight, Copy, Download, ImagePlus, Trash2, X } from "@lucide/svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { bytes as formatBytes } from "../jobs/format.ts";
@@ -32,10 +32,22 @@
     state: settings,
     failed,
     retry,
+    initialCapture,
+    initialDescription = "",
+    initialCaptureError,
+    beforeCapture,
+    afterCapture,
+    onDraftChange,
   }: {
     state?: DesktopSettings;
     failed: boolean;
     retry: () => void;
+    initialCapture?: Blob;
+    initialDescription?: string;
+    initialCaptureError?: string;
+    beforeCapture?: () => Promise<void>;
+    afterCapture?: () => void;
+    onDraftChange?: (dirty: boolean) => void;
   } = $props();
 
   const canCaptureScreen = supportsScreenCapture();
@@ -43,7 +55,15 @@
   const maxSizeLabel = $derived(formatBytes(MAX_SCREENSHOT_BYTES));
 
   let screenshots = $state<ReportScreenshot[]>([]);
-  let screenshotError = $state<string>();
+  // svelte-ignore state_referenced_locally
+  let screenshotError = $state<string | undefined>(initialCaptureError);
+  let formDirty = $state(false);
+  $effect(() => {
+    onDraftChange?.(formDirty || screenshots.length > 0);
+  });
+  onMount(() => {
+    if (initialCapture) void attachBlobs([{ blob: initialCapture }], "capture");
+  });
   let capturing = $state(false);
   let copyFeedback = $state<Record<string, "done" | "failed">>({});
   let fileInput: HTMLInputElement | undefined = $state();
@@ -171,20 +191,37 @@
     );
   }
 
-  async function captureScreen() {
-    if (capturing || screenshots.length >= MAX_SCREENSHOTS) return;
+  async function captureScreen(replace?: ReportScreenshot) {
+    if (capturing || (!replace && screenshots.length >= MAX_SCREENSHOTS)) return;
     capturing = true;
     screenshotError = undefined;
     try {
+      await beforeCapture?.();
       const captured = await captureScreenPng({ signal: unmountController.signal });
       if (destroyed) return;
-      await attachBlobs([{ blob: captured.blob }], "capture");
+      if (replace) {
+        const result = await prepareScreenshotEntry(
+          { blob: captured.blob, name: replace.name, source: "capture", index: nextIndex, id: replace.id },
+          screenshots.length - 1
+        );
+        if (destroyed) {
+          if (result.ok) revokeScreenshotUrl(result.entry);
+          return;
+        }
+        if (result.ok) {
+          if (screenshots.some((shot) => shot.id === replace.id)) {
+            screenshots = screenshots.map((shot) => (shot.id === replace.id ? result.entry : shot));
+            revokeScreenshotUrl(replace);
+          } else revokeScreenshotUrl(result.entry);
+        } else screenshotError = validationMessage(result.error);
+      } else await attachBlobs([{ blob: captured.blob }], "capture");
     } catch (error) {
       if (!destroyed && !isScreenCaptureDismissedError(error)) {
         screenshotError = t.reportScreenshotCaptureError;
       }
     } finally {
       capturing = false;
+      if (!destroyed) afterCapture?.();
     }
   }
 
@@ -271,7 +308,13 @@
     <section class="utility-section" aria-labelledby="report-problem-title">
       <h2 id="report-problem-title">{t.report}</h2>
       <div class="settings-rows">
-        <ProblemReport {settings} />
+        <ProblemReport
+          {settings}
+          {initialDescription}
+          onDraftChange={(value: boolean) => {
+            formDirty = value;
+          }}
+        />
       </div>
     </section>
 
@@ -345,6 +388,16 @@
                     {/if}{formatBytes(shot.sizeBytes)}
                   </span>
                   <div class="utility-actions screenshot-actions">
+                    {#if canCaptureScreen && shot.source === "capture"}
+                      <button
+                        class="utility-button"
+                        type="button"
+                        disabled={capturing}
+                        onclick={() => void captureScreen(shot)}
+                      >
+                        <Camera size={16} aria-hidden="true" />{message("next.settings.reportScreenshotRetake")}
+                      </button>
+                    {/if}
                     {#if canCopyImage}
                       <button class="utility-button" type="button" onclick={() => copyScreenshot(shot)}>
                         <Copy size={16} aria-hidden="true" />

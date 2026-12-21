@@ -1,4 +1,11 @@
 <script lang="ts">
+  import {
+    captureScreenPng,
+    isScreenCaptureDismissedError,
+    supportsScreenCapture,
+  } from "./settings/problem-report-screenshots.ts";
+  import { reportRoutePattern } from "./settings/report-route-pattern.ts";
+  import { settingsText } from "./settings/strings.ts";
   import { pollWhileVisible } from "./poll-visible.ts";
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import BatchSheet from "./batch/BatchSheet.svelte";
@@ -94,6 +101,7 @@
     LearnPageRoute,
     ReferencesRoute,
     ReportIssuePageRoute,
+    ReportIssuePanelRoute,
     SettingsPageRoute,
     StatesPageRoute,
     TaskRouteView,
@@ -114,6 +122,41 @@
   setUseNamesInLinks(initialLinkNames);
   let linkNames = $state(initialLinkNames);
   let linkNamesChosen = false;
+  let menuOpen = $state(false);
+  let reportPanel = $state<{ capture?: Blob; description: string; error?: string }>();
+  let reportOpening = false;
+  let reportOpener: HTMLAnchorElement | undefined;
+  async function openReportPanel(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (parseRoute(fragment).reportIssue) return;
+    event.preventDefault();
+    if (reportOpening || reportPanel) return;
+    reportOpening = true;
+    reportOpener = event.currentTarget;
+    menuOpen = false;
+    // Close the mobile drawer before invoking the screen/window picker.
+    document.querySelector<HTMLDialogElement>("#navigation-drawer[open]")?.close();
+    const description = message("next.settings.reportPageContext", { page: reportRoutePattern(fragment) });
+    let capture: Blob | undefined;
+    let error: string | undefined;
+    try {
+      if (supportsScreenCapture()) capture = (await captureScreenPng({ signal: scope.signal })).blob;
+    } catch (reason) {
+      if (!isScreenCaptureDismissedError(reason)) error = settingsText.reportScreenshotCaptureError;
+    } finally {
+      reportOpening = false;
+    }
+    if (!scope.signal.aborted) reportPanel = { capture, description, error };
+  }
+  async function closeReportPanel() {
+    reportPanel = undefined;
+    if (matchMedia("(max-width: 800px)").matches) menuOpen = true;
+    await tick();
+    const opener = reportOpener?.isConnected
+      ? reportOpener
+      : document.querySelector<HTMLAnchorElement>('.sidebar a[href="/next/report-issue"]');
+    opener?.focus();
+  }
   let aboutOpen = $state(false);
   const showAbout = () => (aboutOpen = true);
   let systemDark = $state(systemTheme.matches);
@@ -815,7 +858,25 @@
   </LazyView>
 {/snippet}
 
+{#if reportPanel}
+  {@const panelDraft = reportPanel}
+  <LazyView loader={ReportIssuePanelRoute} loadingLabel={text.loading}>
+    {#snippet children(ReportIssuePanel)}
+      <ReportIssuePanel
+        state={desktopSettings}
+        failed={desktopError}
+        retry={() => void loadDesktop()}
+        initialCapture={panelDraft.capture}
+        initialDescription={panelDraft.description}
+        initialCaptureError={panelDraft.error}
+        onClose={() => void closeReportPanel()}
+      />
+    {/snippet}
+  </LazyView>
+{/if}
+
 <Shell
+  bind:menuOpen
   {bareSetup}
   focusMain={() => mainContent.focus()}
   back={resolved.back}
@@ -835,6 +896,7 @@
       route={viewerEntry ? "viewer" : route}
       selection={viewerEntry ? null : (resolved.selection?.id ?? resolved.filePerson?.id ?? null)}
       settings={parsed.settings && !toolSettings}
+      onReportIssue={openReportPanel}
       reportIssue={parsed.reportIssue && installed && !remote && !toolSettings}
       referenceSection={toolSettings ? null : resolved.refSection}
       tasks={Boolean(parsed.tasks || parsed.task || parsed.gene) && !toolSettings}
@@ -995,11 +1057,13 @@
             {/snippet}
           </LazyView>
         {:else if parsed.reportIssue && installed && !remote}
-          <LazyView loader={ReportIssuePageRoute} loadingLabel={text.loading}>
-            {#snippet children(ReportIssuePage)}
-              <ReportIssuePage state={desktopSettings} failed={desktopError} retry={() => void loadDesktop()} />
-            {/snippet}
-          </LazyView>
+          {#if !reportPanel}
+            <LazyView loader={ReportIssuePageRoute} loadingLabel={text.loading}>
+              {#snippet children(ReportIssuePage)}
+                <ReportIssuePage state={desktopSettings} failed={desktopError} retry={() => void loadDesktop()} />
+              {/snippet}
+            </LazyView>
+          {/if}
         {:else if parsed.reportIssue && installed}
           {@render settingsPage("settings")}
         {:else if parsed.settings}
