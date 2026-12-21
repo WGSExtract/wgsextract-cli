@@ -1188,3 +1188,29 @@ def test_2841_ubuntu_nightly_replay_preserves_originating_stand_in_mode(
     )
     assert "scripts.ci_impact_backstop" in result.stdout.splitlines()
     assert ("--real-stand-ins" in result.stdout.splitlines()) == (event == "schedule")
+
+
+def test_2871_pr_docs_job_checks_links_even_when_tests_are_certified() -> None:
+    docs = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))[
+        "jobs"
+    ]["docs"]
+    steps = docs["steps"]
+    setup = next(
+        step for step in steps if step.get("uses") == "./.github/actions/setup-pixi"
+    )
+    check = next(
+        step for step in steps if "validate_site_sources.py" in step.get("run", "")
+    )
+    # Contract: hosted source validation still runs when certification skips pytest.
+    assert steps.index(setup) < steps.index(check)
+    assert "if" not in setup
+    assert check["if"] == "needs.changes.outputs.site_validation == 'true'"
+    assert "--check-links" in shlex.split(check["run"])
+
+
+def test_2871_node_only_downloads_do_not_fill_the_gui_cache() -> None:
+    action = WORKFLOWS.parent / "actions/setup-gui/action.yml"
+    steps = yaml.safe_load(action.read_text(encoding="utf-8"))["runs"]["steps"]
+    cache = next(step for step in steps if step.get("with", {}).get("path") == ".npm")
+    # Contract: Pages installs only gui/next; it must not seed the full GUI key.
+    assert "inputs.npm-install == 'node-only' && 'node-only-'" in cache["with"]["key"]

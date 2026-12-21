@@ -10,7 +10,7 @@ import re
 import shutil
 import sys
 from collections.abc import Iterable, Iterator
-from itertools import chain
+from itertools import batched, chain
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,17 +49,36 @@ def _icon(match: re.Match[str]) -> str:
     )
 
 
-def latest_release(version: str) -> str:
-    # The approved summary belongs to 0.17.2, not the next published version.
-    if version == "0.17.2":
-        return ""
-    notes = f"docs/release-notes/v{version}.html"
-    if not (ROOT / notes).with_suffix(".md").is_file():
-        notes = f"{REPO}/releases/tag/v{version}"
-    return f'''<article class="release" id="v{version}">
+def release_lists(source: Path, published: str) -> tuple[str, str]:
+    """Keep the dated 0.17.2 summary intact and exclude unpublished candidates."""
+    notes = {
+        path.stem[1:]: f"docs/release-notes/{path.stem}.html"
+        for path in (source.parent / "docs/release-notes").glob("v*.md")
+        if re.fullmatch(r"v\d+\.\d+\.\d+", path.stem)
+    }
+    notes.setdefault(published, f"{REPO}/releases/tag/v{published}")
+
+    def numbers(version: str) -> tuple[int, ...]:
+        return tuple(map(int, version.split(".")))
+
+    newer = []
+    earlier = []
+    for version in sorted(notes, key=numbers, reverse=True):
+        if numbers(version) > numbers(published):
+            continue
+        href = notes[version]
+        if numbers(version) > (0, 17, 2):
+            newer.append(f'''<article class="release" id="v{version}">
 <h2>Version {version}</h2>
-<p class="release-links"><a href="{notes}">Full release notes</a> · <a href="get.html">Get WGS Extract</a></p>
-</article>'''
+<p class="release-links"><a href="{href}">Full release notes</a> · <a href="get.html">Get WGS Extract</a></p>
+</article>''')
+        elif numbers(version) < (0, 17, 0):
+            # The template explains that 0.17.0 and 0.17.1 shipped in 0.17.2.
+            earlier.append(f'<a href="{href}">{version}</a>')
+    rows = (
+        "<li>" + " · ".join(row) + "</li>" for row in batched(earlier, 7, strict=False)
+    )
+    return "\n".join(newer), "\n".join(rows)
 
 
 def landing_pages(source: Path = SOURCE) -> Iterator[tuple[str, str]]:
@@ -69,13 +88,15 @@ def landing_pages(source: Path = SOURCE) -> Iterator[tuple[str, str]]:
     if len(pins) != 1:
         raise ValueError("Expected one published release in get.html")
     version = pins[0]
+    newer, earlier = release_lists(source, version)
     scripts = {"index.html": ("home.js",), "get.html": ("get.js",)}
     for path in sorted(source.glob("*.html")):
         meta, body = parse_front_matter(path.read_text(encoding="utf-8"))
         body = re.sub(r"\{\{icon:([a-z-]+)\}\}", _icon, body)
         body = (
             body.replace("{{version}}", version)
-            .replace("{{latest_release}}", latest_release(version))
+            .replace("{{newer_releases}}", newer)
+            .replace("{{earlier_releases}}", earlier)
             .replace(
                 "{{current_release}}",
                 "The current release. " if version == "0.17.2" else "",
@@ -209,6 +230,17 @@ def write_site(output: Path, rendered: Iterable[tuple[str, str]]) -> None:
     print(f"Built {len(pages) + 1} pages and {len(REDIRECTS)} redirects in {output}.")
 
 
+def check_site(output: Path, *, docs_only: bool = False) -> None:
+    legacy = tuple(
+        (ROOT / "tests/fixtures/site_urls_2871.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    if errors := check_links(output, legacy, docs_only=docs_only):
+        raise SystemExit("\n".join(errors))
+    print(f"Checked site links and {len(legacy)} previous URLs.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "site")
@@ -218,16 +250,13 @@ def main() -> None:
         help="Check the built site, including links published before unification.",
     )
     args = parser.parse_args()
+    if args.check and args.output.exists() and any(args.output.iterdir()):
+        parser.error(
+            "--check requires an empty output directory; choose a fresh --output"
+        )
     write_site(args.output, chain(built_pages(), build_learn(args.output)))
     if args.check:
-        legacy = tuple(
-            (ROOT / "tests/fixtures/site_urls_2871.txt")
-            .read_text(encoding="utf-8")
-            .splitlines()
-        )
-        if errors := check_links(args.output, legacy):
-            raise SystemExit("\n".join(errors))
-        print(f"Checked site links and {len(legacy)} previous URLs.")
+        check_site(args.output)
 
 
 if __name__ == "__main__":

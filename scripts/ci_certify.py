@@ -624,6 +624,14 @@ def generic_commands(head: HeadSelection) -> list[list[str]]:
     )["site"]
     if site_routed:
         commands.append(
+            [
+                *pixi,
+                "python",
+                "-c",
+                "from scripts.ci_certify_inputs import validate_site_dependencies; validate_site_dependencies()",
+            ]
+        )
+        commands.append(
             [*pixi, "-e", "dev", "python", "scripts/build_site.py", "--check"]
         )
         commands.append(

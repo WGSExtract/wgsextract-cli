@@ -50,6 +50,9 @@ SITE_PREFIXES = (
     "gui/site_src/",
     "gui/mockups/",
     "gui/next/src/routes/learn/",
+    "gui/next/src/locale.ts",
+    "gui/next/src/tasks/routes.ts",
+    "gui/next/src/json.ts",
     "gui/next/src/icons/wgse/",
 )
 SITE_SCRIPTS = (
@@ -183,7 +186,11 @@ def site_validation(paths: list[str]) -> bool:
     return any(
         path.startswith(("site_src/", "gui/site_src/"))
         or path in SITE_SOURCE_VALIDATORS
-        or path == "docs/installation.md"
+        or path in {"README.md", "gui/README.md"}
+        or (
+            path.endswith(".md")
+            and path.startswith(("docs/", "gui/docs/", "gui/devdocs/"))
+        )
         for path in paths
     )
 

@@ -1,11 +1,14 @@
 """The site build publishes generated references without committed copies."""
 
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
+from scripts import build_site, validate_site_sources
 from scripts.build_site import built_pages, write_site
+from scripts.site_layout import page
 from scripts.site_links import check_links
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,3 +124,53 @@ def test_2871_site_link_check(tmp_path: Path) -> None:
     home.write_text('<a href="guide.html#install">Guide</a>', encoding="utf-8")
     guide.write_text('<h1 id="install">Guide</h1>', encoding="utf-8")
     assert not check_links(tmp_path)
+
+
+def test_2871_docs_check_reports_markdown_fragments_and_root_targets(
+    site_pages: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts.site_markdown import render_markdown
+
+    body = render_markdown(
+        "[Broken](../readme.html#missing-anchor) [Missing](../missing.html)"
+    )
+    name = "guides/check.html"
+    pages = {**site_pages, name: page(name, "Check", "Check", body)}
+    monkeypatch.setattr(build_site, "built_pages", pages.items)
+    monkeypatch.setattr(sys, "argv", ["validate_site_sources.py", "--check-links"])
+    with pytest.raises(SystemExit) as caught:
+        validate_site_sources.main()
+    assert str(caught.value).splitlines() == [
+        "guides/check.html -> ../readme.html#missing-anchor (missing anchor in readme.html)",
+        "guides/check.html -> ../missing.html (missing file)",
+    ]
+
+
+def test_2871_check_rejects_stale_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = tmp_path / "index.html"
+    old.write_text("Previous build", encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "argv", ["build_site.py", "--check", "--output", str(tmp_path)]
+    )
+    with pytest.raises(SystemExit):
+        build_site.main()
+    assert "empty output directory" in capsys.readouterr().err
+    assert old.read_text(encoding="utf-8") == "Previous build"
+
+
+def test_2871_shared_page_social_preview() -> None:
+    html = page("guides/guide.html", "A & B", 'A "guide"', "")
+    assert '<meta property="og:title" content="A &amp; B | WGS Extract">' in html
+    assert '<meta property="og:description" content="A &quot;guide&quot;">' in html
+    assert (
+        '<meta property="og:url" content="https://wgse.bio/wgsextract-cli/guides/guide.html">'
+        in html
+    )
+    assert (
+        '<meta property="og:image" content="https://wgse.bio/wgsextract-cli/assets/social-preview.webp">'
+        in html
+    )
+    assert '<meta name="twitter:card" content="summary_large_image">' in html

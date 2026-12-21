@@ -374,7 +374,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-pixi
-        if: needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.docs_tests != '[]'
         with:
           environments: ci-policy
           scope: ci-policy
@@ -385,10 +384,9 @@ jobs:
         run: |
           mkdir -p out
           pixi run --no-install -e ci-policy -x python -c 'import json, os, subprocess, sys; subprocess.run([sys.executable, "-m", "pytest", "-q", *json.loads(os.environ["DOCS_TESTS"]), "--basetemp=out/docs-tmp"], check=True)'
-      - name: Validate changed site sources without package installation
+      - name: Validate site sources and rendered documentation links
         if: needs.changes.outputs.site_validation == 'true'
-        run: |
-          python3 scripts/validate_site_sources.py
+        run: pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py --check-links
 
   python-lint:
     name: Changed Python lint

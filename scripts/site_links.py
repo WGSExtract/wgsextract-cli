@@ -87,7 +87,9 @@ class PageLinks(HTMLParser):
                 self.links.append((candidate.split()[0], True))
 
 
-def check_links(root: Path, legacy: tuple[str, ...] = ()) -> list[str]:
+def check_links(
+    root: Path, legacy: tuple[str, ...] = (), *, docs_only: bool = False
+) -> list[str]:
     """Return errors without doing any network I/O, including for canonical URLs."""
     pages: dict[str, PageLinks] = {}
     for path in sorted(root.rglob("*.html")):
@@ -136,6 +138,8 @@ def check_links(root: Path, legacy: tuple[str, ...] = ()) -> list[str]:
                 )
             if link_path.endswith("/"):
                 target = posixpath.normpath(posixpath.join(target, "index.html"))
+            if docs_only and target.startswith("learn/"):
+                continue  # Only the full Node build renders Learn pages and anchors.
             if target.startswith(("../", "/")) or not (root / target).is_file():
                 errors.append(f"{source} -> {href} (missing file)")
                 continue

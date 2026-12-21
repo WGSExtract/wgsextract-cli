@@ -1142,6 +1142,51 @@ def test_2417_generic_commands_use_the_heads_policy_and_docs_tests(
     )
 
 
+def test_2871_site_certification_requires_matching_installed_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head, _trusted, _git, commit = _init_certify_git_repo(tmp_path)
+    # These synthetic checkout files aren't inputs from the real repository.
+    page = "/".join(("site_src", "get.html"))
+    base = commit(head, {page: "old"}, "Base")
+    sha = commit(head, {page: "new"}, "Change site")
+    monkeypatch.chdir(head)
+    commands = ci_certify.generic_commands(
+        ci_certify.head_selection(base, sha, "linux-x64")
+    )
+    build = next(i for i, cmd in enumerate(commands) if "scripts/build_site.py" in cmd)
+    assert "validate_site_dependencies()" in commands[build - 1][-1]
+
+    root = head / "/".join(("gui", "next"))
+    root.mkdir(parents=True)
+    vite = {"version": "8.4.1", "integrity": "sha512-locked"}
+    locked = {
+        "node_modules/vite": vite,
+        "node_modules/other-platform": {"optional": True},
+    }
+    (root / "package-lock.json").write_text(
+        json.dumps({"packages": locked}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="npm --prefix gui/next ci"):
+        ci_certify_inputs.validate_site_dependencies()
+
+    modules = root / "node_modules"
+    (modules / "vite/dist/node").mkdir(parents=True)
+    (modules / "vite/dist/node/index.js").touch()
+    (modules / "vite/package.json").touch()
+    installed = modules / ".package-lock.json"
+    for change in ({"version": "8.4.0"}, {"integrity": "sha512-other"}, {}):
+        installed.write_text(
+            json.dumps({"packages": {"node_modules/vite": vite | change}}),
+            encoding="utf-8",
+        )
+        if change:
+            with pytest.raises(ValueError, match="stale gui/next/node_modules/vite"):
+                ci_certify_inputs.validate_site_dependencies()
+        else:
+            ci_certify_inputs.validate_site_dependencies()
+
+
 def test_2607_generic_certification_requires_node_prerequisites_and_no_skips(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

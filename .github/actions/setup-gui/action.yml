@@ -65,7 +65,8 @@ runs:
       if: inputs.npm-install != 'none'
       with:
         path: .npm
-        key: npm-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+        # Node-only jobs may populate just gui/next, not the full GUI cache.
+        key: npm-v3-${{ inputs.npm-install == 'node-only' && 'node-only-' || '' }}${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
 
     # The hosted runners ship rustup; Tauri builds with the current stable.
     - name: Set up Rust

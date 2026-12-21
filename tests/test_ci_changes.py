@@ -539,6 +539,9 @@ def test_2871_site_validation_inputs_select_source_checks(source: str) -> None:
     "source",
     [
         "gui/next/src/routes/learn/Glossary.svelte",
+        "gui/next/src/locale.ts",
+        "gui/next/src/tasks/routes.ts",
+        "gui/next/src/json.ts",
         "gui/next/scripts/build-learn-site.mjs",
         "gui/resources/BuiltinStrings/strings.en.toml",
     ],
@@ -702,14 +705,18 @@ def test_757_diff_routes_both_sides_of_a_cross_area_rename(
 @pytest.mark.parametrize(
     ("paths", "validate"),
     [
-        (["README.md", "docs/developer_setup.md", "gui/docs/CHANGELOG.md"], False),
+        (["README.md"], True),
+        (["gui/README.md"], True),
+        (["docs/nested/guide.md"], True),
+        (["gui/docs/CHANGELOG.md"], True),
+        (["gui/devdocs/architecture.md"], True),
         (["site_src/index.md", "site_src/install.md"], True),
         (["gui/site_src/index.md"], True),
         (["docs/installation.md"], True),
         (["native/deepvariant/README.md"], False),
     ],
 )
-def test_913_prose_runs_only_repository_guards_and_validates_site_sources(
+def test_913_prose_runs_repository_guards_and_checks_published_links(
     paths: list[str], validate: bool
 ) -> None:
     selected = routes(paths)

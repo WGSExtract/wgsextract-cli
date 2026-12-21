@@ -50,6 +50,11 @@ def page(
   <link rel="canonical" href="{BASE_URL}/{escape(filename)}">
   <title>{escape(full_title)}</title>
   <meta name="description" content="{escape(description)}">
+  <meta property="og:title" content="{escape(full_title)}">
+  <meta property="og:description" content="{escape(description)}">
+  <meta property="og:url" content="{BASE_URL}/{escape(filename)}">
+  <meta property="og:image" content="{BASE_URL}/assets/social-preview.webp">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="{r}logo.svg" type="image/svg+xml">
   <link rel="icon" href="{r}favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="{r}apple-touch-icon.png">

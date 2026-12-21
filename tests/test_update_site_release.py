@@ -383,3 +383,25 @@ def test_2871_new_release_updates_downloads_without_relabelling_the_summary(
         < releases.index("Before updating from 0.16.1")
     )
     assert "The current release." not in pages["history.html"]
+
+
+def test_2871_releases_keep_intermediate_notes_but_not_candidates(
+    site_tree: Path,
+) -> None:
+    from scripts.build_site import landing_pages
+
+    notes = site_tree / "docs/release-notes"
+    notes.mkdir()
+    for version in ("0.8.9", "0.8.10", "0.18.0", "0.19.0", "0.20.0"):
+        (notes / f"v{version}.md").touch()
+    site_release.update_site_files(site_tree, "0.19.0")
+    releases = dict(landing_pages(site_tree / "site_src"))["releases.html"]
+    assert re.findall(r'href="docs/release-notes/v([\d.]+)\.html"', releases) == [
+        "0.19.0",
+        "0.18.0",
+        "0.17.2",
+        "0.17.1",
+        "0.17.0",
+        "0.8.10",
+        "0.8.9",
+    ]
