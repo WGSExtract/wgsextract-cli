@@ -204,10 +204,10 @@
                     {/if}
                     {#if row.local}
                       <small class="detail-line">{referenceIndexes(row.local)}</small>
-                      {#if row.local.configured}<small class="detail-line">{t.configured}</small>{/if}
                     {/if}
                   </div>
                 </details>
+                {#if row.local?.configured}<small class="detail-line">{t.configured}</small>{/if}
                 {#if row.needed}
                   {@const uses = row.needed.uses}
                   <div class="need-badge" data-missing={missing || undefined}>
@@ -300,7 +300,9 @@
                               <select
                                 aria-label={t.aligner(row.name)}
                                 bind:value={aligners[row.file]}
-                                onkeydown={(event) => event.stopPropagation()}
+                                onkeydown={(event) => {
+                                  if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation();
+                                }}
                               >
                                 <option value="bwa">{message("next.ui.references.references.bwa")}</option>
                                 <option value="bwa-mem2">{message("next.ui.references.references.bwa-mem2")}</option>
