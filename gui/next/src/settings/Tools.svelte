@@ -212,7 +212,9 @@
     {#if !demo}
       <div class="refresh-slot">
         <div class="utility-actions">
-          <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+          {#if !inventory || inventory.status === "ok"}
+            <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+          {/if}
           <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
             {t.check}
           </button>
@@ -300,12 +302,11 @@
         </td>
       </tr>
     {/snippet}
-    {#snippet row(tool: Tool, install?: Tool, remove?: Tool, managedByGroup = false, members?: string[])}
+    {#snippet row(tool: Tool, install?: Tool, remove?: Tool, members?: string[])}
       {@const focused = tool.name === requested}
       {@const restriction = disallowedUse(tool.name, currentUseType, activeLocale())}
       {@const showUpdate = tool.group === "mandatory" && (tool.status === "missing" || tool.status === "blocked")}
-      {@const showCheck = !install && !remove && !showUpdate && !managedByGroup && tool.status !== "unavailable"}
-      {@const hasAction = Boolean(install || remove || showUpdate || showCheck)}
+      {@const hasAction = Boolean(install || remove || showUpdate)}
       <tr data-requested={focused || undefined} tabindex={focused ? -1 : undefined}>
         <th scope="row" aria-label={tool.name}>
           <div class="inventory-row-title">
@@ -353,17 +354,6 @@
             {#if remove}{@render action(remove, "remove", false, members, tool.name)}{/if}
             {#if showUpdate}
               <a class="utility-button" href="/next/setup">{t.updateInSetup}</a>
-            {/if}
-            {#if showCheck}
-              <button
-                class="utility-button"
-                type="button"
-                disabled={checking || !!active}
-                aria-label={`${t.check}: ${tool.name}`}
-                onclick={() => void check(true)}
-              >
-                {t.check}
-              </button>
             {/if}
             {#if !hasAction}<span class="action-empty">—</span>{/if}
           </div>
@@ -421,7 +411,7 @@
                   {@const group = groupByTool.get(tool.name)}
                   {@const shared = Boolean(group && group.tools.length > 1 && group.environment)}
                   {@const members = shared && group ? group.tools.map(({ name }) => name) : undefined}
-                  {@render row(tool, sortedToolInstall(tool, group, requested), group?.remove, false, members)}
+                  {@render row(tool, sortedToolInstall(tool, group, requested), group?.remove, members)}
                 {/each}
               </tbody>
             {:else}
@@ -436,7 +426,6 @@
                 {@const focusedInstall =
                   shared && group.tools.find((tool) => tool === target && tool.canInstall && matchesFilter(tool))}
                 {@const groupHasAction = Boolean((group.install && !focusedInstall) || group.remove)}
-                {@const managedByGroup = shared && Boolean(group.install || group.remove)}
                 <tbody class:shared-group={shared}>
                   {#if shared}
                     <tr class="tool-group">
@@ -465,8 +454,7 @@
                     {@render row(
                       tool,
                       shared ? (focusedInstall === tool ? tool : undefined) : group.install,
-                      shared ? undefined : group.remove,
-                      managedByGroup
+                      shared ? undefined : group.remove
                     )}
                   {/each}
                 </tbody>

@@ -6336,7 +6336,6 @@
 "next.ui.routes.index.going-further" = "Indo mais longe"  # i18n-source-hash:48136ddd
 "next.ui.routes.index.h600-project-wiki" = "Wiki do projeto H600"  # i18n-source-hash:f4f7ff4e
 "next.ui.routes.index.if-you-aren-t-sure-what" = "Se você não tem certeza que tipo de arquivo o laboratório enviou"  # i18n-source-hash:c894b0c6
-"next.ui.routes.index.in-order-or-jump-to-any" = "Em ordem, ou saltar para qualquer um"  # i18n-source-hash:07dcfd15
 "next.ui.routes.index.is-kept-by-one-of-wgs" = "é mantido por um dos criadores da WGS Extract. Abrange empresas de teste, formatos de arquivos e construções de genoma em mais detalhes do que estas lições, e tem um"  # i18n-source-hash:0eac7c45
 "next.ui.routes.index.itself" = "Ele próprio."  # i18n-source-hash:8cd5a170
 "next.ui.routes.index.page-on-wgs-extract" = "página em WGS Extract"  # i18n-source-hash:964ea56c

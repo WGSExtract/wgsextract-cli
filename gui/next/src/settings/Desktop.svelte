@@ -253,7 +253,9 @@
       >
         <label class="utility-field" for="storage-policy">
           <span>
-            <span id="storage-policy-label">{labels.policy}</span><small id="storage-policy-help">
+            <span id="storage-policy-label" class="visually-hidden">{labels.policy}</span><small
+              id="storage-policy-help"
+            >
               {labels.policyHelp}
             </small>
           </span>

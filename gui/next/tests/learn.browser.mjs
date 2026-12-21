@@ -71,6 +71,27 @@ test(
         assert.equal(await page.getByRole("link", { name: "Library", exact: true }).getAttribute("aria-current"), null);
         const lessons = page.getByRole("navigation", { name: "Genomics basics lessons" });
         assert.equal(await lessons.getByRole("link").count(), 8);
+        // #2907 E10: keep the introduction and ordered links, not a second ordering instruction.
+        assert.equal(await page.getByText("In order, or jump to any one", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 E10 removed instruction must remain absent
+        assert.equal(
+          await page
+            .getByText(
+              "Eight short guides written for curious readers without a biology background. Start with the first, or jump to the one about the file on your screen.",
+              { exact: true }
+            )
+            .count(),
+          1
+        );
+        assert.deepEqual(await lessons.locator(".v2-lesson-list__n").allTextContents(), [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+        ]);
 
         await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
         await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();

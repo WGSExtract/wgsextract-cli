@@ -579,8 +579,15 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             await directionToggle.click();
             assert.match((await genomeNames())[0], /hs38(?!d1)/);
 
-            await page.getByRole("button", { name: "Reset order", exact: true }).click();
+            // #2907 E5: Default order is the mobile reset; the duplicate button is inaccessible here.
+            assert.equal(await page.getByRole("button", { name: "Reset order", exact: true }).count(), 0);
+            await sortSelect.selectOption({ label: "Default order" });
             assert.deepEqual(await genomeNames(), defaultGenomes);
+            assert.equal(await sortSelect.inputValue(), "");
+            assert.equal(
+              await page.getByRole("button", { name: "Sort direction: Descending", exact: true }).count(),
+              0
+            );
             await assertMainFits(page);
           }
         ),

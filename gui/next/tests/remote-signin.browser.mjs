@@ -415,6 +415,9 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       await signOutDrawer.getByRole("alert").getByText("Could not sign out. Try again.").waitFor();
       assert.equal(signedIn, true);
       assert.equal(await page.getByRole("heading", { name: "Sign in to WGS Extract" }).count(), 0);
+      // #2907 E9: the original sign-out action becomes Retry, not a second identical action.
+      assert.equal(await signOutDrawer.getByRole("button", { name: "Sign out", exact: true }).count(), 0);
+      assert.equal(await signOutDrawer.getByRole("button", { name: "Try again", exact: true }).count(), 1);
       await signOutDrawer.getByRole("button", { name: "Try again", exact: true }).click();
       await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
       assert.equal(signedIn, false);

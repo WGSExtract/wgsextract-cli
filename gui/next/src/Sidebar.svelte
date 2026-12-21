@@ -262,18 +262,10 @@
         disabled={remoteSignOut.busy}
         onclick={() => remoteSignOut.signOut(false)}
       >
-        <LogOut size={18} aria-hidden="true" />{signInText.signOut}
+        <LogOut size={18} aria-hidden="true" />{remoteSignOut.error ? text.retry : signInText.signOut}
       </button>
       {#if remoteSignOut.error}
         <p class="rail-switch-error" role="alert">{signInText.signOutFailed}</p>
-        <button
-          type="button"
-          class="nav rail-button"
-          disabled={remoteSignOut.busy}
-          onclick={() => remoteSignOut.signOut(false)}
-        >
-          {text.retry}
-        </button>
       {/if}
     {/if}
     {#if canSwitchUI}

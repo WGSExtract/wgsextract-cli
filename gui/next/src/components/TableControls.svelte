@@ -121,7 +121,6 @@
         <button
           type="button"
           class="ui-button table-reset-order"
-          class:compact
           data-size="small"
           disabled={disabled || !sort}
           onclick={() => onSortChange?.(null)}
@@ -195,7 +194,7 @@
     margin: 0;
   }
   @media (max-width: 720px) {
-    .table-reset-order.compact {
+    .table-reset-order {
       display: none;
     }
     .table-mobile-sort {
