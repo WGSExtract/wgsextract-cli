@@ -1801,6 +1801,13 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.goto(`${url}/next/setup`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
 
+      // #2907 A10: numbered Setup steps use the shared section-heading gap.
+      assert.deepEqual(
+        await page
+          .locator(".setup-steps > li > h2")
+          .evaluateAll((headings) => headings.map((heading) => globalThis.getComputedStyle(heading).marginBottom)),
+        ["10px", "10px", "10px"]
+      );
       // 1. Primary CTA always reads "Continue to Library" -> /next/ even when alignments exist.
       const continueLink = page.getByRole("link", { name: "Continue to Library" });
       await continueLink.waitFor();

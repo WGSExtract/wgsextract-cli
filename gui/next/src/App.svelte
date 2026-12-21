@@ -1160,13 +1160,17 @@
               {/snippet}
             </StateNotice>
           {:else if parsed.personSlug && !resolved.selection}
-            <p>{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
-            <a class="back" href="/next/">{text.allPeople}</a>
+            <StateEmpty title={resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}>
+              {#snippet actions()}<a class="back" href="/next/">{text.allPeople}</a>{/snippet}
+            </StateEmpty>
           {:else if parsed.fileRoute && !resolved.file}
-            <p>{resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}</p>
-            <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
-              {resolved.filePerson ? resolved.filePerson.name : text.library}
-            </a>
+            <StateEmpty title={resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}>
+              {#snippet actions()}
+                <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
+                  {resolved.filePerson ? resolved.filePerson.name : text.library}
+                </a>
+              {/snippet}
+            </StateEmpty>
           {:else}
             {#if resolved.file}
               {@const activeFile = resolved.file}
