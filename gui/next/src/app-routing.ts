@@ -155,18 +155,17 @@ export function resolveAppRoute(input: {
                 : !parsed.personSlug && !parsed.fileRoute
                   ? "library"
                   : "other";
-  const pageWidth =
-    viewerEntry || parsed.access === "viewer"
-      ? "wide"
-      : refSection === "genomes" || refSection === "data" || toolSettings
-        ? "inventory"
-        : parsed.settings ||
-            parsed.reportIssue ||
-            parsed.jobsRoute ||
-            adding ||
-            (parsed.task && narrowTasks.has(parsed.task.id))
-          ? "narrow"
-          : "standard";
+  const pageWidth = viewerEntry
+    ? "wide"
+    : parsed.access === "viewer" || refSection === "genomes" || refSection === "data" || toolSettings
+      ? "inventory"
+      : parsed.settings ||
+          parsed.reportIssue ||
+          parsed.jobsRoute ||
+          adding ||
+          (parsed.task && narrowTasks.has(parsed.task.id))
+        ? "narrow"
+        : "standard";
   let back: { label: string; href: string } | undefined;
   if (viewerEntry) {
     const t = accessText.viewer;
