@@ -702,6 +702,54 @@ async function coverageFixture(page, { status = "ready" } = {}) {
   await page.route("**/v1/ops/lineage/y-str", (route) => route.fulfill({ json: describe("lineage/y-str") }));
 }
 
+test("#2907 A11: the Programs heading return action restores the unchanged task draft", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "dependency-draft-fixture";
+  });
+  await coverageFixture(page);
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        appVersion: "1.0.0",
+        workspace: "/fixture",
+        path: "/fixture/config.toml",
+        target: "/fixture/config.toml",
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        values: { output_directory: "", temp_directory: "", keep_awake: false },
+      },
+    })
+  );
+  await page.route("**/v1/estimate", (route) =>
+    route.fulfill({
+      json: {
+        ...ready,
+        ready: false,
+        diagnostics: [{ code: "tool_missing", severity: "error", tool: "samtools", message: "Missing samtools." }],
+      },
+    })
+  );
+  await page.goto(`${url}/next/task/check?tool=coverage-sample`);
+  const input = page.getByRole("textbox", { name: "Input file", exact: true });
+  await input.fill("/allowed/manual-draft.bam");
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  const dependency = page.locator('a[href^="/next/programs?tool=samtools&"]');
+  await dependency.waitFor();
+  const taskUrl = page.url();
+  await dependency.click();
+  const back = page
+    .locator(".tool-inventory .heading .utility-actions")
+    .getByRole("link", { name: "Back to your task", exact: true });
+  await back.waitFor();
+  assert.equal(await back.getAttribute("href"), new URL(taskUrl).pathname + new URL(taskUrl).search);
+  assert.equal(await back.count(), 1);
+  await back.click();
+  await page.waitForURL(taskUrl);
+  assert.equal(await input.inputValue(), "/allowed/manual-draft.bam");
+});
+
 test(
   "#1993: a prefilled tool checks offline, debounces edits and ignores a stale preflight",
   { timeout: 45_000 },
