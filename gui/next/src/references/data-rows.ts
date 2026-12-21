@@ -479,6 +479,7 @@ export function filterDataRows(rows: readonly DataRow[], filter: DataFilter, que
         row.license,
         row.version,
         row.build,
+        row.build.replace(/Build (37|38)/g, "GRCh$1"),
         dataStateLabel(row),
         versions,
         detail,

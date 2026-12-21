@@ -773,12 +773,12 @@ test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38,
   const rows = buildDataRows(inventory, []);
   const byId = (id: string) => rows.find((row) => row.id === id);
 
-  assert.equal(byId("gene-map")?.build, "GRCh37 / GRCh38");
-  assert.equal(byId("microarray-targets")?.build, "GRCh37 / GRCh38");
-  assert.equal(byId("ybrowse")?.build, "GRCh37 / GRCh38");
-  assert.equal(byId("vep")?.build, "GRCh37 / GRCh38");
-  assert.equal(byId("annotation-clinvar")?.build, "GRCh37 / GRCh38");
-  assert.equal(byId("annotation-custom")?.build, "GRCh37 / GRCh38 / T2T");
+  assert.equal(byId("gene-map")?.build, "Build 37 / Build 38");
+  assert.equal(byId("microarray-targets")?.build, "Build 37 / Build 38");
+  assert.equal(byId("ybrowse")?.build, "Build 37 / Build 38");
+  assert.equal(byId("vep")?.build, "Build 37 / Build 38");
+  assert.equal(byId("annotation-clinvar")?.build, "Build 37 / Build 38");
+  assert.equal(byId("annotation-custom")?.build, "Build 37 / Build 38 / T2T");
 });
 
 test("#2739: buildGenomeRows separates curated summaries from raw catalog descriptions while keeping both searchable", () => {
@@ -821,6 +821,8 @@ test("#2739: buildGenomeRows separates curated summaries from raw catalog descri
   const rows = buildGenomeRows(inventory, [], [], null);
   const grch37 = rows.find((row) => row.code === "GRCh37-");
   const hs38d1a = rows.find((row) => row.code === "hs38d1a");
+  assert.equal(grch37?.build, "Build 37");
+  assert.equal(grch37?.name, "GRCh37 primary assembly");
   assert.equal(grch37?.summary, "GENCODE GRCh37 primary assembly.");
   assert.equal(grch37?.catalogDescription, "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)");
   assert.equal(hs38d1a?.summary, "");
@@ -1175,7 +1177,7 @@ test("hg18 (NCBI36) legacy reference builds valid catalog row ordered after GRCh
   const rows = buildGenomeRows(inventory, [], [], null);
   const hg18 = rows.find((row) => row.code === "hg18");
   assert.ok(hg18, "hg18 row should be present");
-  assert.equal(hg18.build, "NCBI36");
+  assert.equal(hg18.build, "Build 36");
   assert.equal(hg18.supportedDownload, true);
   assert.equal(hg18.catalog?.url, "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz");
   assert.equal(hg18.catalog?.sn_count, 49);

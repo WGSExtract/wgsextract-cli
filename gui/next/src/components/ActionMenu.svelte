@@ -5,20 +5,48 @@
   let {
     label,
     disabled = false,
+    iconOnly = false,
     trigger = $bindable(),
     children,
   }: {
     label: string;
     disabled?: boolean;
+    iconOnly?: boolean;
     trigger?: HTMLElement;
     children: Snippet<[() => void]>;
   } = $props();
   const id = $props.id();
   let details = $state<HTMLDetailsElement>();
   let open = $state(false);
+  let menu = $state<HTMLDivElement>();
+  let position = $state({ left: 8, top: 8 });
+
+  function reposition() {
+    if (!menu?.matches(":popover-open") || !trigger) return;
+    const anchor = trigger.getBoundingClientRect();
+    const bounds = menu.getBoundingClientRect();
+    const margin = 8;
+    const below = anchor.bottom + 4;
+    const top = below + bounds.height <= window.innerHeight - margin ? below : anchor.top - bounds.height - 4;
+    position = {
+      left: Math.max(margin, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - margin)),
+      top: Math.max(margin, Math.min(top, window.innerHeight - bounds.height - margin)),
+    };
+  }
+
+  $effect(() => {
+    if (!open) return;
+    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", reposition);
+    return () => {
+      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("resize", reposition);
+    };
+  });
 
   function close() {
     if (details) details.open = false;
+    if (menu?.matches(":popover-open")) menu.hidePopover();
     trigger?.focus();
   }
 
@@ -54,14 +82,18 @@
 
   function toggle() {
     open = details?.open ?? false;
-    if (open) details?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    if (open && menu) {
+      if (!menu.matches(":popover-open")) menu.showPopover();
+      reposition();
+      menu.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    } else if (menu?.matches(":popover-open")) menu.hidePopover();
   }
 </script>
 
 <svelte:window onpointerdown={dismiss} onkeydown={dismiss} />
 
 <!-- Reuse the file-action dropdown layout and theme tokens. -->
-<details class="file-overflow action-menu" bind:this={details} ontoggle={toggle}>
+<details class="file-overflow action-menu" class:icon-only={iconOnly} bind:this={details} ontoggle={toggle}>
   <!-- Chromium needs an explicit role to expose this icon-bearing summary as a button. -->
   <!-- svelte-ignore a11y_no_redundant_roles -->
   <summary
@@ -70,6 +102,7 @@
     role="button"
     data-kind="quiet"
     data-size="small"
+    aria-label={label}
     aria-haspopup="menu"
     aria-expanded={open}
     aria-controls={id}
@@ -84,9 +117,18 @@
       }
     }}
   >
-    {label}<ChevronDown size={16} aria-hidden="true" />
+    {#if iconOnly}<span aria-hidden="true">⋯</span>{:else}{label}<ChevronDown size={16} aria-hidden="true" />{/if}
   </summary>
-  <div class="file-overflow-menu" role="menu" aria-label={label} {id}>
+  <div
+    class="file-overflow-menu"
+    bind:this={menu}
+    popover="manual"
+    role="menu"
+    aria-label={label}
+    {id}
+    style:left={`${position.left}px`}
+    style:top={`${position.top}px`}
+  >
     {@render children(close)}
   </div>
 </details>
@@ -103,8 +145,14 @@
     cursor: default;
   }
   .action-menu > .file-overflow-menu {
-    inset-inline-start: 0;
-    inset-inline-end: auto;
-    max-inline-size: min(17rem, calc(100vw - 32px));
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    max-inline-size: min(17rem, calc(100vw - 16px));
+    max-block-size: calc(100vh - 16px);
+    overflow: auto;
+  }
+  .action-menu > .file-overflow-menu:not(:popover-open) {
+    display: none;
   }
 </style>

@@ -330,6 +330,7 @@ export const referenceText = {
   get noIndexes() {
     return message("next.references.noIndexes");
   },
+  actionsFor: (name: string) => message("next.references.actionsFor", { name }),
   get action() {
     return message("next.references.action");
   },
