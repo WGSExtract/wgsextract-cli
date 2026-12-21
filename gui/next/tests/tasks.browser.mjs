@@ -1527,7 +1527,7 @@ test(
 );
 
 test(
-  "#2684: wide desktop layouts widen Library, Person, and Tasks with multi-column cards and integrated person photo action",
+  "#2684: wide desktop layouts widen Library, Person, and Tasks with multi-column cards and person settings menu",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -1541,38 +1541,39 @@ test(
     const libraryWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
     assert.ok(libraryWidth > 1200, `Expected Library .page width > 1200px at 1920px viewport, got ${libraryWidth}`);
 
-    // 2. #2907 ann-700d7013 groups photo actions under Edit photo, still beside the avatar.
+    // 2. #2907 ann-96413a8f: photo actions live in the top-right menu, clear of the avatar.
     await page.goto(`${url}/next/people/${gordonSlug}`);
     await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     const personWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
     assert.ok(personWidth > 1200, `Expected Person .page width > 1200px at 1920px viewport, got ${personWidth}`);
-    const photoMenu = main.locator(".person-avatar-block").getByRole("button", { name: "Edit photo…", exact: true });
-    await photoMenu.waitFor();
-    assert.equal(await photoMenu.count(), 1, "Edit photo must be grouped with the avatar");
-    assert.equal(await photoMenu.getAttribute("aria-expanded"), "false");
+    const personMenu = main
+      .locator("header.person-heading")
+      .getByRole("button", { name: "Person settings", exact: true });
+    await personMenu.waitFor();
+    assert.equal(await personMenu.count(), 1, "One settings menu per person heading");
+    assert.equal(await personMenu.getAttribute("aria-expanded"), "false");
     assert.equal(await main.getByRole("menuitem", { name: "Choose photo…", exact: true }).count(), 0);
-    await photoMenu.click();
+    await personMenu.click();
     await main.getByRole("menuitem", { name: "Choose photo…", exact: true }).waitFor();
     await page.waitForFunction(
-      () =>
-        document.querySelector(".person-avatar-block .action-menu > summary")?.getAttribute("aria-expanded") === "true"
+      () => document.querySelector(".person-heading .action-menu > summary")?.getAttribute("aria-expanded") === "true"
     );
-    assert.equal(await photoMenu.getAttribute("aria-expanded"), "true");
+    assert.equal(await personMenu.getAttribute("aria-expanded"), "true");
     await page.keyboard.press("Escape");
     await page.waitForFunction(
-      () =>
-        document.querySelector(".person-avatar-block .action-menu > summary")?.getAttribute("aria-expanded") === "false"
+      () => document.querySelector(".person-heading .action-menu > summary")?.getAttribute("aria-expanded") === "false"
     );
-    assert.equal(await photoMenu.getAttribute("aria-expanded"), "false");
-    const avatarBox = await main.locator(".person-avatar-block .avatar").boundingBox();
-    const photoBox = await photoMenu.boundingBox();
+    assert.equal(await personMenu.getAttribute("aria-expanded"), "false");
+    const avatarBox = await main.locator(".person-heading .avatar").boundingBox();
+    const menuBox = await personMenu.boundingBox();
     const headingBox = await main
       .getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }) // locator-guard: dynamic — fixture person name
       .boundingBox();
-    assert.ok(avatarBox && photoBox && headingBox);
+    assert.ok(avatarBox && menuBox && headingBox);
+    assert.ok(avatarBox.x + avatarBox.width <= headingBox.x);
     assert.ok(
-      photoBox.x < headingBox.x,
-      `Edit photo (x=${photoBox.x}) should align with the avatar column, left of the summary heading (x=${headingBox.x})`
+      menuBox.x >= headingBox.x + headingBox.width,
+      "Person settings should follow the name, not cover the avatar"
     );
 
     // 3. Tasks widens and renders a 2-column card grid on wide screens.

@@ -3,7 +3,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
+  import { Ellipsis, Hourglass, Plus, Wrench } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
   import ActionMenu from "../../components/ActionMenu.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
@@ -54,6 +54,7 @@
   import { metaText, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
+  import { createPersonSex } from "./person-sex.svelte.ts";
   import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
@@ -90,6 +91,13 @@
   } = $props();
   const { remote } = desktopLocation();
   const edit = $derived(libraryEdit ? () => libraryEdit.open({ kind: "person", person }) : undefined);
+  const sex = createPersonSex({
+    person: () => person,
+    canDetect: () => installed && !remote(),
+    jobs: () => store,
+    refreshLibrary: () => refreshLibrary?.(),
+    onSubmitted: (id) => onSubmitted?.(id),
+  });
   const unlist = $derived(
     libraryEdit ? (file: GenomeFile) => libraryEdit.open({ kind: "file", file, listed: false }) : undefined
   );
@@ -263,9 +271,21 @@
   }
 
   let photoInput = $state<HTMLInputElement>();
-  let choosePhotoButton = $state<HTMLElement>();
+  let personMenuTrigger = $state<HTMLElement>();
   const photoBusyByPerson = new SvelteMap<string, "upload" | "remove" | "load">();
   const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
+  const photoStatus = $derived(
+    photoBusy === "upload"
+      ? message("next.personPhoto.uploading")
+      : photoBusy === "load"
+        ? message("next.personPhoto.loading")
+        : photoBusy === "remove"
+          ? message("next.personPhoto.removing")
+          : ""
+  );
+  const busyStatus = $derived(
+    [photoStatus, sex.busy ? message("next.ui.routes.personSex.determining-sample-sex") : ""].filter(Boolean).join(" ")
+  );
   let photoError = $state("");
   let photoDecodeFailed = $state(false);
   let photoDisplayed = $state(false);
@@ -359,7 +379,7 @@
       await uploadPhotoDirectly(personId, file);
       return;
     }
-    const opener = choosePhotoButton;
+    const opener = personMenuTrigger;
     const generation = ++photoRequestGeneration;
     photoBusyByPerson.set(personId, "load");
     let decoded: DecodedCropPhoto | null;
@@ -386,7 +406,7 @@
     const personId = person.id;
     const personName = person.name;
     if (!avatar || !photoEditable || photoBusyByPerson.has(personId)) return;
-    const opener = choosePhotoButton;
+    const opener = personMenuTrigger;
     const expectedAvatarKey = photoCacheKey(personId, avatar);
     const generation = ++photoRequestGeneration;
     activeLoadController?.abort();
@@ -483,7 +503,7 @@
 </script>
 
 <header class="person-heading">
-  <div class="person-avatar-block">
+  <div class="person-photo">
     <Avatar
       {person}
       size={256}
@@ -495,88 +515,130 @@
         photoDisplayed = ready;
       }}
     />
-    {#if edit}
-      <div class="person-photo-actions">
-        <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
-        {#key person.id}
-          <ActionMenu
-            bind:trigger={choosePhotoButton}
-            label={photoBusy === "upload"
-              ? message("next.personPhoto.uploading")
-              : photoBusy === "load"
-                ? message("next.personPhoto.loading")
-                : photoBusy === "remove"
-                  ? message("next.personPhoto.removing")
-                  : message("next.personPhoto.edit")}
-            disabled={photoBusy !== null}
-          >
-            {#snippet children(close: () => void)}
+    {#if photoBusy}
+      <span class="person-photo-busy" aria-hidden="true"><Hourglass size={16} /></span>
+    {/if}
+  </div>
+  <div class="person-summary">
+    <h1>{person.name}</h1>
+    <PersonSex
+      fact={sex.fact}
+      busy={sex.busy}
+      {busyStatus}
+      statusMessage={sex.statusMessage}
+      errorMessage={sex.errorMessage}
+    />
+  </div>
+  {#if edit}
+    <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
+  {/if}
+  {#if edit || sex.canDetect}
+    {#key person.id}
+      <ActionMenu
+        bind:trigger={personMenuTrigger}
+        icon={Ellipsis}
+        label={message("next.shell.personSettings")}
+        disabled={!edit && sex.busy}
+      >
+        {#snippet children(close: () => void)}
+          {#if edit}
+            <button
+              type="button"
+              role="menuitem"
+              onclick={() => {
+                close();
+                edit?.();
+              }}
+            >
+              {text.editPerson}
+            </button>
+            <hr class="file-overflow-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={photoBusy !== null}
+              onclick={() => {
+                close();
+                photoInput?.click();
+              }}
+            >
+              {photoBusy === "upload" ? photoStatus : message("next.personPhoto.choose")}
+            </button>
+            {#if canAdjustPhoto}
               <button
                 type="button"
                 role="menuitem"
                 disabled={photoBusy !== null}
                 onclick={() => {
                   close();
-                  photoInput?.click();
+                  void onAdjustPhoto();
                 }}
               >
-                {photoBusy === "upload" ? message("next.personPhoto.uploading") : message("next.personPhoto.choose")}
+                {photoBusy === "load" ? photoStatus : message("next.personPhoto.adjust")}
               </button>
-              {#if canAdjustPhoto}
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={photoBusy !== null}
-                  onclick={() => {
-                    close();
-                    void onAdjustPhoto();
-                  }}
-                >
-                  {photoBusy === "load" ? message("next.personPhoto.loading") : message("next.personPhoto.adjust")}
-                </button>
-              {/if}
-              {#if person.avatar?.removable}
-                <button
-                  type="button"
-                  role="menuitem"
-                  class="file-overflow-danger"
-                  disabled={photoBusy !== null}
-                  onclick={() => {
-                    close();
-                    void onRemovePhoto();
-                  }}
-                >
-                  {photoBusy === "remove" ? message("next.personPhoto.removing") : message("next.personPhoto.remove")}
-                </button>
-              {/if}
-            {/snippet}
-          </ActionMenu>
-        {/key}
-      </div>
-    {/if}
-  </div>
-  <div class="person-summary">
-    <h1>{person.name}</h1>
-    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
-    {#if person.note}<p>{person.note}</p>{/if}
-    <PersonSex
-      {person}
-      editable={Boolean(edit)}
-      canDetect={installed && !remote()}
-      jobs={store}
-      {refreshLibrary}
-      {onSubmitted}
-    />
-    {#if heicUndisplayable}
-      <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
-    {/if}
-    {#if photoError}
-      <p class="person-photo-error" role="alert">{photoError}</p>
-    {/if}
-  </div>
-  {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}>
-      <Ellipsis size={18} aria-hidden="true" />
-    </button>{/if}
+            {/if}
+            {#if person.avatar?.removable}
+              <button
+                type="button"
+                role="menuitem"
+                class="file-overflow-danger"
+                disabled={photoBusy !== null}
+                onclick={() => {
+                  close();
+                  void onRemovePhoto();
+                }}
+              >
+                {photoBusy === "remove" ? photoStatus : message("next.personPhoto.remove")}
+              </button>
+            {/if}
+          {/if}
+          {#if sex.canDetect || (edit && sex.correctionHref)}
+            {#if edit}<hr class="file-overflow-sep" />{/if}
+            {#if sex.canDetect}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={sex.busy}
+                onclick={() => {
+                  close();
+                  void sex.detect();
+                }}
+              >
+                {sex.detectLabel}
+              </button>
+            {/if}
+            {#if edit && sex.correctionHref}
+              <a role="menuitem" href={sex.correctionHref} onclick={close}>
+                {message("next.ui.routes.personSex.correct-sample-sex")}
+              </a>
+            {/if}
+          {/if}
+          {#if edit}
+            <hr class="file-overflow-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              class="file-overflow-danger"
+              onclick={() => {
+                close();
+                libraryEdit?.open({ kind: "remove_person", person });
+              }}
+            >
+              {text.removePersonFlow}
+            </button>
+          {/if}
+        {/snippet}
+      </ActionMenu>
+    {/key}
+  {/if}
+  {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
+  {#if person.note}<p>{person.note}</p>{/if}
+  {#if heicUndisplayable}
+    <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
+  {/if}
+  {#if photoError}
+    <p class="person-photo-error" role="alert">{photoError}</p>
+  {/if}
 </header>
 
 {#if realign}
@@ -771,15 +833,24 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
-    gap: 12px 20px;
+    column-gap: var(--sp-4);
   }
-  .person-avatar-block {
+  .person-heading :global(.person-avatar) {
+    inline-size: 64px;
+    block-size: 64px;
+  }
+  .person-photo {
+    position: relative;
+  }
+  .person-photo-busy {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-end: 0;
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    inline-size: max-content;
-    max-inline-size: 9.5rem;
+    padding: var(--sp-1);
+    border-radius: 50%;
+    background: var(--c-surface);
+    color: var(--c-text);
   }
   .person-summary {
     min-inline-size: 0;
@@ -790,49 +861,6 @@
     line-height: 1.2;
     overflow-wrap: anywhere;
   }
-  @container main (max-width: 560px) {
-    .person-heading {
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: center;
-      gap: 10px 12px;
-    }
-    .person-avatar-block {
-      flex-direction: row;
-      align-items: center;
-      gap: 10px;
-      inline-size: auto;
-      max-inline-size: none;
-    }
-    .person-photo-actions {
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: flex-start;
-      gap: 2px 4px;
-    }
-    .person-summary {
-      grid-column: 1 / -1;
-      order: 3;
-    }
-  }
-  .person-avatar-block :global(.person-avatar) {
-    inline-size: 64px;
-    block-size: 64px;
-    margin-block-start: 2px;
-  }
-  @container main (max-width: 560px) {
-    .person-avatar-block :global(.person-avatar) {
-      inline-size: 56px;
-      block-size: 56px;
-      margin-block-start: 0;
-    }
-  }
-  .person-photo-actions {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1px;
-  }
   .person-photo-note {
     color: var(--c-text-2);
     font-size: var(--fs-sm, 13px);
@@ -841,10 +869,12 @@
     color: var(--c-danger);
     font-size: var(--fs-sm, 13px);
   }
-  .person-summary > p {
+  .person-heading > p {
+    grid-column: 2 / -1;
+    overflow-wrap: anywhere;
     margin: 4px 0 0;
   }
-  .person-summary .person-warning {
+  .person-warning {
     color: var(--c-warn);
   }
   .person-body {

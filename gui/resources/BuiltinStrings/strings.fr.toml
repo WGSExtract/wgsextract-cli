@@ -4104,7 +4104,6 @@
 "next.personPhoto.choose" = "Choisir une photo…"  # i18n-source-hash:e6271cb5
 "next.personPhoto.cropInstructions" = "Faites glisser l’image dans le cercle. Utilisez le curseur, la molette ou les flèches du clavier."  # i18n-source-hash:bd7b1793
 "next.personPhoto.cropStageLabel" = "Zone de cadrage de la photo. Faites glisser ou utilisez les flèches pour déplacer."  # i18n-source-hash:28f33205
-"next.personPhoto.edit" = "Modifier la photo…"  # i18n-source-hash:18c35fc2
 "next.personPhoto.heicUnsupported" = "Ce navigateur ne peut pas afficher les photos HEIC/HEIF ; les initiales sont donc affichées à la place. Choisissez une photo JPEG, PNG ou WebP pour afficher une image ici."  # i18n-source-hash:be8d55e8
 "next.personPhoto.loadFailed" = "Impossible de charger la photo actuelle. Réessayez."  # i18n-source-hash:da0b836d
 "next.personPhoto.loading" = "Chargement de la photo…"  # i18n-source-hash:3bfd9db4
@@ -5055,7 +5054,7 @@
 "next.shell.dropFiles" = "Déposer des fichiers ou un dossier ici"  # i18n-source-hash:d3884dfc
 "next.shell.dropHelp" = "Les fichiers restent en place. Choisissez-les dans un dossier autorisé."  # i18n-source-hash:3dee096d
 "next.shell.droppedHelp" = "Confirmez les fichiers dans un dossier autorisé ci-dessous. Une goutte ne permet pas d'accéder à de nouveaux dossiers."  # i18n-source-hash:10176e5c
-"next.shell.editPerson" = "Renommer, noter, supprimer"  # i18n-source-hash:4baeb336
+"next.shell.editPerson" = "Modifier le nom et les détails…"  # i18n-source-hash:0d5e9823
 "next.shell.estimateDepth" = "Couverture estimée"  # i18n-source-hash:3397be56
 "next.shell.failed" = "Impossible de charger la bibliothèque."  # i18n-source-hash:0f7b6d11
 "next.shell.file" = "Fichier"  # i18n-source-hash:2c3cafa4
@@ -5142,13 +5141,13 @@
 "next.shell.people" = "Personnes"  # i18n-source-hash:b37554f6
 "next.shell.peopleCount.one" = "%{count} personne"  # i18n-source-hash:ea1ece31
 "next.shell.peopleCount.other" = "%{count} personnes"  # i18n-source-hash:1db8320b
-"next.shell.personEditHelp" = "L'enlèvement d'une personne désigne ses fichiers. Les fichiers génomiques et les résultats restent là où ils sont."  # i18n-source-hash:30537dc1
 "next.shell.personFolder" = "Dossier :"  # i18n-source-hash:57cb579c
 "next.shell.personName" = "Nom de la nouvelle personne"  # i18n-source-hash:10289172
 "next.shell.personNoFiles" = "Aucun fichier pour cette personne."  # i18n-source-hash:0c837388
 "next.shell.personRemoved" = "Les fichiers n'ont pas été touchés."  # i18n-source-hash:dd3bc1d1
 "next.shell.personRepairFile" = "%{name}=S %{kind}"  # i18n-source-hash:ab4c6dc7
 "next.shell.personSaved" = "Enregistrer"  # i18n-source-hash:c0ae8f6e
+"next.shell.personSettings" = "Paramètres de la personne"  # i18n-source-hash:977e009b
 "next.shell.personUnavailable" = "Cette personne n'est pas disponible dans la bibliothèque."  # i18n-source-hash:f7f1c671
 "next.shell.possibleVariantSources.named" = "Ce fichier semble provenir de %{names}, dans la bibliothèque de %{person}. Ces fichiers sont marqués comme prêts. Utilisez-les à la place de cette copie."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Ce fichier semble provenir de %{names}, dans la bibliothèque de la même personne. Ces fichiers sont marqués comme prêts. Utilisez-les à la place de cette copie."  # i18n-source-hash:2a348181
@@ -6375,15 +6374,15 @@
 "next.ui.routes.personResults.result" = "Valeur"  # i18n-source-hash:5faa59d4
 "next.ui.routes.personResults.what" = "Quoi ?"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Lorsque"  # i18n-source-hash:769bb19e
-"next.ui.routes.personSex.adjust-sample-sex" = "Ajuster le sexe de l’échantillon…"  # i18n-source-hash:d08656e4
 "next.ui.routes.personSex.correct-sample-sex" = "Corriger le sexe de l’échantillon"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.determine-failed" = "Impossible de déterminer le sexe de l’échantillon."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "Le sexe de l’échantillon n’a pas pu être déterminé à partir de ce fichier."  # i18n-source-hash:79f0d56c
 "next.ui.routes.personSex.determine-sample-sex" = "Déterminer le sexe de l’échantillon"  # i18n-source-hash:66721fc4
 "next.ui.routes.personSex.determining-sample-sex" = "Détermination du sexe de l’échantillon…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.redetermine-sample-sex" = "Redéterminer le sexe de l’échantillon"  # i18n-source-hash:ee524c41
-"next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon:"  # i18n-source-hash:b3a5cd67
+"next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon :"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-source" = "Source du sexe de l’échantillon"  # i18n-source-hash:01b94dee
+"next.ui.routes.personSex.sex-label" = "Sexe :"  # i18n-source-hash:e5af0395
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Un site manquant n'est pas le même qu'un appel de référence. Utilisez les appels où présents; la conversion, le réalignement et l'appel de variantes de lectures nécessite un BAM ou CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Les analyses utilisent %{file} ; gardez ces lectures au cas où vous voudriez les réaligner."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "La plupart des analyses nécessitent d’abord d’aligner ces lectures en BAM ou CRAM."  # i18n-source-hash:91683394

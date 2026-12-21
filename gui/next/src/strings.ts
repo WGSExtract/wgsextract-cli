@@ -643,9 +643,6 @@ export const text = {
   get actions() {
     return message("next.shell.actions");
   },
-  get personEditHelp() {
-    return message("next.shell.personEditHelp");
-  },
   get removePersonFlow() {
     return message("next.shell.removePersonFlow");
   },

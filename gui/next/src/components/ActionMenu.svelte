@@ -1,14 +1,16 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { ChevronDown } from "@lucide/svelte";
+  import type { LucideIcon } from "@lucide/svelte";
 
   let {
     label,
+    icon: Icon,
     disabled = false,
     trigger = $bindable(),
     children,
   }: {
     label: string;
+    icon: LucideIcon;
     disabled?: boolean;
     trigger?: HTMLElement;
     children: Snippet<[() => void]>;
@@ -66,10 +68,9 @@
   <!-- svelte-ignore a11y_no_redundant_roles -->
   <summary
     bind:this={trigger}
-    class="ui-button"
+    title={label}
+    aria-label={label}
     role="button"
-    data-kind="quiet"
-    data-size="small"
     aria-haspopup="menu"
     aria-expanded={open}
     aria-controls={id}
@@ -84,7 +85,7 @@
       }
     }}
   >
-    {label}<ChevronDown size={16} aria-hidden="true" />
+    <Icon size={18} aria-hidden="true" />
   </summary>
   <div class="file-overflow-menu" role="menu" aria-label={label} {id}>
     {@render children(close)}
@@ -93,18 +94,19 @@
 
 <style>
   .action-menu > summary {
-    display: inline-flex;
-    inline-size: auto;
-    gap: var(--sp-1);
-    white-space: nowrap;
+    border-radius: var(--r-pill);
   }
-  .action-menu > summary[aria-disabled="true"] {
+  .action-menu > summary[aria-disabled="true"],
+  .action-menu :global([role="menuitem"]:disabled) {
     opacity: 0.5;
     cursor: default;
   }
+  .action-menu :global(a[role="menuitem"]) {
+    display: flex;
+    align-items: center;
+  }
   .action-menu > .file-overflow-menu {
-    inset-inline-start: 0;
-    inset-inline-end: auto;
+    min-inline-size: min(12rem, calc(100vw - 32px));
     max-inline-size: min(17rem, calc(100vw - 32px));
   }
 </style>
