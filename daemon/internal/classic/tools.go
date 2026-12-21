@@ -483,22 +483,21 @@ func buildToolRow(tool map[string]any) map[string]any {
 // ToolsItems maps `wgsextract --json tools list` to Tools table rows and host/storage facts,
 // matching items() in gui/examples/WGSExtract/transforms/tools.mjs.
 func ToolsItems(doc map[string]any) (map[string]any, error) {
-	if doc == nil {
-		return nil, errors.New("wgsextract tools list printed no tool list.")
+	return ToolsItemsWithStorage(doc, nil)
+}
+
+// ToolsItemsWithStorage is ToolsItems with the "Tools storage" fact from toolsStorage
+// (nil: ToolsStorage), so a caller can reuse a walk it already made for the same tool list.
+func ToolsItemsWithStorage(doc map[string]any, toolsStorage ToolsStorageFunc) (map[string]any, error) {
+	toolsList, details, err := toolsListDocument(doc)
+	if err != nil {
+		return nil, err
 	}
-	details := asMap(doc["details"])
-	rawTools, ok := details["tools"].([]any)
-	if details == nil || !ok {
-		return nil, errors.New("wgsextract tools list printed no tool list.")
-	}
-	toolsList := make([]map[string]any, 0, len(rawTools))
-	for _, item := range rawTools {
-		if m := asMap(item); m != nil {
-			toolsList = append(toolsList, m)
-		}
+	if toolsStorage == nil {
+		toolsStorage = ToolsStorage
 	}
 	facts := ToolsHostFacts(asMap(details["host"]))
-	if storage := installedToolsStorage(toolsList); storage != "" {
+	if storage := toolsStorage(toolsList); storage != "" {
 		facts = append(facts, map[string]any{"label": "Tools storage", "value": storage})
 	}
 	sorted := make([]map[string]any, len(toolsList))
@@ -515,6 +514,55 @@ func ToolsItems(doc map[string]any) (map[string]any, error) {
 		rows[i] = buildToolRow(tool)
 	}
 	return map[string]any{"items": rows, "facts": facts}, nil
+}
+
+// ToolsListStorage decodes `wgsextract --json tools list` stdout and returns its "Tools storage"
+// fact, as the items transform would show it.
+func ToolsListStorage(stdout []byte) (string, error) {
+	if len(stdout) > MaxTransformInputBytes {
+		return "", fmt.Errorf("tools list output exceeds %d byte limit", MaxTransformInputBytes)
+	}
+	raw, err := decodeBoundedJSON(stdout)
+	if err != nil {
+		return "", err
+	}
+	toolsList, _, err := toolsListDocument(asMap(raw))
+	if err != nil {
+		return "", err
+	}
+	return ToolsStorage(toolsList), nil
+}
+
+// CheckToolsList reports whether stdout is a `wgsextract --json tools list` document the
+// tools.mjs transforms can read.
+func CheckToolsList(stdout []byte) error {
+	if len(stdout) > MaxTransformInputBytes {
+		return fmt.Errorf("tools list output exceeds %d byte limit", MaxTransformInputBytes)
+	}
+	raw, err := decodeBoundedJSON(stdout)
+	if err != nil {
+		return err
+	}
+	_, _, err = toolsListDocument(asMap(raw))
+	return err
+}
+
+func toolsListDocument(doc map[string]any) ([]map[string]any, map[string]any, error) {
+	if doc == nil {
+		return nil, nil, errors.New("wgsextract tools list printed no tool list.")
+	}
+	details := asMap(doc["details"])
+	rawTools, ok := details["tools"].([]any)
+	if details == nil || !ok {
+		return nil, nil, errors.New("wgsextract tools list printed no tool list.")
+	}
+	toolsList := make([]map[string]any, 0, len(rawTools))
+	for _, item := range rawTools {
+		if m := asMap(item); m != nil {
+			toolsList = append(toolsList, m)
+		}
+	}
+	return toolsList, details, nil
 }
 
 // ToolsToolStatus maps `wgsextract --json tools list` to `{ tools: { <name>: { status, canInstall, note } } }`,
@@ -647,7 +695,9 @@ func isInsideJartools(filePath string) bool {
 	return false
 }
 
-func installedToolsStorage(tools []map[string]any) string {
+// ToolsStorage sums the disk space of the installed tools' Pixi environments and jar folders,
+// walking them recursively, and formats it as the Tools table's "Tools storage" fact ("" for none).
+func ToolsStorage(tools []map[string]any) string {
 	rawEnvRoots := make([]string, 0, 2)
 	toolEnvs := map[string]struct{}{"default": {}}
 	rawJarTargets := make([]string, 0, 4)

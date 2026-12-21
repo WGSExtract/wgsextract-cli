@@ -407,6 +407,7 @@ type Server struct {
 	libraryScans        *libraryScanStore
 	refProbeCache       *referenceProbeCache
 	toolsProbeCache     *toolsProbeCache
+	classicToolsList    *classicToolsListCache
 	comparisonSlot      *comparisonSlot
 	mcpHandler          *mcp.Handler
 	mcpToken            string
@@ -600,6 +601,7 @@ func New(cfg Config) (*Server, error) {
 		libraryScans:         newLibraryScanStore(),
 		refProbeCache:        newReferenceProbeCache(),
 		toolsProbeCache:      newToolsProbeCache(),
+		classicToolsList:     newClassicToolsListCache(),
 		comparisonSlot:       newComparisonSlot(),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
