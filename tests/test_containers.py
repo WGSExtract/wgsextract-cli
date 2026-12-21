@@ -1,11 +1,13 @@
 """The container runner against fake Docker executables."""
 
+import io
 import logging
 import signal
 import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -204,51 +206,186 @@ def test_cancel_during_a_slow_oom_kill_does_not_repeat_it(docker):
     assert len((docker / "kill-calls").read_text(encoding="utf-8").splitlines()) == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
-def test_cancel_during_a_failing_oom_kill_waits_for_the_removal_fallback(docker):
-    # #796: a cancelled run returned while the daemon watcher was still in a
-    # slow `docker kill`, so a CLI exiting then lost its `docker rm -f`.
-    (docker / "exit-on-oom").touch()
-    (docker / "stop-before-start").touch()
-    (docker / "kill-delay").write_text("1", encoding="utf-8")
-    token = CancelToken()
-    worker = during_the_oom_kill_wait(docker, token.cancel)
-    try:
-        with (
-            bound(cancel=token),
-            pytest.raises(subprocess.CalledProcessError),
+@pytest.fixture
+def held_oom_cleanup(docker, monkeypatch):
+    """Hold real watcher cleanup and the caller's public OOM wait separately."""
+    cleanup = SimpleNamespace(
+        token=CancelToken(),
+        trace=[],
+        errors=[],
+        kill_returncode=0,
+        kill_entered=threading.Event(),
+        release_kill=threading.Event(),
+        removal_entered=threading.Event(),
+        release_removal=threading.Event(),
+        wait_entered=threading.Event(),
+        release_wait=threading.Event(),
+        watcher=None,
+    )
+    original_wait = threading.Event.wait
+    original_join = threading.Thread.join
+    original_context_thread = containers.context_thread
+
+    def wait_for(event):
+        assert original_wait(event, 5), "cleanup barrier was not reached"
+
+    cleanup.wait_for = wait_for
+
+    def capture_watcher(**kwargs):
+        cleanup.watcher = original_context_thread(**kwargs)
+        return cleanup.watcher
+
+    def run_command(cmd, **kwargs):
+        wait_for(cleanup.kill_entered)
+        raise subprocess.CalledProcessError(137, cmd)
+
+    def run_captured(cmd, **kwargs):
+        if cmd[1] == "kill":
+            cleanup.trace.append("kill")
+            cleanup.kill_entered.set()
+            wait_for(cleanup.release_kill)
+            return subprocess.CompletedProcess(cmd, cleanup.kill_returncode, "", "")
+        assert cmd[1:3] == ["rm", "-f"]
+        cleanup.trace.append("rm")
+        cleanup.removal_entered.set()
+        wait_for(cleanup.release_removal)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def run():
+        try:
+            with bound(cancel=cleanup.token):
+                containers.run_container(
+                    "image", ["tool"], [], oom_error="out of memory"
+                )
+        except Exception as error:
+            cleanup.errors.append(error)
+        finally:
+            cleanup.trace.append("caller-return")
+
+    cleanup.caller = threading.Thread(target=run, daemon=True)
+
+    def wait(event, timeout=None):
+        if (
+            threading.current_thread() is cleanup.caller
+            and timeout == containers.OOM_KILL_POLL
         ):
-            containers.run_container(
-                "image", ["tool"], [str(docker)], oom_error="out of memory"
-            )
+            cleanup.trace.append("wait-entered")
+            cleanup.wait_entered.set()
+            wait_for(cleanup.release_wait)
+            handled = original_wait(event, 0)
+            cleanup.trace.append(f"wait-{handled}")
+            return handled
+        return original_wait(event, timeout)
+
+    events = SimpleNamespace(stdout=io.StringIO("oom\n"))
+    monkeypatch.setattr(containers, "popen", lambda *args, **kwargs: events)
+    monkeypatch.setattr(containers, "run_command", run_command)
+    monkeypatch.setattr(containers, "run_captured", run_captured)
+    monkeypatch.setattr(containers, "context_thread", capture_watcher)
+    monkeypatch.setattr(containers, "terminate_trees", lambda processes: None)
+    monkeypatch.setattr(
+        containers, "close_pipes", lambda process: process.stdout.close()
+    )
+    monkeypatch.setattr(threading.Event, "wait", wait)
+    try:
+        yield cleanup
     finally:
-        worker.join()
-    assert (docker / "removed").exists()
-    assert len((docker / "kill-calls").read_text(encoding="utf-8").splitlines()) == 1
+        cleanup.release_wait.set()
+        cleanup.release_kill.set()
+        cleanup.release_removal.set()
+        for thread in (cleanup.caller, cleanup.watcher):
+            if thread is not None and thread.ident is not None:
+                original_join(thread, timeout=5)
+                assert not thread.is_alive(), "cleanup thread did not finish"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
+def test_cancel_during_a_failing_oom_kill_waits_for_the_removal_fallback(
+    held_oom_cleanup, monkeypatch
+):
+    cleanup = held_oom_cleanup
+    cleanup.kill_returncode = 1
+    join_entered = threading.Event()
+    release_join = threading.Event()
+    join_timeouts = []
+    original_join = threading.Thread.join
+    original_monotonic = time.monotonic
+    clock = [100.0]
+
+    def monotonic():
+        if threading.current_thread() in (cleanup.caller, cleanup.watcher):
+            return clock[0]
+        return original_monotonic()
+
+    def join(thread, timeout=None):
+        if thread is cleanup.watcher and threading.current_thread() is cleanup.caller:
+            join_timeouts.append(timeout)
+            join_entered.set()
+            cleanup.wait_for(release_join)
+        return original_join(thread, timeout)
+
+    monkeypatch.setattr(time, "monotonic", monotonic)
+    monkeypatch.setattr(threading.Thread, "join", join)
+    cleanup.caller.start()
+    try:
+        cleanup.wait_for(cleanup.wait_entered)
+        clock[0] += 3
+        cleanup.trace.append("cancel")
+        cleanup.token.cancel()
+        cleanup.release_wait.set()
+        cleanup.wait_for(join_entered)
+        # The watcher still owns both cleanup calls, not a 0.1-second grace.
+        assert join_timeouts == [containers.OOM_KILL_WAIT - 3], (
+            "remaining cleanup budget"
+        )
+        release_join.set()
+        cleanup.release_kill.set()
+        cleanup.wait_for(cleanup.removal_entered)
+        assert cleanup.caller.is_alive()
+        cleanup.release_removal.set()
+    finally:
+        release_join.set()
+    cleanup.caller.join(timeout=5)
+    assert not cleanup.caller.is_alive()
+    assert [type(error) for error in cleanup.errors] == [subprocess.CalledProcessError]
+    assert cleanup.errors[0].returncode == 137
+    assert cleanup.trace == [
+        "kill",
+        "wait-entered",
+        "cancel",
+        "wait-False",
+        "rm",
+        "caller-return",
+    ]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
 def test_cancel_in_the_same_wait_as_the_oom_kill_keeps_the_cancellation(
-    docker, monkeypatch
+    held_oom_cleanup,
 ):
-    # #796: when cancellation and the end of the kill fell in one poll, the
-    # finished wait skipped the cancel check and raised the OOM error.
-    monkeypatch.setattr(containers, "OOM_KILL_POLL", containers.OOM_KILL_WAIT)
-    (docker / "exit-on-oom").touch()
-    (docker / "kill-delay").write_text("1", encoding="utf-8")
-    token = CancelToken()
-    worker = during_the_oom_kill_wait(docker, token.cancel)
-    try:
-        with (
-            bound(cancel=token),
-            pytest.raises(subprocess.CalledProcessError),
-        ):
-            containers.run_container(
-                "image", ["tool"], [str(docker)], oom_error="out of memory"
-            )
-    finally:
-        worker.join()
-    assert (docker / "killed").exists()
+    cleanup = held_oom_cleanup
+    cleanup.caller.start()
+    cleanup.wait_for(cleanup.wait_entered)
+    cleanup.trace.append("cancel")
+    cleanup.token.cancel()
+    cleanup.release_kill.set()
+    # Joining the real target acknowledges its finally block's handled.set().
+    cleanup.watcher.join(timeout=5)
+    assert not cleanup.watcher.is_alive()
+    cleanup.trace.append("cleanup-complete")
+    cleanup.release_wait.set()
+    cleanup.caller.join(timeout=5)
+    assert not cleanup.caller.is_alive()
+    assert [type(error) for error in cleanup.errors] == [subprocess.CalledProcessError]
+    assert cleanup.errors[0].returncode == 137
+    assert cleanup.trace == [
+        "kill",
+        "wait-entered",
+        "cancel",
+        "cleanup-complete",
+        "wait-True",
+        "caller-return",
+    ]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell fake")
