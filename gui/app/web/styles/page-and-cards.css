@@ -119,6 +119,27 @@
   margin-bottom: var(--space-4);
 }
 
+.section-header-with-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.section-header-text {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.section-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
 .certification-directory {
   margin-block-start: var(--space-4);
 }

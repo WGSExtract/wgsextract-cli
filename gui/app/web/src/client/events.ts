@@ -1,3 +1,4 @@
+import { setFieldValues } from "./field-selection.js";
 import { cancelPendingAlreadyRun, forceRunPendingAlreadyRun } from "./operations-already-run.js";
 import { cancelPendingPrerequisites, continuePendingPrerequisites, installPendingPrerequisites } from "./operations-prerequisites-dialog.js";
 import { bindPrerequisitesFocus } from "./prerequisites-focus.js";
@@ -46,6 +47,34 @@ export function bindRenderedEvents(app: HTMLElement) {
             closeAboutDialog();
         }
     });
+    for (const button of app.querySelectorAll<HTMLElement>("[data-section-dialog-close]")) {
+        button.addEventListener("click", () => closeSectionDialog(button.dataset.sectionDialogClose));
+    }
+    for (const backdrop of app.querySelectorAll<HTMLElement>("[data-section-dialog-backdrop]")) {
+        backdrop.addEventListener("click", (event) => {
+            if (event.target === event.currentTarget) {
+                closeSectionDialog(backdrop.dataset.sectionDialogBackdrop);
+            }
+        });
+    }
+    for (const dialog of app.querySelectorAll<HTMLElement>("[data-section-dialog]")) {
+        dialog.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                closeSectionDialog(dialog.dataset.sectionDialog);
+            }
+        });
+    }
+}
+
+function closeSectionDialog(sectionID: string | undefined) {
+    if (!sectionID) return;
+    const page = state.manifest?.pages.find((candidate) => candidate.id === state.activePageID);
+    const section = page?.sections?.find((candidate) => candidate.id === sectionID);
+    const closeFields = section?.dialog?.closeFields;
+    if (closeFields && Object.keys(closeFields).length) {
+        void setFieldValues(closeFields);
+    }
 }
 
 function closeAboutDialog() {

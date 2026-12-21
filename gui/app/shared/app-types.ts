@@ -396,6 +396,10 @@ export interface WebUIState {
     libraryHideRows: Map<string, boolean>;
     /** Each table's column sort, until Default Sort clears it. */
     librarySorts: Map<string, LibrarySort>;
+    /** Active tab id for a tabbed library list, by "control:<id>". */
+    libraryTabs: Map<string, string>;
+    /** Expanded auto-grouped row keys in a grouped library list. */
+    libraryExpandedGroups: Set<string>;
     /** The Settings page's Setup steps: shown (true), hidden (false), or null to hide them once setup has run. */
     setupExpanded: boolean | null;
     fileStateValues: Map<string, ValueMap>;

@@ -59,6 +59,8 @@ export function createInitialState(): WebUIState {
         libraryFilters: new Map(),
         libraryHideRows: new Map(),
         librarySorts: new Map(),
+        libraryTabs: new Map(),
+        libraryExpandedGroups: new Set(),
         setupExpanded: null,
         fileStateValues: new Map(),
         loadingFileStates: new Set(),

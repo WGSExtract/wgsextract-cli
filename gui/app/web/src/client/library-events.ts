@@ -27,9 +27,29 @@ export function bindLibraryEvents(root: HTMLElement) {
         if (root.inert || !isBundleTokenCurrent(captureBundleToken())) {
             return;
         }
-        const button = target instanceof Element
-            ? target.closest<HTMLButtonElement>("button[data-library-sort], button[data-library-sort-reset]")
-            : null;
+        if (!(target instanceof Element)) return;
+        const tabButton = target.closest<HTMLButtonElement>("button[data-library-tab]");
+        if (tabButton && root.contains(tabButton) && !tabButton.matches(":disabled") && !tabButton.closest("[inert]")) {
+            const { libraryTab, libraryTabId } = tabButton.dataset;
+            if (libraryTab && libraryTabId) {
+                state.libraryTabs.set(libraryTab, libraryTabId);
+                scheduleRender();
+            }
+            return;
+        }
+        if (!target.closest("input[type='checkbox'], a")) {
+            const groupToggle = target.closest<HTMLElement>("[data-library-group-toggle]");
+            if (groupToggle && root.contains(groupToggle) && !groupToggle.closest("[inert]")) {
+                const key = groupToggle.dataset.libraryGroupToggle;
+                if (key) {
+                    if (state.libraryExpandedGroups.has(key)) state.libraryExpandedGroups.delete(key);
+                    else state.libraryExpandedGroups.add(key);
+                    scheduleRender();
+                }
+                return;
+            }
+        }
+        const button = target.closest<HTMLButtonElement>("button[data-library-sort], button[data-library-sort-reset]");
         if (!button || !root.contains(button) || button.matches(":disabled") || button.closest("[inert]")) {
             return;
         }

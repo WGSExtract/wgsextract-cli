@@ -3,6 +3,7 @@ import type { ActionSpec, BundlePage, ManifestLocation, PageSection, ValueMap } 
 import { visibleActions, visibleControls, visiblePages, visibleSections } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
+import { desktopText } from "../desktop-text.js";
 import { commandContext, renderIconTitle, renderLoadingBox } from "../model.js";
 import { ensureDataSource } from "../operations.js";
 import { isSectionCollapsible, isSectionExpanded, sectionExpansionKey } from "../section-expansion.js";
@@ -81,10 +82,13 @@ function renderSections(page: BundlePage, invocations: ActionInvocations, report
             }
         }
         rendered.push(renderSection(section, page, invocations, children, reportSetupRequired, shownMissingStatuses));
-        const expanded = isSectionExpanded(page, section);
-        for (const child of children) {
-            const html = expanded ? renderSection(child, page, invocations, [], reportSetupRequired, shownMissingStatuses) : "";
-            rendered.push(html || (isSectionCollapsible(section) ? hiddenSectionBody(child) : ""));
+        // Dialog sections render their continuing subsections inside the modal body.
+        if (!section.dialog) {
+            const expanded = isSectionExpanded(page, section);
+            for (const child of children) {
+                const html = expanded ? renderSection(child, page, invocations, [], reportSetupRequired, shownMissingStatuses) : "";
+                rendered.push(html || (isSectionCollapsible(section) ? hiddenSectionBody(child) : ""));
+            }
         }
     }
     const expandAll = state.uiMode === "advanced" && (page.id === "settings" || sections.some(isSectionCollapsible))
@@ -100,7 +104,7 @@ function hiddenSectionBody(section: PageSection): string {
 }
 /** Each section data source's last values, shown while it reloads. */
 const lastSectionValues = new Map<string, ValueMap>();
-export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = [], reportSetupRequired?: ReportSetupRequired, shownMissingStatuses?: Set<string>) {
+export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = [], reportSetupRequired?: ReportSetupRequired, shownMissingStatuses?: Set<string>): string {
     const key = `section:${section.id}`;
     const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
     if (section.dataSource) {
@@ -158,10 +162,11 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     const inlineCheckButtons = endsWithInlineGroup && sectionActions.length > 0 && sectionActions.every(isCheckSelectionAction)
         ? renderInlineCheckSelectionActions(sectionActions, context)
         : "";
-    // Actions placed after a shown control or inside a control's header render there; the rest below the controls.
+    // Actions placed after a shown control, inside a control's header, or in the section header render there; the rest below the controls.
     const shownIDs = new Set(renderedControls.filter((control) => control.kind !== "hidden").map((control) => control.id));
     const placedAt = (action: ActionSpec) => typeof action.afterControl === "string" && shownIDs.has(action.afterControl) ? action.afterControl : undefined;
     const placedInHeader = (action: ActionSpec) => typeof action.inControlHeader === "string" && shownIDs.has(action.inControlHeader) ? action.inControlHeader : undefined;
+    const placedInSectionHeader = (action: ActionSpec) => action.inSectionHeader === true;
     const afterControlHtml = new Map<string, string>();
     for (const id of new Set(sectionActions.map(placedAt).filter((id): id is string => id !== undefined))) {
         afterControlHtml.set(id, renderActionRows(sectionActions.filter((action) => placedAt(action) === id), context, location, invocations, shownMissingStatuses));
@@ -170,7 +175,11 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     for (const id of new Set(sectionActions.map(placedInHeader).filter((id): id is string => id !== undefined))) {
         headerActionsHtml.set(id, renderActions(sectionActions.filter((action) => placedInHeader(action) === id), context, location, true, invocations, undefined, false, true));
     }
-    const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined && placedInHeader(action) === undefined);
+    const sectionHeaderActions = sectionActions.filter(placedInSectionHeader);
+    const sectionHeaderActionsHtml = sectionHeaderActions.length
+        ? renderActions(sectionHeaderActions, context, location, true, invocations, undefined, false, true)
+        : "";
+    const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined && placedInHeader(action) === undefined && !placedInSectionHeader(action));
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
         ? renderWorkspaceLocationRows() : "";
@@ -186,9 +195,44 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
       ${section.dataSource && !setupErrorReported ? renderDataSourceError(key) : ""}
       ${remainingActions.length ? renderActionRows(remainingActions, context, location, invocations, shownMissingStatuses) : ""}
     `;
+    if (section.dialog) {
+        const childHtml = subsections
+            .map((child) => renderSection(child, page, invocations, [], reportSetupRequired, shownMissingStatuses))
+            .filter(Boolean)
+            .join("");
+        const widthClass = section.dialog.width === "wide" ? " section-modal-wide" : "";
+        return `
+      <div class="modal-backdrop section-modal-backdrop" role="presentation" data-section-dialog-backdrop="${escapeAttribute(section.id)}">
+        <section class="confirmation-modal section-modal${widthClass}" role="dialog" aria-modal="true"${labelledBy} tabindex="-1" data-section-dialog="${escapeAttribute(section.id)}">
+          <header class="section-modal-header">
+            <div>
+              ${title ? `<h2 id="${escapeAttribute(titleID)}">${title}</h2>` : ""}
+              ${section.subtitle ? `<p>${escapeHTML(section.subtitle)}</p>` : ""}
+            </div>
+            <button type="button" class="secondary-button section-modal-close" data-section-dialog-close="${escapeAttribute(section.id)}" aria-label="${escapeAttribute(desktopText("desktop.cancel"))}">×</button>
+          </header>
+          <div class="section-modal-body">
+            ${body}
+            ${childHtml}
+          </div>
+        </section>
+      </div>
+    `;
+    }
+    const headerWithActions = collapsible
+        ? header
+        : (title || section.subtitle || sectionHeaderActionsHtml)
+            ? `<header class="section-header${sectionHeaderActionsHtml ? " section-header-with-actions" : ""}">
+              <div class="section-header-text">
+                ${title ? `<h3 id="${escapeAttribute(titleID)}">${title}</h3>` : ""}
+                ${section.subtitle ? `<p>${escapeHTML(section.subtitle)}</p>` : ""}
+              </div>
+              ${sectionHeaderActionsHtml ? `<div class="section-header-actions">${sectionHeaderActionsHtml}</div>` : ""}
+            </header>`
+            : "";
     return `
     <section class="${sectionClass}"${labelledBy}${collapsible ? "" : ` id="${escapeAttribute(bodyID)}"`}>
-      ${header}
+      ${headerWithActions}
       ${collapsible ? `<div class="section-body" id="${escapeAttribute(bodyID)}">${body}</div>` : body}
     </section>
   `;
