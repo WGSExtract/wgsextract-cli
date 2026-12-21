@@ -188,7 +188,22 @@ for (const status of ["failed", "interrupted"]) {
     assert.equal(await summary.count(), 1);
     assert.equal(await summary.innerText(), "Log");
     assert.equal(await card.getByRole("button", { name: /^(View|Hide) log$/ }).count(), 0);
-    await summary.focus();
+    // #2907 D1: opening the log must reveal it inside a short scroll container.
+    await card.evaluate((element) => {
+      element.style.height = "320px";
+      element.style.overflowY = "auto";
+    });
+    await log.evaluate((element) => {
+      element.parentElement.style.marginTop = "400px";
+      element.style.height = "180px";
+      element.style.overflowY = "auto";
+    });
+    await summary.evaluate((element) => {
+      element.focus({ preventScroll: true });
+      const card = element.closest("article");
+      card.scrollTop += element.getBoundingClientRect().top - card.getBoundingClientRect().top - 250;
+    });
+    const scrollBeforeOpen = await card.evaluate((element) => element.scrollTop);
     await page.keyboard.press("Enter");
     await card.locator("details.job-log[open]").waitFor();
     await card
@@ -196,6 +211,15 @@ for (const status of ["failed", "interrupted"]) {
       .getByText(/RequestError: Missing required parameter/)
       .waitFor(); // locator-guard: dynamic — mocked log line
     assert.equal(await card.getByLabel("Recorded command").textContent(), command);
+    await page.waitForFunction(
+      ({ element, before }) => {
+        const card = element.closest("article");
+        const bounds = card.getBoundingClientRect();
+        const logBounds = element.getBoundingClientRect();
+        return card.scrollTop > before && logBounds.top >= bounds.top && logBounds.bottom <= bounds.bottom;
+      },
+      { element: await log.elementHandle(), before: scrollBeforeOpen }
+    );
 
     await card.getByRole("button", { name: "Copy error & log", exact: true }).click();
     await card.getByText("Error and log copied.").waitFor();

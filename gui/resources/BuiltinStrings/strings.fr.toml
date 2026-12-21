@@ -2775,7 +2775,6 @@
 "next.jobs.headline.samples.other" = "%{count} échantillons"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Haplogroupe Y : %{haplogroup}"  # i18n-source-hash:f96a8f53
 "next.jobs.hideBackgroundChecks" = "Masquer les vérifications en arrière-plan"  # i18n-source-hash:169e0c25
-"next.jobs.hideLog" = "Masquer le journal"  # i18n-source-hash:3798b632
 "next.jobs.history" = "Historique"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Jusqu'à 50 sorties enregistrées, avec avertissements et liens vers les résultats."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} entrée retirée de l’historique. Les fichiers de sortie enregistrés ont été conservés."  # i18n-source-hash:7887716c
@@ -2835,7 +2834,6 @@
 "next.jobs.pathIssue" = "WGS Extract ne peut pas ouvrir un fichier en dehors de vos dossiers autorisés."  # i18n-source-hash:2dba918e
 "next.jobs.posixShell" = "shell POSIX"  # i18n-source-hash:69486ac5
 "next.jobs.powerShell" = "PowerShell 7"  # i18n-ignore
-"next.jobs.previousJob" = "Voir la tentative précédente"  # i18n-source-hash:a045ae2a
 "next.jobs.progressFor" = "Progrès réalisés pour %{op}"  # i18n-source-hash:f3521be2
 "next.jobs.queueAnalysisSlot" = "Attend une place libre pour l’analyse"  # i18n-source-hash:45de5d83
 "next.jobs.queueBatchPending" = "Attend que le lot soit prêt"  # i18n-source-hash:681bd08e

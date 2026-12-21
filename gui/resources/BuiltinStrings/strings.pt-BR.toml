@@ -2775,7 +2775,6 @@
 "next.jobs.headline.samples.other" = "%{count} amostras"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Haplogrupo Y: %{haplogroup}"  # i18n-source-hash:f96a8f53
 "next.jobs.hideBackgroundChecks" = "Ocultar verificações em segundo plano"  # i18n-source-hash:169e0c25
-"next.jobs.hideLog" = "Ocultar log"  # i18n-source-hash:3798b632
 "next.jobs.history" = "Histórico"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Até 50 corridas salvas, com avisos e links para resultados."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} entrada removida do histórico. Os arquivos de saída salvos foram mantidos."  # i18n-source-hash:7887716c
@@ -2835,7 +2834,6 @@
 "next.jobs.pathIssue" = "O WGS Extract não pode abrir um arquivo fora das suas pastas permitidas."  # i18n-source-hash:2dba918e
 "next.jobs.posixShell" = "POSIX shell"  # i18n-ignore
 "next.jobs.powerShell" = "PowerShell 7"  # i18n-ignore
-"next.jobs.previousJob" = "Ver tentativa anterior"  # i18n-source-hash:a045ae2a
 "next.jobs.progressFor" = "Progresso para o %{op}"  # i18n-source-hash:f3521be2
 "next.jobs.queueAnalysisSlot" = "Aguardando uma vaga para análise"  # i18n-source-hash:45de5d83
 "next.jobs.queueBatchPending" = "Aguardando a preparação do lote"  # i18n-source-hash:681bd08e

@@ -405,7 +405,7 @@ def test_cancel_in_the_same_wait_as_the_oom_kill_keeps_the_cancellation(
     sys.platform == "win32",
     reason="container runtime fakes are exercised on POSIX lanes",
 )
-def test_ctrl_c_during_a_slow_oom_kill_interrupts_the_wait(held_oom_cleanup):
+def test_ctrl_c_in_the_same_wait_as_the_oom_kill_keeps_the_interrupt(held_oom_cleanup):
     # #796: polling only the API cancel token let the OOM replace a CLI interrupt.
     cleanup = held_oom_cleanup
     # CLI checkpoints intentionally ignore helper threads.

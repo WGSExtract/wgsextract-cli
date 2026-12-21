@@ -704,7 +704,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   const previousAttempt = page.locator(`main a[href="/next/jobs/${originalID.slice(0, 8)}"]`);
   assert.equal(await previousAttempt.count(), 1);
   assert.match(await previousAttempt.innerText(), /^Run again of the .+ run$/);
-  assert.equal(await page.getByRole("link", { name: "View previous attempt", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "View previous attempt", exact: true }).count(), 0); // locator-guard: dynamic — #2907 D3 removed duplicate link regression
   await page.getByRole("button", { name: "Review download and run again" }).click();
   const resultConsent = page.getByRole("dialog");
   await resultConsent.getByText("https://www.pgscatalog.org").waitFor(); // locator-guard: dynamic — runtime URL

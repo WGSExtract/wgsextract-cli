@@ -209,11 +209,12 @@ verification and removal support stays in its existing modules. The remaining
 `commands/ref/` work above excludes these four completed dataset moves.
 ## Reference-genome boundary audit and split (part 18)
 
+Catalog genome installation and removal now live in `commands/ref/genomes.py`.
+Part 25 subsequently moved the remaining concrete dataset runners to
+`commands/data_resources/datasets.py`, leaving `library_commands.py` import-only.
 Part 26 split the mixed `status.py` entrypoints into reference and data owners,
-with shared library reporting in `ref/library_status.py`. Catalog genome
-installation and removal now live in `commands/ref/genomes.py`. Part 25 subsequently moved the remaining
-concrete dataset runners to `commands/data_resources/datasets.py`, leaving
-`library_commands.py` import-only. No parameter declarations moved in either slice.
+with shared library reporting in `ref/library_status.py`. No parameter declarations
+moved in these slices.
 
 | Module | Ownership evidence | Decision |
 | --- | --- | --- |
