@@ -679,8 +679,13 @@
     border-radius: var(--r-xs);
     background: var(--c-surface-3);
   }
-  /* Match the skeleton's single legend row regardless of desktop font metrics. */
   @media (min-width: 801px) and (pointer: fine) {
+    /* Leave room for three marked links per column beside the desktop task panel. */
+    .lineage {
+      padding-inline: var(--sp-2);
+      column-gap: var(--sp-2);
+    }
+    /* Match the skeleton's single legend row regardless of desktop font metrics. */
     .shares {
       min-inline-size: 0;
       flex-wrap: nowrap;

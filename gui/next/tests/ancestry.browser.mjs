@@ -2066,14 +2066,20 @@ test(
           const ftdna = group.getByRole("button", { name: "FTDNA", exact: true });
           await yfull.waitFor();
           assert.equal(await yfull.evaluate((chip) => globalThis.getComputedStyle(chip).fontSize), "15px");
-          const [yBox, hBox, fBox] = await Promise.all([yfull.boundingBox(), hras.boundingBox(), ftdna.boundingBox()]);
-          assert.ok(yBox && hBox && fBox, `Expected measurable external link chips for ${hg}`);
+          const [yBox, hBox, fBox, groupBox, containerWidth] = await Promise.all([
+            yfull.boundingBox(),
+            hras.boundingBox(),
+            ftdna.boundingBox(),
+            group.boundingBox(),
+            group.evaluate((links) => links.parentElement.getBoundingClientRect().width),
+          ]);
+          assert.ok(yBox && hBox && fBox && groupBox, `Expected measurable external link chips for ${hg}`);
           assert.ok(
             Math.abs(yBox.y - hBox.y) <= 2 && Math.abs(yBox.y - fBox.y) <= 2,
-            `Expected all 3 external link chips for ${hg} on one row: yfull=${yBox.y}, hras=${hBox.y}, ftdna=${fBox.y}`
+            `Expected all 3 external link chips for ${hg} on one row: yfull=${yBox.y}, hras=${hBox.y}, ftdna=${fBox.y}; ` +
+              `widths: group=${groupBox.width}, container=${containerWidth}, chips=${yBox.width}/${hBox.width}/${fBox.width}`
           );
-          const groupBox = await group.boundingBox();
-          assert.ok(groupBox && fBox.x + fBox.width <= groupBox.x + groupBox.width, "Chips fit their column");
+          assert.ok(fBox.x + fBox.width <= groupBox.x + groupBox.width, "Chips fit their column");
         }
         await assertMainFits(page);
         await mkdir(output, { recursive: true });

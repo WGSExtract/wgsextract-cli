@@ -59,7 +59,7 @@
   .lineage-external-links :global(.ui-button) {
     gap: 3px;
     min-height: 26px;
-    padding: 3px 5px;
+    padding: 3px 4px;
     border: 1px solid var(--c-border);
     border-radius: var(--r-pill);
     background: var(--c-surface-2);
