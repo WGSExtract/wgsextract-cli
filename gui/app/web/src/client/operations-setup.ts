@@ -1,6 +1,7 @@
 import { setupResultLine } from "../../../shared/rendering.js";
 import { api, apiStream } from "./api.js";
 import { errorMessage } from "./model.js";
+import { startVisibleInterval } from "./visible-interval.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal, appendTerminalOutput } from "./terminal.js";
@@ -15,7 +16,7 @@ import { checkForUpdates, updateInProgressOrCached } from "./tauri-updater.js";
 import { registerSetupStopper } from "./setup-stop.js";
 import type { SetupRun, SetupStepResult, TerminalEntry } from "../../../shared/types.js";
 
-let setupElapsedTimer: ReturnType<typeof setInterval> | null = null;
+let stopSetupElapsedTimer: (() => void) | null = null;
 let runningSetup: AbortController | null = null;
 let pendingSetup: AbortController | null = null;
 let setupFinished: Promise<void> | null = null;
@@ -239,7 +240,7 @@ function setupJobKind(status: unknown): string {
 function startSetupElapsedTimer(stepID: string) {
     clearSetupElapsedTimer();
     const startedAtMs = Date.now();
-    setupElapsedTimer = setInterval(() => {
+    stopSetupElapsedTimer = startVisibleInterval(() => {
         if (state.setupRun?.status !== "running" || state.setupRun.currentStepID !== stepID) {
             clearSetupElapsedTimer();
             return;
@@ -253,9 +254,6 @@ function startSetupElapsedTimer(stepID: string) {
 }
 
 function clearSetupElapsedTimer() {
-    if (setupElapsedTimer == null) {
-        return;
-    }
-    clearInterval(setupElapsedTimer);
-    setupElapsedTimer = null;
+    stopSetupElapsedTimer?.();
+    stopSetupElapsedTimer = null;
 }

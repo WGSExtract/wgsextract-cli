@@ -1555,7 +1555,7 @@ func (s *Server) resolveMovableFolders() map[string]string {
 	if err != nil {
 		target = cfgPath
 	}
-	doc, err := readConfigTOMLDoc(target)
+	doc, err := s.readCachedConfigTOMLDoc(target)
 	if err != nil {
 		return out
 	}

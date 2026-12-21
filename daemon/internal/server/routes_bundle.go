@@ -1330,7 +1330,7 @@ func (s *Server) handleConfigLoad(w http.ResponseWriter, r *http.Request, info r
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Settings file is online-only and has not been downloaded locally.", Code: "online_only"}, false)
 		return
 	}
-	doc, err := readConfigTOMLDoc(target)
+	doc, err := s.readCachedConfigTOMLDoc(target)
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read config file.", Code: "config_read_failed"}, false)
 		return

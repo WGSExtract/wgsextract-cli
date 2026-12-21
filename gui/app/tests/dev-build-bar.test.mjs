@@ -163,7 +163,12 @@ function createFakeDocument({ origin = "http://127.0.0.1:8787", clipboardTexts =
     return false;
   }
 
+  const visibilityEvents = new EventTarget();
   const doc = {
+    hidden: false,
+    addEventListener: visibilityEvents.addEventListener.bind(visibilityEvents),
+    removeEventListener: visibilityEvents.removeEventListener.bind(visibilityEvents),
+    dispatchEvent: visibilityEvents.dispatchEvent.bind(visibilityEvents),
     body: null,
     documentElement: null,
     activeElement: null,
@@ -570,4 +575,40 @@ test("Classic compiled stylesheet styles the thin yellow bar and reserves 22px b
   assert.match(css, /\.dev-annotate-setup-dialog\s*\{[^}]*background:\s*var\(--panel\);/);
   assert.match(css, /body\s*\{[^}]*padding-bottom:\s*var\(--dev-build-bar-height,\s*0px\);/);
   assert.match(css, /\.detail-shell\s*\{[^}]*height:\s*calc\(100vh - var\(--dev-build-bar-height,\s*0px\)\);/);
+});
+
+
+test("#2914 development build ages stop their clock while hidden and catch up on return", async (t) => {
+  const { mountDevBuildBar } = await import("../dist/web/src/client/dev-build-bar-runtime.js");
+  const info = {
+    branch: "topic/display-clock", sha: "123456789abcdef", shortSha: "123456789",
+    commitTime: "2026-01-01T00:00:00.000Z", deployTime: "2026-01-01T00:00:00.000Z",
+    builtAt: "2026-01-01T00:00:00.000Z",
+  };
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.parse(info.commitTime) });
+  let wakeups = 0;
+  const interval = globalThis.setInterval;
+  t.mock.method(globalThis, "setInterval", (callback, delay) => interval(() => { wakeups++; callback(); }, delay));
+  const doc = createFakeDocument();
+  doc.hidden = true;
+  const unmount = mountDevBuildBar(info, {}, doc);
+  const right = doc.querySelector(".dev-build-bar-right");
+  const initial = right.textContent;
+  t.mock.timers.tick(120000);
+  assert.equal(wakeups, 0, "mounting hidden starts no display clock");
+  assert.equal(right.textContent, initial);
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(right.textContent, "Server deploy 2m ago");
+  t.mock.timers.tick(30000);
+  assert.equal(wakeups, 1);
+  doc.hidden = true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(120000);
+  assert.equal(wakeups, 1, "hiding clears, rather than merely skips, the timer");
+  unmount();
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  t.mock.timers.tick(120000);
+  assert.equal(wakeups, 1, "unmount removes the visibility listener");
 });

@@ -845,7 +845,7 @@ func (s *Server) loadConfiguredOutputDir(manifest *runner.BundleManifest, bundle
 	if configFile == "" {
 		return "", ""
 	}
-	doc, err := readConfigTOMLDoc(configFile)
+	doc, err := s.readCachedConfigTOMLDoc(configFile)
 	if err != nil {
 		return "", configFile
 	}
