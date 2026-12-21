@@ -234,12 +234,12 @@ def _order_block_key(raw: str) -> str:
 _HAPLOID_X_HET_LIMIT = 0.05
 
 
-def _x_is_haploid(acc: _SeqAccum) -> bool:
+def _x_is_haploid(acc: _SeqAccum, *, min_calls_for_het_rate: int = 1) -> bool:
     if acc.non_par_called <= 0:
         return False
-    return (
-        acc.non_par_haploid > acc.non_par_diploid
-        or (acc.non_par_het / acc.non_par_called) < _HAPLOID_X_HET_LIMIT
+    return acc.non_par_haploid > acc.non_par_diploid or (
+        acc.non_par_called >= min_calls_for_het_rate
+        and (acc.non_par_het / acc.non_par_called) < _HAPLOID_X_HET_LIMIT
     )
 
 
@@ -271,22 +271,23 @@ def _infer_ploidy(
 def _infer_sex(per_seq: dict[str, _SeqAccum]) -> str | None:
     x_acc = per_seq.get("X")
     y_acc = per_seq.get("Y")
-    if (
-        x_acc is None
-        or x_acc.non_par_called < 50
-        or y_acc is None
-        or y_acc.num_probes < 10
-    ):
+    if x_acc is None or x_acc.non_par_called < 50:
         return None
 
     x_het_rate = x_acc.non_par_het / x_acc.non_par_called
+    x_supports_xx = x_het_rate >= 0.10 and not _x_is_haploid(x_acc)
+    if y_acc is None or y_acc.num_probes < 10:
+        # Some exports omit Y. Heterozygous X supports XX, but X alone
+        # cannot distinguish XY from a single X without a Y chromosome.
+        return "Female (XX)" if x_supports_xx else None
+
     y_called = y_acc.num_probes - y_acc.nocalls
     y_call_rate = y_called / y_acc.num_probes
     # Cross-hybridization gave up to 10.1% Y calls in XX samples, while
     # some XY 23andMe v3 files had only 39.4%. Leave the middle unresolved.
     if x_het_rate < _HAPLOID_X_HET_LIMIT and y_called >= 10 and y_call_rate >= 0.35:
         return "Male (XY)"
-    if x_het_rate >= 0.10 and not _x_is_haploid(x_acc) and y_call_rate < 0.15:
+    if x_supports_xx and y_call_rate < 0.15:
         return "Female (XX)"
     return None
 

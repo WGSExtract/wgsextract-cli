@@ -23,6 +23,7 @@ from tests.microarray_template_cache import (
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
+from wgsextract_cli.core.microarray.raw_compare import compare_raw_files
 from wgsextract_cli.core.microarray.raw_info import analyze_raw_file, quick_raw_sex
 from wgsextract_cli.core.microarray.templates import (
     _PACKAGED_TEMPLATES,
@@ -912,8 +913,10 @@ def test_decode_ref_bases_rejects_malformed_payloads():
         pytest.param(100, 23, 100, 15, None, id="too-many-y-calls-for-xx"),
         pytest.param(100, 7, 100, 0, None, id="intermediate-x"),
         pytest.param(100, 0, 20, 9, None, id="too-few-y-calls"),
-        pytest.param(100, 23, 0, 0, None, id="no-y-probes"),
-        pytest.param(100, 23, 2, 0, None, id="too-few-y-probes"),
+        pytest.param(100, 23, 0, 0, "Female (XX)", id="no-y-probes"),
+        pytest.param(100, 0, 0, 0, None, id="homozygous-x-no-y-probes"),
+        pytest.param(100, 10, 2, 0, "Female (XX)", id="too-few-y-probes"),
+        pytest.param(100, 23, 9, 9, "Female (XX)", id="sparse-y-all-called"),
         pytest.param(20, 5, 100, 10, None, id="too-few-x-calls"),
     ],
 )
@@ -941,6 +944,7 @@ def test_microarray_sex_from_nonpar_x_and_y_call_rate(
     raw.write_text("\n".join(rows) + "\n", encoding="utf-8")
     assert quick_raw_sex(raw) == expected
     assert analyze_raw_file(raw).inferred_sex == expected
+    assert compare_raw_files(raw, raw).file1.inferred_sex == expected
 
 
 def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached_cli):

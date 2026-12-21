@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.microarray.raw_info import _infer_sex, _SeqAccum, _x_is_haploid
 from wgsextract_cli.core.microarray.raw_parse import (
     COMPLEMENT,
     INDEL_BASES,
@@ -289,12 +290,8 @@ def _index_file(
     par_explicit = 0
     par_lumped_x = 0
 
-    x_non_par_called = 0
-    x_non_par_het = 0
-    x_non_par_hap = 0
-    x_non_par_dip = 0
-    y_total = 0
-    y_called = 0
+    x_acc = _SeqAccum()
+    y_acc = _SeqAccum()
 
     for rsid, raw_chrom, norm_chrom, pos, raw_gt in parsed.rows:
         explicit_par = is_par_raw_chrom(raw_chrom)
@@ -327,17 +324,17 @@ def _index_file(
                     if normalized != allele:
                         quirk_allele = normalized
             if compare_chrom == "X" and par_status is False:
-                x_non_par_called += 1
+                x_acc.non_par_called += 1
                 if len(allele) == 1:
-                    x_non_par_hap += 1
+                    x_acc.non_par_haploid += 1
                 else:
-                    x_non_par_dip += 1
+                    x_acc.non_par_diploid += 1
                     if allele[0] != allele[1]:
-                        x_non_par_het += 1
+                        x_acc.non_par_het += 1
         if compare_chrom == "Y":
-            y_total += 1
-            if not is_nocall:
-                y_called += 1
+            y_acc.num_probes += 1
+            if is_nocall:
+                y_acc.nocalls += 1
 
         marker = _Marker(
             rsid=rsid,
@@ -379,18 +376,6 @@ def _index_file(
             if not by_rsid:
                 duplicate_positions += 1
 
-    x_haploid = x_non_par_called > 0 and (
-        x_non_par_hap > x_non_par_dip
-        or (x_non_par_called >= 50 and (x_non_par_het / x_non_par_called) < 0.05)
-    )
-    inferred_sex: str | None = None
-    if x_non_par_called >= 50:
-        y_call_rate = (y_called / y_total) if y_total else 0.0
-        if x_haploid and (y_total == 0 or y_call_rate >= 0.15):
-            inferred_sex = "Male (XY)"
-        elif not x_haploid and (y_total == 0 or y_call_rate < 0.25):
-            inferred_sex = "Female (XX)"
-
     if par_explicit and par_lumped_x:
         par_encoding = "mixed"
     elif par_explicit:
@@ -406,8 +391,8 @@ def _index_file(
         vendor_version=parsed.vendor_version,
         build=build,
         build_source=parsed.build_source,
-        inferred_sex=inferred_sex,
-        x_haploid=x_haploid,
+        inferred_sex=_infer_sex({"X": x_acc, "Y": y_acc}),
+        x_haploid=_x_is_haploid(x_acc, min_calls_for_het_rate=50),
         total_snps=len(parsed.rows),
         nocalls=nocalls,
         skipped_lines=parsed.skipped_lines,
