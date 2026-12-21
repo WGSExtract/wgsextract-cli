@@ -631,6 +631,7 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
         .getByRole("alert")
         .getByText(/Could not update remote access settings/)
         .waitFor();
+      await toggle.and(page.locator(":enabled")).waitFor({ timeout: 5_000 });
       assert.equal(await toggle.isChecked(), true);
       assert.equal(configCalls[2].action, "disable");
 
@@ -640,6 +641,7 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
         .getByRole("status")
         .getByText(/Remote access is off/)
         .waitFor();
+      await toggle.and(page.locator(":enabled")).waitFor({ timeout: 5_000 });
       assert.equal(await toggle.isChecked(), false);
       assert.equal(configCalls[3].action, "disable");
     }
@@ -863,6 +865,7 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
         .getByRole("alert")
         .getByText(/Could not start the remote access listener/)
         .waitFor();
+      await toggle.and(page.locator(":enabled")).waitFor({ timeout: 5_000 });
       assert.equal(await toggle.isChecked(), true);
       assert.equal(await section.getByText("http://192.168.1.42:8788/").count(), 0); // locator-guard: dynamic — runtime URL
 
@@ -874,6 +877,8 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
         .getByRole("alert")
         .getByText("Could not update remote access, so it was turned off. Turn it on again to use it.")
         .waitFor();
+      // The alert appears before the recovery status read finishes; the toggle stays disabled until then.
+      await toggle.and(page.locator(":enabled")).waitFor({ timeout: 5_000 });
       assert.equal(await toggle.isChecked(), false);
     }
   );
