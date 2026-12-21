@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 )
 
@@ -51,6 +52,26 @@ func stage(paths []string, write func([]io.Writer) error) error {
 	return nil
 }
 
+// gcHeadroom bounds the garbage allowed on top of the seed table.
+const gcHeadroom = 256 << 20
+
+// The seed table stays live for the whole encode, so the default GOGC of
+// 100 would let garbage grow to the table's size again before a
+// collection. The table holds no pointers, so marking it costs nothing and
+// a lower percentage only collects the block buffers more often. Never
+// raise the percentage or re-enable a disabled collector. GOGC is process
+// wide, so only the command sets it, for one encode, and the returned
+// function restores the previous percentage.
+func paceCollections(tableBytes int) (restore func()) {
+	want := max(1, min(100, gcHeadroom*100/max(1, tableBytes)))
+	previous := debug.SetGCPercent(want)
+	if previous < want {
+		debug.SetGCPercent(previous)
+		return func() {}
+	}
+	return func() { debug.SetGCPercent(previous) }
+}
+
 func run(args []string, refPath string) error {
 	if len(args) < 3 || len(args) > 4 || (args[0] != "encode" && args[0] != "decode") {
 		return errors.New("usage: wgfq2 [-ref local.fa] encode|decode ARCHIVE R1.fastq [R2.fastq]")
@@ -76,6 +97,9 @@ func run(args []string, refPath string) error {
 	}
 	if ref != nil {
 		defer ref.file.Close()
+		if encoding {
+			defer paceCollections(len(ref.seeds) * 8)()
+		}
 	}
 	ready := time.Now()
 	columns := nCols
