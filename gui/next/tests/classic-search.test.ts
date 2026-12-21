@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { parse } from "smol-toml";
 import type { GenomeFile } from "../src/library.ts";
-import { canMakeDfasta, canMakeYfull } from "../src/routes/library/model.ts";
+import { canMakeCfasta, canMakeYfull } from "../src/routes/library/model.ts";
 import { searchEntries } from "../src/search.ts";
 import { activeLocale, message, setLocale } from "../src/locale.ts";
 import { inactiveFields, readinessConfig, recipeDefaults } from "../src/tools/recipe-modes.ts";
@@ -44,7 +44,7 @@ test("#2188: every Classic page title resolves to a New UI search destination", 
   }
 
   const expectedHrefs: ReadonlyArray<readonly [query: string, href: string]> = [
-    ["Generate dFASTA", "/next/task/dfasta"],
+    ["Generate cFASTA", "/next/task/cfasta"],
     ["yFull", "/next/task/yfull"],
     ["Generate Microarray files", "/next/task/microarray"],
     ["Pet FastQ", "/next/task/pet"],
@@ -71,7 +71,7 @@ test("#2188: every Classic page title resolves to a New UI search destination", 
   }
 });
 
-test("#2188: person-page eligibility matches consensus/dfasta and reads/extract inputs", () => {
+test("#2188: person-page eligibility matches consensus/cfasta and reads/extract inputs", () => {
   const bam = makeFile({ name: "sample.bam", tag: "BAM" });
   const cram = makeFile({ name: "sample.cram", tag: "CRAM" });
   const gvcf = makeFile({ name: "sample.g.vcf.gz", tag: "gVCF" });
@@ -112,9 +112,9 @@ test("#2188: person-page eligibility matches consensus/dfasta and reads/extract 
     readiness: { index: "present", catalog_reference: "unindexed" },
   });
 
-  for (const ok of [bam, cram, gvcf, vcf, bcf]) assert.equal(canMakeDfasta(ok), true, ok.name);
+  for (const ok of [bam, cram, gvcf, vcf, bcf]) assert.equal(canMakeCfasta(ok), true, ok.name);
   for (const bad of [raw, fastq, unindexed, compressed, bamMissingRef, bamUnindexedRef, cramMissingRef]) {
-    assert.equal(canMakeDfasta(bad), false, bad.name);
+    assert.equal(canMakeCfasta(bad), false, bad.name);
   }
 
   for (const ok of [bam, cram, bamMissingRef, bamUnindexedRef]) assert.equal(canMakeYfull(ok), true, ok.name);

@@ -2,7 +2,7 @@
   "id": "workflows",
   "title": "pages.workflows.title",
   "summary": "pages.workflows.summary",
-  "sidebarGroup": "sidebar.groups.explore",
+  "sidebarGroup": "sidebar.groups.tasks",
   "advancedOnly": true,
   "viewerNavigationBefore": true,
   "iconName": "workflow",

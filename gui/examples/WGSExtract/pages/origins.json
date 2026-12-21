@@ -1,0 +1,572 @@
+{
+  "id": "origins",
+  "title": "pages.origins.title",
+  "summary": "pages.origins.summary",
+  "sidebarGroup": "sidebar.groups.tasks",
+  "iconName": "ancestry",
+  "textIcon": "🧑‍🤝‍🧑",
+  "sections": [
+    {
+      "id": "inputs",
+      "collapsible": false,
+      "title": "sections.info-bam.inputs.title",
+      "iconName": "alignment-import",
+      "textIcon": "📥",
+      "controls": [
+        {
+          "id": "admixture_input_source",
+          "label": "controls.admixture.source.label",
+          "kind": "dropdown",
+          "value": "bam_path",
+          "options": [
+            {
+              "id": "bam_path",
+              "title": "sidebar.groups.bam"
+            },
+            {
+              "id": "cfasta_path",
+              "title": "options.admixture.source.cfasta.title"
+            },
+            {
+              "id": "vcf_path",
+              "title": "sidebar.groups.vcf"
+            },
+            {
+              "id": "chip_file",
+              "title": "options.admixture.source.chip.title"
+            }
+          ]
+        },
+        {
+          "id": "bam_path",
+          "label": "controls.info-bam.inputs.bam_path.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "cfasta_path",
+          "label": "controls.cli.cfa_fasta_input.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.admixture.cfasta_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "cfasta_path"
+            }
+          ]
+        },
+        {
+          "id": "vcf_path",
+          "label": "controls.vcf.vcf-inputs.vcf_path.label",
+          "kind": "path",
+          "multiple": true,
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.admixture.vcf_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "chip_file",
+          "label": "controls.cli.chip_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.chip_file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "chip_file"
+            }
+          ]
+        },
+        {
+          "id": "out_dir",
+          "label": "controls.info-bam.inputs.out_dir.label",
+          "kind": "path",
+          "tooltip": "controls.info-bam.inputs.out_dir.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "admixture-calculator",
+      "title": "sections.admixture.calculator.title",
+      "subtitle": "sections.admixture.calculator.subtitle",
+      "iconName": "ancestry",
+      "textIcon": "🧑‍🤝‍🧑",
+      "controls": [
+        {
+          "id": "admixture_build",
+          "label": "controls.admixture.build.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
+            },
+            {
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
+            },
+            {
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
+            }
+          ],
+          "tooltip": "controls.admixture.build.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "admixture_sample",
+          "label": "controls.admixture.sample.label",
+          "kind": "text",
+          "tooltip": "controls.admixture.sample.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "admixture_bootstrap",
+          "label": "controls.admixture.bootstrap.label",
+          "kind": "text",
+          "tooltip": "controls.admixture.bootstrap.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-admixture",
+          "role": "primary",
+          "iconName": "ancestry",
+          "resultCard": true,
+          "title": "actions.admixture.run.title",
+          "advancedTitle": "actions.admixture.run.advancedTitle",
+          "tooltip": "actions.admixture.run.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "ancestry",
+              "admixture",
+              "--input",
+              "{{selectedPath.admixture_input_source}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--build",
+                "{{admixture_build}}"
+              ],
+              [
+                "--bootstrap",
+                "{{admixture_bootstrap}}"
+              ],
+              [
+                "--sample",
+                "{{admixture_sample}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          },
+          "disabledTooltip": "actions.admixture.run.disabledTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "selectedPath.admixture_input_source.pathExtension",
+              "in": [
+                "bai",
+                "crai",
+                "tbi",
+                "csi"
+              ]
+            }
+          ],
+          "primaryInput": "selectedPath.admixture_input_source"
+        }
+      ]
+    },
+    {
+      "id": "haplogroup-analysis",
+      "title": "sections.ancestry.haplogroup-analysis.title",
+      "iconName": "ancestry-tree",
+      "textIcon": "🌳",
+      "controls": [
+        {
+          "id": "qc_min_depth",
+          "label": "controls.cli.qc_min_depth.label",
+          "kind": "text",
+          "tooltip": "controls.cli.qc_min_depth.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "lineage_build",
+          "label": "controls.cli.lineage_build.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
+            },
+            {
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
+            },
+            {
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
+            }
+          ],
+          "tooltip": "controls.cli.lineage_build.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_tree",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_tree.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_tree.tooltip",
+          "options": [
+            {
+              "id": "yfull",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title",
+              "selected": true,
+              "disabledWhen": [
+                {
+                  "placeholder": "yleaf_tree_file",
+                  "exists": true
+                }
+              ]
+            },
+            {
+              "id": "ftdna",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title",
+              "tooltip": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip",
+              "disabledWhen": [
+                {
+                  "placeholder": "yleaf_tree_file",
+                  "exists": true
+                }
+              ]
+            },
+            {
+              "id": "isogg",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title",
+              "disabledWhen": [
+                {
+                  "placeholder": "yleaf_tree_file",
+                  "exists": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "yleaf_pos",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_pos.label",
+          "kind": "path",
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_pos.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_tree_file",
+          "label": "controls.cli.yleaf_tree_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.yleaf_tree_file.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_ancient",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_ancient.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--ancient",
+              "title": "controls.ancestry.ancestry-inputs.yleaf_ancient.label"
+            }
+          ],
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_ancient.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_no_ref_inference",
+          "label": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--no-ref-inference",
+              "title": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label"
+            }
+          ],
+          "tooltip": "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_base_majority",
+          "label": "controls.cli.yleaf_base_majority.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_base_majority.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_base_quality",
+          "label": "controls.cli.yleaf_base_quality.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_base_quality.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_min_reads",
+          "label": "controls.cli.yleaf_min_reads.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_min_reads.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "yleaf_min_score",
+          "label": "controls.cli.yleaf_min_score.label",
+          "kind": "text",
+          "tooltip": "controls.cli.yleaf_min_score.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-yleaf",
+          "resultCard": true,
+          "title": "actions.ancestry.ancestry-inputs.run-yleaf.title",
+          "advancedTitle": "actions.ancestry.ancestry-inputs.run-yleaf.advancedTitle",
+          "tooltip": "actions.ancestry.ancestry-inputs.run-yleaf.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "lineage",
+              "y",
+              "--input",
+              "{{selectedPath.admixture_input_source}}",
+              "--tree-links"
+            ],
+            "optionalArguments": [
+              [
+                "--pos-file",
+                "{{yleaf_pos}}"
+              ],
+              [
+                "--tree",
+                "{{yleaf_tree}}"
+              ],
+              [
+                "{{yleaf_ancient}}"
+              ],
+              [
+                "{{yleaf_no_ref_inference}}"
+              ],
+              [
+                "--build",
+                "{{lineage_build}}"
+              ],
+              [
+                "--base-majority",
+                "{{yleaf_base_majority}}"
+              ],
+              [
+                "--base-quality",
+                "{{yleaf_base_quality}}"
+              ],
+              [
+                "--min-reads",
+                "{{yleaf_min_reads}}"
+              ],
+              [
+                "--min-score",
+                "{{yleaf_min_score}}"
+              ],
+              [
+                "--tree-file",
+                "{{yleaf_tree_file}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ]
+            ]
+          },
+          "afterControl": "yleaf_min_score",
+          "primaryInput": "selectedPath.admixture_input_source"
+        }
+      ]
+    },
+    {
+      "id": "haplogroup-analysis-mt",
+      "subsection": true,
+      "title": "sections.ancestry.haplogroup-analysis-mt.title",
+      "iconName": "ancestry-tree",
+      "textIcon": "🌳",
+      "controls": [
+        {
+          "id": "haplogrep_tree",
+          "label": "controls.cli.haplogrep_tree.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "options": [
+            {
+              "id": "phylotree-fu-rcrs",
+              "title": "options.cli.value.phylotree-fu-rcrs.title",
+              "selected": true
+            },
+            {
+              "id": "phylotree-rcrs",
+              "title": "options.cli.value.phylotree-rcrs.title"
+            },
+            {
+              "id": "mitotree-rcrs",
+              "title": "options.cli.value.mitotree-rcrs.title",
+              "tooltip": "options.cli.value.mitotree-rcrs.tooltip"
+            },
+            {
+              "id": "yfull-mtree-rcrs",
+              "title": "options.cli.value.yfull-mtree-rcrs.title",
+              "tooltip": "options.cli.value.yfull-mtree-rcrs.tooltip",
+              "selected": true,
+              "locked": true
+            }
+          ],
+          "tooltip": "controls.cli.haplogrep_tree.tooltip"
+        },
+        {
+          "id": "haplogrep_contamination",
+          "label": "controls.cli.haplogrep_contamination.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--contamination",
+              "title": "controls.cli.haplogrep_contamination.label"
+            }
+          ],
+          "tooltip": "controls.cli.haplogrep_contamination.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "haplogrep_closest",
+          "label": "controls.cli.haplogrep_closest.label",
+          "kind": "text",
+          "placeholder": "10",
+          "tooltip": "controls.cli.haplogrep_closest.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-haplogrep",
+          "iconName": "mt-dna",
+          "resultCard": true,
+          "title": "actions.ancestry.ancestry-inputs.run-haplogrep.title",
+          "advancedTitle": "actions.ancestry.ancestry-inputs.run-haplogrep.advancedTitle",
+          "tooltip": "actions.ancestry.ancestry-inputs.run-haplogrep.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "lineage",
+              "mt",
+              "--input",
+              "{{selectedPath.admixture_input_source}}",
+              "--tree-links"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--tree",
+                "{{haplogrep_tree}}"
+              ],
+              [
+                "{{haplogrep_contamination}}"
+              ],
+              [
+                "--qc-min-depth",
+                "{{qc_min_depth}}"
+              ],
+              [
+                "--closest",
+                "{{haplogrep_closest}}"
+              ]
+            ]
+          },
+          "afterControl": "haplocheck_path",
+          "primaryInput": "selectedPath.admixture_input_source"
+        }
+      ]
+    },
+    {
+      "id": "yfull-bam",
+      "title": "sections.yfull.yfull-bam.title",
+      "subtitle": "sections.yfull.yfull-bam.subtitle",
+      "iconName": "ancestry-tree",
+      "textIcon": "🌳",
+      "actions": [
+        {
+          "id": "yfull-generate",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.yfull.yfull-bam.yfull-generate.title",
+          "tooltip": "actions.yfull.yfull-bam.yfull-generate.tooltip",
+          "estimatedDurationMinutes": 30,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "extract",
+              "--region",
+              "ymt",
+              "--input",
+              "{{selectedPath.admixture_input_source}}",
+              "--t2t"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          },
+          "primaryInput": "selectedPath.admixture_input_source"
+        }
+      ]
+    }
+  ]
+}

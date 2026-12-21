@@ -31,9 +31,9 @@ from wgsextract_cli.api._platform_support import (
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
 from wgsextract_cli.commands.ancestry import _relate_vcf
-from wgsextract_cli.commands.ancestry._dfasta_relate import (
-    dfasta_header_and_sample,
-    prepare_dfasta_somalier_vcf,
+from wgsextract_cli.commands.ancestry._cfasta_relate import (
+    cfasta_header_and_sample,
+    prepare_cfasta_somalier_vcf,
     resolve_relate_reference,
 )
 from wgsextract_cli.core import sample_workspace, somalier_resources
@@ -76,7 +76,7 @@ from wgsextract_cli.core.pedigree import (
     resolve_pedigree,
     somalier_pedigree,
 )
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, resolve_reference_library
 from wgsextract_cli.core.ref_library.resolver import (
     header_contig_lengths,
@@ -169,10 +169,10 @@ def _kind(path: str) -> str:
         return "alignment"
     if lower.endswith(_VCF):
         return "vcf"
-    if is_dfasta_path(path):
-        return "dfasta"
+    if is_cfasta_path(path):
+        return "cfasta"
     raise WGSExtractError(
-        f"{path} isn't a BAM, CRAM, VCF, dFASTA, or .somalier sketch; "
+        f"{path} isn't a BAM, CRAM, VCF, cFASTA, or .somalier sketch; "
         "ancestry relate reads only those."
     )
 
@@ -227,8 +227,8 @@ def _read_inputs(paths: Sequence[str]) -> list[Input]:
     items = []
     for path in paths:
         kind = _kind(path)
-        if kind == "dfasta":
-            header, names = dfasta_header_and_sample(path)
+        if kind == "cfasta":
+            header, names = cfasta_header_and_sample(path)
             if not all(_SAFE_NAME.fullmatch(n) and n not in (".", "..") for n in names):
                 raise WGSExtractError(
                     f"{path} names an invalid sample; ancestry relate needs sample names without path separators."
@@ -296,8 +296,8 @@ def _extract(item: Input, sites: str, ref: str | None, work: Path) -> list[Path]
         source, item.coverage = _relate_vcf.prepare(
             item.path, item.header, sites, folder, item.names
         )
-    elif item.kind == "dfasta":
-        source, item.coverage = prepare_dfasta_somalier_vcf(
+    elif item.kind == "cfasta":
+        source, item.coverage = prepare_cfasta_somalier_vcf(
             item.path, sites, folder, item.names[0]
         )
     command = [SOMALIER, "extract", "-d", str(folder), "-s", sites]
@@ -311,7 +311,7 @@ def _extract(item: Input, sites: str, ref: str | None, work: Path) -> list[Path]
             env = {**os.environ, "SOMALIER_SAMPLE_NAME": item.names[0]}
         with (
             indexed_fasta_read(ref)
-            if ref and item.kind == "dfasta"
+            if ref and item.kind == "cfasta"
             else contextlib.nullcontext()
         ):
             run_command([*command, source], capture_output=True, env=env)
@@ -799,7 +799,7 @@ def run_relate(params: AncestryRelateParams) -> None:
             for c in item.coverage
             if c.variants_only and not c.filled
         }
-        if item.kind in ("vcf", "dfasta"):
+        if item.kind in ("vcf", "cfasta"):
             sample.called_only = name in unfilled
         else:
             sample.called_only = called_sites_only(sample.stats)

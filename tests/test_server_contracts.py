@@ -1381,7 +1381,7 @@ def test_2526_buildless_vcf_does_not_predict_retention_from_the_explicit_fasta(
 
 @needs_tools("samtools")
 @pytest.mark.xdist_group("contracts_offline_estimate_daemon")
-def test_2526_dfasta_retention_follows_its_reference_header(
+def test_2526_cfasta_retention_follows_its_reference_header(
     _offline_estimate_daemon: tuple[Client, Path, dict[str, Path]],
 ) -> None:
     client, cases_root, fastas = _offline_estimate_daemon
@@ -1390,9 +1390,9 @@ def test_2526_dfasta_retention_follows_its_reference_header(
     try:
         _copy_fasta(fastas["GRCh37"], case_dir / "first.fa")
         _copy_fasta(fastas["CHM13v2.0"], case_dir / "second.fa")
-        source = case_dir / "sample.dfna"
+        source = case_dir / "sample.cfa"
         source.write_text(
-            ">chr1 [format=wgse-diploid-fasta/1] [reference=second]\nAAAA\n",
+            ">chr1 [format=wgse-consensus-fasta/1] [reference=second]\nAAAA\n",
             encoding="utf-8",
         )
         estimate = _microarray_estimate(
@@ -1413,7 +1413,7 @@ def test_2526_dfasta_retention_follows_its_reference_header(
         "library/examples",
         "microarray/make",
         "reads/extract",
-        "consensus/dfasta",
+        "consensus/cfasta",
     ],
 )
 @pytest.mark.parametrize("wait", [0, 15], ids=["async", "sync-wait"])
@@ -1450,7 +1450,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
             tree_file=str(assets / "tree.json"),
             pos_file=str(assets / "hg38/new_positions.txt"),
         )
-    if op == "consensus/dfasta":
+    if op == "consensus/cfasta":
         vcf = allowed / "sample.vcf"
         vcf.write_text(
             "##fileformat=VCFv4.2\n"
@@ -1529,7 +1529,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
             }
         else:
             assert estimate["params"] == job["params"]
-        if op in {"reads/extract", "consensus/dfasta"}:
+        if op in {"reads/extract", "consensus/cfasta"}:
             assert job["status"] == "succeeded", job
             assert job["result"]["outputs"]
             assert all(

@@ -592,7 +592,7 @@ def test_catalogued_allowed_paths_does_not_materialize_a_file_evicted_after_stat
     assert mac_thread_io_policy.current() == 2
 
 
-@pytest.mark.parametrize("suffix", ["vcf", "dfna", "dfna.gz", "dfna.bgz"])
+@pytest.mark.parametrize("suffix", ["vcf", "cfa", "cfa.gz", "cfa.bgz"])
 def test_mygenomes_scan_and_catalog_file_handle_eviction_after_stat(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -607,8 +607,8 @@ def test_mygenomes_scan_and_catalog_file_handle_eviction_after_stat(
         _vcf(sample, "LAB1234")
     else:
         sample.parent.mkdir()
-        header = b">chr1 [name=LAB1234] [format=wgse-diploid-fasta/1]\nACGT\n"
-        sample.write_bytes(header if suffix == "dfna" else gzip.compress(header))
+        header = b">chr1 [name=LAB1234] [format=wgse-consensus-fasta/1]\nACGT\n"
+        sample.write_bytes(header if suffix == "cfa" else gzip.compress(header))
 
     with monkeypatch.context() as patches:
         scan_opens = _refuse_os_open_after_stat(patches, sample, mac_thread_io_policy)
@@ -645,17 +645,17 @@ def test_mygenomes_scan_reports_a_file_evicted_during_its_read(
 
 @pytest.mark.parametrize("compressed", [False, True], ids=["plain", "bgzf"])
 @pytest.mark.parametrize("cached", [False, True], ids=["new-handle", "cached-handle"])
-def test_dfasta_indexed_read_refuses_eviction_after_open(
+def test_cfasta_indexed_read_refuses_eviction_after_open(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mac_thread_io_policy: Any,
     compressed: bool,
     cached: bool,
 ) -> None:
-    from wgsextract_cli.core.raw.reader import DiploidFastaReader
+    from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 
     raw = b">chr1\nACGT\n"
-    sample = tmp_path / ("sample.dfna.gz" if compressed else "sample.dfna")
+    sample = tmp_path / ("sample.cfa.gz" if compressed else "sample.cfa")
     payload = _bgzf_block(raw) + _BGZF_EOF if compressed else raw
     sample.write_bytes(payload)
     Path(f"{sample}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
@@ -681,7 +681,10 @@ def test_dfasta_indexed_read_refuses_eviction_after_open(
             return DatalessStream(payload)
         return original_open(path, *args, **kwargs)
 
-    with execution_context.bound(server_job=True), DiploidFastaReader(sample) as reader:
+    with (
+        execution_context.bound(server_job=True),
+        ConsensusFastaReader(sample) as reader,
+    ):
         # The probes see a resident file; body opens still succeed after eviction.
         monkeypatch.setattr(Path, "open", open_body)
         if cached:
@@ -693,7 +696,7 @@ def test_dfasta_indexed_read_refuses_eviction_after_open(
 
 
 @pytest.mark.parametrize("metadata", [".fai", ".dict", "manifest.json", "description"])
-def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
+def test_cfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mac_thread_io_policy: Any,
@@ -703,8 +706,8 @@ def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
     from wgsextract_cli.server.job_paths import online_only_input_entries
     from wgsextract_cli.server.path_guard import PathGuard
 
-    source = tmp_path / "sample.dfna"
-    source.write_bytes(b">chr1 [format=wgse-diploid-fasta/1]\nACGT\n")
+    source = tmp_path / "sample.cfa"
+    source.write_bytes(b">chr1 [format=wgse-consensus-fasta/1]\nACGT\n")
     library = tmp_path / "library"
     library.mkdir()
     fasta = (tmp_path if metadata == "manifest.json" else library) / "neutral.fa"
@@ -747,9 +750,9 @@ def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
 def test_raw_info_refuses_eviction_before_the_worker_bgzf_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
 ) -> None:
-    from wgsextract_cli.core.raw.dfasta_info import analyze_dfasta_file
+    from wgsextract_cli.core.raw.cfasta_info import analyze_cfasta_file
 
-    sample = tmp_path / "sample.dfna.gz"
+    sample = tmp_path / "sample.cfa.gz"
     sample.write_bytes(_bgzf_block(b">chr1\nACGT\n") + _BGZF_EOF)
     Path(f"{sample}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
     Path(f"{sample}.gzi").write_bytes(b"\0" * 8)
@@ -759,12 +762,12 @@ def test_raw_info_refuses_eviction_before_the_worker_bgzf_probe(
 
     with execution_context.bound(server_job=True):
         with pytest.raises(dataless_io.OnlineOnlyError, match="Make sample"):
-            analyze_dfasta_file(sample)
+            analyze_cfasta_file(sample)
     assert attempts == [sample]
     assert mac_thread_io_policy.current() == 2
 
 
-def test_dfasta_stream_facts_propagate_a_dataless_read_refusal(
+def test_cfasta_stream_facts_propagate_a_dataless_read_refusal(
     mac_thread_io_policy: Any,
 ) -> None:
     from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
@@ -776,7 +779,7 @@ def test_dfasta_stream_facts_propagate_a_dataless_read_refusal(
 
     with DatalessStream() as stream, dataless_io.without_dataless_materialization():
         with pytest.raises(OSError) as refused:
-            file_facts_from_stream(stream, "sample.dfna", "fasta")
+            file_facts_from_stream(stream, "sample.cfa", "fasta")
     assert refused.value.errno == errno.EDEADLK
     assert mac_thread_io_policy.current() == 2
 

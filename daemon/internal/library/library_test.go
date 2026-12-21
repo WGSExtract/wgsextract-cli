@@ -185,10 +185,10 @@ func TestScanClassificationHTSAndCompanions(t *testing.T) {
 	plainVCFPath := filepath.Join(vcfDir, "calls.vcf")
 	writeFile(t, plainVCFPath, []byte(vcfText))
 
-	// 4. dFASTA (t2t) + .fai
-	dfnaPath := filepath.Join(personDir, "diploid.dfna")
-	writeFile(t, dfnaPath, []byte(">chr1 [LN=248387328] [reference=T2Tv20] [caller=deepvariant]\nACGTACGT\n"))
-	faiPath := dfnaPath + ".fai"
+	// 4. cFASTA (t2t) + .fai
+	cfaPath := filepath.Join(personDir, "diploid.cfa")
+	writeFile(t, cfaPath, []byte(">chr1 [LN=248387328] [reference=T2Tv20] [caller=deepvariant]\nACGTACGT\n"))
+	faiPath := cfaPath + ".fai"
 	writeFile(t, faiPath, []byte("chr1\t8\t60\t8\t9\n"))
 	_ = os.Chtimes(faiPath, future, future)
 
@@ -270,12 +270,12 @@ func TestScanClassificationHTSAndCompanions(t *testing.T) {
 		t.Fatalf("expected plain VCF compressed_copy_id=%s, got %q", vcfGz.ID, plainVCF.CompressedCopyID)
 	}
 
-	dfna := findFileByName(t, ken.Files, "diploid.dfna")
-	if dfna.Kind != KindDFASTA || dfna.Build != "t2t" || dfna.Ref != "T2Tv20" || dfna.Caller != "DeepVariant" {
-		t.Fatalf("unexpected dFASTA: %+v", dfna)
+	cfa := findFileByName(t, ken.Files, "diploid.cfa")
+	if cfa.Kind != KindCFASTA || cfa.Build != "t2t" || cfa.Ref != "T2Tv20" || cfa.Caller != "DeepVariant" {
+		t.Fatalf("unexpected cFASTA: %+v", cfa)
 	}
-	if dfna.Readiness == nil || dfna.Readiness.Index != "present" {
-		t.Fatalf("unexpected dFASTA readiness: %+v", dfna.Readiness)
+	if cfa.Readiness == nil || cfa.Readiness.Index != "present" {
+		t.Fatalf("unexpected cFASTA readiness: %+v", cfa.Readiness)
 	}
 
 	raw := findFileByName(t, ken.Files, "23andme_export.txt")

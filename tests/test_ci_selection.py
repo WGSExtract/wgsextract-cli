@@ -4004,7 +4004,7 @@ def test_2836_extraction_task_modules_select_real_consumers(
     [
         (
             "src/wgsextract_cli/commands/inspect/__init__.py",
-            "tests/test_raw_dfasta_info.py",
+            "tests/test_raw_cfasta_info.py",
         ),
         ("src/wgsextract_cli/commands/inspect/runner.py", "tests/test_info.py"),
         (
@@ -4013,8 +4013,8 @@ def test_2836_extraction_task_modules_select_real_consumers(
         ),
         ("src/wgsextract_cli/commands/inspect/fastq.py", "tests/test_fastq_info.py"),
         (
-            "src/wgsextract_cli/commands/inspect/dfasta.py",
-            "tests/test_raw_dfasta_lineage_ancestry.py",
+            "src/wgsextract_cli/commands/inspect/cfasta.py",
+            "tests/test_raw_cfasta_lineage_ancestry.py",
         ),
         ("src/wgsextract_cli/commands/qc/coverage.py", "tests/test_info.py"),
         ("src/wgsextract_cli/commands/qc/bins.py", "tests/test_info_bins.py"),

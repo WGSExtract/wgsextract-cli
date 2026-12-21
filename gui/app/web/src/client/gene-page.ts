@@ -44,7 +44,8 @@ export function openGenePage(opener: HTMLElement) {
       <main class="gene-page">
         <header class="page-header"><h1>${escapeHTML(text("title"))}</h1><p>${escapeHTML(text("privacy"))}</p></header>
         <form data-gene-form class="gene-form">
-          ${field("gene", text("symbol"), text("symbolHelp"), "", 'required maxlength="64" autocomplete="off" spellcheck="false" dir="ltr"')}
+          ${field("gene", text("symbol"), text("symbolHelp"), "", 'required maxlength="64" autocomplete="off" spellcheck="false" dir="ltr" list="gene-symbol-suggestions"')}
+          <datalist id="gene-symbol-suggestions"></datalist>
           ${field("alignment", text("alignment"), text("alignmentHelp"), firstPathValue(state.fieldValues.bam_path ?? ""), 'autocomplete="off" spellcheck="false" dir="ltr"')}
           ${field("vcf", text("vcf"), text("vcfHelp"), firstPathValue(state.fieldValues.vcf_path ?? ""), 'autocomplete="off" spellcheck="false" dir="ltr"')}
           ${field("minDepth", text("minDepth"), text("minDepthHelp"), "", 'type="number" min="0" step="1" inputmode="numeric"')}
@@ -59,6 +60,8 @@ export function openGenePage(opener: HTMLElement) {
       </main>
       <div data-gene-prerequisites></div>`;
     const form = required<HTMLFormElement>(container, "[data-gene-form]");
+    const geneInput = required<HTMLInputElement>(container, "#gene-gene");
+    const geneSuggestions = required<HTMLDataListElement>(container, "#gene-symbol-suggestions");
     const status = required<HTMLElement>(container, "[data-gene-status]");
     const installPanel = required<HTMLElement>(container, "[data-gene-install]");
     const installTitle = required<HTMLElement>(container, "[data-gene-install-title]");
@@ -68,6 +71,8 @@ export function openGenePage(opener: HTMLElement) {
     const bindModalFocus = createModalFocusBinder("[data-prerequisites-dialog]", "[data-prerequisites-install], [data-prerequisites-continue]");
     let current: { inputs: GenePageInputs; doc: GeneDocument; transcript: number; filter: GeneFilter | "all" } | undefined;
     let request: AbortController | undefined;
+    let suggestRequest: AbortController | undefined;
+    let suggestTimer: number | undefined;
     let checkingPrerequisites = false;
     let pendingPrerequisites: PendingGenePrerequisites | null = null;
     const report = (key: string, values: Record<string, string> = {}, isError = false) => {
@@ -155,6 +160,25 @@ export function openGenePage(opener: HTMLElement) {
         onProblem: (result) => problem(result),
         onReady: (asked) => loadGene(asked),
     });
+    geneInput.addEventListener("input", () => {
+        if (suggestTimer !== undefined) window.clearTimeout(suggestTimer);
+        const query = geneInput.value.trim();
+        if (!query) {
+            geneSuggestions.innerHTML = "";
+            return;
+        }
+        suggestTimer = window.setTimeout(() => {
+            suggestRequest?.abort();
+            const controller = new AbortController();
+            suggestRequest = controller;
+            void api<{ symbols?: string[] }>(`/api/gene/suggest?q=${encodeURIComponent(query)}&limit=25`, {
+                signal: controller.signal,
+            }).then((res) => {
+                if (controller.signal.aborted || !Array.isArray(res?.symbols)) return;
+                geneSuggestions.innerHTML = res.symbols.map((sym) => `<option value="${escapeAttribute(sym)}"></option>`).join("");
+            }).catch(() => {});
+        }, 90);
+    });
     form.addEventListener("submit", (event) => {
         event.preventDefault();
         request?.abort();
@@ -173,6 +197,8 @@ export function openGenePage(opener: HTMLElement) {
     const closePage = (restoreFocus = true) => {
         prerequisites.dispose();
         request?.abort();
+        suggestRequest?.abort();
+        if (suggestTimer !== undefined) window.clearTimeout(suggestTimer);
         container.remove();
         pane = undefined;
         closeOpenGenePage = undefined;
@@ -205,7 +231,54 @@ export function openGenePage(opener: HTMLElement) {
             requestGeneIobio(current.doc, current.inputs, text, target);
         } else if (target.matches("[data-gene-viewer]") && current) {
             const locus = current.doc.gene.locus;
-            openGenomeViewer(state.localizationCode, state.labels, target, current.inputs.alignment || current.inputs.vcf, locus, { host: container, backLabel: text("backToGene") });
+            const primaryTrack = current.inputs.alignment || current.inputs.vcf;
+            const extraTracks = current.inputs.alignment && current.inputs.vcf ? [current.inputs.vcf] : [];
+            const fileNames = [current.inputs.alignment, current.inputs.vcf]
+                .filter(Boolean)
+                .map((p) => p.split(/[\\/]/).pop() ?? p);
+            const selectionLabel = `${current.doc.gene.symbol} (${locus})${fileNames.length ? ` · ${fileNames.join(", ")}` : ""}`;
+            openGenomeViewer(state.localizationCode, state.labels, target, primaryTrack, locus, {
+                host: container,
+                backLabel: text("backToGene"),
+                extraTracks,
+                selectionLabel,
+            });
+        } else if (target.matches("[data-gene-fix]") && current) {
+            const code = target.dataset.fixCode ?? "";
+            const annotation = target.dataset.fixAnnotation ?? "";
+            const annotations = (target.dataset.fixAnnotations ?? "").split(",").filter(Boolean);
+            const needVcf = target.dataset.fixNeedVcf === "true";
+            const fixingInputs = current.inputs;
+            const btn = target as HTMLButtonElement;
+            const allFixButtons = [...container.querySelectorAll<HTMLButtonElement>("[data-gene-fix]")];
+            const prevLabel = btn.textContent ?? "";
+            allFixButtons.forEach((b) => { b.disabled = true; });
+            btn.textContent = code === "all_missing"
+                ? "Adding all missing data…"
+                : code === "vcf_missing" ? "Generating VCF…" : "Updating VCF…";
+            report("loading");
+            void api<{ ok?: boolean; vcfPath?: string } | GenePageProblem>("/api/gene/fix", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: { code, annotation, annotations, needVcf, alignment: fixingInputs.alignment, vcf: fixingInputs.vcf },
+            }).then((res) => {
+                if (!res || "problem" in res) {
+                    allFixButtons.forEach((b) => { b.disabled = false; });
+                    btn.textContent = prevLabel;
+                    if (res && "problem" in res) problem(res);
+                    else problem({ problem: "unavailable" });
+                    return;
+                }
+                const vcfInput = form.elements.namedItem("vcf") as HTMLInputElement | null;
+                if (res.vcfPath && vcfInput) {
+                    vcfInput.value = res.vcfPath;
+                    state.fieldValues.vcf_path = res.vcfPath;
+                }
+                void loadGene(inputs());
+            }).catch(() => {
+                allFixButtons.forEach((b) => { b.disabled = false; });
+                btn.textContent = prevLabel;
+                problem({ problem: "unavailable" });
+            });
         } else if (target.matches("[data-gene-export]") && current) {
             const exporting = current;
             const exportStatus = container.querySelector<HTMLElement>("[data-gene-export-status]");

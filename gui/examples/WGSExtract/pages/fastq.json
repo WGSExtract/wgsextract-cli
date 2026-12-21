@@ -3,7 +3,9 @@
   "title": "pages.fastq.title",
   "summary": "pages.fastq.summary",
   "headerTitle": "pages.fastq.header",
-  "sidebarGroup": "sidebar.groups.fastq",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "fastq",
+  "tabGroupTitle": "sidebar.groups.fastq",
   "iconName": "fastq",
   "textIcon": "📄",
   "sections": [

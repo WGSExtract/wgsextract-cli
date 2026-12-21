@@ -361,6 +361,11 @@ class Settings:
         "reference_genome_library and output_directory",
         path=True,
     )
+    server_allowed_paths_access_only: bool = setting(
+        False,
+        "When true, folders in server_allowed_paths allow file access without "
+        "automatically scanning them into the library",
+    )
     server_mcp_transport: str = setting(
         "http",
         "How `wgsextract serve --mcp` speaks MCP: http (native streamable HTTP "

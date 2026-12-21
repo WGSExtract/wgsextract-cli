@@ -30,7 +30,7 @@ from wgsextract_cli.core.haplogrep_trees import (
 )
 from wgsextract_cli.core.paths import absolute_path, java_local_path
 from wgsextract_cli.core.pixi_lock import file_stamp
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -74,13 +74,13 @@ from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
 from ._lineage import closest as closest_mitogenomes
 from ._lineage import heteroplasmy
+from ._lineage.cfasta_mt import cfasta_mt_vcf
 from ._lineage.chm13 import (
     has_reference_calls,
     lift_heteroplasmies,
     map_to_rcrs,
     site_depths,
 )
-from ._lineage.dfasta_mt import dfasta_mt_vcf
 from ._lineage.ydna import (
     extract_vcf_chromosome,
     resolve_lineage_tool,
@@ -232,20 +232,20 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     verify_paths_exist({"--input": input_file})
     input_lower = input_file.lower()
     is_alignment = input_lower.endswith((".bam", ".cram"))
-    is_dfasta = is_dfasta_path(input_file)
-    if not is_alignment and not is_dfasta and not is_vcf_path(input_file, bcf=False):
-        raise WGSExtractError("--input must be a BAM, CRAM, VCF, or dFASTA file.")
-    if (is_alignment or is_dfasta) and params.sample is not None:
+    is_cfasta = is_cfasta_path(input_file)
+    if not is_alignment and not is_cfasta and not is_vcf_path(input_file, bcf=False):
+        raise WGSExtractError("--input must be a BAM, CRAM, VCF, or cFASTA file.")
+    if (is_alignment or is_cfasta) and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
     if params.closest is not None and not (is_alignment and params.contamination):
         raise WGSExtractError(
             "--closest needs --contamination on a BAM or CRAM: it ranks from "
             "mutserve's calls and per-position read depths."
         )
-    if is_dfasta and params.contamination:
+    if is_cfasta and params.contamination:
         raise WGSExtractError(
             "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
-            "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
+            "or heteroplasmy VCF; a consensus FASTA does not store allele fractions."
         )
     # CLI/API exclusive="tree" already rejects passing both --tree and
     # --tree-file explicitly; when --tree-file is given, let it override a
@@ -279,7 +279,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             _haplocheck_path(params.haplocheck_path), "haplocheck.jar"
         )
         tools.append("haplocheck")
-    if is_alignment or is_dfasta:
+    if is_alignment or is_cfasta:
         tools.append("samtools")
     verify_dependencies(["bcftools"] + (["samtools"] if "samtools" in tools else []))
     log_dependency_info(tools)
@@ -417,8 +417,8 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                             )
                         ).name
             input_file = temp_vcf
-        elif is_dfasta:
-            input_file, mapped = dfasta_mt_vcf(
+        elif is_cfasta:
+            input_file, mapped = cfasta_mt_vcf(
                 input_file, params.ref, Path(tmp), temp_vcf
             )
         else:

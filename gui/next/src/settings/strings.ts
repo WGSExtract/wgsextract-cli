@@ -403,6 +403,9 @@ export const settingsText = {
   get rootsHelp() {
     return message("next.settings.rootsHelp");
   },
+  get rootsAccessOnly() {
+    return message("next.settings.rootsAccessOnly");
+  },
   get noRoots() {
     return message("next.settings.noRoots");
   },

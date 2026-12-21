@@ -1,5 +1,5 @@
 """Polymorphic ``inspect``: FASTQ inspection, format detection, flag validation,
-and config-default handling across BAM/CRAM, FASTQ, VCF/gVCF/BCF, and dFASTA."""
+and config-default handling across BAM/CRAM, FASTQ, VCF/gVCF/BCF, and cFASTA."""
 
 from __future__ import annotations
 
@@ -140,7 +140,7 @@ def _parse(*argv: str):
 
 @pytest.mark.parametrize(
     "name",
-    ["s_R1.fastq.gz", "calls.vcf.gz", "sample.cram", "sample.dfna.gz"],
+    ["s_R1.fastq.gz", "calls.vcf.gz", "sample.cram", "sample.cfa.gz"],
 )
 def test_inspect_parses_for_every_supported_input_kind(tmp_path, name):
     path = tmp_path / name
@@ -165,14 +165,14 @@ def test_info_keeps_its_retained_subcommands(tmp_path):
 @pytest.mark.parametrize(
     ("name", "option", "message"),
     [
-        ("calls.vcf", "--detailed", "--detailed applies only to BAM/CRAM and dFASTA"),
+        ("calls.vcf", "--detailed", "--detailed applies only to BAM/CRAM and cFASTA"),
         ("s.fastq", "--csv", "--csv applies only to BAM/CRAM"),
         ("s.fastq", "--format=tsv", "--format applies only to BAM/CRAM"),
         ("s.fastq", "--no-cache", "--cache/--no-cache applies only to BAM/CRAM"),
         ("calls.vcf", "--cache", "--cache/--no-cache applies only to BAM/CRAM"),
-        ("sample.bam", "--verify-md5", "--verify-md5 applies only to dFASTA"),
-        ("sample.bam", "--no-html", "--html/--no-html applies only to dFASTA"),
-        ("sample.bam", "--html", "--html/--no-html applies only to dFASTA"),
+        ("sample.bam", "--verify-md5", "--verify-md5 applies only to cFASTA"),
+        ("sample.bam", "--no-html", "--html/--no-html applies only to cFASTA"),
+        ("sample.bam", "--html", "--html/--no-html applies only to cFASTA"),
         ("s.fastq", "--ref=hg38.fa", "--ref does not apply to FASTQ"),
         ("calls.vcf", "--outdir=out", "--outdir does not apply to VCF"),
         ("genome_v5.txt", None, "describe it with 'microarray identify'"),
@@ -391,13 +391,13 @@ def test_inspect_fastq_refuses_sibling_r2_denied_by_read_scope_before_sampling(
 
 
 def test_inspect_recognizes_case_insensitive_diploid_assembly_type_in_fa_gz(tmp_path):
-    """P1 (#2181 review): [assembly_type=Diploid] in .fa.gz is recognized as dfasta."""
+    """P1 (#2181 review): [assembly_type=Diploid] in .fa.gz is recognized as cfasta."""
     from wgsextract_cli.core.input_kinds import detect_input_kind
 
-    dfna = tmp_path / "sample.fa.gz"
-    dfna.write_bytes(gzip.compress(b">chr1 [LN=4] [assembly_type=Diploid]\nACGT\n"))
-    assert detect_input_kind(dfna) == "dfasta"
-    res = api.inspect.inspect(InspectParams(input=dfna))
+    cfa = tmp_path / "sample.fa.gz"
+    cfa.write_bytes(gzip.compress(b">chr1 [LN=4] [assembly_type=Diploid]\nACGT\n"))
+    assert detect_input_kind(cfa) == "cfasta"
+    res = api.inspect.inspect(InspectParams(input=cfa))
     assert res.status == "ok"
     assert res.details["contig_count"] == 1
 
@@ -411,12 +411,12 @@ def test_inspect_tool_needs_and_next_steps_are_format_aware(tmp_path):
     r2 = tmp_path / "reads_R2.fastq.gz"
     vcf = tmp_path / "calls.vcf.gz"
     bam = tmp_path / "sample.cram"
-    dfna = tmp_path / "sample.dfna.gz"
+    cfa = tmp_path / "sample.cfa.gz"
     r1_shown = quote(_display_path(str(r1)))
     r2_shown = quote(_display_path(str(r2)))
 
     assert command_tools(_parse("inspect", "--input", str(r1))) == []
-    assert command_tools(_parse("inspect", "--input", str(dfna))) == []
+    assert command_tools(_parse("inspect", "--input", str(cfa))) == []
     assert command_tools(_parse("inspect", "--input", str(vcf))) == ["bcftools"]
     assert command_tools(_parse("inspect", "--input", str(bam))) == ["samtools"]
 

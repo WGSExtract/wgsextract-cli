@@ -360,6 +360,42 @@
               }
             },
             {
+              "id": "cytobands-hg38-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "actions.library.databases-tools.cytobands-hg38-delete.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "actions.library.databases-tools.cytobands-hg38-delete.confirm.title",
+                "message": "actions.library.databases-tools.cytobands-hg38-delete.confirm.message",
+                "confirmButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "cytobands-hg38"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "cytobands",
+                  "--build",
+                  "hg38",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
               "id": "cytobands-hg19-download",
               "title": "actions.library.row.download",
               "tooltip": "actions.library.databases-tools.cytobands-hg19-download.tooltip",
@@ -380,6 +416,42 @@
                 "arguments": [
                   "data",
                   "get",
+                  "cytobands",
+                  "--build",
+                  "hg19",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "cytobands-hg19-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "actions.library.databases-tools.cytobands-hg19-delete.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "actions.library.databases-tools.cytobands-hg19-delete.confirm.title",
+                "message": "actions.library.databases-tools.cytobands-hg19-delete.confirm.message",
+                "confirmButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "cytobands-hg19"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
                   "cytobands",
                   "--build",
                   "hg19",

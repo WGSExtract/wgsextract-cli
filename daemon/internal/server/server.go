@@ -1441,6 +1441,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleViewerRemoteData(w, req, authInfo)
 	case strings.HasPrefix(pathname, "/viewer-data/"):
 		s.handleViewerLocalData(w, req, authInfo)
+	case strings.HasPrefix(pathname, "/viewer-cfasta/"):
+		s.handleViewerCfastaSlice(w, req, authInfo)
 	case isNextFilesRoute(pathname):
 		s.handleNextFiles(w, req, authInfo)
 	case isNextJobRoute(pathname):
@@ -1492,6 +1494,9 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/next/docs/link", handler: (*Server).handleNextDocsLink},
 	{method: http.MethodPost, path: "/api/certification/open", handler: (*Server).handleCertificationOpen},
 	{method: http.MethodPost, path: "/api/gene/iobio/open", handler: (*Server).handleGeneIobioOpen},
+	{method: http.MethodGet, path: "/api/gene/suggest", handler: (*Server).handleGeneSuggest},
+	{method: http.MethodPost, path: "/api/gene/fix", handler: (*Server).handleGeneFix},
+	{method: http.MethodPost, path: "/api/viewer/install", handler: (*Server).handleViewerInstall},
 	{method: http.MethodPost, path: "/api/gene/open", handler: (*Server).handleGeneOpen},
 	{method: http.MethodPost, path: "/api/gene/prerequisites", handler: (*Server).handleGenePrerequisites},
 	{method: http.MethodPost, path: "/api/gene/prerequisites/install/stream", handler: (*Server).handleGenePrerequisitesInstallStream},

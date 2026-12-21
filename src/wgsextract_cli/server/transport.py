@@ -150,7 +150,7 @@ class Health(TypedDict):
 
 
 GenomeKind = Literal[
-    "BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "hFASTA", "unknown"
+    "BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "cFASTA", "hFASTA", "unknown"
 ]
 
 

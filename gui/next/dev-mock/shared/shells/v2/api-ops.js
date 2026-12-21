@@ -11,7 +11,7 @@
    * are downloads: their time comes from the simulated network speed. */
   var OPS = {
     "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
-    inspect: ["query", "Inspect file", 0.2, "Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF or dFASTA file"],
+    inspect: ["query", "Inspect file", 0.2, "Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF or cFASTA file"],
     "qc/coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
     "library/facts": ["query", "Sample", 0.1, "Show a sample's settings"],
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
@@ -270,7 +270,7 @@
     }
     if (op === "workflow/run") return output("significant_SNP_" + stem + ".vcf.gz", 0.01, "vcf");
     if (op === "consensus/apply") return output(stem + "_consensus.fa.gz", p.region ? 0.001 : 0.9, "fasta");
-    if (op === "consensus/dfasta") return output(stem + ".dfna" + (p.compress === false ? "" : ".gz"), p.region ? 0.001 : 0.9, "fasta");
+    if (op === "consensus/cfasta") return output(stem + ".cfa" + (p.compress === false ? "" : ".gz"), p.region ? 0.001 : 0.9, "fasta");
     if (op === "consensus/to-gvcf") return output(stem + ".g.vcf.gz", p.region ? 0.001 : 0.3, "vcf");
     if (op === "vcf/merge") {
       var merged = p.output || dir + "/" + stem + "_merged.vcf.gz";

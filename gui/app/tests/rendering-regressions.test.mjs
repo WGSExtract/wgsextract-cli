@@ -19,7 +19,7 @@ test("hydrates whitespace-only row metadata as empty", () => {
   assert.equal(rows[0].status, undefined);
 });
 
-const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "dna-test-files", "yfull", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
+const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "dna-test-files", "origins", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
   .map((id) => JSON.parse(readFileSync(new URL(`../../examples/WGSExtract/pages/${id}.json`, import.meta.url), "utf8")));
 const wgsManifest = { pages: wgsPages };
 
@@ -49,7 +49,7 @@ test("WGSExtract new options do not change default argv or selected formats", ()
   for (const [page, action, flag] of [
     ["extract", "region-y", "--poz"], ["extract", "region-y", "--ybrowse"],
     ["extract", "vcf-gatk", "--scatter"],
-    ["extract", "realign", "--keep-fastq"], ["info-bam", "run-yleaf", "--tree-links"],
+    ["extract", "realign", "--keep-fastq"],
     ["fastq", "multiqc", "--force"],
   ]) {
     assert.ok(!wgsCommand(page, action).includes(flag));
@@ -119,10 +119,10 @@ test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header 
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree", "yfull"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree-links", "--tree", "yfull"]);
   assert.deepEqual(wgsCommand("info-bam", "run-yleaf", {}, {
     yleaf_tree: ["yfull", "ftdna"], yleaf_ancient: ["--ancient"], yleaf_no_ref_inference: ["--no-ref-inference"],
-  }).slice(4), ["--tree", "ftdna,yfull", "--ancient", "--no-ref-inference"]);
+  }).slice(4), ["--tree-links", "--tree", "ftdna,yfull", "--ancient", "--no-ref-inference"]);
 });
 
 test("WGSExtract opt-in policies render flags and preserve manifest paths with spaces", () => {
@@ -225,7 +225,7 @@ test("WGSExtract Detailed WES Coverage reports depth over the library's exome re
 });
 
 test("WGSExtract yFull writes the T2T Y and MT BAM from the chosen BAM/CRAM", () => {
-  assert.deepEqual(wgsCommand("yfull", "yfull-generate", { out_dir: "out" }), [
+  assert.deepEqual(wgsCommand("origins", "yfull-generate", { out_dir: "out" }), [
     "reads", "extract", "--region", "ymt", "--input", "sample.bam", "--t2t", "--outdir", "out",
   ]);
 });
@@ -288,13 +288,12 @@ test("WGSExtract targeted opt-ins are restricted to the relevant commands", () =
   const extractPage = "extract";
   const choices = {
     extract_poz: ["--poz"], extract_ybrowse: ["--ybrowse"],
-    gatk_scatter: ["--scatter"], realign_keep_fastq: ["--keep-fastq"], lineage_tree_links: ["--tree-links"],
+    gatk_scatter: ["--scatter"], realign_keep_fastq: ["--keep-fastq"],
   };
   for (const [page, action, flag] of [
     ["extract", "region-y", "--poz"], ["extract", "region-y", "--ybrowse"],
     ["extract", "vcf-gatk", "--scatter"],
-    ["extract", "realign", "--keep-fastq"], ["info-bam", "run-yleaf", "--tree-links"],
-    ["info-bam", "run-haplogrep", "--tree-links"],
+    ["extract", "realign", "--keep-fastq"],
   ]) {
     assert.ok(wgsCommand(page, action, {}, choices).includes(flag));
   }
@@ -331,11 +330,8 @@ test("WGSExtract FastQC runs on R1, adds R2 when chosen and merges with MultiQC 
   }), ["qc", "fastqc", "--input", "r1.fq.gz", "--r2", "r2.fq.gz", "--outdir", "qc out", "--multiqc"]);
 });
 
-test("WGSExtract Run Haplogrep uses the Haplogrep installed with the CLI unless a path is set", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt", "--input", "sample.bam", "--tree", "phylotree-fu-rcrs"]);
-  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep", { haplogrep_path: "tools/haplogrep3" }).slice(4, 6), [
-    "--haplogrep-path", "tools/haplogrep3",
-  ]);
+test("WGSExtract Run Haplogrep uses the Haplogrep installed with the CLI and default trees", () => {
+  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt", "--input", "sample.bam", "--tree-links", "--tree", "phylotree-fu-rcrs,yfull-mtree-rcrs"]);
 });
 
 test("WGSExtract Realign re-aligns the BAM/CRAM chosen in Inputs", () => {
@@ -436,7 +432,7 @@ test("WGSExtract Advanced CLI actions pass only the options that are set", () =>
     "reads", "align", "--r1", "r1.fq", "--ref", "ref.fa", "--format", "BAM", "--platform", "ont", "--gpu",
   ]);
   assert.deepEqual(wgsCommand("info-bam", "run-haplogrep", { qc_min_depth: "5" }, { haplogrep_tree: ["phylotree-fu-rcrs", "mitotree-rcrs"] }), [
-    "lineage", "mt", "--input", "sample.bam", "--tree", "mitotree-rcrs,phylotree-fu-rcrs", "--qc-min-depth", "5",
+    "lineage", "mt", "--input", "sample.bam", "--tree-links", "--tree", "mitotree-rcrs,phylotree-fu-rcrs", "--qc-min-depth", "5",
   ]);
 });
 
@@ -447,7 +443,7 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
     .controls.find((control) => control.id === "reference_data");
   const rowActions = refDataTable.rowActions;
   const rowMatch = (action, placeholder) => (action.visibleWhen ?? []).find((rule) => rule.placeholder === placeholder)?.equals;
-  const deletableRows = ["gene-map", "dbsnp-hg38", "dbsnp-hg19", "annotation-vcf", "aadr-2m", "ancestry-reference", "yleaf-tables", "haplogrep-trees", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
+  const deletableRows = ["gene-map", "dbsnp-hg38", "dbsnp-hg19", "cytobands-hg38", "cytobands-hg19", "annotation-vcf", "aadr-2m", "ancestry-reference", "yleaf-tables", "haplogrep-trees", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
   for (const rowID of deletableRows) {
     const install = rowActions.find((action) => rowMatch(action, "row.id") === rowID && rowMatch(action, "row.status") === "missing");
     assert.ok(install, `${rowID} has an install/download row action`);

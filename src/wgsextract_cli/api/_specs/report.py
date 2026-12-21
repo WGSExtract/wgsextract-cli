@@ -131,7 +131,7 @@ class HirisPlexParams(Params):
 
     COMMAND = "report hirisplex-s"
 
-    input: Path = input_param("Local BAM, CRAM, VCF/BCF, .dfna or microarray file.")
+    input: Path = input_param("Local BAM, CRAM, VCF/BCF, .cfa or microarray file.")
     outdir: Path | None = outdir_param()
     ref: Path | None = ref_param()
     build: str | None = param(

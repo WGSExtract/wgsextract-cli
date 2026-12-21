@@ -35,7 +35,7 @@
     derivedFiles,
     fileIssue,
     isAlignment,
-    isDfasta,
+    isCfasta,
     isGeneratedFile,
     isHfasta,
     isVariant,
@@ -104,11 +104,11 @@
     })
   );
   const outputIds = $derived(new Set(outputs.map(({ id }) => id)));
-  // Keep alignments, calls, dFASTAs and hFASTAs available as inputs, even when they are also results.
+  // Keep alignments, calls, cFASTAs and hFASTAs available as inputs, even when they are also results.
   const files = $derived(
     person.files
       .filter(
-        (file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file) || isDfasta(file) || isHfasta(file)
+        (file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file) || isCfasta(file) || isHfasta(file)
       )
       .sort(
         (left, right) =>
@@ -191,6 +191,7 @@
       .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? ""))
   );
   const kinds = $derived(new Set(files.map((file) => file.tag)));
+
   const fixes = $derived(files.filter(fileIssue));
   const realign = $derived(work?.op === "reads/realign" && active(work) ? work : undefined);
   const realignSource = $derived(realign && files.find((file) => file.active_job === realign.id));

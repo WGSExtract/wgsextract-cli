@@ -29,6 +29,30 @@ def _reheader_sample(name: str) -> str:
     return "".join(f"\\{c}" if c in _SAMPLE_WHITESPACE + "\\" else c for c in name)
 
 
+_DELLY_RDCN_INT_HEADER = "##FORMAT=<ID=RDCN,Number=1,Type=Integer,"
+_DELLY_RDCN_FLOAT_HEADER = "##FORMAT=<ID=RDCN,Number=1,Type=Float,"
+
+
+def _fix_delly_rdcn_header(vcf: str, work: str, index: int) -> str:
+    """Repair Delly's ``FORMAT/RDCN`` header when declared ``Type=Integer``
+    even though records carry floating-point copy-number values (e.g. ``1.98``)."""
+    header = run_command(
+        ["bcftools", "view", "-h", "--no-version", vcf], capture_output=True
+    ).stdout
+    if _DELLY_RDCN_INT_HEADER not in header:
+        return vcf
+    fixed_hdr = Path(work, f"part{index}.rdcn.hdr")
+    fixed_hdr.write_text(
+        header.replace(_DELLY_RDCN_INT_HEADER, _DELLY_RDCN_FLOAT_HEADER),
+        encoding="utf-8",
+        newline="\n",
+    )
+    fixed_vcf = str(Path(work, f"part{index}.rdcn.vcf.gz"))
+    run_command(["bcftools", "reheader", "-h", str(fixed_hdr), "-o", fixed_vcf, vcf])
+    ensure_vcf_indexed(fixed_vcf)
+    return fixed_vcf
+
+
 def merge_vcfs(
     vcfs: list[str], out_vcf: str, *, selected: str | None = None
 ) -> list[tuple[str, str]]:
@@ -58,6 +82,7 @@ def merge_vcfs(
         parts: list[str] = []
         for index, (vcf, name, multi) in enumerate(inputs):
             original = vcf
+            vcf = _fix_delly_rdcn_header(vcf, work, index)
             if multi:
                 subset = Path(work, f"sample{index}")
                 subset.mkdir()
@@ -152,6 +177,89 @@ def _index_of(vcf: str) -> str:
     raise WGSExtractError(f"{vcf} has no index.")
 
 
+def _strip_vcf_stem(path: str) -> tuple[str, bool]:
+    """Return ``(stem, is_gvcf)`` after stripping ``.vcf(.gz|.bgz)`` and trailing ``.g``/``.gvcf``."""
+    name = Path(path).name
+    lower = name.lower()
+    for ext in (".vcf.gz", ".vcf.bgz", ".vcf"):
+        if lower.endswith(ext):
+            name = name[: -len(ext)]
+            lower = name.lower()
+            break
+    is_gvcf = False
+    for gext in (".g", ".gvcf"):
+        if lower.endswith(gext):
+            name = name[: -len(gext)]
+            is_gvcf = True
+            break
+    return name, is_gvcf
+
+
+def _merged_vcf_filename(vcfs: list[str]) -> str:
+    """Derive a descriptive merged filename that reflects all input VCFs.
+
+    Examples:
+    - ``NU-OXUZ-8122_snp.indel.g.vcf.gz`` + ``NU-OXUZ-8122_sv.cnv.vcf.gz``
+      -> ``NU-OXUZ-8122_snp.indel.sv.cnv.g.vcf.gz``
+    - ``snps.vcf.gz`` + ``sv.vcf.gz``
+      -> ``snps_sv.vcf.gz``
+    """
+    parsed = [_strip_vcf_stem(v) for v in vcfs]
+    stems = [s for s, _ in parsed]
+    ext = ".g.vcf.gz" if any(g for _, g in parsed) else ".vcf.gz"
+
+    # Find longest common prefix ending at a delimiter ('_', '-', '.') across all stems.
+    prefix = ""
+    if len(stems) >= 2:
+        raw_common = stems[0]
+        for s in stems[1:]:
+            i = 0
+            limit = min(len(raw_common), len(s))
+            while i < limit and raw_common[i] == s[i]:
+                i += 1
+            raw_common = raw_common[:i]
+        # Trim back to the last delimiter boundary so we don't split a token mid-word.
+        delim_pos = max(
+            raw_common.rfind("_"), raw_common.rfind("-"), raw_common.rfind(".")
+        )
+        if delim_pos > 0:
+            prefix = raw_common[: delim_pos + 1]
+
+    if prefix:
+        tokens: list[str] = []
+        seen: set[str] = set()
+        for s in stems:
+            rem = s[len(prefix) :].strip("_.-")
+            for tok in rem.split("."):
+                tok = tok.strip("_.-")
+                if tok and tok.lower() not in seen:
+                    seen.add(tok.lower())
+                    tokens.append(tok)
+        combined = (
+            f"{prefix}{'.'.join(tokens)}"
+            if tokens
+            else f"{prefix.rstrip('_.-')}_merged"
+        )
+    else:
+        uniq: list[str] = []
+        seen_stems: set[str] = set()
+        for s in stems:
+            if s and s.lower() not in seen_stems:
+                seen_stems.add(s.lower())
+                uniq.append(s)
+        combined = "_".join(uniq) if uniq else f"{input_stem(vcfs[0])}_merged"
+
+    if len(combined) > 80:
+        base = prefix.rstrip("_.-") if prefix else stems[0]
+        combined = f"{base}_merged_{len(vcfs)}vcfs"
+
+    candidate = f"{combined}{ext}"
+    input_names = {Path(v).name.lower() for v in vcfs}
+    if candidate.lower() in input_names:
+        candidate = f"{combined}_merged{ext}"
+    return candidate
+
+
 def run_vcf_merge(params: VcfMergeParams) -> None:
     first = str(absolute_path(require_vcf_input(params)))
     vcfs = [first]
@@ -168,7 +276,7 @@ def run_vcf_merge(params: VcfMergeParams) -> None:
                 f"{Path(vcf).name} isn't a BGZF .vcf.gz: vcf compress recompresses it."
             )
     output = single_output_path(
-        first, params.output, params.outdir, f"{input_stem(first)}_merged.vcf.gz"
+        first, params.output, params.outdir, _merged_vcf_filename(vcfs)
     )
     if not output.lower().endswith(_BGZF_SUFFIXES):
         raise UsageError(f"--output {output} must end in .vcf.gz: it is BGZF VCF.")

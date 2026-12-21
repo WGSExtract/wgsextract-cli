@@ -71,5 +71,5 @@ variation in a sample.
 haplotypes. Phased files declare `wgse-diploid-fasta/1` together with
 `assembly_type=haploid`. They remain recognized as hFASTA; the strict
 `wgse-haploid-fasta/1` insertion-alphabet check does not change their
-dFASTA-alphabet encoding. See [diploid consensus FASTA](diploid-consensus-fasta.md)
+cFASTA-alphabet encoding. See [consensus FASTA](consensus-fasta.md)
 for that encoding.

@@ -62,7 +62,7 @@ class LineageMtParams(DownloadParams):
 
     COMMAND = "lineage mt"
 
-    input: Path = input_param("BAM, CRAM, VCF, or dFASTA with chrM/MT.", _REQUIRED)
+    input: Path = input_param("BAM, CRAM, VCF, or cFASTA with chrM/MT.", _REQUIRED)
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
@@ -132,7 +132,7 @@ class LineageYParams(DownloadParams):
 
     COMMAND = "lineage y"
 
-    input: Path = input_param("BAM, CRAM, dFASTA, or VCF/BCF.", _REQUIRED)
+    input: Path = input_param("BAM, CRAM, cFASTA, or VCF/BCF.", _REQUIRED)
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
@@ -244,7 +244,7 @@ class YPrivateParams(DownloadParams):
     COMMAND = "lineage y-private"
 
     input: Path = input_param(
-        "Indexed BAM or CRAM, dFASTA, or VCF/BCF with FORMAT/AD.", _REQUIRED
+        "Indexed BAM or CRAM, cFASTA, or VCF/BCF with FORMAT/AD.", _REQUIRED
     )
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"

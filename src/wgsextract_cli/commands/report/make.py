@@ -67,12 +67,16 @@ def run_report(params: ReportMakeParams) -> None:
             pgx_rules_sha256=review["rules"]["sha256"],
             pgx_context_sha256=review["context"]["sha256"],
         )
-    stem = outdir / f"{report['sample']['name']}_personal_report"
-    base = pr.link_base(folder, outdir)
+    from wgsextract_cli.core.output_location import reports_dir_for
+
+    report_dir = reports_dir_for(outdir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    stem = report_dir / f"{report['sample']['name']}_personal_report"
+    base = pr.link_base(folder, report_dir)
     html_path = Path(f"{stem}.html")
     md_path = Path(f"{stem}.md")
     json_path = Path(f"{stem}.json")
-    table = Path(table_path(outdir / f"{report['sample']['name']}_personal_report_findings",
+    table = Path(table_path(report_dir / f"{report['sample']['name']}_personal_report_findings",
                             params.table_format))  # fmt: skip
     _write_text(html_path, pr.render_html(report, base))
     _write_text(md_path, pr.render_markdown(report, base))

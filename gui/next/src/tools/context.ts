@@ -10,7 +10,7 @@ import { groupedFields, pathField, type Draft, type InputSchema } from "./schema
 const alignment = ["BAM", "CRAM"];
 const variants = ["VCF", "GVCF", "BCF"];
 const kit = ["RAW", "KIT"];
-const dfasta = ["DFASTA", "DFNA"];
+const cfasta = ["CFASTA", "CFA"];
 const hfasta = ["HFASTA", "HFNA"];
 const reads = ["FASTQ"];
 const alignmentOrVariants = [...alignment, ...variants];
@@ -88,7 +88,7 @@ const mixedInputs = new Set([
   "lineage/y-private",
   "microarray/make",
   "ancestry/relate",
-  "consensus/dfasta",
+  "consensus/cfasta",
   "report/make",
   "annotate/vep",
 ]);
@@ -100,10 +100,10 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
     if (op === "vcf/convert") return ["GVCF"];
   }
   if (op === "microarray/compare" && field === "input2") return kit;
-  if (op === "consensus/compare" && field === "input2") return [...dfasta, ...kit];
-  if (op === "consensus/phase" && ["mother", "father"].includes(field)) return dfasta;
+  if (op === "consensus/compare" && field === "input2") return [...cfasta, ...kit];
+  if (op === "consensus/phase" && ["mother", "father"].includes(field)) return cfasta;
   if (["health/callability", "health/pgx"].includes(op) && ["input", "vcf_input"].includes(field))
-    return [...variants, ...dfasta];
+    return [...variants, ...cfasta];
   if (["vcf_input", "vcf_inputs", "extra_vcf", "ann_vcf", "sites"].includes(field)) return variants;
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
@@ -111,27 +111,27 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (op === "reads/align" && field === "r1") return slug === "pet-align" ? reads : [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
   if (op === "sign/create" && field === "paths")
-    return [...alignmentOrVariants, ...kit, ...dfasta, ...hfasta, ...reads];
+    return [...alignmentOrVariants, ...kit, ...cfasta, ...hfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
-  if (op === "consensus/hfasta") return [...alignmentOrVariants, ...dfasta];
-  if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
+  if (op === "consensus/hfasta") return [...alignmentOrVariants, ...cfasta];
+  if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...cfasta];
   if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
-    return [...alignmentOrVariants, ...dfasta];
-  if (["consensus/mt", "call/mt", "reads/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
+    return [...alignmentOrVariants, ...cfasta];
+  if (["consensus/mt", "call/mt", "reads/region", "reads/extract"].includes(op)) return [...alignment, ...cfasta];
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup/variant"].includes(op))
-    return [...variants, ...dfasta];
-  if (op === "microarray/make") return [...alignmentOrVariants, ...dfasta];
+    return [...variants, ...cfasta];
+  if (op === "microarray/make") return [...alignmentOrVariants, ...cfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
-  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...dfasta, ...hfasta];
+  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...cfasta, ...hfasta];
   if (op === "reads/merge") return field === "input" ? reads : alignment;
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (["consensus/to-gvcf", "consensus/phase"].includes(op)) return dfasta;
-  if (op === "consensus/compare") return [...dfasta, ...kit];
+  if (["consensus/to-gvcf", "consensus/phase"].includes(op)) return cfasta;
+  if (op === "consensus/compare") return [...cfasta, ...kit];
   if (["library/facts/set", "library/facts", "library/facts/unset", "library/facts/detect-sex"].includes(op))
-    return [...alignmentOrVariants, ...kit, ...dfasta];
-  if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];
+    return [...alignmentOrVariants, ...kit, ...cfasta];
+  if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...cfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["microarray/identify", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
   if (op === "reads/split") return reads;

@@ -412,7 +412,7 @@ class LibraryFactsUnsetParams(_SampleParams):
 @dataclass(frozen=True, kw_only=True)
 class LibraryFactsDetectSexParams(Params):
     """Detect sample sex quickly from an indexed BAM or CRAM, indexed
-    single-sample VCF, microarray raw file or diploid FASTA within a bounded
+    single-sample VCF, microarray raw file or consensus FASTA within a bounded
     budget. Never builds indexes, never touches online-only files and never
     overrides manual declarations."""
 

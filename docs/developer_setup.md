@@ -717,7 +717,7 @@ original afterwards, so run it in a worktree where nothing else is running.
 
 Two standalone helpers live under `scripts/` for local, on-demand checks only (never collected by pytest or run in PR CI):
 
-- `python scripts/fuzz_parsers.py --iterations 1000 --seed 1` runs seeded random, bit-flip, truncation, and splice mutations against the custom dFASTA, microarray, BGZF/header, HTTP framing, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.
+- `python scripts/fuzz_parsers.py --iterations 1000 --seed 1` runs seeded random, bit-flip, truncation, and splice mutations against the custom cFASTA, microarray, BGZF/header, HTTP framing, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.
 - `python scripts/bench_pair.py --cmd-a "..." --cmd-b "..." --rounds 2` (or `--ref-a`/`--ref-b` or `--worktree-a`/`--worktree-b` with `--cmd`, plus optional `--lease` for `agent-coord run`) runs paired ABBA side-by-side timings and prints per-run times, paired ratios, medians, min/max, and speedup as a Markdown table.
 
 ## Make a change with an AI agent

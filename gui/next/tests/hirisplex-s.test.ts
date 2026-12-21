@@ -43,7 +43,7 @@ test("HIrisPlex-S sends only applicable schema fields and always runs offline", 
     ref: "/refs/genome.fa",
     min_dp: 0,
   });
-  for (const name of ["kit.zip", "consensus.dfna.gz"]) {
+  for (const name of ["kit.zip", "consensus.cfa.gz"]) {
     assert.deepEqual(hirisplexRequest(schema, `/lab/${name}`, options), {
       input: `/lab/${name}`,
       network: "off",

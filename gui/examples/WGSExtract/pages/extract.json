@@ -3,7 +3,9 @@
   "title": "pages.extract.title",
   "summary": "pages.extract.summary",
   "headerTitle": "pages.extract.header",
-  "sidebarGroup": "sidebar.groups.bam",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "bam",
+  "tabGroupTitle": "sidebar.groups.bam",
   "iconName": "extract",
   "textIcon": "✂️",
   "sections": [
@@ -1373,20 +1375,24 @@
           "columns": [
             {
               "id": "snp",
-              "title": "options.vcf.variant-calling.vcf_call_types.snp.title"
+              "title": "options.vcf.variant-calling.vcf_call_types.snp.title",
+              "tooltip": "options.vcf.variant-calling.vcf_call_types.snp.tooltip"
             },
             {
               "id": "indel",
-              "title": "options.vcf.variant-calling.vcf_call_types.indel.title"
-            },
-            {
-              "id": "sv",
-              "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
-              "advancedOnly": true
+              "title": "options.vcf.variant-calling.vcf_call_types.indel.title",
+              "tooltip": "options.vcf.variant-calling.vcf_call_types.indel.tooltip"
             },
             {
               "id": "cnv",
               "title": "options.vcf.variant-calling.vcf_call_types.cnv.title",
+              "tooltip": "options.vcf.variant-calling.vcf_call_types.cnv.tooltip",
+              "advancedOnly": true
+            },
+            {
+              "id": "sv",
+              "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
+              "tooltip": "options.vcf.variant-calling.vcf_call_types.sv.tooltip",
               "advancedOnly": true
             }
           ],
@@ -1546,13 +1552,13 @@
           "kind": "checkboxGroup",
           "options": [
             {
-              "id": "sv",
-              "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
+              "id": "cnv",
+              "title": "options.vcf.variant-calling.vcf_call_types.cnv.title",
               "selected": true
             },
             {
-              "id": "cnv",
-              "title": "options.vcf.variant-calling.vcf_call_types.cnv.title",
+              "id": "sv",
+              "title": "options.vcf.variant-calling.vcf_call_types.sv.title",
               "selected": true
             }
           ],

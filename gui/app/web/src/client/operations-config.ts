@@ -185,12 +185,24 @@ async function saveSetting(value: string, setting: ConfigSetting, control: Contr
     if (!saved || !isBundleTokenCurrent(bundleToken)) {
         return;
     }
-    if (fieldKey) {
-        state.fieldValues[fieldKey] = value;
+    const isLibraryChange = setting.key === "mygenomes_library" || setting.id === "mygenomes_library";
+    const staleSampleFields = isLibraryChange
+        ? ["bam_path", "vcf_path", "cfasta_path", "chip_file", "fastq_r1", "fastq_r2"].filter((id) =>
+            Object.hasOwn(state.fieldValues, id) && String(state.fieldValues[id] ?? "").trim().length > 0
+        )
+        : [];
+    for (const id of staleSampleFields) {
+        delete state.fieldValues[id];
+        state.autoFilledFieldIDs.delete(id);
+    }
+    if (fieldKey || staleSampleFields.length > 0) {
+        if (fieldKey) state.fieldValues[fieldKey] = value;
         clearDataSourceCache();
         clearFileStateCache();
+        clearStorageSummaryCache();
         scheduleRender();
-        await persistBundleState({ removeFieldIDs: [fieldKey] }, bundleToken);
+        const removeFieldIDs = [...(fieldKey ? [fieldKey] : []), ...staleSampleFields];
+        await persistBundleState({ removeFieldIDs }, bundleToken);
     } else {
         clearStorageSummaryCache();
         scheduleRender();

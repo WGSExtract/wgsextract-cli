@@ -31,10 +31,10 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.raw.dfasta_evidence import (
-    extract_dfasta_region_vcf,
+from wgsextract_cli.core.raw.cfasta_evidence import (
+    extract_cfasta_region_vcf,
 )
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -49,7 +49,7 @@ from wgsextract_cli.core.warnings import print_warning
 
 def run_mito_vcf(params: CallMtParams) -> None:
     input_path = str(params.input)
-    if is_dfasta_path(input_path):
+    if is_cfasta_path(input_path):
         verify_dependencies(["bcftools", "samtools", "tabix"])
         log_dependency_info(["bcftools", "samtools", "tabix"])
         outdir = str(
@@ -60,7 +60,7 @@ def run_mito_vcf(params: CallMtParams) -> None:
         Path(outdir).mkdir(parents=True, exist_ok=True)
         out_vcf = derive_output_path(input_path, outdir, "_MT.vcf.gz")
         if params.ref is not None and params.ref.expanduser().is_file():
-            with DiploidFastaReader(input_path) as reader:
+            with ConsensusFastaReader(input_path) as reader:
                 chr_m = (
                     reader.resolve_contig("MT")
                     if reader.indexed
@@ -77,15 +77,15 @@ def run_mito_vcf(params: CallMtParams) -> None:
                 raise WGSExtractError(
                     f"{input_path} has no mitochondrial contig (chrM/MT)."
                 )
-            extract_dfasta_region_vcf(
+            extract_cfasta_region_vcf(
                 input_path, params.ref.expanduser(), [chr_m], out_vcf, haploid=True
             )
         else:
-            from wgsextract_cli.commands._lineage.dfasta_mt import dfasta_mt_vcf
+            from wgsextract_cli.commands._lineage.cfasta_mt import cfasta_mt_vcf
             from wgsextract_cli.core.atomic_output import safe_output
 
-            with scratch_directory(outdir, prefix=".dfasta_mt_vcf_") as work:
-                raw_vcf, _mapped = dfasta_mt_vcf(
+            with scratch_directory(outdir, prefix=".cfasta_mt_vcf_") as work:
+                raw_vcf, _mapped = cfasta_mt_vcf(
                     input_path, params.ref, Path(work), str(Path(work, "mt.vcf.gz"))
                 )
                 with safe_output(out_vcf) as staged:

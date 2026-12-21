@@ -8,8 +8,8 @@ import { taskHref } from "../src/tasks/routes.ts";
 
 function makeFile(overrides: Partial<GenomeFile> & Pick<GenomeFile, "id" | "tag">): GenomeFile {
   const ext =
-    overrides.tag === "DFASTA"
-      ? "dfna.gz"
+    overrides.tag === "CFASTA"
+      ? "cfa.gz"
       : overrides.tag === "VCF"
         ? "vcf.gz"
         : overrides.tag === "GVCF"
@@ -144,10 +144,10 @@ test("#2301: multiPersonActions returns fitting shared task links for 2+ selecte
   assert.doesNotMatch(opaqueHref, /gordon|helen|cram|vcf/i);
 });
 
-test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarray compare when files match", (t) => {
+test("#2301: multiPersonActions offers cFASTA compare, cFASTA phase and microarray compare when files match", (t) => {
   t.after(() => syncRouteEntities([], []));
-  const aFile = makeFile({ id: "f-a-dfna", tag: "DFASTA" });
-  const bFile = makeFile({ id: "f-b-dfna", tag: "DFASTA" });
+  const aFile = makeFile({ id: "f-a-cfa", tag: "CFASTA" });
+  const bFile = makeFile({ id: "f-b-cfa", tag: "CFASTA" });
   const cFile = makeFile({ id: "f-c-raw", tag: "RAW" });
   const dFile = makeFile({ id: "f-d-raw", tag: "RAW" });
   const a = makePerson("p-a", "Ada", [aFile]);
@@ -157,26 +157,26 @@ test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarr
   const empty = makePerson("p-empty", "Empty", []);
   syncRouteEntities([a, b, c, d, empty], []);
 
-  const dfastaPair = multiPersonActions([a, b]);
+  const cfastaPair = multiPersonActions([a, b]);
   assert.deepEqual(
-    dfastaPair.map(({ key }) => key),
-    ["relatives", "dfasta-compare", "dfasta-phase"]
+    cfastaPair.map(({ key }) => key),
+    ["relatives", "cfasta-compare", "cfasta-phase"]
   );
-  const dfastaCompare = dfastaPair[1];
-  assert.ok(dfastaCompare);
-  const compareUrl = new URL(dfastaCompare.href, "http://127.0.0.1");
-  assert.equal(compareUrl.pathname, "/next/task/dfasta");
-  assert.equal(compareUrl.searchParams.get("tool"), "dfasta-compare");
+  const cfastaCompare = cfastaPair[1];
+  assert.ok(cfastaCompare);
+  const compareUrl = new URL(cfastaCompare.href, "http://127.0.0.1");
+  assert.equal(compareUrl.pathname, "/next/task/cfasta");
+  assert.equal(compareUrl.searchParams.get("tool"), "cfasta-compare");
   assert.deepEqual(compareUrl.searchParams.getAll("source"), [fileLinkSlug(aFile), fileLinkSlug(bFile)]);
 
-  // 2 dFASTA people + 1 empty person must NOT silently offer relatedness or phasing with only 2 sources.
+  // 2 cFASTA people + 1 empty person must NOT silently offer relatedness or phasing with only 2 sources.
   assert.deepEqual(multiPersonActions([a, b, empty]), []);
 
-  // RAW + dFASTA puts the dFASTA file first for consensus/compare.
+  // RAW + cFASTA puts the cFASTA file first for consensus/compare.
   const mixedPair = multiPersonActions([c, a]);
   assert.deepEqual(
     mixedPair.map(({ key }) => key),
-    ["dfasta-compare"]
+    ["cfasta-compare"]
   );
   const [mixedAction] = mixedPair;
   assert.ok(mixedAction);
@@ -199,31 +199,31 @@ test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarr
 test("#2301: linkedFieldDrafts assigns trio roles by relationship metadata and falls back to selection order", () => {
   const child = makePerson("p-child", "Gordon", [
     makeFile({ id: "f-child-vcf", tag: "VCF" }),
-    makeFile({ id: "f-child-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-child-cfa", tag: "CFASTA" }),
   ]);
   const mother = makePerson(
     "p-mom",
     "Helen",
-    [makeFile({ id: "f-mom-vcf", tag: "VCF" }), makeFile({ id: "f-mom-dfna", tag: "DFASTA" })],
+    [makeFile({ id: "f-mom-vcf", tag: "VCF" }), makeFile({ id: "f-mom-cfa", tag: "CFASTA" })],
     "mother of Gordon"
   );
   const father = makePerson(
     "p-dad",
     "Alex",
-    [makeFile({ id: "f-dad-vcf", tag: "VCF" }), makeFile({ id: "f-dad-dfna", tag: "DFASTA" })],
+    [makeFile({ id: "f-dad-vcf", tag: "VCF" }), makeFile({ id: "f-dad-cfa", tag: "CFASTA" })],
     "father of Gordon"
   );
   const other1 = makePerson("p-1", "Ada", [
     makeFile({ id: "f-1-vcf", tag: "VCF" }),
-    makeFile({ id: "f-1-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-1-cfa", tag: "CFASTA" }),
   ]);
   const other2 = makePerson("p-2", "Ben", [
     makeFile({ id: "f-2-vcf", tag: "VCF" }),
-    makeFile({ id: "f-2-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-2-cfa", tag: "CFASTA" }),
   ]);
   const other3 = makePerson("p-3", "Cam", [
     makeFile({ id: "f-3-vcf", tag: "VCF" }),
-    makeFile({ id: "f-3-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-3-cfa", tag: "CFASTA" }),
   ]);
   const rawPerson = makePerson("p-raw", "Kit", [makeFile({ id: "f-raw", tag: "RAW" })]);
   const library: Library = {
@@ -243,12 +243,12 @@ test("#2301: linkedFieldDrafts assigns trio roles by relationship metadata and f
     reviewReason: undefined,
   });
 
-  // Same smart role assignment for dFASTA trio phasing.
-  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-dad-dfna", "f-child-dfna", "f-mom-dfna"]), {
+  // Same smart role assignment for cFASTA trio phasing.
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-dad-cfa", "f-child-cfa", "f-mom-cfa"]), {
     drafts: {
-      input: "/fixture/f-child-dfna.dfna.gz",
-      mother: "/fixture/f-mom-dfna.dfna.gz",
-      father: "/fixture/f-dad-dfna.dfna.gz",
+      input: "/fixture/f-child-cfa.cfa.gz",
+      mother: "/fixture/f-mom-cfa.cfa.gz",
+      father: "/fixture/f-dad-cfa.cfa.gz",
     },
     needsReview: false,
     reviewReason: undefined,
@@ -265,10 +265,10 @@ test("#2301: linkedFieldDrafts assigns trio roles by relationship metadata and f
     reviewReason: undefined,
   });
 
-  // consensus/compare orders dFASTA first when mixed with a microarray RAW file.
-  assert.deepEqual(linkedFieldDrafts("consensus/compare", library, ["f-raw", "f-child-dfna"]), {
+  // consensus/compare orders cFASTA first when mixed with a microarray RAW file.
+  assert.deepEqual(linkedFieldDrafts("consensus/compare", library, ["f-raw", "f-child-cfa"]), {
     drafts: {
-      input: "/fixture/f-child-dfna.dfna.gz",
+      input: "/fixture/f-child-cfa.cfa.gz",
       input2: "/fixture/f-raw.txt",
     },
     needsReview: false,
@@ -293,30 +293,30 @@ test("#2301: linkedFieldDrafts assigns trio roles by relationship metadata and f
 test("#2301: stale or incompatible links never promote mother to child or father to mother", () => {
   const ada = makePerson("p-1", "Ada", [
     makeFile({ id: "f-1-vcf", tag: "VCF" }),
-    makeFile({ id: "f-1-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-1-cfa", tag: "CFASTA" }),
   ]);
   const ben = makePerson("p-2", "Ben", [
     makeFile({ id: "f-2-vcf", tag: "VCF" }),
-    makeFile({ id: "f-2-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-2-cfa", tag: "CFASTA" }),
   ]);
   const cam = makePerson("p-3", "Cam", [
     makeFile({ id: "f-3-vcf", tag: "VCF" }),
-    makeFile({ id: "f-3-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-3-cfa", tag: "CFASTA" }),
   ]);
   const kit = makePerson("p-kit", "Kit", [makeFile({ id: "f-kit", tag: "RAW" })]);
   const selfChild = makePerson(
     "p-self",
     "Maya",
-    [makeFile({ id: "f-self-vcf", tag: "VCF" }), makeFile({ id: "f-self-dfna", tag: "DFASTA" })],
+    [makeFile({ id: "f-self-vcf", tag: "VCF" }), makeFile({ id: "f-self-cfa", tag: "CFASTA" })],
     "self"
   );
-  const momOfGordon = makePerson("p-mom", "Helen", [makeFile({ id: "f-mom-dfna", tag: "DFASTA" })], "mother of Gordon");
-  const dadOfGordon = makePerson("p-dad", "Alex", [makeFile({ id: "f-dad-dfna", tag: "DFASTA" })], "father of Gordon");
+  const momOfGordon = makePerson("p-mom", "Helen", [makeFile({ id: "f-mom-cfa", tag: "CFASTA" })], "mother of Gordon");
+  const dadOfGordon = makePerson("p-dad", "Alex", [makeFile({ id: "f-dad-cfa", tag: "CFASTA" })], "father of Gordon");
   const library: Library = { people: [ada, ben, cam, kit, momOfGordon, dadOfGordon], unassigned: [], unlisted: [] };
   const libraryWithSelf: Library = { ...library, people: [...library.people, selfChild] };
 
   // Unlabeled consensus/phase and vcf/trio with a missing source leave all unlabeled roles blank (no positional fallback).
-  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-deleted", "f-2-dfna", "f-3-dfna"]), {
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-deleted", "f-2-cfa", "f-3-cfa"]), {
     drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
@@ -328,7 +328,7 @@ test("#2301: stale or incompatible links never promote mother to child or father
   });
 
   // Incompatible file in any slot (VCF for consensus/phase, RAW for vcf/trio) leaves unlabeled roles blank.
-  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-1-vcf", "f-2-dfna", "f-3-dfna"]), {
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-1-vcf", "f-2-cfa", "f-3-cfa"]), {
     drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
@@ -341,12 +341,12 @@ test("#2301: stale or incompatible links never promote mother to child or father
 
   // Opening the same link (unlabeled mother, labeled self child, unlabeled father) before and after removing the child:
   // with all three present, self resolves roles cleanly; once the child disappears, unlabeled mother is NOT promoted to child.
-  const samePhaseLink = ["f-1-dfna", "f-self-dfna", "f-3-dfna"];
+  const samePhaseLink = ["f-1-cfa", "f-self-cfa", "f-3-cfa"];
   assert.deepEqual(linkedFieldDrafts("consensus/phase", libraryWithSelf, samePhaseLink), {
     drafts: {
-      input: "/fixture/f-self-dfna.dfna.gz",
-      mother: "/fixture/f-1-dfna.dfna.gz",
-      father: "/fixture/f-3-dfna.dfna.gz",
+      input: "/fixture/f-self-cfa.cfa.gz",
+      mother: "/fixture/f-1-cfa.cfa.gz",
+      father: "/fixture/f-3-cfa.cfa.gz",
     },
     needsReview: false,
     reviewReason: undefined,
@@ -374,18 +374,18 @@ test("#2301: stale or incompatible links never promote mother to child or father
   });
 
   // Labeled family with missing child fills mother & father and leaves child blank.
-  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-mom-dfna", "f-dad-dfna", "f-gordon-deleted"]), {
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-mom-cfa", "f-dad-cfa", "f-gordon-deleted"]), {
     drafts: {
-      mother: "/fixture/f-mom-dfna.dfna.gz",
-      father: "/fixture/f-dad-dfna.dfna.gz",
+      mother: "/fixture/f-mom-cfa.cfa.gz",
+      father: "/fixture/f-dad-cfa.cfa.gz",
     },
     needsReview: true,
     reviewReason: "unavailable",
   });
 
   // Stale first source on consensus/compare and microarray/compare does not promote slot 1 into input.
-  assert.deepEqual(linkedFieldDrafts("consensus/compare", library, ["f-deleted", "f-2-dfna"]), {
-    drafts: { input2: "/fixture/f-2-dfna.dfna.gz" },
+  assert.deepEqual(linkedFieldDrafts("consensus/compare", library, ["f-deleted", "f-2-cfa"]), {
+    drafts: { input2: "/fixture/f-2-cfa.cfa.gz" },
     needsReview: true,
     reviewReason: "unavailable",
   });
@@ -399,30 +399,30 @@ test("#2301: stale or incompatible links never promote mother to child or father
 test("#2301: conflicting or ambiguous explicit parent relationships leave conflicting roles blank", () => {
   const alex = makePerson("p-alex", "Alex", [
     makeFile({ id: "f-alex-vcf", tag: "VCF" }),
-    makeFile({ id: "f-alex-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-alex-cfa", tag: "CFASTA" }),
   ]);
   const alexSelf = makePerson("p-alex-self", "Alex", [makeFile({ id: "f-alex-self-vcf", tag: "VCF" })], "self");
   const ben = makePerson("p-ben", "Ben", [makeFile({ id: "f-ben-vcf", tag: "VCF" })]);
   const sam = makePerson("p-sam", "Sam", [
     makeFile({ id: "f-sam-vcf", tag: "VCF" }),
-    makeFile({ id: "f-sam-dfna", tag: "DFASTA" }),
+    makeFile({ id: "f-sam-cfa", tag: "CFASTA" }),
   ]);
   const momOfAlex = makePerson(
     "p-mom-alex",
     "Helen",
-    [makeFile({ id: "f-mom-alex-vcf", tag: "VCF" }), makeFile({ id: "f-mom-alex-dfna", tag: "DFASTA" })],
+    [makeFile({ id: "f-mom-alex-vcf", tag: "VCF" }), makeFile({ id: "f-mom-alex-cfa", tag: "CFASTA" })],
     "mother of Alex"
   );
   const dadOfAlex = makePerson(
     "p-dad-alex",
     "Evan",
-    [makeFile({ id: "f-dad-alex-vcf", tag: "VCF" }), makeFile({ id: "f-dad-alex-dfna", tag: "DFASTA" })],
+    [makeFile({ id: "f-dad-alex-vcf", tag: "VCF" }), makeFile({ id: "f-dad-alex-cfa", tag: "CFASTA" })],
     "father of Alex"
   );
   const dadOfBen = makePerson(
     "p-dad-ben",
     "Bob",
-    [makeFile({ id: "f-dad-ben-vcf", tag: "VCF" }), makeFile({ id: "f-dad-ben-dfna", tag: "DFASTA" })],
+    [makeFile({ id: "f-dad-ben-vcf", tag: "VCF" }), makeFile({ id: "f-dad-ben-cfa", tag: "CFASTA" })],
     "father of Ben"
   );
   const alexTwin = makePerson("p-alex-2", "Alex", [makeFile({ id: "f-alex2-vcf", tag: "VCF" })]);
@@ -441,17 +441,14 @@ test("#2301: conflicting or ambiguous explicit parent relationships leave confli
     needsReview: true,
     reviewReason: "roles",
   });
-  assert.deepEqual(
-    linkedFieldDrafts("consensus/phase", library, ["f-alex-dfna", "f-mom-alex-dfna", "f-dad-ben-dfna"]),
-    {
-      drafts: {
-        input: "/fixture/f-alex-dfna.dfna.gz",
-        mother: "/fixture/f-mom-alex-dfna.dfna.gz",
-      },
-      needsReview: true,
-      reviewReason: "roles",
-    }
-  );
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-alex-cfa", "f-mom-alex-cfa", "f-dad-ben-cfa"]), {
+    drafts: {
+      input: "/fixture/f-alex-cfa.cfa.gz",
+      mother: "/fixture/f-mom-alex-cfa.cfa.gz",
+    },
+    needsReview: true,
+    reviewReason: "roles",
+  });
 
   // Conflicting parent targets when neither target child is present leaves all roles blank.
   assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-sam-vcf", "f-mom-alex-vcf", "f-dad-ben-vcf"]), {
@@ -467,14 +464,11 @@ test("#2301: conflicting or ambiguous explicit parent relationships leave confli
     needsReview: true,
     reviewReason: "roles",
   });
-  assert.deepEqual(
-    linkedFieldDrafts("consensus/phase", library, ["f-sam-dfna", "f-mom-alex-dfna", "f-dad-alex-dfna"]),
-    {
-      drafts: {},
-      needsReview: true,
-      reviewReason: "roles",
-    }
-  );
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-sam-cfa", "f-mom-alex-cfa", "f-dad-alex-cfa"]), {
+    drafts: {},
+    needsReview: true,
+    reviewReason: "roles",
+  });
   assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-sam-vcf", "f-mom-alex-vcf"]), {
     drafts: {},
     needsReview: true,

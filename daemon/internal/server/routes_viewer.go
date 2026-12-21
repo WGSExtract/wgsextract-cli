@@ -1769,6 +1769,25 @@ func (s *Server) handleViewerLocalData(w http.ResponseWriter, r *http.Request, i
 	}
 }
 
+func (s *Server) handleViewerCfastaSlice(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if herr := requireViewerLoopback(r, info.listenPort); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	if herr := s.viewerFiles.PrecheckCfastaRequest(r, r.URL.Path); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	lib, _, herr := s.resolveViewerLibraries(r.Context(), r)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	if herr := s.viewerFiles.ServeCfastaSlice(w, r, r.URL.Path, lib.Roots, lib.Key); herr != nil {
+		writeHTTPError(w, herr, false)
+	}
+}
+
 func (s *Server) handleViewerRemoteData(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if herr := s.requireNetworkChoice("external"); herr != nil {
 		writeHTTPError(w, herr, false)

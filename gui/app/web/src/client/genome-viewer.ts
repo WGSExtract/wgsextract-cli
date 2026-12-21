@@ -9,14 +9,27 @@ import { validatedBedGraphTrack, type ViewerTrackConfig } from "../../../shared/
 import { viewerGeneLookup, viewerNavigationLocus, type ViewerGene } from "../../../shared/viewer-genes.js";
 import { viewerCytobandSource } from "../../../shared/viewer-cytobands.js";
 import { bindRemoteViewer, remoteViewerForm } from "./genome-viewer-remote-form.js";
+import { createCfastaTrack } from "./genome-viewer-cfasta.js";
 
 interface IgvChromAlias {
     aliasRecordCache?: Map<string, Record<string, string>>;
 }
 
 interface IgvBrowser {
-    genome: { cytobandSource?: ReturnType<typeof viewerCytobandSource>; chromAlias?: IgvChromAlias };
-    trackViews?: { track?: IgvLocalTrack; setTrackHeight?(height: number): void }[];
+    root?: HTMLElement;
+    genome: {
+        cytobandSource?: ReturnType<typeof viewerCytobandSource>;
+        chromAlias?: IgvChromAlias;
+        getSequence?(chr: string, start: number, end: number): Promise<string | undefined>;
+    };
+    trackViews?: {
+        track?: IgvLocalTrack & { height?: number; maxHeight?: number; autoHeight?: boolean };
+        outerScroll?: HTMLElement;
+        viewports?: { viewportElement?: HTMLElement }[];
+        setTrackHeight?(height: number, force?: boolean): void;
+    }[];
+    addTrack?(track: IgvLocalTrack & Record<string, unknown>): Promise<IgvLocalTrack | undefined>;
+    updateViews?(): Promise<void>;
     loadTrack(track: ViewerTrackConfig<File | string>
         | { name: string; type: "annotation"; features: ViewerGene[]; searchable: false }
         | { name: string; type: "annotation"; format: "bed"; url: string; indexURL: string; indexed: true; headers?: Record<string, string>; displayMode: "EXPANDED"; searchable: false }): Promise<IgvLocalTrack | undefined>;
@@ -86,6 +99,7 @@ try {
     document.title = `${text("title")} · WGS Extract`;
     const annotationNotices = `
       <div class="viewer-notices-row">
+        <div data-viewer-resources class="viewer-resource-bar" hidden></div>
         <p data-gene-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
         <p data-rsid-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
         <p data-cytoband-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
@@ -97,6 +111,7 @@ try {
         <p class="viewer-privacy">${escapeHTML(text("privacy"))}</p>
         ${fromNext ? '<p data-viewer-update-error class="inline-error" role="alert" hidden></p>' : ""}
       </header>`}
+      ${labels.selectionLabel ? `<p class="viewer-selection-banner" data-viewer-selection>${escapeHTML(labels.selectionLabel)}</p>` : ""}
       <p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>
       ${scoped ? "" : annotationNotices}
       <form data-locus class="viewer-navigation" hidden>
@@ -203,11 +218,43 @@ function bindManualForms(root: HTMLElement, labels: Awaited<ReturnType<typeof ge
         event.preventDefault();
         void openFiles(filesForm, navigation, host);
     });
+    root.addEventListener("click", (event) => {
+        const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-viewer-install]") : null;
+        if (!button || button.disabled) return;
+        const resource = button.dataset.viewerInstall ?? "";
+        const build = button.dataset.viewerBuild ?? "";
+        if (!resource) return;
+        const pills = [...root.querySelectorAll<HTMLButtonElement>("[data-viewer-install]")];
+        const prevLabel = button.textContent ?? "";
+        pills.forEach((pill) => { pill.disabled = true; });
+        button.textContent = `Installing ${prevLabel.replace(/^Missing\s+/i, "")}…`;
+        status("loading");
+        void requestViewerInstall(resource, build).then((res) => {
+            if (!res.ok) {
+                pills.forEach((pill) => { pill.disabled = false; });
+                button.textContent = prevLabel;
+                const el = required<HTMLElement>("[data-viewer-status]");
+                el.textContent = res.error || "Could not install resource.";
+                el.classList.add("inline-error");
+                el.setAttribute("role", "alert");
+                return;
+            }
+            const currentLocus = navigation.querySelector<HTMLInputElement>('[name="locus"]')?.value.trim();
+            if (currentLocus) {
+                const libLocus = libraryForm.querySelector<HTMLInputElement>('[name="locus"]');
+                if (libLocus) libLocus.value = currentLocus;
+            }
+            void openLibrary(libraryForm, navigation, host, Boolean(labels.extraTracks?.length));
+        });
+    });
     if (labels.inputPath) {
         required<HTMLInputElement>('[name="library-path"]').value = labels.inputPath;
+        if (labels.extraTracks?.length) {
+            required<HTMLTextAreaElement>('[data-library] [name="extra-tracks"]').value = labels.extraTracks.join("\n");
+        }
         required<HTMLInputElement>('[data-library] [name="locus"]').value = labels.locus ?? "";
         requiredBuild = labels.build ?? "";
-        void openLibrary(libraryForm, navigation, host);
+        void openLibrary(libraryForm, navigation, host, Boolean(labels.extraTracks?.length));
     }
 }
 
@@ -221,6 +268,26 @@ function bindNextUpdateMenu(problem: HTMLElement) {
             problem.textContent = String(error);
             problem.hidden = false;
         });
+    });
+}
+
+function requestViewerInstall(resource: string, build: string): Promise<{ ok: boolean; error?: string }> {
+    if (window.parent === window) {
+        return Promise.resolve({ ok: false, error: "Install from the Reference Data page." });
+    }
+    const requestID = `viewer-install-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    return new Promise((resolve) => {
+        const onMessage = (event: MessageEvent) => {
+            if (event.origin !== location.origin || event.source !== window.parent
+                || event.data?.type !== "genomeViewerInstallResult" || event.data.requestID !== requestID) {
+                return;
+            }
+            window.removeEventListener("message", onMessage);
+            const res = event.data.result as { ok?: boolean; error?: string } | undefined;
+            resolve({ ok: Boolean(res?.ok), ...(typeof res?.error === "string" ? { error: res.error } : {}) });
+        };
+        window.addEventListener("message", onMessage);
+        window.parent.postMessage({ type: "genomeViewerInstallResource", requestID, resource, build }, location.origin);
     });
 }
 
@@ -258,19 +325,29 @@ async function openFiles(form: HTMLFormElement, navigation: HTMLFormElement, hos
     }
 }
 
-async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, host: HTMLElement) {
+async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, host: HTMLElement, autoExtraTracks = false) {
     setBusy(true);
     dispose();
     navigation.hidden = true;
     host.hidden = true;
     status("loading");
     try {
-        const result = await requestLibraryViewer(
-            required<HTMLInputElement>('[name="library-path"]').value,
-            form.querySelector<HTMLInputElement>('[name="locus"]')?.value ?? "",
-            (form.querySelector<HTMLTextAreaElement>('[name="extra-tracks"]')?.value ?? "").split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
-            requiredBuild,
-        );
+        const primaryPath = required<HTMLInputElement>('[name="library-path"]').value;
+        const requestedLocus = form.querySelector<HTMLInputElement>('[name="locus"]')?.value ?? "";
+        let extraTracks = (form.querySelector<HTMLTextAreaElement>('[name="extra-tracks"]')?.value ?? "")
+            .split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+        let result = await requestLibraryViewer(primaryPath, requestedLocus, extraTracks, requiredBuild);
+        // When extra tracks were auto-preselected from a library entry, skip any unindexed/unsupported extra track
+        // rather than blocking the primary track from opening.
+        while (autoExtraTracks && "problem" in result && result.problem.startsWith("track") && extraTracks.length > 0) {
+            const badName = (result.fileName ?? "").toLowerCase();
+            const filtered = badName
+                ? extraTracks.filter((item) => !item.toLowerCase().endsWith(badName) && !`${item.toLowerCase()}.fai`.endsWith(badName) && !`${item.toLowerCase()}.gzi`.endsWith(badName))
+                : [];
+            extraTracks = filtered.length < extraTracks.length ? filtered : [];
+            required<HTMLTextAreaElement>('[data-library] [name="extra-tracks"]').value = extraTracks.join("\n");
+            result = await requestLibraryViewer(primaryPath, requestedLocus, extraTracks, requiredBuild);
+        }
         if ("problem" in result) {
             status(result.problem, true, result.fileName ?? "");
             return;
@@ -343,17 +420,56 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             else el.removeAttribute("title");
             el.hidden = false;
         };
+        const geneNotices = (files.genes?.notices ?? [])
+            .map((notice) => text(notice.code).replace("%{file}", notice.fileName));
+        const transcriptNotices = (files.transcripts?.notices ?? [])
+            .map((notice) => text(notice.code).replace("%{file}", notice.fileName).replace("%{command}", notice.command));
+        const rsidNotices = (files.rsids?.notices ?? [])
+            .map((notice) => text(notice.code).replaceAll("%{file}", notice.fileName).replaceAll("%{build}", notice.build));
+        const cytobandNotices = (files.cytobands?.notices ?? [])
+            .map((notice) => text(notice.code).replace("%{file}", notice.fileName).replace("%{command}", notice.command));
+        const inferredBuild = files.rsids?.notices?.find((n) => n.build)?.build
+            || (requiredBuild === "hg19" || requiredBuild === "hg38" ? requiredBuild : "");
+        const resourceBar = root?.querySelector<HTMLElement>("[data-viewer-resources]");
         const geneStatus = required<HTMLElement>("[data-gene-status]");
-        setCompactNotice(geneStatus, [...(files.genes?.notices ?? []).map((notice) => ({ ...notice, command: "" })), ...files.transcripts?.notices ?? []]
-            .map((notice) => text(notice.code).replace("%{file}", notice.fileName).replace("%{command}", notice.command)));
         const rsidStatus = required<HTMLElement>("[data-rsid-status]");
-        setCompactNotice(rsidStatus, (files.rsids?.notices ?? []).map((notice) => text(notice.code)
-            .replaceAll("%{file}", notice.fileName).replaceAll("%{build}", notice.build)));
         const cytobandStatus = required<HTMLElement>("[data-cytoband-status]");
-        setCompactNotice(cytobandStatus, (files.cytobands?.notices ?? []).map((notice) => text(notice.code)
-            .replace("%{file}", notice.fileName).replace("%{command}", notice.command)));
+        const isLocalLibrary = Boolean(sessionID);
+        if (resourceBar && isLocalLibrary) {
+            geneStatus.hidden = true;
+            rsidStatus.hidden = true;
+            cytobandStatus.hidden = true;
+            const genesInstalled = (files.genes?.features?.length ?? 0) > 0;
+            const transcriptsInstalled = typeof files.transcripts?.url === "string";
+            const rsidsInstalled = Boolean(files.rsids?.available);
+            const cytobandsInstalled = (files.cytobands?.features?.length ?? 0) > 0;
+            const pill = (resource: string, name: string, installed: boolean, tooltipText: string) => {
+                if (installed) {
+                    return `<button type="button" class="viewer-resource-pill installed" aria-disabled="true" data-tip="${escapeAttribute(tooltipText)}" title="${escapeAttribute(tooltipText)}">Installed ${escapeHTML(name)}</button>`;
+                }
+                const firstSentence = tooltipText.split(/(?<=\.)\s+/)[0]?.trim() ?? "";
+                const prefix = firstSentence ? `${firstSentence} ` : `${name} is not installed. `;
+                const tip = `${prefix}Click this button to install and reload now, or download it via Reference Data and reload the page.`;
+                return `<button type="button" class="viewer-resource-pill missing" data-viewer-install="${escapeAttribute(resource)}" data-viewer-build="${escapeAttribute(inferredBuild)}" data-tip="${escapeAttribute(tip)}" title="${escapeAttribute(tip)}">Missing ${escapeHTML(name)}</button>`;
+            };
+            resourceBar.innerHTML = [
+                pill("gene-map", "Gene Map", genesInstalled, genesInstalled ? "RefSeq gene spans installed." : geneNotices.join(" ")),
+                pill("transcripts", "Transcripts", transcriptsInstalled, transcriptsInstalled ? "RefSeq transcripts installed." : transcriptNotices.join(" ")),
+                pill("dbsnp", "dbSNP rsIDs", rsidsInstalled, rsidsInstalled ? "Offline dbSNP rsID search installed." : rsidNotices.join(" ")),
+                pill("cytobands", "Cytobands", cytobandsInstalled, cytobandsInstalled ? "Chromosome cytobands installed." : cytobandNotices.join(" ")),
+            ].join("");
+            resourceBar.hidden = false;
+        } else {
+            if (resourceBar) {
+                resourceBar.innerHTML = "";
+                resourceBar.hidden = true;
+            }
+            setCompactNotice(geneStatus, [...geneNotices, ...transcriptNotices]);
+            setCompactNotice(rsidStatus, rsidNotices);
+            setCompactNotice(cytobandStatus, cytobandNotices);
+        }
         const notices = root?.querySelector<HTMLElement>("[data-viewer-notices]");
-        if (notices) notices.hidden = geneStatus.hidden && rsidStatus.hidden && cytobandStatus.hidden;
+        if (notices) notices.hidden = (resourceBar?.hidden ?? true) && geneStatus.hidden && rsidStatus.hidden && cytobandStatus.hidden;
         const cytobands = files.cytobands?.features ?? [];
         browser = await window.igv.createBrowser(host, {
             ...files,
@@ -377,6 +493,16 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             throw new ViewerFileError("locusNotFound");
         }
         const loadLocalTrack = async (track: LocalViewerFiles<File | string>["tracks"][number], fixed = false) => {
+            if (track.type === "cfasta") {
+                if (!browser?.addTrack) {
+                    throw new Error("Track could not be loaded.");
+                }
+                const custom = createCfastaTrack(browser, track, !fixed);
+                await browser.addTrack(custom);
+                await browser.updateViews?.();
+                disablePopupLookups(custom);
+                return custom;
+            }
             const config = validatedBedGraphTrack(track, (error) => {
                 trackProblem = error;
                 status(error.code, true, error.fileName);
@@ -449,16 +575,26 @@ async function goToLocus(value: string) {
         const raw = value.trim();
         let locus: string;
         if (/^rs\d+$/i.test(raw) && activeSessionID) {
-            if (!rsidSearchAvailable) {
-                throw new ViewerFileError("rsidSearchUnavailable");
-            }
             const found = await lookupLibraryRsid(activeSessionID, raw);
             if ("problem" in found) {
                 throw new ViewerFileError(found.problem);
             }
             locus = found.locus;
         } else {
-            locus = viewerNavigationLocus(raw, geneLookup);
+            try {
+                locus = viewerNavigationLocus(raw, geneLookup);
+            } catch (navErr) {
+                if (activeSessionID && /^[A-Za-z][A-Za-z0-9_.:-]{1,63}$/.test(raw)) {
+                    const found = await lookupLibraryRsid(activeSessionID, raw);
+                    if (!("problem" in found)) {
+                        locus = found.locus;
+                    } else {
+                        throw navErr;
+                    }
+                } else {
+                    throw navErr;
+                }
+            }
         }
         if (!await browser?.search(locus)) {
             throw new ViewerFileError("locusNotFound");
@@ -541,16 +677,32 @@ function bindViewerHeightResize(host: HTMLElement, activeBrowser: IgvBrowser, pr
         const views = activeBrowser.trackViews ?? [];
         const primaryView = primary ? views.find((view) => view.track === primary) : views[views.length - 1];
         if (!primaryView?.setTrackHeight) return;
-        const otherChrome = Math.max(140, host.getBoundingClientRect().height - (host.querySelector<HTMLElement>(".igv-track-div")?.getBoundingClientRect().height ?? 300));
-        const target = Math.max(240, available - otherChrome);
-        primaryView.setTrackHeight(target);
+        const primaryType = (primaryView.track as { type?: string } | undefined)?.type;
+        if (primaryType !== "alignment") return;
+        const primaryHeight = primaryView.viewports?.[0]?.viewportElement?.getBoundingClientRect().height
+            || primaryView.outerScroll?.getBoundingClientRect().height
+            || primaryView.track?.height
+            || 300;
+        const contentEl = activeBrowser.root ?? host.shadowRoot?.querySelector<HTMLElement>(".igv-container");
+        const contentHeight = contentEl?.getBoundingClientRect().height ?? 0;
+        const otherChrome = contentHeight > primaryHeight
+            ? Math.ceil(contentHeight - primaryHeight)
+            : 160;
+        const target = Math.max(240, available - otherChrome - 8);
+        if (primaryView.track) {
+            primaryView.track.autoHeight = false;
+            primaryView.track.maxHeight = Math.max(target, primaryView.track.maxHeight ?? 0);
+        }
+        primaryView.setTrackHeight(target, true);
     };
     const schedule = () => {
         if (!raf) raf = requestAnimationFrame(apply);
     };
     schedule();
+    const initialTimer = window.setTimeout(schedule, 200);
     window.addEventListener("resize", schedule);
     return () => {
+        window.clearTimeout(initialTimer);
         if (raf) cancelAnimationFrame(raf);
         window.removeEventListener("resize", schedule);
     };

@@ -41,7 +41,7 @@ from .transport import (
 
 _LIBRARY_LIMITS = load_default_policy().limits.library
 FileKind = Literal[
-    "BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "hFASTA", "unknown"
+    "BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "cFASTA", "hFASTA", "unknown"
 ]
 MAX_WORKSPACE_BYTES = _LIBRARY_LIMITS.max_workspace_bytes
 _SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz", ".zip")
@@ -52,7 +52,7 @@ _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
     ("VCF", (".vcf", ".vcf.gz", ".vcf.bgz")),
     ("FASTQ", (".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz")),
     ("RAW", (".raw", ".raw.gz")),
-    ("dFASTA", (".dfna", ".dfna.gz", ".dfna.bgz")),
+    ("cFASTA", (".cfa", ".cfa.gz", ".cfa.bgz", ".bfa", ".bfa.gz", ".bfa.bgz")),
     ("hFASTA", (".hfna", ".hfna.gz", ".hfna.bgz")),
 )
 

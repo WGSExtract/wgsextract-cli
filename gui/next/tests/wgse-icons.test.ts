@@ -75,7 +75,7 @@ test("#2780: Classic file-type icons share Next geometry but retain their separa
   }
 });
 
-test("fileTagIcon maps genome, variant, microarray, dFASTA, hFASTA, and FASTQ tags", () => {
+test("fileTagIcon maps genome, variant, microarray, cFASTA, hFASTA, and FASTQ tags", () => {
   assert.equal(fileTagIcon("BAM"), "genome");
   assert.equal(fileTagIcon("cram"), "genome");
   assert.equal(fileTagIcon("VCF"), "vcf");
@@ -83,15 +83,15 @@ test("fileTagIcon maps genome, variant, microarray, dFASTA, hFASTA, and FASTQ ta
   assert.equal(fileTagIcon("BCF"), "vcf");
   assert.equal(fileTagIcon("RAW"), "microarray");
   assert.equal(fileTagIcon("KIT"), "microarray");
-  assert.equal(fileTagIcon("dFASTA"), "dfasta");
+  assert.equal(fileTagIcon("cFASTA"), "cfasta");
   assert.equal(fileTagIcon("hFASTA"), "hfasta");
   assert.equal(fileTagIcon("HFASTA"), "hfasta");
   assert.equal(fileTagIcon("HFNA"), "hfasta");
   assert.equal(fileTagIcon(" hfna "), "hfasta");
-  assert.equal(fileTagIcon("DFNA"), "dfasta");
+  assert.equal(fileTagIcon("CFA"), "cfasta");
   assert.notDeepEqual(
     parseWgseSvg(readFileSync(`${svgDir}hfasta.svg`, "utf8")),
-    parseWgseSvg(readFileSync(`${svgDir}dfasta.svg`, "utf8"))
+    parseWgseSvg(readFileSync(`${svgDir}cfasta.svg`, "utf8"))
   );
   assert.equal(fileTagIcon("FASTQ"), "fastq");
   assert.equal(fileTagIcon("fastq"), "fastq");
@@ -109,7 +109,7 @@ test("tool icon mappings cover real catalog entries and finalized icon names", (
     ["coverage", "coverage"],
     ["coverage-sample", "coverage"],
     ["microarray", "microarray"],
-    ["diploid-consensus", "dfasta"],
+    ["consensus-fasta", "cfasta"],
     ["y-chromosome", "y-chromosome"],
     ["mtdna", "mtdna"],
     ["y-haplogroup", "haplogroup"],

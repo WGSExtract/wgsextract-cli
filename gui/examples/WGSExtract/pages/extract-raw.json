@@ -3,7 +3,9 @@
   "title": "pages.extract-raw.title",
   "summary": "pages.extract-raw.summary",
   "headerTitle": "pages.extract-raw.header",
-  "sidebarGroup": "sidebar.groups.raw",
+  "sidebarGroup": "sidebar.groups.fileTypes",
+  "tabGroup": "raw",
+  "tabGroupTitle": "sidebar.groups.raw",
   "showWhenEmpty": true,
   "iconName": "microarray",
   "textIcon": "▦",
@@ -240,43 +242,43 @@
       ]
     },
     {
-      "id": "diploid-fasta",
-      "title": "sections.cli.dfna-to-gvcf.title",
-      "subtitle": "sections.cli.dfna-to-gvcf.subtitle",
+      "id": "consensus-fasta",
+      "title": "sections.cli.cfa-to-gvcf.title",
+      "subtitle": "sections.cli.cfa-to-gvcf.subtitle",
       "iconName": "fasta",
       "textIcon": "🧬",
       "advancedOnly": true,
       "controls": [
         {
-          "id": "dfna_fasta_input",
-          "label": "controls.cli.dfna_fasta_input.label",
+          "id": "cfa_fasta_input",
+          "label": "controls.cli.cfa_fasta_input.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfna_fasta_input.tooltip",
+          "tooltip": "controls.cli.cfa_fasta_input.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "dfna_ref",
-          "label": "controls.cli.dfna_ref.label",
+          "id": "cfa_ref",
+          "label": "controls.cli.cfa_ref.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{reference_genome_library}}",
-          "tooltip": "controls.cli.dfna_ref.tooltip",
+          "tooltip": "controls.cli.cfa_ref.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "dfna_region",
-          "label": "controls.cli.dfna_region.label",
+          "id": "cfa_region",
+          "label": "controls.cli.cfa_region.label",
           "kind": "text",
-          "tooltip": "controls.cli.dfna_region.tooltip",
+          "tooltip": "controls.cli.cfa_region.tooltip",
           "advancedOnly": true
         },
         {
-          "id": "dfna_haploid_contigs",
-          "label": "controls.cli.dfna_haploid_contigs.label",
+          "id": "cfa_haploid_contigs",
+          "label": "controls.cli.cfa_haploid_contigs.label",
           "kind": "text",
-          "tooltip": "controls.cli.dfna_haploid_contigs.tooltip",
+          "tooltip": "controls.cli.cfa_haploid_contigs.tooltip",
           "advancedOnly": true
         }
       ],
@@ -294,20 +296,20 @@
               "consensus",
               "to-gvcf",
               "--input",
-              "{{dfna_fasta_input}}"
+              "{{cfa_fasta_input}}"
             ],
             "optionalArguments": [
               [
                 "--ref",
-                "{{dfna_ref}}"
+                "{{cfa_ref}}"
               ],
               [
                 "--region",
-                "{{dfna_region}}"
+                "{{cfa_region}}"
               ],
               [
                 "--haploid-contigs",
-                "{{dfna_haploid_contigs}}"
+                "{{cfa_haploid_contigs}}"
               ],
               [
                 "--outdir",
@@ -319,60 +321,60 @@
       ]
     },
     {
-      "id": "dfasta-phase",
-      "title": "sections.cli.dfasta-phase.title",
-      "subtitle": "sections.cli.dfasta-phase.subtitle",
+      "id": "cfasta-phase",
+      "title": "sections.cli.cfasta-phase.title",
+      "subtitle": "sections.cli.cfasta-phase.subtitle",
       "iconName": "fasta",
       "textIcon": "🧬",
       "advancedOnly": true,
       "controls": [
         {
-          "id": "dfna_phase_child",
-          "label": "controls.cli.dfna_phase_child.label",
+          "id": "cfa_phase_child",
+          "label": "controls.cli.cfa_phase_child.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfna_phase_child.tooltip"
+          "tooltip": "controls.cli.cfa_phase_child.tooltip"
         },
         {
-          "id": "dfna_phase_mother",
-          "label": "controls.cli.dfna_phase_mother.label",
+          "id": "cfa_phase_mother",
+          "label": "controls.cli.cfa_phase_mother.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfna_phase_mother.tooltip"
+          "tooltip": "controls.cli.cfa_phase_mother.tooltip"
         },
         {
-          "id": "dfna_phase_father",
-          "label": "controls.cli.dfna_phase_father.label",
+          "id": "cfa_phase_father",
+          "label": "controls.cli.cfa_phase_father.label",
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfna_phase_father.tooltip"
+          "tooltip": "controls.cli.cfa_phase_father.tooltip"
         },
         {
-          "id": "dfna_phase_unphased",
-          "label": "controls.cli.dfna_phase_unphased.label",
+          "id": "cfa_phase_unphased",
+          "label": "controls.cli.cfa_phase_unphased.label",
           "kind": "dropdown",
           "value": "iupac",
-          "tooltip": "controls.cli.dfna_phase_unphased.tooltip",
+          "tooltip": "controls.cli.cfa_phase_unphased.tooltip",
           "options": [
             {
               "id": "iupac",
-              "title": "options.cli.dfna_phase_unphased.iupac.title",
+              "title": "options.cli.cfa_phase_unphased.iupac.title",
               "selected": true
             },
             {
               "id": "n",
-              "title": "options.cli.dfna_phase_unphased.n.title"
+              "title": "options.cli.cfa_phase_unphased.n.title"
             }
           ]
         },
         {
-          "id": "dfna_phase_region",
-          "label": "controls.cli.dfna_phase_region.label",
+          "id": "cfa_phase_region",
+          "label": "controls.cli.cfa_phase_region.label",
           "kind": "text",
-          "tooltip": "controls.cli.dfna_phase_region.tooltip",
+          "tooltip": "controls.cli.cfa_phase_region.tooltip",
           "advancedOnly": true
         }
       ],
@@ -389,24 +391,24 @@
               "consensus",
               "phase",
               "--input",
-              "{{dfna_phase_child}}"
+              "{{cfa_phase_child}}"
             ],
             "optionalArguments": [
               [
                 "--mother",
-                "{{dfna_phase_mother}}"
+                "{{cfa_phase_mother}}"
               ],
               [
                 "--father",
-                "{{dfna_phase_father}}"
+                "{{cfa_phase_father}}"
               ],
               [
                 "--unphased",
-                "{{dfna_phase_unphased}}"
+                "{{cfa_phase_unphased}}"
               ],
               [
                 "--region",
-                "{{dfna_phase_region}}"
+                "{{cfa_phase_region}}"
               ],
               [
                 "--outdir",

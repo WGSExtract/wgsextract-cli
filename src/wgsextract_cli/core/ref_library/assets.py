@@ -815,8 +815,8 @@ def input_stem(path: PathInput) -> str:
     for extension in (
         ".vcf.gz",
         ".vcf.bgz",
-        ".dfna.gz",
-        ".dfna.bgz",
+        ".cfa.gz",
+        ".cfa.bgz",
         ".fasta.gz",
         ".fna.gz",
         ".fa.gz",
@@ -826,7 +826,7 @@ def input_stem(path: PathInput) -> str:
         ".cram",
         ".vcf",
         ".bcf",
-        ".dfna",
+        ".cfa",
     ):
         if name.lower().endswith(extension):
             return name[: -len(extension)]

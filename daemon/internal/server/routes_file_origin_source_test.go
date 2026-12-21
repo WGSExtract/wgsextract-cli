@@ -305,7 +305,7 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 	fq2Orig := []byte("r2-fastq-bytes")
 	fastqcHTMLOrig := []byte("<html>fastqc</html>")
 	vcfStatsOrig := []byte("SN\t0\tnumber of records:\t100\n")
-	dfastaOrig := []byte(">chr1\nACGT\n")
+	cfastaOrig := []byte(">chr1\nACGT\n")
 
 	fq1Path, fq1Rec, _ := writeTrackedFile("sample_R1.fastq.gz", fq1Orig)
 	fq1Rec["kind"] = "fastq"
@@ -317,9 +317,9 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 	vcfRec["kind"] = "vcf"
 	vcfStatsPath, vcfStatsRec, vcfStatsMtime := writeTrackedFile("sample.vcf.stats.txt", vcfStatsOrig)
 
-	dfastaPath, dfastaRec, dfastaMtime := writeTrackedFile("sample.dfna.gz", dfastaOrig)
-	dfastaRec["kind"] = "dfasta"
-	dfastaHTMLPath, dfastaHTMLRec, dfastaHTMLMtime := writeTrackedFile("sample_dfasta_info.html", []byte("<html>dfasta</html>"))
+	cfastaPath, cfastaRec, cfastaMtime := writeTrackedFile("sample.cfa.gz", cfastaOrig)
+	cfastaRec["kind"] = "cfasta"
+	cfastaHTMLPath, cfastaHTMLRec, cfastaHTMLMtime := writeTrackedFile("sample_cfasta_info.html", []byte("<html>cfasta</html>"))
 
 	var mu sync.Mutex
 	resultsByTag := map[string]map[string]any{
@@ -352,15 +352,15 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 		},
 		"raw_info_fast": {
 			"schema": "wgsextract.result/1", "command": "inspect", "status": "ok", "exit_code": 0,
-			"inputs":  []any{dfastaRec},
+			"inputs":  []any{cfastaRec},
 			"outputs": []any{},
 			"details": map[string]any{"build": "GRCh38", "index_state": "indexed"},
 			"metrics": map[string]any{"contig_count": 25, "total_bases": 3088269832, "build": "GRCh38"},
 		},
 		"raw_info_detailed": {
 			"schema": "wgsextract.result/1", "command": "inspect", "status": "ok", "exit_code": 0,
-			"inputs":  []any{dfastaRec},
-			"outputs": []any{dfastaHTMLRec},
+			"inputs":  []any{cfastaRec},
+			"outputs": []any{cfastaHTMLRec},
 			"details": map[string]any{"build": "GRCh38", "index_state": "indexed"},
 			"metrics": map[string]any{"contig_count": 25, "total_bases": 3088269832, "build": "GRCh38"},
 		},
@@ -499,21 +499,21 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 		t.Fatalf("expected same-length/same-mtime qc/vcf output change to invalidate lookup via WGSEFP1, got %v", got)
 	}
 
-	// 3. Outputless inspect (detailed: false) on dFASTA succeeds; detailed inspect verifies its HTML output; modifying dFASTA invalidates both.
-	rawFastID := submitAndWait("inspect", map[string]any{"input": dfastaPath, "detailed": false, "_tag": "raw_info_fast"})
-	if got := queryOps(dfastaPath); got["inspect"] != rawFastID {
+	// 3. Outputless inspect (detailed: false) on cFASTA succeeds; detailed inspect verifies its HTML output; modifying cFASTA invalidates both.
+	rawFastID := submitAndWait("inspect", map[string]any{"input": cfastaPath, "detailed": false, "_tag": "raw_info_fast"})
+	if got := queryOps(cfastaPath); got["inspect"] != rawFastID {
 		t.Fatalf("expected outputless inspect=%s, got %v", rawFastID, got)
 	}
-	rawDetailedID := submitAndWait("inspect", map[string]any{"input": dfastaPath, "detailed": true, "_tag": "raw_info_detailed"})
-	if got := queryOps(dfastaPath); got["inspect"] != rawDetailedID {
+	rawDetailedID := submitAndWait("inspect", map[string]any{"input": cfastaPath, "detailed": true, "_tag": "raw_info_detailed"})
+	if got := queryOps(cfastaPath); got["inspect"] != rawDetailedID {
 		t.Fatalf("expected detailed inspect=%s, got %v", rawDetailedID, got)
 	}
-	overwriteSameLenAndMtime(dfastaHTMLPath, []byte("<html>dfasta</html>"), []byte("<html>TAMPER</html>"), dfastaHTMLMtime)
-	if got := queryOps(dfastaPath); got["inspect"] != rawFastID {
+	overwriteSameLenAndMtime(cfastaHTMLPath, []byte("<html>cfasta</html>"), []byte("<html>TAMPER</html>"), cfastaHTMLMtime)
+	if got := queryOps(cfastaPath); got["inspect"] != rawFastID {
 		t.Fatalf("expected same-length/same-mtime detailed HTML tamper to fall back to intact outputless inspect=%s, got %v", rawFastID, got)
 	}
-	overwriteSameLenAndMtime(dfastaPath, dfastaOrig, []byte(">chr1\nTTTT\n"), dfastaMtime)
-	if got := queryOps(dfastaPath); got["inspect"] != "" {
-		t.Fatalf("expected same-length/same-mtime dFASTA byte change to invalidate all inspect receipts via WGSEFP1, got %v", got)
+	overwriteSameLenAndMtime(cfastaPath, cfastaOrig, []byte(">chr1\nTTTT\n"), cfastaMtime)
+	if got := queryOps(cfastaPath); got["inspect"] != "" {
+		t.Fatalf("expected same-length/same-mtime cFASTA byte change to invalidate all inspect receipts via WGSEFP1, got %v", got)
 	}
 }

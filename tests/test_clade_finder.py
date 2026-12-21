@@ -116,7 +116,7 @@ def test_immediate_child_stop_reasons(small_tree, children, reason):
 def test_analyze_engines_share_evidence_and_leave_default_bytes_unchanged(
     tmp_path, native_tables
 ):
-    source = tmp_path / "sample.dfna"
+    source = tmp_path / "sample.cfa"
     sequence = list("N" * 180)
     for pos, base in [
         (100, "G"),
@@ -185,7 +185,7 @@ def test_cli_clade_finder_output_contract(tmp_path, terminal):
     tree.write_text(json.dumps({Tree.ROOT_KEY: ["R"], "R": []}))
     panel = tmp_path / "positions.txt"
     panel.write_text("Y\tM1\tR\t1\tA>G\tA\tG\nY\tM2\tR\t2\tA>G\tA\tG\n")
-    source = tmp_path / "sample.dfna"
+    source = tmp_path / "sample.cfa"
     source.write_text(">chrY\n" + terminal + "\n")
     output = tmp_path / "results"
     result = CommandResult(command="lineage y")
@@ -289,7 +289,7 @@ def test_cli_clade_finder_tree_links_use_terminal_marker(
 ):
     from tests.cli_helpers import run_wgsextract
 
-    source = tmp_path / "sample.dfna"
+    source = tmp_path / "sample.cfa"
     source.write_text(">chrY\n" + "N" * 129 + "G" + "N" * 50 + "\n")
     result = CommandResult(command="lineage y")
     with collecting(result):
