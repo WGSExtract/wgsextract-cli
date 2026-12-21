@@ -610,7 +610,7 @@ for (const failure of [408, 429, 503, "network"] as const) {
   });
 }
 
-test("#2785: watchJob caps transient retry delays and attempts even with fresh snapshots", async (t) => {
+test("#2785: watchJob caps transient retries and checks again on the next complete snapshot", async (t) => {
   const { createJobsStore } = await loadCompiledJobsStore();
   const timers = installFakeTimers(t);
   let lookups = 0;
@@ -619,7 +619,9 @@ test("#2785: watchJob caps transient retry delays and attempts even with fresh s
     makeFakeApi({
       get() {
         lookups += 1;
-        return Promise.reject(new Error("offline"));
+        return Promise.reject(
+          lookups <= 6 ? new Error("offline") : new JobRequestError(404, "not_found", undefined, "gone")
+        );
       },
     })
   );
@@ -644,10 +646,17 @@ test("#2785: watchJob caps transient retry delays and attempts even with fresh s
     assert.equal(timers.fireByDelay(delay), true);
     await timers.flushMicrotasks();
   }
-  await store.refresh();
-  await timers.flushMicrotasks();
   assert.equal(lookups, 6, "initial lookup plus five retries");
   assert.equal(stops, 0, "transient failure never means the job vanished");
+  assert.deepEqual(timers.entries(), []);
+  await store.refresh();
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 7, "the next complete snapshot starts exactly one lookup after the retry cap");
+  assert.equal(stops, 1, "a recovered daemon's 404 stops the watcher");
+  await store.refresh();
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 7, "stopped watchers do not check again");
+  assert.equal(stops, 1, "onStopped runs only once");
   assert.deepEqual(timers.entries(), []);
 });
 
@@ -693,6 +702,68 @@ test("#2785: watchJob pauses missing-job retries while hidden and resumes when v
   unsubscribe();
   document.dispatchEvent(new Event("visibilitychange"));
   assert.deepEqual(timers.entries(), [], "unsubscribe removes timer and visibility listener");
+});
+
+test("#2785: watchJob cancels the visibility retry when a focus snapshot starts a lookup", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const document = Object.assign(new EventTarget(), { hidden: true });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: document });
+  t.after(() => {
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  });
+  let lookups = 0;
+  let stops = 0;
+  let rejectLookup: ((error: Error) => void) | undefined;
+  const store = createJobsStore(
+    makeFakeApi({
+      get() {
+        lookups += 1;
+        return new Promise((_resolve, reject) => {
+          rejectLookup = reject;
+        });
+      },
+      followGlobal(_signal, _update, onOpen) {
+        onOpen?.();
+        return new Promise(() => {});
+      },
+    })
+  );
+  t.after(() => store.dispose());
+  store.start();
+  await timers.flushMicrotasks();
+  store.watchJob(
+    "missing",
+    () => {},
+    () => {},
+    () => {
+      stops += 1;
+    }
+  );
+  assert.equal(lookups, 0, "hidden watchers defer their initial lookup");
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(
+    timers
+      .entries()
+      .map(({ delay }) => delay)
+      .sort((a, b) => a - b),
+    [100, 250],
+    "becoming visible schedules the store's focus refresh and the watcher's retry"
+  );
+  assert.equal(timers.fireByDelay(100), true);
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 1, "the focus snapshot starts the lookup");
+  assert.equal(timers.fireByDelay(250), false, "the focus lookup cancels the pending visibility retry");
+  await timers.flushMicrotasks();
+  assert.equal(lookups, 1, "no second lookup starts while the first is in flight");
+  assert.ok(rejectLookup);
+  rejectLookup(new JobRequestError(404, "not_found", undefined, "gone"));
+  await timers.flushMicrotasks();
+  assert.equal(stops, 1);
+  assert.deepEqual(timers.entries(), []);
 });
 
 for (const action of ["unsubscribe", "completion", "dispose"] as const) {

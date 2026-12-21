@@ -639,6 +639,7 @@ export function createJobsStore(api: JobsApi) {
           retryPending = true;
           return;
         }
+        cancelRetry();
         checkedMissing = true;
         void api
           .get(id, scope.signal)
@@ -655,6 +656,9 @@ export function createJobsStore(api: JobsApi) {
               if (failures <= MISSING_JOB_MAX_RETRIES) {
                 retryPending = true;
                 scheduleRetry();
+              } else {
+                checkedMissing = false;
+                failures = 0;
               }
             }
           });
