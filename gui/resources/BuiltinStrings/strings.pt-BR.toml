@@ -6760,7 +6760,6 @@
 "next.ui.tools.jobReceipt.no-summary-facts-reported" = "Não foram comunicados factos sumários."  # i18n-source-hash:b876fca9
 "next.ui.tools.jobReceipt.reading-job-status" = "A ler o estado da tarefa..."  # i18n-source-hash:e0329b7b
 "next.ui.tools.jobReceipt.refresh-status" = "Atualizar o estado"  # i18n-source-hash:ade15a52
-"next.ui.tools.jobReceipt.result-saved" = "Resultado salvo"  # i18n-source-hash:fde29e01
 "next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or" = "Este recibo de trabalho está indisponível ou pertence a outra operação."  # i18n-source-hash:5c934f40
 "next.ui.tools.jobReceipt.view-dry-run" = "Ver a execução em seco"  # i18n-source-hash:c859e284
 "next.ui.tools.jobReceipt.view-job" = "Ver o trabalho"  # i18n-source-hash:1c1b839b

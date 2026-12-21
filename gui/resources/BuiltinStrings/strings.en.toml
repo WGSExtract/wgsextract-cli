@@ -6760,7 +6760,6 @@
 "next.ui.tools.jobReceipt.no-summary-facts-reported" = "No summary facts reported."
 "next.ui.tools.jobReceipt.reading-job-status" = "Reading job status…"
 "next.ui.tools.jobReceipt.refresh-status" = "Refresh status"
-"next.ui.tools.jobReceipt.result-saved" = "Result saved"
 "next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or" = "This job receipt is unavailable or belongs to another operation."
 "next.ui.tools.jobReceipt.view-dry-run" = "View dry run"
 "next.ui.tools.jobReceipt.view-job" = "View job"

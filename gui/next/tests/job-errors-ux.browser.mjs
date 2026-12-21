@@ -149,50 +149,67 @@ test(
   }
 );
 
-test("JobCard offers one-click View log toggle and Copy error & log", { timeout: 45_000 }, async (t) => {
-  const { page, url } = await openBrowser(t);
-  const command = "wgsextract reads index --input /allowed/sample.bam";
-  const failedJob = {
-    id: "card-fail",
-    op: "reads/index",
-    status: "failed",
-    created: "2026-12-15T01:00:00Z",
-    finished: "2026-12-15T01:01:00Z",
-    output_count: 0,
-    invocation: { shell: "posix", command, argv: ["wgsextract", "reads", "index"] },
-    error: { code: "usage", message: "Missing required parameter(s): input." },
-  };
-  await page.route("**/api/next/settings", (route) =>
-    route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
-  );
-  await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
-  await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
-    route.fulfill({ json: { jobs: [failedJob] } })
-  );
-  await page.route("**/api/next/jobs/card-fail?connect=1", (route) => route.fulfill({ json: failedJob }));
-  await page.route("**/api/next/jobs/card-fail/log", (route) =>
-    route.fulfill({ body: "Traceback (most recent call last):\nRequestError: Missing required parameter(s): input.\n" })
-  );
+for (const status of ["failed", "interrupted"]) {
+  test(`JobCard uses one keyboard log disclosure and Copy error & log (${status})`, { timeout: 45_000 }, async (t) => {
+    const { page, url } = await openBrowser(t);
+    const command = "wgsextract reads index --input /allowed/sample.bam";
+    const failedJob = {
+      id: "card-fail",
+      op: "reads/index",
+      status,
+      created: "2026-12-15T01:00:00Z",
+      finished: "2026-12-15T01:01:00Z",
+      output_count: 0,
+      invocation: { shell: "posix", command, argv: ["wgsextract", "reads", "index"] },
+      error: { code: "usage", message: "Missing required parameter(s): input." },
+    };
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+      route.fulfill({ json: { jobs: [failedJob] } })
+    );
+    await page.route("**/api/next/jobs/card-fail?connect=1", (route) => route.fulfill({ json: failedJob }));
+    await page.route("**/api/next/jobs/card-fail/log", (route) =>
+      route.fulfill({
+        body: "Traceback (most recent call last):\nRequestError: Missing required parameter(s): input.\n",
+      })
+    );
 
-  await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
-  const card = page.getByRole("region", { name: "Needs you" }).getByRole("article");
-  assert.equal(await card.getByRole("region", { name: "Job output" }).count(), 0);
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const card = page.getByRole("region", { name: "Needs you" }).getByRole("article");
+    assert.equal(await card.getByRole("region", { name: "Job output" }).count(), 0);
 
-  await card.getByRole("button", { name: "View log", exact: true }).click();
-  await card.getByRole("button", { name: "Hide log", exact: true }).waitFor();
-  await card
-    .getByRole("region", { name: "Job output" })
-    .getByText(/RequestError: Missing required parameter/)
-    .waitFor(); // locator-guard: dynamic — mocked log line
-  assert.equal(await card.getByLabel("Recorded command").textContent(), command);
+    // #2907 D1: the native disclosure replaces both duplicate toggle buttons.
+    const log = card.locator("details.job-log");
+    const summary = log.locator("summary");
+    await summary.waitFor();
+    assert.equal(await summary.count(), 1);
+    assert.equal(await summary.innerText(), "Log");
+    assert.equal(await card.getByRole("button", { name: /^(View|Hide) log$/ }).count(), 0);
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await card.locator("details.job-log[open]").waitFor();
+    await card
+      .getByRole("region", { name: "Job output" })
+      .getByText(/RequestError: Missing required parameter/)
+      .waitFor(); // locator-guard: dynamic — mocked log line
+    assert.equal(await card.getByLabel("Recorded command").textContent(), command);
 
-  await card.getByRole("button", { name: "Copy error & log", exact: true }).click();
-  await card.getByText("Error and log copied.").waitFor();
-  const copied = await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard"));
-  assert.match(copied, /^Error: Missing required parameter\(s\): input\. \(usage\)/);
-  assert.match(copied, /Command: wgsextract reads index --input \/allowed\/sample\.bam/);
-  assert.match(copied, /Log:\nTraceback \(most recent call last\):/);
-});
+    await card.getByRole("button", { name: "Copy error & log", exact: true }).click();
+    await card.getByText("Error and log copied.").waitFor();
+    const copied = await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard"));
+    assert.match(copied, /^Error: Missing required parameter\(s\): input\. \(usage\)/);
+    assert.match(copied, /Command: wgsextract reads index --input \/allowed\/sample\.bam/);
+    assert.match(copied, /Log:\nTraceback \(most recent call last\):/);
+    await summary.focus();
+    await page.keyboard.press("Space");
+    await card.locator("details.job-log:not([open])").waitFor();
+    assert.equal(await summary.evaluate((element) => element === globalThis.document.activeElement), true);
+    assert.equal(await card.getByRole("region", { name: "Job output" }).count(), 0);
+  });
+}
 
 test(
   "JobResult auto-opens logs on failed jobs, shows helpful log load errors, and surfaces rerun errors",
