@@ -802,7 +802,8 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
     const aboutSection = page.getByRole("region", { name: "About" });
     await aboutSection.getByText("You’re up to date.").waitFor();
-    await aboutSection.getByText("App version", { exact: true }).waitFor();
+    await aboutSection.getByText("WGS Extract 1.0.0", { exact: true }).waitFor();
+    await aboutSection.locator("details.version-details > summary").click();
     await aboutSection
       .locator("dd")
       .first()
@@ -812,6 +813,72 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     const rail = page.getByRole("navigation", { name: "WGS Extract" });
     assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
     assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata
+  });
+
+  test("#2912: Settings loads the last programs check without probing and retains it after navigation and reload", async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    let checks = 0;
+    let saved = {
+      status: "ok",
+      checkedAt: "2026-06-01T12:30:00Z",
+      tools: [{ name: "samtools", group: "mandatory", status: "installed" }],
+    };
+    await page.route("**/api/next/tools", (route) => {
+      if (!route.request().postDataJSON().cachedOnly) checks++;
+      return route.fulfill({ json: saved });
+    });
+    await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+    const tools = page.getByRole("region", { name: "Installed programs" });
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(checks, 0);
+    await tools.getByRole("link", { name: "Manage installed programs" }).click();
+    await page.getByRole("table", { name: "Required and optional programs" }).waitFor();
+    assert.equal(checks, 1);
+    await page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Settings", exact: true })
+      .click();
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(await tools.getByText("Programs haven’t been checked yet.").count(), 0);
+    assert.equal(checks, 1);
+    saved = { status: "check_failed", checkedAt: "2026-06-02T12:30:00Z" };
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await tools.getByRole("alert").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(checks, 1);
+  });
+
+  test("#2912: Settings ignores malformed saved programs checks without throwing", async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    let saved;
+    let checks = 0;
+    await page.route("**/api/next/tools", (route) => {
+      if (!route.request().postDataJSON().cachedOnly) checks++;
+      return route.fulfill({ json: saved });
+    });
+    for (const record of [
+      { status: "check_failed", checkedAt: "not-a-date" },
+      { status: "ok", checkedAt: "2026-06-01T12:30:00Z" },
+      { status: "ok", checkedAt: "2026-06-01T12:30:00Z", tools: null },
+      { status: "unknown", checkedAt: "2026-06-01T12:30:00Z" },
+    ]) {
+      saved = record;
+      await waitForApiResponse(page, url, "/api/next/tools", () =>
+        page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" })
+      );
+      const tools = page.getByRole("region", { name: "Installed programs" });
+      await tools.getByText("Programs haven’t been checked yet.").waitFor();
+      assert.equal(await tools.getByText(/^Last checked:/).count(), 0);
+      assert.equal(await tools.getByRole("alert").count(), 0);
+    }
+    assert.equal(checks, 0);
+    assert.deepEqual(errors, []);
   });
 
   test("#2009: Settings shows tool health without waiting for the offline check", { timeout: 45_000 }, async (t) => {
@@ -1368,6 +1435,11 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       if (pathname === "/api/next/jobs/events" && request.method() === "GET" && !searchParams.has("connect")) {
         return route.fulfill({ contentType: "text/event-stream", body: "" });
       }
+      // #2912: reading local history does not run a programs check.
+      if (pathname === "/api/next/tools" && request.postDataJSON().cachedOnly) {
+        assert.deepEqual(request.postDataJSON(), { cachedOnly: true });
+        return route.fulfill({ json: null });
+      }
       calls.push(pathname);
       if (pathname === "/api/next/settings") {
         return route.fulfill({
@@ -1589,13 +1661,15 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
     const aboutSection = page.getByRole("region", { name: "About" });
+    await aboutSection.locator("details.version-details > summary").click();
     const systemName = aboutSection.getByText("Example workstation"); // locator-guard: dynamic — fixture metadata
     await systemName.waitFor();
     assert.equal(await systemName.isVisible(), true);
     await aboutSection.getByText("Computer name", { exact: true }).waitFor();
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
     const about = page.getByRole("dialog", { name: "About WGS Extract" });
-    await about.getByText("App version", { exact: true }).waitFor();
+    await about.locator("details.version-details > summary").click();
+    await about.getByText("Desktop app", { exact: true }).waitFor();
     await about
       .locator("dd")
       .first()

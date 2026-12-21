@@ -221,20 +221,6 @@
     },
     {
       "path": "gui/resources/BuiltinStrings/strings.en.toml",
-      "rule": "app-plumbing-terms",
-      "location": "next.shell.aboutBundleVersion",
-      "match": "Bundle",
-      "reason": "About dialog diagnostic row (#2204) distinguishing app, bundle and CLI versions for bug reports."
-    },
-    {
-      "path": "gui/resources/BuiltinStrings/strings.en.toml",
-      "rule": "app-plumbing-terms",
-      "location": "next.shell.aboutCliVersion",
-      "match": "CLI",
-      "reason": "About dialog diagnostic row (#2204) distinguishing app, bundle and CLI versions for bug reports."
-    },
-    {
-      "path": "gui/resources/BuiltinStrings/strings.en.toml",
       "rule": "generic-kit",
       "location": "next.learn.glossary.genographic.short",
       "match": "kits",

@@ -282,3 +282,33 @@ def test_test_sign_only_on_a_disposable_windows_vm(
     )
     with pytest.raises(SystemExit, match="--test-sign"):
         lab.cmd_run(args)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="container builds require Unix")
+def test_container_source_archive_includes_about_licences(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    gui = repo / "gui"
+    gui.mkdir(parents=True)
+    files = {
+        "gui/next/src/AboutLicences.svelte": "import '../../../LICENSE?raw'; import '../../../NOTICE?raw';",
+        "gui/LICENSE": "Desktop licence",
+        "daemon/go.mod": "module example.test/daemon",
+        "LICENSE": "Root licence",
+        "NOTICE": "Root notices",
+        "src/wgsextract_cli/policy/example.json": "{}",
+        "unrelated.txt": "Not a build input",
+    }
+    for name, content in files.items():
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    monkeypatch.setattr(gui_build, "mark_used", lambda *a: None)
+    monkeypatch.setattr(gui_build.windows_vm, "docker", lambda: "docker")
+    monkeypatch.setattr(gui_build.apt_cache, "run_with_apt", lambda *a, **k: None)
+    gui_build.in_container(gui, tmp_path, "true", "gui", (), use_apt_cache=False)
+    with tarfile.open(tmp_path / "src.tar.gz") as archive:
+        assert set(archive.getnames()) == set(files) - {"unrelated.txt"}
+        for name in ("LICENSE", "NOTICE", "gui/LICENSE"):
+            assert archive.extractfile(name).read().decode() == files[name]

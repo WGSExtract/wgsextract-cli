@@ -2,7 +2,7 @@
 """Build 6-platform PEP 427 Python wheels bundling the native wgsextractd binary.
 
 Stdlib-only local/release packaging script (zero PR CI load). Cross-compiles
-``daemon/cmd/wgsextractd`` with ``CGO_ENABLED=0 -trimpath -ldflags="-s -w"``
+``daemon/cmd/wgsextractd`` with ``CGO_ENABLED=0 -trimpath`` and release-version ldflags
 and packages each binary into ``<dist>.data/scripts/wgsextractd[.exe]`` with
 valid PEP 427 ``METADATA``, ``WHEEL``, and SHA-256 ``RECORD`` entries.
 """
@@ -284,6 +284,7 @@ def cross_compile_daemon(
     *,
     daemon_dir: Path = DEFAULT_DAEMON_DIR,
     go_bin: str = "go",
+    version: str,
 ) -> None:
     """Cross-compile ``daemon/cmd/wgsextractd`` for ``target``."""
     env = dict(os.environ)
@@ -294,7 +295,7 @@ def cross_compile_daemon(
         go_bin,
         "build",
         "-trimpath",
-        "-ldflags=-s -w",
+        f"-ldflags=-s -w -X main.releaseVersion={normalize_wheel_version(version)}",
         "-o",
         str(output_binary),
         "./cmd/wgsextractd",
@@ -626,7 +627,11 @@ def build_wheels(
             )
             binary_out.parent.mkdir(parents=True, exist_ok=True)
             cross_compile_daemon(
-                target, binary_out, daemon_dir=daemon_dir, go_bin=go_bin
+                target,
+                binary_out,
+                daemon_dir=daemon_dir,
+                go_bin=go_bin,
+                version=version,
             )
             binary_data = binary_out.read_bytes()
             wheel_path = package_wheel(
