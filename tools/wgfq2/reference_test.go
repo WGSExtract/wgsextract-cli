@@ -344,26 +344,90 @@ func TestScanMatchesLineOracle(t *testing.T) {
 				data = append(data, '\n')
 			}
 		}
-		ends, runs, id, seqs, ok := scanOracle(data)
-		index := trial%2 == 0
-		r, err := openReference(fasta(t, string(data)), index)
-		if (err == nil) != ok {
-			t.Fatalf("trial %d: error %v, oracle accepts %v", trial, err, ok)
+		checkScanOracle(t, fmt.Sprint("trial ", trial), data, trial%2 == 0)
+	}
+}
+
+// checkScanOracle opens data as a reference and compares acceptance, contig
+// ends, layout runs, identity and, with the index, the seed table with the
+// line parse of scanOracle. It returns whether the oracle accepts data.
+func checkScanOracle(t *testing.T, label string, data []byte, index bool) bool {
+	t.Helper()
+	ends, runs, id, seqs, ok := scanOracle(data)
+	r, err := openReference(fasta(t, string(data)), index)
+	if (err == nil) != ok {
+		t.Fatalf("%s: error %v, oracle accepts %v", label, err, ok)
+	}
+	if !ok {
+		return false
+	}
+	r.file.Close()
+	if r.id != id || !slices.Equal(r.ends, ends) || !slices.Equal(r.runs, runs) {
+		t.Fatalf("%s: ends %v runs %d, want %v runs %d", label, r.ends, len(r.runs), ends, len(runs))
+	}
+	if index {
+		want := reference{seeds: make([]uint64, len(r.seeds))}
+		for i, seq := range seqs {
+			want.addSeeds(seq, ends[i]-len(seq))
 		}
-		if !ok {
-			continue
+		if !slices.Equal(r.seeds, want.seeds) {
+			t.Fatalf("%s: seed table differs", label)
 		}
-		r.file.Close()
-		if r.id != id || !slices.Equal(r.ends, ends) || !slices.Equal(r.runs, runs) {
-			t.Fatalf("trial %d: ends %v runs %d, want %v runs %d", trial, r.ends, len(r.runs), ends, len(runs))
+	}
+	return true
+}
+
+// Sequence shapes the random files rarely or never contain, each checked
+// against the line parse with and without the index.
+func TestScanShapesMatchLineOracle(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 21))
+	bases := func(n int, alphabet string) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = alphabet[rng.IntN(len(alphabet))]
 		}
-		if index {
-			want := reference{seeds: make([]uint64, len(r.seeds))}
-			for i, seq := range seqs {
-				want.addSeeds(seq, ends[i]-len(seq))
-			}
-			if !slices.Equal(r.seeds, want.seeds) {
-				t.Fatalf("trial %d: seed table differs", trial)
+		return string(b)
+	}
+	lines := func(count, width int, alphabet, eol string) string {
+		var b strings.Builder
+		for range count {
+			b.WriteString(bases(width, alphabet))
+			b.WriteString(eol)
+		}
+		return b.String()
+	}
+	const acgt, iupac = "ACGT", "ACGTRYKMSWBDHVNacgtrykmswbdhvn"
+	// Lines of 63 bases and an LF fill one same-layout step exactly.
+	step := fastLayoutBytes / 64
+	shapes := map[string]string{
+		"lines over 64 KiB":           ">a\n" + lines(3, fastLayoutBytes+5000, acgt, "\n") + bases(70, acgt) + "\n>b\n" + lines(2, 3*fastLayoutBytes, acgt, "\n"),
+		"CRLF lines over 64 KiB":      ">a\r\n" + lines(2, fastLayoutBytes+1, acgt, "\r\n") + lines(5, 61, acgt, "\r\n"),
+		"long lines between short":    ">a\n" + lines(40, 60, acgt, "\n") + lines(2, 200000, acgt, "\n") + lines(40, 60, acgt, "\n"),
+		"IUPAC":                       ">a\n" + lines(3000, 60, iupac, "\n") + bases(17, iupac) + "\n>b x\n" + lines(50, 70, iupac, "\n"),
+		"IUPAC CRLF":                  ">a\r\n" + lines(3000, 60, iupac, "\r\n") + ">b\r\n" + lines(9, 60, iupac, "\r\n"),
+		"embedded >":                  ">a\n" + lines(20, 60, acgt, "\n") + "ACGT>" + bases(55, acgt) + "\n" + bases(59, acgt) + ">\n" + lines(20, 60, acgt, "\n"),
+		"header after one step":       ">a\n" + lines(step+1, 63, acgt, "\n") + ">b\n" + lines(step, 63, acgt, "\n") + ">c\n" + bases(5, acgt) + "\n",
+		"header within a step":        ">a\n" + lines(100, 60, acgt, "\n") + ">b\n" + lines(100, 60, acgt, "\n"),
+		"header of the line width":    ">a\n" + lines(100, 60, acgt, "\n") + ">" + bases(59, acgt) + "\n" + lines(100, 60, acgt, "\n"),
+		"CRLF header of line width":   ">a\r\n" + lines(100, 60, acgt, "\r\n") + ">" + bases(59, acgt) + "\r\n" + lines(100, 60, acgt, "\r\n"),
+		"CRLF header within a step":   ">a\r\n" + lines(100, 60, acgt, "\r\n") + ">b\r\n" + lines(100, 60, acgt, "\r\n"),
+		"short final line, no LF":     ">a\n" + lines(500, 60, acgt, "\n") + bases(13, acgt),
+		"full final line, no LF":      ">a\n" + lines(500, 60, acgt, "\n") + bases(60, acgt),
+		"short final line, no CRLF":   ">a\r\n" + lines(500, 60, acgt, "\r\n") + bases(13, acgt),
+		"final CR, no LF":             ">a\r\n" + lines(500, 60, acgt, "\r\n") + bases(60, acgt) + "\r",
+		"long final line, no LF":      ">a\n" + lines(3, 60, acgt, "\n") + bases(fastLayoutBytes+9, acgt),
+		"empty line in a contig":      ">a\n" + lines(100, 60, acgt, "\n") + "\n" + lines(100, 60, acgt, "\n"),
+		"empty CRLF line in a contig": ">a\r\n" + lines(100, 60, acgt, "\r\n") + "\r\n" + lines(100, 60, acgt, "\r\n"),
+		"empty line at the end":       ">a\n" + lines(100, 60, acgt, "\n") + "\n",
+		"empty line before a header":  ">a\n" + lines(100, 60, acgt, "\n") + "\n>b\n" + lines(3, 60, acgt, "\n"),
+		"past the line buffer":        ">a\n" + lines((maxLine+maxLine/8)/61, 60, acgt, "\n") + bases(7, acgt) + "\n",
+		"CRLF past the line buffer":   ">a\r\n" + lines((maxLine+maxLine/8)/62, 60, acgt, "\r\n") + bases(7, acgt),
+	}
+	for name, data := range shapes {
+		for _, index := range []bool{false, true} {
+			label := fmt.Sprintf("%s, index %v", name, index)
+			if ok := checkScanOracle(t, label, []byte(data), index); ok == strings.HasPrefix(name, "empty") {
+				t.Fatalf("%s: oracle accepts %v", label, ok)
 			}
 		}
 	}
