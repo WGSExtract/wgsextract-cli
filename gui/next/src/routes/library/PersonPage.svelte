@@ -3,7 +3,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { Camera, Ellipsis, Hourglass, Plus, Wrench } from "@lucide/svelte";
+  import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
   import ActionMenu from "../../components/ActionMenu.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
@@ -54,6 +54,7 @@
   import { metaText, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
+  import { createPersonSex } from "./person-sex.svelte.ts";
   import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
@@ -90,6 +91,13 @@
   } = $props();
   const { remote } = desktopLocation();
   const edit = $derived(libraryEdit ? () => libraryEdit.open({ kind: "person", person }) : undefined);
+  const sex = createPersonSex({
+    person: () => person,
+    canDetect: () => installed && !remote(),
+    jobs: () => store,
+    refreshLibrary: () => refreshLibrary?.(),
+    onSubmitted: (id) => onSubmitted?.(id),
+  });
   const unlist = $derived(
     libraryEdit ? (file: GenomeFile) => libraryEdit.open({ kind: "file", file, listed: false }) : undefined
   );
@@ -257,7 +265,7 @@
   }
 
   let photoInput = $state<HTMLInputElement>();
-  let choosePhotoButton = $state<HTMLElement>();
+  let personMenuTrigger = $state<HTMLElement>();
   const photoBusyByPerson = new SvelteMap<string, "upload" | "remove" | "load">();
   const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
   const photoStatus = $derived(
@@ -268,6 +276,9 @@
         : photoBusy === "remove"
           ? message("next.personPhoto.removing")
           : ""
+  );
+  const busyStatus = $derived(
+    [photoStatus, sex.busy ? message("next.ui.routes.personSex.determining-sample-sex") : ""].filter(Boolean).join(" ")
   );
   let photoError = $state("");
   let photoDecodeFailed = $state(false);
@@ -362,7 +373,7 @@
       await uploadPhotoDirectly(personId, file);
       return;
     }
-    const opener = choosePhotoButton;
+    const opener = personMenuTrigger;
     const generation = ++photoRequestGeneration;
     photoBusyByPerson.set(personId, "load");
     let decoded: DecodedCropPhoto | null;
@@ -389,7 +400,7 @@
     const personId = person.id;
     const personName = person.name;
     if (!avatar || !photoEditable || photoBusyByPerson.has(personId)) return;
-    const opener = choosePhotoButton;
+    const opener = personMenuTrigger;
     const expectedAvatarKey = photoCacheKey(personId, avatar);
     const generation = ++photoRequestGeneration;
     activeLoadController?.abort();
@@ -486,89 +497,123 @@
 </script>
 
 <header class="person-heading">
-  <div class="person-avatar-block">
-    <Avatar
-      {person}
-      size={256}
-      class="person-avatar"
-      onDecodeError={(failed: boolean) => {
-        photoDecodeFailed = failed;
-      }}
-      onImageReady={(ready: boolean) => {
-        photoDisplayed = ready;
-      }}
-    />
-    {#if edit}
-      <div class="person-photo-actions">
-        <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
-        <span class="visually-hidden" role="status" aria-live="polite">{photoStatus}</span>
-        {#key person.id}
-          <ActionMenu
-            bind:trigger={choosePhotoButton}
-            icon={photoBusy ? Hourglass : Camera}
-            overlay
-            label={photoStatus || message("next.personPhoto.edit")}
-            disabled={photoBusy !== null}
-          >
-            {#snippet children(close: () => void)}
+  <Avatar
+    {person}
+    size={256}
+    class="person-avatar"
+    onDecodeError={(failed: boolean) => {
+      photoDecodeFailed = failed;
+    }}
+    onImageReady={(ready: boolean) => {
+      photoDisplayed = ready;
+    }}
+  />
+  <div class="person-summary">
+    <h1>{person.name}</h1>
+    <PersonSex fact={sex.fact} {busyStatus} statusMessage={sex.statusMessage} errorMessage={sex.errorMessage} />
+  </div>
+  {#if edit}
+    <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
+  {/if}
+  {#if edit || sex.canDetect}
+    {#key person.id}
+      <ActionMenu
+        bind:trigger={personMenuTrigger}
+        icon={Ellipsis}
+        label={message("next.shell.personSettings")}
+        disabled={!edit && sex.busy}
+      >
+        {#snippet children(close: () => void)}
+          {#if edit}
+            <button
+              type="button"
+              role="menuitem"
+              onclick={() => {
+                close();
+                edit?.();
+              }}
+            >
+              {text.editPerson}
+            </button>
+            <hr class="file-overflow-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={photoBusy !== null}
+              onclick={() => {
+                close();
+                photoInput?.click();
+              }}
+            >
+              {photoBusy === "upload" ? photoStatus : message("next.personPhoto.choose")}
+            </button>
+            {#if canAdjustPhoto}
               <button
                 type="button"
                 role="menuitem"
                 disabled={photoBusy !== null}
                 onclick={() => {
                   close();
-                  photoInput?.click();
+                  void onAdjustPhoto();
                 }}
               >
-                {photoBusy === "upload" ? photoStatus : message("next.personPhoto.choose")}
+                {photoBusy === "load" ? photoStatus : message("next.personPhoto.adjust")}
               </button>
-              {#if canAdjustPhoto}
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={photoBusy !== null}
-                  onclick={() => {
-                    close();
-                    void onAdjustPhoto();
-                  }}
-                >
-                  {photoBusy === "load" ? photoStatus : message("next.personPhoto.adjust")}
-                </button>
-              {/if}
-              {#if person.avatar?.removable}
-                <button
-                  type="button"
-                  role="menuitem"
-                  class="file-overflow-danger"
-                  disabled={photoBusy !== null}
-                  onclick={() => {
-                    close();
-                    void onRemovePhoto();
-                  }}
-                >
-                  {photoBusy === "remove" ? photoStatus : message("next.personPhoto.remove")}
-                </button>
-              {/if}
-            {/snippet}
-          </ActionMenu>
-        {/key}
-      </div>
-    {/if}
-  </div>
-  <div class="person-summary">
-    <h1>{person.name}</h1>
-    <PersonSex
-      {person}
-      editable={Boolean(edit)}
-      canDetect={installed && !remote()}
-      jobs={store}
-      {refreshLibrary}
-      {onSubmitted}
-    />
-  </div>
-  {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}>
-      <Ellipsis size={18} aria-hidden="true" />
-    </button>{/if}
+            {/if}
+            {#if person.avatar?.removable}
+              <button
+                type="button"
+                role="menuitem"
+                class="file-overflow-danger"
+                disabled={photoBusy !== null}
+                onclick={() => {
+                  close();
+                  void onRemovePhoto();
+                }}
+              >
+                {photoBusy === "remove" ? photoStatus : message("next.personPhoto.remove")}
+              </button>
+            {/if}
+          {/if}
+          {#if sex.canDetect || (edit && sex.correctionHref)}
+            {#if edit}<hr class="file-overflow-sep" />{/if}
+            {#if sex.canDetect}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={sex.busy}
+                onclick={() => {
+                  close();
+                  void sex.detect();
+                }}
+              >
+                {sex.detectLabel}
+              </button>
+            {/if}
+            {#if edit && sex.correctionHref}
+              <a role="menuitem" href={sex.correctionHref} onclick={close}>
+                {message("next.ui.routes.personSex.correct-sample-sex")}
+              </a>
+            {/if}
+          {/if}
+          {#if edit}
+            <hr class="file-overflow-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              class="file-overflow-danger"
+              onclick={() => {
+                close();
+                libraryEdit?.open({ kind: "remove_person", person });
+              }}
+            >
+              {text.removePersonFlow}
+            </button>
+          {/if}
+        {/snippet}
+      </ActionMenu>
+    {/key}
+  {/if}
   {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
   {#if person.note}<p>{person.note}</p>{/if}
   {#if heicUndisplayable}
@@ -772,18 +817,9 @@
     align-items: start;
     column-gap: var(--sp-4);
   }
-  .person-avatar-block {
-    position: relative;
-    display: grid;
-  }
-  .person-avatar-block :global(.person-avatar) {
+  .person-heading :global(.person-avatar) {
     inline-size: 64px;
     block-size: 64px;
-  }
-  .person-photo-actions {
-    position: absolute;
-    inset-block-end: -10px;
-    inset-inline-end: -10px;
   }
   .person-summary {
     min-inline-size: 0;

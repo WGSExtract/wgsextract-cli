@@ -4085,7 +4085,6 @@
 "next.personPhoto.choose" = "Foto auswählen…"  # i18n-source-hash:e6271cb5
 "next.personPhoto.cropInstructions" = "Ziehen Sie das Bild in den Kreis. Nutzen Sie den Regler, das Mausrad oder die Pfeiltasten."  # i18n-source-hash:bd7b1793
 "next.personPhoto.cropStageLabel" = "Ausschnittsbereich des Fotos. Zum Verschieben ziehen oder Pfeiltasten verwenden."  # i18n-source-hash:28f33205
-"next.personPhoto.edit" = "Foto bearbeiten"  # i18n-source-hash:482a854d
 "next.personPhoto.heicUnsupported" = "Dieser Browser kann keine HEIC/HEIF-Fotos anzeigen, daher werden stattdessen Initialen angezeigt. Wählen Sie ein JPEG-, PNG- oder WebP-Foto, um hier ein Bild anzuzeigen."  # i18n-source-hash:be8d55e8
 "next.personPhoto.loadFailed" = "Das aktuelle Foto konnte nicht geladen werden. Versuchen Sie es erneut."  # i18n-source-hash:da0b836d
 "next.personPhoto.loading" = "Foto wird geladen…"  # i18n-source-hash:3bfd9db4
@@ -5025,7 +5024,7 @@
 "next.shell.dropFiles" = "Drop-Dateien oder einen Ordner hier"  # i18n-source-hash:d3884dfc
 "next.shell.dropHelp" = "Dateien bleiben dort, wo sie sind. Wählen Sie sie aus einem erlaubten Ordner."  # i18n-source-hash:3dee096d
 "next.shell.droppedHelp" = "Bestätigen Sie die Dateien in einem zulässigen Ordner unten. Ein Drop kann keinen Zugriff auf neue Ordner gewähren."  # i18n-source-hash:10176e5c
-"next.shell.editPerson" = "Umbenennung, Notizen, Entfernen"  # i18n-source-hash:4baeb336
+"next.shell.editPerson" = "Name und Details bearbeiten…"  # i18n-source-hash:0d5e9823
 "next.shell.estimateDepth" = "Geschätzte Abdeckung"  # i18n-source-hash:3397be56
 "next.shell.failed" = "Konnte die Bibliothek nicht laden."  # i18n-source-hash:0f7b6d11
 "next.shell.file" = "Datei"  # i18n-source-hash:2c3cafa4
@@ -5112,13 +5111,13 @@
 "next.shell.people" = "Personen"  # i18n-source-hash:b37554f6
 "next.shell.peopleCount.one" = "%{count} Person"  # i18n-source-hash:ea1ece31
 "next.shell.peopleCount.other" = "%{count} Personen"  # i18n-source-hash:1db8320b
-"next.shell.personEditHelp" = "Wenn man eine Person entfernt, werden ihre Dateien nicht mehr zugewiesen. Genomdateien und Ergebnisse bleiben dort, wo sie sind."  # i18n-source-hash:30537dc1
 "next.shell.personFolder" = "Ordner:"  # i18n-source-hash:57cb579c
 "next.shell.personName" = "Name der neuen Person"  # i18n-source-hash:10289172
 "next.shell.personNoFiles" = "Keine aufgelisteten Dateien für diese Person."  # i18n-source-hash:0c837388
 "next.shell.personRemoved" = "Aus der Bibliothek entfernt. Die Dateien wurden nicht berührt."  # i18n-source-hash:dd3bc1d1
 "next.shell.personRepairFile" = "%{name} %{kind}"  # i18n-source-hash:ab4c6dc7
 "next.shell.personSaved" = "Gerettet"  # i18n-source-hash:c0ae8f6e
+"next.shell.personSettings" = "Personeneinstellungen"  # i18n-source-hash:977e009b
 "next.shell.personUnavailable" = "Diese Person ist in der Bibliothek nicht verfügbar."  # i18n-source-hash:f7f1c671
 "next.shell.possibleVariantSources.named" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek von %{person} erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Diese Datei wurde offenbar aus %{names} in der Bibliothek derselben Person erstellt. Diese Dateien sind als bereit markiert. Verwenden Sie sie statt dieser Kopie."  # i18n-source-hash:2a348181
@@ -6345,7 +6344,6 @@
 "next.ui.routes.personResults.result" = "Ergebnis"  # i18n-source-hash:5faa59d4
 "next.ui.routes.personResults.what" = "Was"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Wann"  # i18n-source-hash:769bb19e
-"next.ui.routes.personSex.adjust-sample-sex" = "Probengeschlecht anpassen"  # i18n-source-hash:1394c389
 "next.ui.routes.personSex.correct-sample-sex" = "Probengeschlecht korrigieren"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.determine-failed" = "Das Probengeschlecht konnte nicht bestimmt werden."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "Das Probengeschlecht ließ sich aus dieser Datei nicht bestimmen."  # i18n-source-hash:79f0d56c
