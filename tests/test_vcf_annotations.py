@@ -472,7 +472,9 @@ def test_phylop_table_and_vcf_score_by_position(tmp_path):
 
 
 def test_plain_gzip_table_is_rejected_with_a_recompress_hint(tmp_path):
-    from wgsextract_cli.commands.vcf.annotation_helpers import prepare_tabix_annotation
+    from wgsextract_cli.commands.annotate.annotation_helpers import (
+        prepare_tabix_annotation,
+    )
 
     table = tmp_path / "revel_hg38.tsv.gz"
     table.write_bytes(gzip.compress(f"{REVEL_HEADER}\n".encode()))
@@ -483,7 +485,9 @@ def test_plain_gzip_table_is_rejected_with_a_recompress_hint(tmp_path):
 
 @needs_bcftools
 def test_unsorted_table_fails_to_index_with_its_path(tmp_path):
-    from wgsextract_cli.commands.vcf.annotation_helpers import prepare_tabix_annotation
+    from wgsextract_cli.commands.annotate.annotation_helpers import (
+        prepare_tabix_annotation,
+    )
 
     table = _tsv(tmp_path / "t.tsv.gz", REVEL_HEADER,
                  ["1 200 200 A G 0.1", "1 100 100 C T 0.2"])  # fmt: skip
@@ -494,7 +498,7 @@ def test_unsorted_table_fails_to_index_with_its_path(tmp_path):
 
 
 def test_contigs_of_an_unindexed_table_are_unknown(tmp_path):
-    from wgsextract_cli.commands.vcf.annotation_helpers import (
+    from wgsextract_cli.commands.annotate.annotation_helpers import (
         _contigs_by_size,
         annotation_chromosomes,
     )
@@ -517,7 +521,7 @@ def test_failed_annotation_reports_the_label_and_bcftools_error(tmp_path):
 
 
 def test_failed_filter_is_reported_with_its_label(tmp_path):
-    from wgsextract_cli.commands.vcf.annotation_helpers import run_filter
+    from wgsextract_cli.commands.annotate.annotation_helpers import run_filter
 
     with pytest.raises(WGSExtractError, match="REVEL filtering failed"):
         run_filter(str(tmp_path / "missing.vcf.gz"), str(tmp_path / "o.vcf.gz"),
@@ -1049,7 +1053,7 @@ def test_annotating_an_output_onto_itself_is_refused(tmp_path, _sample_hg38_ref)
 
 @needs_bcftools
 def test_interrupted_table_compression_is_redone(tmp_path):
-    from wgsextract_cli.commands.vcf import annotation_helpers
+    from wgsextract_cli.commands.annotate import annotation_helpers
 
     plain = tmp_path / "revel.tsv"
     rows = [f"1\t{p}\t{p}\tA\tG\t0.5" for p in range(1, 2001)]
@@ -1166,7 +1170,7 @@ def test_issue_894_missing_configured_resource_names_its_setting(tmp_path):
 def test_cli7_normalize_query_streams_without_intermediates_and_skips_ref_blocks(
     tmp_path,
 ):
-    from wgsextract_cli.commands.vcf.matching import _normalize_query
+    from wgsextract_cli.commands.annotate.matching import _normalize_query
     from wgsextract_cli.core import clinical_evidence as ce
     from wgsextract_cli.core.utils import run_command
 
@@ -1215,7 +1219,7 @@ def test_cli7_normalize_query_streams_without_intermediates_and_skips_ref_blocks
 def test_cli7_annotate_vcf_drops_second_split_and_normalizes_once_across_steps(
     tmp_path, monkeypatch
 ):
-    from wgsextract_cli.commands.vcf import annotation_helpers, matching
+    from wgsextract_cli.commands.annotate import annotation_helpers, matching
     from wgsextract_cli.core.utils import run_command
 
     ref_seq = "A" * 20 + "CACACACAGT" + "G" * 70
@@ -1332,7 +1336,7 @@ def test_cli7_normalized_query_cache_requires_nonzero_inode_and_windows_change_t
 ):
     """Normalized-query markers reject st_ino == 0 and on Windows bind to NTFS
     FileBasicInfo.ChangeTime, bypassing cache reuse when unavailable."""
-    from wgsextract_cli.commands.vcf import matching
+    from wgsextract_cli.commands.annotate import matching
 
     cache_home = tmp_path / "xdg-cache"
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))

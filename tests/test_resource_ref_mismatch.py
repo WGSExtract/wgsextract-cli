@@ -44,7 +44,7 @@ from wgsextract_cli.api.annotate import (
     clinvar,
     revel,
 )
-from wgsextract_cli.commands.vcf.matching import normalized_inputs
+from wgsextract_cli.commands.annotate.matching import normalized_inputs
 from wgsextract_cli.core import utils
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import WGSExtractError
@@ -238,7 +238,7 @@ def test_1325_stale_revel_ref_row_is_dropped_not_fatal(
     if not bcftools_summary:
         # PR #1343 review: bcftools < 1.22 doesn't report the records `norm -c x`
         # removes; nor may the count depend on what its stderr says.
-        from wgsextract_cli.commands.vcf import matching
+        from wgsextract_cli.commands.annotate import matching
 
         real_run = matching.run_command
 

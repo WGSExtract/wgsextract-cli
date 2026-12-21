@@ -7,8 +7,8 @@ from math import isnan
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.commands.vcf.annotation_helpers import annotate_vcf
-from wgsextract_cli.commands.vcf.resource_ref_check import (
+from wgsextract_cli.commands.annotate.annotation_helpers import annotate_vcf
+from wgsextract_cli.commands.annotate.resource_ref_check import (
     check_bigwig_build_concordance,
 )
 from wgsextract_cli.core.bgzf import bgzip_command
