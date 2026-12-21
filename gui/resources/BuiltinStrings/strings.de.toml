@@ -4348,6 +4348,7 @@
 "next.references.downloadSize" = "Download %{size}"  # i18n-ignore
 "next.references.downloadWith" = "Download explizit mit"  # i18n-source-hash:aa0d92f0
 "next.references.empty" = "In dieser Bibliothek sind keine Referenzgenome installiert."  # i18n-source-hash:ab413682
+"next.references.emptyData" = "Keine Referenzdaten aufgeführt."  # i18n-source-hash:01adf23a
 "next.references.engine" = "Programm"  # i18n-source-hash:c1f65ddb
 "next.references.exactUnknown" = "Genaue Referenz nicht überprüft"  # i18n-source-hash:c5991ee1
 "next.references.exampleFiles.one" = "%{count}-Datei"  # i18n-source-hash:765010c6
@@ -4502,6 +4503,7 @@
 "next.references.showPaths" = "Pfade anzeigen"  # i18n-source-hash:6a3ad335
 "next.references.size" = "Größe"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Unbekannt"  # i18n-source-hash:bc7819b3
+"next.references.someInstalled" = "Teilweise installiert"  # i18n-source-hash:fb93cdb9
 "next.references.species" = "Spezies"  # i18n-source-hash:83a72388
 "next.references.startDownload" = "Zulassen und Herunterladen"  # i18n-source-hash:c74ccce2
 "next.references.startRefused" = "Der Download wurde nicht gestartet. Überprüfen Sie es erneut, bevor Sie es versuchen."  # i18n-source-hash:7c7c325c
@@ -4545,6 +4547,7 @@
 "next.references.verify" = "%{name} prüfen"  # i18n-source-hash:444666b0
 "next.references.verifyAction" = "Prüfen"  # i18n-source-hash:dda6ac27
 "next.references.versionPair" = "%{installed} installiert · %{available} verfügbar"  # i18n-source-hash:20176986
+"next.references.view" = "Ansicht"  # i18n-source-hash:69bd4ef9
 "next.references.viewerDataIntro" = "Genbereiche ermöglichen den direkten Sprung zu einem Gen, und Zytobänder beschriften Regionen auf dem Chromosom. Die Pfade unten sind relativ zu Ihrer konfigurierten Referenzbibliothek."  # i18n-source-hash:fd23ee36
 "next.references.viewerDataPrivacy" = "Die Daten für die ACMG-Annotation sind separat. Abfragen bei gnomAD und SpliceAI erfordern für jeden Lauf eine eigene Zustimmung, da sie Variantenpositionen an Google Cloud Storage und Ensembl senden."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Ansicht"  # i18n-source-hash:dbad9f12

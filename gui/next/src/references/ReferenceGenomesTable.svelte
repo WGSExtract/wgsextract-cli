@@ -461,10 +461,9 @@
           aria-hidden="true"
         >
           ·
-        </span><TermLink mode="tooltip" term="build" /><span class="term-sep" aria-hidden="true">·</span><TermLink
-          mode="tooltip"
-          term="liftover"
-        />
+        </span><TermLink mode="tooltip" term="build" definition={t.builds} /><span class="term-sep" aria-hidden="true">
+          ·
+        </span><TermLink mode="tooltip" term="liftover" />
       </p>
     </div>
   </div>

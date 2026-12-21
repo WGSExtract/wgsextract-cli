@@ -4348,6 +4348,7 @@
 "next.references.downloadSize" = "Baixar %{size}"  # i18n-source-hash:a75b6e86
 "next.references.downloadWith" = "Baixar explicitamente com"  # i18n-source-hash:aa0d92f0
 "next.references.empty" = "Não são instalados genomas de referência nesta biblioteca."  # i18n-source-hash:ab413682
+"next.references.emptyData" = "Nenhum dado de referência listado."  # i18n-source-hash:01adf23a
 "next.references.engine" = "Mecanismo"  # i18n-source-hash:c1f65ddb
 "next.references.exactUnknown" = "Referência exacta não verificada"  # i18n-source-hash:c5991ee1
 "next.references.exampleFiles.one" = "Arquivo %{count}"  # i18n-source-hash:765010c6
@@ -4502,6 +4503,7 @@
 "next.references.showPaths" = "Mostrar caminhos"  # i18n-source-hash:6a3ad335
 "next.references.size" = "Tamanho"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Desconhecida"  # i18n-source-hash:bc7819b3
+"next.references.someInstalled" = "Alguns instalados"  # i18n-source-hash:fb93cdb9
 "next.references.species" = "Espécie"  # i18n-source-hash:83a72388
 "next.references.startDownload" = "Permitir e baixar"  # i18n-source-hash:c74ccce2
 "next.references.startRefused" = "O download não começou. Reveja-o novamente antes de tentar."  # i18n-source-hash:7c7c325c
@@ -4545,6 +4547,7 @@
 "next.references.verify" = "Verificar %{name}"  # i18n-source-hash:444666b0
 "next.references.verifyAction" = "Verificar"  # i18n-source-hash:dda6ac27
 "next.references.versionPair" = "%{installed} instalado · %{available} disponível"  # i18n-source-hash:20176986
+"next.references.view" = "Exibir"  # i18n-source-hash:69bd4ef9
 "next.references.viewerDataIntro" = "Os intervalos gênicos permitem ir diretamente a um gene, e as citobandas rotulam regiões no cromossomo. Os caminhos abaixo são relativos à sua biblioteca de referências configurada."  # i18n-source-hash:fd23ee36
 "next.references.viewerDataPrivacy" = "Os dados de anotação ACMG são separados. As consultas ao gnomAD e ao SpliceAI exigem consentimento separado para cada execução, pois enviam posições de variantes ao Google Cloud Storage e ao Ensembl."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Visualizador"  # i18n-source-hash:dbad9f12

@@ -14,6 +14,7 @@
     checkLabel,
     buttonLabel,
     variant = "default",
+    menuItem = false,
     copy,
   }: {
     action: "remove" | "verify";
@@ -24,6 +25,7 @@
     checkLabel?: string;
     buttonLabel?: string;
     variant?: "default" | "quiet";
+    menuItem?: boolean;
     copy: ReturnType<typeof resourceText>;
   } = $props();
   const controller = new AbortController();
@@ -78,6 +80,8 @@
 
 <button
   class={variant === "quiet" ? (action === "remove" ? "action-quiet action-danger" : "action-quiet") : "utility-button"}
+  class:file-overflow-danger={menuItem && action === "remove"}
+  role={menuItem ? "menuitem" : undefined}
   type="button"
   disabled={disabled || busy}
   aria-label={name}

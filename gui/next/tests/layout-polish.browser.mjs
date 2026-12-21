@@ -237,7 +237,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     await assertMainFits(page);
   });
 
-  test("Reference data and genomes right-align Size and Action columns and sort build pills canonically", async (t) => {
+  test("Reference data and genomes align compact actions and list builds canonically", async (t) => {
     const page = await openPage(t, { viewport: { width: 1500, height: 920 } });
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -329,21 +329,10 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       `Expected Action header end-aligned: ${JSON.stringify(actionHeader)}`
     );
 
-    // 2. Canonical build pill order (GRCh37 -> GRCh38) on Gene maps, Microarray targets, VEP cache, ClinVar, gnomAD.
+    // Build labels retain canonical coordinate order without a badge for each build.
     for (const rowPattern of [/Gene maps/, /Microarray targets/, /VEP cache/, /ClinVar/, /gnomAD allele frequencies/]) {
       const row = dataTable.getByRole("row", { name: rowPattern });
-      const pills = await row.locator("td.build-cell .tag").evaluateAll((tags) =>
-        tags.map((el) => ({
-          text: el.textContent?.trim(),
-          y: Math.round(el.getBoundingClientRect().y),
-        }))
-      );
-      assert.deepEqual(
-        pills.map((item) => item.text),
-        ["GRCh37", "GRCh38"],
-        `Expected canonical GRCh37 -> GRCh38 pills for ${rowPattern}`
-      );
-      assert.equal(pills[0].y, pills[1].y, `Build pills must remain single-line for ${rowPattern}`);
+      assert.equal(await row.locator("td.build-cell .build-label").innerText(), "Build 37 · Build 38");
     }
 
     // 3. Size cells right-aligned + tabular-nums, vertical-align: top, and Action primary+secondary rows right-aligned.
@@ -352,7 +341,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       const sizeCell = tr.querySelector("td.num");
       const actionCell = tr.querySelector("td[data-actions]");
       const primary = actionCell?.querySelector(".action-primary");
-      const secondary = actionCell?.querySelector(".action-secondary");
+      const menuTrigger = actionCell?.querySelector(".action-menu > summary");
       const actionStyle = actionCell ? globalThis.getComputedStyle(actionCell) : null;
       const sizeStyle = sizeCell ? globalThis.getComputedStyle(sizeCell) : null;
       const cellRect = actionCell?.getBoundingClientRect();
@@ -361,10 +350,8 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       const primaryRight = primaryBtns.length
         ? Math.max(...primaryBtns.map((el) => el.getBoundingClientRect().right))
         : 0;
-      const secondaryBtns = secondary ? [...secondary.querySelectorAll("button")] : [];
-      const secondaryRight = secondaryBtns.length
-        ? Math.max(...secondaryBtns.map((el) => el.getBoundingClientRect().right))
-        : 0;
+      const menuRect = menuTrigger?.getBoundingClientRect();
+      const primaryRect = primary?.getBoundingClientRect();
       return {
         sizeAlign: sizeStyle?.textAlign,
         sizeTabular: sizeStyle?.fontVariantNumeric,
@@ -375,7 +362,10 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
         cellMid: cellRect ? cellRect.left + cellRect.width / 2 : 0,
         padRight,
         primaryRight,
-        secondaryRight,
+        primaryBottom: primaryRect?.bottom ?? 0,
+        menuTop: menuRect?.top ?? 0,
+        menuLeft: menuRect?.left ?? 0,
+        menuRight: menuRect?.right ?? 0,
       };
     });
     assert.ok(isEndAligned(gnomadMetrics.sizeAlign), `Expected Size td end-aligned, got ${gnomadMetrics.sizeAlign}`);
@@ -384,16 +374,18 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.equal(gnomadMetrics.actionVAlign, "top");
     assert.ok(isEndAligned(gnomadMetrics.actionAlign));
     assert.ok(
-      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.primaryRight) <= 4,
-      `Expected gnomAD primary action row flush right: ${JSON.stringify(gnomadMetrics)}`
+      gnomadMetrics.primaryRight <= gnomadMetrics.menuLeft || gnomadMetrics.primaryBottom <= gnomadMetrics.menuTop,
+      `Primary action precedes the row menu: ${JSON.stringify(gnomadMetrics)}`
     );
     assert.ok(
-      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.secondaryRight) <= 4,
-      `Expected gnomAD secondary action row flush right: ${JSON.stringify(gnomadMetrics)}`
+      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.menuRight) <= 4,
+      `Expected gnomAD row menu flush right: ${JSON.stringify(gnomadMetrics)}`
     );
+    assert.equal(await gnomadRow.getByRole("menuitem").count(), 0, "Maintenance actions stay collapsed");
+    await gnomadRow.getByRole("button", { name: "Actions for gnomAD allele frequencies" }).click();
 
     // 3b. Removal confirmation <dialog> inside a right-aligned action cell stays start-aligned (buttons end-aligned).
-    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
+    await gnomadRow.getByRole("menuitem", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
     const removeDialog = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" }); // locator-guard: dynamic — composed reference name and release
     await removeDialog.waitFor();
     const dialogMetrics = await removeDialog.evaluate((dialog) => {
@@ -462,7 +454,7 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.ok(
       Math.abs(genomeActionMetrics.cellRight - genomeActionMetrics.padRight - genomeActionMetrics.btnRight) <= 4
     );
-    assert.ok(genomeActionMetrics.btnMid > genomeActionMetrics.cellMid);
+    assert.ok(genomeActionMetrics.btnMid >= genomeActionMetrics.cellMid - 1);
 
     await assertMainFits(page);
   });

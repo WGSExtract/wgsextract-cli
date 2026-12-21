@@ -773,6 +773,12 @@ test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38,
   const rows = buildDataRows(inventory, []);
   const byId = (id: string) => rows.find((row) => row.id === id);
 
+  const dbsnp = byId("dbsnp-hg38");
+  assert.equal(dbsnp?.kind, "managed");
+  if (dbsnp?.kind === "managed") {
+    assert.equal(dbsnp.displayName, "dbSNP common rsIDs");
+    assert.equal(dbsnp.name, "dbSNP common rsIDs · Build 38");
+  }
   assert.equal(byId("gene-map")?.build, "Build 37 / Build 38");
   assert.equal(byId("microarray-targets")?.build, "Build 37 / Build 38");
   assert.equal(byId("ybrowse")?.build, "Build 37 / Build 38");
@@ -1178,6 +1184,14 @@ test("hg18 (NCBI36) legacy reference builds valid catalog row ordered after GRCh
   const hg18 = rows.find((row) => row.code === "hg18");
   assert.ok(hg18, "hg18 row should be present");
   assert.equal(hg18.build, "Build 36");
+  assert.deepEqual(
+    filterGenomeRows(rows, "all", "NCBI36").map((row) => row.code),
+    ["hg18"]
+  );
+  assert.deepEqual(
+    filterGenomeRows(rows, "all", "build 36").map((row) => row.code),
+    ["hg18"]
+  );
   assert.equal(hg18.supportedDownload, true);
   assert.equal(hg18.catalog?.url, "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz");
   assert.equal(hg18.catalog?.sn_count, 49);

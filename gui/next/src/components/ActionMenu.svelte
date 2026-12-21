@@ -36,9 +36,12 @@
 
   $effect(() => {
     if (!open) return;
+    const observer = new ResizeObserver(reposition);
+    if (menu) observer.observe(menu);
     window.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", reposition);
     return () => {
+      observer.disconnect();
       window.removeEventListener("scroll", reposition, true);
       window.removeEventListener("resize", reposition);
     };
@@ -53,6 +56,7 @@
   function dismiss(event: PointerEvent | KeyboardEvent) {
     if (!details?.open) return;
     if (event instanceof KeyboardEvent) {
+      if (document.activeElement instanceof Element && document.activeElement.closest("dialog[open]")) return;
       if (!(document.activeElement instanceof Node) || !details.contains(document.activeElement)) return;
       if (event.key === "Escape") {
         event.preventDefault();
