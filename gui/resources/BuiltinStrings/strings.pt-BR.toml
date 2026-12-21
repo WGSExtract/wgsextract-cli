@@ -4086,7 +4086,6 @@
 "next.microarrayStats.optionsAction" = "Opções de microarranjo"  # i18n-source-hash:b2cdac6a
 "next.microarrayStats.section" = "Estatísticas de microarranjo"  # i18n-source-hash:5837b11e
 "next.microarrayStats.sex" = "Sexo inferido"  # i18n-source-hash:27e3565f
-"next.microarrayStats.size" = "Tamanho"  # i18n-source-hash:b7152342
 "next.microarrayStats.source" = "Arquivo de microarranjo"  # i18n-source-hash:33b73866
 "next.microarrayStats.zygosity" = "Zigosidade"  # i18n-source-hash:d01fe4c1
 "next.microarrayStats.zygosityValue" = "%{percent} het."  # i18n-source-hash:1e4b158d
@@ -5701,7 +5700,6 @@
 "next.ui.guided.convert.reference" = "Referência"  # i18n-source-hash:db1c7845
 "next.ui.guided.convert.result" = "resultado"  # i18n-source-hash:37a5301a
 "next.ui.guided.convert.save-under" = "Salvar em"  # i18n-source-hash:f26cefdd
-"next.ui.guided.convert.saved-conversion" = "Conversão salva ·"  # i18n-source-hash:cb81e8dc
 "next.ui.guided.convert.saved-conversions" = "Conversões salvas"  # i18n-source-hash:3e440d4e
 "next.ui.guided.convert.saved-conversions-couldn-t-be-checked" = "Conversões salvas não puderam ser verificadas."  # i18n-source-hash:6e9c8c7e
 "next.ui.guided.convert.server-default" = "Padrão"  # i18n-source-hash:808d7dca

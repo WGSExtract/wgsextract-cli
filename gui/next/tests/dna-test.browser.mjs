@@ -200,6 +200,31 @@ test(
   }
 );
 
+test("#2907 C10: missing AADR panel owns the matrix Reference data link", async (t) => {
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+  const page = await openPage(t);
+  for (const state of ["missing", "installed"]) {
+    await page.route("**/api/next/references", (route) => {
+      const references = installedAadrReferences();
+      references.status.managedResources.shared.aadr = state;
+      return route.fulfill({ json: references });
+    });
+    await page.goto(`${url}/next/task/microarray`);
+    const matrix = page.getByRole("group", { name: "Which formats do you need?" });
+    const panel = matrix.locator(".aadr-panel-bar");
+    if (state === "missing") await panel.getByRole("link", { name: "Reference data", exact: true }).waitFor();
+    else if (state === "installed") await panel.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
+    const toolbarLink = matrix.locator(".matrix-toolbar").getByRole("link", { name: "Reference data", exact: true });
+    assert.equal(await toolbarLink.count(), state === "missing" ? 0 : 1);
+    const links = matrix
+      .locator(".matrix-toolbar, .aadr-panel-bar")
+      .getByRole("link", { name: "Reference data", exact: true });
+    assert.equal(await links.count(), 1);
+    assert.equal(await links.getAttribute("href"), "/next/references/data");
+    await page.unroute("**/api/next/references");
+  }
+});
+
 test("#2907: matrix data note is keyboard accessible and missing targets stay inline", async (t) => {
   const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
   const page = await openPage(t);
@@ -1495,6 +1520,15 @@ test(
     const formats = page.getByRole("group", { name: "Which formats do you need?" });
     const retry = formats.getByRole("button", { name: "Try again", exact: true });
     await retry.and(page.locator(":enabled")).waitFor();
+    // #2907 C10: failed inventory has no panel link, so keep the toolbar's route available.
+    assert.equal(
+      await formats.locator(".matrix-toolbar").getByRole("link", { name: "Reference data", exact: true }).count(),
+      1
+    );
+    assert.equal(
+      await formats.locator(".aadr-panel-bar").getByRole("link", { name: "Reference data", exact: true }).count(),
+      0
+    );
 
     // Retrying once inventory is reachable reveals the removed panel and keeps Resend blocked.
     failReferences = false;

@@ -168,11 +168,7 @@
           disabled={calcState?.busy}
           onclick={() => file.path && void calc?.launch("qc/coverage", scopeKey, file.path)}
         >
-          {calcState?.starting
-            ? message("next.ui.guided.guidedRun.starting")
-            : coverage
-              ? message("next.personCalc.recalculate")
-              : message("next.data.run.info-calculate-coverage.action")}
+          {coverage ? message("next.personCalc.recalculate") : message("next.data.run.info-calculate-coverage.action")}
         </button>
         <a class="ui-button" data-size="small" href={optionsHref}>
           {message("next.personCalc.options")}

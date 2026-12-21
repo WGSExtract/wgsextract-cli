@@ -51,7 +51,6 @@
     person,
     preferred = false,
     ancestry = false,
-    helper,
     job,
     fraction,
     showProgress = true,
@@ -74,7 +73,6 @@
     person?: Person;
     preferred?: boolean;
     ancestry?: boolean;
-    helper?: string;
     job?: Job;
     fraction?: number;
     showProgress?: boolean;
@@ -340,8 +338,8 @@
           <small class="file-folder"><bdi>{folder}</bdi></small>
         {/if}
       </div>
-      {#if preferred || helper}
-        <p class="file-helper">{preferred ? message("next.intake.preferredSource") : helper}</p>
+      {#if preferred}
+        <p class="file-helper">{message("next.intake.preferredSource")}</p>
       {/if}
     </div>
     <div class="file-actions">

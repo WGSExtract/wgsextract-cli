@@ -233,11 +233,7 @@
           disabled={calcState?.busy}
           onclick={launchNow}
         >
-          {calcState?.starting
-            ? message("next.ui.guided.guidedRun.starting")
-            : latestJob
-              ? rerunActionLabel
-              : primaryActionLabel}
+          {latestJob ? rerunActionLabel : primaryActionLabel}
         </button>
         <a class="ui-button" data-size="small" href={optionsHref}>
           {message("next.personCalc.options")}

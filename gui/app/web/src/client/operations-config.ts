@@ -13,7 +13,8 @@ import {
     type BundleToken,
     type PersistBundleStateOptions,
 } from "./operations-state.js";
-import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
+import { clearActionPrecheckCache, clearFileStateCache } from "./operations-data.js";
+import { invalidateAfterSettingChange } from "./list-cache.js";
 import { askToMoveSettingFolder } from "./workspace-location.js";
 import type { ConfigLoadResponse, ConfigSaveResponse, ConfigSetting, ControlSpec } from "../../../shared/types.js";
 
@@ -195,16 +196,14 @@ async function saveSetting(value: string, setting: ConfigSetting, control: Contr
         delete state.fieldValues[id];
         state.autoFilledFieldIDs.delete(id);
     }
+    invalidateAfterSettingChange(setting, [configValueKey(control, setting), ...staleSampleFields]);
+    clearFileStateCache();
     if (fieldKey || staleSampleFields.length > 0) {
         if (fieldKey) state.fieldValues[fieldKey] = value;
-        clearDataSourceCache();
-        clearFileStateCache();
-        clearStorageSummaryCache();
         scheduleRender();
         const removeFieldIDs = [...(fieldKey ? [fieldKey] : []), ...staleSampleFields];
         await persistBundleState({ removeFieldIDs }, bundleToken);
     } else {
-        clearStorageSummaryCache();
         scheduleRender();
     }
 }

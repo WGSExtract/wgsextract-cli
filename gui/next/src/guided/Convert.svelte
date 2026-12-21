@@ -417,7 +417,7 @@
     <details class="guided-disclosure" open={Boolean(saved)}>
       <summary>{message("next.ui.guided.convert.saved-conversions")}</summary>
       <section class="guided-output" aria-labelledby={`${fieldId}-saved`}>
-        <h2 id={`${fieldId}-saved`}>{message("next.ui.guided.convert.saved-conversion")} {choice.label}</h2>
+        <h2 id={`${fieldId}-saved`}>{choice.label}</h2>
         {#if saved}
           <p>
             <a class="ui-button" data-size="small" href={jobLink(saved.id)}>

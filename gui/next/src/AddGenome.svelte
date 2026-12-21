@@ -344,12 +344,16 @@
       >
         {message("next.scan.scanFolderAction")}
       </button>
-      <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("files")}>
-        {text.browseForFiles}
-      </button>
-      <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("folder")}>
-        {text.browseForFolder}
-      </button>
+      {#if picking || !unsaved.length || pickerMode !== "files"}
+        <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("files")}>
+          {text.browseForFiles}
+        </button>
+      {/if}
+      {#if picking || !unsaved.length || pickerMode !== "folder"}
+        <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("folder")}>
+          {text.browseForFolder}
+        </button>
+      {/if}
       <button
         class="ui-button"
         data-size="small"

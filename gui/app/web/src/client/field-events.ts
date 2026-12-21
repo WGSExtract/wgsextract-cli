@@ -87,7 +87,6 @@ export function bindFieldEvents(root: HTMLElement) {
             const control = findControl(requiredDataset(input, "configControl"));
             const setting = findSetting(control, requiredDataset(input, "configSetting"));
             await configSettingChanged(inputValue(input), setting, control, bundle);
-            if (isBundleTokenCurrent(bundle)) clearDataSourcesAndRender();
         },
     });
     delegateControls(root, "click", {
@@ -169,7 +168,6 @@ export function bindFieldEvents(root: HTMLElement) {
             const value = await chooseLocalPath(setting, state.configValues[key] ?? "");
             if (value && isBundleTokenCurrent(bundle)) {
                 await configSettingChanged(value, setting, control, bundle);
-                if (isBundleTokenCurrent(bundle)) clearDataSourcesAndRender();
             }
         },
         "[data-load-config]": async (button) => {

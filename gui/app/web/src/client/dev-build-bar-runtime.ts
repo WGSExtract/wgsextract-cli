@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "./visible-interval.js";
 import {
   DEV_BUILD_AGE_REFRESH_MS,
   copyTextWithFallback,
@@ -363,9 +364,9 @@ export function mountDevBuildBar(
     }
   }
 
-  const timer = setInterval(updateAges, DEV_BUILD_AGE_REFRESH_MS);
+  const stopAgeTimer = startVisibleInterval(updateAges, DEV_BUILD_AGE_REFRESH_MS, doc);
   return () => {
-    clearInterval(timer);
+    stopAgeTimer();
     clearFeedback();
     bodyObserver?.disconnect();
     barObserver?.disconnect();

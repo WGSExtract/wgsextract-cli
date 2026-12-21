@@ -1,6 +1,5 @@
-import { openGenePage } from "./gene-page.js";
+import { openGenePage, openGenomeViewer } from "./feature-modules.js";
 import { firstPathValue } from "../../../shared/rendering.js";
-import { openGenomeViewer } from "./genome-viewer-launcher.js";
 import { commandContext } from "./model.js";
 import { delegateControls } from "./delegated-controls.js";
 import { captureBundleToken, isBundleTokenCurrent, runAction } from "./operations.js";
