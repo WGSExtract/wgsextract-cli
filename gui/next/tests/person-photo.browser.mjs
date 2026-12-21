@@ -337,8 +337,8 @@ test(
           await headerImg.waitFor();
           assert.equal(await headerImg.evaluate((img) => img.naturalWidth > 0), true);
 
-          // Grace has no photo -> fallback initials shown in sidebar.
-          assert.equal((await sidebarGrace.locator(".avatar").textContent())?.trim(), "GH");
+          // #2907 ann-1aefc2df: avatars under 24 px show one initial, including sidebar photo fallbacks.
+          assert.equal((await sidebarGrace.locator(".avatar").textContent())?.trim(), "G");
           assert.equal(await sidebarGrace.locator("img").count(), 0);
 
           // Non-uploaded folder photo shows Choose photo… but NOT Remove photo.
@@ -492,7 +492,8 @@ test(
           await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
           assert.equal(await page.getByRole("menuitem", { name: "Remove photo" }).count(), 0);
           assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
-          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
+          // #2907 ann-1aefc2df: the 22 px sidebar avatar shows one initial; the heading keeps its pair.
+          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "A");
           assert.equal(await page.getByRole("menuitem", { name: "Adjust photo" }).count(), 0);
           await page.keyboard.press("Escape");
 
@@ -600,7 +601,8 @@ test(
           await page.getByRole("button", { name: "Edit photo…", exact: true }).click();
           assert.equal(await page.getByRole("menuitem", { name: "Remove photo" }).count(), 0);
           assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
-          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
+          // #2907 ann-1aefc2df: the 22 px sidebar avatar shows one initial; the heading keeps its pair.
+          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "A");
           assert.equal(await page.getByRole("menuitem", { name: "Adjust photo" }).count(), 0);
           await page.keyboard.press("Escape");
         }
