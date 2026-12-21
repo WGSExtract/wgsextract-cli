@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
@@ -373,6 +374,36 @@ func (s *Server) runDataSourceWithConfiguredPython(
 	return payload, true, derr
 }
 
+// classicDataSourceConfigPath resolves the --config argument against the
+// command's working directory, not the daemon's. The tools cache stamps it too.
+func (s *Server) classicDataSourceConfigPath(bundleRoot, workingDir, wsDir string) (string, error) {
+	configPath := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH"))
+	if configPath == "" {
+		configPath = s.activeConfigFilePath()
+	}
+	if configPath == "" {
+		if wsDir != "" {
+			configPath = filepath.Join(wsDir, "config.toml")
+		} else {
+			configPath = filepath.Join(bundleRoot, "config.toml")
+		}
+	}
+
+	if configPath == "~" || strings.HasPrefix(configPath, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(configPath, `~\`)) {
+		if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+			if configPath == "~" {
+				configPath = home
+			} else {
+				configPath = filepath.Join(home, configPath[2:])
+			}
+		}
+	}
+	if !filepath.IsAbs(configPath) {
+		configPath = filepath.Join(workingDir, configPath)
+	}
+	return filepath.Abs(configPath)
+}
+
 // runDataSourceScriptWithConfiguredPython runs a wrapper data source with the configured
 // Python instead of the bundle's runtime and returns its stdout; handled is false when it doesn't apply.
 func (s *Server) runDataSourceScriptWithConfiguredPython(
@@ -423,35 +454,11 @@ func (s *Server) runDataSourceScriptWithConfiguredPython(
 	rendered := runner.RenderedCommand(dsCmd, resolvedCtx)
 
 	wsDir := s.activeWorkspaceDir()
-	configPath := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH"))
-	if configPath == "" {
-		configPath = s.activeConfigFilePath()
-	}
-	if configPath == "" {
-		if wsDir != "" {
-			configPath = filepath.Join(wsDir, "config.toml")
-		} else {
-			configPath = filepath.Join(bundleRoot, "config.toml")
-		}
-	}
-
 	absWorkingDir, err := filepath.Abs(workingDir)
 	if err != nil {
 		return "", true, err
 	}
-	if configPath == "~" || strings.HasPrefix(configPath, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(configPath, `~\`)) {
-		if home, herr := os.UserHomeDir(); herr == nil && home != "" {
-			if configPath == "~" {
-				configPath = home
-			} else {
-				configPath = filepath.Join(home, configPath[2:])
-			}
-		}
-	}
-	if !filepath.IsAbs(configPath) {
-		configPath = filepath.Join(absWorkingDir, configPath)
-	}
-	configPath, err = filepath.Abs(configPath)
+	configPath, err := s.classicDataSourceConfigPath(bundleRoot, absWorkingDir, wsDir)
 	if err != nil {
 		return "", true, err
 	}
@@ -677,16 +684,17 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		summary runner.SetupSummary
 		err     error
 	)
+	invalidateTools := sync.OnceFunc(s.invalidateToolsCache)
 	defer func() {
 		s.invalidateCLIRuntimeProbeCache()
-		s.invalidateToolsCache()
+		invalidateTools()
 		s.invalidateReferencesCache()
 	}()
 	emitStepEvent := func(ev runner.SetupEvent) {
 		s.setupEventLog.append(ev)
 		if ev.Type == "complete" {
 			// Drop cached tool lists before the client hears setup ended and loads them again.
-			s.invalidateToolsCache()
+			invalidateTools()
 			_ = sw.EmitTerminal(ev)
 			return
 		}
@@ -708,7 +716,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 			},
 		}
 		s.setupEventLog.append(errEvent)
-		s.invalidateToolsCache()
+		invalidateTools()
 		_ = sw.EmitTerminal(errEvent)
 		return
 	}

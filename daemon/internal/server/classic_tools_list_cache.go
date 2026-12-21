@@ -34,137 +34,16 @@ type classicToolsListKey struct {
 	ConfigFiles [32]byte
 }
 
-// classicToolsListEntry is one `tools list` output shared by the Classic Tools table and
-// the variant-caller matrix.
+// A slot owns both the CLI flight and its storage walk. Closing ready publishes
+// stdout to both transforms; only the table needs to wait for storage.done.
 type classicToolsListEntry struct {
+	ctx        context.Context
+	cancel     context.CancelFunc
+	ready      chan struct{}
 	sourcePath string
 	stdout     string
-	storage    toolsStorageMemo
-}
-
-type classicToolsListFlight struct {
-	done  chan struct{}
-	entry *classicToolsListEntry
-	err   error
-}
-
-// classicToolsListCache single-flights and keeps the stdout of Classic's
-// `wgsextract --json tools list` data source runs. invalidateToolsCache clears it with the
-// New UI probe cache: tool installs, setup, Classic action runs and workspace switches.
-type classicToolsListCache struct {
-	mu      sync.Mutex
-	epoch   uint64
-	entries map[classicToolsListKey]*classicToolsListEntry
-	order   []classicToolsListKey
-	flights map[classicToolsListKey]*classicToolsListFlight
-	// walkStorage measures the Tools storage fact for a cached output; tests replace it.
-	walkStorage func(stdout []byte) (string, error)
-}
-
-func newClassicToolsListCache() *classicToolsListCache {
-	return &classicToolsListCache{
-		entries:     make(map[classicToolsListKey]*classicToolsListEntry),
-		flights:     make(map[classicToolsListKey]*classicToolsListFlight),
-		walkStorage: classic.ToolsListStorage,
-	}
-}
-
-func (c *classicToolsListCache) invalidate() {
-	c.mu.Lock()
-	c.epoch++
-	clear(c.entries)
-	c.order = c.order[:0]
-	clear(c.flights)
-	c.mu.Unlock()
-}
-
-// classicToolsListRun runs the CLI once. cacheable is false for output the tools transforms
-// can't read, so the caller reports the transform's own error and the next load runs again.
-type classicToolsListRun func() (sourcePath, stdout string, cacheable bool, err error)
-
-// get returns the cached output for the key keyFn builds, joins a run under way for it,
-// or starts one (always, when refresh is set). Only a run that finished under the same
-// epoch and is still the newest for its key is kept. Its storage walk starts in the
-// background, so the Tools table seldom waits for it.
-func (c *classicToolsListCache) get(
-	ctx context.Context,
-	keyFn func(epoch uint64) classicToolsListKey,
-	refresh bool,
-	run classicToolsListRun,
-) (*classicToolsListEntry, error) {
-	c.mu.Lock()
-	epoch := c.epoch
-	key := keyFn(epoch)
-	if !refresh {
-		if entry := c.entries[key]; entry != nil {
-			c.mu.Unlock()
-			return entry, nil
-		}
-		if fl := c.flights[key]; fl != nil {
-			c.mu.Unlock()
-			return waitClassicToolsListFlight(ctx, fl)
-		}
-	}
-	fl := &classicToolsListFlight{done: make(chan struct{})}
-	c.flights[key] = fl
-	c.mu.Unlock()
-
-	go func() {
-		defer close(fl.done)
-		sourcePath, stdout, cacheable, err := run()
-		fl.err = err
-		if err != nil {
-			c.mu.Lock()
-			if c.flights[key] == fl {
-				delete(c.flights, key)
-			}
-			c.mu.Unlock()
-			return
-		}
-		entry := &classicToolsListEntry{sourcePath: sourcePath, stdout: stdout}
-		fl.entry = entry
-		c.mu.Lock()
-		stored := false
-		if c.flights[key] == fl {
-			delete(c.flights, key)
-			if cacheable && c.epoch == epoch {
-				c.store(key, entry)
-				stored = true
-			}
-		}
-		c.mu.Unlock()
-		if stored {
-			entry.storage.start(c.walkStorage, []byte(stdout))
-		}
-	}()
-	return waitClassicToolsListFlight(ctx, fl)
-}
-
-func (c *classicToolsListCache) store(key classicToolsListKey, entry *classicToolsListEntry) {
-	if _, exists := c.entries[key]; !exists {
-		c.order = append(c.order, key)
-	}
-	c.entries[key] = entry
-	for len(c.order) > classicToolsListMaxEntries {
-		delete(c.entries, c.order[0])
-		c.order = c.order[1:]
-	}
-}
-
-func waitClassicToolsListFlight(ctx context.Context, fl *classicToolsListFlight) (*classicToolsListEntry, error) {
-	select {
-	case <-fl.done:
-		return fl.entry, fl.err
-	case <-ctx.Done():
-		return nil, &auth.HTTPError{Status: 503, Message: "Request cancelled.", Code: "cancelled"}
-	}
-}
-
-// toolsStorageMemo runs one Tools storage walk for a cached `tools list` output and keeps
-// its result. A walk that fails or panics is forgotten, so the next caller walks again.
-type toolsStorageMemo struct {
-	mu   sync.Mutex
-	walk *toolsStorageWalk
+	err        error
+	storage    *toolsStorageWalk
 }
 
 type toolsStorageWalk struct {
@@ -173,53 +52,171 @@ type toolsStorageWalk struct {
 	ok    bool
 }
 
-func (m *toolsStorageMemo) start(walk func(stdout []byte) (string, error), stdout []byte) *toolsStorageWalk {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.walk != nil {
-		return m.walk
-	}
-	w := &toolsStorageWalk{done: make(chan struct{})}
-	m.walk = w
-	go func() {
-		defer close(w.done)
-		defer func() {
-			if recover() != nil {
-				m.forget(w)
-			}
-		}()
-		value, err := walk(stdout)
-		if err != nil {
-			m.forget(w)
-			return
-		}
-		w.value, w.ok = value, true
-	}()
-	return w
+type classicToolsListCache struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	epoch   uint64
+	entries map[classicToolsListKey]*classicToolsListEntry
+	order   []classicToolsListKey
+	// Cancelled work may still be unwinding, so bound actual runs and walks
+	// independently of the number of slots retained by the cache.
+	workers     chan struct{}
+	walkStorage func(context.Context, []byte) (string, error)
 }
 
-func (m *toolsStorageMemo) forget(w *toolsStorageWalk) {
-	m.mu.Lock()
-	if m.walk == w {
-		m.walk = nil
+func newClassicToolsListCache(ctx context.Context) *classicToolsListCache {
+	return &classicToolsListCache{
+		ctx:         ctx,
+		entries:     make(map[classicToolsListKey]*classicToolsListEntry),
+		workers:     make(chan struct{}, classicToolsListMaxEntries),
+		walkStorage: classic.ToolsListStorage,
 	}
-	m.mu.Unlock()
 }
 
-// toolsStorage returns the items transform's storage source for entry: the shared walk's
-// result, or a walk of its own when the shared one failed.
-func (c *classicToolsListCache) toolsStorage(ctx context.Context, entry *classicToolsListEntry) classic.ToolsStorageFunc {
-	return func(tools []map[string]any) string {
-		w := entry.storage.start(c.walkStorage, []byte(entry.stdout))
+func (c *classicToolsListCache) invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.epoch++
+	for _, entry := range c.entries {
+		entry.cancel()
+	}
+	clear(c.entries)
+	c.order = c.order[:0]
+}
+
+func (c *classicToolsListCache) removeLocked(key classicToolsListKey) {
+	c.entries[key].cancel()
+	delete(c.entries, key)
+	i := slices.Index(c.order, key)
+	c.order = slices.Delete(c.order, i, i+1)
+}
+
+// classicToolsListRun runs the CLI once. cacheable is false for output the tools transforms
+// can't read, so the caller reports the transform's own error and the next load runs again.
+type classicToolsListRun func(context.Context) (sourcePath, stdout string, cacheable bool, err error)
+
+// Refresh bypasses completed output, but overlapping requests (including
+// refreshes) join a run already in progress. Only a slot's owner cancels it.
+func (c *classicToolsListCache) get(
+	ctx context.Context,
+	keyFn func(epoch uint64) classicToolsListKey,
+	refresh bool,
+	run classicToolsListRun,
+) (*classicToolsListEntry, error) {
+	c.mu.Lock()
+	key := keyFn(c.epoch)
+	entry := c.entries[key]
+	if entry != nil {
 		select {
-		case <-w.done:
-			if w.ok {
-				return w.value
+		case <-entry.ready:
+			if refresh {
+				c.removeLocked(key)
+				entry = nil
+			} else {
+				entry = c.retryStorageLocked(key, entry)
 			}
+		default: // Join the running command below.
+		}
+	}
+	if entry == nil {
+		if len(c.order) == classicToolsListMaxEntries {
+			c.removeLocked(c.order[0])
+		}
+		workCtx, cancel := context.WithCancel(c.ctx)
+		entry = &classicToolsListEntry{ctx: workCtx, cancel: cancel, ready: make(chan struct{})}
+		c.entries[key] = entry
+		c.order = append(c.order, key)
+		go c.populate(key, entry, run)
+	}
+	c.mu.Unlock()
+	select {
+	case <-entry.ready:
+		if entry.err != nil {
+			return nil, entry.err
+		}
+		return entry, nil
+	case <-ctx.Done():
+		return nil, &auth.HTTPError{Status: 503, Message: "Request cancelled.", Code: "cancelled"}
+	}
+}
+
+func (c *classicToolsListCache) acquire(ctx context.Context) bool {
+	select {
+	case c.workers <- struct{}{}:
+		if ctx.Err() == nil {
+			return true
+		}
+		<-c.workers
+	case <-ctx.Done():
+	}
+	return false
+}
+
+func (c *classicToolsListCache) populate(key classicToolsListKey, entry *classicToolsListEntry, run classicToolsListRun) {
+	var cacheable bool
+	if c.acquire(entry.ctx) {
+		entry.sourcePath, entry.stdout, cacheable, entry.err = run(entry.ctx)
+		<-c.workers
+	}
+	c.mu.Lock()
+	if entry.ctx.Err() != nil {
+		entry.err = &auth.HTTPError{Status: 503, Message: "Request cancelled.", Code: "cancelled"}
+	}
+	if entry.err != nil || !cacheable {
+		if c.entries[key] == entry {
+			c.removeLocked(key)
+		}
+	} else {
+		entry.storage = &toolsStorageWalk{done: make(chan struct{})}
+	}
+	close(entry.ready)
+	c.mu.Unlock()
+	if entry.storage != nil {
+		c.measureStorage(entry)
+	}
+}
+
+// Keep a failed walk's best-effort value only for callers already using it.
+// Give the next request a fresh walk without re-running the command.
+func (c *classicToolsListCache) retryStorageLocked(key classicToolsListKey, entry *classicToolsListEntry) *classicToolsListEntry {
+	select {
+	case <-entry.storage.done:
+		if !entry.storage.ok {
+			retry := *entry
+			retry.storage = &toolsStorageWalk{done: make(chan struct{})}
+			c.entries[key] = &retry
+			go c.measureStorage(&retry)
+			return &retry
+		}
+	default:
+	}
+	return entry
+}
+
+func (c *classicToolsListCache) measureStorage(entry *classicToolsListEntry) {
+	w := entry.storage
+	defer close(w.done)
+	if !c.acquire(entry.ctx) {
+		return
+	}
+	defer func() { <-c.workers }()
+	defer func() {
+		if recover() != nil {
+			w.ok = false
+		}
+	}()
+	value, err := c.walkStorage(entry.ctx, []byte(entry.stdout))
+	w.value, w.ok = value, err == nil && entry.ctx.Err() == nil
+}
+
+func (entry *classicToolsListEntry) toolsStorage(ctx context.Context) classic.ToolsStorageFunc {
+	return func([]map[string]any) string {
+		select {
+		case <-entry.storage.done:
+			return entry.storage.value
 		case <-ctx.Done():
 			return ""
 		}
-		return classic.ToolsStorage(tools)
 	}
 }
 
@@ -271,9 +268,28 @@ func (s *Server) classicToolsListCommandHash(bundleRoot string, spec *runner.Dat
 
 // classicToolsListConfigStamp hashes the stamps of every config.toml the CLI may read:
 // the wrapper's (the configured path, else the users workspace's) and the daemon's layers.
-func (s *Server) classicToolsListConfigStamp(bundleRoot string) [32]byte {
-	paths := []string{os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH"), s.activeConfigFilePath()}
-	if ws := s.activeWorkspaceDir(); ws != "" {
+func (s *Server) classicToolsListConfigStamp(bundleRoot string, extraEnv map[string]string) [32]byte {
+	ws := s.activeWorkspaceDir()
+	configPath, _ := s.classicDataSourceConfigPath(bundleRoot, bundleRoot, ws)
+	paths := []string{configPath, s.activeConfigFilePath()}
+	// The configured Python runs in the bundle. The shipped environment
+	// wrappers also change into the Pixi app before starting the CLI.
+	if override := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH")); override != "" && !filepath.IsAbs(override) {
+		appDir := extraEnv["WGSEXTRACT_APP_DIR"]
+		if appDir == "" {
+			appDir = os.Getenv("WGSEXTRACT_APP_DIR")
+		}
+		if appDir == "" {
+			appData := runner.BundleEnvironment(bundleRoot, ws, s.cfg.AppSupportDir)["WGSEXTRACT_GUI_APP_DATA"]
+			appDir = filepath.Join(appData, "runtime", "wgsextract-cli", "app")
+		}
+		if !filepath.IsAbs(appDir) {
+			appDir = filepath.Join(bundleRoot, appDir)
+		}
+		wrapperPath, _ := s.classicDataSourceConfigPath(bundleRoot, appDir, ws)
+		paths = append(paths, wrapperPath)
+	}
+	if ws != "" {
 		paths = append(paths, filepath.Join(ws, "config.toml"))
 	} else {
 		paths = append(paths, filepath.Join(bundleRoot, "config.toml"))
@@ -305,12 +321,12 @@ func (s *Server) classicToolsListPayload(
 			Tools:       computeToolsCacheKey(ws.generation, epoch, false, s.currentToolsWatchedPaths()),
 			BundleGen:   snap.generation,
 			Command:     commandHash,
-			ConfigFiles: s.classicToolsListConfigStamp(snap.bundleRoot),
+			ConfigFiles: s.classicToolsListConfigStamp(snap.bundleRoot, extraEnv),
 		}
 	}
-	entry, err := s.classicToolsList.get(ctx, keyFn, refresh, func() (string, string, bool, error) {
+	entry, err := s.classicToolsList.get(ctx, keyFn, refresh, func(workCtx context.Context) (string, string, bool, error) {
 		// The run outlives a request that stops waiting for it, but not the bundle.
-		runCtx, cancel := context.WithCancel(s.serverCtx)
+		runCtx, cancel := context.WithCancel(workCtx)
 		defer cancel()
 		release, herr := s.admitBundleRun(snap.generation, "", nil, cancel)
 		if herr != nil {
@@ -326,7 +342,7 @@ func (s *Server) classicToolsListPayload(
 	if err != nil {
 		return nil, err
 	}
-	return classic.ApplyTransformWithToolsStorage(entry.sourcePath, spec.Transform.Module, spec.Transform.Export, []byte(entry.stdout), s.classicToolsList.toolsStorage(ctx, entry))
+	return classic.ApplyTransformWithToolsStorage(entry.sourcePath, spec.Transform.Module, spec.Transform.Export, []byte(entry.stdout), entry.toolsStorage(ctx))
 }
 
 // runClassicToolsListCommand runs the data source as handleDataSource does, including the

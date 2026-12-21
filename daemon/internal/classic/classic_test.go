@@ -2,6 +2,7 @@ package classic
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -504,6 +505,37 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 	}
 	if res["displayPaths"].(map[string]any)["ref_path"] != root {
 		t.Fatalf("unexpected displayPaths: %+v", res["displayPaths"])
+	}
+}
+
+func TestToolsListStorageEmptyAndCancelled(t *testing.T) {
+	app := t.TempDir()
+	t.Setenv("WGSEXTRACT_APP_DIR", app)
+	if err := os.MkdirAll(filepath.Join(app, ".pixi", "envs", "default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"details":{"tools":[{"status":"missing","environment":"gatk"}]}}`)
+	if value, err := ToolsListStorage(t.Context(), raw); err != nil || value != "" {
+		t.Fatalf("empty default and uninstalled optional environment: got %q, err=%v", value, err)
+	}
+	// An installed tool may be on PATH in another environment. Its named
+	// environment need not exist, but a missing explicit target is an error.
+	for _, name := range []string{"default", "gatk"} {
+		path := filepath.Join(app, ".pixi", "envs", name, "bin", "gatk")
+		doc, err := json.Marshal(map[string]any{"details": map[string]any{"tools": []any{
+			map[string]any{"environment": "gatk", "status": "installed", "path": path},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ToolsListStorage(t.Context(), doc); (err != nil) != (name == "gatk") {
+			t.Fatalf("tool under %s: unexpected storage error %v", name, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ToolsListStorage(ctx, raw); err != context.Canceled {
+		t.Fatalf("cancelled walk: got %v", err)
 	}
 }
 

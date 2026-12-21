@@ -3,13 +3,13 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -89,15 +89,8 @@ func classicToolsListRuns(t *testing.T, bundleDir string) int {
 	return strings.Count(string(data), "run\n")
 }
 
-// TestClassicToolsListDataSourcesShareOneCachedRun covers #2914: the Classic Tools table and
-// the variant-caller matrix share one `tools list` run, whose output each transforms exactly
-// as before, and a refresh, a config change or an action run makes the next load run again.
-func TestClassicToolsListDataSourcesShareOneCachedRun(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script fixture test runs on Unix")
-	}
-	bundleDir := writeClassicToolsListBundle(t)
+func classicToolsListTestServer(t *testing.T, bundleDir string) (string, func(string, any) (int, []byte, error)) {
+	t.Helper()
 	wsDir := t.TempDir()
 	cfgPath := filepath.Join(wsDir, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte("output_directory = \"\"\n"), 0o644); err != nil {
@@ -116,92 +109,115 @@ func TestClassicToolsListDataSourcesShareOneCachedRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
-	defer srv.Close()
+	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 	srv.SetListenPort(ts.Listener.Addr().(*net.TCPAddr).Port)
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 
-	post := func(path string, body any) (int, []byte) {
+	post := func(path string, body any) (int, []byte, error) {
 		b, _ := json.Marshal(body)
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(b))
 		req.Header.Set(auth.APITokenHeader, token)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			t.Errorf("POST %s: %v", path, err)
-			return 0, nil
+			return 0, nil, err
 		}
 		defer resp.Body.Close()
-		data, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, data
+		data, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, data, err
 	}
+	return cfgPath, post
+}
+
+// TestClassicToolsListDataSourcesShareOneCachedRun covers #2914: the Classic Tools table and
+// the variant-caller matrix share one `tools list` run, whose output each transforms exactly
+// as before, and a refresh, a config change or an action run makes the next load run again.
+func TestClassicToolsListDataSourcesShareOneCachedRun(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture test runs on Unix")
+	}
+	bundleDir := writeClassicToolsListBundle(t)
+	cfgPath, post := classicToolsListTestServer(t, bundleDir)
 	tableSource := map[string]any{"pageID": "tools", "sectionID": "tool-management", "controlID": "tools"}
 	matrixSource := map[string]any{"pageID": "extract", "sectionID": "variant-calling", "controlID": "vcf_callers"}
-	load := func(source map[string]any, refresh bool) any {
-		t.Helper()
+	load := func(source map[string]any, refresh bool) ([]byte, error) {
 		body := map[string]any{"source": source}
 		if refresh {
 			body["refresh"] = true
 		}
-		status, data := post("/api/datasource", body)
-		if status != http.StatusOK {
-			t.Fatalf("datasource %v: status %d body %s", source["controlID"], status, data)
+		status, data, err := post("/api/datasource", body)
+		if err != nil {
+			return nil, err
 		}
-		var payload any
-		if err := json.Unmarshal(data, &payload); err != nil {
+		if status != http.StatusOK {
+			return nil, fmt.Errorf("datasource %v: status %d body %s", source["controlID"], status, data)
+		}
+		return data, nil
+	}
+	mustLoad := func(source map[string]any, refresh bool) {
+		t.Helper()
+		if _, err := load(source, refresh); err != nil {
 			t.Fatal(err)
 		}
-		return payload
 	}
-	want := func(export string) any {
+	want := func(export string) []byte {
 		t.Helper()
 		payload, err := classic.ApplyTransform("scripts/run-wgsextract.sh", "transforms/tools.mjs", export, []byte(classicToolsListFixture))
 		if err != nil {
 			t.Fatal(err)
 		}
-		encoded, _ := json.Marshal(payload)
-		var out any
-		_ = json.Unmarshal(encoded, &out)
-		return out
+		var out bytes.Buffer
+		if err := json.NewEncoder(&out).Encode(payload); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
 	}
 
 	// The table and the matrix load at once, as on a Classic page that shows both.
 	var wg sync.WaitGroup
-	var table, matrix any
+	var table, matrix []byte
+	var tableErr, matrixErr error
 	wg.Add(2)
-	go func() { defer wg.Done(); table = load(tableSource, false) }()
-	go func() { defer wg.Done(); matrix = load(matrixSource, false) }()
+	go func() { defer wg.Done(); table, tableErr = load(tableSource, false) }()
+	go func() { defer wg.Done(); matrix, matrixErr = load(matrixSource, false) }()
 	wg.Wait()
-	if t.Failed() {
-		t.FailNow()
+	if tableErr != nil || matrixErr != nil {
+		t.Fatalf("concurrent loads: table=%v matrix=%v", tableErr, matrixErr)
 	}
 	if runs := classicToolsListRuns(t, bundleDir); runs != 1 {
 		t.Fatalf("table and matrix ran tools list %d times, want 1", runs)
 	}
-	if !reflect.DeepEqual(table, want("items")) {
-		t.Fatalf("Tools table payload differs from the transform of tools list:\n got %v\nwant %v", table, want("items"))
+	if !bytes.Equal(table, want("items")) {
+		t.Fatalf("Tools table payload differs from the transform of tools list:\n got %s\nwant %s", table, want("items"))
 	}
-	if !reflect.DeepEqual(matrix, want("toolStatus")) {
-		t.Fatalf("matrix payload differs from the transform of tools list:\n got %v\nwant %v", matrix, want("toolStatus"))
+	if !bytes.Equal(matrix, want("toolStatus")) {
+		t.Fatalf("matrix payload differs from the transform of tools list:\n got %s\nwant %s", matrix, want("toolStatus"))
 	}
 	// The CLI's own statuses reach the matrix: an installed tool whose version probe failed
 	// stays installed, and a name the New UI inventory drops is kept.
-	tools := matrix.(map[string]any)["tools"].(map[string]any)
-	if tools["freebayes"].(map[string]any)["status"] != "installed" || tools["bad/name!"] == nil {
-		t.Fatalf("matrix statuses differ from tools list: %v", tools)
+	var statusDoc struct {
+		Tools map[string]map[string]any `json:"tools"`
+	}
+	if err := json.Unmarshal(matrix, &statusDoc); err != nil {
+		t.Fatal(err)
+	}
+	if statusDoc.Tools["freebayes"]["status"] != "installed" || statusDoc.Tools["bad/name!"] == nil {
+		t.Fatalf("matrix statuses differ from tools list: %v", statusDoc.Tools)
 	}
 
 	// Loading again (another page visit, a UI switch back) reuses the output.
-	load(tableSource, false)
-	load(matrixSource, false)
+	mustLoad(tableSource, false)
+	mustLoad(matrixSource, false)
 	if runs := classicToolsListRuns(t, bundleDir); runs != 1 {
 		t.Fatalf("repeat loads ran tools list again: %d runs", runs)
 	}
 
 	// An explicit refresh runs it again, and the others then reuse that output.
-	load(tableSource, true)
-	load(matrixSource, false)
+	mustLoad(tableSource, true)
+	mustLoad(matrixSource, false)
 	if runs := classicToolsListRuns(t, bundleDir); runs != 2 {
 		t.Fatalf("refresh: %d runs, want 2", runs)
 	}
@@ -210,21 +226,62 @@ func TestClassicToolsListDataSourcesShareOneCachedRun(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte("output_directory = \"/elsewhere\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	load(matrixSource, false)
+	mustLoad(matrixSource, false)
 	if runs := classicToolsListRuns(t, bundleDir); runs != 3 {
 		t.Fatalf("after a config change: %d runs, want 3", runs)
 	}
 
 	// An action run (such as a tool install) makes the next load run again.
-	status, data := post("/api/run/stream", map[string]any{
+	status, data, err := post("/api/run/stream", map[string]any{
 		"action": map[string]any{"pageID": "tools", "sectionID": "tool-management", "actionID": "tool-install"},
 		"runID":  "install-1",
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if status != http.StatusOK || !strings.Contains(string(data), "complete") {
 		t.Fatalf("run stream: status %d body %s", status, data)
 	}
-	load(tableSource, false)
+	mustLoad(tableSource, false)
 	if runs := classicToolsListRuns(t, bundleDir); runs != 4 {
 		t.Fatalf("after an action run: %d runs, want 4", runs)
+	}
+}
+
+func TestClassicToolsListConfigOverrideChangesCacheKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture test runs on Unix")
+	}
+	for _, base := range []string{"bundle", "home", "app"} {
+		t.Run(base, func(t *testing.T) {
+			bundleDir := writeClassicToolsListBundle(t)
+			configDir, override := bundleDir, "custom.toml"
+			switch base {
+			case "home":
+				configDir, override = t.TempDir(), "~/custom.toml"
+				t.Setenv("HOME", configDir)
+			case "app":
+				configDir = t.TempDir()
+				t.Setenv("WGSEXTRACT_APP_DIR", configDir)
+			}
+			t.Setenv("WGSEXTRACT_GUI_CONFIG_PATH", override)
+			path := filepath.Join(configDir, "custom.toml")
+			_, post := classicToolsListTestServer(t, bundleDir)
+			body := map[string]any{"source": map[string]any{"pageID": "tools", "sectionID": "tool-management", "controlID": "tools"}}
+			for i, content := range []string{"# original", "# changed config"} {
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					status, data, err := post("/api/datasource", body)
+					if err != nil || status != http.StatusOK {
+						t.Fatalf("status %d, body %s, err %v", status, data, err)
+					}
+				}
+				if runs := classicToolsListRuns(t, bundleDir); runs != i+1 {
+					t.Fatalf("config revision %d: got %d runs, want %d", i, runs, i+1)
+				}
+			}
+		})
 	}
 }
