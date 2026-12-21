@@ -263,6 +263,23 @@ export function contextWithFileState(context: CommandContext): CommandContext {
     const fileStateValues = state.fileStateValues.get(key);
     return fileStateValues ? { ...context, fileStateValues } : context;
 }
+
+/** The file-state properties `/api/file-state` reports for each path value, read as `{{bam_path.isIndexed}}`. */
+const fileStateProperties = ["pathExtension", "isIndexed", "isSorted", "isUnaligned", "isGvcf", "isBgzf", "isOnlineOnly", "exists", "fileSize", "fileSizeGB", "parentDir"];
+const fileStatePlaceholder = new RegExp(`\\.(?:${fileStateProperties.join("|")})\\b`);
+
+/** Whether any of the action's conditions, command, precheck or text reads a file-state value. */
+function actionReadsFileState(action: ActionSpec): boolean {
+    return fileStatePlaceholder.test(JSON.stringify(action));
+}
+
+/**
+ * The context these actions are judged and run with: file state is requested only when one of them reads it, so a
+ * table's rows (each its own request) don't ask the daemon to inspect files no action looks at.
+ */
+export function contextWithFileStateFor(actions: readonly ActionSpec[], context: CommandContext): CommandContext {
+    return actions.some(actionReadsFileState) ? contextWithFileState(context) : context;
+}
 function ensureFileState(key: string, context: CommandContext) {
     const bundle = captureBundleToken();
     if (!isBundleTokenCurrent(bundle) || !key || state.fileStateValues.has(key) || state.loadingFileStates.has(key)) {
