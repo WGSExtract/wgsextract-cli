@@ -463,6 +463,7 @@
   {#if isAlignment(file)}
     {#if file.status !== "being_made" && file.status !== "online_only"}
       <PersonCoverage
+        collapseSequencingDetails={false}
         showSize={false}
         showReference={false}
         results={originResults}

@@ -2,7 +2,7 @@
   import ChromosomeDepth from "../../coverage/ChromosomeDepth.svelte";
   import SequencingDetails from "../../coverage/SequencingDetails.svelte";
   import type { SavedResult } from "../../guided/saved-results-fetch.ts";
-  import { coverageState, measuredChromosomes } from "../../coverage/model.ts";
+  import { coverageState, formatDepth, measuredChromosomes } from "../../coverage/model.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { jobHref, bytes } from "../../jobs/format.ts";
@@ -21,6 +21,7 @@
     showSex = true,
     showReference = true,
     showSize = true,
+    collapseSequencingDetails = true,
     files,
     file,
     person,
@@ -37,6 +38,7 @@
     showSex?: boolean;
     showReference?: boolean;
     showSize?: boolean;
+    collapseSequencingDetails?: boolean;
     files: GenomeFile[];
     file: GenomeFile;
     person?: Person;
@@ -205,7 +207,12 @@
       {/key}
     {/if}
     {#if showSize && file.size_gb > 0}<p>{message("next.coverage.size")}: {bytes(file.size_gb * 1e9)}</p>{/if}
+    {#if collapseSequencingDetails}
+      {@const depth = formatDepth(coverage?.mean_depth ?? file.depth, coverage?.sampled ?? file.depth_estimated)}
+      {#if depth}<p>{message("next.coverage.meanDepth")}: {depth}</p>{/if}
+    {/if}
     <SequencingDetails
+      collapsed={collapseSequencingDetails}
       job={detailsJob}
       {originJob}
       {showSex}
