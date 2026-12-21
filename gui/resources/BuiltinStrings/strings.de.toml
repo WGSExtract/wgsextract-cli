@@ -4370,6 +4370,7 @@
 "next.references.downloadWith" = "Download explizit mit"  # i18n-source-hash:aa0d92f0
 "next.references.empty" = "In dieser Bibliothek sind keine Referenzgenome installiert."  # i18n-source-hash:ab413682
 "next.references.emptyData" = "Keine Referenzdaten aufgeführt."  # i18n-source-hash:01adf23a
+"next.references.emptyExamples" = "Keine öffentlichen Beispieldaten aufgeführt."  # i18n-source-hash:c33f22c1
 "next.references.engine" = "Programm"  # i18n-source-hash:c1f65ddb
 "next.references.exactUnknown" = "Genaue Referenz nicht überprüft"  # i18n-source-hash:c5991ee1
 "next.references.exampleFiles.one" = "%{count}-Datei"  # i18n-source-hash:765010c6
@@ -4929,6 +4930,7 @@
 "next.settings.toolVersion" = "Version"  # i18n-ignore
 "next.settings.toolVersionUnknown" = "Nicht gemeldete Version"  # i18n-source-hash:7bb5a7fc
 "next.settings.toolsAll" = "Alle"  # i18n-source-hash:6a720856
+"next.settings.toolsEmpty" = "Keine Programme aufgeführt."  # i18n-source-hash:8a62f6fc
 "next.settings.toolsFound" = "%{found} von %{total} erforderlichen Programmen gefunden."  # i18n-source-hash:6bf6e4fe
 "next.settings.toolsHelp" = "Erforderliche und optionale Programme für Analysen."  # i18n-source-hash:bacc37b2
 "next.settings.toolsLastChecked" = "Zuletzt geprüft: %{time}"  # i18n-source-hash:7d42c79a
