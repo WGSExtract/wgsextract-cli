@@ -551,6 +551,13 @@
           "layout": "inline",
           "options": [
             {
+              "id": "yfull-mtree-rcrs",
+              "title": "options.cli.value.yfull-mtree-rcrs.title",
+              "tooltip": "options.cli.value.yfull-mtree-rcrs.tooltip",
+              "selected": true,
+              "locked": true
+            },
+            {
               "id": "phylotree-fu-rcrs",
               "title": "options.cli.value.phylotree-fu-rcrs.title",
               "selected": true
@@ -563,13 +570,6 @@
               "id": "mitotree-rcrs",
               "title": "options.cli.value.mitotree-rcrs.title",
               "tooltip": "options.cli.value.mitotree-rcrs.tooltip"
-            },
-            {
-              "id": "yfull-mtree-rcrs",
-              "title": "options.cli.value.yfull-mtree-rcrs.title",
-              "tooltip": "options.cli.value.yfull-mtree-rcrs.tooltip",
-              "selected": true,
-              "locked": true
             }
           ],
           "tooltip": "controls.cli.haplogrep_tree.tooltip"
