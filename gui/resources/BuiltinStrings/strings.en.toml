@@ -1059,7 +1059,7 @@
 "next.data.choice.minimap2" = "Minimap2"
 "next.data.choice.mirror-ebi" = "Ensembl EBI"
 "next.data.choice.mirror-uk" = "Ensembl UK"
-"next.data.choice.mitotree-rcrs" = "MitoTree (rCRS)"
+"next.data.choice.mitotree-rcrs" = "FTDNA Mitotree"
 "next.data.choice.mixed" = "Mixed"
 "next.data.choice.multi-tester" = "Multiple people"
 "next.data.choice.none" = "None"

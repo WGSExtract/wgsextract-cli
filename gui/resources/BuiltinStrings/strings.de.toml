@@ -1059,7 +1059,7 @@
 "next.data.choice.minimap2" = "Minimap2"  # i18n-ignore
 "next.data.choice.mirror-ebi" = "Ensembl EBI"  # i18n-ignore
 "next.data.choice.mirror-uk" = "Ensembl UK"  # i18n-ignore
-"next.data.choice.mitotree-rcrs" = "MitoTree (rCRS)"  # i18n-ignore
+"next.data.choice.mitotree-rcrs" = "FTDNA Mitotree"  # i18n-ignore
 "next.data.choice.mixed" = "Gemischt"  # i18n-source-hash:c0dcb865
 "next.data.choice.multi-tester" = "Mehrere Personen"  # i18n-source-hash:ebfe61c2
 "next.data.choice.none" = "Keine"  # i18n-source-hash:6eef6648

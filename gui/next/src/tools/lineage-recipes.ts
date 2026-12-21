@@ -18,6 +18,7 @@ export const yHaplogroupRecipe: Recipe = {
     {
       name: "tree",
       control: "checklist",
+      inline: true,
       get label() {
         return message("next.data.recipe.reference-tree");
       },
