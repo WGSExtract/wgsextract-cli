@@ -187,17 +187,19 @@ func TestRescueGenerationWrap(t *testing.T) {
 	if d, m := x.best(read); d != 1800 || m != 0 {
 		t.Fatalf("fixture: diagonal %d with %d mismatches", d, m)
 	}
+	// The first build after the wrap reuses generation 1, the long
+	// window's own generation, so query after every build.
 	x.generation = math.MaxUint32
 	short := random(200)
-	for range 2 {
+	for _, generation := range []uint32{1, 2} {
 		x.window = short
 		x.build()
-	}
-	if d, _ := x.best(read); d >= 0 {
-		t.Fatalf("matched a bucket from the earlier window at %d", d)
-	}
-	if x.generation != 2 {
-		t.Fatalf("generation %d after wrap, want 2", x.generation)
+		if x.generation != generation {
+			t.Fatalf("generation %d after wrap, want %d", x.generation, generation)
+		}
+		if d, _ := x.best(read); d >= 0 {
+			t.Fatalf("generation %d matched a bucket from the earlier window at %d", generation, d)
+		}
 	}
 }
 
