@@ -10,9 +10,15 @@ import pytest
 from scripts import build_site, validate_site_sources
 from scripts.build_site import built_pages, write_site
 from scripts.site_layout import page
+from scripts.site_learn import theme_tokens
 from scripts.site_links import check_links
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_2907_app_heading_audit_preserves_published_learn_subheading_token() -> None:
+    # Published Learn CSS is outside the app-only audit's scope.
+    assert "  --subheading-size: 20px;" in theme_tokens()
 
 
 @pytest.fixture(scope="module")
