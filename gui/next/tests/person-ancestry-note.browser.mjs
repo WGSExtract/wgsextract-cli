@@ -72,6 +72,7 @@ test(
         assert.equal(await info.getAttribute("aria-expanded"), "true");
         const bounds = await tooltip.boundingBox();
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+        assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900);
         await page.screenshot({ path: `${output}/ancestry-tooltip-${theme}-${width}.png`, animations: "disabled" });
         await page.keyboard.press("Escape");
         await tooltip.waitFor({ state: "hidden" });
@@ -81,6 +82,15 @@ test(
         await info.press("Space");
         await tooltip.waitFor({ state: "hidden" });
         await info.evaluate((button) => button.blur());
+        // #2907 ann-9aeca16a retains the #2736 hover and outside-click contract.
+        await info.hover();
+        await tooltip.waitFor();
+        await page.mouse.move(10, 10);
+        await tooltip.waitFor({ state: "hidden" });
+        await info.click();
+        await tooltip.waitFor();
+        await page.getByRole("heading", { name: "Byron", exact: true }).click(); // locator-guard: dynamic — fixture person name
+        await tooltip.waitFor({ state: "hidden" });
       }
     }
     const touchContext = await browser.newContext({ hasTouch: true, viewport: { width: 390, height: 900 } });
@@ -105,6 +115,10 @@ test(
     await touchTooltip.waitFor();
     assert.equal((await touchTooltip.innerText()).replace(/\s+/g, " ").trim(), note);
     await touchInfo.tap();
+    await touchTooltip.waitFor({ state: "hidden" });
+    await touchInfo.tap();
+    await touchTooltip.waitFor();
+    await touchPage.getByRole("heading", { name: "Byron", exact: true }).tap(); // locator-guard: dynamic — fixture person name
     await touchTooltip.waitFor({ state: "hidden" });
   }
 );

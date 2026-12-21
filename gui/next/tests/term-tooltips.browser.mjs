@@ -379,7 +379,13 @@ test(
       await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
       await page.goto(`${url}/next/people/${slugFor("alice")}`);
       const coverage = page.getByRole("region", { name: "Coverage", exact: true });
+      // #2907 ann-0da03122 hides person sequencing facts behind a collapsed disclosure.
+      const sequencingDetails = coverage.locator("details").filter({ hasText: "Sequencing details" });
+      assert.equal(await sequencingDetails.evaluate((details) => details.open), false);
       const mappedTrigger = coverage.getByRole("button", { name: "Reads mapped", exact: true });
+      assert.equal(await mappedTrigger.isVisible(), false);
+      await sequencingDetails.locator("summary").click();
+      assert.equal(await sequencingDetails.evaluate((details) => details.open), true);
       await mappedTrigger.waitFor();
       await mappedTrigger.hover();
       const mappedTooltip = coverage.getByRole("tooltip");
