@@ -25,10 +25,12 @@
     onImageReady?: (ready: boolean) => void;
   } = $props();
 
+  let renderedSize = $state<DOMRectReadOnly>();
   const text = $derived.by(() => {
     const letters = initials(person.name);
-    // Wide East Asian glyphs use one initial so small avatars retain readable clearance.
-    return /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(letters)
+    // Use the CSS circle, not the photo thumbnail size; wide glyphs also need one initial.
+    return (renderedSize && renderedSize.width < 24) ||
+      /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(letters)
       ? (Array.from(letters)[0] ?? "")
       : letters;
   });
@@ -104,7 +106,7 @@
   }
 </script>
 
-<span class={className ? `avatar ${className}` : "avatar"} aria-hidden="true">
+<span class={className ? `avatar ${className}` : "avatar"} aria-hidden="true" bind:contentRect={renderedSize}>
   {#if !imageReady}<span class="avatar-initials" data-glyphs={Array.from(text).length}>{text}</span>{/if}
   {#if showImage && photoUrl}
     <img class="avatar-img" class:ready={imageReady} src={photoUrl} alt="" onload={handleLoad} onerror={handleError} />

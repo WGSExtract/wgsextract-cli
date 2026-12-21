@@ -4,6 +4,18 @@ import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 async function assertInitialsFit(avatar, expected) {
+  // The rendered-size rule updates after ResizeObserver delivers the CSS dimensions.
+  const element = await avatar.elementHandle();
+  try {
+    await avatar
+      .page()
+      .waitForFunction(({ element, expected }) => element.querySelector(".avatar-initials")?.textContent === expected, {
+        element,
+        expected,
+      });
+  } finally {
+    await element.dispose();
+  }
   assert.equal((await avatar.textContent())?.trim(), expected);
   const metrics = await avatar.evaluate((element) => {
     const initials = element.querySelector(".avatar-initials") ?? element;
@@ -137,7 +149,7 @@ test("Avatar initials keep readable geometric clearance in Jobs, person headings
     const jobAvatars = page.locator('section[aria-label="Running"] .job-avatar');
     await jobAvatars.nth(5).waitFor();
     await page.waitForFunction(() => globalThis.__avatarDecodeErrors > 0 && !document.querySelector(".job-avatar img"));
-    for (const [index, text] of expected.entries()) await assertInitialsFit(jobAvatars.nth(index), text);
+    for (const [index, text] of expected.entries()) await assertInitialsFit(jobAvatars.nth(index), Array.from(text)[0]);
     await assertNoSmallAvatars(page);
 
     await page.goto(`${url}/next/people/morgan-williams-${slugFor(people[0].id)}`);
@@ -166,15 +178,15 @@ test("Avatar initials keep readable geometric clearance in Jobs, person headings
               .locator(".avatar");
       await assertInitialsFit(avatar, text);
       // Exercise the shared typography at every rendered diameter used in the app.
-      for (const diameter of [22, 28, 32, 34, 56, 64]) {
+      for (const diameter of [22, 23, 24, 28, 32, 34, 56, 64]) {
         await avatar.evaluate((element, size) => {
           element.style.inlineSize = `${size}px`;
           element.style.blockSize = `${size}px`;
         }, diameter);
         await t.test(
-          `${colorScheme}: ${text} at ${diameter}px${text === "WW" && diameter === 22 ? " retains 1.5px clearance at the readable floor" : ""}`,
+          `${colorScheme}: ${text} at ${diameter}px${diameter < 24 ? " uses one initial" : ""}`,
           async (caseTest) => {
-            const metrics = await assertInitialsFit(avatar, text);
+            const metrics = await assertInitialsFit(avatar, diameter < 24 ? Array.from(text)[0] : text);
             caseTest.diagnostic(JSON.stringify(metrics));
           }
         );
