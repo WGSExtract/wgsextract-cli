@@ -299,6 +299,9 @@ main {
   --page-width: 100%;
   padding-block-start: 14px;
 }
+.page:has(> .person-heading) {
+  --page-top: var(--sp-4);
+}
 .page:has(.person-body.with-tasks) {
   --page-width: 1240px;
 }

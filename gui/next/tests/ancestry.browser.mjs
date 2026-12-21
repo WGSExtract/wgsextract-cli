@@ -1001,7 +1001,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
         );
         assert.equal(await page.locator(".person-sex-details").count(), 0);
         assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 removed disclosure text must remain absent
-        await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).click();
+        await page.getByRole("button", { name: "Adjust sample sex", exact: true }).click();
         const correction = page.getByRole("menuitem", { name: "Correct sample sex" });
         await correction.click();
         await page.getByRole("heading", { level: 1, name: "Sample sex and platform", exact: true }).waitFor();

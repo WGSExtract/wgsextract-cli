@@ -1546,7 +1546,7 @@ test(
     await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     const personWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
     assert.ok(personWidth > 1200, `Expected Person .page width > 1200px at 1920px viewport, got ${personWidth}`);
-    const photoMenu = main.locator(".person-avatar-block").getByRole("button", { name: "Edit photo…", exact: true });
+    const photoMenu = main.locator(".person-avatar-block").getByRole("button", { name: "Edit photo", exact: true });
     await photoMenu.waitFor();
     assert.equal(await photoMenu.count(), 1, "Edit photo must be grouped with the avatar");
     assert.equal(await photoMenu.getAttribute("aria-expanded"), "false");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { launchBrowser as openBrowser, slugFor } from "./browser.mjs";
+import { launchBrowser as openBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const byronId = "1".repeat(32);
@@ -13,7 +13,7 @@ const raceAId = "5".repeat(32);
 const raceBId = "6".repeat(32);
 
 async function chooseSexAction(page, label) {
-  await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).click();
+  await page.getByRole("button", { name: "Adjust sample sex", exact: true }).click();
   await page.getByRole("menuitem", { name: label, exact: true }).click();
 }
 
@@ -332,7 +332,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
 
     await page.getByText("Determining sample sex…").waitFor({ state: "visible" });
     assert.equal(await page.locator(".person-sex-value svg").count(), 0);
-    await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).click();
+    await page.getByRole("button", { name: "Adjust sample sex", exact: true }).click();
     assert.equal(await page.getByRole("menuitem", { name: "Determine sample sex", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("menuitem", { name: "Correct sample sex", exact: true }).count(), 1);
     await page.keyboard.press("Escape");
@@ -359,7 +359,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
         .isVisible(),
       false
     );
-    await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Adjust sample sex", exact: true }).waitFor({ state: "visible" });
     const byronSourceBtn = page.getByRole("button", { name: "Sample sex source", exact: true });
     await byronSourceBtn.hover();
     const byronTooltip = page.getByRole("tooltip");
@@ -418,27 +418,27 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     assert.equal(await page.getByText("Sex evidence by file", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 removed disclosure text must remain absent
     assert.equal(ctrl.detectRequests.length, 2);
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
-    await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Adjust sample sex", exact: true }).waitFor({ state: "visible" });
 
     // 3. Toni (microarray RAW, already Male): manual click uses Redetermine, sends raw: true, and updates to Female.
     await page.goto(`${url}/next/people/${slugFor(toniId)}`);
     await chooseSexAction(page, "Redetermine sample sex");
     await page.getByText(/Sample sex:\s*Female/i).waitFor({ state: "visible" });
-    await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Adjust sample sex", exact: true }).waitFor({ state: "visible" });
     assert.equal(ctrl.detectRequests.length, 3);
     assert.deepEqual(ctrl.detectRequests[2].params, { input: "/data/toni/toni_23andme.txt", raw: true });
 
     // 4. Inconclusive person: auto-detect runs once, reload does NOT re-auto-submit (sessionStorage),
     //    and manual click fetches GET /v1/jobs/<id> to show inconclusive message!
     await page.goto(`${url}/next/people/${slugFor(inconclusiveId)}`);
-    await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Adjust sample sex", exact: true }).waitFor({ state: "visible" });
     await page.waitForFunction(() =>
       globalThis.sessionStorage.getItem("wgse.next.autoSexDetectAttempts")?.includes("inconclusive.bam")
     );
     assert.equal(ctrl.detectRequests.length, 4);
 
     await page.reload();
-    await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Adjust sample sex", exact: true }).waitFor({ state: "visible" });
     await page.waitForTimeout(250);
     assert.equal(ctrl.detectRequests.length, 4);
 
@@ -478,7 +478,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     { remote: false, initialPeople: [initialPeople[0]], failJobsList: true },
     async (page, ctrl) => {
       await page.goto(`${url}/next/people/${slugFor(byronId)}`);
-      await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: "Adjust sample sex", exact: true }).waitFor({ state: "visible" });
       await page.waitForTimeout(250);
       assert.equal(ctrl.detectRequests.length, 0);
     }
@@ -676,7 +676,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
   await withSexDetectApp(browser, { initialPeople }, async (page) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${url}/next/people/${slugFor(toniId)}`);
-    const adjust = page.getByRole("button", { name: "Adjust sample sex…", exact: true });
+    const adjust = page.getByRole("button", { name: "Adjust sample sex", exact: true });
     await adjust.waitFor();
     assert.equal(await page.getByRole("menuitem").count(), 0);
     await adjust.focus();
@@ -710,7 +710,28 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     const headerText = await page.locator("header.person-heading").textContent();
     assert.ok(headerText && !headerText.includes("))"), "Sex source must not render double parentheses");
 
-    await page.setViewportSize({ width: 360, height: 800 });
+    const photo = page.getByRole("button", { name: "Edit photo", exact: true });
+    const source = page.getByRole("button", { name: "Sample sex source", exact: true });
+    assert.equal(await photo.getAttribute("title"), "Edit photo");
+    assert.equal(await adjust.getAttribute("title"), "Adjust sample sex");
+    for (const width of [1280, 390, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      const [header, avatar, camera, value, info, action] = await settledBoundingBoxes(page, [
+        page.locator("header.person-heading"),
+        page.locator(".person-avatar"),
+        photo,
+        page.locator(".person-sex-value"),
+        source,
+        adjust,
+      ]);
+      assert.ok(header.height <= 80, `Heading should stay compact at ${width}px`);
+      assert.ok(camera.width >= 44 && camera.height >= 44);
+      assert.ok(camera.x < avatar.x + avatar.width && camera.x + camera.width > avatar.x + avatar.width);
+      assert.ok(camera.y < avatar.y + avatar.height && camera.y + camera.height > avatar.y + avatar.height);
+      assert.ok(value.x > avatar.x + avatar.width);
+      assert.ok(Math.abs(value.y + value.height / 2 - (action.y + action.height / 2)) < 1);
+      assert.ok(action.x >= info.x + info.width && action.x - (info.x + info.width) <= 8);
+    }
     await adjust.click();
     const menuBox = await page.getByRole("menu").boundingBox();
     assert.ok(menuBox && menuBox.x >= 0 && menuBox.x + menuBox.width <= 360);
@@ -723,8 +744,8 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
   // 10. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches library/facts/detect-sex.
   await withSexDetectApp(browser, { remote: true, initialPeople }, async (page, ctrl) => {
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
-    await page.getByText(/Sample sex:\s*Unknown/i).waitFor({ state: "visible" });
-    assert.equal(await page.getByRole("button", { name: "Adjust sample sex…", exact: true }).count(), 0);
+    await page.getByText(/Sex:\s*Unknown/i).waitFor({ state: "visible" });
+    assert.equal(await page.getByRole("button", { name: "Adjust sample sex", exact: true }).count(), 0);
     assert.equal(ctrl.detectRequests.length, 0);
   });
 });
