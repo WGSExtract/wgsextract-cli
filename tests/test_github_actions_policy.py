@@ -1229,3 +1229,33 @@ def test_2871_node_only_downloads_do_not_fill_the_gui_cache() -> None:
         "github.ref == 'refs/heads/main' && inputs.save == 'true' && "
         "steps.restore.outputs.cache-hit != 'true'"
     )
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job"), [("pr_ci.yml", "pages"), ("pages.yml", "build")]
+)
+def test_2871_site_jobs_run_learn_inventory_with_vite(workflow: str, job: str) -> None:
+    source = "gui/app/shared/policy.ts"
+    spec = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"][
+        job
+    ]
+    if workflow == "pr_ci.yml":
+        assert workflow in triggered_workflows(
+            [source], "pull_request", action="ready_for_review"
+        )
+        assert routes([source])["site"]
+        assert spec["if"] == (
+            "github.event.pull_request.draft != true && needs.changes.outputs.site == 'true'"
+        )
+    else:
+        assert workflow in triggered_workflows([source])
+    # Contract: both builds check the real Vite inventory, even when other pytest jobs skip.
+    runs = [step["run"] for step in spec["steps"] if "run" in step and "if" not in step]
+    install = runs.index("npm --prefix gui/next ci --ignore-scripts")
+    target = (
+        "tests/test_workflow_paths.py::test_2871_learn_modules_trigger_both_site_builds"
+    )
+    (check,) = [run for run in runs if target in shlex.split(run)]
+    assert install < runs.index(check)
+    assert "--junitxml=out/learn-inventory.xml" in shlex.split(check)
+    assert "require_executed" in check

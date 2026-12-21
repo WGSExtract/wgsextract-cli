@@ -1,8 +1,10 @@
 // The interactive Learn components that the website hydrates in the browser (see site-client.ts).
 import type { Component } from "svelte";
+import AlleleGenotype from "./AlleleGenotype.svelte";
 import CoverageBreadth from "./CoverageBreadth.svelte";
-import Glossary from "./Glossary.svelte";
 import GenotypeSupport from "./GenotypeSupport.svelte";
+import Glossary from "./Glossary.svelte";
+import SequenceChange from "./SequenceChange.svelte";
 
 export type LearnIsland = {
   /** The component's source file in this folder; each island gets its own script built from it. */
@@ -13,6 +15,11 @@ export type LearnIsland = {
 };
 
 export const learnIslands = {
+  "allele-genotype": {
+    module: "AlleleGenotype.svelte",
+    component: AlleleGenotype as Component<Record<string, unknown>>,
+    keyPrefixes: ["next.ui.learn.alleles."],
+  },
   "coverage-breadth": {
     module: "CoverageBreadth.svelte",
     component: CoverageBreadth as Component<Record<string, unknown>>,
@@ -22,6 +29,11 @@ export const learnIslands = {
     module: "GenotypeSupport.svelte",
     component: GenotypeSupport as Component<Record<string, unknown>>,
     keyPrefixes: ["next.ui.learn.genotype."],
+  },
+  "sequence-change": {
+    module: "SequenceChange.svelte",
+    component: SequenceChange as Component<Record<string, unknown>>,
+    keyPrefixes: ["next.ui.learn.sequence-change."],
   },
   glossary: {
     module: "Glossary.svelte",

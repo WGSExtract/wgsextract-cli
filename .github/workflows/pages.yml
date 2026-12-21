@@ -107,7 +107,12 @@ jobs:
         run: npm --prefix gui/next ci --ignore-scripts
 
       - name: Install site build dependencies
-        run: python -m pip install --quiet -e . 'markdown-it-py>=3,<5'
+        run: python -m pip install --quiet -e . 'markdown-it-py>=3,<5' 'pytest>=9.1.1,<10'
+
+      - name: Check Learn module coverage in both site routes
+        run: |
+          python -m pytest -q tests/test_workflow_paths.py::test_2871_learn_modules_trigger_both_site_builds --junitxml=out/learn-inventory.xml
+          python -c 'from pathlib import Path; from scripts.ci_optional_tools import require_executed; require_executed(Path("out/learn-inventory.xml"))'
 
       - name: Pin site pages to the newest published complete release
         env:

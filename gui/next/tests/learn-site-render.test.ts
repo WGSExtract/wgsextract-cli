@@ -63,7 +63,7 @@ test("build-learn-site renders every lesson from the app components with no app-
     const islands = Object.fromEntries(pages.map((page) => [page.path, page.scripts]));
     assert.deepEqual(Object.fromEntries(Object.entries(islands).filter(([, scripts]) => scripts.length)), {
       "sequencing.html": ["learn-coverage-breadth.js"],
-      "variants.html": ["learn-genotype-support.js"],
+      "variants.html": ["learn-allele-genotype.js", "learn-genotype-support.js", "learn-sequence-change.js"],
       "glossary.html": ["learn-glossary.js"],
     });
     const sequencing = pages.find((page) => page.path === "sequencing.html")?.body ?? "";

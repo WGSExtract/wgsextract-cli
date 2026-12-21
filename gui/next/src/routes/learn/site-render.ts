@@ -71,7 +71,7 @@ function renderPage<Props extends Record<string, unknown>>(
   let html = body;
   const scripts: string[] = [];
   // Swap each interactive diagram for its own render, which carries the root markers hydrate() needs.
-  for (const name of ["coverage-breadth", "genotype-support"] as const) {
+  for (const name of Object.keys(learnIslands) as LearnIslandName[]) {
     if (!html.includes(`data-diagram="${name}"`)) continue;
     const island = renderIsland(name, {}, options);
     const inner = island.body.replace(/^<!--\[-->/, "").replace(/<!--\]-->$/, "");

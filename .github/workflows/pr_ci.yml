@@ -661,6 +661,10 @@ jobs:
           npm-install: node-only
       - name: Install locked Learn renderer dependencies
         run: npm --prefix gui/next ci --ignore-scripts
+      - name: Check Learn module coverage in both site routes
+        run: |
+          pixi run --no-install -e ci-policy -x python -m pytest -q tests/test_workflow_paths.py::test_2871_learn_modules_trigger_both_site_builds --junitxml=out/learn-inventory.xml
+          pixi run --no-install -e ci-policy -x python -c 'from pathlib import Path; from scripts.ci_optional_tools import require_executed; require_executed(Path("out/learn-inventory.xml"))'
       - run: |
           pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py
           pixi run --no-install -e ci-policy -x python scripts/build_site.py --check
