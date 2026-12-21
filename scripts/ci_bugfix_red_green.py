@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
 import configparser
+import copy
+import hashlib
 import importlib
 import json
 import os
 import re
 import shlex
 import subprocess
+import symtable
 import sys
 import tempfile
 import time
@@ -24,6 +28,7 @@ import tokenize
 import tomllib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field, replace
 from io import StringIO
 from pathlib import Path, PurePosixPath
 
@@ -268,16 +273,231 @@ def _code_lines(source: str, tree: ast.Module) -> set[int]:
     return lines
 
 
+@dataclass(frozen=True)
+class _SameFileOverlay:
+    source: bytes
+    tests: tuple[str, ...]
+    helpers: tuple[str, ...]
+
+
+@dataclass
+class _OverlayPlan:
+    modules: dict[str, _SameFileOverlay] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+
+
+def _global_names(scope: symtable.SymbolTable) -> Iterator[str]:
+    for symbol in scope.get_symbols():
+        if symbol.is_global():
+            yield symbol.get_name()
+    for child in scope.get_children():
+        yield from _global_names(child)
+
+
+def _direct_calls(test: ast.FunctionDef) -> set[str]:
+    if any(
+        not isinstance(d, ast.Call) or ast.unparse(d.func) != "pytest.mark.parametrize"
+        for d in test.decorator_list
+    ):
+        raise ValueError(f"unsupported decorator on {test.name}")
+    calls: set[str] = set()
+    pending: list[ast.AST] = list(test.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
+            continue
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            calls.add(node.func.id)
+        pending.extend(ast.iter_child_nodes(node))
+    return calls
+
+
+def _check_bindings(tree: ast.Module, protected: set[str]) -> None:
+    # Reject even conditional bindings and local shadowing of a supposed direct call.
+    top_level = set(tree.body)
+    definitions: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node in top_level:
+            if node.name not in definitions:
+                definitions.add(node.name)
+                continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            name = node.name
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            name = node.id
+        elif isinstance(node, ast.arg):
+            name = node.arg
+        elif isinstance(node, ast.alias):
+            name = node.asname or node.name.partition(".")[0]
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            name = node.name or ""
+        elif isinstance(node, ast.MatchMapping):
+            name = node.rest or ""
+        else:
+            continue
+        if name == "*" or name in protected:
+            raise ValueError(f"ambiguous binding of {name}")
+
+
+def _statement_source(lines: list[str], node: ast.stmt) -> str:
+    return "".join(lines[min(_node_span(node)) - 1 : node.end_lineno]).rstrip("\r\n")
+
+
+def _helper_change(old: ast.stmt, node: ast.stmt) -> str:
+    if isinstance(old, (ast.Import, ast.ImportFrom)):
+        raise ValueError(f"removed or changed import at parent line {old.lineno}")
+    if not (
+        isinstance(node, ast.FunctionDef)
+        and isinstance(old, ast.FunctionDef)
+        and old.name == node.name
+    ):
+        raise ValueError(f"changed or removed module statement near line {node.lineno}")
+    if (
+        node.name.startswith(("test_", "pytest_", "setup_", "teardown_"))
+        or node.decorator_list
+        or old.decorator_list
+    ):
+        raise ValueError(f"changed existing test, fixture or hook {node.name}")
+    signature = copy.copy(node)
+    signature.body = old.body
+    if ast.dump(signature) != ast.dump(old):
+        raise ValueError(f"changed helper signature {node.name}")
+    return node.name
+
+
+def _checked_replay(
+    parent_lines: list[str],
+    head_lines: list[str],
+    additions: dict[int, list[str]],
+    expected: list[ast.stmt],
+    inserted: set[ast.stmt],
+) -> bytes:
+    lines = parent_lines.copy()
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    for position, statements in reversed(additions.items()):
+        lines[position:position] = statements
+    replay = "".join(lines).encode()
+    actual = ast.parse(replay)
+    if ast.dump(actual) != ast.dump(ast.Module(body=expected, type_ignores=[])):
+        raise ValueError("reconstructed module AST mismatch")
+    # Compare complete source spans, including decorators. In particular the
+    # helper must match the Git parent, not the fixed implementation on head.
+    replay_lines = replay.decode().splitlines(keepends=True)
+    for original, rebuilt in zip(expected, actual.body, strict=True):
+        source = head_lines if original in inserted else parent_lines
+        wanted = hashlib.sha256(_statement_source(source, original).encode()).digest()
+        found = hashlib.sha256(
+            _statement_source(replay_lines, rebuilt).encode()
+        ).digest()
+        if wanted != found:
+            raise ValueError(f"source mismatch at replay line {rebuilt.lineno}")
+    return replay
+
+
+def _same_file_overlay(before: str, after: str) -> _SameFileOverlay:
+    """Insert only new tests and imports into the parent, in head statement order."""
+    parent = ast.parse(before)
+    head = ast.parse(after)
+    existing = {n.name for n in parent.body if isinstance(n, ast.FunctionDef)}
+    tests = [
+        n
+        for n in head.body
+        if isinstance(n, ast.FunctionDef)
+        and n.name.startswith("test_")
+        and n.name not in existing
+    ]
+    if not tests:
+        raise ValueError("no new top-level test functions")
+    reserved = set(_global_names(symtable.symtable(before, "<parent>", "exec")))
+    test_names = tuple(n.name for n in tests)
+    if reserved.intersection(test_names):
+        raise ValueError("new test rebinds an existing name")
+    reserved.update(test_names)
+    reserved.update(vars(builtins))
+    old_lines, new_lines = (
+        before.splitlines(keepends=True),
+        after.splitlines(keepends=True),
+    )
+    expected: list[ast.stmt] = []
+    additions: dict[int, list[str]] = {}
+    inserted: set[ast.stmt] = set()
+    helpers: set[str] = set()
+    imports: set[str] = set()
+    index = 0
+    for node in head.body:
+        old = parent.body[index] if index < len(parent.body) else None
+        unchanged = old is not None and ast.dump(old) == ast.dump(node)
+        if (
+            old is not None
+            and unchanged
+            and _statement_source(old_lines, old) == _statement_source(new_lines, node)
+        ):
+            expected.append(old)
+            index += 1
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                raise ValueError("changed future import")
+            for alias in node.names:
+                name = alias.asname or alias.name.partition(".")[0]
+                if name == "*" or name in reserved or name in imports:
+                    raise ValueError(f"import rebinds {name}")
+                imports.add(name)
+        elif node not in tests:
+            if old is None:
+                raise ValueError(f"extra module statement at line {node.lineno}")
+            name = _helper_change(old, node)
+            if not unchanged:
+                helpers.add(name)
+            expected.append(old)
+            index += 1
+            continue
+        inserted.add(node)
+        position = min(_node_span(old)) - 1 if old else len(old_lines)
+        additions.setdefault(position, []).append(
+            _statement_source(new_lines, node) + "\n"
+        )
+        expected.append(node)
+    if index != len(parent.body):
+        raise ValueError("removed module statements")
+    if not helpers:
+        raise ValueError("no changed ordinary top-level helper")
+    exercised: set[str] = set()
+    for test in tests:
+        called = _direct_calls(test) & helpers
+        if not called:
+            raise ValueError(f"{test.name} does not directly call a changed helper")
+        exercised.update(called)
+    if helpers != exercised:
+        raise ValueError("changed helper not exercised by the new tests")
+    if imports - {
+        n.id for test in tests for n in ast.walk(test) if isinstance(n, ast.Name)
+    }:
+        raise ValueError("added import not used by new tests")
+    _check_bindings(parent, helpers)
+    _check_bindings(head, helpers.union(test_names))
+    replay = _checked_replay(old_lines, new_lines, additions, expected, inserted)
+    return _SameFileOverlay(replay, test_names, tuple(sorted(helpers)))
+
+
 def select_changed_test_targets(
     repo: Path,
     parent_sha: str,
     head_sha: str,
     head_tree: Path,
     entries: Sequence[tuple[str, str]],
+    plan: _OverlayPlan | None = None,
 ) -> list[str]:
     """Select changed pytest files/functions between `parent_sha` and `head_sha`."""
+    if plan is None:
+        plan = _OverlayPlan()
     targets: list[str] = []
     helper_paths: list[str] = []
+    candidates: dict[str, str] = {}
+    sources: dict[str, str] = {}
     for status, rel_path in entries:
         if status == "D":
             continue
@@ -300,11 +520,19 @@ def select_changed_test_targets(
                     deleted_targets = touched_nodes_in_module(
                         rel_path, parent_source, removed
                     )
-                targets.extend(
-                    touched_nodes_in_module(
-                        rel_path, source, added, deleted_targets=deleted_targets
-                    )
+                touched = touched_nodes_in_module(
+                    rel_path, source, added, deleted_targets=deleted_targets
                 )
+                targets.extend(touched)
+                sources[rel_path] = source
+                if status == "M" and name.startswith("test_") and touched == [rel_path]:
+                    candidates[rel_path] = (
+                        parent_source
+                        if removed
+                        else git_bytes(
+                            "show", f"{parent_sha}:{rel_path}", cwd=repo
+                        ).decode("utf-8", errors="replace")
+                    )
         else:
             helper_paths.append(rel_path)
     if helper_paths:
@@ -317,7 +545,58 @@ def select_changed_test_targets(
                 if (head_tree / module).is_file()
                 and is_test_filename(PurePosixPath(module).name)
             )
-    return list(dict.fromkeys(targets))[:MAX_TARGETS]
+    # Plan against the ordinary capped selection. Expanding one module must not
+    # evict any other target or cause a helper consumer to be selected twice.
+    selected = list(dict.fromkeys(targets))[:MAX_TARGETS]
+    root_setup_changed: bool | None = None
+    for path, before in candidates.items():
+        after = sources[path]
+        if path not in selected:
+            continue
+        try:
+            if "\ufffd" in before or "\ufffd" in after:
+                raise ValueError("non-UTF-8 source")
+            overlay = _same_file_overlay(before, after)
+            if len(selected) - 1 + len(overlay.tests) > MAX_TARGETS:
+                raise ValueError("expanded targets would exceed the target cap")
+            if root_setup_changed is None:
+                root_setup_changed = "conftest.py" in changed_paths(
+                    repo, parent_sha, head_sha
+                )
+            if root_setup_changed:
+                raise ValueError("changed root conftest.py")
+            # A changed shared setup file or a consumer of this module can
+            # turn a fixture mismatch into a false red elsewhere in the batch.
+            for status, other in entries:
+                if other == path:
+                    continue
+                if not is_test_filename(PurePosixPath(other).name):
+                    raise ValueError(f"changed test setup or helper {other}")
+                if status == "A" and other in selected and other not in sources:
+                    sources[other] = git_bytes(
+                        "show", f"{head_sha}:{other}", cwd=repo
+                    ).decode("utf-8", errors="replace")
+                if re.search(
+                    rf"\b{re.escape(PurePosixPath(other).stem)}\b", after
+                ) or re.search(
+                    rf"\b{re.escape(PurePosixPath(path).stem)}\b",
+                    sources.get(other, ""),
+                ):
+                    raise ValueError(f"possible test dependency with {other}")
+        except (SyntaxError, ValueError) as exc:
+            plan.notes.append(
+                f"{path}: unsupported same-file overlay ({exc}); using whole file."
+            )
+            continue
+        plan.modules[path] = overlay
+        plan.notes.append(
+            f"{path}: same-file overlay preserves parent {', '.join(overlay.helpers)}."
+        )
+        position = selected.index(path)
+        selected[position : position + 1] = [
+            f"{path}::{name}" for name in overlay.tests
+        ]
+    return selected
 
 
 def overlay_test_changes(
@@ -325,6 +604,7 @@ def overlay_test_changes(
     parent_tree: Path,
     head_sha: str,
     entries: Sequence[tuple[str, str]],
+    plan: _OverlayPlan | None = None,
 ) -> None:
     """Replay head's test additions, modifications and deletions on the parent."""
     for status, rel_path in entries:
@@ -341,7 +621,12 @@ def overlay_test_changes(
         if dest.is_symlink() or dest.is_file():
             dest.unlink()
         mode = git_text("ls-tree", head_sha, "--", rel_path, cwd=repo).split(" ", 1)[0]
-        blob = git_bytes("show", f"{head_sha}:{rel_path}", cwd=repo)
+        if plan and rel_path in plan.modules:
+            if mode not in {"100644", "100755"}:
+                raise ValueError(f"Not a regular file: {rel_path}")
+            blob = plan.modules[rel_path].source
+        else:
+            blob = git_bytes("show", f"{head_sha}:{rel_path}", cwd=repo)
         if mode == "120000":
             dest.symlink_to(blob.decode("utf-8"))
         else:
@@ -461,6 +746,7 @@ def run_pytest(
     python_executable: str = sys.executable,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
+    call_only_modules: frozenset[str] = frozenset(),
 ) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
@@ -517,7 +803,9 @@ def run_pytest(
                 and _is_windows_ntstatus_crash(exit_code)
             ):
                 break
-        passed, failed, skipped, collection_errors = parse_junit(junit_path)
+        passed, failed, skipped, collection_errors = parse_junit(
+            junit_path, call_only_modules=call_only_modules
+        )
         startup_error = (
             used_xdist
             and not timed_out
@@ -538,7 +826,9 @@ def run_pytest(
                 exit_code, timed_out, stdout, stderr = _exec_pytest(
                     serial_command, cwd=tree, env=env, timeout=remaining
                 )
-                passed, failed, skipped, collection_errors = parse_junit(junit_path)
+                passed, failed, skipped, collection_errors = parse_junit(
+                    junit_path, call_only_modules=call_only_modules
+                )
                 used_xdist = False
     runner_errors = parse_junit_runner_errors(
         junit_path,
@@ -807,6 +1097,7 @@ def plan_changed_tests(
     head_sha: str,
     head_tree: Path,
     bug_issues: Sequence[int],
+    plan: _OverlayPlan | None = None,
 ) -> tuple[list[tuple[str, str]], list[str], RedGreenVerdict | None]:
     """Return changed test entries, replay targets and any early failure verdict."""
     entries = changed_tests_entries(repo, parent_sha, head_sha)
@@ -816,6 +1107,7 @@ def plan_changed_tests(
         head_sha,
         head_tree,
         [(status, path) for status, path in entries if path.startswith("tests/")],
+        plan,
     )
     targets = python_targets + select_gui_test_files(entries)[:MAX_TARGETS]
     if not targets:
@@ -914,19 +1206,15 @@ def verify_red_green(
         prefix="bugfix-red-green-", ignore_cleanup_errors=True
     ) as tmp_name:
         tmp = Path(tmp_name)
-        if _is_clean_head(repo, head_sha):
-            return _run_verification_with_head(
-                repo=repo,
-                head_tree=repo,
-                parent_sha=parent_sha,
-                head_sha=head_sha,
-                tmp=tmp,
-                python_executable=python_executable,
-                timeout=timeout,
-                bug_issues=bug_issues,
-            )
-        with detached_worktree(repo, head_sha, tmp / "head") as head_tree:
-            return _run_verification_with_head(
+        plan = _OverlayPlan()
+        head_context = (
+            nullcontext(repo)
+            if _is_clean_head(repo, head_sha)
+            else detached_worktree(repo, head_sha, tmp / "head")
+        )
+        with head_context as head_tree:
+            verdict = _run_verification_with_head(
+                plan=plan,
                 repo=repo,
                 head_tree=head_tree,
                 parent_sha=parent_sha,
@@ -936,6 +1224,7 @@ def verify_red_green(
                 timeout=timeout,
                 bug_issues=bug_issues,
             )
+        return replace(verdict, summary=" ".join([verdict.summary, *plan.notes]))
 
 
 def _head_run_failed(run: ReplayRunResult) -> bool:
@@ -966,6 +1255,7 @@ def gui_timeout_seconds(timeout: float, gui_targets: Sequence[str]) -> float:
 
 def _run_verification_with_head(
     *,
+    plan: _OverlayPlan,
     repo: Path,
     head_tree: Path,
     parent_sha: str,
@@ -976,7 +1266,7 @@ def _run_verification_with_head(
     bug_issues: Sequence[int],
 ) -> RedGreenVerdict:
     entries, targets, failure = plan_changed_tests(
-        repo, parent_sha, head_sha, head_tree, bug_issues
+        repo, parent_sha, head_sha, head_tree, bug_issues, plan
     )
     if failure is not None:
         return failure
@@ -1015,6 +1305,7 @@ def _run_verification_with_head(
                         for status, path in entries
                         if _is_test_entry(path)
                     ],
+                    plan,
                 )
                 python_parent = run_pytest(
                     parent_tree,
@@ -1024,6 +1315,9 @@ def _run_verification_with_head(
                     python_executable=python_executable,
                     timeout=timeout,
                     extra_args=PARENT_PYTEST_ARGS,
+                    call_only_modules=frozenset(
+                        path[:-3].replace("/", ".") for path in plan.modules
+                    ),
                 )
             python_verdict = evaluate_red_green(
                 python_head,
@@ -1228,9 +1522,12 @@ def main(argv: list[str] | None = None) -> int:
             repo = args.repo.resolve()
             head_sha = resolve_commit(repo, args.head)
             parent_sha = resolve_merge_base(repo, args.base, head_sha)
+            plan = _OverlayPlan()
             _entries, targets, failure = plan_changed_tests(
-                repo, parent_sha, head_sha, repo, bug_issues
+                repo, parent_sha, head_sha, repo, bug_issues, plan
             )
+            for note in plan.notes:
+                print(note)
             if failure is not None:
                 return _report_verdict(failure, args.summary)
             # Keep the preflight CLI usable with workflows on either side of rollout.

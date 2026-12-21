@@ -188,6 +188,8 @@ def no_supported_tests_verdict(
 
 def parse_junit(
     junit_path: Path,
+    *,
+    call_only_modules: frozenset[str] = frozenset(),
 ) -> tuple[
     frozenset[tuple[str, str]],
     frozenset[tuple[str, str]],
@@ -219,6 +221,19 @@ def parse_junit(
             # Pytest reports test-body exceptions as failures and fixture
             # exceptions as errors; neither may turn a missing import into red.
             if (
+                problem.tag == "error"
+                and any(
+                    classname == module or classname.endswith("." + module)
+                    for module in call_only_modules
+                )
+                and message != "collection failure"
+            ):
+                # Reconstructed modules can supply evidence only from pytest's
+                # call phase (<failure>), never fixture setup/teardown (<error>).
+                collection_errors.append(
+                    (classname, name, f"same-file setup/teardown: {message.strip()}")
+                )
+            elif (
                 problem.tag == "error" and message == "collection failure"
             ) or PYTEST_IMPORT_ERROR_RE.match(message):
                 collection_errors.append((classname, name, message.strip()))
@@ -428,6 +443,17 @@ def evaluate_red_green(
             f"{name}: {msg.splitlines()[0]}" if msg else name
             for _, name, msg in collection_errors
         )
+        if any(
+            msg.startswith("same-file setup/teardown:")
+            for _, _, msg in collection_errors
+        ):
+            return RedGreenVerdict(
+                outcome="fail",
+                classification="parent-error",
+                summary=f"No matching test-body failure on parent {parent} ({'; '.join(errors[:3])}).",
+                targets=target_tuple,
+                collection_errors=errors,
+            )
         return RedGreenVerdict(
             outcome="fail",
             classification="red-green-collection",

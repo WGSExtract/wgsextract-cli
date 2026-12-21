@@ -2140,6 +2140,100 @@ def test_2290_fixture_repo_detects_red_to_green_and_runs_only_changed_test(
     assert _worktree_count(repo) == 1
 
 
+@pytest.mark.parametrize("reproduces", [True, False])
+def test_2290_fixture_repo_same_file_worker_children(
+    tmp_path: Path, reproduces: bool
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_workers.py"
+    original = "def _worker_children(child):\n    return [child.status()]\n"
+    fixed = (
+        "def _worker_children(child):\n"
+        "    try:\n        return [child.status()]\n"
+        "    except ProcessLookupError:\n        return []\n"
+    )
+    # A separate fixture error on the parent must not supply the matching red.
+    setup = (
+        "import pytest\n"
+        "class MockChild:\n    def status(self): raise ProcessLookupError\n"
+        "@pytest.fixture\ndef worker():\n    return _worker_children(MockChild())\n"
+        "def test_existing():\n    pass\n"
+    )
+    _write_files(repo, {path: setup + original})
+    base = _commit(repo, "worker may exit during inspection")
+    cases = "[False, True]" if reproduces else "[False]"
+    imports = "from unittest.mock import Mock\n"
+    tests = (
+        f"@pytest.mark.parametrize('gone', {cases})\n"
+        "def test_inspection(gone):\n"
+        "    child = Mock()\n    child.status.return_value = 'live'\n"
+        "    if gone: child.status.side_effect = ProcessLookupError\n"
+        "    assert _worker_children(child) == ([] if gone else ['live'])\n"
+    )
+    setup_test = (
+        "def test_setup(worker):\n    assert _worker_children(MockChild()) == worker\n"
+    )
+    _write_files(
+        repo,
+        {
+            path: imports + setup + fixed + tests + setup_test,
+            "tests/test_other.py": "def test_other(): pass\n",
+        },
+    )
+    head = _commit(repo, "ignore a disappearing child (#2910)")
+    verdict = verify_red_green(repo=repo, base=base, head=head)
+    assert verdict.passed is reproduces, verdict.summary
+    assert verdict.targets == (
+        "tests/test_other.py",
+        path + "::test_inspection",
+        path + "::test_setup",
+    )
+    assert verdict.red_tests == (
+        ("tests.test_workers::test_inspection[True]",) if reproduces else ()
+    )
+    assert "_worker_children" in verdict.summary
+    overlay = bugfix_red_green_mod._same_file_overlay(
+        setup + original, imports + setup + fixed + tests + setup_test
+    )
+    assert overlay.source.decode() == imports + setup + original + tests + setup_test
+    if not reproduces:
+        assert "setup/teardown" in verdict.summary
+        _write_files(repo, {path: imports + setup + fixed + tests})
+        weak = _commit(repo, "only inspect live children")
+        verdict = verify_red_green(repo=repo, base=base, head=weak)
+        assert not verdict.passed and verdict.classification == "green-green"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("def test_old(): pass", "def test_old(): assert True", "existing test"),
+        (
+            "@pytest.fixture\ndef f(): pass",
+            "@pytest.fixture\ndef f(): return 1",
+            "fixture",
+        ),
+        ("import os", "import os\nimport sys as os", "import rebinds os"),
+        ("FLAG = 0", "FLAG = 1", "module statement"),
+    ],
+)
+def test_2290_fixture_repo_unsupported_same_file_overlay(
+    tmp_path: Path, old: str, new: str, reason: str
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_calc.py"
+    before = f"import pytest\n{old}\ndef helper(): return 0\n"
+    after = f"import pytest\n{new}\ndef helper(): return 1\ndef test_new(): assert helper()\n"
+    _write_files(repo, {path: before})
+    base = _commit(repo, "old helper")
+    _write_files(repo, {path: after})
+    head = _commit(repo, "ambiguous same-file change")
+    verdict = verify_red_green(repo=repo, base=base, head=head)
+    assert not verdict.passed and verdict.classification == "green-green"
+    assert verdict.targets == (path,)
+    assert "unsupported same-file" in verdict.summary and reason in verdict.summary
+
+
 def test_2290_fixture_repo_rejects_green_to_green_test(tmp_path: Path) -> None:
     repo, base = _make_fixture_repo(tmp_path)
     _write_files(
@@ -3586,6 +3680,7 @@ def test_2666_gui_browser_timeout_scales_independently_and_honors_small_override
         python_executable: str = sys.executable,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         extra_args: tuple[str, ...] = (),
+        call_only_modules: frozenset[str] = frozenset(),
     ) -> ReplayRunResult:
         del junit_path, basetemp, python_executable, extra_args
         recorded_python.append(timeout)
