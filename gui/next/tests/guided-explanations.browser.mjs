@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/anneb4/", import.meta.url));
@@ -32,9 +32,10 @@ test(
       await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
+        await notice.waitFor({ state: "visible" });
         assert.equal(await notice.isVisible(), true);
         if (width === 390) {
-          const target = await help.boundingBox();
+          const [target] = await settledBoundingBoxes(page, [help]);
           assert.ok(target.width >= 44 && target.height >= 44, `Help target is ${target.width}×${target.height}`);
         }
         await page.screenshot({ path: `${output}/guided-help-${theme}-${width}.png`, animations: "disabled" });
