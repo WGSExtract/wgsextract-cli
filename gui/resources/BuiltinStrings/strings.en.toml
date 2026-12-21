@@ -2748,6 +2748,7 @@
 "next.jobs.failure.sortRepair" = "Open sort repair"
 "next.jobs.failure.sortVcf" = "This VCF needs to be sorted before it can be indexed"
 "next.jobs.failure.sortVcfRepair" = "Review VCF sort"
+"next.jobs.failure.sortedCopyTooLarge" = "This file or its sorted copy is larger than 3 MiB. The sorted copy can't be checked for changes, so it isn't counted as covering this file."
 "next.jobs.failure.technical" = "Technical details"
 "next.jobs.failure.tools" = "A required program is missing"
 "next.jobs.failure.toolsHelp" = "Install the missing programs in Installed programs, then run again."

@@ -2748,6 +2748,7 @@
 "next.jobs.failure.sortRepair" = "Abrir ferramenta de ordenação"  # i18n-source-hash:fec7e165
 "next.jobs.failure.sortVcf" = "Este VCF precisa ser ordenado antes de ser indexado"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "Revisar ordenação de VCF"  # i18n-source-hash:ba8ba12b
+"next.jobs.failure.sortedCopyTooLarge" = "Este arquivo ou sua cópia ordenada tem mais de 3 MiB. Não é possível verificar se a cópia ordenada foi alterada, por isso ela não é considerada uma cópia utilizável deste arquivo." # i18n-source-hash:070d3854
 "next.jobs.failure.technical" = "Detalhes técnicos"  # i18n-source-hash:4be37be9
 "next.jobs.failure.tools" = "Falta um programa necessário"  # i18n-source-hash:4ed00e12
 "next.jobs.failure.toolsHelp" = "Instale os programas ausentes em Programas instalados e execute novamente."  # i18n-source-hash:b5737e8a

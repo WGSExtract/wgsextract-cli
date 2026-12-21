@@ -16,7 +16,7 @@ func TestSortedVCFCoverage(t *testing.T) {
 	const row = "1\t2\t.\tA\tG\t.\tPASS\t.\n"
 	for _, scenario := range []string{
 		"verified", "different owner", "newer record without fingerprints", "unreadable registry",
-		"edited source", "edited copy", "unsampled edit", "large copy",
+		"edited source", "edited copy", "unsampled edit", "large copy", "large unsorted source",
 		"index directory", "index symlink", "stale index", "copy symlink",
 	} {
 		t.Run(scenario, func(t *testing.T) {
@@ -27,8 +27,11 @@ func TestSortedVCFCoverage(t *testing.T) {
 			index := dest + ".tbi"
 			registry := filepath.Join(realTempDir(t), "library.json")
 			src := []byte(header + row)
-			if scenario == "unsampled edit" {
+			if scenario == "unsampled edit" || scenario == "large unsorted source" {
 				src = append(src, bytes.Repeat([]byte(row), (8<<20)/len(row))...)
+			}
+			if scenario == "large unsorted source" {
+				src = append(src, []byte("1\t1\t.\tA\tG\t.\tPASS\t.\n")...)
 			}
 			packed := makeBGZFBlock([]byte(header+row), true)
 			if scenario == "large copy" {
@@ -134,6 +137,11 @@ func TestSortedVCFCoverage(t *testing.T) {
 			plain := findFileByName(t, files, filepath.Base(source))
 			if scenario == "newer record without fingerprints" && findFileByName(t, files, filepath.Base(dest)).Job != "second" {
 				t.Fatal("expected the newer lineage record to win")
+			}
+			if scenario == "unsampled edit" || scenario == "large copy" || scenario == "large unsorted source" {
+				if plain.Readiness.IndexBlocker != sortedVCFCopyTooLargeMessage {
+					t.Fatalf("missing size guidance: %+v", plain.Readiness)
+				}
 			}
 			stamps := svc.SortedVCFStamps(t.Context(), source, []string{root}, opts)
 			if scenario == "verified" {

@@ -68,6 +68,24 @@ func verifiedSortedVCFCopy(
 		regularVCFStamp(parent, out.Location) == stamps[out.ID]
 }
 
+// Matches server/preflight_readiness.py:SORTED_COPY_TOO_LARGE.
+const sortedVCFCopyTooLargeMessage = "This file or its sorted copy is larger than 3 MiB. The sorted copy can't be checked for changes, so it isn't counted as covering this file."
+
+func sortedVCFCopySizeBlocker(source string, roots []string) string {
+	parent, err := sortedVCFParent(source, roots)
+	if err != nil {
+		return ""
+	}
+	defer parent.Close()
+	srcStamp := regularVCFStamp(parent, source)
+	copyStamp := regularVCFStamp(parent, vcfSortDestination(source))
+	if srcStamp.Size > 0 && copyStamp.Size > 0 &&
+		(srcStamp.Size > fullFingerprintMax || copyStamp.Size > fullFingerprintMax) {
+		return sortedVCFCopyTooLargeMessage
+	}
+	return ""
+}
+
 func sortedVCFParent(source string, roots []string) (*os.File, error) {
 	root, parts, ok := findAllowedRootForPath(roots, source)
 	if !ok {

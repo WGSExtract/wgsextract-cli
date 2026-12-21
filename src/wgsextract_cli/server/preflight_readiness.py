@@ -57,6 +57,7 @@ from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import (
+    COPY_NAMES_TAKEN,
     COPY_SUFFIXES,
     GZIP_CHECK_DEFERRED,
     SORT_SUFFIXES,
@@ -665,13 +666,57 @@ def _quickcheck(path: Path) -> bool | None:
     return probe.returncode == 0
 
 
-def _unsorted_vcf_plan(path: Path, guard: PathGuard) -> tuple[str, RepairHint | None]:
+# Matches daemon/internal/library/vcf_sorted_copy.go:sortedVCFCopyTooLargeMessage.
+SORTED_COPY_TOO_LARGE = (
+    "This file or its sorted copy is larger than 3 MiB. "
+    "The sorted copy can't be checked for changes, so it isn't counted as covering this file."
+)
+_SORTED_COPY_FULL_FINGERPRINT_MAX = 3 << 20
+
+
+def sorted_copy_size_blocker(source: Path, guard: PathGuard) -> str | None:
+    """Explain the full-fingerprint limit without opening either file."""
+    sizes = []
+    for path in (source, sort_destination(source)):
+        if (
+            not read_scope.may_follow(path)
+            or guard.resolve_allowed(path) != path
+            or read_scope.resolve_allowed(path) != path
+        ):
+            return None
+        try:
+            info = path.lstat()
+        except OSError:
+            return None
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or is_reparse_link(info)
+            or is_cloud_offline(info)
+            or info.st_size <= 0
+        ):
+            return None
+        sizes.append(info.st_size)
+    return (
+        SORTED_COPY_TOO_LARGE
+        if max(sizes) > _SORTED_COPY_FULL_FINGERPRINT_MAX
+        else None
+    )
+
+
+def _unsorted_vcf_plan(
+    path: Path, guard: PathGuard, *, plain_vcf: bool
+) -> tuple[str, RepairHint | None]:
     """Offer a sorted copy only when ``vcf sort --new-copy`` will run (#2888)."""
     if not path.name.lower().endswith(SORT_SUFFIXES) or not guard.allows_in_roots(
         path.parent
     ):
         return UNSORTED_VCF, vcf_sort_hint(path)
     if problem := sorted_copy_plan(path, guard.allows_in_roots):
+        if plain_vcf and (
+            problem
+            == "A sorted file with this name already exists. It won't be replaced."
+        ):
+            problem = sorted_copy_size_blocker(path, guard) or problem
         return problem, None
     return UNSORTED_VCF, vcf_sort_hint(path, quick=True)
 
@@ -782,7 +827,7 @@ def _index_diagnostics(
                     )
                 ]
             if order_problem == UNSORTED_VCF:
-                message, repair = _unsorted_vcf_plan(path, guard)
+                message, repair = _unsorted_vcf_plan(path, guard, plain_vcf=plain_vcf)
                 return [
                     diagnostic(
                         "variant_not_indexable",
@@ -824,6 +869,10 @@ def _index_diagnostics(
                             path, guard.allows_in_roots
                         )
                         if blocker:
+                            if blocker == COPY_NAMES_TAKEN:
+                                blocker = (
+                                    sorted_copy_size_blocker(path, guard) or blocker
+                                )
                             message = blocker
                             repair = (
                                 vcf_sort_hint(path, quick=True) if sortable else None

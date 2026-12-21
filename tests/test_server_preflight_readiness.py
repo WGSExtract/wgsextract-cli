@@ -45,7 +45,11 @@ from wgsextract_cli.core.vcf_repair import (
 from wgsextract_cli.server import library_catalog
 from wgsextract_cli.server.library import file_stamp
 from wgsextract_cli.server.path_guard import PathGuard
-from wgsextract_cli.server.preflight_readiness import verified_sorted_copy
+from wgsextract_cli.server.preflight_readiness import (
+    SORTED_COPY_TOO_LARGE,
+    sorted_copy_size_blocker,
+    verified_sorted_copy,
+)
 
 _pysam: Any
 try:
@@ -362,6 +366,72 @@ def test_2896_sorted_copy_needs_current_files_in_read_scope(tmp_path: Path) -> N
     stamps[str(index)] = list(file_stamp(index.lstat()))
     copy.write_bytes(b"replacement")
     assert verified_sorted_copy(source, guard, stamps) is None
+
+
+@needs_htslib
+@pytest.mark.parametrize("large_file", ["source", "copy"])
+@pytest.mark.parametrize("unsorted", [False, True])
+def test_2896_large_sorted_copy_guidance_in_library_and_estimate(
+    tmp_path: Path, large_file: str, unsorted: bool
+) -> None:
+    folder = tmp_path / "Alice"
+    folder.mkdir()
+    source = folder / "calls.vcf"
+    copy = folder / "calls_sorted.vcf.gz"
+    row = "1\t2\t.\tA\tG\t.\tPASS\t.\n"
+    text = _SIMPLE_VCF
+    if large_file == "source":
+        text += row * ((3 << 20) // len(row) + 1)
+    if unsorted:
+        text += "1\t1\t.\tA\tG\t.\tPASS\t.\n"
+    source.write_text(text, encoding="utf-8")
+    fast_bgzip_index_text(copy, _SIMPLE_VCF)
+    if large_file == "copy":
+        packed = copy.read_bytes()
+        copy.write_bytes(packed * ((3 << 20) // len(packed) + 1))
+    # Exercise both the sorted-name conflict and the both-names-taken conflict.
+    if not unsorted:
+        source.with_suffix(".vcf.gz.tbi").write_bytes(b"occupied")
+    with _serve(tmp_path, [folder]) as client:
+        status, inventory = client.request("GET", "/library?include_unlisted=1")
+        assert status == 200
+        native = next(
+            file
+            for person in inventory["people"]
+            for file in person["files"]
+            if file["name"] == source.name
+        )
+        assert native["readiness"]["index_blocker"] == SORTED_COPY_TOO_LARGE
+        assert not native.get("compressed_copy_id")
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/index", "params": {"vcf_input": str(source)}},
+        )
+        assert status == 200 and not report["ready"]
+        assert report["diagnostics"][0]["message"] == SORTED_COPY_TOO_LARGE
+        assert "repair" not in report["diagnostics"][0]
+
+
+def test_2896_sorted_copy_size_guidance_respects_limit_and_scope(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path.resolve()
+    source = folder / "calls.vcf"
+    copy = folder / "calls_sorted.vcf.gz"
+    source.write_bytes(b"x" * (3 << 20))
+    copy.write_bytes(b"copy")
+    guard = PathGuard([folder])
+    assert sorted_copy_size_blocker(source, guard) is None
+    with source.open("ab") as stream:
+        stream.write(b"x")
+    assert sorted_copy_size_blocker(source, guard) == SORTED_COPY_TOO_LARGE
+    assert sorted_copy_size_blocker(source, PathGuard([], files=[source])) is None
+    with read_scope.limited_to_folders([], files=[source]):
+        assert sorted_copy_size_blocker(source, guard) is None
+    copy.unlink()
+    copy.mkdir()
+    assert sorted_copy_size_blocker(source, guard) is None
 
 
 @needs_htslib
