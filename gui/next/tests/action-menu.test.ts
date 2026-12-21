@@ -14,14 +14,14 @@ test("ActionMenu compiles with menu semantics and reuses the file dropdown style
 });
 
 test("PersonPage photo menu keeps English photo action labels", () => {
-  assert.equal(message("next.personPhoto.edit"), "Edit photo…");
+  assert.equal(message("next.personPhoto.edit"), "Edit photo");
   assert.equal(message("next.personPhoto.choose"), "Choose photo…");
   assert.equal(message("next.personPhoto.adjust"), "Adjust photo");
   assert.equal(message("next.personPhoto.remove"), "Remove photo");
 });
 
 test("PersonSex menu keeps English detection and correction action labels", () => {
-  assert.equal(message("next.ui.routes.personSex.adjust-sample-sex"), "Adjust sample sex…");
+  assert.equal(message("next.ui.routes.personSex.adjust-sample-sex"), "Adjust sample sex");
   assert.equal(message("next.ui.routes.personSex.redetermine-sample-sex"), "Redetermine sample sex");
   assert.equal(message("next.ui.routes.personSex.correct-sample-sex"), "Correct sample sex");
 });
@@ -30,9 +30,9 @@ test("PersonSex correction labels use an action verb in German, French and Brazi
   const previous = activeLocale();
   t.after(() => setLocale(previous));
   const labels: [Locale, string, string][] = [
-    ["de", "Probengeschlecht anpassen…", "Probengeschlecht korrigieren"],
-    ["fr", "Ajuster le sexe de l’échantillon…", "Corriger le sexe de l’échantillon"],
-    ["pt-BR", "Ajustar sexo da amostra…", "Corrigir sexo da amostra"],
+    ["de", "Probengeschlecht anpassen", "Probengeschlecht korrigieren"],
+    ["fr", "Ajuster le sexe de l’échantillon", "Corriger le sexe de l’échantillon"],
+    ["pt-BR", "Ajustar sexo da amostra", "Corrigir sexo da amostra"],
   ];
   for (const [locale, adjust, correct] of labels) {
     setLocale(locale);

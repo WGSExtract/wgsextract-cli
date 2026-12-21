@@ -3,7 +3,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
+  import { Camera, Ellipsis, Hourglass, Plus, Wrench } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
   import ActionMenu from "../../components/ActionMenu.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
@@ -501,6 +501,8 @@
         {#key person.id}
           <ActionMenu
             bind:trigger={choosePhotoButton}
+            icon={photoBusy ? Hourglass : Camera}
+            overlay
             label={photoBusy === "upload"
               ? message("next.personPhoto.uploading")
               : photoBusy === "load"
@@ -557,8 +559,6 @@
   </div>
   <div class="person-summary">
     <h1>{person.name}</h1>
-    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
-    {#if person.note}<p>{person.note}</p>{/if}
     <PersonSex
       {person}
       editable={Boolean(edit)}
@@ -567,16 +567,18 @@
       {refreshLibrary}
       {onSubmitted}
     />
-    {#if heicUndisplayable}
-      <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
-    {/if}
-    {#if photoError}
-      <p class="person-photo-error" role="alert">{photoError}</p>
-    {/if}
   </div>
   {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}>
       <Ellipsis size={18} aria-hidden="true" />
     </button>{/if}
+  {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
+  {#if person.note}<p>{person.note}</p>{/if}
+  {#if heicUndisplayable}
+    <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
+  {/if}
+  {#if photoError}
+    <p class="person-photo-error" role="alert">{photoError}</p>
+  {/if}
 </header>
 
 {#if realign}
@@ -770,16 +772,21 @@
   .person-heading {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: start;
-    gap: 12px 20px;
+    align-items: center;
+    column-gap: var(--sp-4);
   }
   .person-avatar-block {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    inline-size: max-content;
-    max-inline-size: 9.5rem;
+    position: relative;
+    display: grid;
+  }
+  .person-avatar-block :global(.person-avatar) {
+    inline-size: 64px;
+    block-size: 64px;
+  }
+  .person-photo-actions {
+    position: absolute;
+    inset-block-end: -10px;
+    inset-inline-end: -10px;
   }
   .person-summary {
     min-inline-size: 0;
@@ -790,49 +797,6 @@
     line-height: 1.2;
     overflow-wrap: anywhere;
   }
-  @container main (max-width: 560px) {
-    .person-heading {
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: center;
-      gap: 10px 12px;
-    }
-    .person-avatar-block {
-      flex-direction: row;
-      align-items: center;
-      gap: 10px;
-      inline-size: auto;
-      max-inline-size: none;
-    }
-    .person-photo-actions {
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: flex-start;
-      gap: 2px 4px;
-    }
-    .person-summary {
-      grid-column: 1 / -1;
-      order: 3;
-    }
-  }
-  .person-avatar-block :global(.person-avatar) {
-    inline-size: 64px;
-    block-size: 64px;
-    margin-block-start: 2px;
-  }
-  @container main (max-width: 560px) {
-    .person-avatar-block :global(.person-avatar) {
-      inline-size: 56px;
-      block-size: 56px;
-      margin-block-start: 0;
-    }
-  }
-  .person-photo-actions {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1px;
-  }
   .person-photo-note {
     color: var(--c-text-2);
     font-size: var(--fs-sm, 13px);
@@ -841,10 +805,12 @@
     color: var(--c-danger);
     font-size: var(--fs-sm, 13px);
   }
-  .person-summary > p {
+  .person-heading > p {
+    grid-column: 2 / -1;
+    overflow-wrap: anywhere;
     margin: 4px 0 0;
   }
-  .person-summary .person-warning {
+  .person-warning {
     color: var(--c-warn);
   }
   .person-body {

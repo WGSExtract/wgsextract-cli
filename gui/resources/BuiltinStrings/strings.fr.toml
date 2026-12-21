@@ -4104,7 +4104,7 @@
 "next.personPhoto.choose" = "Choisir une photo…"  # i18n-source-hash:e6271cb5
 "next.personPhoto.cropInstructions" = "Faites glisser l’image dans le cercle. Utilisez le curseur, la molette ou les flèches du clavier."  # i18n-source-hash:bd7b1793
 "next.personPhoto.cropStageLabel" = "Zone de cadrage de la photo. Faites glisser ou utilisez les flèches pour déplacer."  # i18n-source-hash:28f33205
-"next.personPhoto.edit" = "Modifier la photo…"  # i18n-source-hash:18c35fc2
+"next.personPhoto.edit" = "Modifier la photo"  # i18n-source-hash:482a854d
 "next.personPhoto.heicUnsupported" = "Ce navigateur ne peut pas afficher les photos HEIC/HEIF ; les initiales sont donc affichées à la place. Choisissez une photo JPEG, PNG ou WebP pour afficher une image ici."  # i18n-source-hash:be8d55e8
 "next.personPhoto.loadFailed" = "Impossible de charger la photo actuelle. Réessayez."  # i18n-source-hash:da0b836d
 "next.personPhoto.loading" = "Chargement de la photo…"  # i18n-source-hash:3bfd9db4
@@ -6365,7 +6365,7 @@
 "next.ui.routes.personResults.result" = "Valeur"  # i18n-source-hash:5faa59d4
 "next.ui.routes.personResults.what" = "Quoi ?"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Lorsque"  # i18n-source-hash:769bb19e
-"next.ui.routes.personSex.adjust-sample-sex" = "Ajuster le sexe de l’échantillon…"  # i18n-source-hash:d08656e4
+"next.ui.routes.personSex.adjust-sample-sex" = "Ajuster le sexe de l’échantillon"  # i18n-source-hash:1394c389
 "next.ui.routes.personSex.correct-sample-sex" = "Corriger le sexe de l’échantillon"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.determine-failed" = "Impossible de déterminer le sexe de l’échantillon."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "Le sexe de l’échantillon n’a pas pu être déterminé à partir de ce fichier."  # i18n-source-hash:79f0d56c

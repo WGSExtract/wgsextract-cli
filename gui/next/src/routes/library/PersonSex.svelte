@@ -3,7 +3,8 @@
   import { SvelteSet } from "svelte/reactivity";
   import ActionMenu from "../../components/ActionMenu.svelte";
   import SexValue from "../../components/SexValue.svelte";
-  import { Info } from "@lucide/svelte";
+  import { sexIconName } from "../../components/sex-icon.ts";
+  import { Info, SlidersHorizontal } from "@lucide/svelte";
   import { active } from "../../jobs/api.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { message } from "../../locale.ts";
@@ -299,8 +300,14 @@
 <div class="person-sex">
   <div class="person-sex-row">
     <p class="person-sex-fact">
-      <strong>{message("next.ui.routes.personSex.sample-sex")}</strong>
-      <span class="person-sex-value"><SexValue value={sexValue} /></span>
+      <span class="person-sex-reading">
+        {#if sexIconName(sexValue)}
+          <span class="visually-hidden">{message("next.ui.routes.personSex.sample-sex")}</span>
+        {:else}
+          <span>{message("next.shell.sex")}:</span>
+        {/if}
+        <span class="person-sex-value"><SexValue value={sexValue} /></span>
+      </span>
       <span
         class="person-sex-source-wrap"
         role="presentation"
@@ -364,16 +371,12 @@
           </span>
         {/if}
       </span>
-      {#if busy}
-        <span class="person-sex-status" role="status">
-          {message("next.ui.routes.personSex.determining-sample-sex")}
-        </span>
-      {/if}
     </p>
     {#if candidate || (editable && choices.length)}
       <div class="person-sex-actions">
         {#key person.id}
           <ActionMenu
+            icon={SlidersHorizontal}
             label={message("next.ui.routes.personSex.adjust-sample-sex")}
             disabled={busy && !(editable && choices.length)}
           >
@@ -406,6 +409,11 @@
       </div>
     {/if}
   </div>
+  {#if busy}
+    <span class="person-sex-status" role="status">
+      {message("next.ui.routes.personSex.determining-sample-sex")}
+    </span>
+  {/if}
   {#if statusMessage}
     <p class="person-sex-note" role="status">{statusMessage}</p>
   {/if}
@@ -416,24 +424,29 @@
 
 <style>
   .person-sex {
-    margin-block-start: var(--sp-2, 8px);
     font-size: var(--fs-sm, 13px);
   }
   .person-sex-row {
+    position: relative;
+  }
+  .person-sex-row,
+  .person-sex-fact,
+  .person-sex-reading {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
+    gap: var(--sp-1);
+    min-inline-size: 0;
   }
   .person-sex-fact {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
     margin: 0;
     line-height: 1.45;
-    max-width: none;
-    text-wrap: pretty;
+  }
+  .person-sex-reading {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  .person-sex-value {
+    display: inline-flex;
   }
   .person-sex-source-wrap {
     position: relative;
@@ -444,7 +457,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 2px;
+    inline-size: calc(var(--v2-h) - 6px);
+    block-size: calc(var(--v2-h) - 6px);
+    padding: 0;
     border: 0;
     border-radius: var(--r-pill, 999px);
     background: transparent;
@@ -480,14 +495,6 @@
       min-inline-size: var(--touch-target);
       min-block-size: var(--touch-target);
     }
-  }
-  .person-sex-actions {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    flex: 0 1 auto;
-    max-inline-size: 100%;
   }
   .person-sex-status,
   .person-sex-note {

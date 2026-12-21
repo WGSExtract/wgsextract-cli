@@ -1,14 +1,18 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { ChevronDown } from "@lucide/svelte";
+  import type { LucideIcon } from "@lucide/svelte";
 
   let {
     label,
+    icon: Icon,
+    overlay = false,
     disabled = false,
     trigger = $bindable(),
     children,
   }: {
     label: string;
+    icon: LucideIcon;
+    overlay?: boolean;
     disabled?: boolean;
     trigger?: HTMLElement;
     children: Snippet<[() => void]>;
@@ -61,15 +65,14 @@
 <svelte:window onpointerdown={dismiss} onkeydown={dismiss} />
 
 <!-- Reuse the file-action dropdown layout and theme tokens. -->
-<details class="file-overflow action-menu" bind:this={details} ontoggle={toggle}>
+<details class="file-overflow action-menu" class:overlay bind:this={details} ontoggle={toggle}>
   <!-- Chromium needs an explicit role to expose this icon-bearing summary as a button. -->
   <!-- svelte-ignore a11y_no_redundant_roles -->
   <summary
     bind:this={trigger}
-    class="ui-button"
+    title={label}
+    aria-label={label}
     role="button"
-    data-kind="quiet"
-    data-size="small"
     aria-haspopup="menu"
     aria-expanded={open}
     aria-controls={id}
@@ -84,7 +87,7 @@
       }
     }}
   >
-    {label}<ChevronDown size={16} aria-hidden="true" />
+    <span><Icon size={16} aria-hidden="true" /></span>
   </summary>
   <div class="file-overflow-menu" role="menu" aria-label={label} {id}>
     {@render children(close)}
@@ -93,10 +96,31 @@
 
 <style>
   .action-menu > summary {
-    display: inline-flex;
-    inline-size: auto;
-    gap: var(--sp-1);
-    white-space: nowrap;
+    border-radius: var(--r-pill);
+  }
+  .action-menu > summary span {
+    display: grid;
+    place-items: center;
+  }
+  /* Keep the hit area larger than the visible control over the photo. */
+  .action-menu.overlay > summary {
+    inline-size: var(--touch-target);
+    block-size: var(--touch-target);
+    border: 0;
+    background: transparent;
+  }
+  .overlay > summary span {
+    inline-size: 28px;
+    block-size: 28px;
+    border: 1px solid var(--c-border);
+    border-radius: inherit;
+    color: var(--c-text);
+    background: var(--c-surface);
+    box-shadow: var(--shadow-1);
+  }
+  .overlay > summary:is(:hover, :focus-visible, [aria-expanded="true"]) span {
+    background: var(--c-surface-2);
+    border-color: var(--c-border-strong);
   }
   .action-menu > summary[aria-disabled="true"] {
     opacity: 0.5;
@@ -106,5 +130,16 @@
     inset-inline-start: 0;
     inset-inline-end: auto;
     max-inline-size: min(17rem, calc(100vw - 32px));
+  }
+  @container main (max-width: 560px) {
+    /* Anchor the menu to the row, not the icon, when it would run off the right edge. */
+    .action-menu:not(.overlay) {
+      position: static;
+    }
+    .action-menu:not(.overlay) > .file-overflow-menu {
+      inset-inline: auto 0;
+      min-inline-size: min(12rem, 100%);
+      max-inline-size: min(17rem, 100%);
+    }
   }
 </style>
