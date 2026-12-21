@@ -9,15 +9,17 @@
   import { message } from "../locale.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
 
-  let { op, metrics }: { op?: string; metrics?: Record<string, unknown> } = $props();
+  let { op, metrics, details }: { op?: string; metrics?: Record<string, unknown>; details?: Record<string, unknown> } =
+    $props();
 
   const kind = $derived(lineageKindForOp(op));
-  const haplogroup = $derived(resultLinkHaplogroup(op, metrics));
-  const links = $derived(resultLineageLinks(op, metrics));
+  const haplogroup = $derived(resultLinkHaplogroup(op, metrics, details));
+  const links = $derived(resultLineageLinks(op, metrics, details));
 
   function linkLabel(id: LineageExternalLinkId) {
     if (id === "yfull") return message("next.lineage.links.yfull");
     if (id === "ftdna") return message("next.lineage.links.ftdna");
+    if (id === "theytree") return message("next.lineage.links.theytree");
     return message("next.lineage.links.hras");
   }
 
@@ -27,6 +29,11 @@
       return kind === "mt"
         ? message("next.lineage.links.ftdnaMtTitle", { haplogroup: value })
         : message("next.lineage.links.ftdnaYTitle", { haplogroup: value });
+    }
+    if (id === "theytree") {
+      return kind === "mt"
+        ? message("next.lineage.links.theytreeMtTitle", { haplogroup: value })
+        : message("next.lineage.links.theytreeYTitle", { haplogroup: value });
     }
     return kind === "mt"
       ? message("next.lineage.links.yfullMtTitle", { haplogroup: value })

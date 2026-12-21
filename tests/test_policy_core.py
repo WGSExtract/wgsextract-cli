@@ -429,6 +429,7 @@ def test_owner_approved_canonical_defaults_and_cascade() -> None:
         "yfull",
         "hras",
         "ftdna",
+        "theytree",
     ]
 
     # Call 5: rights.json-aligned ancestry licence summary (no CC0-free-for-any-use drift).

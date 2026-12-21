@@ -4073,6 +4073,9 @@
 "next.lineage.links.group" = "Links externos para %{haplogroup}"  # i18n-source-hash:c1cb6776
 "next.lineage.links.hras" = "HRAS"  # i18n-ignore
 "next.lineage.links.hrasTitle" = "Abre hras.yseq.net com o haplogrupo %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.theytree" = "TheYtree"  # i18n-ignore
+"next.lineage.links.theytreeMtTitle" = "Abre www.theytree.com (MT Tree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:8392c4a7
+"next.lineage.links.theytreeYTitle" = "Abre www.theytree.com (Y Tree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:f6362e0b
 "next.lineage.links.yfull" = "YFull"  # i18n-ignore
 "next.lineage.links.yfullMtTitle" = "Abre www.yfull.com (MTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:fd5b20bb
 "next.lineage.links.yfullYTitle" = "Abre www.yfull.com (YTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:f5fc5488

@@ -476,13 +476,13 @@
               metrics={job.result.metrics}
               mode="inline"
             />
-            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} details={job.result.details} />
           </section>
         {:else if job.status === "succeeded" && lineageKindForOp(job.op) === "mt" && typeof job.result.metrics?.haplogroup === "string" && job.result.metrics.haplogroup.trim()}
           <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-mt-haplogroup")}>
             <h2>{message("next.ui.jobs.jobResult.saved-mt-haplogroup")}</h2>
             <p><strong class="lineage-mt"><bdi>{job.result.metrics.haplogroup}</bdi></strong></p>
-            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} details={job.result.details} />
           </section>
         {/if}
         {#if savedReader}<p>

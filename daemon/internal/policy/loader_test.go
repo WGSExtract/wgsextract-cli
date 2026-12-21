@@ -118,7 +118,7 @@ func TestLoadDefaultAndCanonicalValues(t *testing.T) {
 
 	// Owner-approved call 4: YFull + HRAS + FTDNA + TheYtree Y lineage templates,
 	// and YFull + HRAS + FTDNA mtDNA lineage templates.
-	if len(resolved.NetworkLinks.LineageLinks.YTemplates) != 4 || len(resolved.NetworkLinks.LineageLinks.MtTemplates) != 3 {
+	if len(resolved.NetworkLinks.LineageLinks.YTemplates) != 4 || len(resolved.NetworkLinks.LineageLinks.MtTemplates) != 4 {
 		t.Fatalf("expected 4 Y (YFull, HRAS, FTDNA, TheYtree) and 3 mtDNA lineage templates (YFull, HRAS, FTDNA)")
 	}
 

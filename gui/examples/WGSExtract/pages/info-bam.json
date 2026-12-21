@@ -470,6 +470,16 @@
               ]
             },
             {
+              "id": "theytree",
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.theytree.title",
+              "disabledWhen": [
+                {
+                  "placeholder": "yleaf_tree_file",
+                  "exists": true
+                }
+              ]
+            },
+            {
               "id": "ftdna",
               "title": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title",
               "tooltip": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip",

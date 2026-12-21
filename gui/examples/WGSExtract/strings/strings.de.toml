@@ -156,6 +156,7 @@
 "options.ancestry.ancestry-inputs.yleaf_tree.default.title" = "Standard (YFull)"  # i18n-source-hash:d27acaef
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title" = "YFull (festgelegte Version)"  # i18n-source-hash:a738865d
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull_v10.title" = "YFull 10.01"  # i18n-ignore i18n-source-hash:30c10e93
+"options.ancestry.ancestry-inputs.yleaf_tree.theytree.title" = "TheYtree"  # i18n-ignore
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title" = "ISOGG"  # i18n-ignore i18n-source-hash:3958bc7f
 "controls.ancestry.ancestry-inputs.yleaf_ancient.label" = "Alte DNA"  # i18n-source-hash:629cc565

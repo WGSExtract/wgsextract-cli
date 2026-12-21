@@ -155,7 +155,7 @@
                   />
                 </div>
               {/if}
-              <LineageExternalLinks op={line.op} metrics={result?.metrics} />
+              <LineageExternalLinks op={line.op} metrics={result?.metrics} details={result?.details} />
             {:else if blocked}
               <p class="lineage-empty">{message("next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable")}</p>
             {:else if !source}

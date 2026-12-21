@@ -52,6 +52,52 @@ test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metri
     { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=N" },
     { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/N/tree" },
   ]);
+
+  // TheYtree Y-DNA links resolve canonical clade node names (stripping *(x...))
+  // and mtDNA links resolve /en/mtintro/<haplogroup>.
+  assert.equal(
+    resultLinkHaplogroup(
+      "lineage/y",
+      { haplogroup: "O-M122*(xO-F36)", haplogroup_marker: "M122" },
+      { tree: { id: "theytree" } }
+    ),
+    "O-M122"
+  );
+  assert.deepEqual(
+    resultLineageLinks(
+      "lineage/y",
+      { haplogroup: "O-M122*(xO-F36)", haplogroup_marker: "M122" },
+      { tree: { id: "theytree" } }
+    ),
+    [{ id: "theytree", href: "https://www.theytree.com/tree/O-M122" }]
+  );
+  assert.deepEqual(
+    resultLineageLinks(
+      "lineage/y",
+      { haplogroup: "R-M269", haplogroup_marker: "M269" },
+      {
+        tree: { id: "yfull" },
+        tree_calls: [
+          { id: "yfull", haplogroup: "R-M269", haplogroup_marker: "M269" },
+          { id: "theytree", haplogroup: "R-M269*(xR-L23)" },
+        ],
+      }
+    ),
+    [
+      { id: "yfull", href: "https://www.yfull.com/tree/M269/" },
+      { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=M269" },
+      { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/M269/tree" },
+      { id: "theytree", href: "https://www.theytree.com/tree/R-M269" },
+    ]
+  );
+  assert.deepEqual(resultLineageLinks("lineage/mt", { haplogroup: "H1a+152" }, { tree: { id: "theytree-rcrs" } }), [
+    { id: "theytree", href: "https://www.theytree.com/en/mtintro/H1a%2B152" },
+  ]);
+  assert.equal(lineageLinkUrl("https://www.theytree.com/tree/O-M122")?.href, "https://www.theytree.com/tree/O-M122");
+  assert.equal(
+    lineageLinkUrl("https://www.theytree.com/en/mtintro/H1a%2B152")?.href,
+    "https://www.theytree.com/en/mtintro/H1a%2B152"
+  );
 });
 
 test("#2171: URL-encodes haplogroup names with RFC 3986 percent-encoding", () => {

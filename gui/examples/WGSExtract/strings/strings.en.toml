@@ -157,6 +157,7 @@
 "options.ancestry.ancestry-inputs.yleaf_tree.default.title" = "Default (YFull)"
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title" = "YFull (pinned release)"
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull_v10.title" = "YFull 10.01"
+"options.ancestry.ancestry-inputs.yleaf_tree.theytree.title" = "TheYtree"
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title" = "FamilyTreeDNA"
 "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title" = "ISOGG"
 "controls.ancestry.ancestry-inputs.yleaf_ancient.label" = "Ancient DNA"
