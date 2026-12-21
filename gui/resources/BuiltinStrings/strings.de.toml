@@ -2748,6 +2748,7 @@
 "next.jobs.failure.sortRepair" = "Sortierwerkzeug öffnen"  # i18n-source-hash:fec7e165
 "next.jobs.failure.sortVcf" = "Dieses VCF muss sortiert werden, bevor es indiziert werden kann"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "VCF-Sortierung prüfen"  # i18n-source-hash:ba8ba12b
+"next.jobs.failure.sortedCopyTooLarge" = "Diese Datei oder ihre sortierte Kopie ist größer als 3 MiB. Die sortierte Kopie kann nicht auf Änderungen geprüft werden und wird deshalb nicht als verwendbare Kopie dieser Datei berücksichtigt." # i18n-source-hash:070d3854
 "next.jobs.failure.technical" = "Technische Details"  # i18n-source-hash:4be37be9
 "next.jobs.failure.tools" = "Ein benötigtes Programm fehlt"  # i18n-source-hash:4ed00e12
 "next.jobs.failure.toolsHelp" = "Installiere die fehlenden Programme unter Installierte Programme und starte den Auftrag erneut."  # i18n-source-hash:b5737e8a

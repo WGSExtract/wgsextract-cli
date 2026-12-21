@@ -149,6 +149,7 @@ class PreflightContext:
     local: bool = False
     expected_identity: queries.ArtifactIdentity | None = None
     variant_verdicts_path: str | None = None
+    sorted_vcf_stamps: Mapping[str, object] | None = None
 
 
 _SINGLE_BATCH_ANALYSES = frozenset({"ancestry/admixture", "qc/coverage", "inspect"})
@@ -305,6 +306,7 @@ def parse_context(raw: object) -> PreflightContext:
         local=bool(raw.get("local")),
         expected_identity=expected_identity,
         variant_verdicts_path=_optional_str(raw, "variant_verdicts_path"),
+        sorted_vcf_stamps=_object_field(raw, "sorted_vcf_stamps") or None,
     )
 
 
@@ -429,6 +431,7 @@ def _handle_estimate(
         check_dependencies=bool(req.get("check_dependencies")),
         caller_checks=bool(req.get("caller_checks")),
         variant_verdicts=verdicts,
+        sorted_vcf_stamps=ctx.sorted_vcf_stamps,
         job_id=job_id,
         origin=origin_arg,  # type: ignore[arg-type]
     )

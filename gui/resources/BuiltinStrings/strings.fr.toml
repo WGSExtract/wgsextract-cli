@@ -2748,6 +2748,7 @@
 "next.jobs.failure.sortRepair" = "Ouvrir l’outil de tri"  # i18n-source-hash:fec7e165
 "next.jobs.failure.sortVcf" = "Ce VCF doit être trié avant de pouvoir être indexé"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "Vérifier le tri du VCF"  # i18n-source-hash:ba8ba12b
+"next.jobs.failure.sortedCopyTooLarge" = "Ce fichier ou sa copie triée dépasse 3 Mio. Il est impossible de vérifier si la copie triée a changé ; elle n’est donc pas considérée comme une copie utilisable de ce fichier." # i18n-source-hash:070d3854
 "next.jobs.failure.technical" = "Détails techniques"  # i18n-source-hash:4be37be9
 "next.jobs.failure.tools" = "Un programme nécessaire est manquant"  # i18n-source-hash:4ed00e12
 "next.jobs.failure.toolsHelp" = "Installez les programmes manquants dans Programmes installés, puis relancez le travail."  # i18n-source-hash:b5737e8a

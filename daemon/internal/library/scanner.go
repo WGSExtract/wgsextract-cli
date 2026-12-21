@@ -95,6 +95,9 @@ type LineageResult struct {
 	OutputSize      *int64
 	SourcePaths     []string
 	CompleteSources bool
+	// Only a single recorded input can establish a sorted VCF's identity.
+	SortInputFingerprint  string
+	SortOutputFingerprint string
 }
 
 // LineageLookupFunc returns succeeded job lineage results used to link outputs to sources.
@@ -1487,7 +1490,11 @@ func (s *Service) loadFullSnapshotLocked(
 			}
 		}
 		if snapOpts.LineageLookup != nil {
-			s.applyLineageEnrichment(ctx, full, locs, stamps, opts, snapOpts.LineageLookup)
+			var sortRoots []string
+			if regRes.Status == RegistryOK || regRes.Status == RegistryAbsent {
+				sortRoots = normRoots
+			}
+			s.applyLineageEnrichment(ctx, full, locs, stamps, opts, sortRoots, snapOpts.LineageLookup)
 		}
 		if err := ctx.Err(); err != nil {
 			clearUnpublished()
@@ -1837,6 +1844,7 @@ func (s *Service) applyLineageEnrichment(
 	locs map[string]string,
 	stamps map[string]FileStamp,
 	opts Options,
+	sortRoots []string,
 	lookup LineageLookupFunc,
 ) {
 	if full == nil || lookup == nil || ctx.Err() != nil {
@@ -1848,12 +1856,18 @@ func (s *Service) applyLineageEnrichment(
 	}
 	rootAliases := configuredRootAliases(opts)
 	byPathKey := make(map[string]*LibraryFile)
-	register := func(files []LibraryFile) {
+	collectionOf := make(map[string]int)
+	collection := 0
+	register := func(files []LibraryFile, eligible bool) {
+		collection++
 		for i := range files {
 			f := &files[i]
 			loc := locs[f.ID]
 			if loc == "" {
 				continue
+			}
+			if eligible {
+				collectionOf[f.ID] = collection
 			}
 			byPathKey[PathKey(loc)] = f
 			for _, alias := range aliasesForTargetPath(loc, rootAliases) {
@@ -1862,10 +1876,10 @@ func (s *Service) applyLineageEnrichment(
 		}
 	}
 	for i := range full.People {
-		register(full.People[i].Files)
+		register(full.People[i].Files, !full.People[i].CatalogUnreadable)
 	}
-	register(full.Unassigned)
-	register(full.Unlisted)
+	register(full.Unassigned, true)
+	register(full.Unlisted, false)
 
 	resolveFile := func(rawPath string) *LibraryFile {
 		if rawPath == "" {
@@ -1918,10 +1932,9 @@ func (s *Service) applyLineageEnrichment(
 			sourceSeen[src.ID] = struct{}{}
 			out.SourceIDs = append(out.SourceIDs, src.ID)
 			src.ResultIDs = append(src.ResultIDs, out.ID)
-			if res.Op == "vcf/sort" && out.Status == StatusReady && out.Readiness != nil && out.Readiness.Index == "present" {
-				if src.Readiness != nil {
-					src.Readiness.QuickSort = false
-				}
+			if res.Op == "vcf/sort" && collectionOf[src.ID] != 0 && collectionOf[src.ID] == collectionOf[out.ID] &&
+				verifiedSortedVCFCopy(ctx, res, src, out, stamps, sortRoots, opts.IsOnlineOnlyPath) {
+				markVCFCovered(src, out.ID)
 			}
 		}
 		if res.CompleteSources && allMatched && len(out.SourceIDs) > 0 {
@@ -5583,11 +5596,7 @@ func (s *Service) relateVCFCopies(
 			s.cache.putVCFCopy(cacheKey, same, observedAtNs)
 		}
 		if same {
-			source.CompressedCopyID = copyFile.ID
-			source.Readiness.IndexBlocker = ""
-			source.Readiness.QuickCompress = false
-			source.Readiness.QuickSort = false
-			source.Readiness.Repairs = nil
+			markVCFCovered(source, copyFile.ID)
 		}
 	}
 }
