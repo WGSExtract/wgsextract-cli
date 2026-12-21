@@ -10,7 +10,6 @@ import (
 	"io"
 	"runtime"
 	"sync"
-	"sync/atomic"
 )
 
 // Version 3 added gapped predictions and the shift column. Restore still
@@ -39,7 +38,7 @@ func encode(inputs []io.Reader, dst io.Writer, ref *reference) error {
 		digests = append(digests, h)
 		sources[i] = io.TeeReader(r, h)
 	}
-	if err := encodeBlocks(sources, dst, ref); err != nil {
+	if err := encodeBlocks(sources, inputs, dst, ref); err != nil {
 		return err
 	}
 	trailer := make([]byte, 8)
@@ -58,11 +57,50 @@ type encodeJob struct {
 	done    chan struct{}
 }
 
+// pipelineStop records the first failure of a block pipeline and cancels
+// the rest of it. done stops dispatch, workers and the ordered writer, and
+// closing the inputs that implement io.Closer interrupts a read that is
+// waiting for more data, such as on a pipe. Inputs that cannot be closed
+// must not block indefinitely.
+type pipelineStop struct {
+	once   sync.Once
+	done   chan struct{}
+	err    error
+	inputs []io.Reader
+}
+
+func newPipelineStop(inputs ...io.Reader) *pipelineStop {
+	return &pipelineStop{done: make(chan struct{}), inputs: inputs}
+}
+
+func (s *pipelineStop) fail(err error) {
+	s.once.Do(func() {
+		s.err = err
+		close(s.done)
+		for _, r := range s.inputs {
+			if c, ok := r.(io.Closer); ok {
+				c.Close()
+			}
+		}
+	})
+}
+
+func (s *pipelineStop) stopped() bool {
+	select {
+	case <-s.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // Blocks are independent, because every predictor resets at a block
 // boundary, so GOMAXPROCS workers encode them concurrently and the frames
 // are written in input order. Each worker has its own compressor and
 // reference scratch; the archive bytes do not depend on the worker count.
-func encodeBlocks(sources []io.Reader, dst io.Writer, ref *reference) error {
+// sources are read on this goroutine; on failure, inputs are closed.
+func encodeBlocks(sources, inputs []io.Reader, dst io.Writer, ref *reference) error {
+	stop := newPipelineStop(inputs...)
 	workers := max(1, runtime.GOMAXPROCS(0))
 	jobs := make(chan *encodeJob)
 	ordered := make(chan *encodeJob, workers)
@@ -74,49 +112,59 @@ func encodeBlocks(sources []io.Reader, dst io.Writer, ref *reference) error {
 			var z compressor
 			search := ref.fork()
 			for job := range jobs {
-				job.payload, job.err = z.encodeBlock(job.batch, len(sources), search)
+				if !stop.stopped() {
+					job.payload, job.err = z.encodeBlock(job.batch, len(sources), search)
+					if job.err != nil {
+						stop.fail(job.err)
+					}
+				}
 				job.batch = nil
 				close(job.done)
 			}
 		}()
 	}
-	// The writer keeps draining after a failure so that no sender blocks.
-	written := make(chan error, 1)
-	var failed atomic.Bool
+	// After a failure the writer drains the queue without waiting for
+	// jobs, which may never have reached a worker.
+	written := make(chan struct{})
 	go func() {
-		var first error
+		defer close(written)
 		for job := range ordered {
-			<-job.done
-			err := job.err
-			if err == nil && first == nil {
-				err = writeFrame(dst, job.payload)
+			select {
+			case <-job.done:
+			case <-stop.done:
+				continue
 			}
-			if err != nil && first == nil {
-				first = err
-				failed.Store(true)
+			if job.err == nil && !stop.stopped() {
+				if err := writeFrame(dst, job.payload); err != nil {
+					stop.fail(err)
+				}
 			}
 		}
-		written <- first
 	}()
 	err := readBatches(sources, func(b *batch) error {
-		if failed.Load() {
-			return errEncodeStopped
-		}
 		// readBatches reuses *b for the next block, so keep a copy.
 		batch := *b
 		job := &encodeJob{batch: &batch, done: make(chan struct{})}
-		ordered <- job
-		jobs <- job
+		select {
+		case ordered <- job:
+		case <-stop.done:
+			return errEncodeStopped
+		}
+		select {
+		case jobs <- job:
+		case <-stop.done:
+			return errEncodeStopped
+		}
 		return nil
 	})
+	if err != nil {
+		stop.fail(err)
+	}
 	close(jobs)
 	close(ordered)
 	wait.Wait()
-	first := <-written
-	if first != nil {
-		return first
-	}
-	return err
+	<-written
+	return stop.err
 }
 
 // readFrames passes each checked block payload to next until the zero
@@ -226,6 +274,7 @@ type decodeJob struct {
 // Outputs are private staging files until the caller has checked this result.
 // GOMAXPROCS workers restore blocks concurrently; this goroutine writes and
 // hashes them in archive order and reads the frames on another goroutine.
+// On failure, src is closed if it implements io.Closer.
 func restoreBlocks(src io.Reader, dst []io.Writer, ref *reference, columns int) error {
 	var hashes []hash.Hash
 	var outputs []io.Writer
@@ -234,6 +283,7 @@ func restoreBlocks(src io.Reader, dst []io.Writer, ref *reference, columns int) 
 		hashes = append(hashes, h)
 		outputs = append(outputs, bufio.NewWriterSize(io.MultiWriter(w, h), 256<<10))
 	}
+	stop := newPipelineStop(src)
 	workers := max(1, runtime.GOMAXPROCS(0))
 	jobs := make(chan *decodeJob)
 	ordered := make(chan *decodeJob, workers)
@@ -244,51 +294,64 @@ func restoreBlocks(src io.Reader, dst []io.Writer, ref *reference, columns int) 
 			defer wait.Done()
 			search := ref.fork()
 			for job := range jobs {
-				job.err = job.restore(len(dst), search, columns)
+				if !stop.stopped() {
+					if job.err = job.restore(len(dst), search, columns); job.err != nil {
+						stop.fail(job.err)
+					}
+				}
 				job.payload = nil
 				close(job.done)
 			}
 		}()
 	}
-	var stopped atomic.Bool
-	var readErr error
 	go func() {
 		defer close(ordered)
 		defer close(jobs)
-		readErr = readFrames(src, func(payload []byte) bool {
+		err := readFrames(src, func(payload []byte) bool {
 			job := &decodeJob{payload: payload, done: make(chan struct{})}
-			ordered <- job
-			jobs <- job
-			return !stopped.Load()
+			select {
+			case ordered <- job:
+			case <-stop.done:
+				return false
+			}
+			select {
+			case jobs <- job:
+			case <-stop.done:
+				return false
+			}
+			return true
 		})
+		if err != nil {
+			stop.fail(err)
+		}
 	}()
-	var first error
+	// After a failure, drain the queue without waiting for jobs, which may
+	// never have reached a worker.
 	closed := false
 	for job := range ordered {
-		<-job.done
-		if first != nil {
+		select {
+		case <-job.done:
+		case <-stop.done:
 			continue
 		}
-		first = job.err
-		if first == nil && closed {
-			first = corrupt
+		if job.err != nil || stop.stopped() {
+			continue
+		}
+		if closed {
+			stop.fail(corrupt)
+			continue
 		}
 		for m := range outputs {
-			if first == nil {
-				_, first = outputs[m].Write(job.mates[m].Bytes())
+			if _, err := outputs[m].Write(job.mates[m].Bytes()); err != nil {
+				stop.fail(err)
+				break
 			}
 		}
 		closed = job.closed
-		if first != nil {
-			stopped.Store(true)
-		}
 	}
 	wait.Wait()
-	if first != nil {
-		return first
-	}
-	if readErr != nil {
-		return readErr
+	if stop.err != nil {
+		return stop.err
 	}
 	for i, w := range outputs {
 		if err := w.(*bufio.Writer).Flush(); err != nil {
