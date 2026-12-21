@@ -1130,7 +1130,13 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     });
     await copiesControl.click();
     const inventory = page.getByRole("group", { name: "Current working copies" });
-    const policy = page.getByRole("combobox", { name: "SSD working copies" });
+    // #2907 E6: one visible policy title, with the select's exact accessible label preserved.
+    const policy = page.getByRole("combobox", { name: "SSD working copies", exact: true });
+    assert.equal(await policy.count(), 1);
+    assert.equal(await copiesControl.innerText(), "SSD working copies");
+    assert.equal(await page.locator("#storage-policy-label").getAttribute("class"), "visually-hidden");
+    assert.equal(await policy.getAttribute("aria-labelledby"), "storage-policy-label");
+    assert.equal(await policy.getAttribute("aria-describedby"), "storage-policy-help");
     const row = (name) => inventory.getByRole("listitem").filter({ hasText: name });
     const remove = (name) => row(name).getByRole("button", { name: "Remove now" });
     await row("active.cram").getByText("Can’t remove while a job is using it.").waitFor();
