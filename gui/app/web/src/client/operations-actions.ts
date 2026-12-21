@@ -8,9 +8,8 @@ import { enableServerJobStop, markJobSubmissionUnknown, runningJobControls, type
 import { findTerminalEntry } from "./terminal-output.js";
 import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } from "../../../shared/result-document.js";
 import { actionOutcome, jobPrimaryFile } from "../../../shared/job-history.js";
-import { openResultCard } from "./result-card-dialog.js";
+import { openResultCard, openGenomeViewer } from "./feature-modules.js";
 import { actionNoticeKey } from "./result-view.js";
-import { openGenomeViewer } from "./genome-viewer-launcher.js";
 import { runSetFieldsAction } from "./field-selection.js";
 import { checkExistingOutput, holdBackAlreadyRun } from "./operations-already-run.js";
 import { clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
