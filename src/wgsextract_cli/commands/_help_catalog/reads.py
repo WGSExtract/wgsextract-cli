@@ -89,6 +89,14 @@ ENTRIES: dict[str, CommandHelp] = {
         "<input stem>_repaired.bam (+ .bai), or the --output path.",
         "wgsextract reads repair --input ftdna.bam",
     ),
+    "reads bin-quality": _h(
+        "New BAM/CRAM or BGZF FASTQ with lossy binned qualities, plus a result manifest. "
+        "Defaults to WGSEv6/ beside the input. Never replaces an existing output.",
+        "wgsextract reads bin-quality --input sample.bam",
+        "wgsextract reads bin-quality --input sample.cram --ref hs38.fa --scheme rta3",
+        "wgsextract reads bin-quality --input sample_R1.fastq.gz --input-r2 sample_R2.fastq.gz",
+        'wgsextract reads bin-quality --input sample.bam --bins "0-2=2,3-14=12,15-29=23,30-=37"',
+    ),
     "reads archive": _h(
         "A new .wgfq archive (--output). Source files are not modified.",
         "wgsextract reads archive --r1 sample_R1.fastq.gz --output sample.wgfq",

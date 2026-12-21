@@ -25,6 +25,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "_output_profile_param": (".align", "_output_profile_param"),
     "_prefer_native_gpu_param": (".align", "_prefer_native_gpu_param"),
     "models_directory": (".align", "models_directory"),
+    "ReadsBinQualityParams": (".bin_quality", "ReadsBinQualityParams"),
     "READS_CONVERT_FORMATS": (".files", "READS_CONVERT_FORMATS"),
     "ReadsArchiveParams": (".files", "ReadsArchiveParams"),
     "ReadsConvertParams": (".files", "ReadsConvertParams"),
@@ -100,6 +101,9 @@ if TYPE_CHECKING:
     )
     from .align import (
         models_directory as models_directory,
+    )
+    from .bin_quality import (
+        ReadsBinQualityParams as ReadsBinQualityParams,
     )
     from .files import (
         READS_CONVERT_FORMATS as READS_CONVERT_FORMATS,

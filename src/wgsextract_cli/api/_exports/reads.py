@@ -14,6 +14,9 @@ from ..reads import (
     ReadsBasecallParams as ReadsBasecallParams,
 )
 from ..reads import (
+    ReadsBinQualityParams as ReadsBinQualityParams,
+)
+from ..reads import (
     ReadsConvertParams as ReadsConvertParams,
 )
 from ..reads import ReadsExtractParams as ReadsExtractParams

@@ -216,3 +216,16 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
     (lab / folder / cache.name).write_text(json.dumps(data), encoding="utf-8")
 
     assert api.inspect.inspect(InspectParams(input=bam)).metrics["avg_read_len"] == 77
+
+
+@pytest.mark.parametrize("suffix", [".fastq.bgzf", ".fq.bgzf", ".FASTQ.BGZF"])
+def test_bgzf_fastq_primary_rank_and_default_directory(tmp_path, suffix):
+    from wgsextract_cli.core.output_location import primary_rank
+
+    source = tmp_path / f"sample{suffix}"
+    assert primary_rank(source) == 1
+    assert default_output_directory([source]) == tmp_path / "WGSEv6"
+    assert (
+        default_output_directory([tmp_path / "WGSEv6" / source.name])
+        == tmp_path / "WGSEv6"
+    )
