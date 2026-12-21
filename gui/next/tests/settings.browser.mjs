@@ -1831,7 +1831,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
   );
 
   test(
-    "Sidebar Report issue opens /next/report-issue with local screenshots, open-failure recovery, and legacy #report-issue redirect",
+    "Direct Report issue opens /next/report-issue with local screenshots, open-failure recovery, and legacy #report-issue redirect",
     { timeout: 60_000 },
     async (t) => {
       const { page, url } = await setupBrowser(t, {
@@ -1891,10 +1891,9 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByRole("heading", { name: "Settings" }).waitFor();
       assert.equal(await page.locator("details#report-issue").count(), 0);
 
-      // Navigate from Library via Sidebar "Report issue" link to /next/report-issue.
-      await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      // The dedicated full-page entry keeps the existing submission flow.
+      await page.goto(`${url}/next/report-issue`, { waitUntil: "domcontentloaded" });
       const nav = page.getByRole("navigation", { name: "WGS Extract" });
-      await nav.getByRole("link", { name: "Report issue", exact: true }).click();
       await page.waitForFunction(() => globalThis.location.pathname === "/next/report-issue");
       await page.getByRole("heading", { name: "Report issue", exact: true }).waitFor();
       assert.equal(
