@@ -60,7 +60,6 @@
   import { healthTasks } from "./tasks/health.svelte.ts";
   import { acceptsDna, dnaSourcePath } from "./guided/dna-test.ts";
   import { localPath } from "./guided/operations.ts";
-  import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
   import { createBeingMadeWatchers } from "./being-made-watchers.ts";
   import {
@@ -79,7 +78,6 @@
   import { learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
-  import AboutDialog from "./AboutDialog.svelte";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
@@ -93,7 +91,9 @@
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import LazyView from "./LazyView.svelte";
   import {
+    AboutDialogView,
     AddGenomeRoute,
+    LibraryDialogView,
     DesktopAccessRoute,
     JobResultRoute,
     JobsPageRoute,
@@ -1236,13 +1236,26 @@
               />
             {/if}
             {#if editor}
-              <LibraryDialog
-                {...editor}
-                people={orderedPeople}
-                cancel={dismissEditor}
-                reload={refreshLibrary}
-                saved={edited}
-              />
+              <LazyView loader={LibraryDialogView}>
+                {#snippet fallback()}{/snippet}
+                {#snippet failed()}
+                  {#await Promise.resolve().then(() => {
+                    dismissEditor();
+                    feedback = message("next.libraryMeta.editorOpenFailed");
+                  })}{/await}
+                {/snippet}
+                {#snippet children(LibraryDialog)}
+                  {#if editor}
+                    <LibraryDialog
+                      {...editor}
+                      people={orderedPeople}
+                      cancel={dismissEditor}
+                      reload={refreshLibrary}
+                      saved={edited}
+                    />
+                  {/if}
+                {/snippet}
+              </LazyView>
             {/if}
           {/if}
         {/if}
@@ -1268,11 +1281,19 @@
     </main>
   {/snippet}
 </Shell>
-{#if aboutOpen}<AboutDialog
-    {demo}
-    settings={desktopSettings}
-    update={updates.visible}
-    checkUpdate={updates.checkManual}
-    refresh={patchDesktop}
-    close={() => (aboutOpen = false)}
-  />{/if}
+{#if aboutOpen}
+  <LazyView loader={AboutDialogView}>
+    {#snippet fallback()}{/snippet}
+    {#snippet failed()}{#await Promise.resolve().then(() => (aboutOpen = false))}{/await}{/snippet}
+    {#snippet children(AboutDialog)}
+      <AboutDialog
+        {demo}
+        settings={desktopSettings}
+        update={updates.visible}
+        checkUpdate={updates.checkManual}
+        refresh={patchDesktop}
+        close={() => (aboutOpen = false)}
+      />
+    {/snippet}
+  </LazyView>
+{/if}

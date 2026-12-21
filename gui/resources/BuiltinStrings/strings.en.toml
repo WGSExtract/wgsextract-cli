@@ -4041,6 +4041,7 @@
 "next.libraryMeta.deleteOutputsPathBlocked" = "Refused to delete a file outside allowed folders or through a symbolic link."
 "next.libraryMeta.deleteOutputsToggle.one" = "Also delete %{count} generated output file"
 "next.libraryMeta.deleteOutputsToggle.other" = "Also delete %{count} generated output files"
+"next.libraryMeta.editorOpenFailed" = "Couldn’t open the editor. Try again."
 "next.libraryMeta.firstTested" = "First tested"
 "next.libraryMeta.firstTestedPlaceholder" = "e.g. 2021 or 2021-06"
 "next.libraryMeta.loadingOutputs" = "Checking generated outputs…"
