@@ -202,7 +202,7 @@
         </span>
       {/if}
     </span>
-    <span class="person-busy" role="status" title={busyStatus || undefined}>
+    <span class="person-busy" role="status" title={busy ? busyStatus : undefined}>
       {#if busy}<Hourglass size={16} aria-hidden="true" />{/if}
       <span class="visually-hidden">{busyStatus}</span>
     </span>

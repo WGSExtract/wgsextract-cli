@@ -528,6 +528,10 @@ test(
           const settings = page.getByRole("button", { name: "Person settings", exact: true });
           async function assertPhotoBusy(label) {
             assert.equal(await photoStatus.getAttribute("role"), "status");
+            assert.equal(await photoStatus.getAttribute("title"), null);
+            const wrapper = await page.locator("header.person-heading .person-photo").boundingBox();
+            const avatar = await page.locator("header.person-heading .person-avatar").boundingBox();
+            assert.ok(Math.abs(wrapper.height - avatar.height) < 1, "Photo wrapper must fit the avatar");
             assert.equal((await photoStatus.textContent()).trim(), label);
             assert.equal(await page.locator("header.person-heading .person-photo-busy").isVisible(), true);
             assert.equal(await photoStatus.locator("svg").count(), 0, "Photo work must not show a sex-row hourglass");

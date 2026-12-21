@@ -451,6 +451,9 @@ test("Report issue panel handles consecutive Escapes and native close without st
   const panel = page.locator(".report-issue-panel");
   await opener.click();
   await panel.locator("#report-title").fill("Keep this draft after Escape");
+  // Non-focusable panel text can leave keyboard focus on the document body.
+  await page.evaluate(() => document.activeElement.blur());
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
   await page.keyboard.press("Escape");
   await panel.getByRole("alertdialog").waitFor();
   // No pointer or other activation between these two Escapes.
@@ -458,7 +461,10 @@ test("Report issue panel handles consecutive Escapes and native close without st
   await panel.getByRole("alertdialog").waitFor({ state: "hidden" });
   assert.equal(await panel.getAttribute("open"), "");
   assert.equal(await panel.locator("#report-title").inputValue(), "Keep this draft after Escape");
+  await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press("Escape");
+  await panel.getByRole("alertdialog").waitFor();
+  assert.equal(await panel.locator("#report-title").inputValue(), "Keep this draft after Escape");
   await panel.getByRole("button", { name: "Discard draft", exact: true }).click();
   await panel.waitFor({ state: "detached" });
   await opener.click();

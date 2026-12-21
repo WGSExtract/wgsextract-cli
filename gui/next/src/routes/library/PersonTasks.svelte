@@ -140,7 +140,7 @@
           toolTaskHref("merge-raw", { person }),
           message("next.personTasks.microarrayMerge"),
           message("next.personTasks.microarrayMergeNote"),
-          taskIconFor("microarray")
+          taskIconFor("raw-data")
         )}
       {/if}
     {/if}

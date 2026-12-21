@@ -398,6 +398,12 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await assertMenuInViewport(page);
     const bwa = page.getByRole("menuitemradio", { name: "bwa", exact: true });
     await bwa.waitFor();
+    assert.ok(
+      ["start", "left"].includes(
+        await page.locator(".menu-group-label").evaluate((el) => globalThis.getComputedStyle(el).textAlign)
+      ),
+      "Aligner group label must align with the menu items"
+    );
     assert.equal(await bwa.evaluate((element) => element === document.activeElement), true);
     assert.equal(await bwa.getAttribute("aria-checked"), "true");
     assert.equal(await bwa.locator("svg").isVisible(), true);
@@ -425,6 +431,12 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.equal(await actions.evaluate((element) => element === document.activeElement), true);
     await actions.press("Enter");
     await bwa.waitFor();
+    assert.ok(
+      ["start", "left"].includes(
+        await page.locator(".menu-group-label").evaluate((el) => globalThis.getComputedStyle(el).textAlign)
+      ),
+      "Aligner group label must align with the menu items"
+    );
     await page.keyboard.press("Tab");
     await page.getByRole("menu").waitFor({ state: "hidden" });
     const countCheck = await waitForApiResponse(page, url, "/api/next/references/check", async () =>

@@ -830,6 +830,20 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       await empty.waitFor();
       assert.equal(await empty.evaluate((element) => element.closest(".sheet") === null), true);
       await assertMainFits(page);
+
+      await page.route("**/api/manifest", (route) => route.fulfill({ status: 503, json: {} }));
+      await page.reload();
+      const failure = page.locator('.source-choices > p[role="alert"]');
+      await failure.waitFor();
+      const padding = await failure.evaluate((el) =>
+        Number.parseFloat(globalThis.getComputedStyle(el).paddingInlineStart)
+      );
+      assert.ok(padding >= 12, "Viewer label failure must have sheet padding");
+      const divider = await page
+        .locator(".source-choices > details")
+        .evaluate((el) => globalThis.getComputedStyle(el).borderBlockStartWidth);
+      assert.equal(divider, "1px", "Remote source must have a divider after the failure");
+      await assertMainFits(page);
     });
   }
 

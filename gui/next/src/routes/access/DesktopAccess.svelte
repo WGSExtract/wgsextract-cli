@@ -133,7 +133,11 @@
     border-radius: 0;
     background: none;
   }
-  .source-choices > :global(details + details) {
+  .source-choices > :global(p[role="alert"]) {
+    margin: 0;
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .source-choices > :global(* + details) {
     border-block-start: 1px solid var(--c-border);
   }
   h2 {

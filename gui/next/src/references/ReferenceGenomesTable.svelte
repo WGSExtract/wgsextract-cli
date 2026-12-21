@@ -505,6 +505,7 @@
     gap: 8px;
   }
   .menu-group-label {
+    text-align: start;
     padding: 6px 10px;
     color: var(--c-text-2);
     font-size: var(--fs-xs);

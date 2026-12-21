@@ -840,6 +840,7 @@
     block-size: 64px;
   }
   .person-photo {
+    display: flex;
     position: relative;
   }
   .person-photo-busy {

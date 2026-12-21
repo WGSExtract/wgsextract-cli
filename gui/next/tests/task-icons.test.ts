@@ -14,7 +14,7 @@ test("#2907: the shared icon mapping covers every registered task and both pages
     assert.doesNotMatch(page, /const icons:/);
   }
   const quickTasks = readFileSync(new URL("../src/routes/library/PersonTasks.svelte", import.meta.url), "utf8");
-  for (const id of ["pgs", "microarray", "variants", "convert"]) {
+  for (const id of ["pgs", "microarray", "variants", "convert", "raw-data"]) {
     assert.ok(quickTasks.includes(`taskIconFor("${id}")`), `${id} special-case row uses the registry icon`);
   }
   assert.doesNotMatch(quickTasks, /import.*(?:HeartPulse|ArrowRightLeft)/);

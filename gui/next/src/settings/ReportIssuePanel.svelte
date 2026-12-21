@@ -89,8 +89,8 @@
     event.preventDefault();
     void requestClose(`${url.pathname}${url.search}${url.hash}`);
   }
-  function trapFocus(event: KeyboardEvent) {
-    if (panel.querySelector("dialog[open]")) return;
+  function handleEscape(event: KeyboardEvent) {
+    if (!panel?.open || panel.querySelector("dialog[open]")) return;
     if (event.key === "Escape") {
       // Handle Escape before the native close watcher consumes activation. A second
       // native cancel can be non-cancelable even while the draft confirmation is open.
@@ -98,9 +98,10 @@
       event.stopPropagation();
       if (confirming) void keepEditing();
       else void requestClose();
-      return;
     }
-    if (event.key !== "Tab") return;
+  }
+  function trapFocus(event: KeyboardEvent) {
+    if (panel.querySelector("dialog[open]") || event.key !== "Tab") return;
     const items = [
       ...panel.querySelectorAll<HTMLElement>(
         "a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [tabindex='0']"
@@ -123,6 +124,8 @@
     }
   }
 </script>
+
+<svelte:document onkeydown={handleEscape} />
 
 <dialog
   bind:this={panel}

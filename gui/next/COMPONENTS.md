@@ -5,7 +5,7 @@ paper, navy rail, semantic colours, type scale, spacing and page widths. The
 shell in `App.svelte` and `src/styles/shell.css` owns layout and navigation.
 
 - Use the shell's standard 1360px width for Library, person pages and tools.
-  Reference inventories, Installed programs and the Genome viewer landing page
+  Reference genomes, Reference data, Installed programs and the Genome viewer landing page
   use the 1440px inventory width. Settings, results and guided forms use the
   920px narrow width. An open viewer uses the available width. These widths
   include the gutters. `<main id="main">`
