@@ -269,6 +269,7 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 				continue
 			}
 			var defaultSources []string
+			var sortInput, sortInputFingerprint string
 			inputPathSet := make(map[string]struct{})
 			rawInputs, hasInputs := job.Result["inputs"].([]any)
 			if hasInputs && len(rawInputs) > 0 {
@@ -280,6 +281,10 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 					p, _ := m["path"].(string)
 					if p == "" {
 						continue
+					}
+					if job.Op == "vcf/sort" && len(rawInputs) == 1 {
+						sortInput = p
+						sortInputFingerprint, _ = m["fingerprint"].(string)
 					}
 					defaultSources = append(defaultSources, p)
 					inputPathSet[library.PathKey(p)] = struct{}{}
@@ -358,7 +363,7 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 						break
 					}
 				}
-				out = append(out, library.LineageResult{
+				res := library.LineageResult{
 					JobID:           job.ID,
 					Op:              job.Op,
 					Finished:        finished,
@@ -368,7 +373,12 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 					OutputSize:      artSize,
 					SourcePaths:     sourcePaths,
 					CompleteSources: completeSources,
-				})
+				}
+				if sortInputFingerprint != "" && len(sourcePaths) == 1 && library.PathKey(sourcePaths[0]) == library.PathKey(sortInput) {
+					res.SortInputFingerprint = sortInputFingerprint
+					res.SortOutputFingerprint, _ = m["fingerprint"].(string)
+				}
+				out = append(out, res)
 			}
 		}
 		return out

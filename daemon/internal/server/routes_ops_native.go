@@ -613,6 +613,14 @@ func (s *Server) handleNativeV1Estimate(
 	}
 
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
+	if opName == "vcf/index" && ws.nativeLibrary != nil && ws.nativeJobs != nil {
+		input, _ := offlineParams["input"].(string)
+		pctx.SortedVCFStamps = ws.nativeLibrary.SortedVCFStamps(r.Context(), input, pctx.Allowed, library.SnapshotOptions{
+			IncludeUnlisted: true,
+			JobEpoch:        ws.nativeJobs.FinishedGeneration(),
+			LineageLookup:   s.libraryLineageLookup(ws),
+		})
+	}
 	est, err := preflight.Estimate(r.Context(), jobs.EstimateRequest{
 		Op:                opName,
 		Params:            offlineParams,

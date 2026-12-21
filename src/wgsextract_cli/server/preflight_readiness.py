@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -30,7 +31,9 @@ from wgsextract_cli.core.builds import build_from_path
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.paths import (
     file_generation,
+    is_cloud_offline,
     is_cloud_offline_path,
+    is_reparse_link,
     online_only_message,
 )
 from wgsextract_cli.core.raw._io import peek_cfa_header
@@ -59,15 +62,18 @@ from wgsextract_cli.core.vcf_repair import (
     SORT_SUFFIXES,
     UNSORTED_VCF,
     compressed_copy_in_use,
+    copy_companions,
     copy_conflict_repair,
     gzip_copy_problem,
     probe_vcf_header,
+    sort_destination,
     sorted_copy_plan,
     vcf_order_problem,
     verified_compressed_copy,
 )
 
 from .index_access import index_access_problem
+from .library import file_stamp
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .path_guard import PathGuard
@@ -158,6 +164,7 @@ def check_inputs(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None = None,
+    sorted_vcf_stamps: Mapping[str, object] | None = None,
 ) -> InputReadiness:
     readiness = InputReadiness()
     result = readiness.diagnostics
@@ -200,6 +207,7 @@ def check_inputs(
                     guard,
                     prerequisites,
                     variant_verdicts,
+                    sorted_vcf_stamps,
                     readiness,
                 )
                 result.extend(rows)
@@ -329,6 +337,7 @@ def _check_one(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None,
+    sorted_vcf_stamps: Mapping[str, object] | None,
     readiness: InputReadiness,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     if kind in ("cfasta", "hfasta"):
@@ -540,6 +549,7 @@ def _check_one(
                 values,
                 guard,
                 plain_vcf=bool(probe and probe.plain),
+                sorted_vcf_stamps=sorted_vcf_stamps,
             )
         )
     convert_to = values.get("to") if name == "reads/convert" else None
@@ -666,6 +676,48 @@ def _unsorted_vcf_plan(path: Path, guard: PathGuard) -> tuple[str, RepairHint | 
     return UNSORTED_VCF, vcf_sort_hint(path, quick=True)
 
 
+def verified_sorted_copy(
+    source: Path, guard: PathGuard, stamps: Mapping[str, object]
+) -> Path | None:
+    """Accept only the native Library's decision for this exact file generation."""
+    copy = sort_destination(source)
+    index = next((item for item in copy_companions(copy) if str(item) in stamps), None)
+    if index is None or len(stamps) != 3:
+        return None
+    for path in (source, copy, index):
+        expected = stamps.get(str(path))
+        if (
+            not isinstance(expected, list)
+            or len(expected) != 5
+            or not all(type(n) is int for n in expected)
+        ):
+            return None
+        if (
+            not read_scope.may_follow(path)
+            or guard.resolve_allowed(path) != path
+            or read_scope.resolve_allowed(path) != path
+        ):
+            return None
+        try:
+            info = path.lstat()
+        except OSError:
+            return None
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or is_reparse_link(info)
+            or is_cloud_offline(info)
+        ):
+            return None
+        # FileStamp.PythonTuple sends the unsigned device and inode as int64.
+        actual = file_stamp(info)
+        mask = 0xFFFFFFFFFFFFFFFF
+        if expected[2:] != list(actual[2:]) or any(
+            (expected[i] & mask) != (actual[i] & mask) for i in (0, 1)
+        ):
+            return None
+    return copy
+
+
 def _index_diagnostics(
     name: str,
     field: str,
@@ -676,6 +728,7 @@ def _index_diagnostics(
     guard: PathGuard,
     *,
     plain_vcf: bool,
+    sorted_vcf_stamps: Mapping[str, object] | None,
 ) -> list[Diagnostic]:
     if name in {
         "reads/index",
@@ -698,6 +751,22 @@ def _index_diagnostics(
                 if problem is None
                 else None
             )
+            if (
+                name == "vcf/index"
+                and plain_vcf
+                and order_problem in {None, UNSORTED_VCF}
+                and sorted_vcf_stamps
+                and (copy := verified_sorted_copy(path, guard, sorted_vcf_stamps))
+            ):
+                return [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        f"{copy.name} is a sorted, indexed copy of this file. Use that copy instead.",
+                        path=path,
+                        severity="error",
+                    )
+                ]
             if (
                 plain_vcf
                 and order_problem is None
