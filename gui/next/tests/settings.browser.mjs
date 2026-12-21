@@ -593,6 +593,43 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata
   });
 
+  test("#2912: Settings loads the last programs check without probing and retains it after navigation and reload", async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    let checks = 0;
+    let saved = {
+      status: "ok",
+      checkedAt: "2026-06-01T12:30:00Z",
+      tools: [{ name: "samtools", group: "mandatory", status: "installed" }],
+    };
+    await page.route("**/api/next/tools", (route) => {
+      if (!route.request().postDataJSON().cachedOnly) checks++;
+      return route.fulfill({ json: saved });
+    });
+    await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+    const tools = page.getByRole("region", { name: "Installed programs" });
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(checks, 0);
+    await tools.getByRole("link", { name: "Manage installed programs" }).click();
+    await page.getByRole("table", { name: "Required and optional programs" }).waitFor();
+    assert.equal(checks, 1);
+    await page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Settings", exact: true })
+      .click();
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(await tools.getByText("Programs haven’t been checked yet.").count(), 0);
+    assert.equal(checks, 1);
+    saved = { status: "check_failed", checkedAt: "2026-06-02T12:30:00Z" };
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await tools.getByRole("alert").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(checks, 1);
+  });
+
   test("#2009: Settings shows tool health without waiting for the offline check", { timeout: 45_000 }, async (t) => {
     const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
     const release = Promise.withResolvers();

@@ -1194,6 +1194,10 @@ func (s *Server) handleNextTools(w http.ResponseWriter, r *http.Request, info re
 		writeHTTPError(w, herr, false)
 		return
 	}
+	if body.CachedOnly {
+		writeJSON(w, http.StatusOK, s.lastToolsCheck())
+		return
+	}
 	wantsStream := strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/x-ndjson")
 	if !wantsStream {
 		raw, err := s.cachedNextTools(r.Context(), body.Diagnostics, body.Force)

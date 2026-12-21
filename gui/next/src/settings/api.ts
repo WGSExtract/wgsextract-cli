@@ -358,19 +358,20 @@ export type Tool = {
   environmentTools?: string[];
   downloadSize?: string;
 };
-export type Inventory =
+export type Inventory = { checkedAt?: string } & (
   | { status: "ok"; cliVersion?: string; tools: Tool[] }
-  | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };
+  | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" }
+);
 
-let lastToolsCache: { token: string; inventory: Extract<Inventory, { status: "ok" }> } | undefined;
+export const toolsInventoryChanged = "wgse:tools-inventory-changed";
+let lastToolsCache: { token: string; inventory: Inventory } | undefined;
 
-export function cachedToolsInventory(): Extract<Inventory, { status: "ok" }> | undefined {
+export function cachedToolsInventory(): Inventory | undefined {
   const token = desktopToken();
   return lastToolsCache?.token === token ? lastToolsCache.inventory : undefined;
 }
 
 export function rememberToolsInventory(inventory: Inventory) {
-  if (inventory.status === "ok") {
-    lastToolsCache = { token: desktopToken(), inventory };
-  }
+  lastToolsCache = { token: desktopToken(), inventory };
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(toolsInventoryChanged));
 }

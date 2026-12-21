@@ -105,6 +105,7 @@ func (s *Server) cachedNextToolsWithProgress(
 	onProgress func(toolCheckProgress),
 ) (json.RawMessage, error) {
 	ws := s.snapshotWorkspace()
+	workspace := s.activeWorkspaceDir()
 	return s.toolsProbeCache.getOrProbe(
 		ctx,
 		ws,
@@ -123,6 +124,12 @@ func (s *Server) cachedNextToolsWithProgress(
 				}
 			} else {
 				inv = s.checkNextToolsWithProgress(probeCtx, diagnostics, onProgress)
+			}
+			inv["checkedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
+			if s.isCurrentWorkspace(ws.generation) {
+				if err := s.rememberToolsCheck(workspace, inv); err != nil {
+					return nil, false, err
+				}
 			}
 			isOK := inv["status"] == "ok"
 			if diagnostics && isOK {

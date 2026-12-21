@@ -4874,6 +4874,7 @@
 "next.settings.toolsAll" = "Tous"  # i18n-source-hash:6a720856
 "next.settings.toolsFound" = "%{found} sur %{total} programmes requis trouvés."  # i18n-source-hash:6bf6e4fe
 "next.settings.toolsHelp" = "Programmes requis et facultatifs utilisés pour les analyses."  # i18n-source-hash:bacc37b2
+"next.settings.toolsLastChecked" = "Dernière vérification : %{time}"  # i18n-source-hash:7d42c79a
 "next.settings.toolsNoMatches" = "Aucun programme ne correspond à ce filtre."  # i18n-source-hash:295bf74d
 "next.settings.toolsNotInstalled" = "Non installés"  # i18n-source-hash:1aab9f18
 "next.settings.toolsUnavailable" = " Vérifiez ces programmes manquants ou inutilisables : %{names}."  # i18n-source-hash:f3bf632b

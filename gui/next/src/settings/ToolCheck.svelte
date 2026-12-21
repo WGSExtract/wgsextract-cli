@@ -1,6 +1,14 @@
 <script lang="ts">
-  import { onDestroy, untrack, type Snippet } from "svelte";
-  import { desktop, rememberToolsInventory, type DesktopSettings, type Inventory } from "./api.ts";
+  import { onDestroy, onMount, untrack, type Snippet } from "svelte";
+  import { formatDate } from "../locale.ts";
+  import {
+    cachedToolsInventory,
+    desktop,
+    rememberToolsInventory,
+    toolsInventoryChanged,
+    type DesktopSettings,
+    type Inventory,
+  } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   import ToolHealth from "./ToolHealth.svelte";
 
@@ -18,14 +26,38 @@
     children: Snippet;
   } = $props();
   let checking = $state(false);
-  let inventory = $state<Inventory>();
+  let inventory = $state<Inventory | undefined>(untrack(cachedToolsInventory));
   let probe: AbortController | undefined;
-  onDestroy(() => probe?.abort());
+  const historyRequest = new AbortController();
+  onDestroy(() => {
+    probe?.abort();
+    historyRequest.abort();
+  });
+  onMount(() => {
+    const refresh = () => {
+      historyRequest.abort();
+      inventory = cachedToolsInventory();
+    };
+    window.addEventListener(toolsInventoryChanged, refresh);
+    if (!auto) {
+      void desktop<Inventory | null>("next/tools", { cachedOnly: true }, historyRequest.signal, revision)
+        .then((result) => {
+          if (!historyRequest.signal.aborted && result) inventory = result;
+        })
+        .catch(() => undefined);
+    }
+    return () => window.removeEventListener(toolsInventoryChanged, refresh);
+  });
+  let autoRequested = false;
   $effect(() => {
-    if (auto && !untrack(() => inventory)) untrack(() => void check());
+    if (auto && !autoRequested) {
+      autoRequested = true;
+      untrack(() => void check());
+    }
   });
 
   export async function check(force = false) {
+    historyRequest.abort();
     probe?.abort();
     const request = (probe = new AbortController());
     checking = true;
@@ -50,6 +82,11 @@
 
 <div class={["utility-spread", className]}>
   <div>
+    {#if inventory?.checkedAt}
+      <p>
+        {t.toolsLastChecked(formatDate(new Date(inventory.checkedAt), { dateStyle: "medium", timeStyle: "short" }))}
+      </p>
+    {/if}
     {#if checking}
       <p role="status">{t.checking}</p>
     {:else if inventory?.status === "ok"}

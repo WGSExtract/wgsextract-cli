@@ -135,6 +135,7 @@ export const settingsText = {
     return message("next.settings.checking");
   },
   checkingProgress: (checked: number, total: number) => message("next.settings.checkingProgress", { checked, total }),
+  toolsLastChecked: (time: string) => message("next.settings.toolsLastChecked", { time }),
   get toolsUnchecked() {
     return message("next.settings.toolsUnchecked");
   },

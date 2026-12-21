@@ -359,6 +359,7 @@ func waitReferenceFlight(ctx context.Context, fl *referenceProbeFlight) (referen
 type nextToolsRequest struct {
 	Diagnostics bool `json:"diagnostics"`
 	Force       bool `json:"force"`
+	CachedOnly  bool `json:"cachedOnly"`
 }
 
 type toolsWatchedPaths struct {

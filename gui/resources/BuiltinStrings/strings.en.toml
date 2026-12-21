@@ -4874,6 +4874,7 @@
 "next.settings.toolsAll" = "All"
 "next.settings.toolsFound" = "%{found} of %{total} required programs found."
 "next.settings.toolsHelp" = "Required and optional programs used for analyses."
+"next.settings.toolsLastChecked" = "Last checked: %{time}"
 "next.settings.toolsNoMatches" = "No programs match this filter."
 "next.settings.toolsNotInstalled" = "Not installed"
 "next.settings.toolsUnavailable" = " Review these missing or unusable programs: %{names}."
