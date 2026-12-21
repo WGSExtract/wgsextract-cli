@@ -9,8 +9,10 @@
   pseudoautosomal regions have calls, if 5% to under 10% of those calls are
   heterozygous, or if X and Y evidence conflicts. With at least 10 Y probes,
   a Y call rate of 15% to under 35% is also inconclusive. With fewer probes
-  or no Y rows, X alone can still support Female (XX) if at least 10% of the
-  X calls are heterozygous and at least half are diploid. `identify` and
-  `compare` no longer report Male (XY) from X alone. That result requires at
-  least 10 Y calls. The quick check still needs the genome build in the file
-  header.
+  or no Y rows, X alone can support Female (XX) if at least 10% of the
+  X calls are heterozygous and at least half are diploid; this is new for the
+  quick check. `identify` and `compare` no longer report Male (XY) from X
+  alone. For files without Y rows, such as FamilyTreeDNA Family Finder
+  V2–V4 autosomal files (Y data ships separately), homozygous X now gives
+  no sex result (`None`) instead of Male (XY). Male (XY) requires at least
+  10 Y calls. The quick check still needs the genome build in the file header.
