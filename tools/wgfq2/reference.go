@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"sync"
@@ -129,6 +130,7 @@ func (r *reference) scan(index bool) error {
 			n *= 2
 		}
 		r.seeds = make([]uint64, n)
+		paceCollections(len(r.seeds) * 8)
 	}
 	in := bufio.NewReaderSize(r.file, maxLine)
 	// Names can each be nearly maxLine long, so keep only where they are
@@ -265,6 +267,21 @@ func (r *reference) scan(index bool) error {
 }
 
 var errCoordinate = errors.New("reference interval outside contig")
+
+// gcHeadroom bounds the garbage allowed on top of the seed table.
+const gcHeadroom = 256 << 20
+
+// The seed table stays live for the whole encode, so the default GOGC of
+// 100 would let garbage grow to the table's size again before a
+// collection. The table holds no pointers, so marking it costs nothing and
+// a lower percentage only collects the block buffers more often. Never
+// raise the percentage or re-enable a disabled collector.
+func paceCollections(tableBytes int) {
+	want := max(1, min(100, gcHeadroom*100/max(1, tableBytes)))
+	if previous := debug.SetGCPercent(want); previous < want {
+		debug.SetGCPercent(previous)
+	}
+}
 
 // Read only the span needed for one prediction, not a private genome copy.
 func (r *reference) copyAt(dst []byte, pos int) error {
