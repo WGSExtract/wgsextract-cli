@@ -3174,6 +3174,12 @@ test("#1992: library exposes readiness and person pages show only known results"
     "Coverage sits above Files, like the other person sections"
   );
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
+  // #2907 ann-0da03122 keeps person sequencing details collapsed until requested.
+  const sequencingDetails = coverage.locator("details").filter({ hasText: "Sequencing details" });
+  assert.equal(await sequencingDetails.evaluate((details) => details.open), false);
+  assert.equal(await coverage.getByText("GRCh38 · hs38", { exact: true }).isVisible(), false); // locator-guard: dynamic — fixture-derived reference label
+  await sequencingDetails.locator("summary").click();
+  assert.equal(await sequencingDetails.evaluate((details) => details.open), true);
   await coverage.getByText("GRCh38 · hs38", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   await page
     .getByRole("row")

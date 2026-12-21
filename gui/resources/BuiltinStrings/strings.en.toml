@@ -6350,6 +6350,7 @@
 "next.ui.routes.libraryEmpty.try-an-example" = "Try an example"
 "next.ui.routes.libraryPage.of-genome-files" = "of genome files"
 "next.ui.routes.libraryPage.retry-submission" = "Retry submission"
+"next.ui.routes.personAncestry.about-estimates" = "About these ancestry estimates"
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Ancestry and lineage results"
 "next.ui.routes.personAncestry.ancestry-proportions" = "Ancestral Roots (an Admixture calculator)"
 "next.ui.routes.personAncestry.check-saved-results-again" = "Check saved results again"

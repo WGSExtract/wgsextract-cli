@@ -1960,7 +1960,7 @@ test(
 );
 
 test(
-  "#2735: Person Lineage and Ancestral Roots cards keep external link chips on one row and tuck file/evidence/disclaimer notes into Details disclosures",
+  "#2735: Person Lineage links stay on one row with file/evidence Details and an Ancestral Roots note tooltip",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t, SHARED_PREVIEW_ARGS);
@@ -2085,17 +2085,26 @@ test(
         await mtDetails.locator("summary").click();
         await mtDetails.getByText(/PhyloTree · 17/).waitFor();
 
-        // Ancestry proportions disclaimer ("Not an ethnicity.") is tucked inside Details until clicked.
+        // #2907 ann-9aeca16a moves only the ancestry disclaimer/source into an info tooltip.
         const ancestryBody = summary.locator(".ancestry-body");
         await ancestryBody.getByRole("list", { name: "Largest reported components", exact: true }).waitFor();
-        const ancestryDetails = ancestryBody.locator("details.summary-details");
-        assert.equal(await ancestryDetails.getByText("Not an ethnicity.", { exact: true }).isVisible(), false);
-        await ancestryDetails.locator("summary").click();
-        await ancestryDetails.getByText("Not an ethnicity.", { exact: true }).waitFor();
-        assert.match(
-          await ancestryDetails.innerText(),
-          /Not an ethnicity\.\s+These are shares of reference populations\. From reginald\.cram\./
+        assert.equal(await ancestryBody.locator("details.summary-details").count(), 0);
+        const ancestryInfo = summary.getByRole("button", {
+          name: "About these ancestry estimates",
+          exact: true,
+        });
+        assert.equal(await summary.getByRole("tooltip").count(), 0);
+        await ancestryInfo.click();
+        const ancestryNote = summary.getByRole("tooltip");
+        await ancestryNote.waitFor();
+        assert.equal(
+          (await ancestryNote.innerText()).replace(/\s+/g, " ").trim(),
+          "Not an ethnicity. These are shares of reference populations. From reginald.cram."
         );
+        assert.equal(await ancestryNote.locator("strong").innerText(), "Not an ethnicity.");
+        assert.equal(await ancestryInfo.getAttribute("aria-describedby"), await ancestryNote.getAttribute("id"));
+        await page.keyboard.press("Escape");
+        await ancestryNote.waitFor({ state: "hidden" });
       }),
       withPersonFixture(
         { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: "dark" },

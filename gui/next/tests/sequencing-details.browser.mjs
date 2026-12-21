@@ -11,10 +11,11 @@ const jobId = "sequencing-coverage";
 const summary = {
   job_id: jobId,
   scope: "whole_file",
-  sampled: false,
+  // Breadth is sampled, but read-count depth is exact.
+  sampled: true,
   mean_depth: 30.4,
   depth_method: "read_counts",
-  breadth_method: "exact",
+  breadth_method: "sampled_windows",
   n_gaps_excluded: true,
   read_length: 150,
   paired: true,
@@ -170,7 +171,55 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
             ? `/next/people/${slugFor(personId)}`
             : `/next/people/${slugFor(personId)}/files/${slugFor(fileId)}`;
       await page.goto(`${url}${path}`);
+      const coverage = page.getByRole("region", {
+        name: surface === "job" ? "Coverage result" : "Coverage",
+        exact: true,
+      });
+      const figure = coverage.getByRole("figure");
+      await figure.waitFor();
+      const note = "Mean depth by chromosome. Only chromosomes with depth measurements are shown.";
+      const caption = figure.locator("figcaption");
+      assert.equal(await caption.textContent(), note);
+      assert.equal(await figure.getAttribute("aria-describedby"), await caption.getAttribute("id"));
+      assert.equal(await caption.evaluate((element) => element.classList.contains("visually-hidden")), true);
+      const info = figure.getByRole("button", { name: "Mean depth", exact: true });
+      const target = await info.boundingBox();
+      assert.ok(target.width >= 44 && target.height >= 44, `Chart info target is ${target.width}×${target.height}`);
+      await info.focus();
+      const chartTooltip = page.getByRole("tooltip");
+      await chartTooltip.waitFor();
+      assert.equal(await chartTooltip.innerText(), note);
+      assert.equal(await info.getAttribute("aria-describedby"), await chartTooltip.getAttribute("id"));
+      await page.keyboard.press("Escape");
+      await chartTooltip.waitFor({ state: "hidden" });
+      assert.equal(await info.evaluate((button) => button === document.activeElement), true);
+      await info.press("Enter");
+      await chartTooltip.waitFor();
+      await info.press("Space");
+      await chartTooltip.waitFor({ state: "hidden" });
+      await info.evaluate((button) => button.blur());
       const panel = page.getByRole("region", { name: "Sequencing details", exact: true });
+      const output = new URL("../../../out/2907c/", import.meta.url);
+      await mkdir(output, { recursive: true });
+      if (surface === "person") {
+        const disclosure = coverage.locator("details").filter({ hasText: "Sequencing details" });
+        assert.equal(await disclosure.getAttribute("open"), null);
+        assert.equal(await panel.isVisible(), false);
+        assert.equal(await coverage.getByText("Mean depth: 30.4×", { exact: true }).isVisible(), true); // locator-guard: dynamic — fixture mean depth summary
+        for (const theme of ["light", "dark"]) {
+          await page.evaluate((value) => {
+            document.documentElement.dataset.theme = value;
+          }, theme);
+          await coverage.screenshot({
+            path: fileURLToPath(new URL(`sequencing-collapsed-${theme}.png`, output)),
+            animations: "disabled",
+          });
+        }
+        await disclosure.locator("summary").click();
+        assert.equal(await disclosure.getAttribute("open"), "");
+      } else {
+        assert.equal(await panel.locator("xpath=ancestor::details").count(), 0, `${surface} details stay inline`);
+      }
       await panel
         .getByText("Illumina NovaSeq", { exact: true }) // locator-guard: dynamic — fixture sequencer estimate
         .waitFor({ timeout: 10000 })
@@ -184,6 +233,12 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
           .getByRole("link", { name: "View report", exact: true })
           .waitFor();
       }
+      const heading = panel.getByRole("heading", { name: "Sequencing details", level: 3, exact: true });
+      assert.equal(await heading.count(), 1);
+      assert.equal(
+        await heading.evaluate((element) => element.classList.contains("visually-hidden")),
+        surface === "person"
+      );
       const content = await panel.innerText();
       if (inspectionOnly) {
         assert.match(content, /Illumina NovaSeq/);
@@ -247,16 +302,22 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
       await page.keyboard.press("Escape");
       await assertMainFits(page);
       assert.equal(starts, 0, "Displaying details must not start analysis");
-      const output = new URL("../../../out/2908/", import.meta.url);
-      await mkdir(output, { recursive: true });
       for (const theme of ["light", "dark"]) {
         await page.evaluate((value) => {
           document.documentElement.dataset.theme = value;
         }, theme);
-        await panel.screenshot({
-          path: fileURLToPath(new URL(`${surface}-${theme}.png`, output)),
+        await coverage.screenshot({
+          path: fileURLToPath(new URL(`sequencing-expanded-${surface}-${theme}.png`, output)),
           animations: "disabled",
         });
+        await info.focus();
+        await chartTooltip.waitFor();
+        await page.screenshot({
+          path: fileURLToPath(new URL(`sequencing-tooltip-${surface}-${theme}.png`, output)),
+          animations: "disabled",
+        });
+        await page.keyboard.press("Escape");
+        await info.evaluate((button) => button.blur());
       }
     }
   );
