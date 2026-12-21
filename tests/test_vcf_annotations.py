@@ -468,7 +468,7 @@ def test_phylop_table_and_vcf_score_by_position(tmp_path):
     ]  # fmt: skip
 
 
-# --- shared machinery (vcf/annotation_helpers.py) --------------------------------
+# --- shared machinery (annotate/annotation_helpers.py) ---------------------------
 
 
 def test_plain_gzip_table_is_rejected_with_a_recompress_hint(tmp_path):

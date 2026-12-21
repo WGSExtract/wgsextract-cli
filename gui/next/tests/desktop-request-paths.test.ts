@@ -20,7 +20,14 @@ import {
   removePersonPhoto,
   uploadPersonPhoto,
 } from "../src/person-photo.ts";
-import { checkToolInventory, desktop, moveWorkspace, pickAllowedFolder, pickFolder } from "../src/settings/api.ts";
+import {
+  checkToolInventory,
+  desktop,
+  desktopTimeoutMs,
+  moveWorkspace,
+  pickAllowedFolder,
+  pickFolder,
+} from "../src/settings/api.ts";
 import {
   readDesktopRemoteAccessStatus,
   readClientRemoteAccessStatus,
@@ -55,6 +62,38 @@ test("#2785: only desktop-api owns raw fetch; no separate EventSource or XMLHttp
       );
   });
   assert.deepEqual(offenders, [], "Route requests through desktop-api.ts");
+});
+
+test("#2785: every settings endpoint declares its expected request lifetime", () => {
+  const expected = {
+    "state/save": 20_000,
+    "ui-preference": 20_000,
+    "network-settings": 20_000,
+    "open-bundle-workspace": 20_000,
+    "next/setup": 20_000,
+    "next/setup/job-server": 20_000,
+    "next/settings": 20_000,
+    "next/settings/save": 20_000,
+    "next/problem-report/open": 20_000,
+    "next/problem-report/preview": null,
+    "next/settings/allowed-roots": null,
+    "path/pick": null,
+    "next/settings/storage": 20_000,
+    "next/tools": null,
+  };
+  for (const body of [{}, { usage: false, cachedOnly: false }, { usage: true, cachedOnly: true }]) {
+    const actual = Object.fromEntries(
+      Object.entries(desktopTimeoutMs).map(([path, lifetime]) => [
+        path,
+        typeof lifetime === "function" ? lifetime(body) : lifetime,
+      ])
+    );
+    assert.deepEqual(actual, {
+      ...expected,
+      "next/settings/storage": body.usage === true ? null : 20_000,
+      "next/tools": body.cachedOnly === true ? 20_000 : null,
+    });
+  }
 });
 
 const avatar: PersonAvatar = { path: "photo.jpg", mtime: 1, media_type: "image/jpeg" };

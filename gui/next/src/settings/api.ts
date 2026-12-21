@@ -106,7 +106,7 @@ export function isAuthStatusError(error: unknown): boolean {
 
 // Adding a settings endpoint requires choosing its lifetime. null leaves cancellation
 // to the caller and daemon; a fetch deadline also aborts the response body.
-const desktopTimeoutMs = {
+export const desktopTimeoutMs = {
   "state/save": DEFAULT_REQUEST_TIMEOUT_MS,
   "ui-preference": DEFAULT_REQUEST_TIMEOUT_MS,
   "network-settings": DEFAULT_REQUEST_TIMEOUT_MS,

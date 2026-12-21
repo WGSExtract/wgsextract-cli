@@ -5865,7 +5865,6 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
 
 def test_2836_annotation_matching_consumers_use_task_modules() -> None:
     compatibility_paths = {
-        "docs/internal-command-modules.md",
         "src/wgsextract_cli/commands/vcf/annotation_helpers.py",
         "src/wgsextract_cli/commands/vcf/matching.py",
         "src/wgsextract_cli/commands/vcf/matching_tables.py",
