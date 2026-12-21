@@ -72,6 +72,26 @@ for (const [chunk, open, close, args] of [
     });
 }
 
+for (const first of ["gene", "viewer"]) {
+    for (const resolution of ["earlier-last", "earlier-first"]) {
+        test(`Classic root overlay navigation supersedes pending ${first} (${resolution} import)`, () => {
+            const result = spawnSync(process.execPath, [
+                fileURLToPath(new URL("./support/feature-modules-race.mjs", import.meta.url)), first, resolution,
+            ], { encoding: "utf8", timeout: 20_000 });
+            assert.equal(result.status, 0, result.stderr || result.stdout);
+        });
+    }
+}
+
+for (const host of ["connected", "detached"]) {
+    test(`Classic hosted viewer preserves the gene page and its root lock (${host} host)`, () => {
+        const result = spawnSync(process.execPath, [
+            fileURLToPath(new URL("./support/feature-modules-race.mjs", import.meta.url)), "hosted", host,
+        ], { encoding: "utf8", timeout: 20_000 });
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+    });
+}
+
 test("lazy feature entry points preserve arguments, close loaded overlays, and ignore a detached gene host", () => {
     const script = `
         import assert from "node:assert/strict";
