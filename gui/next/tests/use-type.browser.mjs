@@ -1087,7 +1087,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
             assert.equal(
               await caddPersonal.getByRole("button", { name: "Install CADD · Build 38" }).isDisabled(), // locator-guard: dynamic — fixture-derived name, path or reference build label
               false
-            ); // locator-guard: dynamic — composed reference name and build
+            );
 
             // Revisit Installed programs in-app -> Dorado install enabled!
             await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Settings" }).click();

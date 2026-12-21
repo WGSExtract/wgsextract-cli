@@ -356,6 +356,85 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.screenshot({ path: `${output}/reference-data.png`, fullPage: true });
   });
 
+  test("ActionMenu labelled and icon-only reference triggers keep their layout", { timeout: 45_000 }, async (t) => {
+    const page = await openPage(t, { colorScheme: "light" });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixtures/ref", exists: true },
+            referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+            genomes: [{ name: "custom.fa" }],
+            annotations: {},
+            vepCache: { versions: [] },
+          },
+          listing: { genomes: [] },
+          removalAllowed: false,
+        },
+      })
+    );
+    await mkdir(output, { recursive: true });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${sharedUrl}/next/references/data`, { waitUntil: "domcontentloaded" });
+      const view = page.getByRole("button", { name: "View", exact: true });
+      await view.waitFor();
+      const viewMetrics = await view.evaluate((element) => {
+        const style = globalThis.getComputedStyle(element);
+        const bounds = element.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(element.firstChild);
+        const lines = [...text.getClientRects()];
+        const chevron = element.querySelector("svg").getBoundingClientRect();
+        return {
+          display: style.display,
+          whiteSpace: style.whiteSpace,
+          width: bounds.width,
+          height: bounds.height,
+          textLines: lines.length,
+          textRight: lines[0].right,
+          chevronLeft: chevron.left,
+          textCenter: lines[0].top + lines[0].height / 2,
+          chevronCenter: chevron.top + chevron.height / 2,
+        };
+      });
+      assert.equal(viewMetrics.display, "inline-flex");
+      assert.equal(viewMetrics.whiteSpace, "nowrap");
+      assert.equal(viewMetrics.textLines, 1);
+      assert.ok(viewMetrics.chevronLeft > viewMetrics.textRight, "Chevron follows the label on the same line");
+      assert.ok(Math.abs(viewMetrics.textCenter - viewMetrics.chevronCenter) < 2);
+      assert.ok(viewMetrics.width > 40, `View trigger must fit its label at ${width}px`);
+      if (width === 1440) assert.ok(viewMetrics.height <= 34);
+      else assert.equal(viewMetrics.height, 44, "Keep the mobile touch target");
+      await page.locator(".heading").screenshot({ path: `${output}/action-menu-header-${width}-light.png` });
+
+      await page.goto(`${sharedUrl}/next/references/genomes`, { waitUntil: "domcontentloaded" });
+      const actions = page.getByRole("button", { name: "Actions for custom.fa" });
+      await actions.waitFor();
+      const rowMetrics = await actions.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        return {
+          display: globalThis.getComputedStyle(element).display,
+          width: bounds.width,
+          height: bounds.height,
+          iconOnly: element.parentElement.classList.contains("icon-only"),
+        };
+      });
+      assert.equal(rowMetrics.iconOnly, true);
+      assert.equal(rowMetrics.display, "inline-flex");
+      // components.css preserves a 44px minimum inline size for mobile ui-button touch targets.
+      assert.equal(rowMetrics.width, width === 1440 ? 38 : 44);
+      assert.equal(rowMetrics.height, width === 1440 ? 28 : 44);
+      await actions.click();
+      await assertMenuInViewport(page);
+      await page.screenshot({ path: `${output}/action-menu-genome-row-${width}-light.png` });
+      await page.keyboard.press("Escape");
+    }
+  });
+
   test("reference checks work on an unindexed FASTA and keep the chosen aligner", { timeout: 45_000 }, async (t) => {
     const url = sharedUrl;
     const page = await openPage(t);

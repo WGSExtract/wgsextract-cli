@@ -755,6 +755,17 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
         source,
         settings,
       ]);
+      const triggerStyle = await settings.evaluate((element) => {
+        const style = globalThis.getComputedStyle(element);
+        return {
+          display: style.display,
+          radius: style.borderRadius,
+          uiButton: element.classList.contains("ui-button"),
+        };
+      });
+      assert.deepEqual(triggerStyle, { display: "inline-grid", radius: "999px", uiButton: false });
+      assert.equal(action.width, width <= 560 ? 44 : 28);
+      assert.equal(action.height, width <= 560 ? 44 : 28);
       assert.ok(header.height <= 80, `Heading should stay compact at ${width}px`);
       assert.ok(value.x > avatar.x + avatar.width);
       assert.ok(Math.abs(value.y + value.height / 2 - (info.y + info.height / 2)) < 1);

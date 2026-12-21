@@ -145,7 +145,13 @@
 </details>
 
 <style>
-  .action-menu > summary {
+  .action-menu > summary.ui-button {
+    display: inline-flex;
+    inline-size: auto;
+    gap: var(--sp-1);
+    white-space: nowrap;
+  }
+  .action-menu > summary:not(.ui-button) {
     border-radius: var(--r-pill);
   }
   .action-menu > summary[aria-disabled="true"],

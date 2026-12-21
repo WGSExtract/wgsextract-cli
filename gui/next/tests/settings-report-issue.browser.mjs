@@ -161,8 +161,8 @@ test(
       "base64"
     );
     await page.locator('input[type="file"]').setInputFiles([
-      { name: "first.png", mimeType: "image/png", buffer: png }, // locator-guard: dynamic — fixture-derived name, path or reference build label
-      { name: "second.png", mimeType: "image/png", buffer: png }, // locator-guard: dynamic — fixture-derived name, path or reference build label
+      { name: "first.png", mimeType: "image/png", buffer: png },
+      { name: "second.png", mimeType: "image/png", buffer: png },
     ]);
     const thumbnail = page.getByRole("button", { name: "View screenshot: first.png", exact: true });
     await thumbnail.waitFor();

@@ -178,9 +178,7 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
       const figure = coverage.getByRole("figure");
       const info = figure.getByRole("button", { name: "Mean depth", exact: true });
       const chartTooltip = page.getByRole("tooltip");
-      if (inspectionOnly) {
-        assert.equal(await figure.count(), 0, "Saved inspection facts do not include a coverage chart");
-      } else {
+      if (!inspectionOnly) {
         await figure.waitFor();
         const note = "Mean depth by chromosome. Only chromosomes with depth measurements are shown.";
         const caption = figure.locator("figcaption");
@@ -216,7 +214,7 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
             document.documentElement.dataset.theme = value;
           }, theme);
           await coverage.screenshot({
-            path: fileURLToPath(new URL(`sequencing-collapsed-${theme}.png`, output)),
+            path: fileURLToPath(new URL(`sequencing-collapsed-${surface}-${theme}.png`, output)),
             animations: "disabled",
           });
         }
@@ -232,6 +230,9 @@ for (const surface of ["job", "person", "file", "person-inspect-only"]) {
           console.error(await page.locator("body").innerText());
           throw error;
         });
+      if (inspectionOnly) {
+        assert.equal(await figure.count(), 0, "Saved inspection facts do not include a coverage chart");
+      }
       if (surface === "file") {
         await page
           .getByRole("region", { name: "File details & origin", exact: true })
