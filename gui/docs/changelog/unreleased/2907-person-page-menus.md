@@ -1,6 +1,4 @@
 ## Changed
 
-- Grouped person photo actions under an Edit photo menu.
-- Grouped sample-sex redetermination and correction under an Adjust sample sex menu.
+- Use the **⋯** menu at the top right of a person’s page to edit their name and details, change their photo, determine or correct sample sex, or remove them from the library. The photo is no longer covered by a button.
 - Removed the duplicate Sex evidence by file disclosure from person headings.
-- Made the person heading more compact, with a camera button on the photo and an adjustment button beside the sample sex.
