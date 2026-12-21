@@ -400,12 +400,19 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await bwa.waitFor();
     assert.equal(await bwa.evaluate((element) => element === document.activeElement), true);
     assert.equal(await bwa.getAttribute("aria-checked"), "true");
+    assert.equal(await bwa.locator("svg").isVisible(), true);
+    await page
+      .getByRole("group", { name: "Aligner for custom.fa" })
+      .getByText("Aligner for custom.fa", { exact: true })
+      .waitFor();
     await page.keyboard.press("ArrowDown");
     const bwaMem2 = page.getByRole("menuitemradio", { name: "bwa-mem2", exact: true });
     assert.equal(await bwaMem2.evaluate((element) => element === document.activeElement), true);
     await page.keyboard.press("Enter");
     assert.equal(await bwaMem2.getAttribute("aria-checked"), "true");
     assert.equal(await bwa.getAttribute("aria-checked"), "false");
+    assert.equal(await bwaMem2.locator("svg").isVisible(), true);
+    assert.equal(await bwa.locator("svg").isVisible(), false);
     await page.keyboard.press("ArrowDown");
     const buildIndexes = page.getByRole("menuitem", { name: "Build indexes for custom.fa" });
     assert.equal(await buildIndexes.evaluate((element) => element === document.activeElement), true);

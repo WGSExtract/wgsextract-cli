@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Check } from "@lucide/svelte";
   import ActionMenu from "../components/ActionMenu.svelte";
   import SortableHeader from "../components/SortableHeader.svelte";
   import Status from "../components/Status.svelte";
@@ -62,6 +63,7 @@
     stopTransfer: (job: Job) => void;
   } = $props();
 
+  const id = $props.id();
   const { remote } = desktopLocation();
   let filter = $state<GenomeFilter>("all");
   let query = $state("");
@@ -295,13 +297,26 @@
                       <ActionMenu label={t.actionsFor(row.name)} iconOnly>
                         {#snippet children(close: () => void)}
                           {#if row.local && !row.local.indexing}
-                            <div role="group" aria-label={t.aligner(row.name)}>
+                            <div
+                              class="aligner-group"
+                              role="group"
+                              aria-labelledby={`${id}-${encodeURIComponent(row.file)}-aligner`}
+                            >
+                              <span id={`${id}-${encodeURIComponent(row.file)}-aligner`} class="menu-group-label">
+                                {t.aligner(row.name)}
+                              </span>
                               <button
                                 type="button"
                                 role="menuitemradio"
                                 aria-checked={(aligners[row.file] ?? "bwa") === "bwa"}
                                 onclick={() => (aligners[row.file] = "bwa")}
                               >
+                                <span class="aligner-check" aria-hidden="true">
+                                  {#if (aligners[row.file] ?? "bwa") === "bwa"}<Check
+                                      size={16}
+                                      aria-hidden="true"
+                                    />{/if}
+                                </span>
                                 {message("next.ui.references.references.bwa")}
                               </button>
                               <button
@@ -310,6 +325,9 @@
                                 aria-checked={aligners[row.file] === "bwa-mem2"}
                                 onclick={() => (aligners[row.file] = "bwa-mem2")}
                               >
+                                <span class="aligner-check" aria-hidden="true">
+                                  {#if aligners[row.file] === "bwa-mem2"}<Check size={16} aria-hidden="true" />{/if}
+                                </span>
                                 {message("next.ui.references.references.bwa-mem2")}
                               </button>
                             </div>
@@ -477,6 +495,26 @@
 </section>
 
 <style>
+  .aligner-group {
+    display: flex;
+    flex-direction: column;
+  }
+  .aligner-group button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .menu-group-label {
+    padding: 6px 10px;
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+  }
+  .aligner-check {
+    display: inline-flex;
+    inline-size: 16px;
+    block-size: 16px;
+    flex: none;
+  }
   .table-section {
     margin-block-start: var(--sp-2);
   }
