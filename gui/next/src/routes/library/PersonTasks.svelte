@@ -1,8 +1,8 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ArrowRightLeft, ChevronRight, HeartPulse, ListChecks, Pill } from "@lucide/svelte";
-  import WgseIcon from "../../icons/WgseIcon.svelte";
-  import type { WgseIconName } from "../../icons/wgse-icons.ts";
+  import { ArrowRightLeft, ChevronRight, HeartPulse } from "@lucide/svelte";
+  import TaskIcon from "../../tasks/TaskIcon.svelte";
+  import { taskIconFor, type TaskIconDefinition } from "../../tasks/icons.ts";
   import type { Job } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -14,8 +14,6 @@
   import { taskHref, tasksHref, toolTaskHref } from "../../tasks/routes.ts";
   import { taskText } from "../../tasks/text.ts";
   import { derivedFiles, fileIssue, isCfasta, isMicroarray } from "./model.ts";
-
-  type Icon = WgseIconName | typeof ListChecks;
 
   let {
     person,
@@ -32,19 +30,6 @@
     transition?: Job;
     preferred?: GenomeFile;
   } = $props();
-  const icons: Record<string, Icon> = {
-    microarray: "microarray",
-    haplogroups: "ancestry",
-    yfull: "yfull-upload",
-    convert: ArrowRightLeft,
-    variants: "vcf",
-    check: "coverage",
-    align: "reference-genome",
-    cfasta: "cfasta",
-    annotate: HeartPulse,
-    medicines: Pill,
-    relatives: "relatives",
-  };
   const alignments = $derived(sources.filter((file) => file.tag === "BAM" || file.tag === "CRAM"));
   const alignmentInputs = $derived(preferred ? [preferred] : alignments);
   const blockedAlignment = $derived(
@@ -91,26 +76,17 @@
   }
 </script>
 
-{#snippet taskIcon(icon: Icon)}
-  {#if typeof icon === "string"}
-    <WgseIcon name={icon} size={16} aria-hidden="true" />
-  {:else}
-    {@const Lucide = icon}
-    <Lucide size={16} aria-hidden="true" />
-  {/if}
-{/snippet}
-
-{#snippet item(target: string, name: string, detail: string, icon: Icon)}
+{#snippet item(target: string, name: string, detail: string, icon: TaskIconDefinition)}
   <a href={target} class="sheet-row" aria-label={name}>
-    {@render taskIcon(icon)}
+    <TaskIcon {icon} />
     <span><strong>{name}</strong><small>{detail}</small></span>
     <ChevronRight size={16} aria-hidden="true" />
   </a>
 {/snippet}
 
-{#snippet afterFix(name: string, detail: string, icon: Icon)}
+{#snippet afterFix(name: string, detail: string, icon: TaskIconDefinition)}
   <div class="sheet-row waiting-task">
-    {@render taskIcon(icon)}
+    <TaskIcon {icon} />
     <span><strong>{name}</strong><small>{detail}</small></span>
   </div>
 {/snippet}
@@ -196,7 +172,7 @@
       )}
     {/if}
     {#each shortList as task (task.id)}
-      {@render item(href(task), label(task), note(task), icons[task.id] ?? ListChecks)}
+      {@render item(href(task), label(task), note(task), taskIconFor(task.id))}
       {#if task.id === "haplogroups" && showYUnavailable}
         {@render item(
           toolTaskHref("mt-haplogroup", {

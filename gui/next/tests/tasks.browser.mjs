@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -289,6 +290,69 @@ async function openDesktop(
   );
   return page;
 }
+
+test(
+  "#2907: every task uses the shared quick-task icon in light and dark at desktop and phone widths",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await openDesktop(browser);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.goto(`${url}/next/people/${gordonSlug}`);
+        await page.locator(".person-options a").first().waitFor();
+        await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
+        const quickIcons = await page
+          .locator(".person-options a")
+          .evaluateAll((links) =>
+            links.map((link) => ({ href: link.getAttribute("href"), icon: link.querySelector("svg").outerHTML }))
+          );
+        await page.goto(`${url}/next/tasks/${gordonSlug}`);
+        await page.getByRole("heading", { level: 1, name: "Tasks for Gordon McDonald", exact: true }).waitFor();
+        for (const { href, icon } of quickIcons) {
+          const row = page.locator(`.task-row[href="${href}"]`);
+          assert.equal(await row.locator(".task-copy svg").evaluate((svg) => svg.outerHTML), icon);
+        }
+        await assertMainFits(page);
+
+        // The full list also covers tasks not offered for this person's CRAM.
+        await page.goto(`${url}/next/tasks`);
+        await page.locator(".task-row").first().waitFor();
+        const mapping = readFileSync(new URL("../src/tasks/icons.ts", import.meta.url), "utf8");
+        const mappedIds = [...mapping.matchAll(/^ {2}(?:"([^"\n]+)"|(\w+)):/gm)].map((match) => match[1] ?? match[2]);
+        const results = await page.locator(".task-row").evaluateAll((rows) =>
+          rows.map((row) => {
+            const svg = row.querySelector(".task-copy svg");
+            return {
+              id: row.getAttribute("href").split("/").at(-1),
+              hidden: svg?.getAttribute("aria-hidden"),
+              width: svg?.getBoundingClientRect().width,
+              height: svg?.getBoundingClientRect().height,
+              colourMatches: Boolean(
+                svg && globalThis.getComputedStyle(svg).color === globalThis.getComputedStyle(row).color
+              ),
+            };
+          })
+        );
+        assert.deepEqual(
+          results.map(({ id }) => id).sort(),
+          mappedIds.sort(),
+          "every listed task has an explicit shared icon"
+        );
+        for (const result of results) {
+          assert.equal(result.hidden, "true", `${result.id} icon is decorative`);
+          assert.equal(result.width, 16, `${result.id} icon width`);
+          assert.equal(result.height, 16, `${result.id} icon height`);
+          assert.equal(result.colourMatches, true, `${result.id} inherits the row colour in ${theme}`);
+        }
+        await assertMainFits(page);
+      }
+    }
+  }
+);
 
 test(
   "#2301: the Tasks page lists every task by goal, its search knows Classic names, and it fits a phone",

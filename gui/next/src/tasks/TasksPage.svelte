@@ -4,6 +4,8 @@
   import Avatar from "../components/Avatar.svelte";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
+  import TaskIcon from "./TaskIcon.svelte";
+  import { taskIconFor } from "./icons.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
   import { personTaskHref } from "./person.ts";
@@ -57,8 +59,11 @@
             <li>
               <a class="sheet-row task-row" href={href(entry)}>
                 <span class="task-copy">
-                  <strong>{entry.name}</strong>
-                  <small>{entry.about}</small>
+                  <TaskIcon icon={taskIconFor(entry.id)} />
+                  <span>
+                    <strong>{entry.name}</strong>
+                    <small>{entry.about}</small>
+                  </span>
                 </span>
                 <span class="task-kinds">
                   {#if entry.multiPerson}<span class="people">
@@ -146,6 +151,12 @@
   }
   .task-row:focus-visible {
     outline-offset: -2px;
+  }
+  .task-copy {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+    gap: 14px;
   }
   .task-copy small {
     display: block;
