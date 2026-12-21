@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 globalThis.window = { innerHeight: 900 };
+// Node can expose a localStorage without getItem; stub it like settings-list-cache does.
+globalThis.localStorage = { getItem() { return null; }, setItem() {} };
 globalThis.document = { querySelector: () => null };
 globalThis.requestAnimationFrame = () => 1;
 const { lazyFeature } = await import("../dist/web/src/client/lazy-feature.js");

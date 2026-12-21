@@ -42,6 +42,8 @@ for (const [chunk, open, close, args] of [
             import assert from "node:assert/strict";
             import { registerHooks } from "node:module";
             globalThis.window = { innerHeight: 900 };
+            // Node can expose a localStorage without getItem; stub it like settings-list-cache does.
+            globalThis.localStorage = { getItem() { return null; }, setItem() {} };
             globalThis.document = { querySelector: () => null };
             globalThis.requestAnimationFrame = () => 1;
             let loads = 0;
@@ -97,6 +99,8 @@ test("lazy feature entry points preserve arguments, close loaded overlays, and i
         import assert from "node:assert/strict";
         import { registerHooks } from "node:module";
         globalThis.window = { innerHeight: 900 };
+        // Node can expose a localStorage without getItem; stub it like settings-list-cache does.
+        globalThis.localStorage = { getItem() { return null; }, setItem() {} };
         globalThis.document = { querySelector: () => null };
         globalThis.featureCalls = [];
         const exports = {
