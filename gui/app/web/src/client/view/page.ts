@@ -4,7 +4,7 @@ import { visibleActions, visibleControls, visiblePages, visibleSections } from "
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { commandContext, renderIconTitle, renderLoadingBox } from "../model.js";
-import { ensureDataSource } from "../operations.js";
+import { dropDataSourceOfOtherPage, ensureDataSource } from "../operations.js";
 import { isSectionCollapsible, isSectionExpanded, sectionExpansionKey } from "../section-expansion.js";
 import { state } from "../state.js";
 import { isCheckSelectionAction, renderActionRows, renderActions, renderInlineCheckSelectionActions } from "./actions.js";
@@ -107,8 +107,11 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     const subsectionControls = subsections.flatMap((child) => visibleControls(child, state.uiMode));
     const expanded = isSectionExpanded(page, section, subsectionControls);
     // A collapsed section's data source waits until it is opened, unless the section's visibility may depend on it.
+    // Either way, the section reads nothing another page's data source left under the same section ID.
     if (section.dataSource && (expanded || section.visibleWhen?.length)) {
         ensureDataSource(key, location, commandContext());
+    } else if (section.dataSource) {
+        dropDataSourceOfOtherPage(key, location);
     }
     const setupErrorReported = section.dataSource && reportDataSourceSetupError(key, reportSetupRequired);
     const lastValuesKey = JSON.stringify([state.bundleRootPath, page.id, section.id]);

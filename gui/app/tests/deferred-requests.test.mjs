@@ -7,18 +7,19 @@ globalThis.window = { innerHeight: 900 };
 globalThis.document = { querySelector() { return null; }, querySelectorAll() { return []; } };
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-const { clearFileStateCache, clearStorageSummaryCache, requestStorageSummary } = await import("../dist/web/src/client/operations-data.js");
+const { clearDataSourceCache, clearFileStateCache, clearStorageSummaryCache, requestStorageSummary } = await import("../dist/web/src/client/operations-data.js");
 const { renderActions } = await import("../dist/web/src/client/view/actions.js");
 const { renderLibraryList } = await import("../dist/web/src/client/view/library-list.js");
 const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
-const { renderPage } = await import("../dist/web/src/client/view/page.js");
+const { renderPage, renderSection } = await import("../dist/web/src/client/view/page.js");
+const { bindNavigationEvents } = await import("../dist/web/src/client/navigation-events.js");
 
 const toolsPage = JSON.parse(readFileSync(new URL("../../examples/WGSExtract/pages/tools.json", import.meta.url), "utf8"));
 
 function resetState() {
   Object.assign(state, createInitialState(), { manifest: { pages: [toolsPage] }, labels: {}, bundleRootPath: "/bundle", uiMode: "advanced" });
   clearFileStateCache();
-  clearStorageSummaryCache();
+  clearDataSourceCache();
 }
 
 /** Records the daemon requests the client makes, answering each with an empty object. */
@@ -123,4 +124,114 @@ test("#2914: a collapsed section's data source loads only once the section is op
   await settle();
   assert.deepEqual(requests.map(({ body }) => body.source.sectionID), ["methylation", "coverage"]);
   assert.ok(state.dataSourcePayloads.has("section:coverage"));
+});
+
+/** Two pages whose sections share the ID "summary" but run different data sources. */
+function pagesSharingSectionID() {
+  const section = (path) => ({
+    id: "summary",
+    title: "Summary",
+    dataSource: { path },
+    actions: [{ id: "use-ready", title: "Use the ready result", command: { executable: "/bin/echo", arguments: [] }, visibleWhen: [{ placeholder: "ready", equals: "true" }] }],
+  });
+  return [{ id: "page-a", title: "A", sections: [section("scripts/a.sh")] }, { id: "page-b", title: "B", sections: [section("scripts/b.sh")] }];
+}
+
+test("#2914: a collapsed section shows no setup failure another page's data source left under its ID", async (t) => {
+  resetState();
+  const [pageA, pageB] = pagesSharingSectionID();
+  state.manifest = { pages: [pageA, pageB] };
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const { source } = JSON.parse(init.body);
+    requests.push(source.pageID);
+    return source.pageID === "page-a"
+      ? Response.json({ error: "raw", dataSourceError: { code: "setup-required", details: "page A needs setup" } }, { status: 500 })
+      : Response.json({ values: { ready: "false" } });
+  });
+  state.sectionExpansion["page-a/summary"] = true;
+  renderSection(pageA.sections[0], pageA);
+  await settle();
+  const reportedA = [];
+  renderSection(pageA.sections[0], pageA, new Map(), [], (details) => reportedA.push(details));
+  assert.deepEqual(reportedA, ["page A needs setup"]);
+
+  const reportedB = [];
+  renderSection(pageB.sections[0], pageB, new Map(), [], (details) => reportedB.push(details));
+  assert.deepEqual(reportedB, []);
+  assert.equal(state.dataSourceErrors.has("section:summary"), false);
+  assert.deepEqual(requests, ["page-a"]);
+
+  state.sectionExpansion["page-b/summary"] = true;
+  renderSection(pageB.sections[0], pageB, new Map(), [], (details) => reportedB.push(details));
+  await settle();
+  const expanded = renderSection(pageB.sections[0], pageB, new Map(), [], (details) => reportedB.push(details));
+  assert.deepEqual(reportedB, []);
+  assert.deepEqual(requests, ["page-a", "page-b"]);
+  assert.doesNotMatch(expanded, /data-retry-source/);
+});
+
+test("#2914: a collapsed section opened while its data source loads never uses another page's values", async (t) => {
+  resetState();
+  const [pageA, pageB] = pagesSharingSectionID();
+  state.manifest = { pages: [pageA, pageB] };
+  let answerPageB;
+  t.mock.method(globalThis, "fetch", (_url, init) => {
+    const { source } = JSON.parse(init.body);
+    if (source.pageID === "page-a") return Promise.resolve(Response.json({ values: { ready: "true" } }));
+    return new Promise((resolve) => { answerPageB = () => resolve(Response.json({ values: { ready: "false" } })); });
+  });
+  state.sectionExpansion["page-a/summary"] = true;
+  renderSection(pageA.sections[0], pageA);
+  await settle();
+  assert.match(renderSection(pageA.sections[0], pageA), /Use the ready result/);
+
+  renderSection(pageB.sections[0], pageB);
+  assert.equal(state.dataSourcePayloads.has("section:summary"), false);
+
+  state.sectionExpansion["page-b/summary"] = true;
+  const loading = renderSection(pageB.sections[0], pageB);
+  assert.ok(state.loadingDataSources.has("section:summary"));
+  assert.doesNotMatch(loading, /Use the ready result/);
+
+  answerPageB();
+  await settle();
+  assert.doesNotMatch(renderSection(pageB.sections[0], pageB), /Use the ready result/);
+});
+
+test("#2914: selecting the Settings storage button asks for storage use", async (t) => {
+  resetState();
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(url);
+    return Response.json({ totalBytes: 0 });
+  });
+  const frames = [];
+  const previous = { Element: globalThis.Element, requestAnimationFrame: globalThis.requestAnimationFrame, window: globalThis.window };
+  globalThis.requestAnimationFrame = (callback) => { frames.push(callback); };
+  globalThis.window = { ...previous.window, addEventListener() {} };
+  class FakeElement {
+    constructor(selector) { this.selector = selector; }
+    closest(selector) { return selector.split(", ").includes(this.selector) ? this : null; }
+    matches(selector) { return selector === this.selector; }
+  }
+  globalThis.Element = FakeElement;
+  t.after(() => Object.assign(globalThis, previous));
+  const listeners = {};
+  const root = {
+    inert: false,
+    contains: () => true,
+    addEventListener(type, listener) { (listeners[type] ??= []).push(listener); },
+  };
+
+  bindNavigationEvents(root, async () => {});
+  renderSettingsStorageSection();
+  await settle();
+  assert.deepEqual(requests, []);
+
+  for (const listener of listeners.click) listener({ target: new FakeElement("[data-storage-summary-check]") });
+  assert.equal(frames.length, 1, "the click schedules one render");
+  renderSettingsStorageSection();
+  await settle();
+  assert.deepEqual(requests, ["/api/storage/summary"]);
 });

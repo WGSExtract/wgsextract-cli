@@ -113,16 +113,21 @@ function invalidateDataSource(key: string) {
     sourcePages.delete(key);
 }
 
-export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
-    const bundle = captureBundleToken();
-    if (!isBundleTokenCurrent(bundle)) {
-        return;
-    }
+/** Drops a data source's cached result, failure or load when another page started it. */
+export function dropDataSourceOfOtherPage(key: string, source: ManifestLocation) {
     // Two pages can reuse a field ID without sharing its data source or its failure.
     const previousPage = sourcePages.get(key);
     if (previousPage !== undefined && previousPage !== source.pageID) {
         invalidateDataSource(key);
     }
+}
+
+export function ensureDataSource(key: string, source: ManifestLocation, context: CommandContext) {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
+    dropDataSourceOfOtherPage(key, source);
     if (state.dataSourcePayloads.has(key) || state.dataSourceErrors.has(key) || state.loadingDataSources.has(key)) {
         return;
     }
