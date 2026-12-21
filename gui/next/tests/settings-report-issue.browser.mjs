@@ -202,12 +202,16 @@ test(
     );
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    // The native close event clears the viewed shot and restores focus asynchronously.
+    await page.waitForFunction(() => !document.querySelector(".screenshot-viewer")?.hasAttribute("aria-label"));
     assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
     for (const key of ["Enter", "Space"]) {
       await page.keyboard.press(key);
       await dialog.waitFor();
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
+      // The native close event clears the viewed shot and restores focus asynchronously.
+      await page.waitForFunction(() => !document.querySelector(".screenshot-viewer")?.hasAttribute("aria-label"));
       assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
     }
     await page.getByRole("button", { name: "first.png", exact: true }).click();
@@ -228,6 +232,8 @@ test(
     }
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
+    // The native close event clears the viewed shot and restores focus asynchronously.
+    await page.waitForFunction(() => !document.querySelector(".screenshot-viewer")?.hasAttribute("aria-label"));
     assert.equal(await thumbnail.evaluate((el) => el === document.activeElement), true);
   }
 );
