@@ -24,12 +24,12 @@ export type LibraryView = "people" | "files";
 export type PersonSortColumn = "person" | "files" | "build" | "coverage" | "state";
 export type SummaryTone = "ready" | "being_made" | "needs_fix" | "failed" | "neutral";
 
-const fileKindOrder = ["CRAM", "BAM", "VCF", "gVCF", "BCF", "FASTQ", "dFASTA", "hFASTA", "MICROARRAY"] as const;
+const fileKindOrder = ["CRAM", "BAM", "VCF", "gVCF", "BCF", "FASTQ", "cFASTA", "hFASTA", "MICROARRAY"] as const;
 
 function canonicalFileKind(tag: string) {
   const upper = tag.trim().toUpperCase();
   if (upper === "RAW" || upper === "KIT") return "MICROARRAY";
-  if (upper === "DFASTA" || upper === "DFNA") return "dFASTA";
+  if (upper === "CFASTA" || upper === "CFA") return "cFASTA";
   if (upper === "HFASTA" || upper === "HFNA") return "hFASTA";
   if (upper === "GVCF") return "gVCF";
   if (upper === "UNKNOWN") return "UNKNOWN";
@@ -82,8 +82,8 @@ function buildPriority(file: GenomeFile) {
   if (
     upper === "RAW" ||
     upper === "KIT" ||
-    upper === "DFASTA" ||
-    upper === "DFNA" ||
+    upper === "CFASTA" ||
+    upper === "CFA" ||
     upper === "HFASTA" ||
     upper === "HFNA"
   )

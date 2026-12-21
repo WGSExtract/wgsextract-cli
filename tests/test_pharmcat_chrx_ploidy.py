@@ -21,7 +21,7 @@ from tests.test_pharmcat_resources import update_positions
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA
-from wgsextract_cli.core.raw.diploid_codes import DIPLOID_FASTA_FORMAT_VERSION
+from wgsextract_cli.core.raw.consensus_codes import CONSENSUS_FASTA_FORMAT_VERSION
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sex_inference import coverage_windows, nonpar_interval
 from wgsextract_cli.core.utils import popen, run_command
@@ -410,11 +410,11 @@ def _seen_genotypes(release: Path) -> dict[tuple[str, int], str]:
     return {(row[0], int(row[1])): row[9] for row in rows}
 
 
-def _write_indexed_dfna(
+def _write_indexed_cfa(
     path: Path,
     contigs: dict[str, str],
     *,
-    sample: str = "DFNA_SAMPLE",
+    sample: str = "CFA_SAMPLE",
     reference: str = "GRCh38",
     extra_tags: tuple[str, ...] = (),
 ) -> Path:
@@ -423,7 +423,7 @@ def _write_indexed_dfna(
         tags = [f"[LN={len(seq)}]"]
         if idx == 0:
             tags = [
-                f"[format={DIPLOID_FASTA_FORMAT_VERSION}]",
+                f"[format={CONSENSUS_FASTA_FORMAT_VERSION}]",
                 "[assembly_type=diploid]",
                 f"[name={sample}]",
                 f"[reference={reference}]",
@@ -437,10 +437,10 @@ def _write_indexed_dfna(
     return _write_fast_bgzf_fasta(path, entries)
 
 
-def _write_full_grch38_dfna(
+def _write_full_grch38_cfa(
     path: Path,
     *,
-    sample: str = "DFNA_FULL",
+    sample: str = "CFA_FULL",
     x_fill: bytes = b"A",
     x_patches: dict[int, bytes] | None = None,
     y_fill: bytes | None = b"A",
@@ -448,10 +448,10 @@ def _write_full_grch38_dfna(
     y_length: int = _GRCH38_LENGTHS["chrY"],
     extra_tags: tuple[str, ...] = (),
 ) -> Path:
-    """Write a BGZF-compressed, indexed full-length GRCh38 chr1/chrX/(chrY) .dfna.gz."""
+    """Write a BGZF-compressed, indexed full-length GRCh38 chr1/chrX/(chrY) .cfa.gz."""
     chr1_bytes = ("ACGT" * 100).encode("ascii")
     first_tags = [
-        f"[format={DIPLOID_FASTA_FORMAT_VERSION}]",
+        f"[format={CONSENSUS_FASTA_FORMAT_VERSION}]",
         "[assembly_type=diploid]",
         f"[name={sample}]",
         "[reference=GRCh38]",
@@ -733,28 +733,28 @@ def test_2633_alignment_unknown_sex_withholds_nonpar_and_supports_fallbacks(
     assert gts_plain[("chrX", _PAR2_REF_POS)] == "0/0"
 
 
-def test_2633_dfasta_male_female_and_unknown_chrx_ploidy(
+def test_2633_cfasta_male_female_and_unknown_chrx_ploidy(
     tmp_path: Path, grch38_chrx_fasta: Path, pharmcat_env: None
 ) -> None:
-    """dFASTA PGx emits haploid 0/1 on male G6PD, diploid on PARs & female, and explicit no-calls for unknown sex."""
+    """cFASTA PGx emits haploid 0/1 on male G6PD, diploid on PARs & female, and explicit no-calls for unknown sex."""
     release = _make_chrx_release(tmp_path / "pharmcat", grch38_chrx_fasta)
     x_interval = nonpar_interval("X", _GRCH38_LENGTHS["chrX"])
     assert x_interval is not None
     x_windows = coverage_windows(*x_interval, count=4, width=500_000)
 
-    # 1. Full-length Male dFASTA (distributed non-PAR chrY called, G6PD carries hom-alt G)
-    male_dfna = _write_full_grch38_dfna(
-        tmp_path / "male.dfna.gz",
-        sample="MALE_DFNA",
+    # 1. Full-length Male cFASTA (distributed non-PAR chrY called, G6PD carries hom-alt G)
+    male_cfa = _write_full_grch38_cfa(
+        tmp_path / "male.cfa.gz",
+        sample="MALE_CFA",
         x_fill=b"A",
         x_patches={_PAR1_HET_POS: b"R", _G6PD_VAR_POS: b"G"},
         y_fill=b"A",
     )
     api.health.pgx(
         api.HealthPgxParams(
-            vcf_input=male_dfna,
+            vcf_input=male_cfa,
             pharmcat_dir=release,
-            outdir=tmp_path / "out_dfna_male",
+            outdir=tmp_path / "out_cfa_male",
         )
     )
     male_gts = _seen_genotypes(release)
@@ -766,7 +766,7 @@ def test_2633_dfasta_male_female_and_unknown_chrx_ploidy(
     assert male_gts[("chrX", _G6PD_VAR_POS)] == "1"
     assert male_gts[("chrX", _PAR2_REF_POS)] == "0/0"
 
-    # 2. Full-length Female dFASTA (distributed non-PAR X hets across >=2 windows, assayed-uncalled Y all N)
+    # 2. Full-length Female cFASTA (distributed non-PAR X hets across >=2 windows, assayed-uncalled Y all N)
     female_patches: dict[int, bytes] = {
         _PAR1_HET_POS: b"R",
         _G6PD_VAR_POS: b"R",
@@ -774,18 +774,18 @@ def test_2633_dfasta_male_female_and_unknown_chrx_ploidy(
     for win_start, _ in x_windows:
         for offset in range(0, 200_000, 1_000):
             female_patches[win_start + offset] = b"R"
-    female_dfna = _write_full_grch38_dfna(
-        tmp_path / "female.dfna.gz",
-        sample="FEMALE_DFNA",
+    female_cfa = _write_full_grch38_cfa(
+        tmp_path / "female.cfa.gz",
+        sample="FEMALE_CFA",
         x_fill=b"A",
         x_patches=female_patches,
         y_fill=b"N",
     )
     api.health.pgx(
         api.HealthPgxParams(
-            vcf_input=female_dfna,
+            vcf_input=female_cfa,
             pharmcat_dir=release,
-            outdir=tmp_path / "out_dfna_female",
+            outdir=tmp_path / "out_cfa_female",
         )
     )
     female_gts = _seen_genotypes(release)
@@ -796,22 +796,22 @@ def test_2633_dfasta_male_female_and_unknown_chrx_ploidy(
     assert female_gts[("chrX", _G6PD_VAR_POS)] == "0/1"
     assert female_gts[("chrX", _PAR2_REF_POS)] == "0/0"
 
-    # 3. Unknown-sex dFASTA carrying a G6PD ALT + --absent-to-ref: withhold non-PAR chrX as
+    # 3. Unknown-sex cFASTA carrying a G6PD ALT + --absent-to-ref: withhold non-PAR chrX as
     # EXPLICIT no-calls ('./.') so PharmCAT never turns an observed ALT into reference!
-    unknown_dir = tmp_path / "unknown_dfna_ws"
+    unknown_dir = tmp_path / "unknown_cfa_ws"
     unknown_dir.mkdir()
-    unknown_dfna = _write_full_grch38_dfna(
-        unknown_dir / "unknown.dfna.gz",
-        sample="UNKNOWN_DFNA",
+    unknown_cfa = _write_full_grch38_cfa(
+        unknown_dir / "unknown.cfa.gz",
+        sample="UNKNOWN_CFA",
         x_fill=b"A",
         x_patches={_PAR1_HET_POS: b"R", _G6PD_VAR_POS: b"G"},
         y_fill=None,
     )
     res_unknown = api.health.pgx(
         api.HealthPgxParams(
-            vcf_input=unknown_dfna,
+            vcf_input=unknown_cfa,
             pharmcat_dir=release,
-            outdir=tmp_path / "out_dfna_unknown",
+            outdir=tmp_path / "out_cfa_unknown",
             absent_to_ref=True,
         )
     )
@@ -824,13 +824,13 @@ def test_2633_dfasta_male_female_and_unknown_chrx_ploidy(
     assert unknown_gts[("chrX", _G6PD_LOW_HALF_POS)] == "./."
     assert unknown_gts[("chrX", _G6PD_VAR_POS)] == "./."
 
-    # 4. Workspace sex override resolves male haploid ploidy on the same chrX-only dFASTA.
-    SampleWorkspace(unknown_dir).set_overrides({"sex": "Male"}, file=unknown_dfna)
+    # 4. Workspace sex override resolves male haploid ploidy on the same chrX-only cFASTA.
+    SampleWorkspace(unknown_dir).set_overrides({"sex": "Male"}, file=unknown_cfa)
     api.health.pgx(
         api.HealthPgxParams(
-            vcf_input=unknown_dfna,
+            vcf_input=unknown_cfa,
             pharmcat_dir=release,
-            outdir=tmp_path / "out_dfna_override",
+            outdir=tmp_path / "out_cfa_override",
         )
     )
     override_gts = _seen_genotypes(release)
@@ -841,18 +841,18 @@ def test_2633_dfasta_male_female_and_unknown_chrx_ploidy(
     assert override_gts[("chrX", _PAR2_REF_POS)] == "0/0"
 
     # 5. A BED interval straddling PAR1/non-PAR splits into diploid PAR1 and haploid non-PAR.
-    from wgsextract_cli.core.raw.dfasta_evidence import extract_dfasta_pgx_gvcf
+    from wgsextract_cli.core.raw.cfasta_evidence import extract_cfasta_pgx_gvcf
 
-    straddle_dfna = _write_indexed_dfna(
-        tmp_path / "straddle_male.dfna.gz",
+    straddle_cfa = _write_indexed_cfa(
+        tmp_path / "straddle_male.cfa.gz",
         {"chrX:2781470-2781490": "A" * 21},
         sample="STRADDLE_MALE",
         extra_tags=("[sex=Male]",),
     )
     straddle_bed = tmp_path / "straddle.bed"
     straddle_bed.write_text("chrX\t2781469\t2781490\tPAR1_BORDER\n", encoding="utf-8")
-    straddle_gvcf, _ = extract_dfasta_pgx_gvcf(
-        straddle_dfna,
+    straddle_gvcf, _ = extract_cfasta_pgx_gvcf(
+        straddle_cfa,
         grch38_chrx_fasta,
         straddle_bed,
         tmp_path / "straddle.g.vcf.gz",
@@ -863,12 +863,12 @@ def test_2633_dfasta_male_female_and_unknown_chrx_ploidy(
     assert by_start[2_781_480] == ("END=2781490", "0")
 
 
-def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
+def test_2633_cfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
     tmp_path: Path, grch38_chrx_fasta: Path, pharmcat_env: None
 ) -> None:
-    """Regressions: [uncalled=ref], sparse/unknown-Y dFASTA, discordant Male het R, and conflicting [sex=...] tags."""
+    """Regressions: [uncalled=ref], sparse/unknown-Y cFASTA, discordant Male het R, and conflicting [sex=...] tags."""
     from wgsextract_cli.core.quick_sex import detect_sex
-    from wgsextract_cli.core.raw.dfasta_evidence import resolve_dfasta_sex
+    from wgsextract_cli.core.raw.cfasta_evidence import resolve_cfasta_sex
     from wgsextract_cli.core.utils import WGSExtractError
 
     release = _make_chrx_release(tmp_path / "pharmcat", grch38_chrx_fasta)
@@ -878,17 +878,17 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
     x_windows = coverage_windows(*x_interval, count=4, width=500_000)
     y_windows = coverage_windows(*y_interval, count=4, width=500_000)
 
-    # 1. [uncalled=ref] reference-filled dFASTA must NEVER infer Male from reference-filled chrY.
+    # 1. [uncalled=ref] reference-filled cFASTA must NEVER infer Male from reference-filled chrY.
     ref_filled_ws = tmp_path / "uncalled_ref_ws"
     ref_filled_ws.mkdir()
-    ref_filled = _write_full_grch38_dfna(
-        ref_filled_ws / "ref_filled.dfna.gz",
+    ref_filled = _write_full_grch38_cfa(
+        ref_filled_ws / "ref_filled.cfa.gz",
         sample="REF_FILLED",
         x_fill=b"A",
         y_fill=b"A",
         extra_tags=("[uncalled=ref]",),
     )
-    assert resolve_dfasta_sex(ref_filled) is None
+    assert resolve_cfasta_sex(ref_filled) is None
     assert detect_sex(ref_filled).value == "Unknown"
     res_rf = api.health.pgx(
         api.HealthPgxParams(
@@ -902,10 +902,10 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
 
     # Independent sample fact (workspace override) still resolves Male on [uncalled=ref].
     SampleWorkspace(ref_filled_ws).set_overrides({"sex": "Male"}, file=ref_filled)
-    assert resolve_dfasta_sex(ref_filled) == "Male"
+    assert resolve_cfasta_sex(ref_filled) == "Male"
 
-    # 1b. A persisted v7 detected Male fact on an [uncalled=ref] dFASTA must be invalidated
-    # after bumping the sex detector to v8, so neither file_sex(), resolve_dfasta_sex(), nor
+    # 1b. A persisted v7 detected Male fact on an [uncalled=ref] cFASTA must be invalidated
+    # after bumping the sex detector to v8, so neither file_sex(), resolve_cfasta_sex(), nor
     # PharmCAT uses the stale Male classification.
     from wgsextract_cli.core import sample_workspace
     from wgsextract_cli.core.quick_sex import file_sex
@@ -914,20 +914,20 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
     v7_ws = tmp_path / "v7_uncalled_ref_ws"
     v7_ws.mkdir()
     (v7_ws / "genome-config.toml").write_text("", encoding="utf-8")
-    v7_dfna = _write_full_grch38_dfna(
-        v7_ws / "ref_filled_v7.dfna.gz",
+    v7_cfa = _write_full_grch38_cfa(
+        v7_ws / "ref_filled_v7.cfa.gz",
         sample="REF_FILLED_V7",
         x_fill=b"A",
         y_fill=b"A",
         extra_tags=("[uncalled=ref]",),
     )
-    fp = sample_workspace.file_fingerprint(v7_dfna)
+    fp = sample_workspace.file_fingerprint(v7_cfa)
     assert fp is not None
     (v7_ws / sample_workspace.WORKSPACE_FILE).write_text(
         f'schema = "{sample_workspace.SCHEMA_ID}"\n'
-        f'[detected."{v7_dfna.name}"]\n'
+        f'[detected."{v7_cfa.name}"]\n'
         f'fingerprint = "{fp}"\n'
-        f'[detected."{v7_dfna.name}".sex]\n'
+        f'[detected."{v7_cfa.name}".sex]\n'
         'value = "Male"\n'
         'method = "chrX/chrY consensus calls"\n'
         'confidence = "medium"\n'
@@ -936,12 +936,12 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
         'at = "2026-01-01T00:00:00+00:00"\n',
         encoding="utf-8",
     )
-    assert SampleWorkspace(v7_ws).detected("sex", v7_dfna) is None
-    assert file_sex(v7_dfna)[0].value == "Unknown"
-    assert resolve_dfasta_sex(v7_dfna) is None
+    assert SampleWorkspace(v7_ws).detected("sex", v7_cfa) is None
+    assert file_sex(v7_cfa)[0].value == "Unknown"
+    assert resolve_cfasta_sex(v7_cfa) is None
     res_v7 = api.health.pgx(
         api.HealthPgxParams(
-            vcf_input=v7_dfna,
+            vcf_input=v7_cfa,
             pharmcat_dir=release,
             outdir=tmp_path / "out_ref_filled_v7",
         )
@@ -949,26 +949,26 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
     assert any(w.code == "pgx_chrx_sex_unknown" for w in res_v7.warnings)
     assert _seen_genotypes(release)[("chrX", _G6PD_HIGH_POS)] == "./."
 
-    # 2. Sparse dFASTA evidence & unknown Y length must NOT assign Male or Female.
+    # 2. Sparse cFASTA evidence & unknown Y length must NOT assign Male or Female.
     # 2a. Unknown Y length (short 500 bp chrY contig) -> Unknown, never Male.
-    unknown_y_len = _write_full_grch38_dfna(
-        tmp_path / "unknown_y_len.dfna.gz",
+    unknown_y_len = _write_full_grch38_cfa(
+        tmp_path / "unknown_y_len.cfa.gz",
         sample="UNK_YLEN",
         x_fill=b"A",
         y_fill=b"A",
         y_length=500,
     )
-    assert resolve_dfasta_sex(unknown_y_len) is None
+    assert resolve_cfasta_sex(unknown_y_len) is None
 
     # 2b. Single-slice Y (only 1 of 4 distributed non-PAR Y windows called) -> Unknown, never Male.
-    single_y_win = _write_full_grch38_dfna(
-        tmp_path / "single_y_win.dfna.gz",
+    single_y_win = _write_full_grch38_cfa(
+        tmp_path / "single_y_win.cfa.gz",
         sample="SINGLE_Y",
         x_fill=b"A",
         y_fill=b"N",
         y_patches={y_windows[0][0]: b"A" * 500_000},
     )
-    assert resolve_dfasta_sex(single_y_win) is None
+    assert resolve_cfasta_sex(single_y_win) is None
 
     # 2c. Distributed X hets with UNASSAYED Y (chrY absent) -> Unknown, never Female.
     x_het_patches = {
@@ -976,30 +976,30 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
         for win_start, _ in x_windows
         for offset in range(0, 200_000, 1_000)
     }
-    unassayed_y = _write_full_grch38_dfna(
-        tmp_path / "unassayed_y.dfna.gz",
+    unassayed_y = _write_full_grch38_cfa(
+        tmp_path / "unassayed_y.cfa.gz",
         sample="NO_Y",
         x_fill=b"A",
         x_patches=x_het_patches,
         y_fill=None,
     )
-    assert resolve_dfasta_sex(unassayed_y) is None
+    assert resolve_cfasta_sex(unassayed_y) is None
 
     # 2d. Assayed-uncalled Y with ONLY 1 single het on X (not distributed) -> Unknown, never Female.
-    single_x_het = _write_full_grch38_dfna(
-        tmp_path / "single_x_het.dfna.gz",
+    single_x_het = _write_full_grch38_cfa(
+        tmp_path / "single_x_het.cfa.gz",
         sample="ONE_HET",
         x_fill=b"A",
         x_patches={x_windows[0][0] + 100: b"R"},
         y_fill=b"N",
     )
-    assert resolve_dfasta_sex(single_x_het) is None
+    assert resolve_cfasta_sex(single_x_het) is None
 
-    # 3. Declared Male dFASTA with a discordant het 'R' on non-PAR X (both at a definition
+    # 3. Declared Male cFASTA with a discordant het 'R' on non-PAR X (both at a definition
     # site and a non-definition site inside G6PD): withholds discordant sites with a warning
     # without aborting unrelated genes' PGx results.
-    male_discordant = _write_indexed_dfna(
-        tmp_path / "male_discordant_het.dfna.gz",
+    male_discordant = _write_indexed_cfa(
+        tmp_path / "male_discordant_het.cfa.gz",
         {
             "chr1": "ACGT" * 100,
             "chrX:100001-100200": "A" * 200,
@@ -1030,30 +1030,30 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
     assert disc_gts[("chrX", _PAR2_REF_POS)] == "0/0"
 
     # 4. Conflicting duplicate [sex=...] header declarations are rejected regardless of tag order.
-    conflict_mf = _write_indexed_dfna(
-        tmp_path / "conflict_mf.dfna.gz",
+    conflict_mf = _write_indexed_cfa(
+        tmp_path / "conflict_mf.cfa.gz",
         {"chrX:154531391-154531600": "A" * 210},
         sample="CONFLICT_MF",
         extra_tags=("[sex=Male]", "[sex=Female]"),
     )
-    conflict_fm = _write_indexed_dfna(
-        tmp_path / "conflict_fm.dfna.gz",
+    conflict_fm = _write_indexed_cfa(
+        tmp_path / "conflict_fm.cfa.gz",
         {"chrX:154531391-154531600": "A" * 210},
         sample="CONFLICT_FM",
         extra_tags=("[sex=Female]", "[sex=Male]"),
     )
     for bad in (conflict_mf, conflict_fm):
         with pytest.raises(WGSExtractError, match=r"Conflicting \[sex=\.\.\.\]"):
-            resolve_dfasta_sex(bad)
+            resolve_cfasta_sex(bad)
 
     # Consistent duplicate [sex=Male] [sex=M] is accepted.
-    consistent_dup = _write_indexed_dfna(
-        tmp_path / "consistent_dup.dfna.gz",
+    consistent_dup = _write_indexed_cfa(
+        tmp_path / "consistent_dup.cfa.gz",
         {"chrX:154531391-154531600": "A" * 210},
         sample="CONSISTENT_M",
         extra_tags=("[sex=Male]", "[sex=M]"),
     )
-    assert resolve_dfasta_sex(consistent_dup) == "Male"
+    assert resolve_cfasta_sex(consistent_dup) == "Male"
 
 
 @pytest.mark.parametrize(

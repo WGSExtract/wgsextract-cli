@@ -22,9 +22,9 @@ The sidebar includes both file-type groups and task pages:
   that file's page, or pick a different file. If you have multiple VCFs
   selected, only the first is used. **RAW: Extract & Transform** is still
   where you work with existing microarray RAW files.
-- **Generate dFASTA** makes a diploid consensus FASTA (.dfna) from a
+- **Generate cFASTA** makes a consensus FASTA (.cfa) from a
   BAM/CRAM or gVCF; choose the input type the same way. **RAW: Extract &
-  Transform** turns a .dfna back into a gVCF.
+  Transform** turns a .cfa back into a gVCF.
 - **Ancestral Roots**, an admixture calculator, estimates your shares of 7 continental and 12
   sub-continental reference components from a BAM/CRAM, VCF or microarray
   RAW file (the CLI's `ancestry admixture`). The result opens as a card. It needs

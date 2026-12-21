@@ -479,8 +479,9 @@ def target_files(root: Path, *, all_locales: bool = False) -> list[tuple[str, st
     # Website sources.
     site_dir = root / "site_src"
     if site_dir.is_dir():
-        for path in sorted(site_dir.glob("*.md")):
-            add(path, "site")
+        for pattern in ("*.md", "*.html", "static/*.js"):
+            for path in sorted(site_dir.glob(pattern)):
+                add(path, "site")
         add(site_dir / "abbr.toml", "site")
 
     # Deduplicate while preserving deterministic order.

@@ -81,6 +81,14 @@ func supplementalTracksWithReference(
 			format = "bed"
 		case bedGraphExtRe.MatchString(lower):
 			format = "bedgraph"
+		case vcfBgzipRe.MatchString(lower):
+			format = "vcf"
+		case cfastaFileRe.MatchString(lower):
+			if strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") || strings.HasSuffix(lower, ".bfa.bgz") {
+				format = "bfa"
+			} else {
+				format = "cfasta"
+			}
 		default:
 			_ = dataVF.Close()
 			if compressedExtRe.MatchString(lower) {
@@ -90,7 +98,40 @@ func supplementalTracksWithReference(
 		}
 
 		var indexVF *verifiedFile
-		if strings.HasSuffix(lower, ".gz") {
+		var gziVF *verifiedFile
+		if format == "cfasta" || format == "bfa" {
+			if format == "cfasta" {
+				ivf, ierr := openLocalViewerFile(ctx, file+".fai", nil, false, false, checkOnlineOnly)
+				if ierr != nil {
+					_ = dataVF.Close()
+					if errors.Is(ierr, confined.ErrOnlineOnly) {
+						return nil, &FileError{Code: "trackOnlineOnly", FileName: name + ".fai"}
+					}
+					if IsMissingViewerPath(ierr) {
+						return nil, &FileError{Code: "trackIndexMissing", FileName: name}
+					}
+					return nil, ierr
+				}
+				indexVF = ivf
+			}
+			if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
+				gvf, gerr := openLocalViewerFile(ctx, file+".gzi", nil, false, false, checkOnlineOnly)
+				if gerr != nil {
+					_ = dataVF.Close()
+					if indexVF != nil {
+						_ = indexVF.Close()
+					}
+					if errors.Is(gerr, confined.ErrOnlineOnly) {
+						return nil, &FileError{Code: "trackOnlineOnly", FileName: name + ".gzi"}
+					}
+					if IsMissingViewerPath(gerr) {
+						return nil, &FileError{Code: "trackIndexMissing", FileName: name}
+					}
+					return nil, gerr
+				}
+				gziVF = gvf
+			}
+		} else if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
 			for _, candidate := range []string{file + ".tbi", file + ".csi"} {
 				ivf, ierr := openLocalViewerFile(ctx, candidate, nil, false, false, checkOnlineOnly)
 				if ierr == nil {
@@ -116,15 +157,25 @@ func supplementalTracksWithReference(
 		var idxFile *os.File
 		var idxSize int64
 		var idxCanonical string
+		var gziCanonical string
 		if indexVF != nil {
 			idxFile = indexVF.file
 			idxSize = indexVF.meta.Size
 			idxCanonical = indexVF.canonical
 		}
-		verr := ValidateViewerTrackHandles(dataVF.file, dataVF.meta.Size, format, idxFile, idxSize, reference)
+		if gziVF != nil {
+			gziCanonical = gziVF.canonical
+		}
+		var verr error
+		if format != "vcf" && format != "cfasta" && format != "bfa" {
+			verr = ValidateViewerTrackHandles(dataVF.file, dataVF.meta.Size, format, idxFile, idxSize, reference)
+		}
 		_ = dataVF.Close()
 		if indexVF != nil {
 			_ = indexVF.Close()
+		}
+		if gziVF != nil {
+			_ = gziVF.Close()
 		}
 		if verr != nil {
 			var fe *FileError
@@ -135,16 +186,22 @@ func supplementalTracksWithReference(
 		}
 
 		trackType := "wig"
-		if format == "bed" {
+		switch format {
+		case "bed":
 			trackType = "annotation"
+		case "vcf":
+			trackType = "variant"
+		case "cfasta", "bfa":
+			trackType = "cfasta"
 		}
 		tr := Track{
-			Name:     EscapeTrackName(name),
-			Type:     trackType,
-			Format:   format,
-			URL:      dataVF.canonical,
-			IndexURL: idxCanonical,
-			Indexed:  idxCanonical != "" || format == "bigwig",
+			Name:               EscapeTrackName(name),
+			Type:               trackType,
+			Format:             format,
+			URL:                dataVF.canonical,
+			IndexURL:           idxCanonical,
+			CompressedIndexURL: gziCanonical,
+			Indexed:            idxCanonical != "" || format == "bigwig" || format == "bfa",
 		}
 		if format == "bedgraph" && idxCanonical != "" {
 			refCopy := make(map[string]int64, len(reference))

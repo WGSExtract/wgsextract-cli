@@ -73,7 +73,7 @@ function assertWgsExtractReleaseCompatible(tag, pages) {
   ]);
   const newSettings = new Set(["atomic_outputs", "keep_awake", "temp_directory", "log_dir"]);
   const newFlags = new Set([
-    "--poz", "--ybrowse", "--fastq", "--bins", "--tree-links", "--scatter", "--indel-manifest", "--keep-fastq",
+    "--poz", "--ybrowse", "--fastq", "--bins", "--scatter", "--indel-manifest", "--keep-fastq",
     "--min-gq", "--min-dp", "--strand-ambiguous", "--resolve-rsids", "--no-assume-hom-ref",
     "--exclude-filtered", "--call-reasons", "--aadr-sample-id", "--aadr-sex",
   ]);
@@ -127,7 +127,7 @@ test("WGSExtract v0.17.2 controls start unset and platform-limited sections hide
   assert.match(yTree.options.find((option) => option.id === "ftdna")?.tooltip ?? "", /non-commercial/i);
   const mitoTree = controls.find((candidate) => candidate.id === "haplogrep_tree");
   assert.equal(mitoTree.kind, "checkboxGroup");
-  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs"]);
+  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs", "yfull-mtree-rcrs"]);
   assert.match(mitoTree.options.find((option) => option.id === "mitotree-rcrs")?.tooltip ?? "", /non-commercial/i);
   assert.ok(controls.find((control) => control.id === "deepvariant_model").options.some((option) => option.id === "ONT_R104"));
 
@@ -336,16 +336,22 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(Object.keys(selectAction.setFields).filter((id) => !id.startsWith("mygenomes_")).sort(),
     ["bam_path", "chip_file", "fastq_r1", "fastq_r2", "vcf_path"]);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
-  assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
-  // File-type pairs and task pages come before Explore.
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "dfasta", "yfull", "admixture", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
-  const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
-  assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
-    ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
-    ["Tasks", "Generate Microarray files"], ["Tasks", "Generate dFASTA"], ["Tasks", "yFull"], ["Tasks", "Ancestral Roots"],
-    ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
-    ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
-    ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
+  assert.equal(pageOrder[0], "datasets", "My Genomes sits first");
+  // Common Tasks (including Explore/Workflows) come before By File Type, followed by Reference/Tools/Settings.
+  assert.deepEqual(pageOrder.slice(1, pageOrder.indexOf("reference-genomes")), [
+    "origins", "dna-test-files", "cfasta", "workflows",
+    "fastq", "extract-fastq", "info-bam", "extract", "vcf", "extract-vcf", "raw", "extract-raw",
+  ]);
+  const taskAndFilePages = bundle.manifest.pages.slice(1, pageOrder.indexOf("reference-genomes"));
+  assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.tabGroupTitle ?? page.title, page.title]), [
+    ["Common Tasks", "Origins", "Origins"],
+    ["Common Tasks", "Microarray RAW", "Microarray RAW"],
+    ["Common Tasks", "Consensus FASTA", "Consensus FASTA"],
+    ["Common Tasks", "Workflows", "Workflows"],
+    ["By File Type", "FASTQ", "Analyze & Report"], ["By File Type", "FASTQ", "Extract & Transform"],
+    ["By File Type", "BAM / CRAM", "Analyze & Report"], ["By File Type", "BAM / CRAM", "Extract & Transform"],
+    ["By File Type", "VCF / gVCF", "Analyze & Report"], ["By File Type", "VCF / gVCF", "Extract & Transform"],
+    ["By File Type", "RAW / cFASTA", "Analyze & Report"], ["By File Type", "RAW / cFASTA", "Extract & Transform"],
   ]);
   // Each Analyze & Report page leads with `inspect` (or `microarray identify` for microarray RAW).
   for (const [id, expected] of [
@@ -361,17 +367,17 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const sectionIds = (id) => bundle.manifest.pages.find((page) => page.id === id).sections.map((section) => section.id);
   assert.ok(sectionIds("extract-fastq").includes("basecall"));
   assert.ok(!sectionIds("extract-raw").includes("basecall"));
-  // Diploid consensus FASTA (.dfna) is its own task, Generate dFASTA, from a BAM/CRAM (calling its gVCF first, in one
-  // `consensus dfasta` run) or a gVCF; the .dfna itself (a RAW file) goes back to a gVCF on RAW: Extract & Transform.
-  const dfnaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
-    .find((section) => section.id === "diploid-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
-  assert.deepEqual(dfnaCommands("dfasta"), ["consensus dfasta --input {{selectedPath.dfasta_input_source}}"]);
-  assert.deepEqual(dfnaCommands("extract-raw"), ["consensus to-gvcf --input {{dfna_fasta_input}}"]);
-  assert.ok(!sectionIds("extract").includes("diploid-fasta"));
-  assert.ok(!sectionIds("extract-vcf").includes("diploid-fasta"));
-  const dfasta = bundle.manifest.pages.find((page) => page.id === "dfasta");
-  assert.equal(dfasta.sidebarGroup, "Tasks");
-  assert.deepEqual(dfasta.sections[0].controls.find((control) => control.id === "dfasta_input_source").options.map((option) => option.id),
+  // Consensus FASTA (.cfa) is its own task, Generate cFASTA, from a BAM/CRAM (calling its gVCF first, in one
+  // `consensus cfasta` run) or a gVCF; the .cfa itself (a RAW file) goes back to a gVCF on RAW: Extract & Transform.
+  const cfaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
+    .find((section) => section.id === "consensus-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
+  assert.deepEqual(cfaCommands("cfasta"), ["consensus cfasta --input {{selectedPath.cfasta_input_source}}"]);
+  assert.deepEqual(cfaCommands("extract-raw"), ["consensus to-gvcf --input {{cfa_fasta_input}}"]);
+  assert.ok(!sectionIds("extract").includes("consensus-fasta"));
+  assert.ok(!sectionIds("extract-vcf").includes("consensus-fasta"));
+  const cfasta = bundle.manifest.pages.find((page) => page.id === "cfasta");
+  assert.equal(cfasta.sidebarGroup, "Common Tasks");
+  assert.deepEqual(cfasta.sections[0].controls.find((control) => control.id === "cfasta_input_source").options.map((option) => option.id),
     ["bam_path", "vcf_path"]);
   // Gene Region BED is a Workflows section, and the viewers stay just before Workflows in Explore.
   const workflows = bundle.manifest.pages.find((page) => page.id === "workflows");
@@ -636,7 +642,7 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
   const bundle = await loadReadOnlyWgsExtractBundle();
   const extract = bundle.manifest.pages.find((page) => page.id === "extract");
   const microarray = bundle.manifest.pages.find((page) => page.id === "dna-test-files");
-  assert.equal(microarray.title, "Generate Microarray files");
+  assert.equal(microarray.title, "Microarray RAW");
   assert.ok(extract.sections.some((section) => section.pageLink === microarray.id));
   // Owner request: a RAW file already in hand opens RAW: Analyze & Report, not Extract & Transform.
   assert.ok(microarray.sections.some((section) => section.pageLink === "raw"));

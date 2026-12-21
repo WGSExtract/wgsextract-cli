@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { message } from "../locale.ts";
-  import { canMakeDfasta, canMakeYfull } from "../routes/library/model.ts";
+  import { canMakeCfasta, canMakeYfull } from "../routes/library/model.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { navigate } from "../router.ts";
   import type { TaskHeading } from "../tasks/guided-state.ts";
@@ -34,7 +34,7 @@
     installed,
     historyRevision,
   }: {
-    kind: "yfull" | "dfasta";
+    kind: "yfull" | "cfasta";
     header: TaskHeading;
     person?: Person;
     fileId?: string;
@@ -45,8 +45,8 @@
   const id = $props.id();
   const yfull = $derived(kind === "yfull");
   // The route keys this component by task and file, so an option controller always has a fixed operation.
-  const op = untrack(() => (kind === "yfull" ? "reads/extract" : "consensus/dfasta"));
-  const title = $derived(yfull ? message("next.tasks.yfull.name") : message("next.tasks.dfasta.name"));
+  const op = untrack(() => (kind === "yfull" ? "reads/extract" : "consensus/cfasta"));
+  const title = $derived(yfull ? message("next.tasks.yfull.name") : message("next.tasks.cfasta.name"));
   const hint = $derived(
     yfull
       ? message("next.ui.guided.genomeExport.choose-alignment")
@@ -58,7 +58,7 @@
   const files = $derived(
     (person?.files ?? []).flatMap((file) => {
       const path = sourcePath(file);
-      return path && localPath(path) && accepts(path) && (yfull ? canMakeYfull(file) : canMakeDfasta(file))
+      return path && localPath(path) && accepts(path) && (yfull ? canMakeYfull(file) : canMakeCfasta(file))
         ? [{ ...file, path }]
         : [];
     })
@@ -92,7 +92,7 @@
   const yfullFixedOptions = new Set(["region", "literal_region", "gene"]);
   const options = useGuidedOptions({
     op,
-    slug: untrack(() => (kind === "yfull" ? "yfull" : "diploid-consensus")),
+    slug: untrack(() => (kind === "yfull" ? "yfull" : "consensus-fasta")),
     enabled: () => optionsOpen,
     drafts: () => drafts,
     curated: () => genomeExportControls(op),
@@ -124,7 +124,7 @@
     acceptsFile={(file: GenomeFile) => {
       const candidate = sourcePath(file);
       return Boolean(
-        candidate && localPath(candidate) && accepts(candidate) && (yfull ? canMakeYfull(file) : canMakeDfasta(file))
+        candidate && localPath(candidate) && accepts(candidate) && (yfull ? canMakeYfull(file) : canMakeCfasta(file))
       );
     }}
     label={sourceLabel}
@@ -190,11 +190,11 @@
     <HelpButton showLabel label={message("next.ui.guided.genomeExport.related-tools")}>
       <ul>
         <li>
-          <a href={relatedTool("diploid-consensus", "consensus/to-gvcf")}>{message("next.personTasks.dfastaToGvcf")}</a>
+          <a href={relatedTool("consensus-fasta", "consensus/to-gvcf")}>{message("next.personTasks.cfastaToGvcf")}</a>
         </li>
         <li><a href={relatedTool("consensus")}>{message("next.data.catalog.consensus-sequence")}</a></li>
-        <li><a href={relatedTool("dfasta-compare")}>{message("next.data.catalog.compare-dfasta")}</a></li>
-        <li><a href={relatedTool("dfasta-phase")}>{message("next.data.catalog.trio-phase-dfasta")}</a></li>
+        <li><a href={relatedTool("cfasta-compare")}>{message("next.data.catalog.compare-cfasta")}</a></li>
+        <li><a href={relatedTool("cfasta-phase")}>{message("next.data.catalog.trio-phase-cfasta")}</a></li>
       </ul>
     </HelpButton>
   {/if}

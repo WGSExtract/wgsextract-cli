@@ -24,15 +24,72 @@ export function renderGeneDocument(doc: GeneDocument, text: GeneText, transcript
       ${renderVariants(doc, filter, text)}`;
 }
 
+function fixActionLabel(notice: GeneNotice): string | undefined {
+    if (notice.code === "vcf_missing" && notice.command) {
+        return "Generate VCF & reload";
+    }
+    if (notice.code === "annotation_missing") {
+        switch (notice.annotation) {
+            case "consequence": return "Annotate consequences & reload";
+            case "clinvar": return "Add ClinVar & reload";
+            case "gnomad": return "Add gnomAD & reload";
+            case "acmg": return "Add ACMG & reload";
+        }
+    }
+    return undefined;
+}
+
+function fixActionEstimateMinutes(notice: GeneNotice): number {
+    if (notice.code === "vcf_missing" && notice.command) return 68;
+    if (notice.code === "annotation_missing") {
+        switch (notice.annotation) {
+            case "consequence": return 20;
+            case "clinvar": return 2;
+            case "gnomad": return 15;
+            case "acmg": return 5;
+        }
+    }
+    return 0;
+}
+
+function renderDurationWarning(minutes: number): string {
+    if (minutes <= 10) return "";
+    const hours = Math.floor(minutes / 60);
+    const rem = minutes % 60;
+    const label = hours > 0
+        ? (rem > 0 ? `${hours} h ${rem} min` : `${hours} h`)
+        : `${minutes} min`;
+    const tip = `Estimated time on a whole genome: about ${label}`;
+    return ` <span class="action-estimate" role="img" title="${escapeAttribute(tip)}" aria-label="${escapeAttribute(tip)}">🕒 <span>≈ ${escapeHTML(label)}</span></span>`;
+}
+
 function renderNotices(notices: GeneNotice[], text: GeneText): string {
     if (!notices.length) return "";
+    const missingAnnotations: string[] = [];
+    let needVcf = false;
+    let totalMinutes = 0;
     const items = notices.map((notice) => {
         const key = notice.annotation ? `notice.${notice.code}.${notice.annotation}` : `notice.${notice.code}`;
+        const fixLabel = fixActionLabel(notice);
+        if (fixLabel) {
+            const est = fixActionEstimateMinutes(notice);
+            totalMinutes += est;
+            if (notice.code === "vcf_missing") needVcf = true;
+            if (notice.code === "annotation_missing" && notice.annotation) missingAnnotations.push(notice.annotation);
+            const tip = notice.command ? ` title="${escapeAttribute(notice.command)}"` : "";
+            const ann = notice.annotation ? ` data-fix-annotation="${escapeAttribute(notice.annotation)}"` : "";
+            return `<li>${escapeHTML(text(key))} <button type="button" class="action-button secondary compact" data-gene-fix data-fix-code="${escapeAttribute(notice.code)}"${ann}${tip}>${escapeHTML(fixLabel)}</button>${renderDurationWarning(est)}</li>`;
+        }
         const command = notice.command ? `<code dir="ltr">${escapeHTML(notice.command)}</code>` : "";
         const then = notice.annotation && notice.command ? ` ${escapeHTML(text("noticeThen"))}` : "";
         return `<li>${escapeHTML(text(key))} ${command}${then}</li>`;
     }).join("");
-    return `<section class="gene-notices" aria-labelledby="gene-notices-title"><h3 id="gene-notices-title">${escapeHTML(text("noticesTitle"))}</h3><ul>${items}</ul></section>`;
+    const actionableCount = (needVcf ? 1 : 0) + missingAnnotations.length;
+    const addAllButton = actionableCount >= 2
+        ? `<div class="gene-fix-all"><button type="button" class="action-button primary compact" data-gene-fix data-fix-code="all_missing" data-fix-annotations="${escapeAttribute(missingAnnotations.join(","))}" data-fix-need-vcf="${needVcf ? "true" : "false"}" title="${escapeAttribute("Chains all missing VCF annotation steps into a single combined annotated VCF file, then reloads this gene.")}">Add all missing data &amp; reload</button>${renderDurationWarning(totalMinutes)}</div>`
+        : "";
+    const noticesTooltip = "Runs the same VCF calling and annotation steps you can run directly in the VCF / gVCF section, then reloads this gene using the newly generated VCF.";
+    return `<section class="gene-notices" aria-labelledby="gene-notices-title"><h3 id="gene-notices-title" title="${escapeAttribute(noticesTooltip)}">${escapeHTML(text("noticesTitle"))} <span class="tooltip-icon" aria-hidden="true">ⓘ</span></h3><ul>${items}</ul>${addAllButton}</section>`;
 }
 
 function renderTranscripts(doc: GeneDocument, transcript: GeneTranscript | undefined, selected: number, text: GeneText): string {

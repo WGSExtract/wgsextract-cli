@@ -163,7 +163,7 @@ test(
         ]);
         await page.getByRole("button", { name: "Back to the gene page" }).click();
 
-        const review = page.getByRole("button", { name: /gene\.iobio licence/ });
+        const review = page.getByRole("button", { name: /Open external gene\.iobio site/ });
         const dialog = page.getByRole("dialog");
         await review.click();
         await dialog.getByText(/Frameshift Genomics/).waitFor();

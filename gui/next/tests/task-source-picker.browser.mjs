@@ -84,10 +84,10 @@ const fixtureLibrary = {
   ],
   unassigned: [
     {
-      id: "orphan-dfasta",
-      name: "unassigned_t2t.dfna.gz",
-      path: "/data/unassigned_t2t.dfna.gz",
-      tag: "dFASTA",
+      id: "orphan-cfasta",
+      name: "unassigned_t2t.cfa.gz",
+      path: "/data/unassigned_t2t.cfa.gz",
+      tag: "cFASTA",
       build: "t2t",
       size_gb: 0.9,
       status: "ready",
@@ -253,13 +253,13 @@ test(
     // 3. Switching from person -> unassigned A -> unassigned B updates the canonical URL and survives reload.
     await sourceRegion.getByRole("button", { name: "Change person or file…" }).click();
     await dialog.waitFor();
-    await dialog.getByRole("button", { name: /unassigned_t2t\.dfna\.gz/ }).click();
+    await dialog.getByRole("button", { name: /unassigned_t2t\.cfa\.gz/ }).click();
     await page.waitForURL(
-      new RegExp(`/next/task/microarray/unassigned/unassigned-t2t-dfna-gz-${slugFor("orphan-dfasta")}`)
+      new RegExp(`/next/task/microarray/unassigned/unassigned-t2t-cfa-gz-${slugFor("orphan-cfasta")}`)
     );
     assert.equal(
       await sourceRegion.getByRole("textbox", { name: "Made from" }).inputValue(),
-      "/data/unassigned_t2t.dfna.gz"
+      "/data/unassigned_t2t.cfa.gz"
     );
 
     await sourceRegion.getByRole("button", { name: "Choose from Library…" }).click();
@@ -336,7 +336,7 @@ test(
     assert.equal(await page.getByRole("button", { name: /From Library.*Scoring file/ }).count(), 0);
     await page.getByText("Curated trait", { exact: true }).click();
 
-    // Header picker strictly uses active op primary formats (VCF/dFASTA) and NEVER offers FASTQ.
+    // Header picker strictly uses active op primary formats (VCF/cFASTA) and NEVER offers FASTQ.
     await page.getByRole("button", { name: "Change person or file…" }).click();
     const headerDialog = page.getByRole("dialog", { name: "Choose a person and file" });
     await headerDialog.waitFor();

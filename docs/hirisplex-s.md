@@ -18,7 +18,7 @@ wgsextract report hirisplex-s --input microarray.txt.gz --build GRCh37
 
 The export reads one local BAM or CRAM (with its index and matching indexed
 reference FASTA), VCF/BCF (select a sample with `--sample` for a multi-sample
-file), indexed [diploid FASTA](diploid-consensus-fasta.md) (`.dfna`, or BGZF with
+file), indexed [consensus FASTA](consensus-fasta.md) (`.cfa`, or BGZF with
 `.fai` and `.gzi`), or supported [microarray file](microarray.md) (plain text,
 gzip, or ZIP). Coordinates are supported on GRCh37, GRCh38 and T2T CHM13 v2.0
 primary autosomes, with or without the `chr` prefix. Use `--build` if the input
@@ -42,7 +42,7 @@ allele counts (`0`, `1`, `2`) or `NA`. The results list markers that are
 missing/unusable and those with low coverage separately; both are `NA` in the
 CSV. A BAM/CRAM or a VCF with usable sample depth at the site uses a default
 minimum of 10 reads (`--min-dp` overrides it). A VCF record without depth, a
-microarray file, or a diploid FASTA cannot be checked for low coverage.
+microarray file, or a consensus FASTA cannot be checked for low coverage.
 BAM/CRAM calls also require genotype quality of at least 20. The exporter
 uses the gap in genotype likelihoods (`PL`) for reference calls where
 bcftools does not emit `GQ`. The caller caps depth at 250 per input;

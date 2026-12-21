@@ -79,7 +79,7 @@ test(
     await page.getByRole("dialog", { name: "What changes when you convert?", exact: true }).waitFor();
     await page.keyboard.press("Escape");
 
-    await page.goto(`${url}/next/task/dfasta`);
+    await page.goto(`${url}/next/task/cfasta`);
     const relatedHelp = page.getByRole("button", { name: "Related tools", exact: true });
     assert.equal(await relatedHelp.innerText(), "Related tools");
     for (const theme of ["light", "dark"]) {

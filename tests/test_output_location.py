@@ -79,6 +79,19 @@ def test_writing_a_primary_kind_into_the_lab_folder_warns(tmp_path):
         primary_overwrite_warning(lab / "WGSEv6" / "x.vcf", [bam], lab / "WGSEv6")
         is None
     )
+    # Writing into WGSEv6/ (or a subfolder of it) is never a lab folder, even
+    # when the input itself came from WGSEv6/ and --outdir wasn't explicitly passed.
+    gen_gvcf = lab / "WGSEv6" / "HG002.g.vcf.gz"
+    assert (
+        primary_overwrite_warning(lab / "WGSEv6" / "HG002.cfa.gz", [gen_gvcf], None)
+        is None
+    )
+    assert (
+        primary_overwrite_warning(
+            lab / "WGSEv6" / "sub" / "HG002.cfa.gz", [gen_gvcf], None
+        )
+        is None
+    )
     assert primary_overwrite_warning(lab / "HG002.vcf.gz", [bam], lab) is None
 
 

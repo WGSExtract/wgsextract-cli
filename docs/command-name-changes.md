@@ -231,7 +231,7 @@ the invocations below or the public API.
 | `fastq restore` | `reads restore` |  |
 | `fastq merge` | `reads merge` |  |
 | `fastq split` | `reads split` |  |
-| `raw to-fasta` | `consensus dfasta` |  |
+| `raw to-fasta` | `consensus cfasta` |  |
 | `raw from-fasta` | `consensus to-gvcf` |  |
 | `cohort summarize` | `cohort summarize` | Unchanged. |
 | `cohort export-beacon` | `cohort export-beacon` | Unchanged. |
@@ -265,6 +265,7 @@ the invocations below or the public API.
 
 | Old command | Current invocation | Notes |
 | --- | --- | --- |
+| `consensus dfasta` | `consensus cfasta` |  |
 | `extract hirisplex-s` | `report hirisplex-s` |  |
 | `mygenomes migrate` | `library migrate` |  |
 | `raw compare` | `consensus compare` |  |

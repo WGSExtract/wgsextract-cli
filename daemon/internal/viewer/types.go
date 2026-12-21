@@ -26,9 +26,10 @@ var (
 	locusRe      = regexp.MustCompile(`^([A-Za-z0-9_.-]+):([\d,]+)-([\d,]+)$`)
 	geneSymbolRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./-]{0,63}$`)
 	rsidQueryRe  = regexp.MustCompile(`(?i)^rs(\d+)$`)
-	viewerTrkRe  = regexp.MustCompile(`(?i)\.(bam|cram|(g\.?vcf|vcf)\.(gz|bgz))$`)
+	viewerTrkRe  = regexp.MustCompile(`(?i)\.(bam|cram|(g\.?vcf|vcf)\.(gz|bgz)|(cfa|bfa)(\.(gz|bgz))?)$`)
 	bamOrCramRe  = regexp.MustCompile(`(?i)\.(bam|cram)$`)
 	vcfBgzipRe   = regexp.MustCompile(`(?i)\.(g\.?vcf|vcf)\.(gz|bgz)$`)
+	cfastaFileRe = regexp.MustCompile(`(?i)\.(cfa|bfa)(\.(gz|bgz))?$`)
 	fastaFileRe  = regexp.MustCompile(`(?i)\.(fa|fasta|fna)(\.gz)?$`)
 )
 
@@ -59,16 +60,17 @@ type Reference struct {
 	WholeGenomeView    bool              `json:"wholeGenomeView"`
 }
 
-// Track describes a single alignment, variant, annotation, or wig track in a viewer session.
+// Track describes a single alignment, variant, annotation, wig, or cfasta track in a viewer session.
 type Track struct {
-	Name             string            `json:"name"`
-	Type             string            `json:"type"`
-	Format           string            `json:"format"`
-	URL              string            `json:"url"`
-	IndexURL         string            `json:"indexURL,omitempty"`
-	Headers          map[string]string `json:"headers,omitempty"`
-	Indexed          bool              `json:"indexed"`
-	ReferenceLengths map[string]int64  `json:"referenceLengths,omitempty"`
+	Name               string            `json:"name"`
+	Type               string            `json:"type"`
+	Format             string            `json:"format"`
+	URL                string            `json:"url"`
+	IndexURL           string            `json:"indexURL,omitempty"`
+	CompressedIndexURL string            `json:"compressedIndexURL,omitempty"`
+	Headers            map[string]string `json:"headers,omitempty"`
+	Indexed            bool              `json:"indexed"`
+	ReferenceLengths   map[string]int64  `json:"referenceLengths,omitempty"`
 }
 
 // TranscriptNotice reports why installed transcript models are unavailable.

@@ -25,7 +25,7 @@ for (const width of [1512, 390]) {
               name: "Alex Example",
               note,
               first_tested: "2020",
-              files: ["BAM", "VCF", "RAW", "FASTQ", "dFASTA", "hFASTA"].map((tag, index) => ({
+              files: ["BAM", "VCF", "RAW", "FASTQ", "cFASTA", "hFASTA"].map((tag, index) => ({
                 id: `annotation-heading-file-${index}`,
                 name: `example-${index}.${tag.toLowerCase()}`,
                 tag,

@@ -10,7 +10,7 @@
   import type { Params } from "../../tools/schema.ts";
   import {
     canLaunchQualityCard,
-    extractDfastaInfoSummary,
+    extractCfastaInfoSummary,
     extractFastqcSummary,
     extractVcfQcSummary,
     latestSavedJobForOp,
@@ -57,7 +57,7 @@
         ? "file-vcf-qc"
         : kind === "hfasta"
           ? "file-hfasta-info"
-          : "file-dfasta-info"
+          : "file-cfasta-info"
   );
   const headingId = $derived(`${sectionId}-heading`);
   const sectionTitle = $derived(
@@ -67,7 +67,7 @@
         ? message("next.fileDetail.vcfQcSection")
         : kind === "hfasta"
           ? message("next.fileDetail.hfastaSection")
-          : message("next.fileDetail.dfastaSection")
+          : message("next.fileDetail.cfastaSection")
   );
   const primaryActionLabel = $derived(
     kind === "fastqc"
@@ -77,7 +77,7 @@
         : message("next.fileOrigin.inspectAction")
   );
   const rerunActionLabel = $derived(
-    kind === "dfasta" || kind === "hfasta"
+    kind === "cfasta" || kind === "hfasta"
       ? message("next.fileOrigin.reinspect")
       : message("next.personCalc.recalculate")
   );
@@ -95,7 +95,7 @@
         ? message("next.fileDetail.vcfQcPrompt")
         : kind === "hfasta"
           ? message("next.fileDetail.hfastaPrompt")
-          : message("next.fileDetail.dfastaPrompt")
+          : message("next.fileDetail.cfastaPrompt")
   );
   const remotePromptText = $derived(
     kind === "fastqc"
@@ -104,7 +104,7 @@
         ? message("next.fileDetail.vcfQcRemotePrompt")
         : kind === "hfasta"
           ? message("next.fileDetail.hfastaRemotePrompt")
-          : message("next.fileDetail.dfastaRemotePrompt")
+          : message("next.fileDetail.cfastaRemotePrompt")
   );
 
   const latestJob = $derived(latestSavedJobForOp(results, op));
@@ -169,27 +169,27 @@
       }
       return { facts: rows, hasReport: summary.hasReport };
     }
-    const summary = extractDfastaInfoSummary(latestJob);
+    const summary = extractCfastaInfoSummary(latestJob);
     if (summary.build) rows.push([message("next.microarrayStats.build"), summary.build]);
     if (summary.contigs !== undefined) {
-      rows.push([message("next.fileDetail.dfastaContigs"), formatNumber(summary.contigs)]);
+      rows.push([message("next.fileDetail.cfastaContigs"), formatNumber(summary.contigs)]);
     }
     if (summary.totalBases !== undefined) {
-      rows.push([message("next.fileDetail.dfastaTotalBases"), formatNumber(summary.totalBases)]);
+      rows.push([message("next.fileDetail.cfastaTotalBases"), formatNumber(summary.totalBases)]);
     }
     if (summary.calledBases !== undefined) {
-      rows.push([message("next.fileDetail.dfastaCalledBases"), formatNumber(summary.calledBases)]);
+      rows.push([message("next.fileDetail.cfastaCalledBases"), formatNumber(summary.calledBases)]);
     }
     if (kind === "hfasta" && summary.unreadBases !== undefined) {
       rows.push([message("next.fileDetail.hfastaUnreadBases"), formatNumber(summary.unreadBases)]);
     }
-    if (kind === "dfasta" && summary.hetSnvs !== undefined) {
-      rows.push([message("next.fileDetail.dfastaHetSnvs"), formatNumber(summary.hetSnvs)]);
+    if (kind === "cfasta" && summary.hetSnvs !== undefined) {
+      rows.push([message("next.fileDetail.cfastaHetSnvs"), formatNumber(summary.hetSnvs)]);
     }
     if (summary.sex) rows.push([message("next.microarrayStats.sex"), summary.sex, true]);
-    if (summary.indexState) rows.push([message("next.fileDetail.dfastaIndexState"), summary.indexState]);
+    if (summary.indexState) rows.push([message("next.fileDetail.cfastaIndexState"), summary.indexState]);
     if (summary.integrityIssues !== undefined && summary.integrityIssues > 0) {
-      rows.push([message("next.fileDetail.dfastaIntegrityIssues"), formatNumber(summary.integrityIssues)]);
+      rows.push([message("next.fileDetail.cfastaIntegrityIssues"), formatNumber(summary.integrityIssues)]);
     }
     return { facts: rows, hasReport: summary.hasReport };
   });

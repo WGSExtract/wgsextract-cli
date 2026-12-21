@@ -30,7 +30,7 @@ SHARED_CLI_HELP = messages.CLI_HELP
 
 
 def _yield_ref_companions(
-    ref: Path | None, input_path: Path, *, dfna_header: bool
+    ref: Path | None, input_path: Path, *, cfa_header: bool
 ) -> Iterator[tuple[str, Path]]:
     """Yield the resolved reference FASTA and its ``.fai``/``.gzi`` companions."""
     resolved: Path | None = None
@@ -38,12 +38,12 @@ def _yield_ref_companions(
         resolved = ref
     else:
         try:
-            if dfna_header:
-                from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
+            if cfa_header:
+                from wgsextract_cli.core.raw._io import resolve_ref_for_cfa
 
                 with online_only.local_reads_only():
                     found = (
-                        resolve_ref_for_dfna(
+                        resolve_ref_for_cfa(
                             ref, os.fspath(input_path), probe=ReferenceProbe()
                         )
                         if read_scope.may_follow(input_path)
@@ -61,7 +61,7 @@ def _yield_ref_companions(
     if resolved is not None:
         ref_p = (
             absolute_path(resolved)
-            if not dfna_header and ".." in resolved.parts
+            if not cfa_header and ".." in resolved.parts
             else resolved
         )
         yield "ref", ref_p
@@ -70,31 +70,49 @@ def _yield_ref_companions(
 
 
 @dataclass(frozen=True, kw_only=True)
-class ConsensusDfastaParams(Params):
-    """Build a coordinate-preserving diploid consensus FASTA (``<stem>.dfna.gz``
-    + ``.fai``/``.gzi``, or ``.dfna`` with ``--no-compress``) from a gVCF/VCF or
-    BAM/CRAM and matching reference FASTA.
+class ConsensusCfastaParams(Params):
+    """Build a coordinate-preserving consensus multi-FASTA
+    (``<stem>.cfa.gz`` + ``.fai``/``.gzi``, ``<stem>.cfa`` with
+    ``--no-compress``, or ``<stem>.bfa`` with ``--binary``) from a gVCF or VCF
+    and its matching reference FASTA.
 
-    Encodes het SNVs as IUPAC (``RYSWKM``), het deletions as ``BDHV``, hom
-    deletions as ``-``, unread sites as ``N``, and insertions via lowercase
-    anchor bases with trailing ``<chrom>_<pos>`` contigs.
+    Encodes heterozygous SNVs with standard IUPAC codes (``RYSWKM``),
+    heterozygous deletions with overloaded tertiary codes (``BDHV`` =
+    ``-A/-C/-G/-T``), homozygous deletions with ``-``, unread / undetermined
+    sites with ``N``, and insertions via lowercase anchor bases (and ``=`` for
+    a lowercase ``-``) paired with trailing ``<chrom>_<pos>`` insertion contigs
+    so every reference chromosome keeps exact 1:1 coordinate concordance.
+    Alphabetic case changes only when an insertion occurs immediately after the
+    base.
+
+    From a BAM/CRAM it first reuses or creates the sample's SNP, InDel and CNV
+    gVCF in the output folder (``<stem>_snp.indel.cnv.g.vcf.gz``, as
+    ``call all --types snp,indel,cnv --reference-evidence gvcf --merge`` writes
+    it), then converts that.
     """
 
-    COMMAND = "consensus dfasta"
+    COMMAND = "consensus cfasta"
 
     input: Path = input_param("Input gVCF/VCF/BCF or BAM/CRAM alignment.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
     output: Path | None = param(
         None,
-        help="Explicit .dfna.gz or .dfna output path.",
+        help="Explicit output path ending in .cfa.gz, .cfa, or .bfa (default: "
+        "<outdir>/<stem>.cfa.gz, .cfa with --no-compress, or .bfa with --binary).",
         path="file",
         writes=True,
     )
     compress: bool = param(
         True,
-        help="BGZF-compress as .dfna.gz with .fai/.gzi (default: on).",
+        help="BGZF-compress the output as .cfa.gz and build .fai/.gzi indexes "
+        "(default: on; use --no-compress for plain .cfa + .fai).",
         action="boolean_optional",
+    )
+    binary: bool = param(
+        False,
+        help="Write binary consensus FASTA (.bfa) with 8-bit base encoding and embedded index.",
+        action="store_true",
     )
     threads: int | None = threads_param()
     sample: str | None = param(
@@ -154,7 +172,7 @@ class ConsensusDfastaParams(Params):
         ):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
-        yield from _yield_ref_companions(self.ref, self.input, dfna_header=False)
+        yield from _yield_ref_companions(self.ref, self.input, cfa_header=False)
 
 
 HAPLOID_TARGETS = ("mt", "y")
@@ -164,12 +182,12 @@ HAPLOID_TARGETS = ("mt", "y")
 class ConsensusHfastaParams(Params):
     """Build a single-contig haploid consensus FASTA (``.hfna.gz`` +
     ``.fai``/``.gzi``) for chrM (``mt``) or chrY (``y``) from a BAM/CRAM,
-    gVCF/VCF/BCF, or ``.dfna`` file, preserving indels without IUPAC ambiguity.
+    gVCF/VCF/BCF, or ``.cfa`` file, preserving indels without IUPAC ambiguity.
     """
 
     COMMAND = "consensus hfasta"
 
-    input: Path = input_param("Input BAM/CRAM, gVCF/VCF/BCF, or .dfna file.")
+    input: Path = input_param("Input BAM/CRAM, gVCF/VCF/BCF, or .cfa file.")
     target: str = param(
         help="Haploid target: mt (chrM) or y (chrY).",
         choices=HAPLOID_TARGETS,
@@ -237,7 +255,7 @@ class ConsensusHfastaParams(Params):
             raise UsageError("--min-gq must be >= 0.")
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        from wgsextract_cli.core.raw.reader import is_dfasta_path
+        from wgsextract_cli.core.raw.reader import is_cfasta_path
 
         for name, path in (
             ("input", self.input),
@@ -249,20 +267,20 @@ class ConsensusHfastaParams(Params):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
         yield from _yield_ref_companions(
-            self.ref, self.input, dfna_header=is_dfasta_path(self.input)
+            self.ref, self.input, cfa_header=is_cfasta_path(self.input)
         )
 
 
 @dataclass(frozen=True, kw_only=True)
 class ConsensusToGvcfParams(Params):
-    """Convert a ``.dfna`` / ``.hfna`` consensus FASTA back into a bgzipped,
+    """Convert a ``.cfa`` / ``.hfna`` consensus FASTA back into a bgzipped,
     tabix-indexed gVCF (``<stem>.g.vcf.gz`` + ``.tbi``).
     """
 
     COMMAND = "consensus to-gvcf"
 
     input: Path = input_param(
-        "Input consensus FASTA (.dfna, .hfna, or .fa, optionally .gz)."
+        "Input consensus FASTA (.cfa, .bfa, .hfna, or .fa, optionally .gz)."
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
@@ -275,7 +293,8 @@ class ConsensusToGvcfParams(Params):
     threads: int | None = threads_param()
     sample: str | None = param(
         None,
-        help="VCF sample name (default: header [name=...] or input stem).",
+        help="Sample name for the VCF genotype column (default: [name=...] "
+        "from the .cfa header, else the input file stem).",
         sample_role="output_label",
     )
     region: str | None = param(
@@ -307,22 +326,24 @@ class ConsensusToGvcfParams(Params):
         ):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
-        yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
+        yield from _yield_ref_companions(self.ref, self.input, cfa_header=True)
 
 
 @dataclass(frozen=True, kw_only=True)
 class ConsensusCompareParams(Params):
-    """Compare two diploid consensus FASTA files (``.dfna`` / ``.dfna.gz``) or
-    compare a ``.dfna`` file against a consumer microarray RAW file.
+    """Compare any two files: two consensus FASTAs (``.cfa`` / ``.bfa``) for
+    GEDMatch-style shared segment matching (>= 1 cM), one cFASTA against a
+    microarray RAW file (projected to the same microarray form), or two
+    microarray RAW files.
     """
 
     COMMAND = "consensus compare"
 
     input: Path = input_param(
-        "First file (.dfna/.dfna.gz, or microarray RAW when --input2 is .dfna)."
+        "First file (.cfa/.cfa.gz/.bfa or consumer microarray RAW)."
     )
     input2: Path = param(
-        help="Second file (.dfna/.dfna.gz or microarray RAW).",
+        help="Second file (.cfa/.cfa.gz/.bfa or consumer microarray RAW).",
         path="file",
     )
     region: str | None = param(
@@ -331,6 +352,11 @@ class ConsensusCompareParams(Params):
         flags=("-r", "--region"),
     )
     ref: Path | None = ref_param()
+    min_cm: float = param(
+        1.0,
+        help="Minimum shared segment length in centiMorgans for cFASTA vs cFASTA comparisons (default: 1.0).",
+        minimum=0.0,
+    )
     max_mismatches: int = param(
         100_000,
         help="Maximum discordant rows in the mismatches TSV (default: 100000).",
@@ -347,6 +373,8 @@ class ConsensusCompareParams(Params):
         super().__post_init__()
         if self.max_mismatches < 0:
             raise UsageError("--max-mismatches must be >= 0.")
+        if self.min_cm < 0:
+            raise UsageError("--min-cm must be >= 0.")
 
     def output_folder(self) -> Path:
         """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""
@@ -374,22 +402,22 @@ class ConsensusCompareParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class ConsensusPhaseParams(Params):
-    """Phase a child's diploid consensus FASTA (``.dfna`` / ``.dfna.gz``) into
+    """Phase a child's consensus FASTA (``.cfa`` / ``.cfa.gz``) into
     maternal and paternal haploid FASTAs (``.hfna.gz``) using one or both parent
-    ``.dfna`` files via Mendelian transmission.
+    ``.cfa`` files via Mendelian transmission.
     """
 
     COMMAND = "consensus phase"
 
-    input: Path = input_param("Child dFASTA (.dfna or .dfna.gz).")
+    input: Path = input_param("Child cFASTA (.cfa or .cfa.gz).")
     mother: Path | None = param(
         None,
-        help="Maternal dFASTA (.dfna or .dfna.gz).",
+        help="Maternal cFASTA (.cfa or .cfa.gz).",
         path="file",
     )
     father: Path | None = param(
         None,
-        help="Paternal dFASTA (.dfna or .dfna.gz).",
+        help="Paternal cFASTA (.cfa or .cfa.gz).",
         path="file",
     )
     region: str | None = param(
@@ -419,7 +447,7 @@ class ConsensusPhaseParams(Params):
         super().__post_init__()
         if self.mother is None and self.father is None:
             raise UsageError(
-                "consensus phase requires at least one parent dFASTA (--mother and/or --father)."
+                "consensus phase requires at least one parent cFASTA (--mother and/or --father)."
             )
 
     def output_folder(self) -> Path:

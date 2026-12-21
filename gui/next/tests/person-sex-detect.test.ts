@@ -36,25 +36,25 @@ function person(files: GenomeFile[], overrides: Partial<Person> = {}): Person {
   };
 }
 
-test("#2730: bestSexDetectionSource prefers indexed BAM/CRAM > microarray RAW > indexed VCF > dFASTA", () => {
-  const dfasta = file({
+test("#2730: bestSexDetectionSource prefers indexed BAM/CRAM > microarray RAW > indexed VCF > cFASTA", () => {
+  const cfasta = file({
     id: "df",
-    name: "byron.dfna.gz",
-    path: "/data/byron/byron.dfna.gz",
-    tag: "dFASTA",
+    name: "byron.cfa.gz",
+    path: "/data/byron/byron.cfa.gz",
+    tag: "cFASTA",
     readiness: { index: "present" },
   });
   const vcf = file({ id: "v", name: "byron.vcf.gz", path: "/data/byron/byron.vcf.gz", tag: "VCF" });
   const raw = file({ id: "r", name: "byron_23andme.txt", path: "/data/byron/byron_23andme.txt", tag: "RAW" });
   const cram = file({ id: "c", name: "byron.cram", path: "/data/byron/byron.cram", tag: "CRAM" });
 
-  assert.equal(bestSexDetectionSource(person([dfasta, vcf, raw, cram]))?.id, "c");
-  assert.equal(bestSexDetectionSource(person([dfasta, vcf, raw]))?.id, "r");
-  assert.equal(bestSexDetectionSource(person([dfasta, vcf]))?.id, "v");
-  assert.equal(bestSexDetectionSource(person([dfasta]))?.id, "df");
+  assert.equal(bestSexDetectionSource(person([cfasta, vcf, raw, cram]))?.id, "c");
+  assert.equal(bestSexDetectionSource(person([cfasta, vcf, raw]))?.id, "r");
+  assert.equal(bestSexDetectionSource(person([cfasta, vcf]))?.id, "v");
+  assert.equal(bestSexDetectionSource(person([cfasta]))?.id, "df");
 });
 
-test("#2730: bestSexDetectionSource requires affirmative index readiness (skipping uBAMs, generated unindexed files, and unindexed compressed dFASTA)", () => {
+test("#2730: bestSexDetectionSource requires affirmative index readiness (skipping uBAMs, generated unindexed files, and unindexed compressed cFASTA)", () => {
   const online = file({ id: "o", status: "online_only" });
   const making = file({ id: "m", status: "being_made" });
   const fastq = file({ id: "fq", name: "r1.fastq.gz", path: "/data/r1.fastq.gz", tag: "FASTQ" });
@@ -105,19 +105,19 @@ test("#2730: bestSexDetectionSource requires affirmative index readiness (skippi
     tag: "CRAM",
     readiness: { index: "present", catalog_reference: "missing" },
   });
-  const unindexedCompressedDfasta = file({
+  const unindexedCompressedCfasta = file({
     id: "ucdf",
-    name: "big.dfna.gz",
-    path: "/data/big.dfna.gz",
-    tag: "dFASTA",
+    name: "big.cfa.gz",
+    path: "/data/big.cfa.gz",
+    tag: "cFASTA",
     size_gb: 0.0005,
     readiness: undefined,
   });
-  const largeUnindexedDfasta = file({
+  const largeUnindexedCfasta = file({
     id: "ludf",
-    name: "big.dfna",
-    path: "/data/big.dfna",
-    tag: "dFASTA",
+    name: "big.cfa",
+    path: "/data/big.cfa",
+    tag: "cFASTA",
     size_gb: 0.05,
     readiness: undefined,
   });
@@ -134,23 +134,23 @@ test("#2730: bestSexDetectionSource requires affirmative index readiness (skippi
         generatedUnindexedVcf,
         plainVcf,
         missingRefCram,
-        unindexedCompressedDfasta,
-        largeUnindexedDfasta,
+        unindexedCompressedCfasta,
+        largeUnindexedCfasta,
       ])
     ),
     undefined
   );
 
-  // Small uncompressed dFASTA (<= 2 MiB) qualifies without an index.
-  const smallUncompressedDfasta = file({
+  // Small uncompressed cFASTA (<= 2 MiB) qualifies without an index.
+  const smallUncompressedCfasta = file({
     id: "sudf",
-    name: "tiny.dfna",
-    path: "/data/tiny.dfna",
-    tag: "dFASTA",
+    name: "tiny.cfa",
+    path: "/data/tiny.cfa",
+    tag: "cFASTA",
     size_gb: 0.001,
     readiness: undefined,
   });
-  assert.equal(bestSexDetectionSource(person([unindexedCompressedDfasta, smallUncompressedDfasta]))?.id, "sudf");
+  assert.equal(bestSexDetectionSource(person([unindexedCompressedCfasta, smallUncompressedCfasta]))?.id, "sudf");
 
   // Generated unindexed BAM or uBAM must NOT outrank a ready microarray RAW file.
   const raw = file({ id: "r", name: "kit.txt", path: "/data/kit.txt", tag: "RAW" });

@@ -29,7 +29,7 @@
     dnaSourcePath,
     filterEnabledFormats,
     hasAadrFormat,
-    isDfasta,
+    isCfasta,
     isVcf,
     microarrayOutputPreview,
     microarrayResourceError,
@@ -385,7 +385,7 @@
             }}
           />
         </div>
-        {#if !isDfasta(input)}
+        {#if !isCfasta(input)}
           <label>
             {message("next.ui.guided.dnaTest.minimum-genotype-quality")}
             <input

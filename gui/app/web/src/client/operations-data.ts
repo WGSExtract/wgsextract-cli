@@ -140,7 +140,18 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     })
         .catch((error) => {
         if (current()) {
-            state.dataSourceErrors.set(key, dataSourceError(error));
+            const diag = dataSourceError(error);
+            if (
+                state.fieldValues.mygenomes_entry
+                && /No My Genomes entry\b/i.test(diag.details)
+            ) {
+                delete state.fieldValues.mygenomes_entry;
+                delete state.fieldValues.mygenomes_entry_name;
+                state.dataSourceErrors.delete(key);
+                state.dataSourcePayloads.delete(key);
+                return;
+            }
+            state.dataSourceErrors.set(key, diag);
         }
     })
         .finally(() => {

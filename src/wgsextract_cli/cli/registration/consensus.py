@@ -5,8 +5,8 @@ import argparse
 from wgsextract_cli.api._cli_args import add_typed_subcommand
 from wgsextract_cli.api._specs.consensus import (
     ConsensusApplyParams,
+    ConsensusCfastaParams,
     ConsensusCompareParams,
-    ConsensusDfastaParams,
     ConsensusHfastaParams,
     ConsensusMtParams,
     ConsensusPhaseParams,
@@ -22,10 +22,10 @@ cmd_mito_fasta = command_handler(
     "wgsextract_cli.commands.consensus.mt", "cmd_mito_fasta"
 )
 cmd_apply = command_handler("wgsextract_cli.commands.consensus.apply", "cmd_to_fasta")
-cmd_dfasta = command_handler("wgsextract_cli.commands.consensus.dfasta", "cmd_to_fasta")
+cmd_cfasta = command_handler("wgsextract_cli.commands.consensus.cfasta", "cmd_to_fasta")
 cmd_hfasta = command_handler("wgsextract_cli.commands.consensus.hfasta", "cmd_hfasta")
 cmd_from_fasta = command_handler(
-    "wgsextract_cli.commands.consensus.dfasta", "cmd_from_fasta"
+    "wgsextract_cli.commands.consensus.cfasta", "cmd_from_fasta"
 )
 cmd_compare = command_handler(
     "wgsextract_cli.commands.consensus.compare", "cmd_compare"
@@ -58,9 +58,9 @@ def register(
     add_typed_subcommand(
         subs,
         base_parser,
-        ConsensusDfastaParams,
-        cmd_dfasta,
-        help_text=CONSENSUS_HELP["cmd_consensus-dfasta"],
+        ConsensusCfastaParams,
+        cmd_cfasta,
+        help_text=CONSENSUS_HELP["cmd_consensus-cfasta"],
     )
     add_typed_subcommand(
         subs,

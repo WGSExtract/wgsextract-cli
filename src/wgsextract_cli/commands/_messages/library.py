@@ -13,6 +13,6 @@ CLI_HELP = {
     "cmd_library-facts": "Show recorded sample facts (sex, sequencing platform, build, depth) and overrides in wgsextract.sample.toml.",
     "cmd_library-facts-set": "Set an override (--sex, --platform) that commands use instead of what they detect: a sex for the whole genome folder, else for --input alone. Commands warn when the reads disagree.",
     "cmd_library-facts-unset": "Remove an override so commands detect that fact again: the folder-wide one and, with --input, that file's own.",
-    "cmd_library-facts-detect-sex": "Detect sample sex quickly from an indexed BAM/CRAM, indexed single-sample VCF, microarray raw file or diploid FASTA without building indexes or overriding declarations.",
+    "cmd_library-facts-detect-sex": "Detect sample sex quickly from an indexed BAM/CRAM, indexed single-sample VCF, microarray raw file or consensus FASTA without building indexes or overriding declarations.",
     "cmd_library-examples": "List or download curated 1000 Genomes example datasets, or manage the small hg19 benchmark test genome.",
 }

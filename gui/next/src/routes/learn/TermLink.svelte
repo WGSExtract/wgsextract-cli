@@ -4,6 +4,7 @@
   import type { Snippet } from "svelte";
   import glossary from "./content/glossary.json";
   import { learnHref } from "./routes.ts";
+  import { learnSite } from "./site-mode.ts";
 
   let {
     term,
@@ -16,6 +17,7 @@
     mode?: "link" | "tooltip";
     children?: Snippet;
   } = $props();
+  const site = learnSite();
   const instanceId = $props.id();
   const tooltipId = `${instanceId}-definition`;
   const definitionText = $derived(definition ?? message(glossary[term].short));
@@ -94,7 +96,7 @@
     if (!pinned && !focused) dismissed = false;
   }}
 >
-  {#if mode === "tooltip"}
+  {#if mode === "tooltip" && !site}
     <button
       type="button"
       class="term-link"
@@ -124,7 +126,8 @@
   {:else}
     <a
       class="term-link"
-      href={learnHref("glossary", term)}
+      href={site ? site.glossaryHref(term) : learnHref("glossary", term)}
+      title={site ? definitionText : undefined}
       aria-describedby={visible ? tooltipId : undefined}
       bind:this={trigger}
       onfocus={() => {

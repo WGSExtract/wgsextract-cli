@@ -36,7 +36,7 @@ from wgsextract_cli.core.microarray.revisions import (
     Detection,
     load_catalogue,
 )
-from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
+from wgsextract_cli.core.raw.consensus_codes import encode_consensus_pair
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.operation_specs import find_spec as find
 
@@ -723,7 +723,7 @@ def mini_panel_ref(tmp_path: Path, _mini_panel_ref_template: Path) -> Path:
         ("", "RW", "NA"),  # AA/GT or AT/GA; neither resolves to the target alleles.
     ],
 )
-def test_dfasta_exports_snvs_and_sequence_defined_insertion(
+def test_cfasta_exports_snvs_and_sequence_defined_insertion(
     tmp_path, mini_panel, modifier, inserted, insertion_dosage
 ):
     panel, reference = mini_panel
@@ -732,11 +732,11 @@ def test_dfasta_exports_snvs_and_sequence_defined_insertion(
         if m.is_insertion:
             sequence[m.grch38 - 1] = "c"
         else:
-            sequence[m.grch38 - 1] = encode_diploid_pair(
+            sequence[m.grch38 - 1] = encode_consensus_pair(
                 m.counted if copies != "0" else m.other,
                 m.counted if copies == "2" else m.other,
             )
-    fasta = tmp_path / "personal-name.dfna"
+    fasta = tmp_path / "personal-name.cfa"
     header = ">chr16 [reference=hg38]\n"
     insertion_header = f">chr16_60{modifier}\n"
     fasta.write_text(

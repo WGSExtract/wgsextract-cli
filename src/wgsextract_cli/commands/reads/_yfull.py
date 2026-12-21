@@ -8,10 +8,9 @@ T2T (the X-transposed region, for one) are left out, as they would be from a
 whole-genome T2T alignment."""
 
 import logging
-import os
 import subprocess
-from os import fspath
 from pathlib import Path
+from typing import Any
 
 from wgsextract_cli.commands._extract_helpers import BaseArgs, derive_output_path
 from wgsextract_cli.core import execution_context
@@ -131,65 +130,399 @@ def y_mt_t2t(
     current_result().add_output(out_bam, "y_mt_t2t_bam")
 
 
-def y_mt_from_dfasta(
+_HAPLOID_CFASTA_TABLE = str.maketrans(
+    {
+        "R": "A",
+        "Y": "C",
+        "S": "C",
+        "W": "A",
+        "K": "G",
+        "M": "A",
+        "B": "A",
+        "D": "C",
+        "H": "G",
+        "V": "T",
+        "r": "a",
+        "y": "c",
+        "s": "c",
+        "w": "a",
+        "k": "g",
+        "m": "a",
+        "b": "a",
+        "d": "c",
+        "h": "g",
+        "v": "t",
+    }
+)
+
+
+def _haploidize_cfasta_seq(seq: str) -> str:
+    """Collapse any diploid IUPAC/hemizygous consensus codes to haploid bases,
+    preserving lowercase insertion-anchor flags (including '=')."""
+    return seq.translate(_HAPLOID_CFASTA_TABLE)
+
+
+def y_mt_from_cfasta(
     input_path: str,
     outdir: str,
     *,
     ref: PathInput | None = None,
     t2t: bool = False,
 ) -> None:
-    """Extract Y and mtDNA from a diploid FASTA (``.dfna.gz``) for yFull:
-    writes ``<stem>_Y_MT[_T2T].vcf.gz`` (indexed) and, when mtDNA is present,
-    ``<stem>_MT.fasta``."""
-    from wgsextract_cli.core.dependency_checks import verify_dependencies
-    from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
-    from wgsextract_cli.core.raw.dfasta_evidence import (
-        extract_dfasta_consensus_fasta,
-        extract_dfasta_region_vcf,
+    """Extract haploid Y (when available with calls) and mtDNA contigs from a
+    consensus FASTA (``.cfa``/``.cfa.gz``/``.bfa``/``.bfa.gz``) into a BGZF
+    ``.cfa.gz`` (indexed with ``.fai`` and ``.gzi``) for yFull."""
+    _ = ref  # Reference FASTA is not required when subsetting a cFASTA.
+    from wgsextract_cli.commands.consensus.cfasta import (
+        _bgzip_text_writer,
+        _strip_raw_suffixes,
     )
-    from wgsextract_cli.core.raw.reader import DiploidFastaReader
+    from wgsextract_cli.core.atomic_output import publish_output_set
+    from wgsextract_cli.core.dependency_checks import verify_dependencies
+    from wgsextract_cli.core.raw._io import write_wrapped_sequence
+    from wgsextract_cli.core.raw.consensus_codes import (
+        CONSENSUS_FASTA_FORMAT_VERSION,
+        decode_insertion_seq,
+        format_insertion_header,
+        format_ref_header,
+        strip_insertion_flag,
+    )
+    from wgsextract_cli.core.raw.reader import ConsensusFastaReader
+    from wgsextract_cli.core.utils import get_resource_threads, run_command
     from wgsextract_cli.core.variant_files import match_chromosome_name
     from wgsextract_cli.core.y_contigs import primary_y
 
-    verify_dependencies(["bcftools", "samtools"])
-    Path(outdir).mkdir(parents=True, exist_ok=True)
-    with DiploidFastaReader(input_path) as reader:
-        if reader.main_contigs:
-            lengths = {
-                name: entry.length for name, entry in reader.main_contigs.items()
-            }
-        else:
-            lengths = {
-                header.name: len(seq) for header, seq, _ins in reader.iter_contigs()
-            }
+    verify_dependencies(["bgzip", "samtools"])
+    out_dir = Path(outdir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with ConsensusFastaReader(input_path) as reader:
+        lengths = dict(reader.known_contig_lengths)
+        first_meta = dict(reader.metadata)
         contigs = list(lengths)
+        scanned: list[tuple[Any, str, dict[int, Any]]] = []
+        if not contigs:
+            for header, seq, ins_map in reader.iter_contigs():
+                lengths[header.name] = len(seq)
+                scanned.append((header, seq, dict(ins_map)))
+            contigs = list(lengths)
+
         build = build_from_chr1_length(lengths)
-    y_contig = primary_y(contigs)
-    mt_contig = match_chromosome_name("MT", contigs)
-    y_contigs = [y_contig] if y_contig else []
-    mt_contigs = [mt_contig] if mt_contig else []
-    selected = [*y_contigs, *mt_contigs]
-    if not selected:
+        y_contig = primary_y(contigs)
+        mt_contig = match_chromosome_name("MT", contigs)
+        wanted = [c for c in (y_contig, mt_contig) if c]
+        if not wanted:
+            raise WGSExtractError(
+                f"{input_path} has no Y or mitochondrial contigs (chrY/Y, chrM/MT)."
+            )
+
+        selected_data: list[tuple[str, dict[str, str], str, list[tuple[int, str]]]] = []
+        wanted_set = set(wanted)
+        if scanned:
+            contig_records = [
+                (hdr, seq, ins_map)
+                for hdr, seq, ins_map in scanned
+                if hdr.name in wanted_set
+            ]
+        elif reader.indexed:
+            contig_records = []
+            for name in wanted:
+                entry = reader.main_contigs[name]
+                hdr = reader.fetch_header_for_entry(entry)
+                seq = reader.fetch_raw_slice(entry, 0, entry.length)
+                ins_positions = sorted(
+                    pos1 for chrom_k, pos1 in reader.insertion_index if chrom_k == name
+                )
+                fetched_ins: dict[int, Any] = {}
+                for pos1 in ins_positions:
+                    ins = reader.fetch_insertion(name, pos1)
+                    if ins is not None:
+                        fetched_ins[pos1] = ins
+                contig_records.append((hdr, seq, fetched_ins))
+        else:
+            contig_records = [
+                (hdr, seq, dict(ins_map))
+                for hdr, seq, ins_map in reader.iter_contigs()
+                if hdr.name in wanted_set
+            ]
+
+        for hdr, raw_seq, ins_map in contig_records:
+            # Omit Y if it is present in the header but has no called bases (e.g. female sample).
+            if hdr.name == y_contig and not any(ch not in ("N", "n") for ch in raw_seq):
+                logging.info(
+                    "Omitting %s from yFull cFASTA because it has no called bases.",
+                    hdr.name,
+                )
+                continue
+            hap_seq = _haploidize_cfasta_seq(raw_seq)
+            hap_ins: list[tuple[int, str]] = []
+            seq_chars: list[str] | None = None
+            for pos1, ins in sorted(ins_map.items()):
+                ins1, _ins2 = decode_insertion_seq(ins.seq)
+                if ins1:
+                    hap_ins.append((pos1, ins1))
+                elif 1 <= pos1 <= len(hap_seq):
+                    if seq_chars is None:
+                        seq_chars = list(hap_seq)
+                    seq_chars[pos1 - 1] = strip_insertion_flag(seq_chars[pos1 - 1])
+            if seq_chars is not None:
+                hap_seq = "".join(seq_chars)
+            selected_data.append((hdr.name, dict(hdr.modifiers), hap_seq, hap_ins))
+
+    if not selected_data:
         raise WGSExtractError(
-            f"{input_path} has no Y or mitochondrial contigs (chrY/Y, chrM/MT)."
+            f"{input_path} has no called Y or mitochondrial sequence to export for yFull."
         )
-    ref_arg = Path(os.path.expanduser(fspath(ref))) if ref is not None else None
-    ref_fasta = resolve_ref_for_dfna(ref_arg, input_path)
-    if not ref_fasta or not Path(ref_fasta).is_file():
-        raise UsageError(
-            "Extracting Y and MT variants from a dFASTA requires its matching "
-            "reference genome FASTA installed in Reference Data (or passed via --ref)."
-        )
-    suffix = "_Y_MT_T2T.vcf.gz" if (t2t and build == "t2t") else "_Y_MT.vcf.gz"
-    out_vcf = derive_output_path(input_path, outdir, suffix)
+
+    included_names = [name for name, _mods, _seq, _ins in selected_data]
+    has_y = y_contig in included_names
+    has_mt = mt_contig in included_names
+    tag = "Y_MT" if (has_y and has_mt) else "Y" if has_y else "MT"
+    t2t_tag = "_T2T" if (t2t and build == "t2t") else ""
+    out_cfa = out_dir / f"{_strip_raw_suffixes(input_path)}_{tag}{t2t_tag}.cfa.gz"
+
     logging.info(
-        f"Extracting {', '.join(selected)} variants from dFASTA into {out_vcf}..."
+        "Writing haploid %s consensus FASTA for yFull into %s...",
+        ", ".join(included_names),
+        out_cfa,
     )
-    extract_dfasta_region_vcf(
-        input_path, Path(ref_fasta), selected, out_vcf, haploid=True, verify_md5=True
+    threads = str(get_resource_threads())
+    with scratch_directory(out_dir, prefix=".yfull_cfa_") as stage_dir:
+        staged_cfa = Path(stage_dir) / out_cfa.name
+        all_insertions: list[tuple[str, int, str]] = []
+        base_meta = {k: v for k, v in first_meta.items() if k not in ("LN", "M5") and v}
+        base_meta.setdefault("format", CONSENSUS_FASTA_FORMAT_VERSION)
+        base_meta["assembly_type"] = "haploid"
+        base_meta["ploidy"] = "haploid"
+        with _bgzip_text_writer(staged_cfa, threads) as text_out:
+            for idx, (chrom, mods, hap_seq, hap_ins) in enumerate(selected_data):
+                md5 = mods.get("M5", "")
+                header_line = format_ref_header(
+                    chrom,
+                    len(hap_seq),
+                    md5,
+                    metadata=base_meta if idx == 0 else None,
+                )
+                text_out.write(header_line + "\n")
+                write_wrapped_sequence(text_out, hap_seq)
+                for pos1, ins1 in hap_ins:
+                    all_insertions.append((chrom, pos1, ins1))
+            for chrom, pos1, ins1 in all_insertions:
+                text_out.write(format_insertion_header(chrom, pos1, len(ins1)) + "\n")
+                write_wrapped_sequence(text_out, ins1)
+        run_command(["samtools", "faidx", str(staged_cfa)], capture_output=True)
+        staged_fai = Path(f"{staged_cfa}.fai")
+        staged_gzi = Path(f"{staged_cfa}.gzi")
+        publish_map: dict[Path, Path] = {staged_cfa: out_cfa}
+        if staged_fai.is_file():
+            publish_map[staged_fai] = Path(f"{out_cfa}.fai")
+        if staged_gzi.is_file():
+            publish_map[staged_gzi] = Path(f"{out_cfa}.gzi")
+        publish_output_set(publish_map)
+
+    current_result().add_output(out_cfa, "y_mt_cfasta")
+
+
+def y_mt_from_gvcf(
+    input_path: str,
+    outdir: str,
+    *,
+    ref: PathInput | None = None,
+    t2t: bool = False,
+) -> None:
+    """Build a coordinate-accurate haploid Y (if available with calls) and mtDNA
+    consensus FASTA (``.cfa.gz``, indexed with ``.fai`` and ``.gzi``) from a gVCF
+    for yFull. Uncalled and missing sites are always filled with ``N`` (never the
+    reference base) to preserve exact reference coordinates."""
+    import hashlib
+
+    from wgsextract_cli.commands.consensus.cfasta import (
+        _bgzip_text_writer,
+        _prepare_variant_input,
+        _strip_raw_suffixes,
     )
-    current_result().add_output(out_vcf, "y_mt_vcf")
-    if mt_contigs:
-        out_mt = derive_output_path(input_path, outdir, "_MT.fasta")
-        extract_dfasta_consensus_fasta(input_path, mt_contigs, out_mt)
-        current_result().add_output(out_mt, "mt_fasta")
+    from wgsextract_cli.core.atomic_output import publish_output_set
+    from wgsextract_cli.core.dependency_checks import verify_dependencies
+    from wgsextract_cli.core.raw._io import (
+        default_fasta_metadata,
+        detect_format_tags,
+        fetch_reference_region,
+        format_bcftools_region,
+        query_vcf_records,
+        reference_contig_lengths,
+        write_wrapped_sequence,
+    )
+    from wgsextract_cli.core.raw.consensus_codes import (
+        decode_insertion_seq,
+        format_insertion_header,
+        format_ref_header,
+        strip_insertion_flag,
+    )
+    from wgsextract_cli.core.raw.gvcf_to_fasta import (
+        GvcfToFastaStats,
+        _apply_records_to_contig,
+    )
+    from wgsextract_cli.core.ref_library.assets import input_stem, sequence_signature
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+    from wgsextract_cli.core.utils import get_resource_threads, run_command
+    from wgsextract_cli.core.variant_files import match_chromosome_name
+    from wgsextract_cli.core.vcf_samples import list_samples
+    from wgsextract_cli.core.y_contigs import primary_y
+
+    verify_dependencies(["bcftools", "bgzip", "samtools", "tabix"])
+    out_dir = Path(outdir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    threads = str(get_resource_threads())
+
+    with scratch_directory(out_dir, prefix=".yfull_gvcf_") as stage_dir:
+        stage_path = Path(stage_dir)
+        prepared_vcf = _prepare_variant_input(input_path, stage_path, threads)
+        header = run_command(
+            ["bcftools", "view", "-h", prepared_vcf], capture_output=True
+        ).stdout
+        vcf_lengths = sequence_lengths(header)
+        vcf_contigs = list(vcf_lengths)
+        if not vcf_contigs:
+            # Fallback to indexed contig list when header lacks ##contig lines.
+            idx_out = run_command(
+                ["bcftools", "index", "-s", prepared_vcf], capture_output=True
+            ).stdout
+            vcf_contigs = [
+                line.split("\t")[0] for line in idx_out.splitlines() if line.strip()
+            ]
+        if not vcf_contigs:
+            raise WGSExtractError(f"{input_path} contains no contigs.")
+
+        ref_lib = ReferenceLibrary(
+            ref,
+            md5_sig=sequence_signature(vcf_lengths) if vcf_lengths else None,
+            input_path=input_path,
+            skip_full_search=ref is not None,
+        )
+        ref_fasta = ref_lib.fasta
+        if not ref_fasta or not Path(ref_fasta).is_file():
+            raise UsageError(
+                "Generating a coordinate-accurate Y+MT cFASTA from a gVCF requires "
+                "its matching reference genome FASTA installed in Reference Data "
+                "(or passed via --ref)."
+            )
+
+        ref_lengths = reference_contig_lengths(ref_fasta)
+        ref_contigs = list(ref_lengths)
+        build = build_from_chr1_length(ref_lengths or vcf_lengths)
+
+        y_ref = primary_y(ref_contigs)
+        mt_ref = match_chromosome_name("MT", ref_contigs)
+        ref_to_vcf: dict[str, str] = {}
+        for vc in vcf_contigs:
+            matched = match_chromosome_name(vc, ref_contigs)
+            if matched and matched not in ref_to_vcf:
+                ref_to_vcf[matched] = vc
+
+        wanted_ref = [c for c in (y_ref, mt_ref) if c and c in ref_to_vcf]
+        if not wanted_ref:
+            raise WGSExtractError(
+                f"{input_path} has no Y or mitochondrial contigs (chrY/Y, chrM/MT) "
+                "matching the reference genome."
+            )
+
+        samples = list_samples(prepared_vcf)
+        sample = samples[0] if samples else "SAMPLE"
+        format_tags = detect_format_tags(prepared_vcf)
+        stats = GvcfToFastaStats()
+
+        selected_data: list[tuple[str, str, str, list[tuple[int, str]]]] = []
+        for ref_chrom in wanted_ref:
+            vcf_chrom = ref_to_vcf[ref_chrom]
+            _name, ref_bytes = fetch_reference_region(ref_fasta, ref_chrom)
+            records = query_vcf_records(
+                prepared_vcf,
+                sample,
+                format_tags,
+                region=format_bcftools_region(vcf_chrom),
+            )
+            buf, ins_map = _apply_records_to_contig(
+                ref_chrom,
+                ref_bytes,
+                records,
+                region_start0=0,
+                uncalled="N",
+                include_filtered=False,
+                min_dp=0,
+                min_gq=0,
+                mask_intervals=None,
+                stats=stats,
+            )
+            raw_seq = buf.decode("ascii")
+            if ref_chrom == y_ref and not any(ch not in ("N", "n") for ch in raw_seq):
+                logging.info(
+                    "Omitting %s from yFull cFASTA because it has no called bases.",
+                    ref_chrom,
+                )
+                continue
+            hap_seq = _haploidize_cfasta_seq(raw_seq)
+            hap_ins: list[tuple[int, str]] = []
+            seq_chars: list[str] | None = None
+            for pos1, (ins_seq, _alleles_meta, _anchor_meta) in sorted(ins_map.items()):
+                ins1, _ins2 = decode_insertion_seq(ins_seq)
+                if ins1:
+                    hap_ins.append((pos1, ins1))
+                elif 1 <= pos1 <= len(hap_seq):
+                    if seq_chars is None:
+                        seq_chars = list(hap_seq)
+                    seq_chars[pos1 - 1] = strip_insertion_flag(seq_chars[pos1 - 1])
+            if seq_chars is not None:
+                hap_seq = "".join(seq_chars)
+            md5 = hashlib.md5(ref_bytes).hexdigest()
+            selected_data.append((ref_chrom, md5, hap_seq, hap_ins))
+
+        if not selected_data:
+            raise WGSExtractError(
+                f"{input_path} has no called Y or mitochondrial sequence to export for yFull."
+            )
+
+        included_names = [name for name, _md5, _seq, _ins in selected_data]
+        has_y = y_ref in included_names
+        has_mt = mt_ref in included_names
+        tag = "Y_MT" if (has_y and has_mt) else "Y" if has_y else "MT"
+        t2t_tag = "_T2T" if (t2t and build == "t2t") else ""
+        out_cfa = out_dir / f"{_strip_raw_suffixes(input_path)}_{tag}{t2t_tag}.cfa.gz"
+
+        logging.info(
+            "Writing coordinate-accurate haploid %s consensus FASTA from gVCF into %s...",
+            ", ".join(included_names),
+            out_cfa,
+        )
+        staged_cfa = stage_path / out_cfa.name
+        base_meta = default_fasta_metadata(
+            sample,
+            input_stem(ref_fasta),
+            extra={"assembly_type": "haploid", "ploidy": "haploid", "uncalled": "N"},
+        )
+        all_insertions: list[tuple[str, int, str]] = []
+        with _bgzip_text_writer(staged_cfa, threads) as text_out:
+            for idx, (chrom, md5, hap_seq, hap_ins) in enumerate(selected_data):
+                header_line = format_ref_header(
+                    chrom,
+                    len(hap_seq),
+                    md5,
+                    metadata=base_meta if idx == 0 else None,
+                )
+                text_out.write(header_line + "\n")
+                write_wrapped_sequence(text_out, hap_seq)
+                for pos1, ins1 in hap_ins:
+                    all_insertions.append((chrom, pos1, ins1))
+            for chrom, pos1, ins1 in all_insertions:
+                text_out.write(format_insertion_header(chrom, pos1, len(ins1)) + "\n")
+                write_wrapped_sequence(text_out, ins1)
+        run_command(["samtools", "faidx", str(staged_cfa)], capture_output=True)
+        staged_fai = Path(f"{staged_cfa}.fai")
+        staged_gzi = Path(f"{staged_cfa}.gzi")
+        publish_map: dict[Path, Path] = {staged_cfa: out_cfa}
+        if staged_fai.is_file():
+            publish_map[staged_fai] = Path(f"{out_cfa}.fai")
+        if staged_gzi.is_file():
+            publish_map[staged_gzi] = Path(f"{out_cfa}.gzi")
+        publish_output_set(publish_map)
+
+    current_result().add_output(out_cfa, "y_mt_cfasta")

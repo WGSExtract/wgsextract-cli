@@ -494,7 +494,7 @@ def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(
     rc, _, stderr = run_cli(["inspect", "--input", str(lab / "fake.bam"), "--card"])
     assert rc == 0, stderr
     assert "No result card written" not in stderr
-    card = lab / "WGSEv6" / "fake.bam_inspect.card.html"
+    card = lab / "WGSEv6" / "reports" / "fake.bam_inspect.card.html"
     assert "Avg Read Length" in card.read_text(encoding="utf-8")
     manifest = json.loads(
         (lab / "WGSEv6" / "manifests" / "fake.bam_inspect.manifest.json").read_text(
@@ -580,7 +580,7 @@ def test_server_job_card_stays_inside_the_allowed_folders(tmp_path):
         assert result.manifest_path() is None
         assert (
             result_card.card_path(result, allowed / "WGSEv6")
-            == allowed / "WGSEv6" / "s.bam_inspect.card.html"
+            == allowed / "WGSEv6" / "reports" / "s.bam_inspect.card.html"
         )
 
 

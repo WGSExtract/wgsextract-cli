@@ -1,4 +1,5 @@
 import { normalizeUIMode } from "../../../shared/ui-mode.js";
+import { addAllowedFolder, applyAllowedFolders, removeAllowedFolder } from "./allowed-folders.js";
 import { api } from "./api.js";
 import { installGlobalBundleLoadHandler, loadBundleFromPicker, type Bootstrap } from "./bundle-loading.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
@@ -12,6 +13,7 @@ import { scheduleRender } from "./rerender.js";
 import { confirmSetupProblemReport } from "./setup-report.js";
 import { state } from "./state.js";
 import { applyUIModeTerminalVisibility } from "./terminal-visibility.js";
+import { saveSessionTerminalState } from "./terminal.js";
 import { dismissSetupPrompt, setupPageID } from "./view/setup.js";
 
 export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
@@ -46,6 +48,9 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             dismissSetupPrompt();
         },
         "[data-open-bundle-workspace]": () => openBundleWorkspace(),
+        "[data-allow-folder-add]": async () => { await addAllowedFolder(); },
+        "[data-allow-folder-remove]": async (button) => { await removeAllowedFolder(requiredDataset(button, "allowFolderRemove")); },
+        "[data-allow-folder-apply]": async () => { await applyAllowedFolders(); },
         "[data-load-bundle]": () => loadBundleFromPicker(bootstrap),
         "[data-result-open-setup], [data-open-setup-review]": async (button) => {
             const bundle = captureBundleToken();
@@ -177,6 +182,12 @@ async function switchToNewUI(once: boolean) {
         if ([...runningJobControls.keys()].some((id) => !runIDs.includes(id))) {
             state.uiSwitchError = "busy";
             return;
+        }
+        saveSessionTerminalState();
+        try {
+            sessionStorage.setItem("wgse-from-classic", "1");
+        } catch {
+            // sessionStorage may be unavailable.
         }
         location.replace("/next/");
     } catch {

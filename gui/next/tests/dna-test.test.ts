@@ -11,7 +11,7 @@ import {
   defaultDnaOptions,
   dnaRequest,
   filterEnabledFormats,
-  isDfasta,
+  isCfasta,
   microarrayFormatSpecs,
   microarrayOutputPreview,
   microarrayResourceError,
@@ -167,8 +167,8 @@ test("DNA-test export uses canonical format order and never opts into downloads"
     formats: "all,23andme_v5,23andme_v35",
     call_reasons: false,
   });
-  for (const path of ["/samples/sample.dfna", "/samples/sample.dfna.gz", "/samples/sample.dfna.bgz"]) {
-    assert.equal(isDfasta(path), true, path);
+  for (const path of ["/samples/sample.cfa", "/samples/sample.cfa.gz", "/samples/sample.cfa.bgz"]) {
+    assert.equal(isCfasta(path), true, path);
     assert.equal(acceptsDna(path), true, path);
     assert.deepEqual(
       dnaRequest({ ...options, input: path, quality: 30, depth: 15, sample: "Ignored" }),

@@ -14,7 +14,7 @@ export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
   "lineage/y",
   "lineage/mt",
   "reads/extract",
-  "consensus/dfasta",
+  "consensus/cfasta",
   "microarray/identify",
 ]);
 

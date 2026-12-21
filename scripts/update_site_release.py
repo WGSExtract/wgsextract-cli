@@ -3,11 +3,9 @@
 
 Usage:
   python scripts/update_site_release.py --from-github [--repo OWNER/REPO] [--verify-urls]
-  python scripts/update_site_release.py --version 0.15.0 [--rebuild-gui-site]
+  python scripts/update_site_release.py --version 0.15.0
 
-The CLI site (site_src/index.md, site_src/install.md) and desktop app site
-(gui/site_src/index.md, gui/site_src/docs.md, gui/site_src/wgsextract.md)
-and install guide (docs/installation.md) name the same published version and
+The download page, guides and install guide (docs/installation.md)
 link directly to release notes and platform installers. Before pointing any
 public page at a release, this script checks that the release is published
 (not a draft or prerelease) and that every expected downloadable asset is
@@ -22,7 +20,6 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 import urllib.error
@@ -35,21 +32,15 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.site_source_validation import (  # noqa: E402
-    GUI_VERSION_ANCHOR,
     INSTALL_DOC_VERSION_ANCHOR,
+    PUBLISHED_VERSION_ANCHOR,
+    SITE_FILES,
     published_version_matches,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPO = "WGSExtract/wgsextract-cli"
-CLI_SITE_FILES = ("site_src/index.md", "site_src/install.md")
-GUI_SITE_FILES = (
-    "gui/site_src/index.md",
-    "gui/site_src/docs.md",
-    "gui/site_src/wgsextract.md",
-)
 INSTALL_DOC_FILES = ("docs/installation.md",)
-CLI_VERSION_ANCHOR = re.compile(r"The current release is \[v(\d+\.\d+\.\d+)\]")
 RELEASE_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 HTTP_RETRIES = 2
 HTTP_TIMEOUT_SECONDS = 20
@@ -261,22 +252,19 @@ def update_site_files(
     target_version: str,
     *,
     allow_downgrade: bool = False,
-    rebuild_gui_site: bool = False,
 ) -> list[Path]:
     """Stage public sources, then replace each file with best-effort rollback."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", target_version):
         raise ValueError(f"Expected X.Y.Z version, got {target_version!r}")
 
-    cli_current = _detect_version(root / CLI_SITE_FILES[0], CLI_VERSION_ANCHOR)
-    gui_current = _detect_version(root / GUI_SITE_FILES[1], GUI_VERSION_ANCHOR)
+    current_site = _detect_version(root / SITE_FILES[0], PUBLISHED_VERSION_ANCHOR)
     install_current = _detect_version(
         root / INSTALL_DOC_FILES[0], INSTALL_DOC_VERSION_ANCHOR
     )
 
     changes: dict[Path, str] = {}
     for current, files in (
-        (cli_current, CLI_SITE_FILES),
-        (gui_current, GUI_SITE_FILES),
+        (current_site, SITE_FILES),
         (install_current, INSTALL_DOC_FILES),
     ):
         if current == target_version:
@@ -287,15 +275,6 @@ def update_site_files(
 
     if changes:
         _write_staged_files(changes)
-
-    if rebuild_gui_site and (changes or not (root / "gui/site/index.html").is_file()):
-        build = subprocess.run(
-            [sys.executable, str(root / "gui/scripts/build_site.py")],
-            cwd=root / "gui",
-            check=False,
-        )
-        if build.returncode:
-            raise RuntimeError("gui/scripts/build_site.py failed")
 
     return sorted(changes)
 
@@ -322,11 +301,6 @@ def main(argv: list[str] | None = None) -> int:
         "--pin-to-verified",
         action="store_true",
         help="Allow pinning down if site sources were bumped ahead of published assets.",
-    )
-    parser.add_argument(
-        "--rebuild-gui-site",
-        action="store_true",
-        help="Rebuild committed gui/site/*.html after updating gui/site_src/.",
     )
     parser.add_argument(
         "--no-verify-release",
@@ -385,7 +359,6 @@ def main(argv: list[str] | None = None) -> int:
             ROOT,
             target,
             allow_downgrade=args.pin_to_verified,
-            rebuild_gui_site=args.rebuild_gui_site,
         )
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Could not update site release: {error}", file=sys.stderr)

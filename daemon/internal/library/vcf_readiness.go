@@ -965,7 +965,7 @@ func indexAccessProblem(filePath string, kind FileKind, normAllowedRoots []strin
 		suffixes = []string{".crai"}
 	case KindVCF, KindGVCF:
 		suffixes = []string{".tbi", ".csi"}
-	case KindDFASTA, KindHFASTA:
+	case KindCFASTA, KindHFASTA:
 		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
 			suffixes = []string{".fai", ".gzi"}
 		} else {
@@ -1003,7 +1003,7 @@ func indexAccessProblem(filePath string, kind FileKind, normAllowedRoots []strin
 
 	for _, sfx := range suffixes {
 		var sidecars []string
-		if kind == KindDFASTA || kind == KindHFASTA {
+		if kind == KindCFASTA || kind == KindHFASTA {
 			sidecars = []string{filePath + sfx}
 		} else {
 			sidecars = []string{filePath + sfx, stem + sfx}

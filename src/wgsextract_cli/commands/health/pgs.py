@@ -23,7 +23,7 @@ from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.network_policy import DownloadRequired
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -35,11 +35,11 @@ from wgsextract_cli.policy import (
 
 
 def run_pgs(params: HealthPgsParams) -> None:
-    is_dfasta = is_dfasta_path(params.input)
-    if params.confident_bed and not params.ref and not is_dfasta:
+    is_cfasta = is_cfasta_path(params.input)
+    if params.confident_bed and not params.ref and not is_cfasta:
         raise UsageError("--confident-bed requires an indexed --ref FASTA.")
     tools = [
-        *([] if is_dfasta else ["bcftools"]),
+        *([] if is_cfasta else ["bcftools"]),
         *(["plink2"] if params.plink2_check else []),
     ]
     if tools:
@@ -76,7 +76,7 @@ def run_pgs(params: HealthPgsParams) -> None:
         handles.callback(genotypes.close)
         states = (
             None
-            if is_dfasta
+            if is_cfasta
             else _reference_evidence(params, genotypes, reference, directory)
         )
         projection = _Projection()
@@ -414,8 +414,8 @@ class _Projection:
             vcf_genotypes,
         )
         from wgsextract_cli.core import ancestry as core_ancestry
-        from wgsextract_cli.core.raw.dfasta_ancestry import (
-            extract_dfasta_admixture_dosages,
+        from wgsextract_cli.core.raw.cfasta_ancestry import (
+            extract_cfasta_admixture_dosages,
         )
 
         try:
@@ -427,10 +427,10 @@ class _Projection:
                 raise WGSExtractError(
                     "the ancestry reference isn't the one the PGS reference was built on"
                 )
-            if is_dfasta_path(params.input):
+            if is_cfasta_path(params.input):
                 import numpy as np
 
-                order, dosages, rb, available = extract_dfasta_admixture_dosages(
+                order, dosages, rb, available = extract_cfasta_admixture_dosages(
                     str(params.input),
                     ancestry,
                     build_override="hg38",
@@ -443,7 +443,7 @@ class _Projection:
                     ),
                     build=rb,
                     method=(
-                        "diploid consensus FASTA calls "
+                        "consensus FASTA calls "
                         f"(positions on {ancestry_reference.BUILDS[rb]})"
                     ),
                     sites_available=available,

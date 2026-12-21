@@ -223,7 +223,7 @@ negative, no immediate children were tested, or child evidence is partial or
 conflicting. These descriptions do not implement Clade Finder's separate
 basal check and do not establish that all descendants were tested.
 
-This first version accepts the same BAM/CRAM, dFASTA and VCF/BCF inputs as
+This first version accepts the same BAM/CRAM, cFASTA and VCF/BCF inputs as
 native Yleaf; microarray RAW ingestion and automatic dual-engine agreement
 are not included. There is no reference-tool parity or accuracy claim.
 Anything requiring YSEQ's actual code or data, including product-panel
@@ -297,7 +297,7 @@ wgsextract lineage y-private --input sample.vcf.gz --build t2t
 ```
 
 - **Novel** means the call's alleles are in no installed marker set: on GRCh38
-  (primary) the [YBrowse snapshot](#opt-in-ybrowse-y-snp-calling-grch38-only)
+  (primary) the [YBrowse snapshot](#opt-in-ybrowse-y-snp-calling-grch38-and-grch37-lifted-locally)
   and the `yfull-ybrowse-positions` module of the pinned YFull YTree; on
   T2T-CHM13v2.0 only the YFull positions, since the YBrowse snapshot is GRCh38
   only (`known_markers_partial` warning). A call at a known site with other

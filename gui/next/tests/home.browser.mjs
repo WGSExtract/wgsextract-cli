@@ -4649,9 +4649,9 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
               },
               {
                 id: "7".repeat(64),
-                name: "ada.dfna.gz",
-                location: "/fixture/ada.dfna.gz",
-                kind: "DFASTA",
+                name: "ada.cfa.gz",
+                location: "/fixture/ada.cfa.gz",
+                kind: "CFASTA",
                 size_bytes: 50_000_000,
                 status: "ready",
                 build: "GRCh38",
@@ -4772,9 +4772,9 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
   await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
   await fileRow("ada_R1.fastq.gz").locator('svg[data-wgse-icon="fastq"][aria-hidden="true"]').waitFor();
   // #2780: diploid and haploid consensus must render distinct members of the rail family.
-  await fileRow("ada.dfna.gz").locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
+  await fileRow("ada.cfa.gz").locator('svg[data-wgse-icon="cfasta"][aria-hidden="true"]').waitFor();
   await fileRow("ada_chrM.hfna.gz").locator('svg[data-wgse-icon="hfasta"][aria-hidden="true"]').waitFor();
-  assert.equal(await fileRow("ada_chrM.hfna.gz").locator('svg[data-wgse-icon="dfasta"]').count(), 0);
+  assert.equal(await fileRow("ada_chrM.hfna.gz").locator('svg[data-wgse-icon="cfasta"]').count(), 0);
   await mkdir(output, { recursive: true });
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => {
@@ -4808,9 +4808,9 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
     1
   );
 
-  // VCF-only person renders the dfasta icon for "Generate dFASTA".
+  // VCF-only person renders the cfasta icon for "Generate cFASTA".
   await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
-  await page.locator('.person-options svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
+  await page.locator('.person-options svg[data-wgse-icon="cfasta"][aria-hidden="true"]').waitFor();
 
   // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
   await page.evaluate(() => {

@@ -44,7 +44,7 @@ const (
 	KindGVCF    FileKind = "gVCF"
 	KindFASTQ   FileKind = "FASTQ"
 	KindRAW     FileKind = "RAW"
-	KindDFASTA  FileKind = "dFASTA"
+	KindCFASTA  FileKind = "cFASTA"
 	KindHFASTA  FileKind = "hFASTA"
 	KindUnknown FileKind = "unknown"
 )
@@ -324,7 +324,7 @@ var (
 		"this file type has no quick sex detector":                            "this file type has no quick sex detector",
 		"the file could not be confirmed to describe exactly one sample":      "the file could not be confirmed to describe exactly one sample",
 		"missing recognised chrX/chrY assembly coordinates":                   "missing recognised chrX/chrY assembly coordinates",
-		"reference-filled dFASTA cannot infer sex from callability":           "reference-filled dFASTA cannot infer sex from callability",
+		"reference-filled cFASTA cannot infer sex from callability":           "reference-filled cFASTA cannot infer sex from callability",
 		"the file is online-only; sex was not checked":                        "the file is online-only; sex was not checked",
 		"local sex-chromosome evidence could not be read":                     "local sex-chromosome evidence could not be read",
 		"the input is unavailable for sex screening":                          "the input is unavailable for sex screening",
@@ -701,7 +701,7 @@ var kindOrder = map[FileKind]int{
 	KindFASTQ:   1,
 	KindGVCF:    2,
 	KindVCF:     2,
-	KindDFASTA:  3,
+	KindCFASTA:  3,
 	KindHFASTA:  3,
 	KindRAW:     3,
 	KindUnknown: 4,

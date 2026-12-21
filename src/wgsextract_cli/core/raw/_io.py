@@ -24,8 +24,16 @@ from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
-from .diploid_codes import (
-    DIPLOID_FASTA_FORMAT_VERSION,
+from .bfa import (
+    BFA_MAGIC,
+    decode_bfa_to_ascii,
+    is_bfa_file,
+    is_bfa_magic,
+    iter_bfa_file,
+    peek_bfa_header,
+)
+from .consensus_codes import (
+    CONSENSUS_FASTA_FORMAT_VERSION,
     FastaHeader,
     encode_insertion_pair,
     parse_fasta_header,
@@ -128,14 +136,14 @@ def default_fasta_metadata(
     reference_code: str | None,
     extra: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Build standard GenBank-style header modifiers for the first ``.dfna`` contig."""
+    """Build standard GenBank-style header modifiers for the first ``.cfa`` contig."""
     today = datetime.date.today().strftime("%Y-%b-%d").upper()
     meta: dict[str, str] = {"name": sample_name, "assembly_date": today}
     if reference_code:
         meta["reference"] = reference_code
     meta["assembly_type"] = "diploid"
     meta["organism"] = "Homo sapiens"
-    meta["format"] = DIPLOID_FASTA_FORMAT_VERSION
+    meta["format"] = CONSENSUS_FASTA_FORMAT_VERSION
     if extra:
         for key, value in extra.items():
             if value:
@@ -387,12 +395,14 @@ def _parse_first_header_chunk(chunk: str) -> FastaHeader | None:
     return None
 
 
-def peek_dfna_header(
+def peek_cfa_header(
     fasta_path: str | Path, *, max_bytes: int = 8192, sample: bool = True
 ) -> FastaHeader | None:
-    """Read the first ``>`` header line from a plain or gzipped ``.dfna`` file (bounded)."""
+    """Read the first header from a plain/gzipped ``.cfa`` or ``.bfa`` file (bounded)."""
     if not may_read(fasta_path):
         return None
+    if is_bfa_file(fasta_path, sample=sample):
+        return peek_bfa_header(fasta_path, sample=sample)
     try:
         with open_text_maybe_gz(fasta_path, sample=sample) as handle:
             chunk = handle.read(max_bytes)
@@ -403,17 +413,25 @@ def peek_dfna_header(
     return _parse_first_header_chunk(chunk)
 
 
-def peek_dfna_header_stream(
+def peek_cfa_header_stream(
     stream: BinaryIO, *, max_bytes: int = 8192
 ) -> FastaHeader | None:
-    """Bounded ``peek_dfna_header`` from an already-open binary stream."""
+    """Bounded ``peek_cfa_header`` from an already-open binary stream."""
     try:
         stream.seek(0)
-        magic = stream.read(2)
+        magic = stream.read(4)
         stream.seek(0)
-        if magic == b"\x1f\x8b":
+        if is_bfa_magic(magic):
+            from .bfa import _read_first_header_from_stream
+
+            return _read_first_header_from_stream(stream)
+        if magic[:2] == b"\x1f\x8b":
             with gzip.GzipFile(fileobj=stream, mode="rb") as gz:
                 raw = gz.read(max_bytes)
+            if len(raw) >= 4 and raw[:4] == BFA_MAGIC:
+                from .bfa import _read_first_header_from_stream
+
+                return _read_first_header_from_stream(io.BytesIO(raw))
         else:
             raw = stream.read(max_bytes)
         chunk = raw.decode("utf-8", errors="replace")
@@ -436,16 +454,16 @@ def peek_dfna_header_stream(
     return _parse_first_header_chunk(chunk)
 
 
-def peek_dfna_header_metadata(fasta_path: str | Path) -> dict[str, str]:
-    """Read ``[key=value]`` modifiers from the first ``>`` header of a ``.dfna`` file."""
-    header = peek_dfna_header(fasta_path)
+def peek_cfa_header_metadata(fasta_path: str | Path) -> dict[str, str]:
+    """Read ``[key=value]`` modifiers from the first header of a ``.cfa``/``.bfa`` file."""
+    header = peek_cfa_header(fasta_path)
     return dict(header.modifiers) if header is not None else {}
 
 
-def resolve_ref_for_dfna(
+def resolve_ref_for_cfa(
     ref_arg: Path | None, input_fasta: str, *, probe: ReferenceProbe | None = None
 ) -> str | None:
-    """Resolve ``--ref`` for dFASTA using the header's ``[reference=...]`` when needed."""
+    """Resolve ``--ref`` for cFASTA using the header's ``[reference=...]`` when needed."""
     from wgsextract_cli.core.ref_library.assets import (
         input_stem,
         reference_fasta_candidates,
@@ -455,7 +473,7 @@ def resolve_ref_for_dfna(
 
     if ref_arg is not None and ref_arg.is_file():
         return str(ref_arg)
-    meta = peek_dfna_header_metadata(input_fasta) if Path(input_fasta).is_file() else {}
+    meta = peek_cfa_header_metadata(input_fasta) if Path(input_fasta).is_file() else {}
     ref_code = meta.get("reference", "").strip()
     lib = ReferenceLibrary(ref_arg, None, probe=probe)
     if ref_code and lib.root and Path(lib.root).is_dir():
@@ -486,7 +504,7 @@ def write_gvcf_header(
     out_stream.write("##fileformat=VCFv4.2\n")
     out_stream.write("##source=wgsextract-raw-from-fasta\n")
     out_stream.write(
-        f"##wgseDiploidConsensusFasta=<version={DIPLOID_FASTA_FORMAT_VERSION},"
+        f"##wgseConsensusFasta=<version={CONSENSUS_FASTA_FORMAT_VERSION},"
         f"source={safe_source}>\n"
     )
     out_stream.write("##GVCFBlock0-99=minGQ=0(inclusive),maxGQ=99(exclusive)\n")
@@ -609,6 +627,24 @@ def scan_insertions_and_metadata(
     first_metadata: dict[str, str] = {}
     main_headers: list[FastaHeader] = []
     known_names = set(ref_contig_names)
+
+    if is_bfa_file(fasta_path, sample=sample):
+        for header, seq_bytes in iter_bfa_file(fasta_path, sample=sample):
+            if not first_metadata and not main_headers:
+                first_metadata = dict(header.modifiers)
+            anchor = parse_insertion_anchor(header, known_names)
+            if anchor is not None:
+                seq_str = decode_bfa_to_ascii(seq_bytes).decode("ascii")
+                insertions[anchor] = build_insertion_contig(header, seq_str)
+            else:
+                base_chrom, _, _ = parse_region_spec(
+                    header.name, known_contigs=known_names, strict=False
+                )
+                known_names.add(base_chrom)
+                known_names.add(header.name)
+                main_headers.append(header)
+        return insertions, first_metadata, main_headers
+
     active_ins: tuple[tuple[str, int], FastaHeader] | None = None
     chunks: list[str] = []
 
@@ -650,6 +686,17 @@ def iter_main_sequences(
 ) -> Iterator[tuple[FastaHeader, str]]:
     """Pass 2: yield ``(header, sequence)`` for each non-insertion contig."""
     known_names = set(ref_contig_names)
+    if is_bfa_file(fasta_path, sample=sample):
+        for header, seq_bytes in iter_bfa_file(fasta_path, sample=sample):
+            if parse_insertion_anchor(header, known_names) is None:
+                base_chrom, _, _ = parse_region_spec(
+                    header.name, known_contigs=known_names, strict=False
+                )
+                known_names.add(base_chrom)
+                known_names.add(header.name)
+                yield header, decode_bfa_to_ascii(seq_bytes).decode("ascii")
+        return
+
     current_header: FastaHeader | None = None
     chunks: list[str] = []
 

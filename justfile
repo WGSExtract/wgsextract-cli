@@ -201,7 +201,6 @@ mockups *args:
 mockups *args:
     python mockups/serve.py {{args}}
 
-# Regenerate the app's site into gui/site/ (published at /app/ on Pages)
-[working-directory("gui")]
+# Build the desktop and CLI website into site/.
 gui-site:
-    uv run --locked python scripts/build_site.py
+    pixi run --locked -e dev site-build

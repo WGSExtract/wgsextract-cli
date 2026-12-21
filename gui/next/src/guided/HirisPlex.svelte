@@ -17,7 +17,7 @@
   import { inferFileBuild, matchBuildChoice } from "../tools/source-properties.ts";
   import AllOptions from "./AllOptions.svelte";
   import { readJob } from "./convert-jobs.ts";
-  import { isDfasta } from "./dna-test.ts";
+  import { isCfasta } from "./dna-test.ts";
   import HirisPlexCoverage from "./HirisPlexCoverage.svelte";
   import HirisPlexDisclosure from "./HirisPlexDisclosure.svelte";
   import {
@@ -254,7 +254,7 @@
     manualHref={taskHref(hirisplexTask)}
   >
     {#if variants}<p class="guided-note">{message("next.guided.hirisplex.vcfLimit")}</p>
-    {:else if isDfasta(input)}<p class="guided-note">{message("next.guided.hirisplex.dfastaLimit")}</p>{/if}
+    {:else if isCfasta(input)}<p class="guided-note">{message("next.guided.hirisplex.cfastaLimit")}</p>{/if}
   </SourceField>
 
   <HirisPlexDisclosure />

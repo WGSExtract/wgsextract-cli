@@ -8,7 +8,9 @@ interface ViewerLabels {
     direction: string;
     strings: StringMap;
     inputPath?: string;
+    extraTracks?: string[];
     locus?: string;
+    selectionLabel?: string;
     build?: ViewerBuild;
     session?: ViewerPresentation;
     theme?: "light" | "dark";
@@ -45,7 +47,9 @@ export async function genomeViewerLabels(): Promise<ViewerLabels> {
                 direction: data.direction,
                 strings: Object.fromEntries(Object.entries(data.strings).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
                 ...(typeof data.inputPath === "string" ? { inputPath: data.inputPath } : {}),
+                ...(Array.isArray(data.extraTracks) ? { extraTracks: data.extraTracks.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0) } : {}),
                 ...(typeof data.locus === "string" ? { locus: data.locus } : {}),
+                ...(typeof data.selectionLabel === "string" && data.selectionLabel.trim() ? { selectionLabel: data.selectionLabel.trim() } : {}),
                 ...(isViewerBuild(data.build) ? { build: data.build } : {}),
                 ...(data.session && typeof data.session === "object" ? { session: data.session as ViewerPresentation } : {}),
                 ...(data.theme === "light" || data.theme === "dark" ? { theme: data.theme } : {}),

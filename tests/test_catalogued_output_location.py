@@ -640,11 +640,11 @@ else:
     ("op", "extra_params", "prefix"),
     [
         ("reads/extract", {"region": "ymt"}, "yfull"),
-        ("consensus/dfasta", {}, "dfasta"),
+        ("consensus/cfasta", {}, "cfasta"),
     ],
 )
 @pytest.mark.parametrize("choice", ["default", "settings"])
-def test_guided_yfull_and_dfasta_isolate_per_run_directories(
+def test_guided_yfull_and_cfasta_isolate_per_run_directories(
     op, extra_params, prefix, choice, request: pytest.FixtureRequest
 ):
     server_env: _SharedDaemonEnv = request.getfixturevalue(

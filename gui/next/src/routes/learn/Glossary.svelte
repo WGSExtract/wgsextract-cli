@@ -4,6 +4,7 @@
   import ExternalLink from "./ExternalLink.svelte";
   import glossary from "./content/glossary.json";
   import { learnHref } from "./routes.ts";
+  import { learnSite } from "./site-mode.ts";
   import { text } from "./text.ts";
 
   type Entry = {
@@ -21,6 +22,9 @@
     query = $bindable(""),
   }: { anchor?: string; showReturn: boolean; query?: string } = $props();
   const locale = $derived(activeLocale());
+  // On the website the same entries link to website pages, in the server render and after hydration alike.
+  const site = learnSite();
+  const link = (href: string) => site?.learnLink(href) ?? href;
   const terms = $derived(
     Object.entries<Entry>(glossary)
       .map(([id, entry]) => {
@@ -31,6 +35,7 @@
         const aliases = entry.aliases.map((alias) => message(alias));
         return {
           ...entry,
+          learn: link(entry.learn),
           id,
           term,
           full,
@@ -57,7 +62,7 @@
 <section class="v2-section v2-glossary" id="learn-glossary" tabindex="-1" aria-labelledby="glossary-title">
   <div class="v2-section__head">
     <h2 id="glossary-title">{text.glossary}</h2>
-    {#if showReturn}<a class="v2-link v2-small" href={learnHref()}>{text.backToLessons}</a>{/if}
+    {#if showReturn}<a class="v2-link v2-small" href={link(learnHref())}>{text.backToLessons}</a>{/if}
   </div>
   <p class="v2-muted">
     {message("next.ui.routes.glossary.search-any-acronym-or-term-below")}
@@ -78,7 +83,7 @@
     {#if !query.trim()}
       <nav class="v2-glossary__letters" aria-label={text.letters}>
         {#each letters as { letter, id } (letter)}
-          <a class="v2-link" href={learnHref("glossary", id)}>{letter}</a>
+          <a class="v2-link" href={link(learnHref("glossary", id))}>{letter}</a>
         {/each}
       </nav>
     {/if}
@@ -91,7 +96,7 @@
           aria-labelledby={`term-title-${entry.id}`}
         >
           <h3 id={`term-title-${entry.id}`}>
-            <a class="v2-link" href={learnHref("glossary", entry.id)}>{entry.term}</a>{entry.full
+            <a class="v2-link" href={link(learnHref("glossary", entry.id))}>{entry.term}</a>{entry.full
               ? ` · ${entry.full}`
               : ""}
           </h3>

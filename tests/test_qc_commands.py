@@ -79,7 +79,7 @@ def test_fastp_single_end_writes_to_wgse_beside_its_input(tmp_path):
     out = tmp_path / "WGSEv6"
     assert _names(out / "sample_fp_1.fastq.gz") == NAMES
     assert not (out / "sample_fp_2.fastq.gz").exists()
-    assert (out / "sample_fastp.json").is_file()
+    assert (out / "reports" / "sample_fastp.json").is_file()
 
 
 @needs_tools("fastp")

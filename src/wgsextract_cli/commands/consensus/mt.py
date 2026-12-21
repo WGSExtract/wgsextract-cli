@@ -23,10 +23,10 @@ from wgsextract_cli.core.alignment.publication import (
 )
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
-from wgsextract_cli.core.raw.dfasta_evidence import (
-    extract_dfasta_consensus_fasta,
+from wgsextract_cli.core.raw.cfasta_evidence import (
+    extract_cfasta_consensus_fasta,
 )
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_pipeline,
@@ -39,7 +39,7 @@ from wgsextract_cli.core.warnings import print_warning
 
 def run_mito_fasta(params: ConsensusMtParams) -> None:
     input_path = str(params.input)
-    if is_dfasta_path(input_path):
+    if is_cfasta_path(input_path):
         outdir = str(
             (params.outdir or Path(input_path).expanduser().absolute().parent)
             .expanduser()
@@ -47,7 +47,7 @@ def run_mito_fasta(params: ConsensusMtParams) -> None:
         )
         Path(outdir).mkdir(parents=True, exist_ok=True)
         out_fasta = derive_output_path(input_path, outdir, "_MT.fasta")
-        extract_dfasta_consensus_fasta(input_path, ["chrM"], out_fasta)
+        extract_cfasta_consensus_fasta(input_path, ["chrM"], out_fasta)
         _published(out_fasta, "mt_fasta")
         return
     base = _setup(params, _CALLING_TOOLS)

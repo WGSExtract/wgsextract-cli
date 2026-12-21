@@ -26,7 +26,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.genotype_qc import CHR_Y, warn_low_depth
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import current_result, human_output
@@ -136,10 +136,10 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
 
     input_lower = input_file.lower()
     is_vcf = is_vcf_path(input_file)
-    is_dfasta = is_dfasta_path(input_file)
-    if not is_vcf and not is_dfasta and not input_lower.endswith((".bam", ".cram")):
+    is_cfasta = is_cfasta_path(input_file)
+    if not is_vcf and not is_cfasta and not input_lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
-            "Native Yleaf accepts BAM, CRAM, dFASTA, or single-sample VCF/BCF. "
+            "Native Yleaf accepts BAM, CRAM, cFASTA, or single-sample VCF/BCF. "
             "Align FASTQ with `wgsextract reads align` first."
         )
     lib = resolve_y_lineage_reference(params.input, params.ref)
@@ -177,7 +177,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     if not params.tree_file:
         for tid in tree_ids:
             check_tree_id(tid)
-    tools = [] if is_dfasta else (["samtools", "bcftools"] if is_vcf else ["samtools"])
+    tools = [] if is_cfasta else (["samtools", "bcftools"] if is_vcf else ["samtools"])
     if tools:
         verify_dependencies(tools)
         log_dependency_info(tools)
@@ -189,16 +189,16 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     logging.debug(f"Output directory: {yleaf_outdir}")
 
-    if not is_dfasta:
+    if not is_cfasta:
         lib.verify_fasta()
-    if is_dfasta:
-        with DiploidFastaReader(input_file) as reader:
-            dfasta_build = reader.build
-            dfasta_lengths = reader.known_contig_lengths or None
+    if is_cfasta:
+        with ConsensusFastaReader(input_file) as reader:
+            cfasta_build = reader.build
+            cfasta_lengths = reader.known_contig_lengths or None
         yleaf_build = resolve_build(
             params.build,
-            dfasta_lengths,
-            metadata_build=dfasta_build,
+            cfasta_lengths,
+            metadata_build=cfasta_build,
             allowed=_YLEAF_BUILDS,
             source=Path(input_file).name,
             require=True,
@@ -238,7 +238,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             require=True,
         )
     assert yleaf_build is not None
-    if not is_vcf and not is_dfasta:
+    if not is_vcf and not is_cfasta:
         warn_low_depth(
             input_file,
             {CHR_Y},

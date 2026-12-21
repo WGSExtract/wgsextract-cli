@@ -9,7 +9,7 @@ const rawId = "2".repeat(64);
 const fastqR1Id = "3".repeat(64);
 const fastqR2Id = "4".repeat(64);
 const vcfId = "5".repeat(64);
-const dfastaId = "6".repeat(64);
+const cfastaId = "6".repeat(64);
 const unassignedR1Id = "7".repeat(64);
 const assignedSameFolderR2Id = "8".repeat(64);
 
@@ -18,7 +18,7 @@ const rawPath = "/fixture/mina/mina_23andme_v5.zip";
 const fastqR1Path = "/fixture/mina/mina_R1.fastq.gz";
 const fastqR2Path = "/fixture/mina/mina_R2.fastq.gz";
 const vcfPath = "/fixture/mina/mina.vcf.gz";
-const dfastaPath = "/fixture/mina/mina.dfna.gz";
+const cfastaPath = "/fixture/mina/mina.cfa.gz";
 const unassignedR1Path = "/fixture/shared/stray_R1.fastq.gz";
 const assignedSameFolderR2Path = "/fixture/shared/stray_R2.fastq.gz";
 
@@ -213,7 +213,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
   });
 
   test(
-    "#2751: File Detail pages cover RAW, CRAM (with Y qualifications & unverified-path filtering), paired R1/R2 FASTQ metrics/actions, VCF single progress bar & ts_tv=0, dFASTA, and unassigned isolation",
+    "#2751: File Detail pages cover RAW, CRAM (with Y qualifications & unverified-path filtering), paired R1/R2 FASTQ metrics/actions, VCF single progress bar & ts_tv=0, cFASTA, and unassigned isolation",
     { timeout: 60_000 },
     async () => {
       const cramInfoJobId = "11111111-1111-4111-8111-111111111111";
@@ -398,10 +398,10 @@ describe("file-detail-page", { concurrency: 2 }, () => {
               caller: "DeepVariant 1.6",
             },
             {
-              id: dfastaId,
-              name: "mina.dfna.gz",
-              location: dfastaPath,
-              kind: "dFASTA",
+              id: cfastaId,
+              name: "mina.cfa.gz",
+              location: cfastaPath,
+              kind: "cFASTA",
               size_bytes: 950_000_000,
               status: "ready",
               build: "GRCh38",
@@ -514,11 +514,11 @@ describe("file-detail-page", { concurrency: 2 }, () => {
               };
               jobs = [
                 ...jobs,
-                { id, op, status: "succeeded", created: finished, finished, inputs: { paths: [dfastaPath] } },
+                { id, op, status: "succeeded", created: finished, finished, inputs: { paths: [cfastaPath] } },
               ];
               saved = [
                 ...saved,
-                { source: dfastaPath, summary: { id, op, status: "succeeded", finished }, result: res },
+                { source: cfastaPath, summary: { id, op, status: "succeeded", finished }, result: res },
               ];
               return { status: 202, json: { id, op, status: "succeeded" } };
             }
@@ -648,19 +648,19 @@ describe("file-detail-page", { concurrency: 2 }, () => {
           await vcfCard.getByText("0.00", { exact: true }).waitFor(); // locator-guard: dynamic — fixture ts_tv=0
           await vcfCard.getByRole("link", { name: "View saved result", exact: true }).waitFor();
 
-          // 6. Click dFASTA filename -> shows Diploid FASTA details (inspect) action!
+          // 6. Click cFASTA filename -> shows Consensus FASTA details (inspect) action!
           await page.locator("a.top-back").click();
-          await page.locator("a.file-title-link", { hasText: "mina.dfna.gz" }).click();
-          await page.getByRole("heading", { level: 1, name: "mina.dfna.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture dFASTA filename
-          const dfastaCard = page.locator("#file-dfasta-info");
+          await page.locator("a.file-title-link", { hasText: "mina.cfa.gz" }).click();
+          await page.getByRole("heading", { level: 1, name: "mina.cfa.gz", exact: true }).waitFor(); // locator-guard: dynamic — fixture cFASTA filename
+          const cfastaCard = page.locator("#file-cfasta-info");
           await waitForPostResponse(page, url, "/v1/ops/inspect", () =>
-            dfastaCard.getByRole("button", { name: "Inspect file", exact: true }).click()
+            cfastaCard.getByRole("button", { name: "Inspect file", exact: true }).click()
           );
-          const dfastaStart = started.find((entry) => entry.op === "inspect");
-          assert.ok(dfastaStart, "Expected inspect POST");
-          assert.deepEqual(dfastaStart.body, { input: dfastaPath, detailed: false });
-          await dfastaCard.getByText("25", { exact: true }).waitFor(); // locator-guard: dynamic — fixture contig count
-          await dfastaCard.getByText("Female", { exact: true }).waitFor(); // locator-guard: dynamic — fixture sex
+          const cfastaStart = started.find((entry) => entry.op === "inspect");
+          assert.ok(cfastaStart, "Expected inspect POST");
+          assert.deepEqual(cfastaStart.body, { input: cfastaPath, detailed: false });
+          await cfastaCard.getByText("25", { exact: true }).waitFor(); // locator-guard: dynamic — fixture contig count
+          await cfastaCard.getByText("Female", { exact: true }).waitFor(); // locator-guard: dynamic — fixture sex
 
           // 7. Unassigned R1 from Library opens /next/files/<slug>, NEVER pairs with assigned R2 in the same folder!
           await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });

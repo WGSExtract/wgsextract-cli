@@ -1058,7 +1058,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
             await page.getByLabel("Gene symbol").fill("BRCA1");
             await page.getByRole("button", { name: "Show gene", exact: true }).click();
             await page.getByRole("heading", { name: /BRCA1 on hg38/ }).waitFor();
-            const iobioBtn = page.getByRole("button", { name: /gene\.iobio licence/ });
+            const iobioBtn = page.getByRole("button", { name: /Open external gene\.iobio site/ });
             assert.equal(await iobioBtn.isDisabled(), true);
             await page.getByText("Unavailable for commercial use.").waitFor();
             await page.getByRole("button", { name: "https://gene.iobio.io/" }).waitFor(); // locator-guard: dynamic — policy licence URL
@@ -1118,7 +1118,10 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
             await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: "Tasks" }).click();
             await page.getByRole("link", { name: /Look up a gene or variant/ }).click();
             await page.getByRole("heading", { name: /BRCA1 on hg38/ }).waitFor();
-            assert.equal(await page.getByRole("button", { name: /gene\.iobio licence/ }).isDisabled(), false);
+            assert.equal(
+              await page.getByRole("button", { name: /Open external gene\.iobio site/ }).isDisabled(),
+              false
+            );
             assert.deepEqual(outbound, []);
           }
         ),

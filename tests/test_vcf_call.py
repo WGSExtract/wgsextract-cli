@@ -692,7 +692,7 @@ def test_vcf_merge_joins_callers_vcfs_under_the_first_sample(tmp_path):
     assert rc == 0, stderr
     document = json.loads(stdout)
     output = next(o for o in document["outputs"] if o["role"] == "merged_variants")
-    assert Path(output["path"]).name == "snps_merged.vcf.gz"
+    assert Path(output["path"]).name == "snps_sv.vcf.gz"
     assert _query(output["path"], "%POS\t%ALT[\t%GT]\n") == [
         "100\tG\t0/1",
         "300\t<DEL>\t0/1",

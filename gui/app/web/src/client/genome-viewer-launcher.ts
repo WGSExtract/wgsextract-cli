@@ -3,7 +3,9 @@ import type { LibraryViewerResult, RsidLookupResult } from "./genome-viewer-libr
 import { api } from "./api.js";
 import { isViewerBuild } from "../../../shared/viewer-rows.js";
 import { postViewerRemote, type RemoteViewerResult } from "./genome-viewer-remote.js";
+import { clearDataSourceCache } from "./operations-data.js";
 import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert } from "./operations-state.js";
+import { scheduleRender } from "./rerender.js";
 
 let pane: HTMLElement | undefined;
 let closeOpenViewer: ((restoreFocus?: boolean) => void) | undefined;
@@ -16,8 +18,8 @@ export function closeGenomeViewer() {
  * A sibling of #app survives command-output renders without unloading either document or its streams.
  * `host` is the page the viewer covers and returns to: #app, or the gene page.
  */
-export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLElement, inputPath = "", locus = "", options: { build?: string; host?: HTMLElement; backLabel?: string } = {}) {
-    const { build = "", host, backLabel } = options;
+export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLElement, inputPath = "", locus = "", options: { build?: string; host?: HTMLElement; backLabel?: string; extraTracks?: string[]; selectionLabel?: string } = {}) {
+    const { build = "", host, backLabel, extraTracks = [], selectionLabel = "" } = options;
     const bundle = captureBundleToken();
     if (pane || !isBundleTokenCurrent(bundle)) {
         return;
@@ -88,8 +90,10 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
                 direction: labels.layoutDirection ?? "ltr",
                 strings: labels.viewerStrings ?? {},
                 inputPath,
+                extraTracks,
                 locus,
                 build,
+                selectionLabel,
             }, location.origin);
         }
         if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "genomeViewerRemoteRequest"
@@ -155,6 +159,24 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
             })
                 .catch((): RsidLookupResult => ({ problem: "rsidIndexInvalid" }))
                 .then(send);
+        }
+        if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "genomeViewerInstallResource"
+            && typeof event.data.requestID === "string" && typeof event.data.resource === "string") {
+            const send = (result: { ok: boolean; error?: string }) => {
+                if (!closed) frame.contentWindow?.postMessage({ type: "genomeViewerInstallResult", requestID: event.data.requestID, result }, location.origin);
+            };
+            void api<{ ok: boolean; error?: string }>("/api/viewer/install", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: { resource: event.data.resource, build: typeof event.data.build === "string" ? event.data.build : "" },
+            })
+                .catch((err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : "Install failed." }))
+                .then((result) => {
+                    if (result.ok) {
+                        clearDataSourceCache();
+                        scheduleRender();
+                    }
+                    send(result);
+                });
         }
     };
     window.addEventListener("message", onMessage);

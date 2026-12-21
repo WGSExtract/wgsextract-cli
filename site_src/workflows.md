@@ -1,21 +1,12 @@
 ---
-output: 'workflows.html'
-title: 'Workflows | WGS Extract CLI'
+output: guides/workflows.html
 description: 'Common WGS Extract workflows for ancestry, SNP chip simulation, variant calling, extraction, references, and storage.'
-eyebrow: 'Goal-oriented recipes'
 heading: 'Start with what you want to produce.'
-lede: 'Whole genome workflows are easier when you choose the output first: an uploadable microarray / SNP chip file, a smaller Y/MT extract, a VCF, a storage-friendly CRAM, or a full FASTQ-to-BAM alignment. Examples write plain `wgsextract`; see [Running the CLI](install.html#running) for your launcher.'
-toc: 'Report & workflow|report; Ancestry & imputation|ancestry; Microarray / SNP chip|microarray; Y/MT|ymt; Variants|variants; FASTQ|fastq; Storage|storage'
-footer_title: 'WGS Extract Workflows'
-footer_text: 'Goal-oriented genome recipes.'
-footer_link_text: 'Next: WGS guide'
-footer_link_href: 'wgs-guide.html'
+lede: 'Whole genome workflows are easier when you choose the output first: an uploadable microarray / SNP chip file, a smaller Y/MT extract, a VCF, a storage-friendly CRAM, or a full FASTQ-to-BAM alignment. Examples write plain `wgsextract`; see [Running the CLI](install-command-line.html#running) for your launcher.'
 ---
-
 ::: section id=report
 ::: split
 ::: block
-{{ kicker-p: End-to-end analysis }}
 ## Check prerequisites, run a workflow, and build a personal report
 {{ lede: Start by inspecting your file and asking `tools needs` what references or optional tools are missing. Use `workflow run` to run repeatable multi-step analyses and `report make` to compile a local HTML/JSON personal report from the results. }}
 
@@ -48,7 +39,6 @@ wgsextract library examples --test-genome --install
 ::: section id=ancestry
 ::: split
 ::: block
-{{ kicker-p: Ancestry, relatives & low-pass data }}
 ## Ancestral Roots (Admixture), relatedness, and genotype imputation
 {{ lede: Estimate continental and regional Ancestral Roots (Admixture) from WGS or microarray files, check sex and family relationships with `ancestry relate`, and impute low-pass WGS or consumer microarray raw-data files against the GRCh38 1000 Genomes 30x panel with `call impute`. }}
 
@@ -79,7 +69,6 @@ wgsextract call impute --raw-input 23andme_raw.txt --chromosomes chr20 --outdir 
 ::: section id=microarray
 ::: split
 ::: block
-{{ kicker-p: Ancestry uploads }}
 ## Simulate microarray / SNP chip files
 {{ lede: Use this when you have WGS data but need a raw-data style file for services expecting 23andMe, AncestryDNA, FTDNA, MyHeritage, CombinedKit files for GEDmatch, or research panels. These files are also commonly called SNP chip files because they represent selected single-marker sites. }}
 
@@ -158,7 +147,7 @@ wgsextract --input sample.bam lineage y
 wgsextract --input sample.bam lineage y-str --panel Y-37
 ```
 
-Native Yleaf-derived results go to `<outdir>/yleaf/`: prediction TSV, marker tables and `run.json` record the upstream/data tag, build, tree and QC settings. No external Yleaf installation is needed. Missing tables require explicit download permission (`--download` or `allow_reference_downloads` in `config.toml`); downloads use pinned SHA-256 verification and go into the configured reference library. CRAM and variant-only VCF inference require the matching `--ref`; targeted VCF panels should use `--no-ref-inference`. Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run; note that the ISOGG tree has not been updated since 2020); the default `yfull` is a pinned YFull YTree release (14.06.0), whose tree (CC-BY-4.0) and YBrowse-derived marker tables (CC-BY-SA) are separate [data modules](reference.html#licences){.inline-link}, and results and `run.json` record the tree's name, version, date and license. Register your own trees in config.toml `[y_trees.<id>]` tables (local files, or URLs pinned by SHA-256), or pass a one-off `--tree-file` with `--pos-file`; the `y_tree` setting picks the default tree (see the native Yleaf README). A missing or `NA` haplogroup is an error, not a successful prediction. Credits: Yleaf authors at Erasmus MC; Ralf et al., *Mol Biol Evol* (2018), [doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032). Use `lineage mt` for the maternal haplogroup with Haplogrep 3 (version 3 or later is required).
+Native Yleaf-derived results go to `<outdir>/yleaf/`: prediction TSV, marker tables and `run.json` record the upstream/data tag, build, tree and QC settings. No external Yleaf installation is needed. Missing tables require explicit download permission (`--download` or `allow_reference_downloads` in `config.toml`); downloads use pinned SHA-256 verification and go into the configured reference library. CRAM and variant-only VCF inference require the matching `--ref`; targeted VCF panels should use `--no-ref-inference`. Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run; note that the ISOGG tree has not been updated since 2020); the default `yfull` is a pinned YFull YTree release (14.06.0), whose tree (CC-BY-4.0) and YBrowse-derived marker tables (CC-BY-SA) are separate [data modules](../guides/reference.html#licences){.inline-link}, and results and `run.json` record the tree's name, version, date and license. Register your own trees in config.toml `[y_trees.<id>]` tables (local files, or URLs pinned by SHA-256), or pass a one-off `--tree-file` with `--pos-file`; the `y_tree` setting picks the default tree (see the native Yleaf README). A missing or `NA` haplogroup is an error, not a successful prediction. Credits: Yleaf authors at Erasmus MC; Ralf et al., *Mol Biol Evol* (2018), [doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032). Use `lineage mt` for the maternal haplogroup with Haplogrep 3 (version 3 or later is required).
 
 `lineage mt` classifies against `--tree phylotree-fu-rcrs` (PhyloTree 17 Forensic Update 1.3, the default), `phylotree-rcrs` (PhyloTree 17.3), `mitotree-rcrs` (Mitotree 2026.05.06) or `yfull-mtree-rcrs` (YFull MTree 1.02.24222); set the default with the `haplogrep_tree` setting. Every run also calls the YFull tree and reports its haplogroup beside the selected trees'. Missing trees require explicit download permission (`--download` or `allow_reference_downloads` in `config.toml`); downloads come from their upstream GitHub releases, with pinned SHA-256 verification of the archive and every file, into `<reference library>/haplogrep3/trees/`. `haplogrep_results.txt` and the result manifest record the tree and the Haplogrep version. `--contamination` also runs haplocheck (Weissensteiner et al., *Genome Research* 2021): from a BAM/CRAM it calls heteroplasmies with mutserve first; a VCF must carry heteroplasmy levels (FORMAT/AF). Its report, `haplocheck_contamination.txt`, gives the contamination status and level, and a `YES` adds an `mt_contamination` warning. Haplogrep 3 and haplocheck are Java tools from Bioconda; native Windows ARM64 runs restricted builds of them that accept VCF and BAM/CRAM input but not FASTA.
 
@@ -244,7 +233,6 @@ For research on noncoding variants, `annotate regulatory` adds offline [SCREEN c
 ::: section id=fastq
 ::: split
 ::: block
-{{ kicker-p: Raw reads }}
 ## From FASTQ to an aligned file
 {{ lede: FASTQ files are raw reads. Quality-check and trim them before alignment, then align to the reference build you intend to use for downstream VCF, extraction, and SNP chip simulation work. }}
 

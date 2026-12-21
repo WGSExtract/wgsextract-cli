@@ -13,7 +13,7 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.consensus import ConsensusHfastaParams
 from wgsextract_cli.commands.consensus.apply import _reference_lengths
-from wgsextract_cli.commands.consensus.dfasta import (
+from wgsextract_cli.commands.consensus.cfasta import (
     _bgzip_text_writer,
     _infer_reference_code,
     _prepare_variant_input,
@@ -35,11 +35,11 @@ from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.quick_sex import file_sex, screen_vcf_sex
-from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
+from wgsextract_cli.core.raw._io import resolve_ref_for_cfa
 from wgsextract_cli.core.raw.gvcf_to_hfasta import (
     GvcfToHfastaStats,
     canonical_haploid_target,
-    dfasta_to_haploid_fasta,
+    cfasta_to_haploid_fasta,
     gvcf_to_haploid_fasta,
     resolve_haploid_target_contig,
     target_display_name,
@@ -262,15 +262,15 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
         verify_paths_exist({"--mask": mask})
 
     kind = input_kind(input_path)
-    if kind not in ("alignment", "vcf", "dfasta"):
+    if kind not in ("alignment", "vcf", "cfasta"):
         raise UsageError(
             "consensus hfasta accepts a BAM/CRAM alignment, gVCF/VCF/BCF, or "
-            f"dFASTA (.dfna) file; got {Path(input_path).name} ({kind})."
+            f"cFASTA (.cfa) file; got {Path(input_path).name} ({kind})."
         )
 
     tools = (
         ["samtools", "bgzip"]
-        if kind == "dfasta"
+        if kind == "cfasta"
         else [
             "bcftools",
             "samtools",
@@ -286,8 +286,8 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
 
     ref: str | None = None
     input_header: str | None = None
-    if kind == "dfasta":
-        ref = resolve_ref_for_dfna(params.ref, input_path)
+    if kind == "cfasta":
+        ref = resolve_ref_for_cfa(params.ref, input_path)
         if params.ref is not None and (not ref or not Path(ref).is_file()):
             raise WGSExtractError(f"Reference FASTA not found: {params.ref}")
     else:
@@ -343,7 +343,7 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
             staging_dir = Path(staging)
             staged_fasta = staging_dir / out_path.name
 
-            if kind == "dfasta":
+            if kind == "cfasta":
                 ref_code = (
                     _infer_reference_code(ref, params.reference_code)
                     if ref
@@ -356,7 +356,7 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
                 )
                 if compress:
                     with _bgzip_text_writer(staged_fasta, threads) as text_out:
-                        stats = dfasta_to_haploid_fasta(
+                        stats = cfasta_to_haploid_fasta(
                             input_path,
                             text_out,
                             target=canon_target,
@@ -370,7 +370,7 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
                     with staged_fasta.open(
                         "w", encoding="utf-8", newline="\n"
                     ) as text_out:
-                        stats = dfasta_to_haploid_fasta(
+                        stats = cfasta_to_haploid_fasta(
                             input_path,
                             text_out,
                             target=canon_target,

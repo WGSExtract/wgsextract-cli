@@ -1,4 +1,4 @@
-"""``inspect``: inspect BAM/CRAM, FASTQ, VCF/gVCF/BCF, or dFASTA files, and
+"""``inspect``: inspect BAM/CRAM, FASTQ, VCF/gVCF/BCF, or cFASTA files, and
 identify an alignment's reference build."""
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ def inspect(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF, or diploid consensus FASTA
-    (``.dfna`` / ``.dfna.gz``) file.
+    """Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF, or consensus FASTA
+    (``.cfa`` / ``.cfa.gz``) file.
 
     Auto-detects the format and returns the matching summary in ``details``
     and ``metrics``.

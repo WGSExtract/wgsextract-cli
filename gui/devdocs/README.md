@@ -21,7 +21,7 @@ documentation for WGS Extract GUI.
 | --- | --- |
 | [Developer setup](developer_setup.md) | Toolchain (`uv`, Node, Go, Rust), OS prerequisites, `make` / `just gui-*` targets, and PR loop |
 | [Distribution](distribution.md) | Tauri installers, macOS signing & notarization, Windows/Linux packaging, updater feed, and uninstall hooks |
-| [Site generation](site_generation.md) | Editing `gui/site_src/` and regenerating `gui/site/` |
+| [Site generation](site_generation.md) | Building the website and Learn lessons |
 
 ## Bundle runtime contracts
 

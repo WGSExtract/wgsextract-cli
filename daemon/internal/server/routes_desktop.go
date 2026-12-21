@@ -479,22 +479,35 @@ func (s *Server) handleOpenBundleWorkspace(w http.ResponseWriter, r *http.Reques
 }
 
 type folderPermissionsResponse struct {
-	AllowedRoots         []string `json:"allowedRoots"`
-	AllowedRootLabels    []string `json:"allowedRootLabels"`
-	RootsRestartRequired bool     `json:"rootsRestartRequired"`
-	RootsRestartFailed   bool     `json:"rootsRestartFailed,omitempty"`
+	AllowedRoots           []string `json:"allowedRoots"`
+	AllowedRootLabels      []string `json:"allowedRootLabels"`
+	AllowedRootsAccessOnly bool     `json:"allowedRootsAccessOnly"`
+	RootsRestartRequired   bool     `json:"rootsRestartRequired"`
+	RootsRestartFailed     bool     `json:"rootsRestartFailed,omitempty"`
 }
 
-func (s *Server) folderPermissionsPayload(roots []string, restartFailed bool) folderPermissionsResponse {
+func (s *Server) folderPermissionsPayload(roots []string, restartFailed bool, accessOnly ...bool) folderPermissionsResponse {
 	s.restartStateMu.RLock()
 	rootsReq := s.rootsRestartRequired
 	s.restartStateMu.RUnlock()
 
+	ao := false
+	if len(accessOnly) > 0 {
+		ao = accessOnly[0]
+	} else if cfgPath := s.activeConfigFilePath(); cfgPath != "" {
+		if target, err := auth.RealPathAllowingMissing(cfgPath); err == nil {
+			if doc, derr := s.readEffectiveConfigTOMLDoc(target); derr == nil {
+				ao = extractAllowedRootsAccessOnly(doc)
+			}
+		}
+	}
+
 	return folderPermissionsResponse{
-		AllowedRoots:         roots,
-		AllowedRootLabels:    roots,
-		RootsRestartRequired: rootsReq,
-		RootsRestartFailed:   restartFailed,
+		AllowedRoots:           roots,
+		AllowedRootLabels:      roots,
+		AllowedRootsAccessOnly: ao,
+		RootsRestartRequired:   rootsReq,
+		RootsRestartFailed:     restartFailed,
 	}
 }
 
@@ -844,26 +857,27 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 
 	perms := s.folderPermissionsPayload(allowedRoots, false)
 	payload := map[string]any{
-		"path":                 cfgPath,
-		"target":               target,
-		"displayPath":          cfgPath,
-		"values":               values,
-		"workspace":            workspace,
-		"workspaceLabel":       workspace,
-		"bundleWorkspace":      bundleRoot,
-		"workingCopyLabels":    labels["workingCopyStrings"],
-		"jobHistoryLabels":     labels["jobHistoryStrings"],
-		"setupLabels":          labels["nextSetupStrings"],
-		"parityLabels":         labels["nextSettingsStrings"],
-		"allowedRoots":         perms.AllowedRoots,
-		"allowedRootLabels":    perms.AllowedRootLabels,
-		"rootsRestartRequired": perms.RootsRestartRequired,
-		"workspaceRevision":    wsMoveRev,
-		"setupRevision":        setupRev,
-		"bundleGeneration":     bundleGen,
-		"hostName":             hostName,
-		"remote":               false,
-		"ui":                   uiVal,
+		"path":                   cfgPath,
+		"target":                 target,
+		"displayPath":            cfgPath,
+		"values":                 values,
+		"workspace":              workspace,
+		"workspaceLabel":         workspace,
+		"bundleWorkspace":        bundleRoot,
+		"workingCopyLabels":      labels["workingCopyStrings"],
+		"jobHistoryLabels":       labels["jobHistoryStrings"],
+		"setupLabels":            labels["nextSetupStrings"],
+		"parityLabels":           labels["nextSettingsStrings"],
+		"allowedRoots":           perms.AllowedRoots,
+		"allowedRootLabels":      perms.AllowedRootLabels,
+		"allowedRootsAccessOnly": perms.AllowedRootsAccessOnly,
+		"rootsRestartRequired":   perms.RootsRestartRequired,
+		"workspaceRevision":      wsMoveRev,
+		"setupRevision":          setupRev,
+		"bundleGeneration":       bundleGen,
+		"hostName":               hostName,
+		"remote":                 false,
+		"ui":                     uiVal,
 		"network": map[string]any{
 			"consent":           consent,
 			"mode":              netMode,
@@ -1014,6 +1028,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		Expected               []string `json:"expected"`
 		Folder                 string   `json:"folder"`
 		ConfirmedCanonicalPath string   `json:"confirmedCanonicalPath"`
+		AccessOnly             *bool    `json:"accessOnly,omitempty"`
 	}
 	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
@@ -1058,6 +1073,46 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(roots, outcome == "failed"))
+		return
+	}
+
+	if body.Action == "set_access_only" {
+		if body.AccessOnly == nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "invalidRootChange", Code: "invalidRootChange"}, false)
+			return
+		}
+		val := *body.AccessOnly
+		var currentRoots []string
+		err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
+			if lockedTarget != expectedTarget {
+				return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
+			}
+			baseDoc, berr := s.readBaseConfigTOMLDoc(lockedTarget)
+			if berr != nil {
+				return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read base settings files."}
+			}
+			doc, rerr := readConfigTOMLDoc(lockedTarget)
+			if rerr != nil {
+				return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml."}
+			}
+			doc["server_allowed_paths_access_only"] = val
+			if werr := writeConfigTOMLDocAtomically(lockedTarget, doc); werr != nil {
+				return werr
+			}
+			currentRoots = extractAllowedRoots(mergeConfigTOMLDocs(baseDoc, doc))
+			return nil
+		})
+		if err != nil {
+			writeHTTPError(w, err, false)
+			return
+		}
+		s.workspaceMu.RLock()
+		lib := s.workspace.nativeLibrary
+		s.workspaceMu.RUnlock()
+		if lib != nil {
+			lib.SetAllowedRootsAccessOnly(val)
+		}
+		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(currentRoots, false, val))
 		return
 	}
 
@@ -1129,6 +1184,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		}
 
 		doc["server_allowed_paths"] = next
+		if body.AccessOnly != nil {
+			doc["server_allowed_paths_access_only"] = *body.AccessOnly
+		}
 		if werr := writeConfigTOMLDocAtomically(lockedTarget, doc); werr != nil {
 			return werr
 		}
@@ -1138,6 +1196,14 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		writeHTTPError(w, err, false)
 		return
+	}
+	if body.AccessOnly != nil {
+		s.workspaceMu.RLock()
+		lib := s.workspace.nativeLibrary
+		s.workspaceMu.RUnlock()
+		if lib != nil {
+			lib.SetAllowedRootsAccessOnly(*body.AccessOnly)
+		}
 	}
 
 	s.restartStateMu.RLock()
@@ -1650,6 +1716,15 @@ func extractEditableSettings(doc map[string]any) map[string]any {
 		}
 	}
 	return values
+}
+
+func extractAllowedRootsAccessOnly(doc map[string]any) bool {
+	raw, ok := doc["server_allowed_paths_access_only"]
+	if !ok || raw == nil {
+		return false
+	}
+	b, ok := raw.(bool)
+	return ok && b
 }
 
 func extractAllowedRoots(doc map[string]any) []string {

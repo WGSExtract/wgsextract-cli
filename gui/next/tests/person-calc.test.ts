@@ -59,7 +59,7 @@ test("personCalcParams builds exact default params for coverage, chip stats, lin
   }
 });
 
-test("personCalcParams requests detailed inspect for hFASTA while keeping dFASTA fast by default", () => {
+test("personCalcParams requests detailed inspect for hFASTA while keeping cFASTA fast by default", () => {
   assert.deepEqual(personCalcParams("inspect", "/data/ada/sample_chrM.hfna.gz"), {
     input: "/data/ada/sample_chrM.hfna.gz",
     detailed: true,
@@ -68,8 +68,8 @@ test("personCalcParams requests detailed inspect for hFASTA while keeping dFASTA
     input: "/data/ada/sample_chrY.hfna",
     detailed: true,
   });
-  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample.dfna.gz"), {
-    input: "/data/ada/sample.dfna.gz",
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample.cfa.gz"), {
+    input: "/data/ada/sample.cfa.gz",
     detailed: false,
   });
   assert.deepEqual(personCalcParams("inspect", "/data/ada/sample_chrM.fa.gz", { detailed: true }), {

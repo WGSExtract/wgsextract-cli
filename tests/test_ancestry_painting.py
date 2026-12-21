@@ -1,5 +1,5 @@
 """`ancestry admixture --paint`: chromosome painting (local ancestry) without
-phasing, read from a diploid FASTA, a VCF or a microarray file (#2353)."""
+phasing, read from a consensus FASTA, a VCF or a microarray file (#2353)."""
 
 from __future__ import annotations
 
@@ -30,9 +30,9 @@ from tests.microarray_template_cache import (
 )
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
-from wgsextract_cli.commands.ancestry import _dfasta, _painting, admixture
+from wgsextract_cli.commands.ancestry import _cfasta, _painting, admixture
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
-from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
+from wgsextract_cli.core.raw.consensus_codes import encode_consensus_pair
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.result_card import render_card
 from wgsextract_cli.core.utils import UsageError
@@ -238,8 +238,8 @@ def groups(sample, _prebuilt_groups, monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def person_dfasta(sample) -> Path:
-    return dfasta(sample, sample["reflib"].parent / "person.dfna.gz")
+def person_cfasta(sample) -> Path:
+    return cfasta(sample, sample["reflib"].parent / "person.cfa.gz")
 
 
 @pytest.fixture(scope="module")
@@ -264,7 +264,7 @@ def _copy_bam(source: Path, dest: Path) -> Path:
     return dest
 
 
-def _copy_dfasta(source: Path, dest: Path) -> Path:
+def _copy_cfasta(source: Path, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     for suffix in ("", ".fai", ".gzi"):
         src = Path(f"{source}{suffix}")
@@ -273,14 +273,14 @@ def _copy_dfasta(source: Path, dest: Path) -> Path:
     return dest
 
 
-def dfasta(
+def cfasta(
     sample: dict,
     path: Path,
     *,
     unread: frozenset[int] = frozenset(),
     codes: dict[int, str] | None = None,
 ) -> Path:
-    """A bgzipped, indexed .dfna of the person: the reference sequence with
+    """A bgzipped, indexed .cfa of the person: the reference sequence with
     each site's genotype as its diploid code, ``N`` at site indexes ``unread``
     and the given ``codes`` at others."""
     seqs = {c: bytearray(s.encode("ascii")) for c, s in sample["seqs"].items()}
@@ -289,7 +289,7 @@ def dfasta(
         zip(sample["sites"], sample["genotypes"], strict=True)
     ):
         alleles = (ref + ref, ref + alt, alt + alt)[g]
-        code = "N" if i in unread else encode_diploid_pair(alleles[0], alleles[1])
+        code = "N" if i in unread else encode_consensus_pair(alleles[0], alleles[1])
         seqs[contigs[c - 1]][pos - 1] = ord((codes or {}).get(i, code))
     path.parent.mkdir(parents=True, exist_ok=True)
     if _pysam is not None:
@@ -338,11 +338,11 @@ def _segments(path: Path) -> list[dict[str, str]]:
 
 
 @needs_htslib
-def test_dfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
+def test_cfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
     unread = frozenset(range(0, 3300, 10))
-    path = dfasta(sample, tmp_path / "person.dfna.gz", unread=unread)
+    path = cfasta(sample, tmp_path / "person.cfa.gz", unread=unread)
     reference = ancestry_reference.load(str(sample["reflib"]))
-    genotypes = _dfasta.dfasta_genotypes(str(path), reference, tmp_path, build="hg38")
+    genotypes = _cfasta.cfasta_genotypes(str(path), reference, tmp_path, build="hg38")
     sites = reference.sites("hg38")
     expected = [i for i in range(len(sites.pos)) if i not in unread]
     assert genotypes.rows.tolist() == sites.index[expected].tolist()
@@ -352,7 +352,7 @@ def test_dfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
 
 
 @needs_htslib
-def test_dfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, sample):
+def test_cfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, sample):
     """A deletion (``-``) or het deletion (B, D, H, V) is no call; a lowercase
     base only flags an insertion after the site, whose own call stands."""
     reference = ancestry_reference.load(str(sample["reflib"]))
@@ -362,9 +362,9 @@ def test_dfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, samp
     for i in range(5, 9):
         ref, alt = sample["sites"][i][2:]
         alleles = (ref + ref, ref + alt, alt + alt)[int(sample["genotypes"][i])]
-        flagged[i] = encode_diploid_pair(alleles[0], alleles[1]).lower()
-    path = dfasta(sample, tmp_path / "person.dfna.gz", codes={**deleted, **flagged})
-    genotypes = _dfasta.dfasta_genotypes(str(path), reference, tmp_path, build="hg38")
+        flagged[i] = encode_consensus_pair(alleles[0], alleles[1]).lower()
+    path = cfasta(sample, tmp_path / "person.cfa.gz", codes={**deleted, **flagged})
+    genotypes = _cfasta.cfasta_genotypes(str(path), reference, tmp_path, build="hg38")
     read = set(genotypes.rows.tolist())
     assert not read & set(sites.index[list(deleted)].tolist())
     assert set(sites.index[list(flagged)].tolist()) <= read
@@ -381,10 +381,10 @@ def test_dfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, samp
 
 
 @pytest.fixture(scope="module")
-def _painted_dfasta_run(
-    sample, _prebuilt_groups, person_dfasta, packaged_templates: Context
+def _painted_cfasta_run(
+    sample, _prebuilt_groups, person_cfasta, packaged_templates: Context
 ):
-    outdir = sample["reflib"].parent / "_painted_dfasta_out"
+    outdir = sample["reflib"].parent / "_painted_cfasta_out"
     folder = sample["reflib"] / "ancestry"
     dest = folder / ancestry_reference.PAINTING_NAME
     v2 = folder / ancestry_reference.REGIONS_NAME
@@ -399,7 +399,7 @@ def _painted_dfasta_run(
         shutil.copyfile(_prebuilt_groups["v2"], v2)
         patch.setattr(ancestry_reference, "REGIONS_SHA256", _prebuilt_groups["v2_sha"])
         params = api.AncestryAdmixtureParams(
-            input=person_dfasta,
+            input=person_cfasta,
             ref=sample["fasta"],
             build="hg38",
             bootstrap=0,
@@ -452,8 +452,8 @@ def _shallow_plain_run(
 
 
 @needs_htslib
-def test_paint_writes_segments_metrics_and_a_karyogram(_painted_dfasta_run):
-    result, outdir = _painted_dfasta_run
+def test_paint_writes_segments_metrics_and_a_karyogram(_painted_cfasta_run):
+    result, outdir = _painted_cfasta_run
     assert result.exit_code == 0, result.error
     table = outdir / "person.ancestry.painting.tsv"
     rows = _segments(table)
@@ -518,7 +518,7 @@ def test_painting_needs_its_file(tmp_path, sample, groups, raw_kit, run_admixtur
 
 
 @needs_htslib
-def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
+def test_bam_is_painted_through_a_cfasta_made_once_and_reused(
     tmp_path, sample, deep_bam, run_admixture
 ):
     # The gVCF call needs the reference's build confirmed to choose ploidy.
@@ -541,10 +541,10 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
     out = tmp_path / "out"
     first = run_admixture(sample, bam, out, paint="continental")
     assert first.exit_code == 0, first.error
-    made = out / "person.dfna.gz"
+    made = out / "person.cfa.gz"
     assert made.is_file() and Path(f"{made}.fai").is_file()
-    assert any(o.role == _dfasta.ROLE for o in first.outputs)
-    # Making the dFASTA doesn't add consensus dfasta's metrics to the run's.
+    assert any(o.role == _cfasta.ROLE for o in first.outputs)
+    # Making the cFASTA doesn't add consensus cfasta's metrics to the run's.
     assert "sample" not in first.metrics
     assert all(not k.startswith(("called_", "total_")) for k in first.metrics)
     assert (out / "person.ancestry.painting.tsv").is_file()
@@ -552,8 +552,8 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
 
     again = run_admixture(sample, bam, out, paint="continental")
     assert again.exit_code == 0, again.error
-    assert made.stat().st_mtime_ns == stamp, "the existing dFASTA is reused"
-    assert any(i.role == _dfasta.ROLE for i in again.inputs)
+    assert made.stat().st_mtime_ns == stamp, "the existing cFASTA is reused"
+    assert any(i.role == _cfasta.ROLE for i in again.inputs)
     assert set(again.metrics) == set(first.metrics)
 
 
@@ -565,7 +565,7 @@ def test_2257_shallow_bam_is_painted_from_its_reads_not_diploid_calls(
     bam = _copy_bam(shallow_bam, tmp_path / "shallow.bam")
     painted = run_admixture(sample, bam, tmp_path / "painted", paint="continental")
     assert plain.exit_code == painted.exit_code == 0, painted.error
-    assert not (tmp_path / "painted" / "shallow.dfna.gz").exists()
+    assert not (tmp_path / "painted" / "shallow.cfa.gz").exists()
     assert painted.metrics["ancestry_painting_sites"] > 0
     shares = {k: v for k, v in plain.metrics.items() if k.startswith("ancestry_k7_")}
     assert shares == {k: painted.metrics[k] for k in shares}
@@ -608,13 +608,13 @@ def test_2257_depth_is_read_with_the_resolved_fasta(
 
 
 @needs_htslib
-def test_2257_reused_dfasta_does_not_need_a_verified_fasta(
-    tmp_path, sample, deep_bam, person_dfasta, run_admixture
+def test_2257_reused_cfasta_does_not_need_a_verified_fasta(
+    tmp_path, sample, deep_bam, person_cfasta, run_admixture
 ):
     bam = _copy_bam(deep_bam, tmp_path / "person.bam")
     out = tmp_path / "out"
     out.mkdir()
-    _copy_dfasta(person_dfasta, out / "person.dfna.gz")
+    _copy_cfasta(person_cfasta, out / "person.cfa.gz")
     receipt = manifest_path(sample["fasta"])
     receipt.write_text("not a receipt", encoding="utf-8")
     try:
@@ -627,28 +627,28 @@ def test_2257_reused_dfasta_does_not_need_a_verified_fasta(
 
 @needs_htslib
 def test_without_paint_a_bam_is_read_directly(
-    tmp_path, sample, deep_bam, person_dfasta, run_admixture
+    tmp_path, sample, deep_bam, person_cfasta, run_admixture
 ):
     from wgsextract_cli.core import read_scope
 
     # A deep (>=15x) alignment without --paint runs targeted read likelihoods
-    # directly instead of calling a full-genome gVCF to create a dFASTA.
+    # directly instead of calling a full-genome gVCF to create a cFASTA.
     out_direct = tmp_path / "out-direct"
     result = run_admixture(sample, deep_bam, out_direct)
     assert result.exit_code == 0, result.error
-    assert not (out_direct / f"{deep_bam.stem}.dfna.gz").exists()
+    assert not (out_direct / f"{deep_bam.stem}.cfa.gz").exists()
     assert "ancestry_painting_sites" not in result.metrics
 
-    # An untracked <stem>.dfna.gz (e.g. from another sample in a shared output
+    # An untracked <stem>.cfa.gz (e.g. from another sample in a shared output
     # folder) must NEVER be auto-reused by stem+mtime alone without provenance.
     out_untracked = tmp_path / "out-untracked"
     out_untracked.mkdir()
-    _copy_dfasta(person_dfasta, out_untracked / f"{deep_bam.stem}.dfna.gz")
+    _copy_cfasta(person_cfasta, out_untracked / f"{deep_bam.stem}.cfa.gz")
     untracked_run = run_admixture(sample, deep_bam, out_untracked)
     assert untracked_run.exit_code == 0, untracked_run.error
-    assert not any(i.role == _dfasta.ROLE for i in untracked_run.inputs)
+    assert not any(i.role == _cfasta.ROLE for i in untracked_run.inputs)
 
-    # A manifest-verified dFASTA produced from this exact BAM and reference IS
+    # A manifest-verified cFASTA produced from this exact BAM and reference IS
     # reused on non-paint admixture, while a different same-named BAM in the
     # same shared output folder or a changed reference declines reuse.
     from dataclasses import asdict
@@ -658,17 +658,17 @@ def test_without_paint_a_bam_is_read_directly(
 
     out_shared = tmp_path / "out-shared"
     out_shared.mkdir()
-    tracked_dfasta = out_shared / f"{deep_bam.stem}.dfna.gz"
-    _copy_dfasta(person_dfasta, tracked_dfasta)
+    tracked_cfasta = out_shared / f"{deep_bam.stem}.cfa.gz"
+    _copy_cfasta(person_cfasta, tracked_cfasta)
     manifests_dir = out_shared / MANIFESTS_DIR
     manifests_dir.mkdir()
     ref_desc = FileRecord.describe(sample["fasta"], role="reference")
-    (manifests_dir / f"consensus_dfasta{MANIFEST_SUFFIX}").write_text(
+    (manifests_dir / f"consensus_cfasta{MANIFEST_SUFFIX}").write_text(
         json.dumps(
             {
                 "status": "ok",
                 "inputs": [asdict(FileRecord.describe(deep_bam, role="input"))],
-                "outputs": [asdict(FileRecord.describe(tracked_dfasta, role="output"))],
+                "outputs": [asdict(FileRecord.describe(tracked_cfasta, role="output"))],
                 "provenance": {
                     "reference": {
                         "path": str(sample["fasta"]),
@@ -683,10 +683,10 @@ def test_without_paint_a_bam_is_read_directly(
 
     reused = run_admixture(sample, deep_bam, out_shared)
     assert reused.exit_code == 0, reused.error
-    assert any(i.role == _dfasta.ROLE for i in reused.inputs)
+    assert any(i.role == _cfasta.ROLE for i in reused.inputs)
 
     # Second same-named BAM at a different path sharing out_shared must NOT
-    # misattribute the first BAM's dFASTA.
+    # misattribute the first BAM's cFASTA.
     other_dir = tmp_path / "other_person"
     other_dir.mkdir()
     other_bam = other_dir / deep_bam.name
@@ -694,23 +694,23 @@ def test_without_paint_a_bam_is_read_directly(
     shutil.copy2(Path(f"{deep_bam}.bai"), Path(f"{other_bam}.bai"))
     other_run = run_admixture(sample, other_bam, out_shared)
     assert other_run.exit_code == 0, other_run.error
-    assert not any(i.role == _dfasta.ROLE for i in other_run.inputs)
+    assert not any(i.role == _cfasta.ROLE for i in other_run.inputs)
 
     # A changed reference path declines manifest reuse.
     alt_ref = tmp_path / "alt_ref.fa"
     alt_ref.write_bytes(sample["fasta"].read_bytes())
     assert (
-        _dfasta.find_existing_dfasta(
+        _cfasta.find_existing_cfasta(
             str(deep_bam), out_shared, ref=str(alt_ref), require_provenance=True
         )
         is None
     )
 
     # If the BGZF .gzi sidecar falls outside read_scope, decline reuse cleanly.
-    gzi = out_shared / f"{deep_bam.stem}.dfna.gz.gzi"
+    gzi = out_shared / f"{deep_bam.stem}.cfa.gz.gzi"
     with read_scope.limited_to(lambda p: Path(p).resolve() != gzi.resolve()):
         assert (
-            _dfasta.find_existing_dfasta(
+            _cfasta.find_existing_cfasta(
                 str(deep_bam),
                 out_shared,
                 ref=str(sample["fasta"]),
@@ -739,8 +739,8 @@ def test_chip_kit_is_painted_at_the_chip_sites(
 
 
 @needs_htslib
-def test_whole_genome_density_paints_the_base_sites(_painted_dfasta_run):
-    result, _ = _painted_dfasta_run
+def test_whole_genome_density_paints_the_base_sites(_painted_cfasta_run):
+    result, _ = _painted_cfasta_run
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "base"
 

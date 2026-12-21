@@ -1,4 +1,5 @@
 import type { PathPickResponse } from "../../../shared/types.js";
+import { ensureFolderAllowed } from "./allowed-folders.js";
 import { api } from "./api.js";
 import { bundlePickerFile, openBrowserPathPicker } from "./browser-path-picker.js";
 import { desktopText } from "./desktop-text.js";
@@ -48,16 +49,33 @@ export async function requestPickedPath(
 ) {
     const request = (data: object) => api<PathPickResponse>("/api/path/pick", { body: data, bundleGeneration });
     const result = await request(body);
-    if (!result.picker || !canProceed()) return result;
+    if (!canProceed()) return result;
+    if (!result.picker) {
+        if (body.kind === "directory" && !result.cancelled && result.path) {
+            await ensureFolderAllowed(result.path, result.canonicalPath);
+        }
+        return result;
+    }
     const selection = await openBrowserPathPicker(result.picker, {
         title: body.title,
         text: desktopText,
         browse: (url, signal) => api(url, { signal }),
         directory: body.kind === "directory",
+        defaultPath: body.defaultPath,
         ...(body.multiple ? { multiple: true } : {}),
         ...(body.kind === "bundle" ? { matchesFile: bundlePickerFile } : {}),
     });
-    return selection && canProceed() ? request({ ...body, selection }) : undefined;
+    if (!selection || !canProceed()) return undefined;
+    const isDirectFolderPath = body.kind === "directory" && typeof selection === "string";
+    const picked = await request({
+        ...body,
+        ...(isDirectFolderPath ? { newRoot: true } : {}),
+        selection,
+    });
+    if (body.kind === "directory" && picked && !picked.cancelled && picked.path) {
+        await ensureFolderAllowed(picked.path, picked.canonicalPath);
+    }
+    return picked;
 }
 
 function pathPickerTitle(spec: PathPickerSpec) {
