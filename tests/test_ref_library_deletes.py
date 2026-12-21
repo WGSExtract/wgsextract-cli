@@ -12,7 +12,7 @@ from tests.cli_helpers import run_wgsextract
 from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands.ref.status import ref_status_values
+from wgsextract_cli.commands.ref.library_status import ref_status_values
 from wgsextract_cli.core.ref_library.removal import remove_genome
 from wgsextract_cli.core.utils import UsageError
 

@@ -4374,3 +4374,35 @@ def test_2836_library_dataset_module_selects_real_consumers(behavior_test: str) 
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    ("source", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/status_runner.py",
+            "tests/test_ref_status.py",
+        ),
+        ("src/wgsextract_cli/commands/ref/status_runner.py", "tests/test_api.py"),
+        (
+            "src/wgsextract_cli/commands/data_resources/status.py",
+            "tests/test_mitoleaf.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/library_status.py",
+            "tests/test_ref_status.py",
+        ),
+        ("src/wgsextract_cli/commands/ref/library_status.py", "tests/test_dbsnp.py"),
+        (
+            "src/wgsextract_cli/commands/ref/library_status.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+    ],
+)
+def test_2836_status_modules_select_real_consumers(
+    source: str, behavior_test: str
+) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected

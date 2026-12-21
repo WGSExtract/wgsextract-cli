@@ -14,7 +14,7 @@ without adding public aliases or changing command behavior. The historical
 | Workflow | `commands/workflow/run.py`, `_results.py`, `_sample.py`, `_types.py`, `_workflows.py` |
 | Tools | `commands/tools/manage.py`, `_status.py`, `needs.py` |
 | Library | `commands/library/manage.py`, `facts.py`, `examples.py`, `mini_genome.py` |
-| Data resources | `commands/data_resources/datasets.py`, `acmg_data.py`, `cytobands.py`, `gtex.py`, `recheck.py`, `regulatory.py`, `vep.py`, `vep_rs_cache.py` |
+| Data resources | `commands/data_resources/datasets.py`, `status.py`, `acmg_data.py`, `cytobands.py`, `gtex.py`, `recheck.py`, `regulatory.py`, `vep.py`, `vep_rs_cache.py` |
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
 | Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
@@ -127,8 +127,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring is annotation-owned; audit other calling and annotation runners against VCF file handling without duplicating shared machinery. |
-| `commands/ref/` mixed status and support | Dataset runners are data-owned, including the library datasets (part 25); reference genomes remain reference-owned. Split mixed status entrypoints while retaining shared library reporting and verification support. The test-genome example runner is library-owned; readiness and release-recheck runners moved in part 24. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring is annotation-owned; audit remaining annotation and build-check orchestration against VCF file handling without duplicating shared machinery. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -185,8 +184,8 @@ one-time saved-name migration remain unchanged.
 `commands/data_resources/vep.py` owns VEP cache get, check and remove operations
 and the chromosome-prefix staging used by annotation. `vep_rs_cache.py` owns
 the vep-rs transcript cache build and verification. Shared dataset inventory
-and verification remain in `commands/ref/managed_resources.py`; remaining
-reference dataset implementations still need splitting.
+and verification remain in `commands/ref/managed_resources.py`; parts 16 and 25
+completed the remaining reference dataset implementation moves.
 
 `commands/data.py` remains the data task runner: turning it into a package would
 collide with the existing module, and restoring former function pickle lookups
@@ -210,9 +209,9 @@ verification and removal support stays in its existing modules. The remaining
 `commands/ref/` work above excludes these four completed dataset moves.
 ## Reference-genome boundary audit and split (part 18)
 
-The remaining `commands/ref/` row is not closed: `status.py` still mixes
-reference-genome and data-resource work. Catalog genome installation and removal
-now live in `commands/ref/genomes.py`. Part 25 subsequently moved the remaining
+Part 26 split the mixed `status.py` entrypoints into reference and data owners,
+with shared library reporting in `ref/library_status.py`. Catalog genome
+installation and removal now live in `commands/ref/genomes.py`. Part 25 subsequently moved the remaining
 concrete dataset runners to `commands/data_resources/datasets.py`, leaving
 `library_commands.py` import-only. No parameter declarations moved in either slice.
 
@@ -221,7 +220,7 @@ concrete dataset runners to `commands/data_resources/datasets.py`, leaving
 | [`genomes.py`](../src/wgsextract_cli/commands/ref/genomes.py) | `run_get` and `run_remove` accept `RefGetParams` and `RefRemoveParams`; their helpers select catalog entries, try mirrors, record FASTA/sidecar outputs and remove a genome's files. | Own `ref get` and `ref remove`, extracted from `library_commands.py`. API calls and lazy CLI registration use this module. |
 | [`core_commands.py`](../src/wgsextract_cli/commands/ref/core_commands.py), [`dense_sa.py`](../src/wgsextract_cli/commands/ref/dense_sa.py) | Own reference FASTA index/check/list operations and optional dense suffix-array indexing. Listing also reports related annotation availability. | Retain reference task runners and their reference-processing helpers; no duplicate indexing or download implementation. |
 | [`library_commands.py`](../src/wgsextract_cli/commands/ref/library_commands.py) | Contains only former-definition imports for genome and dataset functions, CLI handlers and the dataset parameter union. Part 25 moved all 29 dataset definitions to [`data_resources/datasets.py`](../src/wgsextract_cli/commands/data_resources/datasets.py). | Retain pickle lookups, not active dispatch targets. The data-owned implementation handles AADR, ancestry, Somalier, lineage trees, imputation, yBrowse, gene maps, annotation resources, bootstrap and microarray targets. The shared `_library` resolver retains one definition in `ref/genomes.py`, reused by dataset runners. |
-| [`managed_resources.py`](../src/wgsextract_cli/commands/ref/managed_resources.py), [`status.py`](../src/wgsextract_cli/commands/ref/status.py) | Inventory, byte accounting, bootstrap/annotation verification and status building report the shared reference library. `status.py` exposes both reference and data status builders. | Retain shared support for this slice. A later data-status split must keep the shared library reporting and verification mechanics rather than copy them. |
+| [`managed_resources.py`](../src/wgsextract_cli/commands/ref/managed_resources.py), [`library_status.py`](../src/wgsextract_cli/commands/ref/library_status.py) | Inventory, byte accounting, bootstrap/annotation verification and status building report the shared reference library. Part 26 separated reference entrypoints into `ref/status_runner.py` and the data adapter into `data_resources/status.py`. | Retain shared library support once. The former `ref/status.py` holds only import-only compatibility exports, not active dispatch targets. |
 | `mini_genome.py` | Contains only the former-definition import from `commands/library/mini_genome.py` (part 22). | Retain the pickle lookup; shared dataset mechanics remain in `core/mini_genome.py`. |
 | `needs.py`, `recheck.py` | Contain only former-definition imports from `commands/tools/` and `commands/data_resources/`, respectively, completed in part 24. | Retain pickle compatibility lookups, not task implementations. |
 | `acmg_data.py`, `cytobands.py`, `gtex.py`, `regulatory.py` | Contain only former-definition imports from `commands/data_resources/`, completed in part 16. | Retain pickle compatibility lookups, not dataset implementations. |
@@ -233,7 +232,8 @@ or module-level TypeVars were defined in the extracted block. The command tests
 and online-only checksum/planning tests patch the task-owned catalog bindings;
 `test_ci_selection` verifies those consumers follow the new literal source path.
 `test_command_renames` checks former-definition exports and scans Python and
-non-Python consumers while allowing the dataset implementations to remain.
+non-Python consumers; part 25 subsequently retired the remaining dataset
+implementations.
 Public invocations, generated references, the Ruff ratchet, the phase guard and
 the one-time saved-name migration are unchanged.
 
@@ -314,10 +314,30 @@ actual monkeypatch bindings. The former module retains only explicit import-only
 pickle lookups for the dataset definitions and its existing genome exports.
 
 Reference-genome runners and the shared library resolver stay in
-`commands/ref/genomes.py`. Mixed status entrypoints and shared inventory,
-verification and byte accounting stay in `commands/ref/status.py` and
-`managed_resources.py` for a later boundary split, without copied machinery.
+`commands/ref/genomes.py`. Part 26 subsequently split mixed status entrypoints;
+shared inventory, reporting, verification and byte accounting remain in
+`commands/ref/library_status.py` and `managed_resources.py`, without copied machinery.
 Runtime annotations, CLI/API parameters, help, JSON schemas, downloads, removal
 behavior and the one-time saved-name migration are unchanged. Selector
-regressions live only in `test_ci_selection`, and the tool-free policy lane
-checks that no scientific tests enter that lane through the new guards.
+regressions live only in `test_ci_selection` and import no scientific modules.
+
+
+## Reference and data status (part 26)
+
+`commands/ref/status_runner.py` owns the reference status runner and CLI handler;
+`commands/data_resources/status.py` owns the managed-dataset status adapter.
+`commands/ref/library_status.py` owns the shared library snapshot builder,
+resource status helpers and reporting used by both tasks. Shared inventory,
+verification and byte accounting remain in `ref/managed_resources.py`. Neither
+task duplicates these mechanics. The former `ref/status.py` retains only
+import-only pickle lookups, its annotation-data constant, CLI handler binding
+and existing explicit library-resolver export.
+
+All 30 function definitions retain their source bytes, ASTs, function-local
+imports and runtime parameter annotations. The data dispatcher, reference API,
+lazy CLI registration and direct behavior-test imports use the actual owners.
+Tests cover former-path pickle GLOBAL identities, current-module round trips,
+exact shim exports, import and dotted-string monkeypatch consumers and literal
+selector paths. Selector regressions live only in `test_ci_selection` and import
+no scientific modules. Public parameters, help, JSON schemas, downloads,
+online-only behavior and the saved-name migration are unchanged.
