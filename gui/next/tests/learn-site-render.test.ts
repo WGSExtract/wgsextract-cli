@@ -58,6 +58,13 @@ test("build-learn-site renders every lesson from the app components with no app-
       // The glossary's components have no scoped styles; it uses the Learn stylesheet only.
       if (page.path !== "glossary.html") assert.ok(page.css.length > 0, `${page.path} has component styles`);
     }
+    // #2907 A9: app-only heading rules must not change the published Learn markup.
+    for (const page of pages.filter((page) => page.path !== "glossary.html")) {
+      assert.equal((page.body.match(/<header class="v2-head">/g) ?? []).length, 1, page.path);
+      assert.equal((page.body.match(/class="v2-head__text"/g) ?? []).length, 1, page.path);
+      assert.equal((page.body.match(/class="v2-head__sub"/g) ?? []).length, 1, page.path);
+      assert.equal((page.body.match(/class="heading"/g) ?? []).length, 0, page.path);
+    }
     const dna = pages.find((page) => page.path === "dna.html");
     assert.match(dna?.body ?? "", /<a class="term-link[^"]*" href="glossary\.html#term-[a-z0-9-]+" title="[^"]+"/);
     const islands = Object.fromEntries(pages.map((page) => [page.path, page.scripts]));

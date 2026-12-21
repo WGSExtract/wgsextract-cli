@@ -203,28 +203,32 @@
 </script>
 
 <div class="tool-inventory utility-page">
-  {#if returnTo}<a class="ui-button return-link" data-size="small" href={returnTo}>{t.returnToTask}</a>{/if}
   <div class="heading">
     <div>
       <h1>{text.programTools}</h1>
       <p>{t.toolsHelp}</p>
     </div>
-    {#if !demo}
+    {#if returnTo || !demo}
       <div class="refresh-slot">
         <div class="utility-actions">
-          {#if !inventory || inventory.status === "ok"}
-            <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
-          {/if}
-          <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
-            {t.check}
-          </button>
-        </div>
-        <div class="refresh-status" role="status" aria-live="polite">
-          {#if checking && inventory && !checkingForced}
-            <StateSpinner />
-            <span>{t.checking}</span>
+          {#if returnTo}<a class="ui-button" href={returnTo}>{t.returnToTask}</a>{/if}
+          {#if !demo}
+            {#if !inventory || inventory.status === "ok"}
+              <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+            {/if}
+            <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
+              {t.check}
+            </button>
           {/if}
         </div>
+        {#if !demo}
+          <div class="refresh-status" role="status" aria-live="polite">
+            {#if checking && inventory && !checkingForced}
+              <StateSpinner />
+              <span>{t.checking}</span>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -463,7 +467,7 @@
           </table>
         </div>
       {:else if !listed.length}
-        <p role="status">{t.toolsNoMatches}</p>
+        <p role="status">{message("next.settings.toolsEmpty")}</p>
       {/if}
     </section>
   {:else if inventory}
@@ -478,9 +482,6 @@
 </div>
 
 <style>
-  .return-link {
-    margin-block-end: var(--sp-2);
-  }
   .checking-panel {
     display: grid;
     gap: 10px;

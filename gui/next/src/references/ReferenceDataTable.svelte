@@ -406,9 +406,8 @@
   }
   .table-footnotes {
     display: grid;
-    gap: 8px;
+    gap: var(--sp-2);
     margin-block-start: var(--sp-3);
-    padding: 12px 16px;
   }
   .footnote-notes {
     display: grid;

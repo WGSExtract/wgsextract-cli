@@ -1818,7 +1818,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await grch37Row.getByText(/EBI Gencode Base Build 37 Model/).waitFor();
       await grch37Row.getByText("GRCh37.primary_assembly.genome.fa.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture genome filename
 
-      // Full-width table footnotes (no narrow 76ch chop).
+      // #2907 A13: footnotes share the heading gutters, without sheet padding.
       const footnoteMetrics = await page.locator(".table-footnotes").evaluate((el) => {
         const style = globalThis.getComputedStyle(el);
         const innerWidth =
@@ -1831,16 +1831,11 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
         }));
         return { innerWidth: Math.round(innerWidth), ps };
       });
-      assert.ok(
-        footnoteMetrics.innerWidth > 1100,
-        `Expected wide footnotes container > 1100px, got ${footnoteMetrics.innerWidth}`
-      );
+      const referenceHeading = await page.locator(".page .heading").boundingBox();
+      assert.equal(footnoteMetrics.innerWidth, Math.round(referenceHeading.width));
       for (const para of footnoteMetrics.ps) {
         assert.equal(para.maxWidth, "none");
-        assert.ok(
-          Math.abs(footnoteMetrics.innerWidth - para.width) <= 20,
-          `Expected footnote paragraph (${para.width}px) to match footnotes inner width (${footnoteMetrics.innerWidth}px)`
-        );
+        assert.equal(para.width, footnoteMetrics.innerWidth);
       }
 
       // Actionable unmatched rows: covered BAM/gVCF excluded; CRAM, custom BAM, and uninstalled-build VCF get separate per-file rows.
