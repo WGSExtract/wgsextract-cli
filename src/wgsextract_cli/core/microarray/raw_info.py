@@ -231,12 +231,15 @@ def _order_block_key(raw: str) -> str:
     return normalize_chrom(raw)
 
 
+_HAPLOID_X_HET_LIMIT = 0.05
+
+
 def _x_is_haploid(acc: _SeqAccum) -> bool:
     if acc.non_par_called <= 0:
         return False
     return (
         acc.non_par_haploid > acc.non_par_diploid
-        or (acc.non_par_het / acc.non_par_called) < 0.05
+        or (acc.non_par_het / acc.non_par_called) < _HAPLOID_X_HET_LIMIT
     )
 
 
@@ -268,16 +271,22 @@ def _infer_ploidy(
 def _infer_sex(per_seq: dict[str, _SeqAccum]) -> str | None:
     x_acc = per_seq.get("X")
     y_acc = per_seq.get("Y")
-    x_called = x_acc.non_par_called if x_acc else 0
-    y_called = (y_acc.num_probes - y_acc.nocalls) if y_acc else 0
-    if x_called < 50:
+    if (
+        x_acc is None
+        or x_acc.non_par_called < 50
+        or y_acc is None
+        or y_acc.num_probes < 10
+    ):
         return None
-    assert x_acc is not None
-    x_haploid = _x_is_haploid(x_acc)
-    y_call_rate = (y_called / y_acc.num_probes) if (y_acc and y_acc.num_probes) else 0.0
-    if x_haploid and (y_acc is None or y_acc.num_probes == 0 or y_call_rate >= 0.15):
+
+    x_het_rate = x_acc.non_par_het / x_acc.non_par_called
+    y_called = y_acc.num_probes - y_acc.nocalls
+    y_call_rate = y_called / y_acc.num_probes
+    # Cross-hybridization gave up to 10.1% Y calls in XX samples, while
+    # some XY 23andMe v3 files had only 39.4%. Leave the middle unresolved.
+    if x_het_rate < _HAPLOID_X_HET_LIMIT and y_called >= 10 and y_call_rate >= 0.35:
         return "Male (XY)"
-    if not x_haploid and (y_acc is None or y_acc.num_probes == 0 or y_call_rate < 0.25):
+    if x_het_rate >= 0.10 and not _x_is_haploid(x_acc) and y_call_rate < 0.15:
         return "Female (XX)"
     return None
 
@@ -311,16 +320,7 @@ def quick_raw_sex(path: Path) -> str | None:
             elif len(alleles) == 2:
                 acc.non_par_diploid += 1
                 acc.non_par_het += alleles[0] != alleles[1]
-    sex = _infer_sex(counts)
-    y = counts["Y"]
-    called_y = y.num_probes - y.nocalls
-    if (
-        not y.num_probes
-        or (sex == "Male (XY)" and called_y < 10)
-        or (sex == "Female (XX)" and called_y)
-    ):
-        return None
-    return sex
+    return _infer_sex(counts)
 
 
 def _classify_ref(allele: str, ref_base: str, acc: _SeqAccum) -> None:
