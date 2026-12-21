@@ -4896,7 +4896,7 @@
 "next.settings.useTypeSettingsHelp" = "Certains programmes tiers optionnels et jeux de données de référence sont réservés à un usage personnel ou académique. Il s’agit de votre propre déclaration ; elle reste sur cet ordinateur et prend effet immédiatement."  # i18n-source-hash:db341e11
 "next.settings.workspace" = "Votre dossier de fichiers"  # i18n-source-hash:f741c126
 "next.settings.workspaceHelp" = "Paramètres, Mes génomes, bibliothèques de références et fichiers temporaires. Déplacer ce dossier déplace les dossiers qu’il contient."  # i18n-source-hash:e9d9c22a
-"next.shell.aboutAppVersion" = "Interface de bureau"  # i18n-source-hash:7b4fd1b1
+"next.shell.aboutAppVersion" = "Application de bureau"  # i18n-source-hash:f7a44c6b
 "next.shell.aboutAppVersionDev" = "%{version} (dév.)"  # i18n-source-hash:290b4be0
 "next.shell.aboutCliVersion" = "Ligne de commande"  # i18n-source-hash:f6fe35e2
 "next.shell.aboutCopyVersions" = "Copier les versions"  # i18n-source-hash:a9856a78

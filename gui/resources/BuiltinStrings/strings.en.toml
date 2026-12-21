@@ -4896,7 +4896,7 @@
 "next.settings.useTypeSettingsHelp" = "Some optional third-party programs and reference datasets are licensed only for personal or academic use. This is your own statement, stays on this computer, and takes effect right away."
 "next.settings.workspace" = "Your files folder"
 "next.settings.workspaceHelp" = "Settings, My Genomes, reference libraries and temporary work. Moving this folder moves the folders inside it."
-"next.shell.aboutAppVersion" = "App shell"
+"next.shell.aboutAppVersion" = "Desktop app"
 "next.shell.aboutAppVersionDev" = "%{version} (dev)"
 "next.shell.aboutCliVersion" = "Command line"
 "next.shell.aboutCopyVersions" = "Copy versions"

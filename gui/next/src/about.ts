@@ -87,9 +87,11 @@ export function aboutVersionRows(versions: AboutVersions): AboutVersionRow[] {
 }
 
 export function formatVersionsForCopy(versions: AboutVersions): string {
-  const lines = [aboutProductVersion(versions)];
   const app = cleanVersion(versions.appVersion);
-  if (app) lines.push(`App shell: ${app}${versions.appVersionDev ? " (dev)" : ""}`);
+  const appWithDev = app && `${app}${versions.appVersionDev ? " (dev)" : ""}`;
+  const productVersion = cleanVersion(versions.bundleVersion) || appWithDev || cleanVersion(versions.cliVersion);
+  const lines = [productVersion ? `WGS Extract ${productVersion}` : "WGS Extract"];
+  if (app) lines.push(`Desktop app: ${app}${versions.appVersionDev ? " (dev)" : ""}`);
   const daemon = cleanVersion(versions.daemonVersion);
   if (daemon) lines.push(`Background service: ${daemon}`);
   const cli = cleanVersion(versions.cliVersion);

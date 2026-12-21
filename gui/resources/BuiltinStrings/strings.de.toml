@@ -4896,7 +4896,7 @@
 "next.settings.useTypeSettingsHelp" = "Einige optionale Drittanbieter-Programme und Referenzdatensätze sind nur für private oder akademische Nutzung lizenziert. Dies ist Ihre eigene Angabe, bleibt auf diesem Computer und wirkt sofort."  # i18n-source-hash:db341e11
 "next.settings.workspace" = "Ihr Dateiordner"  # i18n-source-hash:f741c126
 "next.settings.workspaceHelp" = "Einstellungen, Meine Genome, Referenzbibliotheken und temporäre Dateien. Beim Verschieben dieses Ordners werden die enthaltenen Ordner mitverschoben."  # i18n-source-hash:e9d9c22a
-"next.shell.aboutAppVersion" = "App-Oberfläche"  # i18n-source-hash:7b4fd1b1
+"next.shell.aboutAppVersion" = "Desktop-App"  # i18n-source-hash:f7a44c6b
 "next.shell.aboutAppVersionDev" = "%{version} (Entwicklung)"  # i18n-source-hash:290b4be0
 "next.shell.aboutCliVersion" = "Kommandozeile"  # i18n-source-hash:f6fe35e2
 "next.shell.aboutCopyVersions" = "Versionen kopieren"  # i18n-source-hash:a9856a78

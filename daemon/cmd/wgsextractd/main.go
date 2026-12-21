@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -939,8 +940,16 @@ func resolveLocalLibraryCacheDir(registryPath, appSupportDir string, cliOnly boo
 	return filepath.Join(base, "library-cache", hex.EncodeToString(sum[:8]))
 }
 
+// releaseVersion is set by release packagers with -ldflags -X.
+var releaseVersion string
+
+var pseudoVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]+\.)?[0-9]{14}-[0-9a-f]+(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
 // daemonBuildVersion reports local build metadata, without launching the CLI.
 func daemonBuildVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return ""
@@ -949,7 +958,8 @@ func daemonBuildVersion() string {
 }
 
 func daemonVersionFromBuildInfo(info *debug.BuildInfo) string {
-	if info.Main.Version != "" && info.Main.Version != "(devel)" {
+	if info.Main.Version != "" && info.Main.Version != "(devel)" &&
+		!strings.HasPrefix(info.Main.Version, "v0.0.0-") && !pseudoVersionPattern.MatchString(info.Main.Version) {
 		return info.Main.Version
 	}
 	revision := ""

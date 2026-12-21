@@ -22,7 +22,7 @@ test("#2907: About uses the release version and shows only known component versi
   const all = { appVersion: " 0.17.1 ", bundleVersion: "0.17.2", daemonVersion: "abc123", cliVersion: "0.17.3" };
   assert.equal(aboutProductVersion(all), "WGS Extract 0.17.2");
   assert.deepEqual(aboutVersionRows(all), [
-    { id: "app", label: "App shell", value: "0.17.1" },
+    { id: "app", label: "Desktop app", value: "0.17.1" },
     { id: "daemon", label: "Background service", value: "abc123" },
     { id: "cli", label: "Command line", value: "0.17.3" },
   ]);
@@ -83,12 +83,15 @@ test("#2907: component labels follow the selected language without unknown place
   t.after(() => setLocale(previous));
   setLocale("de");
   assert.deepEqual(aboutVersionRows({ appVersion: "0.17.2", appVersionDev: true, daemonVersion: "abc123" }), [
-    { id: "app", label: "App-Oberfläche", value: "0.17.2 (Entwicklung)" },
+    { id: "app", label: "Desktop-App", value: "0.17.2 (Entwicklung)" },
     { id: "daemon", label: "Hintergrunddienst", value: "abc123" },
   ]);
 });
 
-test("#2907: Copy versions includes the product and known support details only", () => {
+test("#2907: Copy versions includes the product and known support details only", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  setLocale("de");
   assert.equal(
     formatVersionsForCopy({
       appVersion: "0.17.1",
@@ -97,11 +100,11 @@ test("#2907: Copy versions includes the product and known support details only",
       cliVersion: "0.17.3",
       hostName: "Lab desktop",
     }),
-    "WGS Extract 0.17.2\nApp shell: 0.17.1\nBackground service: abc123\nCommand line: 0.17.3\nComputer name: Lab desktop"
+    "WGS Extract 0.17.2\nDesktop app: 0.17.1\nBackground service: abc123\nCommand line: 0.17.3\nComputer name: Lab desktop"
   );
   assert.equal(
     formatVersionsForCopy({ appVersion: "0.17.2", appVersionDev: true }),
-    "WGS Extract 0.17.2 (dev)\nApp shell: 0.17.2 (dev)"
+    "WGS Extract 0.17.2 (dev)\nDesktop app: 0.17.2 (dev)"
   );
   assert.equal(formatVersionsForCopy({}), "WGS Extract");
 });

@@ -1439,7 +1439,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
     const about = page.getByRole("dialog", { name: "About WGS Extract" });
     await about.locator("details.version-details > summary").click();
-    await about.getByText("App shell", { exact: true }).waitFor();
+    await about.getByText("Desktop app", { exact: true }).waitFor();
     await about
       .locator("dd")
       .first()

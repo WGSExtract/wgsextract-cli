@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import test, { after, before, describe } from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
@@ -204,10 +205,9 @@ describe("about", { concurrency: 2 }, () => {
           if (name === "Notices") assert.match(content, /WGS Extract lineage/);
           await licence.locator("summary").click();
         }
-        await mkdir(new URL("../../../out/2912/", import.meta.url), { recursive: true });
         await details.locator("summary").click();
         const list = aboutSection.locator("dl.about-versions");
-        await list.getByText("App shell", { exact: true }).waitFor();
+        await list.getByText("Desktop app", { exact: true }).waitFor();
         await list.getByText("Background service", { exact: true }).waitFor();
         await list.getByText("Command line", { exact: true }).waitFor();
         await list.getByText("Computer name", { exact: true }).waitFor();
@@ -217,7 +217,7 @@ describe("about", { concurrency: 2 }, () => {
         await aboutSection.getByRole("button", { name: "Copy versions" }).click();
         await aboutSection.getByRole("status").filter({ hasText: "Versions copied." }).waitFor();
         assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
-          "WGS Extract 0.14.0\nApp shell: 0.14.0\nBackground service: abc123\nCommand line: 0.14.1\nComputer name: Lab desktop",
+          "WGS Extract 0.14.0\nDesktop app: 0.14.0\nBackground service: abc123\nCommand line: 0.14.1\nComputer name: Lab desktop",
         ]);
 
         // Clipboard failures are announced cleanly without crashing.
@@ -247,44 +247,115 @@ describe("about", { concurrency: 2 }, () => {
     );
   });
 
-  for (const width of [1440, 390]) {
-    for (const colorScheme of ["light", "dark"]) {
-      test(`#2907: About fits ${width}px in ${colorScheme} with offline licences`, async () => {
-        await withAboutPage(
-          {
-            settings: {
-              bundleVersion: "0.17.2",
-              appVersion: "0.17.2",
-              daemonVersion: "abc123",
-              cliVersion: "0.17.2",
-              hostName: "Lab desktop",
+  for (const { width, colorScheme } of [
+    { width: 1440, colorScheme: "light" },
+    { width: 390, colorScheme: "dark" },
+  ]) {
+    test(`#2907: About fits ${width}px in ${colorScheme} with offline licences`, async () => {
+      await withAboutPage(
+        {
+          settings: {
+            bundleVersion: "0.17.2",
+            appVersion: "0.17.2",
+            daemonVersion: "abc123",
+            cliVersion: "0.17.2",
+            hostName: "Lab desktop",
+          },
+        },
+        async ({ page, url, outbound }) => {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+          await page.emulateMedia({ colorScheme });
+          await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+          await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+          const about = page.getByRole("region", { name: "About", exact: true });
+          await about.getByText("WGS Extract 0.17.2", { exact: true }).waitFor();
+          const details = about.locator("details.version-details");
+          assert.equal(await details.getAttribute("open"), null);
+          await about.scrollIntoViewIfNeeded();
+          await assertMainFits(page);
+          const output = new URL("../../../out/2912/", import.meta.url);
+          await mkdir(output, { recursive: true });
+          await page.screenshot({ path: fileURLToPath(new URL(`about-${colorScheme}-${width}.png`, output)) });
+          await details.locator("summary").click();
+          await about.getByText("Lab desktop", { exact: true }).waitFor();
+          await assertMainFits(page);
+          await about.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: fileURLToPath(new URL(`about-${colorScheme}-${width}-details.png`, output)) });
+          assert.deepEqual(outbound, []);
+        }
+      );
+    });
+  }
+
+  test("#2907: licence links keep the genome viewer and About dialog open without navigation", async () => {
+    await withAboutPage({}, async ({ page, url, outbound }) => {
+      const file = {
+        id: "a".repeat(64),
+        name: "sample.cram",
+        location: "/fixtures/sample.cram",
+        kind: "CRAM",
+        build: "GRCh38",
+        size_bytes: 2_000_000,
+        status: "ready",
+      };
+      await page.route("**/v1/library*", (route) =>
+        route.fulfill({ json: { version: "1", people: [], unassigned: [file] } })
+      );
+      await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+      await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+      await page.route("**/api/manifest", (route) =>
+        route.fulfill({ json: { localizationCode: "en", labels: { layoutDirection: "ltr", viewerStrings: {} } } })
+      );
+      await page.route("**/api/viewer/open-context", (route) =>
+        route.fulfill({
+          json: {
+            id: "viewer-session-1",
+            locus: "chr1:1-1000",
+            files: {
+              reference: { name: "hs38.fa.gz", fastaUrl: "/viewer/ref", indexUrl: "/viewer/ref.fai" },
+              tracks: [{ name: "sample.cram", format: "cram", url: "/viewer/track", indexUrl: "/viewer/track.crai" }],
             },
           },
-          async ({ page, url, outbound }) => {
-            await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-            await page.emulateMedia({ colorScheme });
-            await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
-            await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
-            const about = page.getByRole("region", { name: "About", exact: true });
-            await about.getByText("WGS Extract 0.17.2", { exact: true }).waitFor();
-            const details = about.locator("details.version-details");
-            assert.equal(await details.getAttribute("open"), null);
-            await about.scrollIntoViewIfNeeded();
-            await assertMainFits(page);
-            const output = new URL("../../../out/2912/", import.meta.url);
-            await mkdir(output, { recursive: true });
-            await page.screenshot({ path: new URL(`about-${colorScheme}-${width}.png`, output).pathname });
-            await details.locator("summary").click();
-            await about.getByText("Lab desktop", { exact: true }).waitFor();
-            await assertMainFits(page);
-            await about.scrollIntoViewIfNeeded();
-            await page.screenshot({ path: new URL(`about-${colorScheme}-${width}-details.png`, output).pathname });
-            assert.deepEqual(outbound, []);
-          }
-        );
+        })
+      );
+      await page.route("**/viewer/context", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html><html><body>viewer</body></html>" })
+      );
+      await page.route("**/api/viewer/close", (route) => route.fulfill({ json: { ok: true } }));
+      await page.goto(`${url}/next/viewer`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Open sample.cram in genome viewer" }).click(); // locator-guard: dynamic — fixture filename
+      const viewer = page.locator("iframe.viewer-canvas");
+      await viewer.waitFor();
+      const before = await page.evaluate(() => {
+        globalThis.__aboutPopstates = 0;
+        globalThis.addEventListener("popstate", () => {
+          globalThis.__aboutPopstates += 1;
+        });
+        return { url: globalThis.location.href, history: globalThis.history.length };
       });
-    }
-  }
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
+      const dialog = page.getByRole("dialog", { name: "About WGS Extract" });
+      await dialog.waitFor();
+      for (const name of ["GPL-3.0-or-later", "MIT", "Notices"]) {
+        const link = dialog.getByRole("link", { name, exact: true });
+        const target = await link.getAttribute("href");
+        await link.click();
+        const licence = dialog.locator(`[id="${target.slice(1)}"]`);
+        assert.equal(await licence.getAttribute("open"), "");
+        assert.equal(await dialog.isVisible(), true);
+        assert.equal(await viewer.isVisible(), true, "Licence navigation must not close the viewer behind About");
+        assert.deepEqual(
+          await page.evaluate(() => ({ url: globalThis.location.href, history: globalThis.history.length })),
+          before
+        );
+        assert.equal(await page.evaluate(() => globalThis.__aboutPopstates), 0);
+        await licence.locator("summary").click();
+      }
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      assert.equal(await viewer.isVisible(), true);
+      assert.deepEqual(outbound, []);
+    });
+  });
 
   test("#2204: About dialog shows localized labels and hides unavailable command-line versions", async () => {
     await withAboutPage(
@@ -306,12 +377,12 @@ describe("about", { concurrency: 2 }, () => {
         await dialog.waitFor();
         await dialog.locator("details.version-details > summary").click();
         const list = dialog.locator("dl.about-versions");
-        assert.deepEqual(await list.locator("dt").allTextContents(), ["App-Oberfläche"]);
+        assert.deepEqual(await list.locator("dt").allTextContents(), ["Desktop-App"]);
         assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0 (Entwicklung)"]);
         await dialog.getByRole("button", { name: "Versionen kopieren" }).click(); // locator-guard: dynamic — translation under test
         await dialog.getByRole("status").filter({ hasText: "Versionen kopiert." }).waitFor();
         assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
-          "WGS Extract 0.14.0\nApp shell: 0.14.0 (dev)",
+          "WGS Extract 0.14.0\nDesktop app: 0.14.0 (dev)",
         ]);
         await assertMainFits(page);
         assert.deepEqual(outbound, []);

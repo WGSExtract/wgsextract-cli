@@ -4896,7 +4896,7 @@
 "next.settings.useTypeSettingsHelp" = "Alguns programas opcionais de terceiros e conjuntos de dados de referência são licenciados apenas para uso pessoal ou acadêmico. Esta é a sua própria declaração, permanece neste computador e entra em vigor imediatamente."  # i18n-source-hash:db341e11
 "next.settings.workspace" = "Pasta dos seus arquivos"  # i18n-source-hash:f741c126
 "next.settings.workspaceHelp" = "Configurações, Meus Genomas, bibliotecas de referência e trabalho temporário. Mover esta pasta move as pastas dentro dela."  # i18n-source-hash:e9d9c22a
-"next.shell.aboutAppVersion" = "Interface do aplicativo"  # i18n-source-hash:7b4fd1b1
+"next.shell.aboutAppVersion" = "Aplicativo de desktop"  # i18n-source-hash:f7a44c6b
 "next.shell.aboutAppVersionDev" = "%{version} (desenvolvimento)"  # i18n-source-hash:290b4be0
 "next.shell.aboutCliVersion" = "Linha de comando"  # i18n-source-hash:f6fe35e2
 "next.shell.aboutCopyVersions" = "Copiar versões"  # i18n-source-hash:a9856a78

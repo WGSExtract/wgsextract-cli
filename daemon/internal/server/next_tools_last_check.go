@@ -1,6 +1,9 @@
 package server
 
-import "time"
+import (
+	"maps"
+	"time"
+)
 
 // lastToolsCheck is a historical result, not the stat-keyed probe cache. Reading
 // it never starts installed programs or makes network requests.
@@ -24,10 +27,26 @@ func (s *Server) lastToolsCheck() map[string]any {
 	if _, err := time.Parse(time.RFC3339, checkedAt); err != nil {
 		return nil
 	}
+	// Keep the health history across updates, but not a version from an older bundle.
+	version, hasVersion := record["version"].(string)
+	if !hasVersion || version != s.toolsCheckVersion() {
+		inventory = maps.Clone(inventory)
+		delete(inventory, "cliVersion")
+	}
 	return inventory
 }
 
+func (s *Server) toolsCheckVersion() string {
+	s.bundleMu.RLock()
+	defer s.bundleMu.RUnlock()
+	if s.manifest != nil && s.manifest.Version != "" {
+		return s.manifest.Version
+	}
+	return s.cfg.AppVersion
+}
+
 func (s *Server) rememberToolsCheck(workspace string, inventory map[string]any) error {
+	version := s.toolsCheckVersion()
 	summary := map[string]any{"status": inventory["status"], "checkedAt": inventory["checkedAt"]}
 	if inventory["status"] == "ok" {
 		if version, ok := inventory["cliVersion"].(string); ok && version != "" {
@@ -55,6 +74,6 @@ func (s *Server) rememberToolsCheck(workspace string, inventory map[string]any) 
 		if record["workspace"] == workspace && previousErr == nil && checkedErr == nil && previousTime.After(checkedTime) {
 			return
 		}
-		settings["lastToolsCheck"] = map[string]any{"workspace": workspace, "inventory": summary}
+		settings["lastToolsCheck"] = map[string]any{"workspace": workspace, "version": version, "inventory": summary}
 	}, false)
 }
