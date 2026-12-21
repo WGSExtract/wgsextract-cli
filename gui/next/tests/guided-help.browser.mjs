@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/anneb4/", import.meta.url));
@@ -44,7 +44,7 @@ test(
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
         if (width === 390) {
-          const target = await info.boundingBox();
+          const [target] = await settledBoundingBoxes(page, [info]);
           assert.ok(target.width >= 44 && target.height >= 44, `Info target is ${target.width}×${target.height}`);
         }
         await info.focus();
