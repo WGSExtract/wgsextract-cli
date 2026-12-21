@@ -2101,6 +2101,12 @@ test(
 
     await resend.click();
     await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    // #2907 D5: dry-run identity and live status remain distinct from saved results.
+    const dryReceipt = page.getByRole("region", { name: "Dry-run receipt", exact: true });
+    assert.equal(await dryReceipt.getByRole("heading", { name: "Dry run", exact: true }).count(), 1);
+    await dryReceipt.getByRole("status").filter({ hasText: "Succeeded" }).waitFor();
+    assert.equal(await dryReceipt.getByRole("status").innerText(), "Succeeded");
+    assert.equal(await dryReceipt.getByText("Result saved", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 D5 removed duplicate label regression
     assert.equal(attempts.length, 2);
     assert.deepEqual(attempts[1], attempts[0]);
 

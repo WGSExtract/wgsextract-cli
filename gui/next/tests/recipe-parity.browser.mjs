@@ -532,6 +532,12 @@ test(
     const outcome = page.getByRole("region", { name: "Recorded outcome" });
     await outcome.getByText("12", { exact: true }).waitFor();
     assert.equal(await outcome.getByText("Mapped records").count(), 0);
+    // #2907 D5: one success indicator, still inside the live status region.
+    const receipt = page.getByRole("region", { name: "Job receipt", exact: true });
+    assert.equal(await receipt.getByRole("heading", { name: "Job receipt", exact: true }).count(), 1);
+    assert.equal(await receipt.getByRole("status").innerText(), "Succeeded");
+    assert.equal(await receipt.getByText("Succeeded", { exact: true }).count(), 1);
+    assert.equal(await receipt.getByText("Result saved", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 D5 removed duplicate label regression
     await page.goto(`${url}/next/task/align?tool=align&receipt=report`);
     await page
       .getByRole("alert")
@@ -835,3 +841,24 @@ test("#2181: live receipts preserve selectors without a dedicated tool slug", { 
     ),
   ]);
 });
+
+for (const [status, label] of [
+  ["running", "Running"],
+  ["interrupted", "Interrupted"],
+  ["failed", "Failed"],
+]) {
+  test(`#2907 D5: JobReceipt preserves ${status} announcements`, { timeout: 45_000 }, async (t) => {
+    const { page, url } = await setup(t, { "reads/align": { r1: path } });
+    await page.route(/\/(?:v1|api\/next)\/jobs\/receipt-state(?:\?.*)?$/, (route) =>
+      route.fulfill({ json: { id: "receipt-state", op: "reads/align", status } })
+    );
+    await page.goto(`${url}/next/task/align?tool=align&receipt=receipt-state`);
+    const receipt = page.getByRole("region", { name: "Job receipt", exact: true });
+    await receipt.getByRole("status").waitFor();
+    // #2907 D5: removing the success heading must not hide other states.
+    assert.equal(await receipt.getByRole("status").innerText(), label);
+    assert.equal(await receipt.getByRole("heading", { name: "Job receipt", exact: true }).count(), 1);
+    assert.equal(await receipt.getByText("Result saved", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 D5 removed duplicate label regression
+    assert.equal(await receipt.getByRole("link", { name: "View job", exact: true }).count(), 1);
+  });
+}

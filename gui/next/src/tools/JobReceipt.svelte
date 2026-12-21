@@ -86,11 +86,7 @@
     : message("next.ui.tools.jobReceipt.job-receipt")}
 >
   <h3>
-    {dryRun
-      ? message("next.ui.tools.jobReceipt.dry-run")
-      : job?.status === "succeeded"
-        ? message("next.ui.tools.jobReceipt.result-saved")
-        : message("next.ui.tools.jobReceipt.job-receipt")}
+    {dryRun ? message("next.ui.tools.jobReceipt.dry-run") : message("next.ui.tools.jobReceipt.job-receipt")}
   </h3>
   {#if loadState === "loading"}
     <p role="status">{message("next.ui.tools.jobReceipt.reading-job-status")}</p>

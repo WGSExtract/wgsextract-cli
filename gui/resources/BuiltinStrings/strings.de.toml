@@ -6744,7 +6744,6 @@
 "next.ui.tools.jobReceipt.no-summary-facts-reported" = "Es wurden keine zusammenfassenden Fakten gemeldet."  # i18n-source-hash:b876fca9
 "next.ui.tools.jobReceipt.reading-job-status" = "Lesen Sie den Jobstatus..."  # i18n-source-hash:e0329b7b
 "next.ui.tools.jobReceipt.refresh-status" = "Auffrischungsstatus"  # i18n-source-hash:ade15a52
-"next.ui.tools.jobReceipt.result-saved" = "Gespeichertes Ergebnis"  # i18n-source-hash:fde29e01
 "next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or" = "Diese Auftragsbestätigung ist nicht verfügbar oder gehört zu einer anderen Operation."  # i18n-source-hash:5c934f40
 "next.ui.tools.jobReceipt.view-dry-run" = "Sicht trockener Lauf"  # i18n-source-hash:c859e284
 "next.ui.tools.jobReceipt.view-job" = "View Job"  # i18n-source-hash:1c1b839b

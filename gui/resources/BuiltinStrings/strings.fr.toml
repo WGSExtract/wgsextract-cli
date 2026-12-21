@@ -6744,7 +6744,6 @@
 "next.ui.tools.jobReceipt.no-summary-facts-reported" = "Aucun fait sommaire n'a été signalé."  # i18n-source-hash:b876fca9
 "next.ui.tools.jobReceipt.reading-job-status" = "Lire l'état d'avancement..."  # i18n-source-hash:e0329b7b
 "next.ui.tools.jobReceipt.refresh-status" = "Actualisation de l'état"  # i18n-source-hash:ade15a52
-"next.ui.tools.jobReceipt.result-saved" = "Résultat enregistré"  # i18n-source-hash:fde29e01
 "next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or" = "Ce reçu d'emploi n'est pas disponible ou appartient à une autre opération."  # i18n-source-hash:5c934f40
 "next.ui.tools.jobReceipt.view-dry-run" = "Affichage à sec"  # i18n-source-hash:c859e284
 "next.ui.tools.jobReceipt.view-job" = "Afficher le travail"  # i18n-source-hash:1c1b839b
