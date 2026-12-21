@@ -58,7 +58,7 @@ func TestRestoreStopsOnBadBlockWithOpenInput(t *testing.T) {
 	for _, tc := range []struct {
 		procs int
 		file  bool
-	}{{1, false}, {2, false}, {4, false}, {2, true}, {4, true}} {
+	}{{1, false}, {2, false}, {4, false}, {1, true}, {2, true}, {4, true}} {
 		procs := tc.procs
 		t.Run(fmt.Sprint(procs, tc.file), func(t *testing.T) {
 			defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(procs))
@@ -107,7 +107,7 @@ func TestEncodeStopsOnOutputErrorWithOpenInput(t *testing.T) {
 	for _, tc := range []struct {
 		procs int
 		file  bool
-	}{{1, false}, {2, false}, {4, false}, {2, true}, {4, true}} {
+	}{{1, false}, {2, false}, {4, false}, {1, true}, {2, true}, {4, true}} {
 		procs := tc.procs
 		t.Run(fmt.Sprint(procs, tc.file), func(t *testing.T) {
 			defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(procs))
