@@ -3,7 +3,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
+  import { Ellipsis, Hourglass, Plus, Wrench } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
   import ActionMenu from "../../components/ActionMenu.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
@@ -497,20 +497,31 @@
 </script>
 
 <header class="person-heading">
-  <Avatar
-    {person}
-    size={256}
-    class="person-avatar"
-    onDecodeError={(failed: boolean) => {
-      photoDecodeFailed = failed;
-    }}
-    onImageReady={(ready: boolean) => {
-      photoDisplayed = ready;
-    }}
-  />
+  <div class="person-photo">
+    <Avatar
+      {person}
+      size={256}
+      class="person-avatar"
+      onDecodeError={(failed: boolean) => {
+        photoDecodeFailed = failed;
+      }}
+      onImageReady={(ready: boolean) => {
+        photoDisplayed = ready;
+      }}
+    />
+    {#if photoBusy}
+      <span class="person-photo-busy" aria-hidden="true"><Hourglass size={16} /></span>
+    {/if}
+  </div>
   <div class="person-summary">
     <h1>{person.name}</h1>
-    <PersonSex fact={sex.fact} {busyStatus} statusMessage={sex.statusMessage} errorMessage={sex.errorMessage} />
+    <PersonSex
+      fact={sex.fact}
+      busy={sex.busy}
+      {busyStatus}
+      statusMessage={sex.statusMessage}
+      errorMessage={sex.errorMessage}
+    />
   </div>
   {#if edit}
     <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
@@ -820,6 +831,19 @@
   .person-heading :global(.person-avatar) {
     inline-size: 64px;
     block-size: 64px;
+  }
+  .person-photo {
+    position: relative;
+  }
+  .person-photo-busy {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-end: 0;
+    display: flex;
+    padding: var(--sp-1);
+    border-radius: 50%;
+    background: var(--c-surface);
+    color: var(--c-text);
   }
   .person-summary {
     min-inline-size: 0;

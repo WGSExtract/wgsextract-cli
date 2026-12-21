@@ -529,6 +529,18 @@ test(
           async function assertPhotoBusy(label) {
             assert.equal(await photoStatus.getAttribute("role"), "status");
             assert.equal((await photoStatus.textContent()).trim(), label);
+            assert.equal(await page.locator("header.person-heading .person-photo-busy").isVisible(), true);
+            assert.equal(await photoStatus.locator("svg").count(), 0, "Photo work must not show a sex-row hourglass");
+            await mkdir(new URL("../../../out/2907h/", import.meta.url), { recursive: true });
+            await page.screenshot({
+              path: fileURLToPath(
+                new URL(
+                  `../../../out/2907h/photo-${label.startsWith("Saving") ? "saving" : "removing"}-busy.png`,
+                  import.meta.url
+                )
+              ),
+              animations: "disabled",
+            });
             await settings.click();
             assert.equal(await page.getByRole("menuitem", { name: label, exact: true }).isDisabled(), true);
             assert.equal(
@@ -540,6 +552,7 @@ test(
           async function assertPhotoAvailable() {
             assert.equal(await settings.getAttribute("aria-disabled"), "false");
             assert.equal((await photoStatus.textContent()).trim(), "");
+            assert.equal(await page.locator("header.person-heading .person-photo-busy").count(), 0);
             await settings.click();
             assert.equal(await page.getByRole("menuitem", { name: "Choose photo…", exact: true }).isEnabled(), true);
             await page.keyboard.press("Escape");
