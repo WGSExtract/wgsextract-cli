@@ -205,8 +205,8 @@ The four former `commands/ref/` modules retain only import-only pickle
 lookups for every moved function. The data dispatcher and direct test imports
 use the data-resource implementations; parameter declarations and runtime
 annotation bindings are unchanged. Shared reference-library inventory,
-verification and removal support stays in its existing modules. The remaining
-`commands/ref/` work above excludes these four completed dataset moves.
+verification and removal support stays in its existing modules.
+
 ## Reference-genome boundary audit and split (part 18)
 
 Catalog genome installation and removal now live in `commands/ref/genomes.py`.
