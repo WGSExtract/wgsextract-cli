@@ -365,8 +365,15 @@ test(
     const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 
+    const editorRequests = [];
+    page.on("request", (request) => {
+      if (/\/assets\/LibraryDialog-[^/]+\.js$/.test(new URL(request.url()).pathname)) {
+        editorRequests.push(request.url());
+      }
+    });
     await page.goto(`${url}${personRoute}`);
     await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+    assert.deepEqual(editorRequests, [], "#2785: viewing a person must not load the library editor");
     assert.equal(await page.locator(".person-meta-line").count(), 0);
     assert.equal(await page.getByText("First tested 2020", { exact: false }).count(), 0);
 
@@ -374,11 +381,14 @@ test(
     await choosePersonAction(page, "Edit name and details…");
     const dialog = page.getByRole("dialog");
     assert.equal(await dialog.getByLabel("First tested").inputValue(), "2020");
+    assert.ok(editorRequests.length > 0, "#2785: editing loads the library dialog on demand");
+    const firstEditorRequests = [...editorRequests];
     await dialog.getByLabel("First tested").fill("2021-06");
     await dialog.getByRole("button", { name: "Done" }).click();
     await dialog.waitFor({ state: "hidden" });
     await choosePersonAction(page, "Edit name and details…");
     assert.equal(await dialog.getByLabel("First tested").inputValue(), "2021-06");
+    assert.deepEqual(editorRequests, firstEditorRequests, "#2785: reopening reuses the library dialog");
     await dialog.getByRole("button", { name: "Done" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await page.getByText("First tested 2021-06", { exact: false }).count(), 0);
