@@ -49,10 +49,10 @@ from wgsextract_cli.commands.annotate.population import run_phylop
 from wgsextract_cli.commands.call import clair3_models
 from wgsextract_cli.commands.data_resources import vep as _vep_resources
 from wgsextract_cli.commands.data_resources import vep_rs_cache as vep_rs
+from wgsextract_cli.commands.data_resources.datasets import check_gnomad
 from wgsextract_cli.commands.data_resources.gtex import run_gtex
 from wgsextract_cli.commands.health import target_cnv_data
 from wgsextract_cli.commands.ref import genomes, managed_resources
-from wgsextract_cli.commands.ref.library_commands import check_gnomad
 from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
 from wgsextract_cli.core import (
     _acmg_data_build,

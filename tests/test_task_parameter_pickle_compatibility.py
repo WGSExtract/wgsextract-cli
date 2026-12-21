@@ -1401,3 +1401,94 @@ def test_2836_former_bigwig_score_definitions_pickle_resolve_and_round_trip(
     assert legacy is moved
     assert moved.__module__ == "wgsextract_cli.commands.annotate.bigwig_scores"
     assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "run_aadr",
+        "run_somalier",
+        "run_ancestry_reference",
+        "run_yleaf_reference",
+        "run_haplogrep_reference",
+        "run_gnomad_sv",
+        "_delete",
+        "run_imputation",
+        "run_ybrowse",
+        "_record_ybrowse_snapshot",
+        "run_gene_map",
+        "_download_gene_maps",
+        "_delete_gene_maps",
+        "_run_downloader",
+        "run_clinvar",
+        "run_dbsnp",
+        "run_revel",
+        "run_phylop",
+        "run_gnomad",
+        "_delete_resource",
+        "run_spliceai",
+        "run_alphamissense",
+        "run_pharmgkb",
+        "run_cadd",
+        "run_gerp",
+        "run_bootstrap",
+        "run_microarray_targets",
+        "check_gnomad",
+        "remove_library_dataset",
+    ],
+)
+def test_2836_former_library_dataset_pickles_resolve_and_round_trip(name: str) -> None:
+    from wgsextract_cli.commands.data_resources import datasets
+
+    moved = getattr(datasets, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.ref.library_commands\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.data_resources.datasets"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "run_aadr",
+        "run_somalier",
+        "run_ancestry_reference",
+        "run_yleaf_reference",
+        "run_haplogrep_reference",
+        "run_gnomad_sv",
+        "run_imputation",
+        "run_ybrowse",
+        "run_gene_map",
+        "run_clinvar",
+        "run_dbsnp",
+        "run_revel",
+        "run_phylop",
+        "run_gnomad",
+        "run_spliceai",
+        "run_alphamissense",
+        "run_pharmgkb",
+        "run_cadd",
+        "run_gerp",
+        "run_microarray_targets",
+    ],
+)
+def test_2836_library_dataset_runtime_parameter_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.api._specs.data import (
+        DataCheckParams,
+        DataGetParams,
+        DataRemoveParams,
+    )
+    from wgsextract_cli.commands.data_resources import datasets
+    from wgsextract_cli.commands.ref import library_commands
+
+    assert get_type_hints(getattr(datasets, name))["params"] == (
+        DataGetParams | DataCheckParams | DataRemoveParams
+    )
+    assert library_commands._DataOp is datasets._DataOp
+    assert get_type_hints(datasets.run_bootstrap)["params"] is DataGetParams
+    assert get_type_hints(datasets.check_gnomad)["params"] is DataCheckParams
+    assert get_type_hints(datasets.remove_library_dataset)["params"] is DataRemoveParams

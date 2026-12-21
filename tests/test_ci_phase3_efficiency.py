@@ -435,7 +435,7 @@ def test_2292_p3_ci_certify_default_env_invocation_runs_optional_tools_e2e(
         (["src/wgsextract_cli/assets/report/gene_lists.json"], False),
         (["tests/test_remote_downloads.py", "README.md"], False),
         (["tests/test_remote_resources.py"], False),
-        # Loaded at module import by commands/ref/library_commands.py during data get bootstrap.
+        # Loaded at module import by commands/data_resources/datasets.py during data get bootstrap.
         (["src/wgsextract_cli/core/annotation_resources.py"], True),
         (["src/wgsextract_cli/core/gene_map.py"], True),
         (["src/wgsextract_cli/core/bigwig_resources.py"], True),
