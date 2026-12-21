@@ -438,6 +438,8 @@
     margin: var(--section-gap) 0 var(--section-heading-gap);
   }
   .ancestry-heading {
+    /* #2907 ann-9aeca16a: reserve the info target's height before results arrive. */
+    min-block-size: var(--touch-target);
     display: flex;
     align-items: center;
     gap: var(--sp-1);
