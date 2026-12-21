@@ -10,6 +10,9 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
+from wgsextract_cli.commands.annotate.resource_ref_check import (
+    check_annotation_build_concordance,
+)
 from wgsextract_cli.commands.call.setup import record_variants
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input
 from wgsextract_cli.core import resource_releases
@@ -60,8 +63,6 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import uppercase_vcf
-
-from .resource_ref_check import check_annotation_build_concordance
 
 
 def annotation_context(

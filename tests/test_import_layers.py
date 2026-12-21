@@ -351,6 +351,8 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
             "wgsextract_cli.commands.ref.library_status",
             "wgsextract_cli.commands.ref.status_runner",
             "wgsextract_cli.commands.data_resources.status",
+            "wgsextract_cli.commands.vcf.resource_ref_check",
+            "wgsextract_cli.commands.annotate.resource_ref_check",
         },
     )
     assert not violations, "\n".join(violations)

@@ -1641,3 +1641,80 @@ def test_2836_status_runtime_parameter_bindings_and_shared_exports() -> None:
     assert status.ANNOTATION_DATA is library_status.ANNOTATION_DATA
     assert status.resolve_status_library is library_status.resolve_status_library
     assert status._cli_status is status_runner._cli_status
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "reference_lengths",
+        "check_contig_lengths",
+        "warn_skipped_contigs",
+        "record_count",
+        "_spread_lines",
+        "_refuse_wrong_build",
+        "check_table_build",
+        "ref_mismatch_warning",
+        "_known_primary_lengths",
+        "_builds_conflict",
+        "_builds_verified_match",
+        "_combine_compatible_builds",
+        "_collapse_build_set",
+        "_extract_major_builds",
+        "_exact_assembly_build",
+        "_filename_major_build",
+        "_primary_build_from_lengths",
+        "_vcf_header_metadata_build",
+        "_resolve_vcf_header_build",
+        "_is_bgzf_file",
+        "_table_build",
+        "_sample_table_lines",
+        "_probe_indexed_out_of_bounds",
+        "_check_table_coordinate_bounds",
+        "_warn_build_unverified",
+        "check_bigwig_build_concordance",
+        "check_annotation_build_concordance",
+    ],
+)
+def test_2836_former_resource_ref_check_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.annotate import resource_ref_check
+
+    moved = getattr(resource_ref_check, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.resource_ref_check\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.annotate.resource_ref_check"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    implementation = getattr(moved, "__wrapped__", moved)
+    assert implementation.__globals__ is vars(resource_ref_check)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_PRIMARY_CONTIG_ORDER",
+        "_GNOMAD_V4_RE",
+        "_GNOMAD_V2_RE",
+        "_BUILD_COLUMN_NAMES",
+        "_FASTA_SUFFIX_RE",
+        "_MAJOR_BUILD_PATTERNS",
+        "_BARE_T2T_RE",
+        "_TBI_MAX_COORD",
+        "_CSI_MAX_COORD",
+        "_WRONG_BUILD_MIN_RECORDS",
+        "_BUILD_SAMPLE_ROWS",
+        "_BUILD_SAMPLE_BLOCKS",
+        "_BGZF_HEADER",
+    ],
+)
+def test_2836_resource_ref_check_constants_are_shared(name: str) -> None:
+    from wgsextract_cli.commands.annotate import resource_ref_check as current
+    from wgsextract_cli.commands.vcf import resource_ref_check as former
+
+    assert getattr(former, name) is getattr(current, name)

@@ -16,6 +16,15 @@ from pathlib import Path
 from threading import Event
 from urllib.parse import quote
 
+from wgsextract_cli.commands.annotate.resource_ref_check import (
+    check_annotation_build_concordance,
+    check_contig_lengths,
+    check_table_build,
+    record_count,
+    ref_mismatch_warning,
+    reference_lengths,
+    warn_skipped_contigs,
+)
 from wgsextract_cli.core import clinical_evidence as ce
 from wgsextract_cli.core import variant_confidence as vc
 from wgsextract_cli.core._resource_budget import bcftools_thread_args
@@ -43,15 +52,6 @@ from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import _UPPERCASE
 
 from .matching_tables import select_snv_rows, write_table
-from .resource_ref_check import (
-    check_annotation_build_concordance,
-    check_contig_lengths,
-    check_table_build,
-    record_count,
-    ref_mismatch_warning,
-    reference_lengths,
-    warn_skipped_contigs,
-)
 
 _CLINICAL_TAGS = (ce.IDENTITY, ce.STARS, ce.TIER, ce.GERMLINE)
 _REF_BLOCK_ALTS = frozenset({".", "<NON_REF>", "<*>"})

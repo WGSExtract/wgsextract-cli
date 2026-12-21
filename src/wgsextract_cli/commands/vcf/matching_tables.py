@@ -5,10 +5,9 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from threading import Event
 
+from wgsextract_cli.commands.annotate.resource_ref_check import warn_skipped_contigs
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name, vcf_chromosomes
-
-from .resource_ref_check import warn_skipped_contigs
 
 
 def select_snv_rows(source: str, query: str, work: str) -> Path:

@@ -1035,7 +1035,7 @@ def test_2754_nonzero_bounds_probe_without_stdout_fails_instead_of_passing(
     raise an error rather than silently passing the bounds check."""
     import io
 
-    from wgsextract_cli.commands.vcf import resource_ref_check
+    from wgsextract_cli.commands.annotate import resource_ref_check
 
     query = Path(_grch38_snv_sample(tmp_path))
     resource = Path(

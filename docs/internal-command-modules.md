@@ -20,6 +20,7 @@ without adding public aliases or changing command behavior. The historical
 | Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
 | Microarray | `commands/microarray/` (make, identify, compare, merge, liftover and VCF export, with combined-kit, CHM13, output and reuse mechanics) |
 | Lookup | `commands/lookup/variant.py`, `gene.py` |
+| Annotation support | `commands/annotate/bigwig_scores.py`, `resource_ref_check.py` |
 | Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
 
 Imports, lazy registration targets, generator inputs, test monkeypatch targets,
@@ -127,7 +128,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring is annotation-owned; audit remaining annotation and build-check orchestration against VCF file handling without duplicating shared machinery. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring and resource/reference concordance checks are annotation-owned (parts 23 and 27). Move annotation preparation, matching, table adapters and normalized-resource caching (`annotation_helpers.py`, `matching.py`, `matching_tables.py`, `resource_cache.py`) together into `commands/annotate/`, retaining actual VCF-format helpers without duplicating shared machinery. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -250,7 +251,8 @@ the task-owned modules. The relative model-manifest lookup retains the same
 package depth, runtime parameter annotations remain bound, and ARM64 selection
 follows the new paths. CLI registration and public parameter declarations are
 unchanged. DeepVariant and the bcftools contig-calling and cleanup helpers are
-also split (parts 20–21); other remaining mixed VCF runners still need auditing.
+also split (parts 20–21); the remaining annotation-support boundary is listed
+in the remaining-work table.
 
 
 ## DeepVariant calling (part 20)
@@ -299,9 +301,10 @@ The former VCF module retains only import-only pickle exports for its three
 moved definitions and its own window-size constant. Consumers and tests use the
 annotation implementation, including the score-window monkeypatch binding.
 The scoring algorithm, bigWig access, runtime annotations and tool pipelines
-are unchanged. Shared annotation orchestration and resource build-concordance
-checks remain in `commands/vcf/annotation_helpers.py` and
-`resource_ref_check.py`; their ownership still needs auditing separately.
+are unchanged. Part 27 subsequently moved resource build-concordance checks to
+`commands/annotate/resource_ref_check.py`. Shared annotation orchestration remains
+in `commands/vcf/annotation_helpers.py`, with matching, table adapters and caching
+still to move together as listed above.
 No CLI registration, API parameter, help or saved-name migration changes.
 
 ## Library dataset runners (part 25)
@@ -342,3 +345,24 @@ exact shim exports, import and dotted-string monkeypatch consumers and literal
 selector paths. Selector regressions live only in `test_ci_selection` and import
 no scientific modules. Public parameters, help, JSON schemas, downloads,
 online-only behavior and the saved-name migration are unchanged.
+
+## Annotation resource/reference concordance (part 27)
+
+`commands/annotate/resource_ref_check.py` owns annotation-resource checks against
+query builds and reference FASTA lengths. Its 27 functions and 13 constants moved
+byte-for-byte, including the single cached primary-contig length dictionary.
+The former `commands/vcf/resource_ref_check.py` contains only explicit import-only
+pickle lookups for those definitions, not dependency exports or wrappers.
+
+BigWig scoring and the remaining VCF-owned annotation helpers import the real
+annotation module. The indexed coordinate-probe test patches that module's
+subprocess binding. Tests cover every former function GLOBAL, new-module pickle
+round trips, runtime annotations, constant identity, exact shim exports and
+retired import, dotted-string monkeypatch and source-path references. Literal
+selector regressions live only in `test_ci_selection`, without scientific imports.
+The import-layer guard covers both former and current owners.
+
+Annotation preparation, matching, table adapters and normalized-resource caching
+remain a separate move; this slice does not complete that boundary. CLI/API and
+daemon names, help, JSON schemas, build inference, warnings, exclusion thresholds,
+reference handling and the saved-name migration are unchanged.

@@ -4406,3 +4406,21 @@ def test_2836_status_modules_select_real_consumers(
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_annotator_fasta_build_checks.py",
+        "tests/test_resource_ref_mismatch.py",
+        "tests/test_vcf_bigwig_scores.py",
+        "tests/test_clinvar_matching.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_annotation_resource_ref_check_selects_consumers(expected: str) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/annotate/resource_ref_check.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert expected in selected
