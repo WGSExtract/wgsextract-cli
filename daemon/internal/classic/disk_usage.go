@@ -1,6 +1,8 @@
 package classic
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -126,7 +128,30 @@ func countMetaSize(meta confined.FileMeta, seenInodes map[string]struct{}) int64
 //   - runs under dataless.WithoutRecall so cloud files are never recalled
 //   - enforces bounded walk depth and visited entry count
 func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
+	walk := diskUsageWalk{ctx: context.Background()}
+	return walk.directoryBytes(rootPath, opts, false)
+}
+
+// Keep summing after filesystem errors, as Classic does, but let callers that
+// cache measurements distinguish partial totals from complete ones.
+type diskUsageWalk struct {
+	ctx context.Context
+	err error
+}
+
+func (w *diskUsageWalk) failed(err error) {
+	if w.err == nil {
+		w.err = err
+	}
+}
+
+func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, optional bool) int64 {
+	if w.ctx.Err() != nil {
+		w.failed(w.ctx.Err())
+		return 0
+	}
 	if isUnsafeFSPath(rootPath) {
+		w.failed(os.ErrInvalid)
 		return 0
 	}
 	var (
@@ -151,6 +176,7 @@ func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
 
 	resolvedRoot := CanonicalPath(rootPath)
 	if resolvedRoot == "" {
+		w.failed(os.ErrInvalid)
 		return 0
 	}
 	excluded := make([]string, 0, len(excludeRaw))
@@ -179,8 +205,13 @@ func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
 					defer p.Close()
 					if meta, merr := confined.StatChildNoFollow(p, base); merr == nil && meta.IsRegular {
 						total = countMetaSize(meta, seenInodes)
+						return nil
 					}
 				}
+			}
+			// A tools list names optional Pixi environments even when not installed.
+			if !optional || !errors.Is(err, os.ErrNotExist) {
+				w.failed(err)
 			}
 			return nil
 		}
@@ -204,6 +235,10 @@ func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
 
 		visited := 0
 		for len(stack) > 0 && visited < maxEntries {
+			if err := w.ctx.Err(); err != nil {
+				w.failed(err)
+				break
+			}
 			top := &stack[len(stack)-1]
 			if top.idx >= len(top.pending) {
 				remaining := maxEntries - visited
@@ -215,18 +250,17 @@ func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
 					batch = remaining
 				}
 				entries, rerr := top.dir.ReadDir(batch)
+				if rerr != nil && rerr != io.EOF {
+					w.failed(rerr)
+				}
 				if len(entries) == 0 {
 					_ = top.dir.Close()
 					top.dir = nil
 					stack = stack[:len(stack)-1]
-					_ = rerr
 					continue
 				}
 				top.pending = entries
 				top.idx = 0
-				if rerr != nil && rerr != io.EOF {
-					// Process what we received, next iteration will terminate cleanly.
-				}
 			}
 
 			entry := top.pending[top.idx]
@@ -243,13 +277,18 @@ func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
 			}
 
 			meta, merr := confined.StatChildNoFollow(top.dir, name)
-			if merr != nil || meta.IsSymlink {
+			if merr != nil {
+				w.failed(merr)
+				continue
+			}
+			if meta.IsSymlink {
 				continue
 			}
 			if meta.IsDir {
 				if top.depth < maxDepth {
 					childDir, oerr := confined.OpenChildDirNoFollow(top.dir, name)
 					if oerr != nil {
+						w.failed(oerr)
 						continue
 					}
 					stack = append(stack, walkFrame{
@@ -257,13 +296,19 @@ func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
 						dirPath: childPath,
 						depth:   top.depth + 1,
 					})
+				} else {
+					w.failed(errors.New("disk walk depth limit reached"))
 				}
 			} else if meta.IsRegular {
 				total += countMetaSize(meta, seenInodes)
 			}
 		}
+		if visited == maxEntries {
+			w.failed(errors.New("disk walk entry limit reached"))
+		}
 		return nil
 	}); err != nil {
+		w.failed(err)
 		return 0
 	}
 	return total

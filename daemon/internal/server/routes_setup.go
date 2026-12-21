@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
@@ -365,47 +366,17 @@ func (s *Server) runDataSourceWithConfiguredPython(
 	bundleRoot string,
 	manifest *runner.BundleManifest,
 ) (map[string]any, bool, error) {
-	if spec == nil || !isWgsextractWrapperPath(spec.Path) || strings.TrimSpace(s.cfg.PythonExecutable) == "" {
-		return nil, false, nil
+	stdout, handled, err := s.runDataSourceScriptWithConfiguredPython(ctx, spec, cmdCtx, bundleRoot, manifest)
+	if !handled || err != nil {
+		return nil, handled, err
 	}
-	if pyPath := resolveExecutableFile(s.cfg.PythonExecutable); pyPath != "" {
-		if err := runner.CheckOnlineOnlyPath(ctx, pyPath, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
-			return nil, true, err
-		}
-	}
-	rt := s.detectWorkingCLIRuntime(ctx)
-	if !rt.Ready || rt.PythonPath == "" {
-		return nil, false, nil
-	}
-	if err := runner.ValidateDataSourceSpec(spec); err != nil {
-		return nil, true, err
-	}
-	workingDir := bundleRoot
-	if spec.WorkingDirectory != "" {
-		var err error
-		workingDir, err = runner.ResolveBundlePath(spec.WorkingDirectory, bundleRoot)
-		if err != nil {
-			return nil, true, err
-		}
-	}
-	if cmdCtx.BundleRootPath == "" {
-		cmdCtx.BundleRootPath = bundleRoot
-	}
-	resolvedCtx, err := runner.ContextWithFileState(ctx, cmdCtx, bundleRoot, s.cfg.IsOnlineOnlyPath)
-	if err != nil {
-		return nil, true, err
-	}
-	dsCmd := runner.CommandSpec{
-		Executable:        spec.Path,
-		Arguments:         spec.Arguments,
-		OptionalArguments: spec.OptionalArguments,
-	}
-	if err := runner.ValidateRenderedArguments(manifest, dsCmd, resolvedCtx); err != nil {
-		return nil, true, err
-	}
-	rendered := runner.RenderedCommand(dsCmd, resolvedCtx)
+	payload, derr := runner.DecodeDataSourceStdout(spec.Path, stdout, spec.Transform)
+	return payload, true, derr
+}
 
-	wsDir := s.activeWorkspaceDir()
+// classicDataSourceConfigPath resolves the --config argument against the
+// command's working directory, not the daemon's. The tools cache stamps it too.
+func (s *Server) classicDataSourceConfigPath(bundleRoot, workingDir, wsDir string) (string, error) {
 	configPath := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH"))
 	if configPath == "" {
 		configPath = s.activeConfigFilePath()
@@ -418,10 +389,6 @@ func (s *Server) runDataSourceWithConfiguredPython(
 		}
 	}
 
-	absWorkingDir, err := filepath.Abs(workingDir)
-	if err != nil {
-		return nil, true, err
-	}
 	if configPath == "~" || strings.HasPrefix(configPath, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(configPath, `~\`)) {
 		if home, herr := os.UserHomeDir(); herr == nil && home != "" {
 			if configPath == "~" {
@@ -432,11 +399,68 @@ func (s *Server) runDataSourceWithConfiguredPython(
 		}
 	}
 	if !filepath.IsAbs(configPath) {
-		configPath = filepath.Join(absWorkingDir, configPath)
+		configPath = filepath.Join(workingDir, configPath)
 	}
-	configPath, err = filepath.Abs(configPath)
+	return filepath.Abs(configPath)
+}
+
+// runDataSourceScriptWithConfiguredPython runs a wrapper data source with the configured
+// Python instead of the bundle's runtime and returns its stdout; handled is false when it doesn't apply.
+func (s *Server) runDataSourceScriptWithConfiguredPython(
+	ctx context.Context,
+	spec *runner.DataSourceSpec,
+	cmdCtx runner.CommandContext,
+	bundleRoot string,
+	manifest *runner.BundleManifest,
+) (string, bool, error) {
+	if spec == nil || !isWgsextractWrapperPath(spec.Path) || strings.TrimSpace(s.cfg.PythonExecutable) == "" {
+		return "", false, nil
+	}
+	if pyPath := resolveExecutableFile(s.cfg.PythonExecutable); pyPath != "" {
+		if err := runner.CheckOnlineOnlyPath(ctx, pyPath, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
+			return "", true, err
+		}
+	}
+	rt := s.detectWorkingCLIRuntime(ctx)
+	if !rt.Ready || rt.PythonPath == "" {
+		return "", false, nil
+	}
+	if err := runner.ValidateDataSourceSpec(spec); err != nil {
+		return "", true, err
+	}
+	workingDir := bundleRoot
+	if spec.WorkingDirectory != "" {
+		var err error
+		workingDir, err = runner.ResolveBundlePath(spec.WorkingDirectory, bundleRoot)
+		if err != nil {
+			return "", true, err
+		}
+	}
+	if cmdCtx.BundleRootPath == "" {
+		cmdCtx.BundleRootPath = bundleRoot
+	}
+	resolvedCtx, err := runner.ContextWithFileState(ctx, cmdCtx, bundleRoot, s.cfg.IsOnlineOnlyPath)
 	if err != nil {
-		return nil, true, err
+		return "", true, err
+	}
+	dsCmd := runner.CommandSpec{
+		Executable:        spec.Path,
+		Arguments:         spec.Arguments,
+		OptionalArguments: spec.OptionalArguments,
+	}
+	if err := runner.ValidateRenderedArguments(manifest, dsCmd, resolvedCtx); err != nil {
+		return "", true, err
+	}
+	rendered := runner.RenderedCommand(dsCmd, resolvedCtx)
+
+	wsDir := s.activeWorkspaceDir()
+	absWorkingDir, err := filepath.Abs(workingDir)
+	if err != nil {
+		return "", true, err
+	}
+	configPath, err := s.classicDataSourceConfigPath(bundleRoot, absWorkingDir, wsDir)
+	if err != nil {
+		return "", true, err
 	}
 
 	pyArgs := make([]string, 0, len(rendered.Arguments)+4)
@@ -446,10 +470,10 @@ func (s *Server) runDataSourceWithConfiguredPython(
 	// Admit the FINAL invocation, including both the resolved Python interpreter
 	// and the exact resolved --config path.
 	if err := runner.CheckOnlineOnlyPath(ctx, configPath, absWorkingDir, s.cfg.IsOnlineOnlyPath); err != nil {
-		return nil, true, err
+		return "", true, err
 	}
 	if err := runner.CheckCommandInputsOnlineOnly(ctx, &dsCmd, resolvedCtx, rt.PythonPath, pyArgs, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
-		return nil, true, err
+		return "", true, err
 	}
 
 	envOverrides := runner.BundleEnvironment(bundleRoot, wsDir, s.cfg.AppSupportDir)
@@ -481,13 +505,12 @@ func (s *Server) runDataSourceWithConfiguredPython(
 		MaxOutputBytes: classic.MaxTransformInputBytes,
 	})
 	if err != nil {
-		return nil, true, err
+		return "", true, err
 	}
 	if res.ExitCode == nil || *res.ExitCode != 0 {
-		return nil, true, runner.NewDataSourceProcessError(spec.Path, res.ExitCode, res.Stderr)
+		return "", true, runner.NewDataSourceProcessError(spec.Path, res.ExitCode, res.Stderr)
 	}
-	payload, derr := runner.DecodeDataSourceStdout(spec.Path, res.Stdout, spec.Transform)
-	return payload, true, derr
+	return res.Stdout, true, nil
 }
 
 var nextSetupToolNameRe = regexp.MustCompile(`^[A-Za-z0-9][\w.-]{0,47}$`)
@@ -661,14 +684,17 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		summary runner.SetupSummary
 		err     error
 	)
+	invalidateTools := sync.OnceFunc(s.invalidateToolsCache)
 	defer func() {
 		s.invalidateCLIRuntimeProbeCache()
-		s.invalidateToolsCache()
+		invalidateTools()
 		s.invalidateReferencesCache()
 	}()
 	emitStepEvent := func(ev runner.SetupEvent) {
 		s.setupEventLog.append(ev)
 		if ev.Type == "complete" {
+			// Drop cached tool lists before the client hears setup ended and loads them again.
+			invalidateTools()
 			_ = sw.EmitTerminal(ev)
 			return
 		}
@@ -690,6 +716,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 			},
 		}
 		s.setupEventLog.append(errEvent)
+		invalidateTools()
 		_ = sw.EmitTerminal(errEvent)
 		return
 	}
