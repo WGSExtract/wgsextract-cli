@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StateNotice from "../components/StateNotice.svelte";
   import BatchTasks from "../batch/BatchTasks.svelte";
   import type { BatchPlan } from "../batch/plan.ts";
   import type { createBatchRun } from "../batch/run.svelte.ts";
@@ -144,12 +145,17 @@
     guided={guidedPage}
   />
 {:else if parsed.tasks?.personSlug && !resolved.tasksPerson}
-  <h1>{text.allTools}</h1>
+  <div class="heading"><div><h1>{text.allTools}</h1></div></div>
   {#if loading}
     <p role="status">{text.loading}</p>
   {:else}
-    <p role="status">{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
-    <a class="back" href={tasksHref()}>{taskText.showAll}</a>
+    <StateNotice
+      kind="info"
+      title={resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}
+      announce="status"
+    >
+      {#snippet actions()}<a class="back" href={tasksHref()}>{taskText.showAll}</a>{/snippet}
+    </StateNotice>
   {/if}
 {:else}
   <TasksPage person={resolved.tasksPerson}>
