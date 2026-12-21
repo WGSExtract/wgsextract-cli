@@ -156,12 +156,13 @@ test(
           assert.match(libraryText ?? "", /Total 121 GB/);
           assert.match(libraryText ?? "", /1 online-only/);
 
-          // Bottom Disk space summary matches the breakdown total (excludes being_made/online_only)
+          // #2907 B2: total appears only in the legend; disk-specific free space stays below.
           const diskSummary = page.getByRole("list", { name: "Disk space" });
           await diskSummary.waitFor();
           const diskText = await diskSummary.textContent();
-          assert.match(diskText ?? "", /121 GB\s+of genome files/);
-          assert.doesNotMatch(diskText ?? "", /136 GB\s+of genome files/);
+          assert.equal(diskText?.trim(), "500 GB free on genomes · Job disk estimate unavailable");
+          assert.equal(await page.getByText("Total 121 GB", { exact: true }).count(), 1); // locator-guard: dynamic — fixture storage total
+          assert.equal(await page.getByText("121 GB of genome files", { exact: true }).count(), 0); // locator-guard: dynamic — removed fixture storage total
 
           // Segments use solid fills (never gradients)
           const segmentStyles = await libraryBreakdown.locator(".storage-segment").evaluateAll((elements) =>
@@ -229,6 +230,43 @@ test(
     }
   }
 );
+
+test("#2907 B2: stale disk information needs files or disk details", async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const emptyLibrary = { version: "empty-storage-fixture", people: [], unassigned: [] };
+  for (const [label, library, disks, expectedNotes] of [
+    ["empty Library", emptyLibrary, [], 0],
+    ["files without disks", makeFixtureLibrary(), [], 1],
+    ["disk details without files", emptyLibrary, [{ id: "main", name: "/genomes", free_bytes: 500_000_000_000 }], 1],
+  ]) {
+    await t.test(label, async () => {
+      const page = await browser.newPage();
+      try {
+        await setupRoutes(page, library);
+        let diskReads = 0;
+        await page.route("**/v1/disks", (route) => {
+          diskReads++;
+          return diskReads === 1
+            ? route.fulfill({ json: { disks } })
+            : route.fulfill({ status: 500, json: { error: { code: "internal" } } });
+        });
+        await page.goto(`${url}/next/`);
+        await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+        const failedDiskRead = (response) => response.url().endsWith("/v1/disks") && response.status() === 500;
+        await page.waitForResponse(failedDiskRead);
+        // The next poll starts only after the preceding failed refresh has settled in the UI.
+        await page.waitForResponse(failedDiskRead);
+        assert.equal(
+          await page.getByText("Disk information may be out of date.", { exact: true }).count(),
+          expectedNotes
+        );
+      } finally {
+        await page.close();
+      }
+    });
+  }
+});
 
 function parseCssRgba(colorStr) {
   const srgb = colorStr.match(/^color\(srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+))?\)/i);

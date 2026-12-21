@@ -2553,6 +2553,7 @@
 "next.fileOrigin.source" = "Datei"  # i18n-source-hash:2c3cafa4
 "next.fileOrigin.viewReport" = "Bericht ansehen"  # i18n-source-hash:7398c9b7
 "next.files.actionFailed" = "Die Datei konnte nicht geöffnet oder heruntergeladen werden. Versuche es erneut."  # i18n-source-hash:2ec0487a
+"next.files.allGeneratedHidden" = "Alle aufgeführten Dateien sind durch den Filter für generierte Dateien ausgeblendet."  # i18n-source-hash:d7106b3c
 "next.files.caller" = "Variant-Caller: %{caller}"  # i18n-source-hash:a03cd4b0
 "next.files.download" = "Herunterladen"  # i18n-source-hash:a479c9c3
 "next.files.estimateProportions" = "Mischung schätzen"  # i18n-source-hash:807f9061
@@ -2575,6 +2576,7 @@
 "next.files.saveAs" = "Speichern unter…"  # i18n-source-hash:d2002547
 "next.files.saveExists" = "Wählen Sie einen neuen Dateinamen: Dieser Pfad ist bereits vorhanden."  # i18n-source-hash:f9d53071
 "next.files.saveNotAFile" = "Wählen Sie einen Dateinamen: Dieser Pfad ist ein Ordner oder eine Verknüpfung."  # i18n-source-hash:cfb53535
+"next.files.showGenerated" = "Generierte Dateien anzeigen"  # i18n-source-hash:0396c176
 "next.files.staleIndex" = "Index ist älter als die Datei"  # i18n-source-hash:d9851083
 "next.files.useForAncestry" = "Für die Herkunftsanalyse verwenden"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Ansehen"  # i18n-source-hash:69bd4ef9
@@ -6354,7 +6356,6 @@
 "next.ui.routes.libraryEmpty.add-files" = "Dateien hinzufügen"  # i18n-source-hash:c06342c8
 "next.ui.routes.libraryEmpty.add-your-first-genome" = "Hinzufügen Ihres ersten Genoms"  # i18n-source-hash:8182d44a
 "next.ui.routes.libraryEmpty.try-an-example" = "Versuchen Sie ein Beispiel"  # i18n-source-hash:7a6b6b95
-"next.ui.routes.libraryPage.of-genome-files" = "Genom-Dateien"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Antragsformular"  # i18n-source-hash:4b484541
 "next.ui.routes.personAncestry.about-estimates" = "Über diese Abstammungsschätzungen"  # i18n-source-hash:96633022
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Abstammungs- und Abstammungsergebnisse"  # i18n-source-hash:32567e3d

@@ -1102,9 +1102,9 @@
                   <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
                 {/if}
               </div>
-              {#if canEdit && !parsed.personSlug && !parsed.fileRoute}
+              {#if canEdit && !parsed.personSlug && !parsed.fileRoute && (loadState !== "ready" || people.length || files.length)}
                 <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
-              {:else if demo && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
+              {:else if demo && !canEdit && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
                 <button class="primary" type="button" disabled title={text.addLater}>
                   <Plus size={16} aria-hidden="true" />{text.add}
                 </button>
