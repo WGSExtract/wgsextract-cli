@@ -13,6 +13,7 @@
     scores,
     genome,
     sourceBuild,
+    actionHref = $bindable<string | undefined>(),
   }: {
     build?: string | null;
     engine?: string;
@@ -20,6 +21,7 @@
     scores?: readonly string[];
     genome?: string;
     sourceBuild?: string | null;
+    actionHref?: string;
   } = $props();
   let status = $state<Inventory["status"]>();
   let listing = $state<Inventory["listing"]>();
@@ -76,6 +78,15 @@
     }) ?? []
   );
 
+  const visible = $derived(
+    Boolean(
+      genome ? genomeState !== undefined || alreadyT2t : scores ? tracks.length : cache || (localCache && assembly)
+    )
+  );
+  $effect(() => {
+    actionHref = visible ? (genome ? referenceHref(genome) : "/next/references/data") : undefined;
+  });
+
   onMount(() => {
     const scope = new AbortController();
     void readReferences(scope.signal)
@@ -88,7 +99,7 @@
   });
 </script>
 
-{#if genome ? genomeState !== undefined || alreadyT2t : scores ? tracks.length : cache || (localCache && assembly)}
+{#if visible}
   <section
     class="sheet sheet-row reference-readiness"
     aria-label={message("next.ui.tools.referenceReadiness.local-reference-data")}

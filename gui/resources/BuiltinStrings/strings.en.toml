@@ -5701,7 +5701,6 @@
 "next.ui.guided.convert.reference" = "Reference"
 "next.ui.guided.convert.result" = "result"
 "next.ui.guided.convert.save-under" = "Save under"
-"next.ui.guided.convert.saved-conversion" = "Saved conversion ·"
 "next.ui.guided.convert.saved-conversions" = "Saved conversions"
 "next.ui.guided.convert.saved-conversions-couldn-t-be-checked" = "Saved conversions couldn’t be checked."
 "next.ui.guided.convert.server-default" = "Default"

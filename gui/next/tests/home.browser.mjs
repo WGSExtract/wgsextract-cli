@@ -2838,6 +2838,10 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
   await page.getByRole("button", { name: "Fixture folder" }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Select files in this folder" }).click();
   await page.getByRole("button", { name: "Review files" }).click();
+  // #2907 B4: folder review keeps Change selection and the distinct file picker.
+  assert.equal(await page.getByRole("button", { name: "Choose a folder", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Choose files", exact: true }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Change selection", exact: true }).count(), 1);
   const row = (name) => page.getByRole("listitem").filter({ hasText: name });
   await row("new.vcf").getByLabel("Whose is it?").selectOption(personId);
   await row("more.vcf").getByLabel("Name of the new person").fill("Example New");
@@ -2883,6 +2887,11 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   await button("Select files in this folder").click();
   await button("Review files").click();
   const review = page.getByRole("region", { name: "Review files" });
+  // #2907 B4: the contextual change action replaces only the matching picker action.
+  assert.equal(await page.getByRole("button", { name: "Choose files", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Choose a folder", exact: true }).count(), 1);
+  await page.getByRole("button", { name: "Change selection", exact: true }).click();
+  await page.getByRole("button", { name: "Review files", exact: true }).click();
   assert.equal(await review.getByRole("listitem").count(), 2);
   assert.equal(await review.getByRole("listitem").filter({ hasText: "new.vcf" }).count(), 1);
   const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
@@ -2929,7 +2938,9 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
     0
   );
   await page.getByRole("link", { name: "Choose a person", exact: true }).press("Enter");
-  await page.getByRole("button", { name: "Choose files", exact: true }).waitFor();
+  // #2907 B4: direct assignment starts in review, with the contextual picker action.
+  await page.getByRole("button", { name: "Change selection", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Choose files", exact: true }).count(), 0);
   const review = page.getByRole("region", { name: "Review files" });
   await review.getByText(pairName, { exact: true }).waitFor();
   await page.waitForFunction(() => document.activeElement?.textContent === "Found 1 item");
@@ -3061,7 +3072,9 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   // Owner review: FASTQ beside an alignment are raw reads, not "Needs aligning".
   const readsCard = page.getByRole("listitem").filter({ hasText: "reads.fq.gz" });
   await readsCard.getByText("Raw reads", { exact: true }).waitFor();
-  await readsCard.getByText(/Analyses use fixture\.cram/).waitFor();
+  // #2907 B10: common alignment guidance is beside the list, not repeated in FASTQ rows.
+  await page.getByText(/Analyses use fixture\.cram/).waitFor();
+  assert.equal(await readsCard.getByText(/Analyses use fixture\.cram/).count(), 0);
   assert.equal(await page.getByText("Needs aligning").count(), 0); // locator-guard: dynamic — assert obsolete copy stays absent
   const coverage = page.getByRole("link", { name: "Check a genome file" });
   const changeSource = page.getByRole("button", { name: "Change", exact: true });
@@ -3460,9 +3473,15 @@ test(
         assert.match(await kit.getAttribute("class"), /\bui-button\b/);
         assert.equal(await page.locator(".source-files [data-kind='primary']").count(), 0);
         assert.equal(await page.getByRole("link", { name: "Add a file for Ada" }).getAttribute("data-kind"), "primary");
-        await fileRow("reads.1/2.fq.gz")
-          .getByText(/Analyses use aligned\.cram/)
-          .waitFor();
+        // #2907 B10: raw-read guidance appears once outside the file rows.
+        await page.getByText(/Analyses use aligned\.cram/).waitFor();
+        assert.equal(await page.getByText(/Analyses use aligned\.cram/).count(), 1);
+        assert.equal(
+          await fileRow("reads.1/2.fq.gz")
+            .getByText(/Analyses use aligned\.cram/)
+            .count(),
+          0
+        );
         await fileRow("unverified.bam").getByRole("button", { name: "View coverage" }).press("Enter");
         assert.equal(await page.getByRole("combobox", { name: "Sequencing file" }).inputValue(), "unverified");
       }
