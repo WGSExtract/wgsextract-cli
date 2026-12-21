@@ -150,6 +150,9 @@ type HistoryStore struct {
 	rerunOrigins   map[string]struct{}
 	pendingCleanup map[string]struct{}
 	recoveredIDs   []string
+
+	// Optional test hook at Save entry, before publication; set before concurrent use.
+	onBeforeSave func(jobID string, status Status)
 }
 
 // NewHistoryStore initializes the persistent jobs directory (0700, refusing symlinks),
@@ -397,6 +400,9 @@ func (h *HistoryStore) RemoveUnadmittedRecord(jobID string) {
 
 // Save persists rec atomically to disk and updates the in-memory index.
 func (h *HistoryStore) Save(rec *JobRecord) error {
+	if h.onBeforeSave != nil {
+		h.onBeforeSave(rec.ID, rec.Status)
+	}
 	rec.PrepareReferenceIdentity(h.allowed)
 	if err := saveRecordInRoot(h.root, rec); err != nil {
 		return err
