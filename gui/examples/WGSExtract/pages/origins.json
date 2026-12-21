@@ -554,8 +554,7 @@
               "id": "yfull-mtree-rcrs",
               "title": "options.cli.value.yfull-mtree-rcrs.title",
               "tooltip": "options.cli.value.yfull-mtree-rcrs.tooltip",
-              "selected": true,
-              "locked": true
+              "selected": true
             },
             {
               "id": "phylotree-fu-rcrs",

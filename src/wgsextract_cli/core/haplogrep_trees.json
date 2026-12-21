@@ -1,6 +1,6 @@
 {
   "default": "phylotree-fu-rcrs",
-  "always": ["yfull-mtree-rcrs"],
+  "always": [],
   "trees": {
     "phylotree-fu-rcrs": {
       "version": "1.3",
