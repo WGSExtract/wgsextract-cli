@@ -684,6 +684,14 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     const detect = page.getByRole("menuitem", { name: "Redetermine sample sex", exact: true });
     const correct = page.getByRole("menuitem", { name: "Correct sample sex", exact: true });
     await detect.waitFor();
+    // The menu moves focus from its asynchronous details toggle event, after it becomes visible.
+    await detect.evaluate(
+      (el) =>
+        new Promise((resolve) => {
+          if (el === document.activeElement) return resolve();
+          el.addEventListener("focus", () => resolve(), { once: true });
+        })
+    );
     assert.equal(await detect.evaluate((el) => el === document.activeElement), true);
     await page.keyboard.press("ArrowDown");
     assert.equal(await correct.evaluate((el) => el === document.activeElement), true);

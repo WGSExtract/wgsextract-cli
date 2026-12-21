@@ -52,6 +52,7 @@ SITE_PREFIXES = (
     "gui/next/src/routes/learn/",
     "gui/app/shared/generated/policy-bundle.ts",
     "gui/app/shared/policy.ts",
+    "gui/next/src/components/position-floating-panel.ts",
     "gui/next/src/desktop-api.ts",
     "gui/next/src/guided/dna-test.ts",
     "gui/next/src/guided/hirisplex-s.ts",
