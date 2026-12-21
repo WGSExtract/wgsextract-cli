@@ -2274,6 +2274,11 @@ func (s *Server) readAppSettingsMap() map[string]any {
 }
 
 func (s *Server) updateAppSettingsMap(mutate func(m map[string]any)) error {
+	return s.updateAppSettingsMapWithRecovery(mutate, true)
+}
+
+// Automatic history saves must not recover a malformed shared settings file.
+func (s *Server) updateAppSettingsMapWithRecovery(mutate func(m map[string]any), recoverUnreadable bool) error {
 	if s.cfg.AppSettingsFilePath == "" {
 		s.appSettingsMu.Lock()
 		if s.inMemoryAppSettings == nil {
@@ -2294,6 +2299,9 @@ func (s *Server) updateAppSettingsMap(mutate func(m map[string]any)) error {
 			doc = make(map[string]any)
 		}
 		if unreadable {
+			if !recoverUnreadable {
+				return errors.New("could not save last programs check: unreadable app settings")
+			}
 			// Preserve malformed/non-object settings beside the new file (matching workspace-location.ts).
 			kept := fmt.Sprintf("%s.unreadable-%d", target, time.Now().UnixMilli())
 			if err := os.Rename(target, kept); err != nil {

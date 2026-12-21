@@ -4,6 +4,7 @@
   import {
     cachedToolsInventory,
     desktop,
+    isLastToolsCheck,
     rememberToolsInventory,
     toolsInventoryChanged,
     type DesktopSettings,
@@ -40,9 +41,9 @@
     };
     window.addEventListener(toolsInventoryChanged, refresh);
     if (!auto) {
-      void desktop<Inventory | null>("next/tools", { cachedOnly: true }, historyRequest.signal, revision)
+      void desktop<unknown>("next/tools", { cachedOnly: true }, historyRequest.signal, revision)
         .then((result) => {
-          if (!historyRequest.signal.aborted && result) inventory = result;
+          if (!historyRequest.signal.aborted && isLastToolsCheck(result)) inventory = result;
         })
         .catch(() => undefined);
     }

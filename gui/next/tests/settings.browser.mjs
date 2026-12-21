@@ -630,6 +630,35 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.equal(checks, 1);
   });
 
+  test("#2912: Settings ignores malformed saved programs checks without throwing", async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    let saved;
+    let checks = 0;
+    await page.route("**/api/next/tools", (route) => {
+      if (!route.request().postDataJSON().cachedOnly) checks++;
+      return route.fulfill({ json: saved });
+    });
+    for (const record of [
+      { status: "check_failed", checkedAt: "not-a-date" },
+      { status: "ok", checkedAt: "2026-06-01T12:30:00Z" },
+      { status: "ok", checkedAt: "2026-06-01T12:30:00Z", tools: null },
+      { status: "unknown", checkedAt: "2026-06-01T12:30:00Z" },
+    ]) {
+      saved = record;
+      await waitForApiResponse(page, url, "/api/next/tools", () =>
+        page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" })
+      );
+      const tools = page.getByRole("region", { name: "Installed programs" });
+      await tools.getByText("Programs haven’t been checked yet.").waitFor();
+      assert.equal(await tools.getByText(/^Last checked:/).count(), 0);
+      assert.equal(await tools.getByRole("alert").count(), 0);
+    }
+    assert.equal(checks, 0);
+    assert.deepEqual(errors, []);
+  });
+
   test("#2009: Settings shows tool health without waiting for the offline check", { timeout: 45_000 }, async (t) => {
     const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
     const release = Promise.withResolvers();
@@ -1174,6 +1203,11 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       }
       if (pathname === "/api/next/jobs/events" && request.method() === "GET" && !searchParams.has("connect")) {
         return route.fulfill({ contentType: "text/event-stream", body: "" });
+      }
+      // #2912: reading local history does not run a programs check.
+      if (pathname === "/api/next/tools" && request.postDataJSON().cachedOnly) {
+        assert.deepEqual(request.postDataJSON(), { cachedOnly: true });
+        return route.fulfill({ json: null });
       }
       calls.push(pathname);
       if (pathname === "/api/next/settings") {
