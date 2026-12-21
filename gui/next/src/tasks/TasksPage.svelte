@@ -212,6 +212,7 @@
     .task-list .task-kinds {
       grid-column: 1;
       grid-row: 2;
+      padding-inline-start: 30px;
       justify-content: start;
     }
     .task-list .task-row > :global(svg) {
@@ -227,6 +228,7 @@
     .task-kinds {
       grid-column: 1;
       grid-row: 2;
+      padding-inline-start: 30px;
       justify-content: start;
     }
     .task-row > :global(svg) {

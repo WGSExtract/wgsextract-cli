@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ArrowRightLeft, ChevronRight, HeartPulse } from "@lucide/svelte";
+  import { ChevronRight } from "@lucide/svelte";
   import TaskIcon from "../../tasks/TaskIcon.svelte";
   import { taskIconFor, type TaskIconDefinition } from "../../tasks/icons.ts";
   import type { Job } from "../../jobs/api.ts";
@@ -140,7 +140,7 @@
           toolTaskHref("merge-raw", { person }),
           message("next.personTasks.microarrayMerge"),
           message("next.personTasks.microarrayMergeNote"),
-          "microarray"
+          taskIconFor("microarray")
         )}
       {/if}
     {/if}
@@ -193,7 +193,7 @@
         toolTaskHref("pgs", { person, file: cfastaSources.length === 1 ? cfastaSources[0] : undefined }),
         message("next.personTasks.cfastaPgs"),
         message("next.personTasks.cfastaPgsNote"),
-        HeartPulse
+        taskIconFor("pgs")
       )}
     {/if}
     {#if transition && !exports}
@@ -209,10 +209,18 @@
       {#if !callsOnly && !exports}{@render afterFix(
           text.makeDna,
           message("next.personTasks.makeDnaNote"),
-          "microarray"
+          taskIconFor("microarray")
         )}{/if}
-      {@render afterFix(message("next.personTasks.callVariants"), message("next.personTasks.callVariantsNote"), "vcf")}
-      {@render afterFix(message("next.personTasks.convert"), message("next.personTasks.convertNote"), ArrowRightLeft)}
+      {@render afterFix(
+        message("next.personTasks.callVariants"),
+        message("next.personTasks.callVariantsNote"),
+        taskIconFor("variants")
+      )}
+      {@render afterFix(
+        message("next.personTasks.convert"),
+        message("next.personTasks.convertNote"),
+        taskIconFor("convert")
+      )}
     {/if}
   </div>
   {#if showYUnavailable}
