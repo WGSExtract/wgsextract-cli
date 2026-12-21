@@ -1,5 +1,5 @@
 import { yDnaSexGatePolicy } from "../../../app/shared/policy.ts";
-import { desktopFetch } from "../desktop-api.ts";
+import { desktopRequest } from "../desktop-api.ts";
 import type { Job } from "../jobs/api.ts";
 import { bytes, duration } from "../jobs/format.ts";
 import type { DownloadConsent } from "../jobs/consent.ts";
@@ -43,8 +43,7 @@ function formattedTime(time: ReturnType<typeof analysisTotals>["time"]) {
 }
 
 async function lookup<T>(path: `/api/${string}` | `/v1/${string}`, signal: AbortSignal): Promise<T> {
-  const response = await desktopFetch(path, { signal });
-  if (!response.ok) throw new Error(t.savedUnavailable);
+  const response = await desktopRequest(path, { signal });
   return response.json() as Promise<T>;
 }
 

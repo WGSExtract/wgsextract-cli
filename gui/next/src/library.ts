@@ -1,4 +1,4 @@
-import { desktopFetch, desktopJson } from "./desktop-api.ts";
+import { DesktopApiError, desktopJson, desktopRequest, type ApiPath } from "./desktop-api.ts";
 import { HttpStatusError } from "./settings/api.ts";
 import { readProgress as readJobProgress, type Progress } from "./jobs/api.ts";
 import { isRecord } from "./json.ts";
@@ -117,9 +117,15 @@ function displayFile(file: WireFile): GenomeFile {
     : file;
 }
 
-async function json<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new HttpStatusError(response.status, `Library request returned ${response.status}`);
-  return desktopJson<T>(response);
+async function libraryRequest(path: ApiPath, init: RequestInit): Promise<Response> {
+  try {
+    return await desktopRequest(path, init);
+  } catch (error) {
+    if (error instanceof DesktopApiError) {
+      throw new HttpStatusError(error.status, `Library request returned ${error.status}`, error.code);
+    }
+    throw error;
+  }
 }
 
 let latestLibraryRead = 0;
@@ -152,16 +158,16 @@ export async function readLibrary(
       : "/v1/library";
   // Signal stale-while-revalidate via header so the canonical library URL stays
   // unchanged and servers without stale-ok support simply ignore the header.
-  const libraryResponse = await desktopFetch(endpoint, {
+  const libraryResponse = await libraryRequest(endpoint, {
     signal,
     ...(options?.staleOk ? { headers: { "X-WGSE-Library-Stale-OK": "1" } } : {}),
+  }).catch((error: unknown) => {
+    if (error instanceof HttpStatusError && error.status === 404) return null;
+    throw error;
   });
-  if (libraryResponse.status === 404) {
-    await libraryResponse.body?.cancel();
-    return null;
-  }
+  if (!libraryResponse) return null;
   const stale = libraryResponse.headers?.get("x-wgse-library-stale") === "1";
-  const library = await json<WireLibrary>(libraryResponse);
+  const library = await desktopJson<WireLibrary>(libraryResponse);
   const people = library.people
     .filter((person) => !person.removed)
     .map((person) => ({ ...person, files: person.files.map(displayFile) }));
@@ -180,12 +186,12 @@ export async function readLibrary(
 }
 
 export async function readDisks(signal: AbortSignal, optional = false): Promise<Disk[]> {
-  const response = await desktopFetch("/v1/disks", { signal });
-  if (!response.ok && optional) {
-    await response.body?.cancel();
-    return [];
-  }
-  const { disks } = await json<{ disks: WireDisk[] }>(response);
+  const response = await libraryRequest("/v1/disks", { signal }).catch((error: unknown) => {
+    if (optional && error instanceof HttpStatusError) return null;
+    throw error;
+  });
+  if (!response) return [];
+  const { disks } = await desktopJson<{ disks: WireDisk[] }>(response);
   return disks.map((disk) =>
     "free_bytes" in disk
       ? {
@@ -293,42 +299,29 @@ export function watchJob(
     if (reconciling) return;
     reconciling = true;
     try {
-      const response = await desktopFetch(jobPath, { signal: reconcileScope.signal });
+      const response = await desktopRequest(jobPath, { signal: reconcileScope.signal });
       if (done) return;
-      if (response.ok) {
-        const value: unknown = await response.json().catch(() => undefined);
-        if (done) return;
-        const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
-        if (status) {
-          finish(status);
-          return;
-        }
-        if (isRecord(value) && activeJobStatus(value.status)) {
-          if (isRecord(value.progress)) update(readJobProgress(value.progress) ?? {});
-          if (pendingStopIfUnresolved) {
-            confirmedActiveAfterStop = true;
-            pollFailures = 0;
-            ensureFallbackPoll();
-          }
-          return;
-        }
-        if (pendingStopIfUnresolved) cleanup();
-      } else {
-        await response.body?.cancel();
-        if (done) return;
-        if (response.status < 500) {
-          cleanup();
-        } else if (pendingStopIfUnresolved) {
-          if (confirmedActiveAfterStop && pollFailures < DEFAULT_MAX_POLL_FAILURES) {
-            pollFailures += 1;
-            ensureFallbackPoll();
-          } else {
-            cleanup();
-          }
-        }
+      const value: unknown = await response.json().catch(() => undefined);
+      if (done) return;
+      const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
+      if (status) {
+        finish(status);
+        return;
       }
-    } catch {
-      if (!done && pendingStopIfUnresolved) {
+      if (isRecord(value) && activeJobStatus(value.status)) {
+        if (isRecord(value.progress)) update(readJobProgress(value.progress) ?? {});
+        if (pendingStopIfUnresolved) {
+          confirmedActiveAfterStop = true;
+          pollFailures = 0;
+          ensureFallbackPoll();
+        }
+        return;
+      }
+      if (pendingStopIfUnresolved) cleanup();
+    } catch (error) {
+      if (!done && error instanceof DesktopApiError && error.status < 500) {
+        cleanup();
+      } else if (!done && pendingStopIfUnresolved) {
         if (confirmedActiveAfterStop && pollFailures < DEFAULT_MAX_POLL_FAILURES) {
           pollFailures += 1;
           ensureFallbackPoll();

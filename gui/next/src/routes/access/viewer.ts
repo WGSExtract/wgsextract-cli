@@ -4,7 +4,7 @@ import {
   type ViewerPresentation,
 } from "../../../../app/shared/genome-viewer.js";
 import type { ViewerBuild } from "../../../../app/shared/viewer-rows.js";
-import { desktopFetch, readDesktopManifest } from "../../desktop-api.ts";
+import { desktopRequest, readDesktopManifest } from "../../desktop-api.ts";
 import type { GenomeFile } from "../../library.ts";
 import { accessText } from "./text.ts";
 
@@ -63,13 +63,12 @@ export function viewerReturnLabel(entry: ViewerEntry, person?: string) {
 }
 
 export async function viewerPost<T>(action: "open-context" | "close" | "rsid", body: object, keepalive = false) {
-  const response = await desktopFetch(`/api/viewer/${action}`, {
+  const response = await desktopRequest(`/api/viewer/${action}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     keepalive,
   });
-  if (!response.ok) throw new Error("Viewer request failed");
   return response.json() as Promise<T>;
 }
 

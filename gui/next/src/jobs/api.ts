@@ -287,6 +287,7 @@ export function createJobsApi(
       headers: { "content-type": "application/json", ...(jobId ? { "x-wgse-job-id": jobId } : {}) },
       signal,
       body: JSON.stringify({ outdir }),
+      timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
     });
     return checked(response, onUnauthorized);
   }

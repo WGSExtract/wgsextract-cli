@@ -3,6 +3,7 @@ import type { PathPickResponse } from "../../../app/shared/types.js";
 import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
 import { message } from "../locale.ts";
 import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
   DesktopApiError,
   desktopBrowsePicker,
   desktopFetch,
@@ -109,6 +110,7 @@ async function post(path: string, body: object, signal?: AbortSignal, revision?:
     headers: revisionHeaders(revision),
     body: JSON.stringify(body),
     signal,
+    timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
   });
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized();

@@ -6,7 +6,7 @@ import type {
   PublicDownloadTarget,
 } from "../../../app/shared/generated/server-transport.ts";
 import type { InputSchema, Params } from "./schema.ts";
-import { DesktopApiError, desktopFetch, desktopJson, desktopRequest } from "../desktop-api.ts";
+import { DesktopApiError, desktopJson, desktopRequest } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Person } from "../library.ts";
 import type { OnlineOnlyApproval, OnlineOnlyDisclosure, Progress } from "../jobs/api.ts";
@@ -197,12 +197,15 @@ export async function readArtifact<T>(
 ) {
   const path = `jobs/${encodeURIComponent(id)}/${kind}?${query}`;
   if (!remote) return request<T>(path, signal);
-  const response = await desktopFetch(`/api/next/${path}`, { signal });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new ApiError(response.status, "artifact_unavailable", "Could not read the saved artifact.");
+  try {
+    const response = await desktopRequest(`/api/next/${path}`, { signal });
+    return desktopJson<T>(response);
+  } catch (error) {
+    if (error instanceof DesktopApiError) {
+      throw new ApiError(error.status, error.code ?? "artifact_unavailable", "Could not read the saved artifact.");
+    }
+    throw error;
   }
-  return desktopJson<T>(response);
 }
 
 export function newJobId(): string {
