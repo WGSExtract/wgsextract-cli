@@ -157,7 +157,7 @@ export function resolveAppRoute(input: {
                   : "other";
   const pageWidth = viewerEntry
     ? "wide"
-    : parsed.access === "viewer" || refSection === "genomes" || refSection === "data" || toolSettings
+    : parsed.access === "viewer" || refSection || toolSettings
       ? "inventory"
       : parsed.settings ||
           parsed.reportIssue ||

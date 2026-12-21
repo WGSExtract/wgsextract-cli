@@ -88,79 +88,88 @@
 <section aria-labelledby="public-examples">
   <h2 id="public-examples">{t.publicExamples}</h2>
   {#if catalog.collection}<p class="utility-caption collection">{catalog.collection}</p>{/if}
-  <div class="sheet">
-    <div class="sheet-pad example-controls">
-      <div class="utility-actions transfer-fields">
+  <div class="example-controls">
+    <div class="utility-actions transfer-fields">
+      <label>
+        {r.tag}
+        <select class="tool-input" bind:value={tag}>
+          <option value="">{r.allTags}</option>
+          {#each tags as item (item)}<option>{item}</option>{/each}
+        </select>
+      </label>
+      <label>
+        {r.transfer}
+        <select class="tool-input" bind:value={method}>
+          <option value="auto">{r.auto}</option>
+          <option value="https">HTTPS</option>
+          <option value="aspera">{r.aspera}</option>
+        </select>
+      </label>
+      {#if method === "aspera"}
         <label>
-          {r.tag}
-          <select class="tool-input" bind:value={tag}>
-            <option value="">{r.allTags}</option>
-            {#each tags as item (item)}<option>{item}</option>{/each}
-          </select>
+          {r.asperaKey}<input class="tool-input" bind:value={asperaKey} spellcheck="false" />
         </label>
-        <label>
-          {r.transfer}
-          <select class="tool-input" bind:value={method}>
-            <option value="auto">{r.auto}</option>
-            <option value="https">HTTPS</option>
-            <option value="aspera">{r.aspera}</option>
-          </select>
-        </label>
-        {#if method === "aspera"}
-          <label>
-            {r.asperaKey}<input class="tool-input" bind:value={asperaKey} spellcheck="false" />
-          </label>
-        {/if}
-      </div>
-      <div class="utility-spread">
-        <label class="replace"><input type="checkbox" bind:checked={force} />{r.force}</label>
-        <button
-          type="button"
-          class="utility-button"
-          disabled={!canDownload || !visible.length}
-          onclick={() => examplesDownload(tag ? "example-tag" : "example-all", tag || "all", bulk)}
-        >
-          {r.bulk(bulk)}
-        </button>
-      </div>
+      {/if}
     </div>
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
-    <div class="table-scroll example-table" tabindex="0" role="region" aria-labelledby="public-examples">
-      <table class="data-table" aria-labelledby="public-examples">
-        <thead>
-          <tr>
-            <th scope="col">{t.exampleName}</th><th scope="col">{t.dataType}</th><th class="example-action" scope="col">
-              {t.action}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each visible as row (row.id)}
-            {@const restriction = disallowedUse(row.id, useType(), activeLocale())}
-            <tr>
-              <th scope="row">
-                {row.label}
-                <small>{[row.size, t.exampleFiles(row.files), ...(row.tags ?? [])].filter(Boolean).join(" · ")}</small>
-                {#if restriction}<UseTypeNotice restrictions={[restriction]} compact />{/if}
-              </th>
-              <td>{row.type}</td>
-              <td class="example-action">
-                <button
-                  class="utility-button"
-                  type="button"
-                  disabled={!canDownload || Boolean(restriction)}
-                  aria-label={t.review(row.label)}
-                  onclick={() => examplesDownload("example", row.id, row.label)}
-                >
-                  {message("next.references.reviewDownload")}
-                </button>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+    <div class="utility-spread">
+      <label class="replace"><input type="checkbox" bind:checked={force} />{r.force}</label>
+      <button
+        type="button"
+        class="utility-button"
+        disabled={!canDownload || !visible.length}
+        onclick={() => examplesDownload(tag ? "example-tag" : "example-all", tag || "all", bulk)}
+      >
+        {r.bulk(bulk)}
+      </button>
     </div>
   </div>
+  {#if visible.length}
+    <div class="sheet">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
+      <div class="table-scroll example-table" tabindex="0" role="region" aria-labelledby="public-examples">
+        <table class="data-table" aria-labelledby="public-examples">
+          <thead>
+            <tr>
+              <th scope="col">{t.exampleName}</th><th scope="col">{t.dataType}</th><th
+                class="example-action"
+                scope="col"
+              >
+                {t.action}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each visible as row (row.id)}
+              {@const restriction = disallowedUse(row.id, useType(), activeLocale())}
+              <tr>
+                <th scope="row">
+                  {row.label}
+                  <small>
+                    {[row.size, t.exampleFiles(row.files), ...(row.tags ?? [])].filter(Boolean).join(" · ")}
+                  </small>
+                  {#if restriction}<UseTypeNotice restrictions={[restriction]} compact />{/if}
+                </th>
+                <td>{row.type}</td>
+                <td class="example-action">
+                  <button
+                    class="utility-button"
+                    type="button"
+                    disabled={!canDownload || Boolean(restriction)}
+                    aria-label={t.review(row.label)}
+                    onclick={() => examplesDownload("example", row.id, row.label)}
+                  >
+                    {message("next.references.reviewDownload")}
+                  </button>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {:else}
+    <p role="status">{catalog.examples.length ? t.noMatches : message("next.references.emptyExamples")}</p>
+  {/if}
 </section>
 
 <style>
@@ -198,8 +207,8 @@
     margin-inline: 0;
     accent-color: var(--c-primary);
   }
-  .example-table {
-    border-block-start: 1px solid var(--c-border);
+  .example-controls {
+    margin-block-end: var(--section-heading-gap);
   }
   .example-table :global(.data-table :is(th, td)) {
     vertical-align: top;

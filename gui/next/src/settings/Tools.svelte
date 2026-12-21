@@ -463,7 +463,7 @@
           </table>
         </div>
       {:else if !listed.length}
-        <p role="status">{t.toolsNoMatches}</p>
+        <p role="status">{message("next.settings.toolsEmpty")}</p>
       {/if}
     </section>
   {:else if inventory}
