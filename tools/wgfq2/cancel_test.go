@@ -72,11 +72,11 @@ func TestRestoreStopsOnBadBlockWithOpenInput(t *testing.T) {
 			src, w := openPipe(t, tc.file)
 			defer w.Close()
 			wrote := make(chan struct{})
-			go func() {
-				defer close(wrote)
-				w.Write(data[:header+8+int(n)])
-			}()
 			err := finishPromptly(t, func() error {
+				go func() {
+					defer close(wrote)
+					w.Write(data[:header+8+int(n)])
+				}()
 				err := decode(src, []io.Writer{io.Discard, io.Discard}, nil)
 				<-wrote
 				return err
@@ -116,12 +116,12 @@ func TestEncodeStopsOnOutputErrorWithOpenInput(t *testing.T) {
 			src, w := openPipe(t, tc.file)
 			defer w.Close()
 			wrote := make(chan struct{})
-			go func() {
-				defer close(wrote)
-				w.Write([]byte(fastq))
-			}()
 			full := errors.New("disk full")
 			err := finishPromptly(t, func() error {
+				go func() {
+					defer close(wrote)
+					w.Write([]byte(fastq))
+				}()
 				// The header write succeeds and the first frame fails.
 				err := encode([]io.Reader{src}, &failingWriter{writes: 1, err: full}, nil)
 				<-wrote
