@@ -433,9 +433,11 @@ async function loadPersonPhotoEntry(
   };
   entry.promise = (async () => {
     try {
+      // Even a thumbnail can require a full library snapshot to resolve its owner.
       // Revalidate with the ETag so a remount reuses the browser HTTP cache instead of re-downloading.
       const response = await desktopRequest(photoEndpoint(personId, avatar, remote, size), {
         signal: controller.signal,
+        timeoutMs: null,
         cache: "no-cache",
       });
       const fetched = await response.blob();
@@ -521,6 +523,8 @@ export function createLinkedTimeoutSignal(
   };
 }
 
+// Photo reads and edits share the same snapshot lookup. Keep the caller's
+// operation-specific time budget (including 30 s uploads) and cancellation.
 export async function fetchPersonPhotoBlob(
   personId: string,
   avatar: PersonAvatar,
@@ -530,6 +534,7 @@ export async function fetchPersonPhotoBlob(
   const response = await desktopRequest(photoEndpoint(personId, avatar, remote), {
     credentials: "same-origin",
     signal,
+    timeoutMs: null,
     cache: "no-cache",
   }).catch((error: unknown) => {
     if (error instanceof DesktopApiError) throw new LibraryError(error.status, error.code);
@@ -558,6 +563,7 @@ export async function uploadPersonPhoto(personId: string, file: File, signal: Ab
     headers: { "content-type": contentType },
     body: file,
     signal,
+    timeoutMs: null,
   }).catch((error: unknown) => {
     if (error instanceof DesktopApiError) throw new LibraryError(error.status, error.code);
     throw error;
@@ -574,6 +580,7 @@ export async function removePersonPhoto(
   const response = await desktopRequest(`/v1/library/people/${encodeURIComponent(personId)}/photo`, {
     method: "DELETE",
     signal,
+    timeoutMs: null,
   }).catch((error: unknown) => {
     if (error instanceof DesktopApiError) throw new LibraryError(error.status, error.code);
     throw error;

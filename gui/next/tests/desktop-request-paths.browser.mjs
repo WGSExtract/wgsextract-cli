@@ -3,7 +3,7 @@ import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
-test("#2785: viewerPost retains JSON and keepalive while adding deadline, 401 and structured errors", async (t) => {
+test("#2785: viewerPost bounds close but allows long opens and lookups, preserving JSON, keepalive, 401 and structured errors", async (t) => {
   const url = await startPreview(t, ["--mock-speed", "10"], {}, { dev: true });
   const browser = await launchBrowser(t);
   const page = await browser.newPage();
@@ -30,6 +30,9 @@ test("#2785: viewerPost retains JSON and keepalive while adding deadline, 401 an
     };
     let status = 409;
     globalThis.fetch = async (url, init) => {
+      if (new URL(url).pathname !== "/api/viewer/close") {
+        return globalThis.Response.json({ hasDeadline: Boolean(init.signal) });
+      }
       requests.push({
         path: new URL(url).pathname,
         method: init.method,
@@ -69,13 +72,17 @@ test("#2785: viewerPost retains JSON and keepalive while adding deadline, 401 an
       } catch (error) {
         timedOut = error.name === "TimeoutError";
       }
-      return { unauthorized, durations, requests, errors, timedOut };
+      const open = await viewerPost("open-context", { source: "library", fileId: "file" });
+      const lookup = await viewerPost("rsid", { id: "session", rsid: "rs1" });
+      return { unauthorized, durations, requests, errors, timedOut, open, lookup };
     } finally {
       unregister();
       globalThis.fetch = fetchBefore;
       globalThis.AbortSignal.timeout = timeoutBefore;
     }
   });
+  assert.deepEqual(result.open, { hasDeadline: false });
+  assert.deepEqual(result.lookup, { hasDeadline: false });
   assert.equal(result.unauthorized, 1);
   assert.equal(result.timedOut, true);
   assert.deepEqual(result.durations, [20_000, 20_000, 20_000]);

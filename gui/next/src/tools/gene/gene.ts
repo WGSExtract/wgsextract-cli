@@ -15,10 +15,16 @@ export type GeneResponse =
   | { document: GeneDocument; exportPath?: string; exportRows?: number }
   | { problem: string; message?: string; fileName?: string };
 
-export async function geneRequest<T>(route: string, body?: object, signal?: AbortSignal) {
+export async function geneRequest<T>(
+  route: "manifest" | "gene/open" | "result/open" | "gene/iobio/open",
+  body?: object,
+  signal?: AbortSignal
+) {
   const response = await desktopRequest(`/api/${route}`, {
     ...(body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     signal,
+    // Lookups and exports run a request-bound CLI process with a 300 s daemon limit.
+    timeoutMs: route === "gene/open" ? null : undefined,
   });
   return response.json() as Promise<T>;
 }

@@ -1,4 +1,4 @@
-import { DesktopApiError, desktopJson, desktopRequest, type ApiPath } from "./desktop-api.ts";
+import { DesktopApiError, desktopJson, desktopRequest, type ApiPath, type DesktopRequestInit } from "./desktop-api.ts";
 import { HttpStatusError } from "./settings/api.ts";
 import { readProgress as readJobProgress, type Progress } from "./jobs/api.ts";
 import { isRecord } from "./json.ts";
@@ -117,7 +117,7 @@ function displayFile(file: WireFile): GenomeFile {
     : file;
 }
 
-async function libraryRequest(path: ApiPath, init: RequestInit): Promise<Response> {
+async function libraryRequest(path: ApiPath, init: DesktopRequestInit): Promise<Response> {
   try {
     return await desktopRequest(path, init);
   } catch (error) {
@@ -160,6 +160,8 @@ export async function readLibrary(
   // unchanged and servers without stale-ok support simply ignore the header.
   const libraryResponse = await libraryRequest(endpoint, {
     signal,
+    // Remote reads always scan. Even stale-ok local reads scan on a cold cache.
+    timeoutMs: null,
     ...(options?.staleOk ? { headers: { "X-WGSE-Library-Stale-OK": "1" } } : {}),
   }).catch((error: unknown) => {
     if (error instanceof HttpStatusError && error.status === 404) return null;

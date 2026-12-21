@@ -54,6 +54,15 @@ export class ApiError extends DesktopApiError {
   }
 }
 
+function operationError(error: DesktopApiError) {
+  return new ApiError(
+    error.status,
+    error.code ?? "request_failed",
+    error.message || "Could not reach the operation.",
+    error.onlineOnly
+  );
+}
+
 async function request<T>(
   path: string,
   signal?: AbortSignal,
@@ -73,14 +82,7 @@ async function request<T>(
     });
     return desktopJson<T>(response);
   } catch (error) {
-    if (error instanceof DesktopApiError) {
-      throw new ApiError(
-        error.status,
-        error.code ?? "request_failed",
-        error.message || "Could not reach the operation.",
-        error.onlineOnly
-      );
-    }
+    if (error instanceof DesktopApiError) throw operationError(error);
     throw error;
   }
 }
@@ -196,12 +198,13 @@ export async function readArtifact<T>(
   remote: boolean
 ) {
   const path = `jobs/${encodeURIComponent(id)}/${kind}?${query}`;
-  if (!remote) return request<T>(path, signal);
   try {
-    const response = await desktopRequest(`/api/next/${path}`, { signal });
+    // Both routes delegate report and variant lookups to the daemon's 30 s preflight.
+    const response = await desktopRequest(remote ? `/api/next/${path}` : `/v1/${path}`, { signal, timeoutMs: null });
     return desktopJson<T>(response);
   } catch (error) {
     if (error instanceof DesktopApiError) {
+      if (!remote) throw operationError(error);
       throw new ApiError(error.status, error.code ?? "artifact_unavailable", "Could not read the saved artifact.");
     }
     throw error;

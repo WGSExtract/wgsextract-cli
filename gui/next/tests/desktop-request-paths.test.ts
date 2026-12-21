@@ -20,7 +20,7 @@ import {
   removePersonPhoto,
   uploadPersonPhoto,
 } from "../src/person-photo.ts";
-import { desktop } from "../src/settings/api.ts";
+import { checkToolInventory, desktop, moveWorkspace, pickAllowedFolder, pickFolder } from "../src/settings/api.ts";
 import {
   readDesktopRemoteAccessStatus,
   readClientRemoteAccessStatus,
@@ -58,14 +58,28 @@ test("#2785: only desktop-api owns raw fetch; no separate EventSource or XMLHttp
 });
 
 const avatar: PersonAvatar = { path: "photo.jpg", mtime: 1, media_type: "image/jpeg" };
-const paths: Array<{ name: string; call: (signal: AbortSignal) => Promise<unknown>; timeout?: number }> = [
-  { name: "tools/gene/gene geneRequest", call: (signal) => geneRequest("gene", {}, signal) },
+const paths: Array<{ name: string; call: (signal: AbortSignal) => Promise<unknown>; timeout?: number | null }> = [
+  { name: "gene lookup/export", call: (signal) => geneRequest("gene/open", {}, signal), timeout: null },
+  { name: "gene labels", call: (signal) => geneRequest("manifest", undefined, signal) },
+  { name: "gene result reveal", call: (signal) => geneRequest("result/open", {}, signal) },
+  { name: "gene iobio link", call: (signal) => geneRequest("gene/iobio/open", {}, signal) },
+  {
+    name: "tools/api readArtifact (local)",
+    call: (signal) => readArtifact("job", "variants", new URLSearchParams(), signal, false),
+    timeout: null,
+  },
   {
     name: "tools/api readArtifact (remote)",
     call: (signal) => readArtifact("job", "report", new URLSearchParams(), signal, true),
+    timeout: null,
   },
-  { name: "library readLibrary", call: (signal) => readLibrary(signal) },
-  { name: "library readLibrary (remote)", call: (signal) => readLibrary(signal, false, true) },
+  { name: "library readLibrary", call: (signal) => readLibrary(signal), timeout: null },
+  { name: "library readLibrary (remote)", call: (signal) => readLibrary(signal, false, true), timeout: null },
+  {
+    name: "library cold stale-ok read",
+    call: (signal) => readLibrary(signal, true, false, { staleOk: true }),
+    timeout: null,
+  },
   { name: "library readDisks", call: (signal) => readDisks(signal) },
   { name: "remote-access readDesktopRemoteAccessStatus", call: readDesktopRemoteAccessStatus },
   { name: "remote-access readClientRemoteAccessStatus", call: readClientRemoteAccessStatus },
@@ -75,24 +89,63 @@ const paths: Array<{ name: string; call: (signal: AbortSignal) => Promise<unknow
   {
     name: "person-photo fetchPersonPhotoBlob",
     call: (signal) => fetchPersonPhotoBlob("person", avatar, false, signal),
+    timeout: null,
   },
   {
     name: "person-photo uploadPersonPhoto",
     call: (signal) => uploadPersonPhoto("person", new File(["photo"], "photo.jpg", { type: "image/jpeg" }), signal),
+    timeout: null,
   },
-  { name: "person-photo removePersonPhoto", call: (signal) => removePersonPhoto("person", signal) },
+  { name: "person-photo removePersonPhoto", call: (signal) => removePersonPhoto("person", signal), timeout: null },
   { name: "library-edit cancelFolderScan", call: () => cancelFolderScan("scan"), timeout: 3_000 },
   { name: "desktop-api readDesktopManifest", call: (signal) => readDesktopManifest(signal, { fresh: true }) },
   { name: "desktop-api desktopBrowsePicker", call: (signal) => desktopBrowsePicker("/v1/browse?root=home", signal) },
-  { name: "settings/api desktop", call: (signal) => desktop("state", {}, signal) },
+  { name: "settings read", call: (signal) => desktop("next/settings", {}, signal) },
+  { name: "settings folder picker", call: (signal) => pickAllowedFolder("Choose", undefined, signal), timeout: null },
+  {
+    name: "settings folder confirmation",
+    call: (signal) => desktop("path/pick", { selection: {} }, signal),
+    timeout: null,
+  },
+  { name: "settings tools history", call: (signal) => desktop("next/tools", { cachedOnly: true }, signal) },
+  {
+    name: "settings tools diagnostics",
+    call: (signal) => desktop("next/tools", { diagnostics: true }, signal),
+    timeout: null,
+  },
+  { name: "settings tools stream", call: (signal) => checkToolInventory(true, signal), timeout: null },
+  { name: "settings storage placement", call: (signal) => desktop("next/settings/storage", {}, signal) },
+  {
+    name: "settings storage usage",
+    call: (signal) => desktop("next/settings/storage", { usage: true }, signal),
+    timeout: null,
+  },
+  {
+    name: "settings allowed roots",
+    call: (signal) => desktop("next/settings/allowed-roots", { action: "apply" }, signal),
+    timeout: null,
+  },
+  {
+    name: "settings report preview",
+    call: (signal) => desktop("next/problem-report/preview", {}, signal),
+    timeout: null,
+  },
+  { name: "settings report open", call: (signal) => desktop("next/problem-report/open", {}, signal) },
   {
     name: "jobs/api checkAlternate",
     call: (signal) => createJobsApi(false, () => "").checkAlternate("job", "/output", signal),
+    timeout: 30_000,
+  },
+  {
+    name: "jobs/api startAlternate",
+    call: () => createJobsApi(false, () => "").startAlternate("job", "/output", "attempt"),
+    timeout: 30_000,
   },
 ];
 
 for (const { name, call, timeout = DEFAULT_REQUEST_TIMEOUT_MS } of paths) {
-  test(`#2785: ${name} uses the deadline and preserves structured errors and 401 notification`, async (t) => {
+  const lifetime = timeout === null ? "caller cancellation" : "the deadline";
+  test(`#2785: ${name} uses ${lifetime} and preserves structured errors and 401 notification`, async (t) => {
     t.after(invalidateDesktopManifest);
     let unauthorized = 0;
     t.after(registerUnauthorizedHandler(() => unauthorized++));
@@ -121,7 +174,8 @@ for (const { name, call, timeout = DEFAULT_REQUEST_TIMEOUT_MS } of paths) {
       }
       return Promise.resolve(Response.json({ error: { code: "test_problem", message: "Problem detail" } }, { status }));
     });
-    const signal = new AbortController().signal;
+    const caller = new AbortController();
+    const signal = caller.signal;
     for (status of [409, 401]) {
       await assert.rejects(call(signal), (error: unknown) => {
         assert.ok(error instanceof DesktopApiError);
@@ -133,35 +187,100 @@ for (const { name, call, timeout = DEFAULT_REQUEST_TIMEOUT_MS } of paths) {
     assert.equal(unauthorized, 1);
     status = 0;
     const pending = call(signal);
-    const reason = new DOMException("Request timed out", "TimeoutError");
-    deadline.abort(reason);
+    const reason =
+      timeout === null
+        ? new DOMException("Cancelled", "AbortError")
+        : new DOMException("Request timed out", "TimeoutError");
+    if (timeout === null) caller.abort(reason);
+    else deadline.abort(reason);
     await assert.rejects(pending, (error: unknown) => error === reason);
-    assert.deepEqual(durations, [timeout, timeout, timeout]);
+    assert.deepEqual(durations, timeout === null ? [] : [timeout, timeout, timeout]);
   });
 }
 
-test("#2785: setup streams gain structured errors and 401 handling without a finite stream deadline", async (t) => {
-  let unauthorized = 0;
-  t.after(registerUnauthorizedHandler(() => unauthorized++));
-  const signal = new AbortController().signal;
-  t.mock.method(AbortSignal, "timeout", () => {
-    throw new Error("A setup stream must not have a total deadline");
+// Node's native AbortSignal.timeout does not run on the test clock.
+function useDeadlineClock(t: test.TestContext) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  return t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("Deadline", "TimeoutError")), ms);
+    return controller.signal;
   });
-  t.mock.method(globalThis, "fetch", (_input: unknown, init?: RequestInit) => {
-    assert.equal(init?.signal, signal);
-    return Promise.resolve(Response.json({ error: { code: "expired", message: "Sign in again" } }, { status: 401 }));
+}
+
+test("#2785: workspace move keeps reading NDJSON progress beyond 20 seconds", async (t) => {
+  const timeout = useDeadlineClock(t);
+  t.mock.method(globalThis, "fetch", (path: string, init: RequestInit) => {
+    assert.equal(path, "/api/workspace-location/move");
+    const body = new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+        controller.enqueue(encoder.encode('{"type":"progress","percent":25}\n'));
+        setTimeout(() => {
+          if (init.signal?.aborted) return;
+          controller.enqueue(encoder.encode('{"type":"complete"}\n'));
+          controller.close();
+        }, 20_001);
+      },
+    });
+    return Promise.resolve(new Response(body));
   });
-  await assert.rejects(
-    streamSetup("setup/stream", {}, signal, undefined, () => {}),
-    (error: unknown) => {
-      assert.ok(error instanceof DesktopApiError);
-      assert.equal(error.code, "expired");
-      assert.equal(error.message, "Sign in again");
-      return true;
-    }
-  );
-  assert.equal(unauthorized, 1);
+  const result = await moveWorkspace("/destination", "revision", (percent) => {
+    assert.equal(percent, 25);
+    t.mock.timers.tick(20_001);
+  });
+  assert.equal(result.type, "complete");
+  assert.equal(timeout.mock.callCount(), 0);
 });
+
+for (const { name, call, expected } of [
+  { name: "native folder picker", call: () => pickFolder("Choose"), expected: "/api/path/pick" },
+  {
+    name: "gene lookup",
+    call: () => geneRequest("gene/open", {}, new AbortController().signal),
+    expected: { path: "/api/gene/open" },
+  },
+]) {
+  test(`#2785: ${name} can finish after the ordinary settings deadline`, async (t) => {
+    useDeadlineClock(t);
+    t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20_001));
+      init.signal?.throwIfAborted();
+      return Response.json({ path });
+    });
+    const settings = desktop("next/settings");
+    const pending = call();
+    t.mock.timers.tick(20_001);
+    await assert.rejects(settings, { name: "TimeoutError" });
+    assert.deepEqual(await pending, expected);
+  });
+}
+
+for (const path of ["setup/stream", "next/setup/tool/stream"] as const) {
+  test(`#2785: ${path} gains structured errors and 401 handling without a finite stream deadline`, async (t) => {
+    let unauthorized = 0;
+    t.after(registerUnauthorizedHandler(() => unauthorized++));
+    const signal = new AbortController().signal;
+    t.mock.method(AbortSignal, "timeout", () => {
+      throw new Error("A setup stream must not have a total deadline");
+    });
+    t.mock.method(globalThis, "fetch", (_input: unknown, init?: RequestInit) => {
+      assert.equal(init?.signal, signal);
+      return Promise.resolve(Response.json({ error: { code: "expired", message: "Sign in again" } }, { status: 401 }));
+    });
+    await assert.rejects(
+      streamSetup(path, {}, signal, undefined, () => {}),
+      (error: unknown) => {
+        assert.ok(error instanceof DesktopApiError);
+        assert.equal(error.code, "expired");
+        assert.equal(error.message, "Sign in again");
+        return true;
+      }
+    );
+    assert.equal(unauthorized, 1);
+  });
+}
 
 test("#2785: library optional reads and missing scan cancellation retain their non-error results", async (t) => {
   t.mock.method(globalThis, "fetch", () =>
@@ -194,7 +313,7 @@ test("#2785: unchecked desktopFetch calls stay in the audited response/stream ad
   });
 });
 
-test("#2785: failed cached photo reads still return null, with a deadline and unauthorized notification", async (t) => {
+test("#2785: cached photo reads allow a full scan and still return null and notify on 401", async (t) => {
   t.after(() => syncPersonPhotoCache([]));
   let unauthorized = 0;
   t.after(registerUnauthorizedHandler(() => unauthorized++));
@@ -208,7 +327,7 @@ test("#2785: failed cached photo reads still return null, with a deadline and un
   );
   assert.equal(await loadPersonPhoto("unauthorized-photo", avatar, false, new AbortController().signal), null);
   assert.equal(unauthorized, 1);
-  assert.deepEqual(durations, [DEFAULT_REQUEST_TIMEOUT_MS]);
+  assert.deepEqual(durations, []);
 });
 
 for (const target of ["/v1/jobs/saved?full=1", "/api/next/jobs/saved/current"]) {

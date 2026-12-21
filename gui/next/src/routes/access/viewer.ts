@@ -68,6 +68,9 @@ export async function viewerPost<T>(action: "open-context" | "close" | "rsid", b
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     keepalive,
+    // Opening can scan the library and run a 30 s reference lookup. An rsid
+    // cache miss can scan the full compressed marker table. Only close is cheap.
+    timeoutMs: action === "close" ? undefined : null,
   });
   return response.json() as Promise<T>;
 }

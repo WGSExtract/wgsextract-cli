@@ -52,6 +52,8 @@
   function fetchCopies(url: `/v1/${string}`, signal: AbortSignal, method = "GET") {
     return desktopRequest(url, {
       signal,
+      // List and delete both delegate to the daemon's 30 s Python preflight.
+      timeoutMs: null,
       method,
       headers: revision === undefined ? {} : { "x-wgse-workspace-revision": revision },
     });
