@@ -63,6 +63,24 @@ parameter types and behavior. The ONNX CLI and `api.call` / `api.tools` facades
 also retain their invocations and parameter types; ARM64 platform selection
 tracks both task runners and their shared support module.
 
+## Tools readiness and dataset release rechecks (part 24)
+
+`commands/tools/needs.py` owns `tools needs` and its checked-command parsing
+and configuration helpers. `commands/data_resources/recheck.py` owns the
+`data recheck` runner. These implementations formerly lived under `commands/ref/`
+but do not manage reference genomes. Their core reference-readiness and release
+comparison mechanics remain shared, without duplication.
+
+The two former modules retain only import-only pickle lookups for their moved
+functions. CLI registration, API runner imports, data dispatch and command
+readiness use the task-owned implementations. Direct test imports and dependency
+guards follow the real bindings. Former-path pickle identities and round-trips,
+tracked consumer references (including dotted-string monkeypatches) and literal
+selector paths are covered by the move tests. Runtime annotations, function-local
+imports, tool arguments, CLI/help output and public declarations are unchanged.
+This slice does not alter the library examples or bigWig annotation moves in
+parts 22–23.
+
 ## Split private parameter declarations
 
 Extraction fields live in `api/_specs/reads/extract.py`, `api/_specs/call.py`

@@ -95,7 +95,7 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         ROOT / "src/wgsextract_cli/commands/tools/_status.py",
         (
             PKG_PREFIX + "commands._readiness",
-            PKG_PREFIX + "commands.ref.needs",
+            PKG_PREFIX + "commands.tools.needs",
             PKG_PREFIX + "cli",
             PKG_PREFIX + "main",
         ),
@@ -165,7 +165,7 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
         "commands.dev.benchmark.execution",
         "commands.tools._status",
         "commands._readiness",
-        "commands.ref.needs",
+        "commands.tools.needs",
     ):
         path = ROOT / "src/wgsextract_cli" / (module.replace(".", "/") + ".py")
         assert path.is_file() or (path.with_suffix("") / "__init__.py").is_file(), (
@@ -192,7 +192,7 @@ def test_2606_p7_command_leaf_helpers_do_not_reach_parent_hubs() -> None:
     assert PKG_PREFIX + "commands._readiness" not in graph.reaches(
         PKG_PREFIX + "commands.tools._status"
     )
-    assert PKG_PREFIX + "commands.ref.needs" not in graph.reaches(
+    assert PKG_PREFIX + "commands.tools.needs" not in graph.reaches(
         PKG_PREFIX + "commands.tools._status"
     )
 
