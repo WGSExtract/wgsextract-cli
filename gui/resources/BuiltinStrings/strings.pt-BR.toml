@@ -595,6 +595,7 @@
 "gene.col.zygosity" = "Zigosidade"  # i18n-source-hash:d01fe4c1
 "gene.coverageSummary" = "Profundidade média %{mean}x; %{fraction} das bases do gene têm pelo menos %{threshold} leituras."  # i18n-source-hash:53e345b3
 "gene.coverageSummaryHaploid" = "Profundidade média %{mean}x; %{fraction} das bases do gene têm pelo menos %{threshold} leituras (haploide)."  # i18n-source-hash:82cc9f0b
+"gene.coverageSummaryMixed" = "Profundidade média %{mean}x; %{fraction} das bases do gene atingem a profundidade chamável (%{threshold}x PAR / %{haploidThreshold}x haploide)."  # i18n-source-hash:c689d7f5
 "gene.coverageTitle" = "Cobertura de leituras"  # i18n-source-hash:1b258e67
 "gene.diagram" = "Éxons de %{accession} ao longo do gene, coloridos pela cobertura de leituras, com suas variantes marcadas acima"  # i18n-source-hash:eb9d8980
 "gene.exonsBelow" = "%{count} dos %{total} éxons deste transcrito têm bases abaixo de %{threshold} leituras."  # i18n-source-hash:bd30a964

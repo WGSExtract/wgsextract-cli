@@ -586,6 +586,9 @@ def test_2930_par_boundary_gene_uses_interval_specific_thresholds(
         gs.Notices(),
     )
     assert cov["status"] == "ok"
+    assert cov["ploidy"] == "mixed"
+    assert cov["threshold"] == 10.0
+    assert cov["haploid_threshold"] == 5.0
     gene_stats = cov["gene"]
     assert isinstance(gene_stats, dict)
     # Only the 150 non-PAR covered bases (50 in exon 2 + 100 in exon 3) reach 5x;
@@ -610,5 +613,8 @@ def test_2930_par_boundary_gene_uses_interval_specific_thresholds(
         [tx],
         gs.Notices(),
     )
+    assert cov_explicit["ploidy"] == "mixed"
+    assert cov_explicit["threshold"] == 8.0
+    assert "haploid_threshold" not in cov_explicit
     assert cov_explicit["gene"]["callable_fraction"] == 0.0  # type: ignore[index]
     assert cov_explicit["exons_below"] == 3

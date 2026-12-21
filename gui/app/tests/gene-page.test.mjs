@@ -62,6 +62,16 @@ test("#1166: the gene page reads the CLI document and filters by the CLI's own t
     });
     assert.equal(haploidDoc.coverage.ploidy, "haploid");
     assert.equal(haploidDoc.coverage.threshold, 5);
+    const mixedDoc = geneDocument({
+        ...page,
+        coverage: {
+            status: "ok", threshold: 10, ploidy: "mixed", haploid_threshold: 5,
+            gene: { mean: 6, min: 6, callable_fraction: 0.5433 }, bins: [], exons: [],
+        },
+    });
+    assert.equal(mixedDoc.coverage.ploidy, "mixed");
+    assert.equal(mixedDoc.coverage.threshold, 10);
+    assert.equal(mixedDoc.coverage.haploidThreshold, 5);
 });
 
 async function context(t, cli) {

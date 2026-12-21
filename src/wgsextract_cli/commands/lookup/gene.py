@@ -118,10 +118,23 @@ def run_gene(params: LookupGeneParams) -> None:
         )
     if coverage["status"] == "ok":
         stats = coverage["gene"]
-        ploidy_note = " (haploid)" if coverage.get("ploidy") == "haploid" else ""
+        ploidy = coverage.get("ploidy")
+        haploid_threshold = coverage.get("haploid_threshold")
+        if (
+            ploidy == "mixed"
+            and isinstance(haploid_threshold, (int, float))
+            and haploid_threshold != coverage["threshold"]
+        ):
+            threshold_text = (
+                f"{coverage['threshold']:g}x (PAR) / {haploid_threshold:g}x (haploid)"
+            )
+        elif ploidy == "haploid":
+            threshold_text = f"{coverage['threshold']:g}x (haploid)"
+        else:
+            threshold_text = f"{coverage['threshold']:g}x"
         human_output(
             f"  Coverage: mean {stats['mean']}x, "
-            f"{stats['callable_fraction']:.1%} of bases >= {coverage['threshold']:g}x{ploidy_note}; "
+            f"{stats['callable_fraction']:.1%} of bases >= {threshold_text}; "
             f"{coverage['exons_below']} of {len(coverage['exons'])} exons below"
         )
     if params.export:

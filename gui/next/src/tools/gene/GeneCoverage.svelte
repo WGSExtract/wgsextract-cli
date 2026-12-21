@@ -10,7 +10,14 @@
   const end = $derived(Math.max(result.gene.end, transcript?.end ?? result.gene.end));
   const x = (position: number) => ((position - start) * 1000) / Math.max(1, end - start);
   const { coverage } = $derived(result);
-  const threshold = $derived(number(coverage.threshold));
+  const baseThreshold = $derived(number(coverage.threshold));
+  const mixed = $derived(
+    coverage.ploidy === "mixed" && coverage.haploidThreshold != null && coverage.haploidThreshold !== coverage.threshold
+  );
+  const haploidThreshold = $derived(
+    mixed && coverage.haploidThreshold != null ? number(coverage.haploidThreshold) : ""
+  );
+  const threshold = $derived(mixed ? `${baseThreshold} / ${haploidThreshold}` : baseThreshold);
 </script>
 
 {#if transcript}
@@ -72,11 +79,20 @@
   <section class="gene-section" aria-labelledby="gene-coverage">
     <h3 id="gene-coverage">{t("coverageTitle")}</h3>
     {#if coverage.status === "ok" && coverage.gene}<p>
-        {t(coverage.ploidy === "haploid" ? "coverageSummaryHaploid" : "coverageSummary", {
-          mean: number(coverage.gene.mean),
-          fraction: percent(coverage.gene.callableFraction),
-          threshold,
-        })}
+        {#if mixed}
+          {t("coverageSummaryMixed", {
+            mean: number(coverage.gene.mean),
+            fraction: percent(coverage.gene.callableFraction),
+            threshold: baseThreshold,
+            haploidThreshold,
+          })}
+        {:else}
+          {t(coverage.ploidy === "haploid" ? "coverageSummaryHaploid" : "coverageSummary", {
+            mean: number(coverage.gene.mean),
+            fraction: percent(coverage.gene.callableFraction),
+            threshold: baseThreshold,
+          })}
+        {/if}
       </p>{/if}
     {#if ordered.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (The table can overflow horizontally.) -->

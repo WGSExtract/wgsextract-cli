@@ -399,6 +399,30 @@ exit 2
 	if covMap["ploidy"] != "haploid" || covMap["threshold"] != float64(5) {
 		t.Fatalf("expected coverage.ploidy=haploid and threshold=5, got %v", covMap)
 	}
+	mixedParsed, err := parseGeneDocument(map[string]any{
+		"schema":      "wgsextract.gene/1",
+		"build":       "hg38",
+		"gene":        map[string]any{"symbol": "XG", "chrom": "chrX", "start": float64(2752040), "end": float64(2816500), "locus": "chrX:2752040-2816500"},
+		"transcripts": map[string]any{"items": []any{}},
+		"variants":    map[string]any{"status": "missing"},
+		"coverage": map[string]any{
+			"status":            "ok",
+			"threshold":         float64(10),
+			"ploidy":            "mixed",
+			"haploid_threshold": float64(5),
+			"gene":              map[string]any{"mean": float64(6), "min": float64(6), "callable_fraction": float64(0.5433)},
+			"bins":              []any{},
+			"exons":             []any{},
+		},
+		"notices": []any{},
+	})
+	if err != nil {
+		t.Fatalf("parseGeneDocument mixed: %v", err)
+	}
+	mixedCov, _ := mixedParsed["coverage"].(map[string]any)
+	if mixedCov["ploidy"] != "mixed" || mixedCov["threshold"] != float64(10) || mixedCov["haploidThreshold"] != float64(5) {
+		t.Fatalf("expected mixed ploidy with threshold=10 and haploidThreshold=5, got %v", mixedCov)
+	}
 	// Exported TSV must be remembered for /api/result/open!
 	r, _ = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/result/open", map[string]any{"path": exportPath}, hdr)
 	if r.StatusCode != http.StatusOK {

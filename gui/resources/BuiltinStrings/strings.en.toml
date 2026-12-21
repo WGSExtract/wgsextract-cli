@@ -595,6 +595,7 @@
 "gene.col.zygosity" = "Zygosity"
 "gene.coverageSummary" = "Mean depth %{mean}x; %{fraction} of the gene's bases have at least %{threshold} reads."
 "gene.coverageSummaryHaploid" = "Mean depth %{mean}x; %{fraction} of the gene's bases have at least %{threshold} reads (haploid)."
+"gene.coverageSummaryMixed" = "Mean depth %{mean}x; %{fraction} of the gene's bases reach the callable depth (%{threshold}x PAR / %{haploidThreshold}x haploid)."
 "gene.coverageTitle" = "Read coverage"
 "gene.diagram" = "Exons of %{accession} along the gene, coloured by read coverage, with your variants marked above"
 "gene.exonsBelow" = "%{count} of this transcript's %{total} exons have bases below %{threshold} reads."

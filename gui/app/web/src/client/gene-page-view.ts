@@ -132,9 +132,13 @@ function renderDiagram(doc: GeneDocument, transcript: GeneTranscript, text: Gene
 function renderCoverage(doc: GeneDocument, transcript: GeneTranscript | undefined, text: GeneText): string {
     const { coverage } = doc;
     if (coverage.status !== "ok" || !coverage.gene) return "";
-    const threshold = number(coverage.threshold, 1);
-    const summaryKey = coverage.ploidy === "haploid" ? "coverageSummaryHaploid" : "coverageSummary";
-    const summary = text(summaryKey, { mean: number(coverage.gene.mean, 1), fraction: percent(coverage.gene.callableFraction), threshold });
+    const baseThreshold = number(coverage.threshold, 1);
+    const mixed = coverage.ploidy === "mixed" && coverage.haploidThreshold != null && coverage.haploidThreshold !== coverage.threshold;
+    const haploidThreshold = mixed && coverage.haploidThreshold != null ? number(coverage.haploidThreshold, 1) : "";
+    const threshold = mixed ? `${baseThreshold} / ${haploidThreshold}` : baseThreshold;
+    const summary = mixed
+        ? text("coverageSummaryMixed", { mean: number(coverage.gene.mean, 1), fraction: percent(coverage.gene.callableFraction), threshold: baseThreshold, haploidThreshold })
+        : text(coverage.ploidy === "haploid" ? "coverageSummaryHaploid" : "coverageSummary", { mean: number(coverage.gene.mean, 1), fraction: percent(coverage.gene.callableFraction), threshold: baseThreshold });
     if (!transcript) return `<section class="gene-coverage"><h3>${escapeHTML(text("coverageTitle"))}</h3><p>${escapeHTML(summary)}</p></section>`;
     const stats = new Map(coverage.exons.map((exon) => [`${exon.start}-${exon.end}`, exon]));
     const numbers = exonNumbers(transcript);

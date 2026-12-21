@@ -539,13 +539,18 @@ def _coverage_par_context(
 def _coverage_ploidy(build: str, region: GeneRegion, alignment: str) -> str:
     """Expected ploidy for scaling the default callable-depth threshold:
     ``'haploid'`` when the gene lies entirely outside PAR on chrY, chrM, or
-    male chrX (when sex is known in workspace context), else ``'diploid'``."""
+    male chrX (when sex is known in workspace context), ``'mixed'`` when it
+    straddles a PAR boundary on a haploid-eligible contig, else ``'diploid'``."""
     haploid_outside_par, pars = _coverage_par_context(build, region, alignment)
     if not haploid_outside_par:
         return "diploid"
-    if _overlaps_par(region.locus.start, region.locus.end, pars):
+    if not _overlaps_par(region.locus.start, region.locus.end, pars):
+        return "haploid"
+    if pars is not None and any(
+        lo <= region.locus.start + 1 and region.locus.end <= hi for lo, hi in pars
+    ):
         return "diploid"
-    return "haploid"
+    return "mixed"
 
 
 def _coverage(
@@ -581,11 +586,7 @@ def _coverage(
     region = region_in_reads
     locus = region.locus
     haploid_outside_par, pars = _coverage_par_context(build, region, query.alignment)
-    ploidy = (
-        "haploid"
-        if haploid_outside_par and not _overlaps_par(locus.start, locus.end, pars)
-        else "diploid"
-    )
+    ploidy = _coverage_ploidy(build, region, query.alignment)
     diploid_threshold = query.min_depth
     haploid_threshold = (
         query.min_depth
@@ -606,7 +607,7 @@ def _coverage(
         haploid_threshold=haploid_threshold,
         pars=pars,
     )
-    return {
+    result: dict[str, object] = {
         "status": "ok",
         "file": query.alignment,
         "threshold": threshold,
@@ -628,6 +629,9 @@ def _coverage(
         "exons": exons,
         "exons_below": sum(1 for exon in exons if exon["below"]),
     }
+    if ploidy == "mixed" and haploid_threshold != diploid_threshold:
+        result["haploid_threshold"] = haploid_threshold
+    return result
 
 
 def _alignment_reference(query: GeneQuery, lengths: dict[str, int]) -> str | None:
