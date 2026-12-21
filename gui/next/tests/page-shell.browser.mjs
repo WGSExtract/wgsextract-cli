@@ -69,8 +69,28 @@ for (const width of [1440, 390]) {
         sectionGap: "10px",
       });
       assert.equal(await page.locator(".learn .heading h1").count(), 1);
+      assert.deepEqual(
+        await page
+          .locator(".learn h3")
+          .evaluateAll((headings) => headings.map((el) => globalThis.getComputedStyle(el).fontSize)),
+        Array(await page.locator(".learn h3").count()).fill("14px")
+      );
+      const titleWidth = await page.locator(".learn .heading h1").evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return { box: el.getBoundingClientRect().width, text: range.getBoundingClientRect().width };
+      });
+      if (width > 390) assert.ok(Math.abs(titleWidth.box - titleWidth.text) < 1, JSON.stringify(titleWidth));
       await assertMainFits(page);
     }
+  });
+
+  test(`#2907 A11: demo Programs has no empty heading actions at ${width}px`, async (t) => {
+    const { page, url } = await openPage(t, width);
+    await page.goto(`${url}/next/programs`);
+    await page.getByRole("heading", { level: 1, name: "Installed programs", exact: true }).waitFor();
+    assert.equal(await page.locator(".tool-inventory .heading .refresh-slot").count(), 0);
+    await assertMainFits(page);
   });
 
   test(`#2907 A10: demo Setup and Settings share the heading and Setup uses section spacing at ${width}px`, async (t) => {

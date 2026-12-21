@@ -745,6 +745,10 @@ test("#2907 A11: the Programs heading return action restores the unchanged task 
   await back.waitFor();
   assert.equal(await back.getAttribute("href"), new URL(taskUrl).pathname + new URL(taskUrl).search);
   assert.equal(await back.count(), 1);
+  const check = page.getByRole("button", { name: "Check again", exact: true });
+  const backBox = await back.boundingBox();
+  const checkBox = await check.boundingBox();
+  assert.equal(backBox.height, checkBox.height);
   await back.click();
   await page.waitForURL(taskUrl);
   assert.equal(await input.inputValue(), "/allowed/manual-draft.bam");

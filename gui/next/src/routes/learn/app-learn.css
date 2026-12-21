@@ -6,6 +6,12 @@
 .learn {
   margin-inline: 0;
 }
+.learn .heading h1 {
+  width: fit-content;
+}
+.learn h3 {
+  font-size: var(--fs-md, 14px);
+}
 .learn .heading {
   margin-bottom: 0;
 }

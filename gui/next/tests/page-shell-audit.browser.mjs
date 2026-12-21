@@ -93,7 +93,7 @@ for (const width of [1920, 1440, 390]) {
     assert.equal(controlsBox.width, reference.width);
     assert.equal(sheet.x, reference.x);
     assert.equal(sheet.width, reference.width);
-    assert.equal(sheet.y - controlsBox.y - controlsBox.height, 10);
+    assert.equal(sheet.y - controlsBox.y - controlsBox.height, 8);
     assert.equal(await controls.evaluate((el) => el.closest(".sheet")), null);
     await assertMainFits(page);
   });
@@ -153,6 +153,17 @@ for (const width of [1920, 1440, 390]) {
     assert.equal(ancestry.sourceGap, gap);
     assert.ok(ancestry.margins.length > 0);
     for (const margins of ancestry.margins) assert.deepEqual(margins, { top: "0px", bottom: "0px", gap });
+    await page.getByLabel("Made from").fill("/fixtures/kit.txt");
+    const notice = page.locator(".ancestry-kit");
+    await notice.waitFor();
+    await waitForLayoutSettled(page);
+    assert.deepEqual(
+      await notice.evaluate((el) => ({
+        before: el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom,
+        after: el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom,
+      })),
+      { before: gap, after: gap }
+    );
     await page.goto(`${url}/next/task/convert`);
     await page.locator(".guided-source-card").waitFor();
     const otherGap = await page

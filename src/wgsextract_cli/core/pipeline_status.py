@@ -17,6 +17,8 @@ from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.process_registry import is_sigpipe, uses_windows_processes
 from wgsextract_cli.core.windows_app_control import blocked_child
 
+FAILURE_GRACE_SECONDS = 0.5
+
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 _UNKNOWN_STDIN = "Failed to read from standard input: unknown file type"
 _PIPE_WRITES = (
@@ -143,7 +145,7 @@ def wait_for_pipeline(
             # be blocked on input and must not hold up fail-fast cleanup.
             now = time.monotonic()
             if failure_deadline is None:
-                failure_deadline = now + 0.5
+                failure_deadline = now + FAILURE_GRACE_SECONDS
             if now >= failure_deadline:
                 break
             timeout = min(timeout, failure_deadline - now)

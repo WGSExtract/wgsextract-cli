@@ -208,27 +208,29 @@
       <h1>{text.programTools}</h1>
       <p>{t.toolsHelp}</p>
     </div>
-    <div class="refresh-slot">
-      <div class="utility-actions">
-        {#if returnTo}<a class="ui-button" data-size="small" href={returnTo}>{t.returnToTask}</a>{/if}
-        {#if !demo}
-          {#if !inventory || inventory.status === "ok"}
-            <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
-          {/if}
-          <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
-            {t.check}
-          </button>
-        {/if}
-      </div>
-      {#if !demo}
-        <div class="refresh-status" role="status" aria-live="polite">
-          {#if checking && inventory && !checkingForced}
-            <StateSpinner />
-            <span>{t.checking}</span>
+    {#if returnTo || !demo}
+      <div class="refresh-slot">
+        <div class="utility-actions">
+          {#if returnTo}<a class="ui-button" href={returnTo}>{t.returnToTask}</a>{/if}
+          {#if !demo}
+            {#if !inventory || inventory.status === "ok"}
+              <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+            {/if}
+            <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
+              {t.check}
+            </button>
           {/if}
         </div>
-      {/if}
-    </div>
+        {#if !demo}
+          <div class="refresh-status" role="status" aria-live="polite">
+            {#if checking && inventory && !checkingForced}
+              <StateSpinner />
+              <span>{t.checking}</span>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
   {#if checking && (!inventory || checkingForced)}

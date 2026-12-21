@@ -12,7 +12,7 @@ from threading import Event
 import pytest
 
 from tests.htslib_helpers import needs_htslib, snp_sample
-from wgsextract_cli.core import utils
+from wgsextract_cli.core import pipeline_status, utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.pipeline_status import PipelineError
 from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
@@ -236,6 +236,7 @@ sys.exit("the downstream pipe was still open")
 def test_2923_fail_fast_reports_reference_mismatch_before_empty_input(
     first: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(pipeline_status, "FAILURE_GRACE_SECONDS", 30, raising=False)
     with _exit_gate(monkeypatch, 3 if first == "norm" else 5) as wait_for_gate:
         norm = (
             "import os, sys\n"

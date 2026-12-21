@@ -1,3 +1,6 @@
+.guided-ancestry > :is(.notice, .guided-note) {
+  margin-block: 0;
+}
 .guided-section .guided-disclosure {
   margin-block-start: var(--sp-3);
 }

@@ -208,7 +208,7 @@
     accent-color: var(--c-primary);
   }
   .example-controls {
-    margin-block-end: var(--section-heading-gap);
+    margin-block-end: var(--sp-2);
   }
   .example-table :global(.data-table :is(th, td)) {
     vertical-align: top;
