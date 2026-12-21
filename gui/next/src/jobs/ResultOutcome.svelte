@@ -6,8 +6,19 @@
   import { duration, time } from "./format.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { job, sourceName, sourceFile }: { job: Job; sourceName?: string; sourceFile?: GenomeFile } = $props();
+  let {
+    job,
+    sourceName,
+    sourceFile,
+    showStatusTime = false,
+  }: {
+    job: Job;
+    sourceName?: string;
+    sourceFile?: GenomeFile;
+    showStatusTime?: boolean;
+  } = $props();
   const calls = $derived(job.result?.metrics?.autosomal_called);
+  const hasCalls = $derived(typeof calls === "number" && numberReported(calls));
   const elapsed = $derived(
     job.started && job.finished ? (Date.parse(job.finished) - Date.parse(job.started)) / 1000 : undefined
   );
@@ -16,35 +27,37 @@
   );
 </script>
 
-<section class="job-section" aria-labelledby="job-outcome">
-  <h2 id="job-outcome">{text.outcome}</h2>
-  <div class="sheet sheet-pad outcome">
-    <dl>
-      {#if typeof calls === "number" && numberReported(calls)}
-        <div>
-          <dt>{message("next.ui.jobs.resultOutcome.autosomal-markers-called")}</dt>
-          <dd>{formatNumber(calls)}</dd>
-        </div>
-      {:else}
-        <div>
-          <dt>{message("next.ui.jobs.resultOutcome.status")}</dt>
-          <dd>{statusLabel[job.status]}</dd>
-        </div>
+{#if hasCalls || numberReported(elapsed) || sourceName || showStatusTime}
+  <section class="job-section" aria-labelledby="job-outcome">
+    <h2 id="job-outcome">{text.outcome}</h2>
+    <div class="sheet sheet-pad outcome">
+      <dl>
+        {#if typeof calls === "number" && hasCalls}
+          <div>
+            <dt>{message("next.ui.jobs.resultOutcome.autosomal-markers-called")}</dt>
+            <dd>{formatNumber(calls)}</dd>
+          </div>
+        {:else if showStatusTime}
+          <div>
+            <dt>{message("next.ui.jobs.resultOutcome.status")}</dt>
+            <dd>{statusLabel[job.status]}</dd>
+          </div>
+        {/if}
+        {#if numberReported(elapsed)}<div>
+            <dt>{message("next.ui.jobs.resultOutcome.took")}</dt>
+            <dd>{duration(elapsed)}</dd>
+          </div>{/if}
+        {#if showStatusTime && job.finished}<div>
+            <dt>{job.status === "succeeded" ? "Made" : "Ended"}</dt>
+            <dd><time datetime={job.finished}>{time(job.finished, true)}</time></dd>
+          </div>{/if}
+      </dl>
+      {#if sourceName}
+        <p>{message("next.ui.jobs.resultOutcome.made-from")} <samp>{sourceName}</samp>{sourceDetails}.</p>
       {/if}
-      {#if numberReported(elapsed)}<div>
-          <dt>{message("next.ui.jobs.resultOutcome.took")}</dt>
-          <dd>{duration(elapsed)}</dd>
-        </div>{/if}
-      {#if job.finished}<div>
-          <dt>{job.status === "succeeded" ? "Made" : "Ended"}</dt>
-          <dd><time datetime={job.finished}>{time(job.finished, true)}</time></dd>
-        </div>{/if}
-    </dl>
-    {#if sourceName}
-      <p>{message("next.ui.jobs.resultOutcome.made-from")} <samp>{sourceName}</samp>{sourceDetails}.</p>
-    {/if}
-  </div>
-</section>
+    </div>
+  </section>
+{/if}
 
 <style>
   .outcome {

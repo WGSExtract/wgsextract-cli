@@ -54,7 +54,12 @@
       {#if bands}
         <div>
           <h3>{message("next.coverage.bands")}</h3>
-          <p>{message("next.coverage.bandMethod")} · {gapLabel(bands.n_gaps_excluded)}</p>
+          <p>
+            {message("next.coverage.bandMethod")}
+            {#if !(summary.depth_method || summary.breadth_method) || summary.n_gaps_excluded === undefined || bands.n_gaps_excluded === undefined || summary.n_gaps_excluded !== bands.n_gaps_excluded}
+              · {gapLabel(bands.n_gaps_excluded)}
+            {/if}
+          </p>
           {#if bands.rows.length}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the coverage bands.) -->
             <div

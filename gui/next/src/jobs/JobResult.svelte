@@ -512,7 +512,14 @@
       {:else}
         <StateNotice kind="info" title={text.unavailableResult} />
       {/if}
-      {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
+      {#if !active(job)}
+        <ResultOutcome
+          {job}
+          sourceName={source?.name}
+          {sourceFile}
+          showStatusTime={!!(exportRun && job.status === "succeeded" && kitCount)}
+        />
+      {/if}
       <section class="job-section result-details" aria-label={message("next.ui.jobs.jobResult.details")}>
         {#if copySummary}<p>{copySummary}</p>{/if}
         {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
@@ -539,7 +546,6 @@
             />
           {/key}
         </div>
-        {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>
       {#if !active(job) && job.lane !== "download" && job.op !== verifyOp && !remote()}
         <div class="job-row result-actions">
