@@ -236,7 +236,7 @@ sys.exit("the downstream pipe was still open")
 def test_2923_fail_fast_reports_reference_mismatch_before_empty_input(
     first: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pipeline_status, "FAILURE_GRACE_SECONDS", 30, raising=False)
+    monkeypatch.setattr(pipeline_status, "FAILURE_GRACE_SECONDS", 30)
     with _exit_gate(monkeypatch, 3 if first == "norm" else 5) as wait_for_gate:
         norm = (
             "import os, sys\n"
