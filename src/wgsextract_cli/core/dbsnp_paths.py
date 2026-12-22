@@ -14,8 +14,8 @@ from wgsextract_cli.core.utils import WGSExtractError
 DBSNP_RELEASE = "157"
 _RELEASES = "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
 _RELEASE_URL = f"{_RELEASES}dbsnp-157-common-1/"
-# The corrected T2T file; the first release's has 210 doubtful indels.
-_T2T_RELEASE_URL = f"{_RELEASES}dbsnp-157-common-2/"
+# The corrected T2T file; earlier releases' have misplaced indels.
+_T2T_RELEASE_URL = f"{_RELEASES}dbsnp-157-common-3/"
 # Build -> (VCF URL, VCF SHA-256). The matching ``.tbi`` sits beside each VCF.
 DBSNP_SOURCES: dict[str, tuple[str, str]] = {
     "hg38": (
@@ -28,7 +28,7 @@ DBSNP_SOURCES: dict[str, tuple[str, str]] = {
     ),
     "t2t": (
         f"{_T2T_RELEASE_URL}dbsnp157_common_t2t.vcf.gz",
-        "21a6cefc95d130dd47a72076120850ee370deaf23a0c508dad500ed01f32893e",
+        "705c485cf4ac9057529f0bdf6c8fc56c3a0fef33336544e2919748717d3636a4",
     ),
 }
 DBSNP_BUILDS = tuple(DBSNP_SOURCES)
@@ -40,7 +40,7 @@ DBSNP_INDEX_SHA256: dict[str, str] = {
         "a24a5b3190581df2a6280f59f894523860b6eb5f317fda6bc3d0c5efcafb8a3d"
     ),
     f"{DBSNP_SOURCES['t2t'][0]}.tbi": (
-        "55586abaece249f289748325b46bd986240b803456e7a8d17f3484efd17c4756"
+        "550b34c713980361ef7a26e49b01de831535e68c7e4237fdcb80d98e05a89a5b"
     ),
 }
 DBSNP_SIZES: dict[str, int] = {
@@ -48,8 +48,8 @@ DBSNP_SIZES: dict[str, int] = {
     f"{DBSNP_SOURCES['hg38'][0]}.tbi": 1_808_820,
     DBSNP_SOURCES["hg19"][0]: 449_025_050,
     f"{DBSNP_SOURCES['hg19'][0]}.tbi": 1_759_376,
-    DBSNP_SOURCES["t2t"][0]: 433_594_332,
-    f"{DBSNP_SOURCES['t2t'][0]}.tbi": 1_769_601,
+    DBSNP_SOURCES["t2t"][0]: 433_592_767,
+    f"{DBSNP_SOURCES['t2t'][0]}.tbi": 1_769_554,
 }
 
 
