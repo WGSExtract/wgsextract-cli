@@ -30,6 +30,7 @@ export const opLabels: Readonly<Record<string, string>> = {
   "dev/fake-data": "next.jobs.task.qcFakeData",
   "qc/segments": "next.jobs.task.qcSegments",
   "reads/archive": "next.jobs.task.readsArchive",
+  "reads/bin-quality": "next.jobs.task.readsBinQuality",
   "reads/restore": "next.jobs.task.readsRestore",
   "ref/check": "next.jobs.task.refVerify",
   "ref/list": "next.jobs.task.refLibraryList",

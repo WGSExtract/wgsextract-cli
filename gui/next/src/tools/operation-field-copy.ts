@@ -60,6 +60,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "health/target-cnv": ["next.data.field.target-intervals-bed", "next.data.field.target-intervals-bed-help"],
     "data/get": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
+  bins: {
+    "qc/coverage": ["next.data.field.bins"],
+    "reads/bin-quality": ["next.data.field.quality-bins", "next.data.field.quality-bins-help"],
+  },
   build: {
     ...forOps(["ancestry/admixture", "ancestry/roh", "report/hirisplex-s", "lookup/variant"], inputBuild),
     "call/impute": ["next.data.field.raw-input-build", "next.data.field.raw-input-build-help"],

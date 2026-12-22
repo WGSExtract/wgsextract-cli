@@ -260,6 +260,8 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   somalier: "next.jobs.task.refSomalier",
   ybrowse: "next.data.choice.resource-ybrowse",
   yleaf: "next.jobs.task.refYleaf",
+  illumina8: "next.data.choice.illumina8",
+  rta3: "next.data.choice.rta3",
 };
 
 export interface ChoiceLabelContext {

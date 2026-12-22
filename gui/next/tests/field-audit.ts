@@ -57,6 +57,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   outdir: "Output folder",
   output: "Output file to write",
   output_profile: "Lossless CRAM profile",
+  output_r2: "Mate FASTQ output file to write",
   pacbio: "PacBio HiFi reads",
   pad_kb: "Padding around gene spans",
   pairs: "GTEx significant-pairs tissue",

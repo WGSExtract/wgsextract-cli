@@ -1188,7 +1188,7 @@ describe("use-type", { concurrency: SUITE_CONCURRENCY }, () => {
             await page.locator("summary", { hasText: "Other tree IDs" }).click();
             const guidedTree = page.locator('input[id$="tool-field-tree-custom"]');
             await guidedTree.waitFor();
-            const mitotreeLicenseBtn = page.getByRole("button", {
+            const mitotreeLicenseBtn = page.locator(".field-restriction").getByRole("button", {
               name: "https://github.com/genebygene/mitotree/blob/main/LICENSE", // locator-guard: dynamic — policy licence URL
             });
             await guidedTree.fill("phylotree-fu-rcrs, mitotree-rcrs");
