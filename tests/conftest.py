@@ -207,6 +207,10 @@ def _check_needs_tools(item: pytest.Item) -> None:
     for mark in markers:
         for tool in mark.args:
             name = str(tool)
+            from wgsextract_cli.core.native_support import tool_unsupported_reason
+
+            if reason := tool_unsupported_reason(name):
+                pytest.skip(reason)
             if name not in cache:
                 from wgsextract_cli.core.dependencies import get_tool_path
 
