@@ -68,6 +68,12 @@ export function renderTrackBar(
     tracks: readonly ManagedTrackEntry[],
     options: { canAddTrack: boolean; addTrackLabel: string; addTrackTooltip: string; hideLabel: string; showLabel: string },
 ): void {
+    const active = typeof document !== "undefined" && typeof bar.contains === "function" && bar.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    const activeEl = active && typeof HTMLElement !== "undefined" && active instanceof HTMLElement ? active : null;
+    const focusedTrackID = activeEl?.dataset?.trackToggle;
+    const focusedAdd = activeEl?.hasAttribute("data-add-track") ?? false;
     if (!tracks.length && !options.canAddTrack) {
         bar.innerHTML = "";
         bar.hidden = true;
@@ -82,6 +88,16 @@ export function renderTrackBar(
     }
     bar.innerHTML = pills.join("");
     bar.hidden = false;
+    if (typeof bar.querySelector === "function") {
+        if (focusedTrackID) {
+            const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                ? CSS.escape(focusedTrackID)
+                : focusedTrackID.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+            bar.querySelector<HTMLButtonElement>(`[data-track-toggle="${escaped}"]`)?.focus();
+        } else if (focusedAdd) {
+            bar.querySelector<HTMLButtonElement>("[data-add-track]")?.focus();
+        }
+    }
 }
 
 export function formatCytobandPosition(bp: number): string {

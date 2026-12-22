@@ -126,6 +126,7 @@ type grantedFile struct {
 	rootID             dirIdentity
 	hasRootID          bool
 	approvedOnlineOnly bool
+	trackPath          PathAuthorizer
 }
 
 type fileGrant struct {
@@ -496,6 +497,7 @@ func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trac
 			reference: false,
 			rootID:    vf.rootID,
 			hasRootID: vf.hasRootID,
+			trackPath: trackPath,
 		}
 		urls[f] = "/viewer-data/" + id + "/" + fileID
 	}
@@ -638,7 +640,11 @@ func (fs *FileStore) ServeCfastaSlice(w http.ResponseWriter, r *http.Request, pa
 	}
 
 	openVerified := func(gf grantedFile) (*verifiedFile, *auth.HTTPError) {
-		vf, err := openLocalViewerFile(r.Context(), gf.path, trackPath, true, gf.approvedOnlineOnly, checkOnlineOnly)
+		authFn := gf.trackPath
+		if authFn == nil {
+			authFn = trackPath
+		}
+		vf, err := openLocalViewerFile(r.Context(), gf.path, authFn, true, gf.approvedOnlineOnly, checkOnlineOnly)
 		if err != nil {
 			return nil, toHTTPError(mapViewerOpenError(err, gf.path))
 		}
@@ -791,7 +797,11 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 		}
 		vf, err = openGuardedViewerFile(r.Context(), file.path, roots, true, file.approvedOnlineOnly, checkOnlineOnly, expectedRoot)
 	} else {
-		vf, err = openLocalViewerFile(r.Context(), file.path, trackPath, true, file.approvedOnlineOnly, checkOnlineOnly)
+		authFn := file.trackPath
+		if authFn == nil {
+			authFn = trackPath
+		}
+		vf, err = openLocalViewerFile(r.Context(), file.path, authFn, true, file.approvedOnlineOnly, checkOnlineOnly)
 	}
 	if err != nil {
 		return toHTTPError(mapViewerOpenError(err, file.path))

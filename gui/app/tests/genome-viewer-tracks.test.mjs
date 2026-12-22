@@ -84,6 +84,46 @@ test("renderTrackBar renders toggle pills and Add track button", () => {
     assert.match(bar.innerHTML, /data-add-track/);
 });
 
+test("renderTrackBar preserves focus on the toggled track button across rerenders", (t) => {
+    class FakeHTMLElement {
+        dataset = {};
+        hasAttribute() { return false; }
+        focus() { focusedSelector = this.selector; }
+    }
+    const prevDocument = globalThis.document;
+    const prevHTMLElement = globalThis.HTMLElement;
+    t.after(() => {
+        globalThis.document = prevDocument;
+        globalThis.HTMLElement = prevHTMLElement;
+    });
+    let focusedSelector = "";
+    const activeButton = new FakeHTMLElement();
+    activeButton.dataset = { trackToggle: "track-2" };
+    globalThis.HTMLElement = FakeHTMLElement;
+    globalThis.document = { activeElement: activeButton };
+    const bar = {
+        innerHTML: "",
+        hidden: true,
+        contains: (el) => el === activeButton,
+        querySelector: (selector) => {
+            const replacement = new FakeHTMLElement();
+            replacement.selector = selector;
+            return replacement;
+        },
+    };
+    renderTrackBar(bar, [
+        { id: "track-1", label: "reads.bam", track: {}, visible: true },
+        { id: "track-2", label: "RefSeq gene spans", track: {}, visible: false },
+    ], {
+        canAddTrack: false,
+        addTrackLabel: "Add track",
+        addTrackTooltip: "Add another track",
+        hideLabel: "Hide %{track}",
+        showLabel: "Show %{track}",
+    });
+    assert.equal(focusedSelector, '[data-track-toggle="track-2"]');
+});
+
 test("renderLibraryTrackList filters groups and disables already-loaded or online-only tracks", () => {
     const container = { innerHTML: "" };
     const groups = [

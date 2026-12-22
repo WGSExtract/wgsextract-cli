@@ -2,6 +2,8 @@ package viewer
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +91,14 @@ func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
 		}
 	}
 
+	narrowScope, err := NewScope([]string{genomeDir})
+	if err != nil {
+		t.Fatalf("NewScope narrow failed: %v", err)
+	}
+	narrowAuth := func(file string) (string, error) {
+		return narrowScope.Authorize(file, true)
+	}
+
 	store := NewFileStore(nil)
 	grant, err := store.GrantWithOptions(context.Background(), GrantOptions{
 		ReferenceFiles: []string{refFile},
@@ -97,6 +107,7 @@ func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
 		TrackFiles:     []string{primaryBam},
 		Reference:      map[string]int64{"chr1": 1000},
 		ReferenceFasta: refFile,
+		TrackPath:      narrowAuth,
 	})
 	if err != nil {
 		t.Fatalf("GrantWithOptions failed: %v", err)
@@ -138,6 +149,18 @@ func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
 	}
 	if res.Track.Headers[strings.ToLower(TokenHeader)] == "" {
 		t.Fatalf("expected session viewer token header, got %+v", res.Track.Headers)
+	}
+
+	// Reading the newly added track URL must succeed even though the original session
+	// was opened with a narrower TrackPath confined only to genomeDir.
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+res.Track.URL, nil)
+	req.Header.Set(TokenHeader, res.Track.Headers[strings.ToLower(TokenHeader)])
+	rec := httptest.NewRecorder()
+	if herr := store.Serve(rec, req, res.Track.URL, lib.ReferenceRoots, lib.Key); herr != nil {
+		t.Fatalf("Serve added track failed: %+v", herr)
+	}
+	if rec.Code != http.StatusOK || rec.Body.String() != "stub" {
+		t.Fatalf("unexpected Serve response: code=%d body=%q", rec.Code, rec.Body.String())
 	}
 
 	// Reject mismatched reference FASTA on BAM addition.

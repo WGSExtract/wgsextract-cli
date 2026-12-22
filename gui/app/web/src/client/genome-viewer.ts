@@ -870,13 +870,16 @@ function bindCytobandTooltip(host: HTMLElement) {
             hideCytobandTooltip();
             return;
         }
-        const target = event.target;
-        if (!(target instanceof HTMLCanvasElement) || !target.classList.contains("igv-ideogram-canvas")) {
+        // igv.js renders inside host's shadow root, so event.target is retargeted to host.
+        const canvas = event.composedPath().find(
+            (el): el is HTMLCanvasElement => el instanceof HTMLCanvasElement && el.classList.contains("igv-ideogram-canvas"),
+        );
+        if (!canvas) {
             hideCytobandTooltip();
             return;
         }
         const chr = browser.referenceFrameList?.[0]?.chr ?? "";
-        const rect = target.getBoundingClientRect();
+        const rect = canvas.getBoundingClientRect();
         if (!chr || rect.width <= 0) {
             hideCytobandTooltip();
             return;
