@@ -210,7 +210,7 @@ def accession_ploidy_rules(
     named = {row[0] for row in rows if row}
     rules = []
     for contig in contigs:
-        if contig in named or not _names_by_accession(contig):
+        if contig in named or not names_by_accession(contig):
             continue
         source = next(
             (a for a in chromosome_aliases(ploidy_contig_kind(contig)) if a in named),
@@ -220,7 +220,8 @@ def accession_ploidy_rules(
     return rules
 
 
-def _names_by_accession(contig: str) -> bool:
+def names_by_accession(contig: str) -> bool:
+    """Whether a primary chromosome is named by accession, not as chrN or N."""
     kind = ploidy_contig_kind(contig)
     return len(contig) >= 8 and (kind in {"X", "Y", "M"} or kind.isdigit())
 
@@ -231,7 +232,7 @@ def accession_ploidy_args(
 ) -> Iterator[list[str]]:
     """Call arguments to add after ``ploidy_args`` so that they also cover
     accession-named contigs; none when no rule applies to one."""
-    accessions = [c for c in contigs if _names_by_accession(c)]
+    accessions = [c for c in contigs if names_by_accession(c)]
     if not accessions or not ploidy_args:
         yield []
         return

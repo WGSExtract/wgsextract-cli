@@ -8,7 +8,7 @@ import pytest
 
 from wgsextract_cli.commands.ancestry import relate
 from wgsextract_cli.commands.health import acmg
-from wgsextract_cli.commands.vcf import merge
+from wgsextract_cli.commands.vcf import caller_ploidy, merge
 from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
 from wgsextract_cli.core import sample_workspace, sex_inference
 from wgsextract_cli.core.alignment.metrics import infer_sex_call, is_primary_contig
@@ -102,6 +102,23 @@ def test_ploidy_rules_follow_the_accession():
 def test_a_tables_own_accession_rule_wins():
     rows = [["chrX", "1", "9", "M", "1"], ["NC_000023.11", "1", "9", "M", "2"]]
     assert accession_ploidy_rules(rows, ["NC_000023.11"]) == []
+
+
+@pytest.mark.parametrize("contig", ["NC_000023.11", "CM000685.2"])
+@pytest.mark.parametrize(
+    ("own", "expected"),
+    [
+        ([], [(0, 1000, 1)]),
+        ([("1", "1000", "2")], [(0, 1000, 2)]),
+        ([("1", "100", "1")], [(0, 100, 1), (100, 1000, 2)]),
+    ],
+)
+def test_every_caller_keeps_a_tables_own_accession_rules(contig, own, expected):
+    rows = [["chrX", "1", "1000", "M", "1"], ["*", "*", "*", "M", "2"]]
+    rows += [[contig, start, end, "M", ploidy] for start, end, ploidy in own]
+    rows += accession_ploidy_rules(rows, [contig])
+    policy = caller_ploidy._policy(rows, {contig: [(0, 1000)]}, "M")
+    assert [(item.start, item.end, item.ploidy) for item in policy] == expected
 
 
 def _paired(source: str, target: str) -> dict[str, str]:

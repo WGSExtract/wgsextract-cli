@@ -22,6 +22,7 @@ from wgsextract_cli.core.region_selection import Intervals, selected_intervals
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import (
     accession_ploidy_rules,
+    names_by_accession,
     ploidy_args,
     ploidy_contig_kind,
 )
@@ -68,9 +69,12 @@ def _policy(
         raise WGSExtractError(
             "Malformed or unsupported reference ploidy rule."
         ) from exc
+    named = {row[0] for row in rows}
     result: list[PloidyInterval] = []
     for chrom, spans in selected.items():
-        key = _sex_contig(chrom)
+        # As in bcftools, an accession the table names keeps only its own rules.
+        own = chrom in named and names_by_accession(chrom)
+        key = None if own else _sex_contig(chrom)
         relevant = [
             row
             for row in rules
