@@ -6793,7 +6793,6 @@ def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
 
 def test_2836_vcf_info_consumers_use_task_modules() -> None:
     compatibility_paths = {
-        "docs/internal-command-modules.md",
         "src/wgsextract_cli/commands/vcf/info.py",
         "tests/test_task_parameter_pickle_compatibility.py",
     }
@@ -6888,6 +6887,10 @@ def test_2836_vcf_info_import_guard_accepts_task_and_shared_modules() -> None:
         (
             "docs/improvement-audit-2026-12.md",
             b"commands/vcf/info.py:110",
+        ),
+        (
+            "docs/internal-command-modules.md",
+            b"commands/vcf/info.py",
         ),
     ],
 )

@@ -123,17 +123,11 @@ reference parameter declarations (13), private server read conversion (14),
 VEP data resources (15), and the ACMG, cytoband, GTEx and regulatory dataset
 runners (16).
 
-## Remaining internal work
+## Internal task boundaries complete
 
-The post-part-28 inventory still finds three task boundaries to move. These
-are proposed follow-up slices, not completed moves; each needs import, API,
-selection, pickle and regeneration checks.
-
-| Current implementation | Proposed task destination and callers | Size and risk |
-| --- | --- | --- |
-| `commands/qc/fake_data_cmd.py`, `fake_data.py`, `bam_writer.py` | Move together under `commands/dev/`. The dev CLI and API currently dispatch through the lazy `commands.qc` exports; dev benchmarks also import the fake contig helper. | 947 lines, 16 functions. Preserve deterministic synthetic reads/variants, reference-backed sequence fetching, subprocess streaming and real test patch bindings. |
-| `commands/vcf/info.py` | `commands/inspect/vcf.py`; the inspect dispatcher calls this complete VCF inspection runner. | 336 lines, 7 functions. Preserve bounded unindexed scans, indexed counts, build/model detection and rendering. |
-| `commands/vcf/qc_tools.py` | `commands/qc/vcf_tools.py`; the QC dispatcher calls its DISCVRSeq and granite runners. | 488 lines, 12 functions. Preserve temporary inputs, pedigree handling, diploid fallback and report publication. |
+Parts 29–31 complete the three task boundaries identified after part 28:
+developer synthetic data, VCF inspection and VCF QC engines. No remaining
+slice is identified by the #2836 inventory.
 
 No remaining retired-domain API implementation was found: concrete declarations
 and facades use the task groups, with VCF-format fields and reference-library
@@ -145,12 +139,11 @@ helpers remain in `commands/vcf/`, including shared ploidy and reference-evidenc
 mechanics; they must not be duplicated into each caller. The historical
 [command-name table](command-name-changes.md#all-command-names) now checks
 all original and later mappings against the migration table and live catalog.
-That public-name coverage does not complete the three internal moves above.
+The internal moves and public-name coverage are now complete.
 
-
-| Current implementation | Task destination or boundary still to extract |
+| Audited implementation | Completed task destinations and retained format helpers |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring, resource/reference concordance, annotation preparation, matching, table adapters and normalized-resource caching are annotation-owned (parts 23, 27–28); VCF inspection is inspect-owned (part 30). Retain actual VCF-format helpers in `commands/vcf/` without duplicating shared machinery; these moves do not complete the other remaining boundaries or the historical rename table. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring, resource/reference concordance, annotation preparation, matching, table adapters and normalized-resource caching are annotation-owned (parts 23, 27–28); VCF inspection is inspect-owned (part 30); VCF QC engines are QC-owned (part 31). Retain actual VCF-format helpers in `commands/vcf/` without duplicating shared machinery; no task boundary remains to extract in this inventory. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -408,7 +401,8 @@ retired imports and dotted-string patch targets. Selector regressions remain in
 `test_ci_selection`, separate from scientific tests. Historical audit citations
 retain their original line numbers qualified by the audited commit.
 
-This completes the annotation/build-check boundary, not all of #2836. Scientific
+Part 28 completed the annotation/build-check boundary; parts 29–31 complete the
+remaining task boundaries. Scientific
 matching, provenance, cache schemas, subprocess order, warnings, publication,
 CLI/API/daemon names, help, JSON schemas and saved-name migration are unchanged.
 
@@ -438,7 +432,7 @@ inspection dispatcher imports this module; the public inspection API and lazy
 CLI target still reach that dispatcher without new names or aliases. There was
 no existing `inspect/vcf.py` module or `inspect/vcf/` package to shadow.
 
-The former `commands/vcf/info.py` contains only explicit same-name imports for
+The former VCF module contains only explicit same-name imports for
 saved-pickle definition lookups. Tests cover every former function GLOBAL,
 current-module round trips, evaluated annotations, defining globals, shared
 constants, exact shim exports and retired consumer references. Literal selector
