@@ -4978,3 +4978,150 @@ def test_2981_collection_recovery_does_not_change_other_runs(
     assert len(calls) == 1
     assert result.collection_errors
     assert bool(result.failed) == (mode == "executed")
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_2981_automatic_xdist_collection_recovery_keeps_runner_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crash: bool
+) -> None:
+    from scripts.ci_bugfix_verdict import evaluate_red_green
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    repo, _ = _make_fixture_repo(tmp_path)
+    targets = [
+        f"tests/test_{name}.py::test_selected"
+        for name in ("red", "runner", "green", "unloadable")
+    ]
+    good = (
+        "import os\n"
+        "def test_selected():\n"
+        "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+    )
+    _write_files(repo, {target.partition("::")[0]: good for target in targets})
+    commands = []
+    run = subprocess.run
+
+    def recorded_run(command, **kwargs):
+        if command[1:3] == ["-m", "pytest"]:
+            commands.append(command)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+    head = run_pytest(
+        repo, targets, junit_path=tmp_path / "head.xml", basetemp=tmp_path / "head"
+    )
+    assert head.passed_cleanly, head.stdout + head.stderr
+    _write_files(
+        repo,
+        {
+            "tests/test_red.py": good + "    assert False, 'selected red'\n",
+            "tests/test_runner.py": good + ("    os._exit(137)\n" if crash else ""),
+            "tests/test_unloadable.py": "raise ImportError('unloadable')\n",
+        },
+    )
+    commands.clear()
+    parent = run_pytest(
+        repo,
+        targets,
+        junit_path=tmp_path / "parent.xml",
+        basetemp=tmp_path / "parent",
+        extra_args=bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+    )
+    assert len(commands) == 2, parent.stdout + parent.stderr
+    for command in commands:
+        assert command[command.index("-n") + 1] == "2"
+        assert command[command.index("--dist") + 1] == "loadgroup"
+    assert "tests/test_unloadable.py::test_selected" in commands[0]
+    assert "tests/test_unloadable.py" in commands[1]
+    assert (
+        "",
+        "tests.test_unloadable",
+        "collection failure",
+    ) in parent.collection_errors
+    verdict = evaluate_red_green(
+        head, parent, targets=targets, parent_sha="123456789abc"
+    )
+    if crash:
+        assert parent.runner_errors
+        assert not verdict.passed, verdict.summary
+        assert verdict.classification == "parent-error"
+    else:
+        assert not parent.runner_errors
+        assert verdict.passed, verdict.summary
+        assert verdict.red_tests == ("tests.test_red::test_selected",)
+
+
+def test_2981_timeout_during_collection_recovery_keeps_original_import_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.ci_bugfix_verdict import evaluate_red_green
+
+    repo, _ = _make_fixture_repo(tmp_path)
+    targets = [
+        "tests/test_body.py::test_selected",
+        "tests/test_unloadable.py::test_selected",
+    ]
+    _write_files(
+        repo,
+        {
+            target.partition("::")[0]: "def test_selected():\n    pass\n"
+            for target in targets
+        },
+    )
+    head = run_pytest(
+        repo, targets, junit_path=tmp_path / "head.xml", basetemp=tmp_path / "head"
+    )
+    assert head.passed_cleanly
+    started = repo / "body-started"
+    _write_files(
+        repo,
+        {
+            "tests/test_body.py": (
+                "import time\nfrom pathlib import Path\n"
+                "def test_selected():\n"
+                "    Path('body-started').touch()\n"
+                "    time.sleep(30)\n"
+            ),
+            "tests/test_unloadable.py": "raise ImportError('unloadable')\n",
+        },
+    )
+    triggered = False
+
+    class TimeoutAfterReplayBodyStarts(subprocess.Popen[str]):
+        def communicate(self, input=None, timeout=None):
+            nonlocal triggered
+            if "tests/test_unloadable.py" not in self.args or triggered:
+                return super().communicate(input=input, timeout=timeout)
+            # Keep collection/startup out of this injected timeout: the recovery
+            # must actually reach the selected test body before it is interrupted.
+            deadline = time.monotonic() + timeout
+            while not started.is_file():
+                assert self.poll() is None, "recovery exited before the test body"
+                assert time.monotonic() < deadline, "recovery never reached the body"
+                time.sleep(0.01)
+            triggered = True
+            return super().communicate(input=input, timeout=0.05)
+
+    monkeypatch.setattr(subprocess, "Popen", TimeoutAfterReplayBodyStarts)
+    parent = run_pytest(
+        repo,
+        targets,
+        junit_path=tmp_path / "parent.xml",
+        basetemp=tmp_path / "parent",
+        extra_args=bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+        timeout=30,
+    )
+    assert triggered and started.is_file()
+    assert parent.timed_out
+    assert parent.exit_code == -1
+    assert (
+        "",
+        "tests.test_unloadable",
+        "collection failure",
+    ) in parent.collection_errors
+    verdict = evaluate_red_green(
+        head, parent, targets=targets, parent_sha="123456789abc"
+    )
+    assert not verdict.passed, verdict.summary
+    assert not verdict.red_tests
