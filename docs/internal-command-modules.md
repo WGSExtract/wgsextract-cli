@@ -123,12 +123,27 @@ runners (16).
 
 ## Remaining internal work
 
-These are not claimed complete by the single-domain move. They need a separate
-split or move with import, API, selection and regeneration checks:
+The post-part-28 inventory still finds three task boundaries to move. These
+are proposed follow-up slices, not completed moves; each needs import, API,
+selection, pickle and regeneration checks.
 
-| Current implementation | Task destination or boundary still to extract |
-| --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring, resource/reference concordance, annotation preparation, matching, table adapters and normalized-resource caching are annotation-owned (parts 23, 27–28). Retain actual VCF-format helpers in `commands/vcf/` without duplicating shared machinery; these moves do not complete the other remaining boundaries or the historical rename table. |
+| Current implementation | Proposed task destination and callers | Size and risk |
+| --- | --- | --- |
+| `commands/qc/fake_data_cmd.py`, `fake_data.py`, `bam_writer.py` | Move together under `commands/dev/`. The dev CLI and API currently dispatch through the lazy `commands.qc` exports; dev benchmarks also import the fake contig helper. | 947 lines, 16 functions. Preserve deterministic synthetic reads/variants, reference-backed sequence fetching, subprocess streaming and real test patch bindings. |
+| `commands/vcf/info.py` | `commands/inspect/vcf.py`; the inspect dispatcher calls this complete VCF inspection runner. | 336 lines, 7 functions. Preserve bounded unindexed scans, indexed counts, build/model detection and rendering. |
+| `commands/vcf/qc_tools.py` | `commands/qc/vcf_tools.py`; the QC dispatcher calls its DISCVRSeq and granite runners. | 488 lines, 12 functions. Preserve temporary inputs, pedigree handling, diploid fallback and report publication. |
+
+No remaining retired-domain API implementation was found: concrete declarations
+and facades use the task groups, with VCF-format fields and reference-library
+helpers retained under their existing shared owners. Former API definition
+paths are import-only pickle lookups, not public aliases.
+
+Calling and annotation moves through parts 27–28 are complete. Actual VCF-format
+helpers remain in `commands/vcf/`, including shared ploidy and reference-evidence
+mechanics; they must not be duplicated into each caller. The historical
+[command-name table](command-name-changes.md#all-command-names) now checks
+all original and later mappings against the migration table and live catalog.
+That public-name coverage does not complete the three internal moves above.
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -161,7 +176,7 @@ annotation or consensus task implementations. No further module move is needed.
 
 | Module | Ownership evidence | Decision |
 | --- | --- | --- |
-| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#original-181-commands) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
+| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#all-command-names) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
 | [`compare.py`](../src/wgsextract_cli/api/vcf_specs/compare.py) | `VcfCompareParams.COMMAND` is `vcf compare`; inputs are labelled local VCF, gVCF or BCF callsets. It selects normalized alleles and concordance/partition outputs, not consensus sequences. | Retain VCF comparison, as the crosswalk requires; do not move it to `consensus`. |
 | [`site_evidence.py`](../src/wgsextract_cli/api/vcf_specs/site_evidence.py) | `VcfSiteEvidenceParams.COMMAND` is `vcf site-evidence`. It accepts a sites file and either alignment or gVCF evidence, and reports SNP evidence without assigning genotypes. | Retain site evidence beside VCF operations; accepting reads does not make this a variant caller. |
 | [`shared.py`](../src/wgsextract_cli/api/vcf_specs/shared.py) | Provides VCF input/output fields, resource/score/region field factories and reference-evidence choices. Consumers include task-owned calling, annotation and consensus specs, plus QC and health specs. Caller-specific region parsers and `_AnnotatorParams` are reusable field mechanics, not concrete command declarations or runners. | Retain shared mechanics without duplicating them into task modules. |
