@@ -19,6 +19,7 @@ from wgsextract_cli.commands.microarray.outputs import template_search_roots
 from wgsextract_cli.core import config
 from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.microarray.templates import template_resource_paths
+from wgsextract_cli.core.runtime_discovery import find_runtime
 
 GUEST = Path(__file__).resolve().parents[1] / "scripts/installlab/guest"
 
@@ -55,7 +56,7 @@ def workload(request, tmp_path_factory) -> CapturedWorkload:
             str(out),
         ]
     else:
-        powershell = shutil.which("pwsh") or shutil.which("powershell")
+        powershell = find_runtime("pwsh") or find_runtime("powershell")
         if powershell is None:
             pytest.skip("PowerShell is not available")
         # Invoke-Step is the Windows process-launch boundary; the guest workload

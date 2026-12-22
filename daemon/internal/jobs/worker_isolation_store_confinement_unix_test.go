@@ -153,7 +153,7 @@ ready:
 
 // P0 #3: Go owner.guard lock interoperates bidirectionally with Python's fcntl.flock on owner.guard.
 func TestOwnerGuardInteroperatesWithPythonFlock(t *testing.T) {
-	python, err := exec.LookPath("python3")
+	python, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found in PATH")
 	}

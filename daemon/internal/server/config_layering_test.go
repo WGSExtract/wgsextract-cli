@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -541,7 +541,7 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 	pyBin := strings.TrimSpace(os.Getenv("WGSE_PYTHON"))
 	if pyBin == "" {
 		var err error
-		pyBin, err = exec.LookPath("python3")
+		pyBin, err = runner.FindRuntime("python3", "python")
 		if err != nil {
 			t.Skip("python interpreter unavailable")
 		}

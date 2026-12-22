@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"net/http"
 	"os"
 	"os/exec"
@@ -525,7 +526,7 @@ func TestPythonInputSignatureMatchesGoSexReceipt(t *testing.T) {
 
 	pythonBin := os.Getenv("WGSE_PYTHON")
 	if pythonBin == "" {
-		if found, err := exec.LookPath("python3"); err == nil {
+		if found, err := runner.FindRuntime("python3", "python"); err == nil {
 			pythonBin = found
 		}
 	}

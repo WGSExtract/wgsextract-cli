@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -76,9 +75,9 @@ func TestIsSafeKillPIDBounds(t *testing.T) {
 }
 
 func TestRunHardenedPythonScrubsEnvAndPrependsBin(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
-		realPy, err = exec.LookPath("python")
+		realPy, err = runner.FindRuntime("python", "python3")
 	}
 	if err != nil {
 		t.Skip("python interpreter not found")
@@ -192,9 +191,9 @@ func TestRunHardenedPythonCancelledContextFailsFast(t *testing.T) {
 }
 
 func TestRunHardenedPythonOversizedStdoutTruncatesAndTerminates(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
-		realPy, err = exec.LookPath("python")
+		realPy, err = runner.FindRuntime("python", "python3")
 	}
 	if err != nil {
 		t.Skip("python interpreter not found")
@@ -231,9 +230,9 @@ time.sleep(30)
 }
 
 func TestRunHardenedPythonDrainsLargeStderrWithoutDeadlock(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
-		realPy, err = exec.LookPath("python")
+		realPy, err = runner.FindRuntime("python", "python3")
 	}
 	if err != nil {
 		t.Skip("python interpreter not found")
@@ -296,9 +295,9 @@ func TestPythonPreflightEvaluatorResolvePythonRuntime(t *testing.T) {
 }
 
 func TestRunHardenedPythonParentExitsEarlyDescendantKilledCrossPlatform(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
-		realPy, err = exec.LookPath("python")
+		realPy, err = runner.FindRuntime("python", "python3")
 	}
 	if err != nil {
 		t.Skip("python interpreter not found")

@@ -12,6 +12,7 @@ import pytest
 
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.runtime_discovery import find_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS_INSTALLER = ROOT / "install_windows.bat"
@@ -21,7 +22,7 @@ GUI_INSTALLER = (
 SHELLS = [
     shell
     for name in ("powershell", "pwsh")
-    if (shell := shutil.which(name)) is not None
+    if (shell := find_runtime(name)) is not None
 ]
 # #1769, #1836: allow headroom over the 63.61 s observed on hosted Windows.
 ARCHIVE_INSTALL_TIMEOUT = 128 if os.name == "nt" else 30

@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.runtime_discovery import find_runtime
+
 ROOT = Path(__file__).resolve().parents[1]
-POWERSHELL = shutil.which("pwsh") or shutil.which("powershell.exe")
+POWERSHELL = find_runtime("pwsh") or find_runtime("powershell.exe")
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
 _SHARED_XDG_CACHE: Path | None = None
 

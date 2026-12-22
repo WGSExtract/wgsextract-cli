@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -55,7 +54,7 @@ func waitForUnixPIDDead(pid int, timeout time.Duration) bool {
 }
 
 func TestRunHardenedPythonParentExitsEarlyDescendantHoldsPipes(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}
@@ -101,7 +100,7 @@ os._exit(0)
 }
 
 func TestRunHardenedPythonPipeCloseFallbackSurfacesTerminateErr(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}
@@ -149,7 +148,7 @@ os._exit(0)
 }
 
 func TestRunHardenedPythonOversizedStdoutTerminatesDescendantOfImmediateExitParent(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}
@@ -199,7 +198,7 @@ os._exit(0)
 }
 
 func TestHardenedPythonTerminateNeverSignalsAfterWait(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}
@@ -271,7 +270,7 @@ func TestHardenedPythonTerminateNeverSignalsAfterWait(t *testing.T) {
 }
 
 func TestHardenedPythonCancelWorksWhenPSUnavailableAndLivenessUnknown(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}
@@ -372,7 +371,7 @@ time.sleep(30)
 }
 
 func TestHardenedPythonTerminateNeverSignalsAfterWaitUnderUnknownLiveness(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}
@@ -458,7 +457,7 @@ func TestHardenedPythonTerminateNeverSignalsAfterWaitUnderUnknownLiveness(t *tes
 }
 
 func TestHardenedPythonWaitWithoutReapErrorFailsClosed(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
+	realPy, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}

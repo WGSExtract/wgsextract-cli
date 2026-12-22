@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.runtime_discovery import find_runtime
+
 GUEST = Path(__file__).resolve().parents[1] / "scripts" / "installlab" / "guest"
 
 
@@ -208,7 +210,7 @@ _INFO_COLLECTION_CASES = (
 def _windows_info_collection_runs(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[tuple[str, str], tuple[Path, Path]] | None:
-    shell = shutil.which("pwsh")
+    shell = find_runtime("pwsh")
     if shell is None:
         return None
     root = tmp_path_factory.mktemp("gui-info-windows")

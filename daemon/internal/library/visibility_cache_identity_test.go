@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -517,7 +518,7 @@ func findRepoPython(t *testing.T) (string, string) {
 			return c, srcDir
 		}
 	}
-	if p, err := exec.LookPath("python3"); err == nil {
+	if p, err := runner.FindRuntime("python3", "python"); err == nil {
 		cmd := exec.Command(p, "-c", "import wgsextract_cli.server.library_registry")
 		cmd.Env = append(os.Environ(), "PYTHONPATH="+srcDir)
 		if cmd.Run() == nil {

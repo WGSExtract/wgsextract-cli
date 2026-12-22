@@ -18,12 +18,13 @@ from typing import Any
 import pytest
 
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.runtime_discovery import find_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "qualify_30x.ps1"
 HELPERS = ROOT / "scripts" / "qualify_30x_helpers.ps1"
 PS_RUNNER = ROOT / "tests" / "powershell" / "qualify_30x.ps1"
-PWSH = shutil.which("pwsh")
+PWSH = find_runtime("pwsh")
 pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell 7 required")
 
 _PYSAM_SENTINEL = object()

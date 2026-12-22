@@ -1,0 +1,51 @@
+"""Runtime discovery must not mistake a Store alias for a working runtime."""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from tests.fake_tool_launchers import python_tool
+from wgsextract_cli.core.runtime_discovery import find_runtime, require_runtime
+
+
+def test_runtime_discovery_skips_unusable_candidate(monkeypatch, tmp_path: Path):
+    bad = python_tool(tmp_path, "python3", "raise SystemExit(9)\n")
+    good = python_tool(tmp_path, "python", "raise SystemExit(0)\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    names = (bad.name, good.name)
+    assert find_runtime(*names) == str(good)
+
+
+def test_runtime_discovery_missing_diagnostic(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert find_runtime("python3", "python") is None
+    with pytest.raises(FileNotFoundError, match="^No working runtime found "):
+        require_runtime("python3", "python")
+
+
+def test_runtime_discovery_caches_startup(monkeypatch, tmp_path: Path):
+    calls = tmp_path / "calls"
+    tool = python_tool(
+        tmp_path,
+        "python",
+        f"from pathlib import Path\nwith Path({str(calls)!r}).open('a') as f: f.write('call\\n')\n",
+    )
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    assert find_runtime(tool.name) == str(tool)
+    assert find_runtime(tool.name) == str(tool)
+    assert calls.read_text() == "call\n"
+
+
+def test_runtime_discovery_times_out_and_falls_back(monkeypatch, tmp_path: Path):
+    bad = python_tool(tmp_path, "python3", "import time\ntime.sleep(10)\n")
+    good = python_tool(tmp_path, "python", "raise SystemExit(0)\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert find_runtime(bad.name, good.name) == str(good)
+
+
+def test_runtime_discovery_tries_later_path_entry(monkeypatch, tmp_path: Path):
+    bad = python_tool(tmp_path / "bad", "python", "raise SystemExit(9)\n")
+    good = python_tool(tmp_path / "good", "python", "raise SystemExit(0)\n")
+    monkeypatch.setenv("PATH", os.pathsep.join((str(bad.parent), str(good.parent))))
+    assert find_runtime(good.name) == str(good)

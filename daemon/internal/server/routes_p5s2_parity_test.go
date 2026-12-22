@@ -6,12 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1223,7 +1223,7 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 }
 
 func TestDeepScanChunkedPlanAndReapsChildOnOversizedLine(t *testing.T) {
-	py, err := exec.LookPath("python3")
+	py, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}

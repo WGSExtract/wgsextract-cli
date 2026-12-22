@@ -13,11 +13,12 @@ from pathlib import Path
 import pytest
 
 from tests.installer_release_helpers import releases_list
+from wgsextract_cli.core.runtime_discovery import find_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / "gui/examples/WGSExtract/scripts"
 SH = shutil.which("sh")
-POWERSHELL = shutil.which("pwsh") or shutil.which("powershell.exe")
+POWERSHELL = find_runtime("pwsh") or find_runtime("powershell.exe")
 
 # Replace the literal dot to exercise the old unescaped repository expression.
 NON_GITHUB_REPO = "https://github.com/WGSExtract/wgsextract-cli".replace(

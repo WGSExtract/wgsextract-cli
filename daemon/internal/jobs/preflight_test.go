@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -278,7 +278,7 @@ func TestValidateSubmissionAdmissionOnlineOnly409DisclosureAndDigest(t *testing.
 }
 
 func TestPythonPreflightEvaluatorSubprocessProtocolAndEnvScrubbing(t *testing.T) {
-	py, err := exec.LookPath("python3")
+	py, err := runner.FindRuntime("python3", "python")
 	if err != nil {
 		t.Skip("python3 not found on PATH")
 	}

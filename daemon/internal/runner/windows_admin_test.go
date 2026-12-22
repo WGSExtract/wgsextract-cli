@@ -336,7 +336,7 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 }
 
 func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
-	pwsh, err := exec.LookPath("pwsh")
+	pwsh, err := FindRuntime("pwsh")
 	if err != nil {
 		t.Skip("pwsh not available on PATH")
 	}

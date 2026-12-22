@@ -18,6 +18,7 @@ from wgsextract_cli.core.pixi_tools import (
     pixi_env_prefix,
     pixi_env_tool,
 )
+from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.tool_catalog import (
     ENV_ONLY_TOOLS,
     MANDATORY_TOOLS,
@@ -63,6 +64,10 @@ def get_jar_dir() -> str:
 
 
 def _which_tool(tool: str) -> str | None:
+    if tool in {"python", "python3"}:
+        return find_runtime(tool, "python" if tool == "python3" else "python3")
+    if tool in {"powershell", "powershell.exe", "pwsh"}:
+        return find_runtime(tool, "pwsh", "powershell.exe")
     for executable_name in _tool_executable_names(tool):
         path = shutil.which(executable_name)
         if path:

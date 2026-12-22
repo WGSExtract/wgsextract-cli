@@ -37,7 +37,25 @@ type ResolvedCommand struct {
 
 // PlatformCommand translates script and Unix-helper references into OS-native invocations.
 func PlatformCommand(executable string, args []string) (ResolvedCommand, error) {
-	return platformCommandForOS(executable, args, runtime.GOOS)
+	resolved, err := platformCommandForOS(executable, args, runtime.GOOS)
+	if err != nil {
+		return resolved, err
+	}
+	var names []string
+	switch strings.ToLower(resolved.Executable) {
+	case "python", "python.exe":
+		names = []string{"python", "python3"}
+	case "python3", "python3.exe":
+		names = []string{"python3", "python"}
+	case "powershell", "powershell.exe":
+		names = []string{"powershell.exe", "pwsh"}
+	case "pwsh", "pwsh.exe":
+		names = []string{"pwsh", "powershell.exe"}
+	}
+	if len(names) != 0 {
+		resolved.Executable, err = FindRuntime(names...)
+	}
+	return resolved, err
 }
 
 func platformCommandForOS(executable string, args []string, goos string) (ResolvedCommand, error) {

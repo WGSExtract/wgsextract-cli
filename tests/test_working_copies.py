@@ -1211,6 +1211,7 @@ def test_2082_cache_callers_declare_access_pattern():
 def test_2082_drive_type_reads_platform_volume(
     tmp_path, monkeypatch, platform, output, expected
 ):
+    monkeypatch.setattr(drives, "find_runtime", lambda *_names: sys.executable)
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(Path, "drive", property(lambda _: "C:"))
     monkeypatch.setattr(storage_placement, "windows_remote_drive", lambda _: False)

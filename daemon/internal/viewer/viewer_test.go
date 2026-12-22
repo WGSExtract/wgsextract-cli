@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -102,9 +103,9 @@ func cytobandTableForBuild(build string) string {
 
 func buildTestRsidSQLite(t *testing.T, dbPath, build string, rows [][3]string, withoutRowIDMeta bool) {
 	t.Helper()
-	python, err := exec.LookPath("python3")
+	python, err := runner.FindRuntime("python3", "python")
 	if err != nil {
-		python, err = exec.LookPath("python")
+		python, err = runner.FindRuntime("python", "python3")
 		if err != nil {
 			t.Skip("python3/python unavailable to build SQLite fixture")
 		}
