@@ -11,6 +11,7 @@ import zlib
 from array import array
 from collections.abc import Generator, Iterator
 from contextlib import ExitStack, contextmanager
+from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 from typing import IO, cast
@@ -214,14 +215,13 @@ class _FloatAuxTags(WGSExtractError):
 
 def _binary_codec() -> ModuleType:
     try:
-        import pysam
+        return import_module("pysam")
     except ImportError as exc:
         raise WGSExtractError(
             "Float auxiliary tags need the optional pysam package to preserve precision. "
             "Use a macOS/Linux installation with pysam; native Windows and minimal "
             "installs without pysam cannot rewrite these inputs. No output written."
         ) from exc
-    return pysam
 
 
 def _sam_records(

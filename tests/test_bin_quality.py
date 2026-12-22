@@ -1427,12 +1427,21 @@ def test_move_publication_rollback_retains_replaced_first_mate(tmp_path, monkeyp
     mate.write_bytes(_fastq(2))
     first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
     native = atomic_output.rename_noreplace
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"another publisher")
+    rejected = False
 
     def fail_second(src, dst):
+        nonlocal rejected
         if Path(dst) == second:
-            replacement = tmp_path / "replacement"
-            replacement.write_bytes(b"another publisher")
-            os.replace(replacement, first)
+            assert first.is_file()
+            try:
+                os.replace(replacement, first)
+            except OSError as error:
+                # Windows can rename a delete-shared source but reject replacing
+                # an open destination. Rollback still owns the first mate then.
+                assert sys.platform == "win32" and error.winerror in (5, 32, 33)
+                rejected = True
             raise OSError("second publication failed")
         native(src, dst)
 
@@ -1443,8 +1452,14 @@ def test_move_publication_rollback_retains_replaced_first_mate(tmp_path, monkeyp
         ),
         check=False,
     )
-    assert result.status == "failed"
-    assert first.read_bytes() == b"another publisher"
+    assert result.error and result.error.code == "fastq_publication_failed"
+    assert "second publication failed" in result.error.message
+    if rejected:
+        assert not first.exists()
+        assert replacement.read_bytes() == b"another publisher"
+    else:
+        assert first.read_bytes() == b"another publisher"
+        assert not replacement.exists()
     assert not second.exists()
     assert not list(tmp_path.glob(".wgse_fastq_*"))
 
@@ -1548,6 +1563,7 @@ def test_move_publication_rollback_preserves_other_writer(
 
 @pytest.mark.parametrize("fail_second", [False, True])
 def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
+    from wgsextract_cli.commands.reads import fastq
     from wgsextract_cli.core import atomic_output
 
     source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
@@ -1555,7 +1571,14 @@ def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
     mate.write_bytes(_fastq(2))
     first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
     native, fdopen, unlink = atomic_output.rename_noreplace, os.fdopen, os.unlink
+    temporary_file = fastq.NamedTemporaryFile
+    writers = []
     handles = []
+
+    def observe_writer(*args, **kwargs):
+        writer = temporary_file(*args, **kwargs)
+        writers.append(writer)
+        return writer
 
     def observe(*args, **kwargs):
         handle = fdopen(*args, **kwargs)
@@ -1563,6 +1586,8 @@ def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
         return handle
 
     def publish(src, dst):
+        # An open temporary writer would deny the Windows rename despite the pin.
+        assert len(writers) == 2 and all(writer.closed for writer in writers)
         if Path(dst) == second and fail_second:
             raise OSError("second publication failed")
         native(src, dst)
@@ -1577,6 +1602,7 @@ def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
             ), "close pin before rollback unlink for Windows"
         unlink(path, *args, **kwargs)
 
+    monkeypatch.setattr(fastq, "NamedTemporaryFile", observe_writer)
     monkeypatch.setattr(os, "fdopen", observe)
     monkeypatch.setattr(os, "unlink", remove)
     monkeypatch.setattr(atomic_output, "rename_noreplace", publish)
@@ -1587,6 +1613,8 @@ def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
         check=False,
     )
     assert result.status == ("failed" if fail_second else "ok")
+    if fail_second:
+        assert result.error and "second publication failed" in result.error.message
     assert first.exists() == second.exists() == (not fail_second)
     assert handles and all(handle.closed for handle in handles)
     assert not list(tmp_path.glob(".wgse_fastq_*"))
