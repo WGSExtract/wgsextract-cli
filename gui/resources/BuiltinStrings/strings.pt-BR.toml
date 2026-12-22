@@ -1058,7 +1058,7 @@
 "next.data.choice.minimap2" = "Minimap2"  # i18n-ignore
 "next.data.choice.mirror-ebi" = "Ensembl EBI"  # i18n-ignore
 "next.data.choice.mirror-uk" = "Ensembl UK"  # i18n-ignore
-"next.data.choice.mitotree-rcrs" = "MitoTree (rCRS)"  # i18n-ignore
+"next.data.choice.mitotree-rcrs" = "FTDNA Mitotree"  # i18n-ignore
 "next.data.choice.mixed" = "Misto"  # i18n-source-hash:c0dcb865
 "next.data.choice.multi-tester" = "Várias pessoas"  # i18n-source-hash:ebfe61c2
 "next.data.choice.none" = "Nenhum"  # i18n-source-hash:6eef6648
@@ -1957,6 +1957,7 @@
 "next.data.recipe.optionally-compare-the-estimates-with-known" = "Opcionalmente, comparar as estimativas com papéis familiares conhecidos."  # i18n-source-hash:aff5686b
 "next.data.recipe.optionally-enter-comma-separated-styles-such" = "Opcionalmente insira estilos separados por vírgulas, como 23andme, ancestralidade, ftdna ou myheritage."  # i18n-source-hash:e01cba58
 "next.data.recipe.other-format-ids" = "Outros IDs de formato"  # i18n-source-hash:a72efe5f
+"next.data.recipe.other-tree-ids" = "Outros IDs de árvore"  # i18n-source-hash:ce2aafb1
 "next.data.recipe.other-variant-files" = "Outros arquivos variantes"  # i18n-source-hash:c98d16c7
 "next.data.recipe.output" = "Saída"  # i18n-source-hash:4bed3361
 "next.data.recipe.output-folder" = "Pasta de saída"  # i18n-source-hash:0fba55f0
@@ -4080,6 +4081,9 @@
 "next.lineage.links.group" = "Links externos para %{haplogroup}"  # i18n-source-hash:c1cb6776
 "next.lineage.links.hras" = "HRAS"  # i18n-ignore
 "next.lineage.links.hrasTitle" = "Abre hras.yseq.net com o haplogrupo %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.theytree" = "TheYtree"  # i18n-ignore
+"next.lineage.links.theytreeMtTitle" = "Abre www.theytree.com (MT Tree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:8392c4a7
+"next.lineage.links.theytreeYTitle" = "Abre www.theytree.com (Y Tree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:f6362e0b
 "next.lineage.links.yfull" = "YFull"  # i18n-ignore
 "next.lineage.links.yfullMtTitle" = "Abre www.yfull.com (MTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:fd5b20bb
 "next.lineage.links.yfullYTitle" = "Abre www.yfull.com (YTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:f5fc5488
@@ -4306,6 +4310,7 @@
 "next.recipe.yLesson" = "Marcadores do Y rastreiam uma linhagem paterna. A versão da árvore e os marcadores ausentes afetam a resolução."  # i18n-source-hash:1411b4f9
 "next.recipe.yOutput" = "Evidências do haplogrupo paterno"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Marcadores do Y rastreiam uma linhagem paterna."  # i18n-source-hash:738a104d
+"next.recipe.yTreeHelp" = "Escolha uma ou mais árvores de haplogrupos Y-DNA para chamar na mesma execução (padrão: YFull). FamilyTreeDNA é apenas para uso não comercial."  # i18n-source-hash:015c0f1a
 "next.referenceReadiness.downloadGenome" = "Revisar e baixar"  # i18n-source-hash:c51d5ee5
 "next.referenceReadiness.genomeAlreadyT2t" = "A entrada já está em T2T CHM13 — extrai chrY e chrM diretamente."  # i18n-source-hash:c3418cdc
 "next.referenceReadiness.genomeInstalled" = "Instalado — pronto para o realinhamento."  # i18n-source-hash:1aa3277e

@@ -15,7 +15,26 @@ export const yHaplogroupRecipe: Recipe = {
     return message("next.recipe.yLesson");
   },
   rows: [
-    "tree",
+    {
+      name: "tree",
+      control: "checklist",
+      inline: true,
+      get label() {
+        return message("next.data.recipe.reference-tree");
+      },
+      get help() {
+        return message("next.recipe.yTreeHelp");
+      },
+      get editList() {
+        return message("next.data.recipe.other-tree-ids");
+      },
+      choices: [
+        { value: "yfull", label: "YFull" },
+        { value: "theytree", label: "TheYtree" },
+        { value: "ftdna", label: "FamilyTreeDNA" },
+        { value: "isogg", label: "ISOGG" },
+      ],
+    },
     {
       name: "ancient",
       control: "switch",

@@ -10,15 +10,17 @@
   import ServiceMark from "../icons/ServiceMark.svelte";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
 
-  let { op, metrics }: { op?: string; metrics?: Record<string, unknown> } = $props();
+  let { op, metrics, details }: { op?: string; metrics?: Record<string, unknown>; details?: Record<string, unknown> } =
+    $props();
 
   const kind = $derived(lineageKindForOp(op));
-  const haplogroup = $derived(resultLinkHaplogroup(op, metrics));
-  const links = $derived(resultLineageLinks(op, metrics));
+  const haplogroup = $derived(resultLinkHaplogroup(op, metrics, details));
+  const links = $derived(resultLineageLinks(op, metrics, details));
 
   function linkLabel(id: LineageExternalLinkId) {
     if (id === "yfull") return message("next.lineage.links.yfull");
     if (id === "ftdna") return message("next.lineage.links.ftdna");
+    if (id === "theytree") return message("next.lineage.links.theytree");
     return message("next.lineage.links.hras");
   }
 
@@ -29,16 +31,26 @@
         ? message("next.lineage.links.ftdnaMtTitle", { haplogroup: value })
         : message("next.lineage.links.ftdnaYTitle", { haplogroup: value });
     }
+    if (id === "theytree") {
+      return kind === "mt"
+        ? message("next.lineage.links.theytreeMtTitle", { haplogroup: value })
+        : message("next.lineage.links.theytreeYTitle", { haplogroup: value });
+    }
     return kind === "mt"
       ? message("next.lineage.links.yfullMtTitle", { haplogroup: value })
       : message("next.lineage.links.yfullYTitle", { haplogroup: value });
   }
 </script>
 
-{#if links.length && haplogroup}
-  <div class="lineage-external-links" role="group" aria-label={message("next.lineage.links.group", { haplogroup })}>
-    {#each links as link (link.id)}
-      {@const disclosure = linkDescription(link.id, haplogroup)}
+{#if links.length}
+  {@const groupHaplogroup = haplogroup ?? links[0]?.haplogroup ?? ""}
+  <div
+    class="lineage-external-links"
+    role="group"
+    aria-label={message("next.lineage.links.group", { haplogroup: groupHaplogroup })}
+  >
+    {#each links as link (`${link.id}:${link.href}`)}
+      {@const disclosure = linkDescription(link.id, link.haplogroup)}
       <ExternalLink href={link.href} button sampleDerived title={disclosure} description={disclosure}>
         <ServiceMark service={link.id} />
         {linkLabel(link.id)}

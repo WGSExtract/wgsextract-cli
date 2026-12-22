@@ -87,7 +87,7 @@
         "label": { "type": "string", "minLength": 1 },
         "kind": {
           "type": "string",
-          "enum": ["heading", "hidden", "text", "path", "dropdown", "toggle", "checkboxGroup", "checkboxMatrix", "infoGrid", "libraryList", "configEditor"],
+          "enum": ["heading", "hidden", "text", "path", "dropdown", "radio", "toggle", "checkboxGroup", "checkboxMatrix", "infoGrid", "libraryList", "configEditor"],
           "description": "A heading displays its label as a subheading among the controls and stores no input. A hidden control shows nothing but keeps a value that actions set (setFields), such as the selected My Genomes entry."
         },
         "value": { "type": "string" },

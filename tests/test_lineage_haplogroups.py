@@ -1020,14 +1020,9 @@ def _calls(tmp_path: Path) -> list[dict]:
 
 
 def _haplogrep_call(tmp_path: Path) -> dict:
-    """What one ``lineage mt`` run gave Haplogrep: the same input for the default
-    tree and the YFull tree every run also calls (#2768)."""
-    call, yfull = _calls(tmp_path)
-    assert [_called_tree(c) for c in (call, yfull)] == [
-        "phylotree-fu-rcrs",
-        "yfull-mtree-rcrs",
-    ]
-    assert yfull["records"] == call["records"]
+    """What one ``lineage mt`` run gave Haplogrep for the default tree."""
+    (call,) = _calls(tmp_path)
+    assert _called_tree(call) == "phylotree-fu-rcrs"
     return call
 
 
@@ -2151,7 +2146,7 @@ def test_1052_mt_tree_needs_download_consent_then_runs_offline(
     assert not mini_tree.downloads
     assert _classify(vcf, tmp_path / "out", download=True, **options).exit_code == 0
     assert _classify(vcf, tmp_path / "out", **options).exit_code == 0
-    assert len(mini_tree.downloads) == 2  # the default and YFull trees, once
+    assert len(mini_tree.downloads) == 1  # the default tree, once
     assert not blocked_network
 
 
@@ -2164,15 +2159,15 @@ def test_haplogrep3_classifies_with_the_chosen_tree(tmp_path, mini_tree):
         assert result.details["tree"]["id"] == (tree or "phylotree-fu-rcrs")
         assert result.details["haplogrep_version"] == "3.2.2"
     _classify(vcf, tmp_path / "again")
-    assert len(mini_tree.downloads) == 3  # each tree once, then reused
+    assert len(mini_tree.downloads) == 2  # each tree once, then reused
 
 
 @needs_htslib
 @pytest.mark.parametrize(
     ("tree", "expected"),
     [
-        (None, ["phylotree-fu-rcrs", "yfull-mtree-rcrs"]),
-        ("mitotree-rcrs", ["mitotree-rcrs", "yfull-mtree-rcrs"]),
+        (None, ["phylotree-fu-rcrs"]),
+        ("mitotree-rcrs", ["mitotree-rcrs"]),
         ("yfull-mtree-rcrs", ["yfull-mtree-rcrs"]),
         (
             "yfull-mtree-rcrs, phylotree-fu-rcrs",
@@ -2245,7 +2240,7 @@ def test_a_modified_tree_is_downloaded_again(tmp_path, mini_tree):
     tree_xml.write_text("<phylotree/>", encoding="utf-8")
     run_wgsextract(*argv, "--haplogrep-path", _haplogrep(tmp_path))
     assert tree_xml.read_bytes() == original
-    assert len(mini_tree.downloads) == 3  # only the modified tree again
+    assert len(mini_tree.downloads) == 2  # only the modified tree again
 
 
 @needs_haplogrep3
@@ -2472,16 +2467,14 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
                 haplogrep_path=fake_haplogrep,
             )
         )
-    assert len(classify_inputs) == 3
+    assert len(classify_inputs) == 2
     assert len(set(classify_inputs)) == 1
     assert [c["id"] for c in result.details["tree_calls"]] == [
         "phylotree-fu-rcrs",
         "mitotree-rcrs",
-        "yfull-mtree-rcrs",
     ]
     assert [c["haplogroup"] for c in result.details["tree_calls"]] == [
         "H1a",
-        "H1a1",
         "H1a1",
     ]
 

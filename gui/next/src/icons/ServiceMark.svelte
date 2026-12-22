@@ -5,18 +5,20 @@
   import ftdna from "./brands/ftdna.png";
 
   let { service }: { service: LineageExternalLinkId } = $props();
-  const marks: Readonly<Record<LineageExternalLinkId, string>> = { yfull, hras: yseq, ftdna };
+  const marks: Readonly<Partial<Record<LineageExternalLinkId, string>>> = { yfull, hras: yseq, ftdna };
 </script>
 
-<img
-  class="service-mark"
-  data-service-mark={service}
-  src={marks[service]}
-  alt=""
-  aria-hidden="true"
-  width="16"
-  height="16"
-/>
+{#if marks[service]}
+  <img
+    class="service-mark"
+    data-service-mark={service}
+    src={marks[service]}
+    alt=""
+    aria-hidden="true"
+    width="16"
+    height="16"
+  />
+{/if}
 
 <style>
   .service-mark {

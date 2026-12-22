@@ -576,9 +576,6 @@ def test_lineage_mt_needs_selected_haplogrep_tree_unless_installed_or_download(
             _write_sized_placeholder(tree.path.parent / rel, meta["size"])
 
     install("mitotree-rcrs")
-    # #2768: every run also calls the YFull tree.
-    assert [m["id"] for m in _needs(capsys, library, *command)] == ["haplogrep-trees"]
-    install("yfull-mtree-rcrs")
     assert _needs(capsys, library, *command) == []
 
     # A multi-tree run still needs the trees not yet installed.

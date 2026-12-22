@@ -528,7 +528,7 @@ const entries = [
       return message("next.data.catalog.y-haplogroup");
     },
     ops: ["lineage/y"],
-    keywords: "yleaf yfull ftdna isogg paternal",
+    keywords: "yleaf yfull theytree ftdna isogg paternal",
   },
   {
     slug: "y-str",

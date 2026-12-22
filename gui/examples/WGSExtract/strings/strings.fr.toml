@@ -156,8 +156,14 @@
 "options.ancestry.ancestry-inputs.yleaf_tree.default.title" = "Par défaut (YFull)"  # i18n-source-hash:d27acaef
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title" = "YFull (version figée)"  # i18n-source-hash:a738865d
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull_v10.title" = "YFull 10.01"  # i18n-ignore i18n-source-hash:30c10e93
+"options.ancestry.ancestry-inputs.yleaf_tree.theytree.title" = "TheYtree"  # i18n-ignore
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title" = "ISOGG"  # i18n-ignore i18n-source-hash:3958bc7f
+"controls.ancestry.yleaf_option_group.label" = "Options détaillées"  # i18n-source-hash:50041db7
+"controls.ancestry.yleaf_option_group.tooltip" = "Choisissez le groupe d’options ADN-Y avancées à afficher."  # i18n-source-hash:cc7a0a20
+"options.ancestry.yleaf_option_group.build.title" = "Build et fichiers"  # i18n-source-hash:c1fc2ec3
+"options.ancestry.yleaf_option_group.markers.title" = "ADN ancien et VCF"  # i18n-source-hash:27a6cbd8
+"options.ancestry.yleaf_option_group.thresholds.title" = "Seuils de qualité"  # i18n-source-hash:29b6e118
 "controls.ancestry.ancestry-inputs.yleaf_ancient.label" = "ADN ancien"  # i18n-source-hash:629cc565
 "controls.ancestry.ancestry-inputs.yleaf_ancient.tooltip" = "Utiliser les tables de marqueurs d’ADN ancien de Yleaf, pour les échantillons anciens endommagés ou à faible couverture."  # i18n-source-hash:602a2b75
 "controls.ancestry.ancestry-inputs.yleaf_no_ref_inference.label" = "Positions génotypées uniquement"  # i18n-source-hash:65feba08
@@ -1350,10 +1356,10 @@
 "controls.cli.lineage_build.label" = "Version du génome"  # i18n-source-hash:e2a3c2fc
 "controls.cli.lineage_build.tooltip" = "Remplacer la version de référence détectée pour cette exécution."  # i18n-source-hash:714d89f6
 "controls.cli.haplogrep_tree.label" = "Arbre Haplogrep"  # i18n-source-hash:936f6b37
-"controls.cli.haplogrep_tree.tooltip" = "Par défaut : PhyloTree 17 Forensic Update. mitotree-rcrs est le Mitotree de FamilyTreeDNA (usage non commercial). Chaque analyse utilise aussi l'arbre YFull MTree."  # i18n-source-hash:3b23c51a
+"controls.cli.haplogrep_tree.tooltip" = "Par défaut : PhyloTree 17 Forensic Update. mitotree-rcrs est FTDNA Mitotree (usage non commercial)."  # i18n-source-hash:ede1ab0b
 "options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu"  # i18n-ignore
 "options.cli.value.phylotree-rcrs.title" = "phylotree"  # i18n-ignore
-"options.cli.value.mitotree-rcrs.title" = "FTDNA mitotree"  # i18n-ignore
+"options.cli.value.mitotree-rcrs.title" = "FTDNA Mitotree"  # i18n-ignore
 "controls.cli.haplogrep_contamination.label" = "Vérifier la contamination ADNmt avec haplocheck"  # i18n-source-hash:3e38c656
 "controls.cli.haplogrep_contamination.tooltip" = "Vérifier aussi la contamination avec haplocheck."  # i18n-source-hash:1ac0ba2e
 "controls.cli.haplocheck_path.label" = "Exécutable haplocheck"  # i18n-source-hash:0cda9c68
@@ -1666,7 +1672,7 @@
 "actions.cli.raw-phase.title" = "Phaser cFASTA -> FASTA haploïdes"  # i18n-source-hash:7b270d3d
 "actions.cli.raw-phase.tooltip" = "Phaser le .cfa de l'enfant à l'aide du .cfa de la mère et/ou du père en fichiers .hfna.gz maternel et paternel avec rapports TSV et HTML."  # i18n-source-hash:e8395479
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip" = "FamilyTreeDNA Y-DNA Haplotree — usage non commercial uniquement (politique de droits d’auteur FamilyTreeDNA)."  # i18n-source-hash:dcf9782b
-"options.cli.value.mitotree-rcrs.tooltip" = "FamilyTreeDNA Mitotree — usage non commercial uniquement (CC-BY-NC-ND-4.0)."  # i18n-source-hash:088ad43a
+"options.cli.value.mitotree-rcrs.tooltip" = "FTDNA Mitotree — usage non commercial uniquement (CC-BY-NC-ND-4.0)."  # i18n-source-hash:0bf6dc7d
 "options.cli.value.yfull-mtree-rcrs.title" = "YFull MTree"  # i18n-ignore
 "options.cli.value.yfull-mtree-rcrs.tooltip" = "YFull MTree est toujours inclus dans chaque analyse d'haplogroupe ADNmt."  # i18n-source-hash:6a93b20c
 "controls.cli.haplogrep_closest.label" = "Mitogénomes publiés les plus proches"  # i18n-source-hash:02fa67b6

@@ -1058,7 +1058,7 @@
 "next.data.choice.minimap2" = "Minimap2"  # i18n-ignore
 "next.data.choice.mirror-ebi" = "Ensembl EBI"  # i18n-ignore
 "next.data.choice.mirror-uk" = "Ensembl UK"  # i18n-ignore
-"next.data.choice.mitotree-rcrs" = "MitoTree (rCRS)"  # i18n-ignore
+"next.data.choice.mitotree-rcrs" = "FTDNA Mitotree"  # i18n-ignore
 "next.data.choice.mixed" = "Gemischt"  # i18n-source-hash:c0dcb865
 "next.data.choice.multi-tester" = "Mehrere Personen"  # i18n-source-hash:ebfe61c2
 "next.data.choice.none" = "Keine"  # i18n-source-hash:6eef6648
@@ -1957,6 +1957,7 @@
 "next.data.recipe.optionally-compare-the-estimates-with-known" = "Vergleichen Sie die Schätzungen optional mit bekannten Familienrollen."  # i18n-source-hash:aff5686b
 "next.data.recipe.optionally-enter-comma-separated-styles-such" = "Optional geben Sie kommagetrennte Stile wie 23andme, Ancestry, ftdna oder myheritage ein."  # i18n-source-hash:e01cba58
 "next.data.recipe.other-format-ids" = "Sonstige Format-IDs"  # i18n-source-hash:a72efe5f
+"next.data.recipe.other-tree-ids" = "Sonstige Baum-IDs"  # i18n-source-hash:ce2aafb1
 "next.data.recipe.other-variant-files" = "Sonstige Varianten"  # i18n-source-hash:c98d16c7
 "next.data.recipe.output" = "Output"  # i18n-ignore
 "next.data.recipe.output-folder" = "Ausgabeordner"  # i18n-source-hash:0fba55f0
@@ -4080,6 +4081,9 @@
 "next.lineage.links.group" = "Externe Links für %{haplogroup}"  # i18n-source-hash:c1cb6776
 "next.lineage.links.hras" = "HRAS"  # i18n-ignore
 "next.lineage.links.hrasTitle" = "Öffnet hras.yseq.net mit Haplogruppe %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.theytree" = "TheYtree"  # i18n-ignore
+"next.lineage.links.theytreeMtTitle" = "Öffnet www.theytree.com (MT Tree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:8392c4a7
+"next.lineage.links.theytreeYTitle" = "Öffnet www.theytree.com (Y Tree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:f6362e0b
 "next.lineage.links.yfull" = "YFull"  # i18n-ignore
 "next.lineage.links.yfullMtTitle" = "Öffnet www.yfull.com (MTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:fd5b20bb
 "next.lineage.links.yfullYTitle" = "Öffnet www.yfull.com (YTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:f5fc5488
@@ -4306,6 +4310,7 @@
 "next.recipe.yLesson" = "Y-Marker verfolgen eine väterliche Linie. Die Version des Stammbaums und fehlende Marker beeinflussen die Auflösung."  # i18n-source-hash:1411b4f9
 "next.recipe.yOutput" = "Belege für die väterliche Haplogruppe"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Y-Marker verfolgen eine väterliche Linie."  # i18n-source-hash:738a104d
+"next.recipe.yTreeHelp" = "Wählen Sie einen oder mehrere Y-DNA-Haplogruppenbäume für denselben Lauf (Standard: YFull). FamilyTreeDNA ist nur für nicht-kommerzielle Nutzung."  # i18n-source-hash:015c0f1a
 "next.referenceReadiness.downloadGenome" = "Prüfen & herunterladen"  # i18n-source-hash:c51d5ee5
 "next.referenceReadiness.genomeAlreadyT2t" = "Die Eingabe ist bereits auf T2T CHM13 – extrahiert chrY und chrM direkt."  # i18n-source-hash:c3418cdc
 "next.referenceReadiness.genomeInstalled" = "Installiert — bereit für das Realignment."  # i18n-source-hash:1aa3277e

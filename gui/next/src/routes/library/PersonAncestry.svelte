@@ -173,7 +173,7 @@
                   {historic} <a href={jobHref(entry.job.id)}>{text.viewResult}</a>
                 </small>
               {/if}
-              <LineageExternalLinks op={line.op} {metrics} />
+              <LineageExternalLinks op={line.op} {metrics} details={entry.job.result?.details} />
               <details class="summary-details">
                 <summary>{text.details}</summary>
                 <div class="summary-details-body">

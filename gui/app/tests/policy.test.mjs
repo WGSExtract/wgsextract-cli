@@ -253,14 +253,14 @@ test("Slice 2 GUI modules read network links, lineage parity, and allowlists fro
 
   // Lineage links parity (Owner-approved #4: YFull + HRAS + FTDNA).
   assert.deepEqual(lineageExternalLinks("y", "R-M269"), [
-    { id: "yfull", href: "https://www.yfull.com/tree/R-M269/" },
-    { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R-M269" },
-    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/R-M269/tree" },
+    { id: "yfull", href: "https://www.yfull.com/tree/R-M269/", haplogroup: "R-M269" },
+    { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R-M269", haplogroup: "R-M269" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/R-M269/tree", haplogroup: "R-M269" },
   ]);
   assert.deepEqual(lineageExternalLinks("mt", "H1a+152"), [
-    { id: "yfull", href: "https://www.yfull.com/mtree/H1a%2B152/" },
-    { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152" },
-    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a%2B152/tree" },
+    { id: "yfull", href: "https://www.yfull.com/mtree/H1a%2B152/", haplogroup: "H1a+152" },
+    { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152", haplogroup: "H1a+152" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a%2B152/tree", haplogroup: "H1a+152" },
   ]);
   assert.equal(
     lineageLinkUrl("https://discover.familytreedna.com/y-dna/R-M269/tree")?.href,

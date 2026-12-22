@@ -86,7 +86,7 @@ def link_target(
     Mitochondrial results always use ``haplogroup``.
     """
     if not mitochondrial and _is_theytree_id(tree_id):
-        cleaned_hg = normalize_haplogroup(haplogroup)
+        cleaned_hg = sanitize_haplogroup_text(haplogroup)
         if cleaned_hg:
             return normalize_haplogroup(cleaned_hg.split("*", 1)[0])
         return ""

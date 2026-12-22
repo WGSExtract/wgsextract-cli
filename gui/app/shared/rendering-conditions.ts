@@ -43,7 +43,7 @@ export function withoutDisabledOptions(context: CommandContext, controls: Contro
     const originalFields = context.fieldValues ?? {};
     let fieldValues = originalFields;
     for (const control of controls) {
-        if (control.kind !== "checkboxGroup" && control.kind !== "dropdown") {
+        if (control.kind !== "checkboxGroup" && control.kind !== "dropdown" && control.kind !== "radio") {
             continue;
         }
         const disabled = new Set((control.options ?? [])
@@ -52,7 +52,7 @@ export function withoutDisabledOptions(context: CommandContext, controls: Contro
         if (disabled.size === 0) {
             continue;
         }
-        if (control.kind === "dropdown") {
+        if (control.kind === "dropdown" || control.kind === "radio") {
             const options = control.options ?? [];
             const chosen = String(fieldValues[control.id] ?? control.value ?? options.find((option) => option.selected)?.id ?? "");
             if (disabled.has(chosen)) {

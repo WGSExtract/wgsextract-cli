@@ -253,9 +253,29 @@ export function normalizeRecipeParams(op: string, params: Params) {
   }
 }
 
+function hasAlternativeValue(schema: InputSchema, fieldName: string, drafts: Record<string, Draft>): boolean {
+  const groups = schema["x-ui-input-alternatives"];
+  if (!Array.isArray(groups)) return false;
+  return groups.some(
+    (group) =>
+      Array.isArray(group) &&
+      group.some((branch) => Array.isArray(branch) && branch.includes(fieldName)) &&
+      group.some(
+        (branch) =>
+          Array.isArray(branch) &&
+          !branch.includes(fieldName) &&
+          branch.some((other) => {
+            const val = drafts[other];
+            return typeof val === "string" ? Boolean(val.trim()) : val === true;
+          })
+      )
+  );
+}
+
 function checklistFieldError(
   op: string,
   slug: string,
+  schema: InputSchema,
   field: PresentedField,
   drafts: Record<string, Draft>,
   options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
@@ -263,7 +283,11 @@ function checklistFieldError(
   const control = field.presentation?.control;
   if (control !== "checklist" && control !== "ordered") return;
   const list = listValue(field, drafts[field.name] ?? (slug === "scores" ? "" : undefined));
-  if ((field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) && !list.values.length) {
+  if (
+    (field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) &&
+    !list.values.length &&
+    (field.required || !hasAlternativeValue(schema, field.name, drafts))
+  ) {
     return "Choose at least one.";
   }
   if (op === "microarray/make" && field.name === "formats") {
@@ -286,7 +310,7 @@ export function recipeErrors(
   const recipe = recipeFor(op, slug);
   const rows = resolveRows(schema, recipe, op);
   for (const field of rows) {
-    const problem = checklistFieldError(op, slug, field, drafts, options);
+    const problem = checklistFieldError(op, slug, schema, field, drafts, options);
     if (problem) errors[field.name] = problem;
   }
   if (op === "microarray/make" && typeof drafts.aadr_sample_id === "string") {
