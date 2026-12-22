@@ -105,7 +105,26 @@ def test_1741_slow_response_survives_socket_polling(cancellable_socket_mode):
         assert _read(server.url_for("file.bin"), threading.Event()) == b"fixture"
 
 
-def test_1741_checksum_request_deadline_stops_a_trickling_body():
+@pytest.mark.parametrize("connection_delay", [0, 0.4])
+def test_1741_checksum_request_deadline_stops_a_trickling_body(
+    monkeypatch, connection_delay
+):
+    resolve = socket.getaddrinfo
+
+    def delayed_resolve(*args, **kwargs):
+        time.sleep(connection_delay)
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", delayed_resolve)
+    monotonic = time.monotonic
+    body_started = None
+
+    def body_clock():
+        # Connection/resolver startup is not the phase under test. Start the
+        # unchanged 0.3 s budget only after the client reads the first body byte.
+        return 0.0 if body_started is None else monotonic() - body_started
+
+    monkeypatch.setattr(time, "monotonic", body_clock)
     stop = threading.Event()
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -131,7 +150,11 @@ def test_1741_checksum_request_deadline_stops_a_trickling_body():
                     pytest.raises(TimeoutError),
                     http_response(url, timeout=4, total_timeout=0.3) as response,
                 ):
+                    assert response.read(1) == b"x"
+                    body_started = monotonic()
                     response.read()
+                    pytest.fail("The total deadline did not interrupt the body read")
+                assert body_started is not None
             finally:
                 stop.set()
                 server.result(timeout=5)
