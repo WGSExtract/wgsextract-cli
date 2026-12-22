@@ -462,6 +462,10 @@ def test_2292_p3_remote_chip_benchmark_selection_fails_open(
     assert "if: github.event_name != 'pull_request'" in wf
 
 
+@pytest.mark.skipif(
+    shutil.which("sh") is None,
+    reason="POSIX sh is required for shell syntax validation",
+)
 def test_2292_p3_test_install_sh_streams_archive_without_per_file_copy_loop() -> None:
     script = ROOT / "scripts" / "test_install_sh.sh"
     text = script.read_text(encoding="utf-8")

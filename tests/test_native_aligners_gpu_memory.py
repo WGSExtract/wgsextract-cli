@@ -57,7 +57,7 @@ from wgsextract_cli.commands.realignment import (
 from wgsextract_cli.commands.realignment import (
     resources as realignment_resources,
 )
-from wgsextract_cli.core import config, native_aligners
+from wgsextract_cli.core import config, native_aligners, windows_arm64
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.memory import (
     bwa_gpu_memory,
@@ -214,6 +214,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
     tmp_path, monkeypatch, ram, caplog, _bwa_baselines, mode, backend, reason
 ):
     """#1403: automatic Windows CUDA still requires the RAM and commit checks."""
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     monkeypatch.setattr(
         native_aligners,
         "platform",

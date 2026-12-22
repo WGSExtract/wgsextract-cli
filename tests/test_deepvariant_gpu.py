@@ -457,6 +457,9 @@ def test_replaced_tag_reruns_601(dv):
 @pytest.fixture
 def gpu_preflight(tmp_path, monkeypatch, _ultima_sample):
     """GPU and Docker queries work via PATH; no fake container is run."""
+    from wgsextract_cli.core import windows_arm64
+
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
     bindir = tmp_path / "bin"
     docker = FakeDocker(bindir, tmp_path / "image")
     gpus = tmp_path / "gpus.json"

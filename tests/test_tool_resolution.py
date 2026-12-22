@@ -26,6 +26,7 @@ from wgsextract_cli.core import (  # noqa: E402
     install_record,
     pixi_tools,
     runtime,
+    windows_arm64,
 )
 from wgsextract_cli.core.paths import expand_path  # noqa: E402
 from wgsextract_cli.core.tool_catalog import JAVA_JAR  # noqa: E402
@@ -187,6 +188,9 @@ def test_1766_cancelled_java_probe_does_not_cache_java_as_missing(
 def test_gatk_direct_java_preserves_launcher_heap_and_worker_options(
     monkeypatch, tmp_path, windows
 ):
+    monkeypatch.setattr(
+        windows_arm64, "windows_native_machine", lambda: 0x8664 if windows else None
+    )
     monkeypatch.setattr(runtime, "is_windows_host", lambda: windows)
     command = [
         tmp_path / "gatk env" / "java.exe",
@@ -218,6 +222,12 @@ def _which_only_pixi(tool: str) -> str | None:
 
 class TestToolResolution(unittest.TestCase):
     def setUp(self):
+        native_machine = patch(
+            "wgsextract_cli.core.windows_arm64.windows_native_machine",
+            return_value=0x8664,
+        )
+        native_machine.start()
+        self.addCleanup(native_machine.stop)
         dependencies.clear_tool_caches()
         self.addCleanup(dependencies.clear_tool_caches)
         # These tests compare where a tool resolves; the manifest is incidental.

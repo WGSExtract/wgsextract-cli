@@ -834,7 +834,12 @@ def test_certify_finds_the_windows_installer_without_current_directory_search() 
         if command[0] == "cmd"
     )
     root = Path(__file__).resolve().parents[1]
-    environment = {**os.environ, "NoDefaultCurrentDirectoryInExePath": "1"}
+    environment = {
+        **os.environ,
+        "NoDefaultCurrentDirectoryInExePath": "1",
+        "PROCESSOR_ARCHITECTURE": "AMD64",
+        "PROCESSOR_ARCHITEW6432": "AMD64",
+    }
     result = subprocess.run(
         installer, cwd=root, env=environment, capture_output=True, encoding="utf-8"
     )  # fmt: skip

@@ -24,7 +24,12 @@ def _installer(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[s
     return subprocess.run(
         ["cmd.exe", "/d", "/c", str(ROOT / "install_windows.bat"), *args],
         cwd=ROOT,
-        env={**os.environ, **env},
+        env={
+            **os.environ,
+            "PROCESSOR_ARCHITECTURE": "AMD64",
+            "PROCESSOR_ARCHITEW6432": "AMD64",
+            **env,
+        },
         capture_output=True,
         text=True,
         check=False,
