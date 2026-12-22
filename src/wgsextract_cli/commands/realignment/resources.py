@@ -224,6 +224,7 @@ def _require(
             int(threads),
             needs.hours,
             memory_floor=needs.floor,
+            memory_minimum=needs.floor,
         ),
         enforce=not job.no_preflight,
         disk_advice="Free up space or choose an --outdir on a bigger disk.",
