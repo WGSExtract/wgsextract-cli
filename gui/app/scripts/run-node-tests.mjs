@@ -85,6 +85,9 @@ const child = spawn(process.execPath, [
   stdio: ["ignore", "pipe", "pipe"],
   windowsHide: true,
   env: mergeEnvCaseInsensitive(process.env, {
+    // Node 25 enables native Web Storage. Browser fakes (including child
+    // fixtures) own this boundary, as they do on the CI Node 24 runtime.
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --no-experimental-webstorage`.trim(),
     LOCALAPPDATA: path.join(isolatedRoot, "LocalAppData"),
     XDG_DATA_HOME: path.join(isolatedRoot, "data"),
     WGSE_TEST_HANDLE_DUMP: path.join(isolatedRoot, "handle-dump.log"),
