@@ -950,7 +950,7 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	}
 	s.cache.mu.Unlock()
 
-	if candidate == nil {
+	if candidate == nil || len(candidate.RootDiagnostics) > 0 {
 		lib, err := s.Snapshot(ctx, snapOpts)
 		return lib, false, err
 	}
@@ -2358,6 +2358,7 @@ func (s *Service) scanAndBuild(
 	seenDirs := make(map[string]struct{})
 	refDirs := make(map[string]FileStamp)
 	var scannedDirs []scannedDirResult
+	var rootDiagnostics []LibraryRootDiagnostic
 	totalEntries := 0
 	totalFiles := 0
 	truncated := false
@@ -2904,6 +2905,7 @@ func (s *Service) scanAndBuild(
 			}
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
+				rootDiagnostics = append(rootDiagnostics, diagnoseRootFailure(configuredRootName(opts, root), err))
 				continue
 			}
 			walkDir(rootFD, walkItem{
@@ -2928,6 +2930,7 @@ func (s *Service) scanAndBuild(
 
 	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, totalEntries, totalFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	lib.RootDiagnostics = rootDiagnostics
 	pubDirs := make(map[string]publishedDirStamp, len(scannedDirs)+len(refDirs))
 	for refPath, refStamp := range refDirs {
 		pubDirs[refPath] = publishedDirStamp{

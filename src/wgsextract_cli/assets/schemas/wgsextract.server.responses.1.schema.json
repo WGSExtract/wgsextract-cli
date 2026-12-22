@@ -1065,6 +1065,27 @@
         "files"
       ]
     },
+    "LibraryRootDiagnostic": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "enum": [
+            "link",
+            "missing",
+            "unreadable"
+          ]
+        },
+        "root": {
+          "type": "string"
+        },
+        "suggested_folder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
     "Library": {
       "type": "object",
       "properties": {
@@ -1092,6 +1113,12 @@
         "version": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "root_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryRootDiagnostic"
+          }
         }
       },
       "required": [
