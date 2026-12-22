@@ -1,5 +1,5 @@
 import { localViewerFiles, localViewerLocus, ViewerFileError, viewerNavigationCopy, type LocalViewerFiles } from "../../../shared/genome-viewer.js";
-import { lookupLibraryRsid, releaseLibraryViewer, requestLibraryViewer } from "./genome-viewer-library.js";
+import { addLibraryTrack, listLibraryTracks, lookupLibraryRsid, releaseLibraryViewer, requestLibraryViewer, type LibraryTrackGroup } from "./genome-viewer-library.js";
 import type { StringMap } from "../../../shared/types.js";
 import { genomeViewerLabels } from "./genome-viewer-labels.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
@@ -7,9 +7,20 @@ import { disablePopupLookups, localPopupHTML, type IgvLocalTrack } from "./genom
 import { bindScopedViewerControls } from "./genome-viewer-scoped.js";
 import { validatedBedGraphTrack, type ViewerTrackConfig } from "../../../shared/viewer-track-records.js";
 import { viewerGeneLookup, viewerNavigationLocus, type ViewerGene } from "../../../shared/viewer-genes.js";
-import { viewerCytobandSource } from "../../../shared/viewer-cytobands.js";
+import { viewerCytobandSource, type ViewerCytoband } from "../../../shared/viewer-cytobands.js";
 import { bindRemoteViewer, remoteViewerForm } from "./genome-viewer-remote-form.js";
 import { createCfastaTrack } from "./genome-viewer-cfasta.js";
+import {
+    decodeTrackLabel,
+    findCytobandAtFraction,
+    formatCytobandTooltip,
+    indexCytobandsByChr,
+    renderLibraryTrackList,
+    renderTrackBar,
+    setTrackViewVisible,
+    type IgvTrackViewLike,
+    type ManagedTrackEntry,
+} from "./genome-viewer-tracks.js";
 
 interface IgvChromAlias {
     aliasRecordCache?: Map<string, Record<string, string>>;
@@ -17,17 +28,13 @@ interface IgvChromAlias {
 
 interface IgvBrowser {
     root?: HTMLElement;
+    referenceFrameList?: { chr?: string; getLocusString(): string }[];
     genome: {
         cytobandSource?: ReturnType<typeof viewerCytobandSource>;
         chromAlias?: IgvChromAlias;
         getSequence?(chr: string, start: number, end: number): Promise<string | undefined>;
     };
-    trackViews?: {
-        track?: IgvLocalTrack & { height?: number; maxHeight?: number; autoHeight?: boolean };
-        outerScroll?: HTMLElement;
-        viewports?: { viewportElement?: HTMLElement }[];
-        setTrackHeight?(height: number, force?: boolean): void;
-    }[];
+    trackViews?: IgvTrackViewLike[];
     addTrack?(track: IgvLocalTrack & Record<string, unknown>): Promise<IgvLocalTrack | undefined>;
     updateViews?(): Promise<void>;
     loadTrack(track: ViewerTrackConfig<File | string>
@@ -56,11 +63,20 @@ declare global {
 let browser: IgvBrowser | undefined;
 let releaseScopedControls: (() => void) | undefined;
 let releaseHeightResize: (() => void) | undefined;
+let reapplyHeightResize: (() => void) | undefined;
 let remoteActive = false;
 let activeSessionID: string | undefined;
 let rsidSearchAvailable = false;
 let trackProblem: ViewerFileError | undefined;
 let geneLookup = new Map<string, string>();
+let ideogramVisible = true;
+let cytobandIndex = new Map<string, { bands: ViewerCytoband[]; length: number }>();
+let managedTracks: ManagedTrackEntry[] = [];
+let loadedTrackPaths = new Set<string>();
+let trackCounter = 0;
+let cachedLibraryGroups: LibraryTrackGroup[] = [];
+let currentPrimaryPath = "";
+let currentExtraTrackPaths: string[] = [];
 // A result row's build holds only for the file and position it opened with; editing either drops it.
 let requiredBuild = "";
 const root = document.querySelector<HTMLElement>("#genome-viewer");
@@ -99,7 +115,7 @@ try {
     document.title = `${text("title")} · WGS Extract`;
     const annotationNotices = `
       <div class="viewer-notices-row">
-        <div data-viewer-resources class="viewer-resource-bar" hidden></div>
+        ${scoped ? '<div data-viewer-resources class="viewer-resource-bar" hidden></div>' : ""}
         <p data-gene-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
         <p data-rsid-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
         <p data-cytoband-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
@@ -112,8 +128,12 @@ try {
         ${fromNext ? '<p data-viewer-update-error class="inline-error" role="alert" hidden></p>' : ""}
       </header>`}
       ${labels.selectionLabel ? `<p class="viewer-selection-banner" data-viewer-selection>${escapeHTML(labels.selectionLabel)}</p>` : ""}
-      <p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>
-      ${scoped ? "" : annotationNotices}
+      ${scoped
+        ? `<p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>`
+        : `<div class="viewer-status-row">
+        <p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>
+        <div data-viewer-resources class="viewer-resource-bar" hidden></div>
+      </div>${annotationNotices}`}
       <form data-locus class="viewer-navigation" hidden>
         <label>${escapeHTML(text("navigation"))}<input name="locus" autocomplete="off" spellcheck="false" maxlength="128" aria-describedby="gene-help"></label>
         <button type="submit">${escapeHTML(text("go"))}</button>
@@ -121,9 +141,11 @@ try {
           <button type="button" data-zoom="in" aria-label="${escapeAttribute(text("zoomIn"))}">+</button>
           <button type="button" data-zoom="out" aria-label="${escapeAttribute(text("zoomOut"))}">−</button>
           <button type="button" data-snapshot title="${escapeAttribute(text("snapshotTooltip"))}">${escapeHTML(text("snapshot"))}</button>
+          <button type="button" data-ideogram-toggle class="active" aria-pressed="true" title="${escapeAttribute(text("ideogramTooltip"))}">${escapeHTML(text("ideogram"))}</button>
         </div>
         <p id="gene-help" class="viewer-navigation-help">${escapeHTML(text("geneHelp"))}</p>
       </form>
+      <div data-track-bar class="viewer-track-bar" role="toolbar" aria-label="${escapeAttribute(text("trackBarLabel"))}" hidden></div>
       <div data-igv class="viewer-tracks" role="region" aria-label="${escapeAttribute(text("title"))}" hidden></div>
       ${scoped ? `<details data-viewer-notices hidden><summary>${escapeHTML(text("annotationNotices"))}</summary>${annotationNotices}</details>` : ""}
       ${scoped ? "" : `<form data-library class="viewer-files">
@@ -153,6 +175,21 @@ try {
         <div><button type="submit" class="action-button primary">${escapeHTML(text("open"))}</button></div>
       </form>
       ${remoteViewerForm(text)}`}
+      <div data-cytoband-tooltip class="viewer-cytoband-tooltip" role="tooltip" hidden></div>
+      <dialog data-add-track-dialog class="viewer-track-dialog" aria-labelledby="viewer-add-track-title">
+        <div class="viewer-dialog-header">
+          <h2 id="viewer-add-track-title">${escapeHTML(text("addTrackTitle"))}</h2>
+          <button type="button" class="viewer-dialog-close" data-dialog-close aria-label="${escapeAttribute(text("close"))}">×</button>
+        </div>
+        <div class="viewer-dialog-body">
+          <input type="search" data-dialog-filter class="viewer-dialog-filter" placeholder="${escapeAttribute(text("addTrackFilter"))}" autocomplete="off" spellcheck="false">
+          <p data-dialog-error class="inline-error" role="alert" hidden></p>
+          <div data-dialog-list class="viewer-dialog-groups"></div>
+        </div>
+        <div class="viewer-dialog-footer">
+          <button type="button" data-dialog-close>${escapeHTML(text("close"))}</button>
+        </div>
+      </dialog>
       <footer><p><a href="/vendor/igv/LICENSE">igv.js 3.8.10 · MIT</a></p></footer>`;
     const navigation = required<HTMLFormElement>("[data-locus]");
     const host = required<HTMLElement>("[data-igv]");
@@ -168,6 +205,8 @@ try {
             event.stopImmediatePropagation();
         }
     }, true);
+    bindCytobandTooltip(host);
+    bindTrackBarControls();
     navigation.addEventListener("submit", (event) => {
         event.preventDefault();
         void goToLocus(navigation.querySelector<HTMLInputElement>("input")?.value ?? "");
@@ -177,6 +216,9 @@ try {
     });
     navigation.querySelector<HTMLButtonElement>("[data-snapshot]")?.addEventListener("click", () => {
         void captureViewerSnapshot(navigation.querySelector<HTMLInputElement>('[name="locus"]')?.value ?? "");
+    });
+    navigation.querySelector<HTMLButtonElement>("[data-ideogram-toggle]")?.addEventListener("click", () => {
+        setIdeogramVisible(!ideogramVisible);
     });
     window.addEventListener("pagehide", dispose);
     if (scoped) {
@@ -356,6 +398,8 @@ async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, h
         if (locusField && !locusField.value.trim()) {
             locusField.value = result.locus;
         }
+        currentPrimaryPath = primaryPath.trim();
+        currentExtraTrackPaths = [...extraTracks];
         await openTracks(result.files, result.locus, navigation, host, result.id);
         window.scrollTo({ top: 0 });
     } catch {
@@ -471,6 +515,9 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
         const notices = root?.querySelector<HTMLElement>("[data-viewer-notices]");
         if (notices) notices.hidden = (resourceBar?.hidden ?? true) && geneStatus.hidden && rsidStatus.hidden && cytobandStatus.hidden;
         const cytobands = files.cytobands?.features ?? [];
+        cytobandIndex = indexCytobandsByChr(cytobands);
+        ideogramVisible = true;
+        syncIdeogramButton();
         browser = await window.igv.createBrowser(host, {
             ...files,
             tracks: [],
@@ -480,7 +527,7 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             queryParametersSupported: false,
             search: false,
             showNavigation: false,
-            showIdeogram: cytobands.length > 0,
+            showIdeogram: true,
             showSVGButton: false,
         });
         registerSexChromosomeAliases(browser.genome.chromAlias);
@@ -488,41 +535,31 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
         // in-memory source before search rebuilds the ideogram's viewports.
         if (cytobands.length) browser.genome.cytobandSource = viewerCytobandSource(cytobands);
         browser.on("trackclick", localPopupHTML);
+        browser.on("locuschange", ([frame]) => {
+            hideCytobandTooltip();
+            if (!frame) return;
+            const nextLocus = frame.getLocusString().replaceAll(",", "");
+            const locusInput = navigation.querySelector<HTMLInputElement>('[name="locus"]');
+            if (locusInput && document.activeElement !== locusInput) {
+                locusInput.value = nextLocus;
+            }
+        });
         if (!await browser.search(locus)) {
             dispose();
             throw new ViewerFileError("locusNotFound");
         }
-        const loadLocalTrack = async (track: LocalViewerFiles<File | string>["tracks"][number], fixed = false) => {
-            if (track.type === "cfasta") {
-                if (!browser?.addTrack) {
-                    throw new Error("Track could not be loaded.");
-                }
-                const custom = createCfastaTrack(browser, track, !fixed);
-                await browser.addTrack(custom);
-                await browser.updateViews?.();
-                disablePopupLookups(custom);
-                return custom;
-            }
-            const config = validatedBedGraphTrack(track, (error) => {
-                trackProblem = error;
-                status(error.code, true, error.fileName);
-            });
-            const variantColor = config.type === "variant" || config.format === "vcf" ? { color: variantNucleotideColor } : {};
-            const loaded = await browser?.loadTrack({ ...config, ...variantColor, ...(fixed ? { removable: false } : {}) });
-            if (!loaded) {
-                throw new Error("Track could not be loaded.");
-            }
-            disablePopupLookups(loaded);
-            return loaded;
-        };
         const [primaryTrack, ...secondaryTracks] = files.tracks;
         const scoped = document.documentElement.hasAttribute("data-viewer-scoped");
         const loadPrimary = () => primaryTrack ? loadLocalTrack(primaryTrack, scoped) : Promise.resolve(undefined);
         const primary = await loadPrimary();
+        if (primary && primaryTrack) {
+            registerManagedTrack(primaryTrack.name, primary, currentPrimaryPath || undefined);
+        }
         if (files.genes?.features.length) {
             const loaded = await browser.loadTrack({ name: text("geneTrack"), type: "annotation", features: files.genes.features, searchable: false });
             if (!loaded) throw new Error("Gene spans could not be loaded.");
             disablePopupLookups(loaded);
+            registerManagedTrack(text("geneTrack"), loaded);
         }
         const transcripts = files.transcripts;
         if (typeof transcripts?.url === "string" && typeof transcripts.indexURL === "string") {
@@ -532,10 +569,18 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             });
             if (!loaded) throw new Error("Transcript models could not be loaded.");
             disablePopupLookups(loaded);
+            registerManagedTrack(text("transcriptTrack"), loaded);
         }
-        for (const track of secondaryTracks) {
-            await loadLocalTrack(track);
+        for (let i = 0; i < secondaryTracks.length; i++) {
+            const track = secondaryTracks[i];
+            if (!track) continue;
+            const loaded = await loadLocalTrack(track);
+            registerManagedTrack(track.name, loaded, currentExtraTrackPaths[i]);
         }
+        for (const p of [currentPrimaryPath, ...currentExtraTrackPaths]) {
+            if (p) loadedTrackPaths.add(p.toLowerCase());
+        }
+        refreshTrackBar();
         required<HTMLInputElement>('[data-locus] [name="locus"]').value = locus;
         navigation.hidden = scoped;
         readyStatus();
@@ -548,6 +593,8 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
                 return loaded;
             }, () => status("loadFailed", true), () => {
                 void captureViewerSnapshot(required<HTMLInputElement>('[data-locus] [name="locus"]').value || locus);
+            }, (visible) => {
+                setIdeogramVisible(visible);
             });
         } else {
             if (typeof files.reference.fastaURL === "string") {
@@ -555,7 +602,9 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
                 info.textContent = ` ${text(remoteActive ? "remoteReferenceSelected" : "automaticReference").replace("%{file}", files.reference.name)}`;
                 required<HTMLElement>("[data-viewer-status]").append(info);
             }
-            releaseHeightResize = bindViewerHeightResize(host, browser, primary);
+            const resizer = bindViewerHeightResize(host, browser, primary);
+            releaseHeightResize = resizer.release;
+            reapplyHeightResize = resizer.apply;
         }
     } catch (error) {
         status(error instanceof ViewerFileError ? error.code : "loadFailed", true, error instanceof ViewerFileError ? error.fileName : "");
@@ -666,7 +715,7 @@ function registerSexChromosomeAliases(chromAlias: IgvChromAlias | undefined) {
     }
 }
 
-function bindViewerHeightResize(host: HTMLElement, activeBrowser: IgvBrowser, primary: IgvLocalTrack | undefined): () => void {
+function bindViewerHeightResize(host: HTMLElement, activeBrowser: IgvBrowser, primary: IgvLocalTrack | undefined): { release: () => void; apply: () => void } {
     let raf = 0;
     const apply = () => {
         raf = 0;
@@ -677,7 +726,7 @@ function bindViewerHeightResize(host: HTMLElement, activeBrowser: IgvBrowser, pr
         const views = activeBrowser.trackViews ?? [];
         const primaryView = primary ? views.find((view) => view.track === primary) : views[views.length - 1];
         if (!primaryView?.setTrackHeight) return;
-        const primaryType = (primaryView.track as { type?: string } | undefined)?.type;
+        const primaryType = primaryView.track?.type;
         if (primaryType !== "alignment") return;
         const primaryHeight = primaryView.viewports?.[0]?.viewportElement?.getBoundingClientRect().height
             || primaryView.outerScroll?.getBoundingClientRect().height
@@ -701,16 +750,249 @@ function bindViewerHeightResize(host: HTMLElement, activeBrowser: IgvBrowser, pr
     schedule();
     const initialTimer = window.setTimeout(schedule, 200);
     window.addEventListener("resize", schedule);
-    return () => {
-        window.clearTimeout(initialTimer);
-        if (raf) cancelAnimationFrame(raf);
-        window.removeEventListener("resize", schedule);
+    return {
+        apply: schedule,
+        release: () => {
+            window.clearTimeout(initialTimer);
+            if (raf) cancelAnimationFrame(raf);
+            window.removeEventListener("resize", schedule);
+        },
     };
+}
+
+async function loadLocalTrack(track: LocalViewerFiles<File | string>["tracks"][number], fixed = false): Promise<IgvLocalTrack> {
+    if (track.type === "cfasta") {
+        if (!browser?.addTrack) {
+            throw new Error("Track could not be loaded.");
+        }
+        const custom = createCfastaTrack(browser, track, !fixed);
+        await browser.addTrack(custom);
+        await browser.updateViews?.();
+        disablePopupLookups(custom);
+        return custom;
+    }
+    const config = validatedBedGraphTrack(track, (error) => {
+        trackProblem = error;
+        status(error.code, true, error.fileName);
+    });
+    const variantColor = config.type === "variant" || config.format === "vcf" ? { color: variantNucleotideColor } : {};
+    const loaded = await browser?.loadTrack({ ...config, ...variantColor, ...(fixed ? { removable: false } : {}) });
+    if (!loaded) {
+        throw new Error("Track could not be loaded.");
+    }
+    disablePopupLookups(loaded);
+    return loaded;
+}
+
+function registerManagedTrack(rawName: string, track: IgvLocalTrack, path?: string) {
+    const id = `track-${++trackCounter}`;
+    managedTracks.push({
+        id,
+        label: decodeTrackLabel(rawName),
+        ...(path ? { path } : {}),
+        track,
+        visible: true,
+    });
+}
+
+function refreshTrackBar() {
+    const bar = root?.querySelector<HTMLElement>("[data-track-bar]");
+    if (!bar) return;
+    renderTrackBar(bar, managedTracks, {
+        canAddTrack: Boolean(activeSessionID && !remoteActive),
+        addTrackLabel: text("addTrack"),
+        addTrackTooltip: text("addTrackTooltip"),
+        hideLabel: text("hideTrack"),
+        showLabel: text("showTrack"),
+    });
+}
+
+function syncIdeogramButton() {
+    const button = root?.querySelector<HTMLButtonElement>("[data-ideogram-toggle]");
+    if (!button) return;
+    button.setAttribute("aria-pressed", ideogramVisible ? "true" : "false");
+    button.classList.toggle("active", ideogramVisible);
+}
+
+function setIdeogramVisible(visible: boolean) {
+    ideogramVisible = visible;
+    syncIdeogramButton();
+    if (!visible) hideCytobandTooltip();
+    const ideogramView = browser?.trackViews?.find((view) => view.track?.id === "ideogram" || view.track?.type === "ideogram");
+    setTrackViewVisible(ideogramView, visible);
+    reapplyHeightResize?.();
+}
+
+function hideCytobandTooltip() {
+    const tip = root?.querySelector<HTMLElement>("[data-cytoband-tooltip]");
+    if (tip) {
+        tip.hidden = true;
+        tip.textContent = "";
+    }
+}
+
+function bindCytobandTooltip(host: HTMLElement) {
+    host.addEventListener("mousemove", (event) => {
+        if (!ideogramVisible || cytobandIndex.size === 0 || !browser) {
+            hideCytobandTooltip();
+            return;
+        }
+        const target = event.target;
+        if (!(target instanceof HTMLCanvasElement) || !target.classList.contains("igv-ideogram-canvas")) {
+            hideCytobandTooltip();
+            return;
+        }
+        const chr = browser.referenceFrameList?.[0]?.chr ?? "";
+        const rect = target.getBoundingClientRect();
+        if (!chr || rect.width <= 0) {
+            hideCytobandTooltip();
+            return;
+        }
+        const band = findCytobandAtFraction(cytobandIndex, chr, (event.clientX - rect.left) / rect.width);
+        const tip = root?.querySelector<HTMLElement>("[data-cytoband-tooltip]");
+        if (!band || !tip) {
+            hideCytobandTooltip();
+            return;
+        }
+        tip.textContent = formatCytobandTooltip(chr, band);
+        tip.hidden = false;
+        const tipRect = tip.getBoundingClientRect();
+        const left = Math.max(8, Math.min(window.innerWidth - tipRect.width - 8, event.clientX - tipRect.width / 2));
+        const top = Math.min(window.innerHeight - tipRect.height - 8, rect.bottom + 6);
+        tip.style.left = `${Math.round(left)}px`;
+        tip.style.top = `${Math.round(top)}px`;
+    });
+    host.addEventListener("mouseleave", hideCytobandTooltip);
+}
+
+function addTrackDialogText() {
+    return {
+        title: text("addTrackTitle"),
+        filterPlaceholder: text("addTrackFilter"),
+        loading: text("addTrackLoading"),
+        empty: text("addTrackEmpty"),
+        loaded: text("addTrackLoaded"),
+        onlineOnly: text("addTrackOnlineOnly"),
+        needsFix: text("addTrackNeedsFix"),
+        close: text("close"),
+    };
+}
+
+function bindTrackBarControls() {
+    const bar = root?.querySelector<HTMLElement>("[data-track-bar]");
+    const dialog = root?.querySelector<HTMLDialogElement>("[data-add-track-dialog]");
+    const filterInput = dialog?.querySelector<HTMLInputElement>("[data-dialog-filter]");
+    const listContainer = dialog?.querySelector<HTMLElement>("[data-dialog-list]");
+    const dialogError = dialog?.querySelector<HTMLElement>("[data-dialog-error]");
+
+    bar?.addEventListener("click", (event) => {
+        const toggleBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-track-toggle]") : null;
+        if (toggleBtn) {
+            const id = toggleBtn.dataset.trackToggle;
+            const entry = managedTracks.find((item) => item.id === id);
+            if (!entry || !browser) return;
+            entry.visible = !entry.visible;
+            const view = browser.trackViews?.find((tv) => tv.track === entry.track);
+            setTrackViewVisible(view, entry.visible);
+            if (entry.visible) void browser.updateViews?.();
+            refreshTrackBar();
+            reapplyHeightResize?.();
+            return;
+        }
+        const addBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-add-track]") : null;
+        if (addBtn && dialog && listContainer) {
+            if (dialogError) {
+                dialogError.textContent = "";
+                dialogError.hidden = true;
+            }
+            if (filterInput) filterInput.value = "";
+            listContainer.innerHTML = `<p class="viewer-dialog-empty">${escapeHTML(text("addTrackLoading"))}</p>`;
+            dialog.showModal();
+            filterInput?.focus();
+            void listLibraryTracks()
+                .then((res) => {
+                    cachedLibraryGroups = res.groups ?? [];
+                    renderLibraryTrackList(listContainer, cachedLibraryGroups, loadedTrackPaths, filterInput?.value ?? "", addTrackDialogText());
+                })
+                .catch(() => {
+                    cachedLibraryGroups = [];
+                    renderLibraryTrackList(listContainer, [], loadedTrackPaths, "", addTrackDialogText());
+                });
+        }
+    });
+
+    filterInput?.addEventListener("input", () => {
+        if (!listContainer) return;
+        renderLibraryTrackList(listContainer, cachedLibraryGroups, loadedTrackPaths, filterInput.value, addTrackDialogText());
+    });
+
+    dialog?.addEventListener("click", (event) => {
+        if (event.target === dialog) {
+            dialog.close();
+            return;
+        }
+        const closeBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-dialog-close]") : null;
+        if (closeBtn) {
+            dialog.close();
+            return;
+        }
+        const pickBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-pick-track]") : null;
+        if (!pickBtn || pickBtn.disabled || !activeSessionID || !browser) return;
+        const path = pickBtn.dataset.pickTrack ?? "";
+        if (!path) return;
+        if (dialogError) {
+            dialogError.textContent = "";
+            dialogError.hidden = true;
+        }
+        pickBtn.disabled = true;
+        void addLibraryTrack(activeSessionID, path)
+            .then(async (result) => {
+                if ("problem" in result) {
+                    pickBtn.disabled = false;
+                    if (dialogError) {
+                        dialogError.textContent = text(result.problem).replace("%{file}", result.fileName ?? "");
+                        dialogError.hidden = false;
+                    }
+                    return;
+                }
+                const loaded = await loadLocalTrack(result.track);
+                registerManagedTrack(result.track.name, loaded, path);
+                loadedTrackPaths.add(path.toLowerCase());
+                if (!currentExtraTrackPaths.includes(path)) {
+                    currentExtraTrackPaths.push(path);
+                    const extraField = root?.querySelector<HTMLTextAreaElement>('[data-library] [name="extra-tracks"]');
+                    if (extraField) extraField.value = currentExtraTrackPaths.join("\n");
+                }
+                refreshTrackBar();
+                reapplyHeightResize?.();
+                dialog.close();
+            })
+            .catch(() => {
+                pickBtn.disabled = false;
+                if (dialogError) {
+                    dialogError.textContent = text("loadFailed");
+                    dialogError.hidden = false;
+                }
+            });
+    });
 }
 
 async function captureViewerSnapshot(locus: string): Promise<void> {
     if (!browser || typeof browser.toSVG !== "function") return;
-    const svgText = browser.toSVG();
+    const hiddenTracks = new Set<unknown>(managedTracks.filter((item) => !item.visible).map((item) => item.track));
+    const originalViews = browser.trackViews;
+    let svgText = "";
+    try {
+        if (originalViews) {
+            browser.trackViews = originalViews.filter((tv) => {
+                if (!ideogramVisible && (tv.track?.id === "ideogram" || tv.track?.type === "ideogram")) return false;
+                return !hiddenTracks.has(tv.track);
+            });
+        }
+        svgText = browser.toSVG();
+    } finally {
+        if (originalViews) browser.trackViews = originalViews;
+    }
     if (!svgText) return;
     const safeLocus = (locus || "view").replace(/[^a-zA-Z0-9._-]+/g, "_");
     const svgBlob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
@@ -761,10 +1043,23 @@ function dispose() {
     releaseScopedControls = undefined;
     releaseHeightResize?.();
     releaseHeightResize = undefined;
+    reapplyHeightResize = undefined;
     remoteActive = false;
     activeSessionID = undefined;
     rsidSearchAvailable = false;
+    ideogramVisible = true;
+    cytobandIndex.clear();
+    managedTracks = [];
+    loadedTrackPaths.clear();
     geneLookup.clear();
+    hideCytobandTooltip();
+    const dialog = root?.querySelector<HTMLDialogElement>("[data-add-track-dialog]");
+    if (dialog?.open) dialog.close();
+    const trackBar = root?.querySelector<HTMLElement>("[data-track-bar]");
+    if (trackBar) {
+        trackBar.innerHTML = "";
+        trackBar.hidden = true;
+    }
     const geneStatus = root?.querySelector<HTMLElement>("[data-gene-status]");
     if (geneStatus) geneStatus.hidden = true;
     const rsidStatus = root?.querySelector<HTMLElement>("[data-rsid-status]");

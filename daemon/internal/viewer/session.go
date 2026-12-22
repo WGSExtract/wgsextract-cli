@@ -541,6 +541,7 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		RootKey:            opts.Library.Key,
 		TrackFiles:         localFiles,
 		RsidIndex:          rsidIndex,
+		Reference:          refMap,
 		TrackPath:          scope,
 		ApprovedOnlineOnly: eligibleApproved,
 		CheckOnlineOnly:    opts.CheckOnlineOnly,

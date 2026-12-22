@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/viewer"
@@ -278,6 +280,29 @@ type viewerCloseRequest struct {
 type viewerRsidRequest struct {
 	ID   string `json:"id"`
 	Rsid string `json:"rsid"`
+}
+
+type viewerAddTrackRequest struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+type viewerLibraryTrackItem struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Build  string `json:"build,omitempty"`
+	Status string `json:"status"`
+}
+
+type viewerLibraryTrackGroup struct {
+	ID     string                   `json:"id"`
+	Label  string                   `json:"label"`
+	Tracks []viewerLibraryTrackItem `json:"tracks"`
+}
+
+type viewerLibraryTracksResponse struct {
+	Groups []viewerLibraryTrackGroup `json:"groups"`
 }
 
 type viewerRemoteImportRequest struct {
@@ -1337,6 +1362,299 @@ func (s *Server) handleViewerRsid(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 	writeJSON(w, http.StatusOK, viewer.LookupRsid(idx, body.Rsid, lib.ReferenceRoots))
+}
+
+func viewerTrackKindForName(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".bam"):
+		return "BAM"
+	case strings.HasSuffix(lower, ".cram"):
+		return "CRAM"
+	case strings.HasSuffix(lower, ".g.vcf.gz") || strings.HasSuffix(lower, ".g.vcf.bgz") || strings.HasSuffix(lower, ".gvcf.gz") || strings.HasSuffix(lower, ".gvcf.bgz"):
+		return "gVCF"
+	case strings.HasSuffix(lower, ".vcf.gz") || strings.HasSuffix(lower, ".vcf.bgz"):
+		return "VCF"
+	case strings.HasSuffix(lower, ".cfa") || strings.HasSuffix(lower, ".cfa.gz") || strings.HasSuffix(lower, ".cfa.bgz") || strings.HasSuffix(lower, ".bfa") || strings.HasSuffix(lower, ".bfa.gz") || strings.HasSuffix(lower, ".bfa.bgz"):
+		return "cFASTA"
+	case strings.HasSuffix(lower, ".bed") || strings.HasSuffix(lower, ".bed.gz"):
+		return "BED"
+	case strings.HasSuffix(lower, ".bedgraph") || strings.HasSuffix(lower, ".bedgraph.gz"):
+		return "bedGraph"
+	case strings.HasSuffix(lower, ".bw") || strings.HasSuffix(lower, ".bigwig"):
+		return "bigWig"
+	default:
+		return ""
+	}
+}
+
+func collectOverlayTracksInDir(dir string, seen map[string]struct{}, existing []viewerLibraryTrackItem) []viewerLibraryTrackItem {
+	if dir == "" {
+		return existing
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return existing
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		kind := viewerTrackKindForName(name)
+		if kind != "BED" && kind != "bedGraph" && kind != "bigWig" {
+			continue
+		}
+		full := filepath.Clean(filepath.Join(dir, name))
+		key := strings.ToLower(full)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		existing = append(existing, viewerLibraryTrackItem{
+			Name:   name,
+			Path:   full,
+			Kind:   kind,
+			Status: "ready",
+		})
+	}
+	return existing
+}
+
+func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !s.requireDesktopRoute(w, r, info) {
+		return
+	}
+	if herr := requireViewerLoopback(r, info.listenPort); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	if herr := s.assertCurrentWorkspaceRevisionHeader(r); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	var ignored struct{}
+	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &ignored); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+
+	libCfg, _, herr := s.resolveViewerLibraries(r.Context(), r)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+
+	ws := s.snapshotWorkspace()
+	groups := make([]viewerLibraryTrackGroup, 0)
+	seen := make(map[string]struct{})
+
+	addLibraryFiles := func(files []library.LibraryFile, extraDirs map[string]struct{}) []viewerLibraryTrackItem {
+		items := make([]viewerLibraryTrackItem, 0, len(files))
+		for _, f := range files {
+			loc := strings.TrimSpace(f.Location)
+			if loc == "" {
+				continue
+			}
+			kind := viewerTrackKindForName(f.Name)
+			if kind == "" {
+				continue
+			}
+			clean := filepath.Clean(loc)
+			key := strings.ToLower(clean)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			extraDirs[filepath.Dir(clean)] = struct{}{}
+			items = append(items, viewerLibraryTrackItem{
+				Name:   f.Name,
+				Path:   clean,
+				Kind:   kind,
+				Build:  f.Build,
+				Status: string(f.Status),
+			})
+		}
+		return items
+	}
+
+	if ws.nativeLibrary != nil {
+		var jobEpoch uint64
+		if ws.nativeJobs != nil {
+			jobEpoch = ws.nativeJobs.FinishedGeneration()
+		}
+		snap, _, err := ws.nativeLibrary.SnapshotWithStale(r.Context(), library.SnapshotOptions{
+			IncludeUnlisted: false,
+			RedactRemote:    false,
+			JobEpoch:        jobEpoch,
+		}, true)
+		if err == nil && snap != nil {
+			for _, person := range snap.People {
+				dirs := make(map[string]struct{})
+				if person.Location != "" {
+					dirs[filepath.Clean(person.Location)] = struct{}{}
+				}
+				items := addLibraryFiles(person.Files, dirs)
+				for dir := range dirs {
+					items = collectOverlayTracksInDir(dir, seen, items)
+				}
+				if len(items) == 0 {
+					continue
+				}
+				sort.Slice(items, func(i, j int) bool {
+					return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+				})
+				label := strings.TrimSpace(person.Name)
+				if label == "" {
+					label = person.ID
+				}
+				groups = append(groups, viewerLibraryTrackGroup{
+					ID:     person.ID,
+					Label:  label,
+					Tracks: items,
+				})
+			}
+			unassignedDirs := make(map[string]struct{})
+			unassigned := addLibraryFiles(snap.Unassigned, unassignedDirs)
+			for _, root := range libCfg.GenomeRoots {
+				unassigned = collectOverlayTracksInDir(root, seen, unassigned)
+			}
+			if len(unassigned) > 0 {
+				sort.Slice(unassigned, func(i, j int) bool {
+					return strings.ToLower(unassigned[i].Name) < strings.ToLower(unassigned[j].Name)
+				})
+				groups = append(groups, viewerLibraryTrackGroup{
+					ID:     "unassigned",
+					Label:  "Unassigned",
+					Tracks: unassigned,
+				})
+			}
+		}
+	}
+
+	if len(groups) == 0 {
+		for _, root := range libCfg.GenomeRoots {
+			if root == "" {
+				continue
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				continue
+			}
+			var rootItems []viewerLibraryTrackItem
+			for _, entry := range entries {
+				full := filepath.Join(root, entry.Name())
+				if entry.IsDir() {
+					subEntries, serr := os.ReadDir(full)
+					if serr != nil {
+						continue
+					}
+					var items []viewerLibraryTrackItem
+					for _, sub := range subEntries {
+						if sub.IsDir() {
+							continue
+						}
+						kind := viewerTrackKindForName(sub.Name())
+						if kind == "" {
+							continue
+						}
+						p := filepath.Clean(filepath.Join(full, sub.Name()))
+						key := strings.ToLower(p)
+						if _, dup := seen[key]; dup {
+							continue
+						}
+						seen[key] = struct{}{}
+						items = append(items, viewerLibraryTrackItem{
+							Name:   sub.Name(),
+							Path:   p,
+							Kind:   kind,
+							Status: "ready",
+						})
+					}
+					if len(items) > 0 {
+						sort.Slice(items, func(i, j int) bool {
+							return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+						})
+						groups = append(groups, viewerLibraryTrackGroup{
+							ID:     entry.Name(),
+							Label:  entry.Name(),
+							Tracks: items,
+						})
+					}
+				} else {
+					kind := viewerTrackKindForName(entry.Name())
+					if kind == "" {
+						continue
+					}
+					p := filepath.Clean(full)
+					key := strings.ToLower(p)
+					if _, dup := seen[key]; dup {
+						continue
+					}
+					seen[key] = struct{}{}
+					rootItems = append(rootItems, viewerLibraryTrackItem{
+						Name:   entry.Name(),
+						Path:   p,
+						Kind:   kind,
+						Status: "ready",
+					})
+				}
+			}
+			if len(rootItems) > 0 {
+				sort.Slice(rootItems, func(i, j int) bool {
+					return strings.ToLower(rootItems[i].Name) < strings.ToLower(rootItems[j].Name)
+				})
+				groups = append(groups, viewerLibraryTrackGroup{
+					ID:     filepath.Base(root),
+					Label:  filepath.Base(root),
+					Tracks: rootItems,
+				})
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, viewerLibraryTracksResponse{Groups: groups})
+}
+
+func (s *Server) handleViewerAddTrack(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !s.requireDesktopRoute(w, r, info) {
+		return
+	}
+	if herr := requireViewerLoopback(r, info.listenPort); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	if herr := s.assertCurrentWorkspaceRevisionHeader(r); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	var body viewerAddTrackRequest
+	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	if strings.TrimSpace(body.ID) == "" || strings.TrimSpace(body.Path) == "" || len(body.Path) > viewer.MaxPathLength {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Expected session id and local track path."}, false)
+		return
+	}
+	lib, snap, herr := s.resolveViewerLibraries(r.Context(), r)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	res, err := viewer.AddLibraryTrack(r.Context(), viewer.AddLibraryTrackOptions{
+		SessionID:       body.ID,
+		Path:            body.Path,
+		Library:         lib,
+		Files:           s.viewerFiles,
+		ExpandPath:      func(p string) string { return s.expandViewerPath(p, snap.bundleRoot) },
+		CheckOnlineOnly: s.checkPlatformOnlineOnly,
+	})
+	if err != nil {
+		writeViewerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleViewerRemoteStatus(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {

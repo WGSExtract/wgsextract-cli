@@ -12,6 +12,7 @@ export function bindScopedViewerControls(
     browser: ScopedBrowser, primary: IgvLocalTrack | undefined, controls: { locus: string; label: string; placeholder: string },
     search: (value: string) => Promise<void>, loadPrimary: () => Promise<IgvLocalTrack | undefined>, trackFailed: () => void,
     onSnapshot?: () => void,
+    onIdeogramToggle?: (visible: boolean) => void,
 ): () => void {
     let active = true;
     let toggling = false;
@@ -31,6 +32,8 @@ export function bindScopedViewerControls(
             browser.zoomOut();
         } else if (type === "genomeViewerSnapshot") {
             onSnapshot?.();
+        } else if (type === "genomeViewerIdeogram" && typeof visible === "boolean") {
+            onIdeogramToggle?.(visible);
         } else if (type === "genomeViewerViewportHeight" && typeof height === "number" && Number.isFinite(height)) {
             const views = browser.trackViews ?? [];
             const primaryView = primary ? views.find((view) => view.track === primary) : views[views.length - 1];

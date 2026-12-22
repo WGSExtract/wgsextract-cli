@@ -136,6 +136,7 @@ type fileGrant struct {
 	files           map[string]grantedFile
 	trackPath       PathAuthorizer
 	rsidIndex       *RsidIndex
+	reference       map[string]int64
 	checkOnlineOnly OnlineOnlyFunc
 }
 
@@ -146,6 +147,7 @@ type GrantOptions struct {
 	RootKey            string
 	TrackFiles         []string
 	RsidIndex          *RsidIndex
+	Reference          map[string]int64
 	TrackPath          PathAuthorizer
 	ApprovedOnlineOnly []string
 	CheckOnlineOnly    OnlineOnlyFunc
@@ -364,6 +366,13 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		fs.order = fs.order[1:]
 		delete(fs.sessions, oldest)
 	}
+	var refCopy map[string]int64
+	if len(opts.Reference) > 0 {
+		refCopy = make(map[string]int64, len(opts.Reference))
+		for k, v := range opts.Reference {
+			refCopy[k] = v
+		}
+	}
 	fs.sessions[id] = &fileGrant{
 		id:              id,
 		token:           token,
@@ -372,9 +381,107 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		files:           entries,
 		trackPath:       trackPath,
 		rsidIndex:       opts.RsidIndex,
+		reference:       refCopy,
 		checkOnlineOnly: checkOnlineOnly,
 	}
 	fs.order = append(fs.order, id)
+
+	return &GrantResult{
+		ID:      id,
+		Headers: map[string]string{strings.ToLower(TokenHeader): token},
+		URLs:    urls,
+	}, nil
+}
+
+// ReferenceFor returns a copy of the reference contig lengths recorded for a live viewer session.
+func (fs *FileStore) ReferenceFor(id, rootKey string) map[string]int64 {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.expireLocked()
+	grant := fs.sessions[id]
+	if grant == nil || (rootKey != "" && grant.rootKey != rootKey) {
+		return nil
+	}
+	if len(grant.reference) == 0 {
+		return nil
+	}
+	out := make(map[string]int64, len(grant.reference))
+	for k, v := range grant.reference {
+		out[k] = v
+	}
+	return out
+}
+
+// AddTrackFiles grants additional local track files onto an existing live viewer session.
+func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trackFiles []string) (*GrantResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fs.mu.Lock()
+	fs.expireLocked()
+	grant := fs.sessions[id]
+	if grant == nil || (rootKey != "" && grant.rootKey != rootKey) {
+		fs.mu.Unlock()
+		return nil, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	token := grant.token
+	trackPath := grant.trackPath
+	checkOnlineOnly := grant.checkOnlineOnly
+	fs.mu.Unlock()
+
+	if trackPath == nil {
+		trackPath = LocalViewerPath
+	}
+	if checkOnlineOnly == nil {
+		checkOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+
+	seen := make(map[string]struct{}, len(trackFiles))
+	entries := make(map[string]grantedFile, len(trackFiles))
+	urls := make(map[string]string, len(trackFiles))
+	for _, f := range trackFiles {
+		if f == "" {
+			continue
+		}
+		if _, dup := seen[f]; dup {
+			continue
+		}
+		seen[f] = struct{}{}
+		vf, err := openLocalViewerFile(ctx, f, trackPath, true, false, checkOnlineOnly)
+		if err != nil {
+			return nil, mapViewerOpenError(err, f)
+		}
+		_ = vf.Close()
+
+		fileID, rerr := randomBase64URL(24)
+		if rerr != nil {
+			return nil, rerr
+		}
+		entries[fileID] = grantedFile{
+			path:      f,
+			dev:       vf.meta.Dev,
+			ino:       vf.meta.Ino,
+			size:      vf.meta.Size,
+			mtimeNs:   vf.meta.MtimeNs,
+			ctimeNs:   vf.meta.CtimeNs,
+			reference: false,
+			rootID:    vf.rootID,
+			hasRootID: vf.hasRootID,
+		}
+		urls[f] = "/viewer-data/" + id + "/" + fileID
+	}
+
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.expireLocked()
+	grant = fs.sessions[id]
+	if grant == nil || (rootKey != "" && grant.rootKey != rootKey) {
+		return nil, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	for fileID, entry := range entries {
+		grant.files[fileID] = entry
+	}
+	grant.touched = fs.now()
 
 	return &GrantResult{
 		ID:      id,

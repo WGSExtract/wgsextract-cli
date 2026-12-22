@@ -3,11 +3,13 @@ package viewer
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
@@ -75,6 +77,10 @@ func supplementalTracksWithReference(
 		lower := strings.ToLower(name)
 		var format string
 		switch {
+		case strings.HasSuffix(lower, ".bam"):
+			format = "bam"
+		case strings.HasSuffix(lower, ".cram"):
+			format = "cram"
 		case bigWigExtRe.MatchString(lower):
 			format = "bigwig"
 		case bedExtRe.MatchString(lower):
@@ -99,7 +105,36 @@ func supplementalTracksWithReference(
 
 		var indexVF *verifiedFile
 		var gziVF *verifiedFile
-		if format == "cfasta" || format == "bfa" {
+		if format == "bam" || format == "cram" {
+			var candidates []string
+			if format == "bam" {
+				stem := file[:len(file)-4]
+				candidates = []string{file + ".bai", stem + ".bai", file + ".csi"}
+			} else {
+				stem := file[:len(file)-5]
+				candidates = []string{file + ".crai", stem + ".crai"}
+			}
+			for _, candidate := range candidates {
+				ivf, ierr := openLocalViewerFile(ctx, candidate, nil, false, false, checkOnlineOnly)
+				if ierr == nil {
+					indexVF = ivf
+					break
+				}
+				if errors.Is(ierr, confined.ErrOnlineOnly) {
+					_ = dataVF.Close()
+					return nil, &FileError{Code: "trackOnlineOnly", FileName: filepath.Base(candidate)}
+				}
+				if IsMissingViewerPath(ierr) {
+					continue
+				}
+				_ = dataVF.Close()
+				return nil, ierr
+			}
+			if indexVF == nil {
+				_ = dataVF.Close()
+				return nil, &FileError{Code: "indexMissing", FileName: name}
+			}
+		} else if format == "cfasta" || format == "bfa" {
 			if format == "cfasta" {
 				ivf, ierr := openLocalViewerFile(ctx, file+".fai", nil, false, false, checkOnlineOnly)
 				if ierr != nil {
@@ -167,7 +202,7 @@ func supplementalTracksWithReference(
 			gziCanonical = gziVF.canonical
 		}
 		var verr error
-		if format != "vcf" && format != "cfasta" && format != "bfa" {
+		if format != "bam" && format != "cram" && format != "vcf" && format != "cfasta" && format != "bfa" {
 			verr = ValidateViewerTrackHandles(dataVF.file, dataVF.meta.Size, format, idxFile, idxSize, reference)
 		}
 		_ = dataVF.Close()
@@ -187,6 +222,8 @@ func supplementalTracksWithReference(
 
 		trackType := "wig"
 		switch format {
+		case "bam", "cram":
+			trackType = "alignment"
 		case "bed":
 			trackType = "annotation"
 		case "vcf":
@@ -213,4 +250,86 @@ func supplementalTracksWithReference(
 		tracks = append(tracks, tr)
 	}
 	return tracks, nil
+}
+
+// AddLibraryTrackOptions configures AddLibraryTrack for appending a track to an open session.
+type AddLibraryTrackOptions struct {
+	SessionID       string
+	Path            string
+	Library         LibraryConfig
+	Files           *FileStore
+	ExpandPath      func(string) string
+	CheckOnlineOnly OnlineOnlyFunc
+}
+
+// AddTrackResult is returned by POST /api/viewer/add-track.
+type AddTrackResult struct {
+	Track    *Track `json:"track,omitempty"`
+	Problem  string `json:"problem,omitempty"`
+	FileName string `json:"fileName,omitempty"`
+}
+
+// AddLibraryTrack validates and grants one local library track onto an existing viewer session.
+func AddLibraryTrack(ctx context.Context, opts AddLibraryTrackOptions) (AddTrackResult, error) {
+	if pathHasDotDot(opts.Path) {
+		return AddTrackResult{}, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+	}
+	expanded := opts.Path
+	if opts.ExpandPath != nil {
+		expanded = opts.ExpandPath(opts.Path)
+	}
+	if _, err := GuardedViewerPath(expanded, opts.Library.GenomeRoots); err != nil {
+		if IsMissingViewerPath(err) {
+			return AddTrackResult{Problem: "trackMissing", FileName: filepath.Base(expanded)}, nil
+		}
+		return AddTrackResult{}, err
+	}
+	refMap := opts.Files.ReferenceFor(opts.SessionID, opts.Library.Key)
+	optionalOnlineCheck := memoizeOnlineOnlyChecker(opts.CheckOnlineOnly)
+	resolved, err := supplementalTracksWithReference(ctx, []string{expanded}, refMap, nil, optionalOnlineCheck)
+	if err != nil {
+		var fe *FileError
+		if errors.As(err, &fe) {
+			return AddTrackResult{Problem: fe.Code, FileName: fe.FileName}, nil
+		}
+		return AddTrackResult{}, err
+	}
+	if len(resolved) == 0 {
+		return AddTrackResult{Problem: "trackUnsupported", FileName: filepath.Base(expanded)}, nil
+	}
+	tr := resolved[0]
+	localFiles := []string{tr.URL}
+	if tr.IndexURL != "" {
+		localFiles = append(localFiles, tr.IndexURL)
+	}
+	if tr.CompressedIndexURL != "" {
+		localFiles = append(localFiles, tr.CompressedIndexURL)
+	}
+	grant, err := opts.Files.AddTrackFiles(ctx, opts.SessionID, opts.Library.Key, localFiles)
+	if err != nil {
+		return AddTrackResult{}, err
+	}
+	u := grant.URLs[tr.URL]
+	if tr.Type == "cfasta" {
+		u = strings.Replace(u, "/viewer-data/", "/viewer-cfasta/", 1)
+	}
+	var idxU, gziU string
+	if tr.IndexURL != "" {
+		idxU = grant.URLs[tr.IndexURL]
+	}
+	if tr.CompressedIndexURL != "" {
+		gziU = grant.URLs[tr.CompressedIndexURL]
+	}
+	out := Track{
+		Name:               tr.Name,
+		Type:               tr.Type,
+		Format:             tr.Format,
+		URL:                u,
+		IndexURL:           idxU,
+		CompressedIndexURL: gziU,
+		Headers:            grant.Headers,
+		Indexed:            tr.Indexed,
+		ReferenceLengths:   tr.ReferenceLengths,
+	}
+	return AddTrackResult{Track: &out}, nil
 }
