@@ -699,7 +699,7 @@ func New(cfg Config) (*Server, error) {
 			} else {
 				allowed := []string{}
 				if cfg.PreflightAllowed != nil {
-					allowed = append([]string(nil), cfg.PreflightAllowed...)
+					allowed = cloneAllowedRoots(cfg.PreflightAllowed)
 				}
 				var mcpConfigPath string
 				var mcpWorkspaceDir string

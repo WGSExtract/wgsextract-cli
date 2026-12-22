@@ -578,11 +578,13 @@ def _vep_tools(args: argparse.Namespace, *, download: bool) -> list[str]:
 
 
 def _phase_tools(args: argparse.Namespace) -> list[str]:
-    """Without --phaser, WhatsHap unless LongPhase is installed (which it
-    uses for long reads): as ``call phase`` chooses."""
+    """Without --phaser, WhatsHap unless a usable LongPhase is installed (which
+    it uses for long reads): as ``call phase`` chooses."""
     from wgsextract_cli.core.dependencies import get_tool_path
 
-    if getattr(args, "phaser", None) or get_tool_path("longphase"):
+    if getattr(args, "phaser", None):
+        return []
+    if get_tool_path("longphase") and not tool_unsupported_reason("longphase"):
         return []
     return ["whatshap"]
 

@@ -15,9 +15,9 @@ import (
 func TestSubmitBatchShutdownRollbackCompletesBeforeHistoryClose(t *testing.T) {
 	t.Parallel()
 	stateDir := t.TempDir()
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -94,9 +94,9 @@ func TestSubmitBatchShutdownRollbackCompletesBeforeHistoryClose(t *testing.T) {
 	}
 
 	// Reopen the exact same jobs directory and confirm restart recovery finds ZERO jobs (no interrupted zombies).
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("reopen NewManager: %v", err)
 	}

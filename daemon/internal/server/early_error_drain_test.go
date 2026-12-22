@@ -64,10 +64,10 @@ func newTestCLIOnlyEstimateServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	tmp := t.TempDir()
 	allowed := filepath.Join(tmp, "allowed")
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(tmp, "jobs"),
 		Allowed: []string{allowed},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

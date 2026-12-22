@@ -105,11 +105,11 @@ func TestNextSettingsParityAndWorkingCopiesRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobsDir := filepath.Join(tmp, "jobs")
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:    jobsDir,
 		ConfigPath: cfgPath,
 		Allowed:    []string{tmp},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

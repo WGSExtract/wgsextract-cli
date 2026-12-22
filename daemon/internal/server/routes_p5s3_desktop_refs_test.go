@@ -585,12 +585,12 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:           filepath.Join(tmp, "jobs"),
 		Allowed:           []string{workspace},
 		Spawner:           spawner,
 		ServerActivityDir: filepath.Join(tmp, "activity"),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

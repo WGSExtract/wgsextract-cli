@@ -54,11 +54,11 @@ func TestMCPLookupsRefuseCloudPlaceholdersWithoutOpening(t *testing.T) {
 		onRun: func() { lookupCalls.Add(1) },
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{allowedDir},
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -176,13 +176,13 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 	}
 
 	cardTrue := true
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{allowedDir},
 		Card:           &cardTrue,
 		Spawner:        spawner,
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

@@ -1,5 +1,6 @@
 """The known Linux ARM64 LongPhase package must fail before parsing options."""
 
+import argparse
 import json
 import platform
 import sys
@@ -10,7 +11,12 @@ from typing import cast
 import pytest
 
 from wgsextract_cli.commands.call import phasing
-from wgsextract_cli.core import dependencies, native_support, pixi_tools
+from wgsextract_cli.core import (
+    dependencies,
+    native_support,
+    optional_tools,
+    pixi_tools,
+)
 from wgsextract_cli.core.dependency_checks import get_tool_version, verify_dependencies
 from wgsextract_cli.core.errors import WGSExtractError
 
@@ -73,6 +79,21 @@ def test_2971_broken_longphase_does_not_skip_whatshap_preflight(
 
     phasing.require_a_phaser(None)
     assert checked == ["whatshap"]
+
+
+@pytest.mark.parametrize(
+    ("build", "phasers"), [("h02b7777_0", ["whatshap"]), ("h02b7777_1", [])]
+)
+def test_2971_tool_needs_match_the_default_phaser_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str, phasers: list[str]
+) -> None:
+    executable = install_longphase(tmp_path, "2.1.1", build)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda _tool: str(executable))
+
+    args = argparse.Namespace(phaser=None)
+    assert optional_tools.command_tools("call phase", args, (), ()) == phasers
 
 
 @pytest.mark.parametrize(

@@ -20,7 +20,7 @@ import (
 func newInterleavingManager(t *testing.T, spawner WorkerSpawner, maxJobs int) *Manager {
 	t.Helper()
 	tmp := t.TempDir()
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir:           filepath.Join(tmp, "jobs"),
 		MaxJobs:           maxJobs,
 		Spawner:           spawner,
@@ -28,7 +28,7 @@ func newInterleavingManager(t *testing.T, spawner WorkerSpawner, maxJobs int) *M
 		KillGrace:         200 * time.Millisecond,
 		DesktopDataDir:    filepath.Join(tmp, "desktop-data"),
 		ServerActivityDir: filepath.Join(tmp, "server-activity"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

@@ -10,7 +10,7 @@ import (
 
 func newGlobalRemovalTestManager(t *testing.T) *Manager {
 	t.Helper()
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: t.TempDir(),
 		Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
 			return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, _ io.Reader, stdout io.Writer, _ io.Writer, _ <-chan struct{}) (int, string) {
@@ -18,7 +18,7 @@ func newGlobalRemovalTestManager(t *testing.T) *Manager {
 				return 0, ""
 			})
 		}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

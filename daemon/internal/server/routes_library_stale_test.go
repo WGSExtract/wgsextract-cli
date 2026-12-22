@@ -383,10 +383,10 @@ func TestFailedWorkspaceMoveRestoresLibraryWhenJobsReopenFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	jobMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	jobMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{libRoot},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("jobs.NewManager: %v", err)
 	}

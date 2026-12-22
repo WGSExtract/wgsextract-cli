@@ -221,13 +221,13 @@ def _expire_captures(capture, blocked, *timeouts):
             "printf '%s\\n' '#----#' 'Versions:' '  ensembl-vep : 113.0'",
             "ensembl-vep : 113.0",
         ),
-        ("sniffles", "sys.exit(1)", "exit 1", "Available"),
+        ("sniffles", "sys.exit(1)", "exit 1", "Unknown"),
         (
             "pbsv",
             'if args: sys.exit(2)\nprint("Usage: pbsv <tool>"); print("Tools: discover call")',
             'if [ "$#" -gt 0 ]; then exit 2; fi\n'
             "printf '%s\\n' 'Usage: pbsv <tool>' 'Tools: discover call'",
-            "Available",
+            "Unknown",
         ),
     ],
 )
@@ -244,6 +244,82 @@ def test_version_probe_reads_each_tools_way_of_reporting(
         assert get_tool_version(tool, full_banner=True) == (
             "bcftools 1.21\nUsing htslib 1.21"
         )
+
+
+# Fleet captures and documented formats retain their provenance in the fixture.
+_BANNER_CASES = json.loads(
+    (Path(__file__).parent / "fixtures" / "tool_version_banners.json").read_text()
+)
+
+
+@pytest.mark.parametrize(
+    "case",
+    _BANNER_CASES,
+    ids=[f"{case['tool']}-{i}" for i, case in enumerate(_BANNER_CASES)],
+)
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_2969_catalogue_version_banners(host, monkeypatch, case, stream):
+    tool = case["tool"]
+    lines = tuple(case["output"].splitlines())
+    executable = _echo_tool(
+        host,
+        tool,
+        out=lines if stream == "stdout" else (),
+        err=lines if stream == "stderr" else (),
+    )
+    # Exercise probe parsing even for tools whose real binaries cannot run here.
+    monkeypatch.setattr(dependency_checks, "get_tool_path", lambda name: executable)
+    monkeypatch.setattr(dependency_checks, "tool_unsupported_reason", lambda name: None)
+
+    assert get_tool_version(tool) == case["expected"], case["source"]
+
+
+@pytest.mark.parametrize("tool", ["samtools", "fastp"])
+def test_2969_unknown_version_is_not_a_manifest_version(host, tool):
+    from wgsextract_cli.core.tool_versions import tool_version
+
+    _echo_tool(host, tool, out=("Preparing cache",))
+
+    assert tool_version(tool) is None
+
+
+def test_2969_unknown_version_is_hidden_in_text_but_available_in_json(
+    host,
+    _shared_mandatory_bin,
+    reuse_tool_versions,
+):
+    _mandatory_tools(host, without=("samtools",), shared_bin=_shared_mandatory_bin)
+    _echo_tool(host, "samtools", out=("Preparing cache",))
+    _echo_tool(host, "fastp", out=("Preparing cache",))
+
+    result = api.tools.list(api.ToolsListParams())
+
+    assert "(Unknown)" not in result.text
+    for name in ("samtools", "fastp"):
+        row = next(row for row in result.details["tools"] if row["name"] == name)
+        assert row["version"] == "Unknown"
+        assert row["status"] == "installed"
+        assert row["path"]
+
+
+@pytest.mark.parametrize(
+    "banner, expected", [("vep 0.5.0", "0.5.0"), ("vep 0.6.0", "0.6.0")]
+)
+def test_2969_journal_version_tracks_vep_not_its_dependency(host, banner, expected):
+    from wgsextract_cli.core.tool_versions import tool_version
+
+    _echo_tool(host, "vep-rs", out=("libfoo 2.3", banner))
+
+    assert tool_version("vep-rs") == expected
+
+
+def test_2969_unknown_version_does_not_add_probes(host, tmp_path):
+    log = tmp_path / "probe-runs.log"
+    _tool(host, "spectre", _logging_runs(log) + 'err("Preparing cache")')
+
+    assert get_tool_version("spectre") == "Unknown"
+    assert get_tool_version("spectre") == "Unknown"
+    assert _runs(log) == 1
 
 
 def test_version_probe_without_the_tool(host):
@@ -369,7 +445,7 @@ def test_not_found_in_help_text_is_no_error(host):
         code=1,
     )
 
-    assert get_tool_version("fastp") == "Available"
+    assert get_tool_version("fastp") == "Unknown"
 
 
 def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, monkeypatch):
@@ -1072,3 +1148,49 @@ def test_cli8_persistent_version_cache_invalidates_on_default_pixi_env_tool_upda
     clear_tool_caches()
     assert get_tool_version("samtools") == "samtools 1.25"
     assert _runs(log) == 4
+
+
+def test_2969_debug_dependency_info_hides_unknown(host, caplog):
+    executable = _echo_tool(host, "fastp", out=("Preparing cache",))
+    with caplog.at_level(logging.DEBUG):
+        dependency_checks.log_dependency_info(["fastp"])
+    assert (
+        f"Dependency: fastp -> {executable} (version not reported)" in caplog.messages
+    )
+
+
+def test_2969_fastvep_gate_explains_unreported_version(host):
+    from wgsextract_cli.core.acmg_data import fastvep_version
+
+    _echo_tool(host, "fastvep", out=("Preparing cache",))
+    with pytest.raises(WGSExtractError) as error:
+        fastvep_version()
+    assert str(error.value) == (
+        "fastVEP 0.5 is needed (found: version not reported); its "
+        "classifier and messages are what WGS Extract was validated with."
+    )
+
+
+@pytest.mark.parametrize("unknown", ["bonefish", "samtools"])
+def test_2969_bonefish_gate_explains_unreported_version(host, unknown):
+    from wgsextract_cli.commands.alignment.bonefish import verify_bonefish
+    from wgsextract_cli.core.dependency_checks import INSTALL_HINTS
+    from wgsextract_cli.core.utils import UsageError
+
+    for tool, version in (("bonefish", "0.5.2"), ("samtools", "1.25")):
+        _echo_tool(
+            host,
+            tool,
+            out=("Preparing cache" if tool == unknown else f"{tool} {version}",),
+        )
+    with pytest.raises(UsageError) as error:
+        verify_bonefish()
+    expected = (
+        "bonefish 0.5.2 or later is required to preserve modification tags "
+        "on full-length records (found version not reported). "
+        + INSTALL_HINTS["bonefish"]
+        if unknown == "bonefish"
+        else "bonefish requires samtools 1.13 or later to read tagged FASTQ. "
+        "Update the samtools on PATH (found version not reported)."
+    )
+    assert str(error.value) == expected
