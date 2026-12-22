@@ -190,6 +190,7 @@ UNAVAILABLE_WHY = {
     "verifybamid2": _BIOCONDA_ONLY,
     "somalier": _BIOCONDA_ONLY,
     "delly": _BIOCONDA_ONLY,
+    "vep": _BIOCONDA_ONLY,
     "cnvpytor": _NEEDS_PYSAM,
     "spectre": _NEEDS_PYSAM,
     "mosdepth": _BIOCONDA_ONLY,
