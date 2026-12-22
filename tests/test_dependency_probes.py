@@ -246,76 +246,71 @@ def test_version_probe_reads_each_tools_way_of_reporting(
         )
 
 
-@pytest.mark.parametrize(
-    ("tool", "out", "err", "expected"),
-    [
-        (
-            "spectre",
-            (),
-            (
-                "Matplotlib is building the font cache; this may take a moment.",
-                "spectre::2026-12-22 09:51:37,585::INFO::spectre.spectre>  Spectre input: version",
-                "spectre::2026-12-22 09:51:37,585::INFO::spectre.spectre>  Spectre version: 0.2.1",
-            ),
-            "Spectre version: 0.2.1",
-        ),
-        ("spectre", (), ("Building cache for 12 fonts",), "Unknown"),
-        ("cnvpytor", ("usage: cnvpytor [-h] [-version]",), (), "Unknown"),
-        ("samtools", ("Preparing cache", "samtools 1.25"), (), "samtools 1.25"),
-        ("samtools", ("samtools 1.25",), ("Preparing cache",), "samtools 1.25"),
-        ("fastp", (), ("Preparing cache", "fastp 1.4.0"), "fastp 1.4.0"),
-        ("bwa-mem2", ("Preparing cache", "2.3"), (), "2.3"),
-        (
-            "LongTR",
-            ("LongTR version 638942f-dirty",),
-            (),
-            "LongTR version 638942f-dirty",
-        ),
-        (
-            "java",
-            (),
-            ('openjdk version "25.0.1" 2025-10-21',),
-            'openjdk version "25.0.1" 2025-10-21',
-        ),
-        ("vep", ("ensembl-vep : 116.3",), (), "ensembl-vep : 116.3"),
-        ("granite", ("granite (0.5.0)",), (), "granite (0.5.0)"),
-        ("plink2", ("PLINK v2.0.0-b.1.4 64-bit",), (), "PLINK v2.0.0-b.1.4 64-bit"),
-        (
-            "run-t1k",
-            ("T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",),
-            (),
-            "T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",
-        ),
-        (
-            "ExpansionHunter",
-            (),
-            ("2026-12-22T09:51:43,[Starting ExpansionHunter v5.0.0]",),
-            "ExpansionHunter v5.0.0]",
-        ),
-        ("tabix", ("tabix (htslib) 1.25",), (), "tabix (htslib) 1.25"),
-    ],
+# Fleet captures and documented formats retain their provenance in the fixture.
+_BANNER_CASES = json.loads(
+    (Path(__file__).parent / "fixtures" / "tool_version_banners.json").read_text()
 )
-def test_2969_version_probe_selects_version_not_startup_chatter(
-    host, tool, out, err, expected
+
+
+@pytest.mark.parametrize(
+    "case",
+    _BANNER_CASES,
+    ids=[f"{case['tool']}-{i}" for i, case in enumerate(_BANNER_CASES)],
+)
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_2969_catalogue_version_banners(host, monkeypatch, case, stream):
+    tool = case["tool"]
+    lines = tuple(case["output"].splitlines())
+    executable = _echo_tool(
+        host,
+        tool,
+        out=lines if stream == "stdout" else (),
+        err=lines if stream == "stderr" else (),
+    )
+    # Exercise probe parsing even for tools whose real binaries cannot run here.
+    monkeypatch.setattr(dependency_checks, "get_tool_path", lambda name: executable)
+    monkeypatch.setattr(dependency_checks, "tool_unsupported_reason", lambda name: None)
+
+    assert get_tool_version(tool) == case["expected"], case["source"]
+
+
+@pytest.mark.parametrize("tool", ["samtools", "fastp"])
+def test_2969_unknown_version_is_not_a_manifest_version(host, tool):
+    from wgsextract_cli.core.tool_versions import tool_version
+
+    _echo_tool(host, tool, out=("Preparing cache",))
+
+    assert tool_version(tool) is None
+
+
+def test_2969_unknown_version_is_hidden_in_text_but_available_in_json(
+    host,
+    _shared_mandatory_bin,
+    reuse_tool_versions,
 ):
-    _echo_tool(host, tool, out=out, err=err)
+    _mandatory_tools(host, without=("samtools",), shared_bin=_shared_mandatory_bin)
+    _echo_tool(host, "samtools", out=("Preparing cache",))
+    _echo_tool(host, "fastp", out=("Preparing cache",))
 
-    assert get_tool_version(tool) == expected
+    result = api.tools.list(api.ToolsListParams())
+
+    assert "(Unknown)" not in result.text
+    for name in ("samtools", "fastp"):
+        row = next(row for row in result.details["tools"] if row["name"] == name)
+        assert row["version"] == "Unknown"
+        assert row["status"] == "installed"
+        assert row["path"]
 
 
 @pytest.mark.parametrize(
-    "banner",
-    [
-        "The Genome Analysis Toolkit (GATK) v4.6.2.0",
-        "The Genome Analysis Toolkit v4.6.2.0",
-        "rgatk 0.1.0",
-    ],
+    "banner, expected", [("vep 0.5.0", "0.5.0"), ("vep 0.6.0", "0.6.0")]
 )
-def test_2969_gatk_version_banners(host, monkeypatch, banner):
-    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    _echo_tool(host, "gatk", out=("Preparing runtime", banner))
+def test_2969_journal_version_tracks_vep_not_its_dependency(host, banner, expected):
+    from wgsextract_cli.core.tool_versions import tool_version
 
-    assert get_tool_version("gatk") == banner
+    _echo_tool(host, "vep-rs", out=("libfoo 2.3", banner))
+
+    assert tool_version("vep-rs") == expected
 
 
 def test_2969_unknown_version_does_not_add_probes(host, tmp_path):
