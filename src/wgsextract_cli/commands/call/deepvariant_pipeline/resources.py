@@ -159,14 +159,18 @@ def _host_requirement(
         else calling_hours(caller, called or int(GENOME_BASES), threads)
     )
     capacity = None
+    docker_limited = False
     if engine is not None:
-        capacity = min(engine, alignment_memory.total_memory())
+        host_capacity = alignment_memory.total_memory()
+        capacity = min(engine, host_capacity)
+        docker_limited = engine < host_capacity
     least = next(
         (r.estimated_bytes for r in floor.resources if r.resource == "memory"), None
     ) if floor else None  # fmt: skip
     return HostRequirement(
         "DeepVariant", tuple(disk), memory, threads, hours,
         memory_floor=least, memory_capacity=capacity,
+        memory_capacity_source="Docker" if docker_limited else None,
     )  # fmt: skip
 
 
