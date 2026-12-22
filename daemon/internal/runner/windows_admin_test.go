@@ -399,6 +399,7 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 		streamPath := filepath.Join(dir, "stdout.txt")
 		script := strings.Join([]string{
 			"$ErrorActionPreference = 'Stop'",
+			"[Console]::OutputEncoding = [System.Text.Encoding]::ASCII",
 			helpers,
 			"$fileEncoding = [System.Text.UTF8Encoding]::new($false)",
 			"$decoder = $fileEncoding.GetDecoder()",
@@ -439,6 +440,7 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 		streamPath := filepath.Join(dir, "stdout-standalone.txt")
 		script := strings.Join([]string{
 			"$ErrorActionPreference = 'Stop'",
+			"[Console]::OutputEncoding = [System.Text.Encoding]::ASCII",
 			helpers,
 			"$fileEncoding = [System.Text.UTF8Encoding]::new($false)",
 			"$decoder = $fileEncoding.GetDecoder()",
