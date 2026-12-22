@@ -889,13 +889,15 @@ def test_a_release_that_writes_outside_its_folder_is_refused(
 
 
 def test_2682_parallel_check_all_dependencies_preserves_order_and_emits_progress(
-    host, tmp_path
+    host, tmp_path, monkeypatch
 ):
     """Parallel tool probes preserve exact deterministic order even when later
     tools complete first, and emit structured progress updates."""
     from wgsextract_cli.core import dependency_checks, execution_context
     from wgsextract_cli.core.operation_signals import ProgressEvent
 
+    # Model parallel admission even when the test itself has a one-core lease.
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
     mandatory = ["samtools", "bcftools", "bwa"]
     optional = ["minimap2", "fastp", "fastqc", "delly"]
     all_probed = [*mandatory, *optional]
