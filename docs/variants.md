@@ -378,7 +378,7 @@ Extract `pharmcat-pipeline-<version>.tar.gz`
 from [PharmCAT releases](https://github.com/PharmGKB/PharmCAT/releases) into
 `<reference library>/pharmcat` or `pharmcat_directory`; PharmCAT is not on
 conda. `pixi install -e pharmcat` supplies Python/Java/bcftools on macOS,
-Linux and Windows. Input must be GRCh38; gVCFs work. CYP2D6/HLA need reads,
+Linux (x64 and ARM64) and Windows x64. Input must be GRCh38; gVCFs work. CYP2D6/HLA need reads,
 not a VCF: give `health cyp2d6`'s `<stem>.cyp2d6.pharmcat.tsv` and `health hla`'s
 `<stem>.hla.pharmcat.tsv` via repeatable `--outside-call`. They merge into
 `<stem>.outside.tsv`, also picked up on later runs.
@@ -440,6 +440,7 @@ It is not a diagnosis.
 `health cyp2d6` (Cyrius), `health hla` (T1K) and `health repeats`
 (ExpansionHunter) need indexed whole-genome BAM/CRAM (~30x).
 Install `cyrius`, `t1k` or `expansionhunter` explicitly on Linux/macOS.
+Cyrius 1.1.1 also runs natively on Linux ARM64.
 Cyrius is PolyForm Strict: noncommercial only, no distribution/modification;
 it is not bundled. If its index is missing, `health hla --download` explicitly
 allows T1K to download IPD-IMGT/HLA data and build the index at

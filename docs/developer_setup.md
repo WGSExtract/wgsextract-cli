@@ -72,11 +72,11 @@ You may also run a whole command inside its installed environment.
 | Environment | Used for |
 | :--- | :--- |
 | `default` | Standard commands |
-| `pacbio` | pbmm2, pbsv, Sniffles; `pixi run -e pacbio wgsextract call sv --pacbio` |
+| `pacbio` | pbmm2/pbsv on Linux x64; Sniffles on Linux (x64/ARM64) and macOS; `pixi run -e pacbio wgsextract call sv --pacbio` |
 | `vep-rs` | Default `annotate vep` / `data get vep`, all platforms; [engines](vep-engines.md) |
 | `vep` | `annotate vep --engine ensembl`, not native Windows |
 | `cyrius`, `smn`, `t1k`, `expansionhunter`, `longtr`, `strkit` | CYP2D6, SMN, HLA and repeat typing, Linux/macOS; [requirements/licences](variants.md#pharmacogenomics-and-repeat-typing) |
-| `pharmcat` | PharmCAT Python/Java/bcftools runtime |
+| `pharmcat` | PharmCAT Python/Java/bcftools runtime, including Linux ARM64 |
 | `modkit` | Methylation pileup, Linux/macOS |
 | `verifybamid2` | Contamination QC, Linux/macOS |
 | `parquet` | pyarrow for `--format parquet`, e.g. `pixi run -e parquet wgsextract vcf export ... --format parquet`; no Windows ARM64; [details](parquet.md) |
@@ -319,6 +319,12 @@ Former top-level settings, including `dev_download_cache` and
 
 `wgsextract dev fake-data` generates BAM/CRAM/VCF/FASTQ for tests and reports;
 see [the command reference](https://wgsextract.github.io/wgsextract-cli/commands/dev-fake-data.html).
+The default scaled reference is repetitive: aligning its FASTQ reads can give
+MAPQ 0 and no variant calls, so it is not suitable for validating an
+align-then-call round trip. For a small round-trip test, use
+`tests.htslib_helpers.snp_sample`, which supplies a unique 3 kb reference,
+a BAM/CRAM sample and exact SNP truth. Extract FASTQ from its BAM before
+aligning, and keep caller filters unchanged.
 
 ### Filesystem paths
 

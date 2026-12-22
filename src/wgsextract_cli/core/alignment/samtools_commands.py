@@ -144,7 +144,7 @@ def estimated_sort_spills(
     return min(batches, _SORT_MAX_SPILLS) if consolidates else batches * workers
 
 
-def _sort_consolidates() -> bool:
+def samtools_sort_consolidates() -> bool:
     from wgsextract_cli.core.dependency_checks import get_tool_version
 
     match = re.match(r"samtools\s+(\d+)\.(\d+)", get_tool_version("samtools") or "")
@@ -164,7 +164,7 @@ def samtools_sort_resources(
         return threads, memory
     budget = limit - _FD_HEADROOM
     if decoded_bytes is None:
-        if budget >= _SORT_MAX_SPILLS and _sort_consolidates():
+        if budget >= _SORT_MAX_SPILLS and samtools_sort_consolidates():
             return threads, memory
         if budget < _SORT_MAX_SPILLS:
             raise SamtoolsSortLimitError(
@@ -192,7 +192,7 @@ def samtools_sort_resources(
     spills = estimated_sort_spills(decoded_bytes, count, per_thread, consolidates=False)
     if budget >= 0 and spills <= budget:
         return threads, memory
-    consolidates = _sort_consolidates()
+    consolidates = samtools_sort_consolidates()
     spills = estimated_sort_spills(
         decoded_bytes, count, per_thread, consolidates=consolidates
     )

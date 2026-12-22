@@ -105,7 +105,26 @@ def test_1741_slow_response_survives_socket_polling(cancellable_socket_mode):
         assert _read(server.url_for("file.bin"), threading.Event()) == b"fixture"
 
 
-def test_1741_checksum_request_deadline_stops_a_trickling_body():
+@pytest.mark.parametrize("connection_delay", [0, 0.4])
+def test_1741_checksum_request_deadline_stops_a_trickling_body(
+    monkeypatch, connection_delay
+):
+    resolve = socket.getaddrinfo
+
+    def delayed_resolve(*args, **kwargs):
+        time.sleep(connection_delay)
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", delayed_resolve)
+    monotonic = time.monotonic
+    body_started = None
+
+    def body_clock():
+        # Connection/resolver startup is not the phase under test. Start the
+        # unchanged 0.3 s budget only after the client reads the first body byte.
+        return 0.0 if body_started is None else monotonic() - body_started
+
+    monkeypatch.setattr(time, "monotonic", body_clock)
     stop = threading.Event()
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -114,15 +133,25 @@ def test_1741_checksum_request_deadline_stops_a_trickling_body():
         url = f"http://127.0.0.1:{listener.getsockname()[1]}/CHECKSUMS"
 
         def serve() -> None:
-            peer, _ = listener.accept()
-            with peer, suppress(BrokenPipeError, ConnectionResetError):
-                peer.settimeout(4)
-                peer.recv(4096)
-                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n")
-                for _ in range(20):
-                    if stop.wait(0.05):
-                        break
-                    peer.sendall(b"x")
+            # Close even if accept times out, so a late client cannot connect
+            # to an unattended listener while its body clock is still frozen.
+            with listener:
+                peer, _ = listener.accept()
+                with peer, suppress(BrokenPipeError, ConnectionResetError):
+                    peer.settimeout(4)
+                    peer.recv(4096)
+                    peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")
+                    send_deadline = monotonic() + 4
+                    while not stop.wait(0.05):
+                        # A late first read must still see a trickling body, but
+                        # a broken client deadline must not leave this loop alive.
+                        remaining = send_deadline - monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError(
+                                "Trickling server exceeded its send limit"
+                            )
+                        peer.settimeout(remaining)
+                        peer.sendall(b"x")
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             server = pool.submit(serve)
@@ -131,7 +160,11 @@ def test_1741_checksum_request_deadline_stops_a_trickling_body():
                     pytest.raises(TimeoutError),
                     http_response(url, timeout=4, total_timeout=0.3) as response,
                 ):
+                    assert response.read(1) == b"x"
+                    body_started = monotonic()
                     response.read()
+                    pytest.fail("The total deadline did not interrupt the body read")
+                assert body_started is not None
             finally:
                 stop.set()
                 server.result(timeout=5)

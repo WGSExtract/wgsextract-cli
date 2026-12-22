@@ -390,13 +390,16 @@ def environment_lines() -> list[str]:
 
 def tool_versions(extra: Iterable[str] = ()) -> dict[str, str]:
     """Versions of the mandatory tools and ``extra`` (those a run used)."""
+    from wgsextract_cli.core.dependencies import get_tool_path
     from wgsextract_cli.core.tool_catalog import required_dependency_tools
     from wgsextract_cli.core.tool_versions import tool_version
 
     versions: dict[str, str] = {}
     for tool in dict.fromkeys([*required_dependency_tools(False), *extra]):
         version = tool_version(tool)
-        versions[tool] = version or "not found"
+        versions[tool] = version or (
+            "not found" if get_tool_path(tool) is None else "version not reported"
+        )
     return versions
 
 
