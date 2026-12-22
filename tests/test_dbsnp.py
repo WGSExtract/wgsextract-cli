@@ -408,12 +408,12 @@ def test_dbsnp_install_lookup_status_and_delete(
 
 @needs_htslib
 @pytest.mark.usefixtures("_fast_dbsnp_runtime")
-@pytest.mark.parametrize("index_fails", [False, True])
+@pytest.mark.parametrize("failure", [None, "tabix", "rsid"])
 def test_dbsnp_151_install_is_offered_and_replaced_by_157(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     _dbsnp_bgzf_fixture: tuple[bytes, bytes],
-    index_fails: bool,
+    failure: str | None,
 ) -> None:
     from wgsextract_cli.api.data import DataGetParams
     from wgsextract_cli.commands.ref.managed_resources import (
@@ -421,6 +421,7 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
         managed_inventory,
     )
     from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+    from wgsextract_cli.core.utils import WGSExtractError
 
     vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
     reflib = tmp_path / "reference"
@@ -457,7 +458,7 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
 
     with serving(data=None) as server:
         server.files["new.vcf.gz"] = vcf_bytes
-        if not index_fails:
+        if failure != "tabix":
             server.files["new.vcf.gz.tbi"] = tbi_bytes
         url = server.url_for("new.vcf.gz")
         monkeypatch.setitem(
@@ -468,7 +469,7 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
             f"{url}.tbi",
             hashlib.sha256(tbi_bytes).hexdigest(),
         )
-        if index_fails:
+        if failure == "tabix":
             monkeypatch.setattr(
                 dbsnp,
                 "get_tool_path",
@@ -479,6 +480,20 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
             # The old index must never sit beside the new VCF.
             assert vcf.read_bytes() == vcf_bytes
             assert not tbi.exists()
+            assert not database.exists()
+            return
+        if failure == "rsid":
+
+            def fail(*_args: object, **_kwargs: object) -> int:
+                raise WGSExtractError("rsID index build failed")
+
+            monkeypatch.setattr(dbsnp, "build_rsid_sqlite", fail)
+            with pytest.raises(api.CommandFailed, match="rsID index build failed"):
+                api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+            assert vcf.read_bytes() == vcf_bytes
+            # Lookups must not keep answering from the old release.
+            assert not database.exists()
+            assert dbsnp.dbsnp_status(reflib)["hg38"]["installed"] is False
             return
         api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
 

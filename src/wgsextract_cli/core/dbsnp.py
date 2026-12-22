@@ -426,13 +426,18 @@ def _verify_sha256(path: Path, expected_sha256: str, filename: str) -> None:
         )
 
 
-def _verify_new_vcf(path: Path, expected_sha256: str, vcf_path: Path) -> None:
-    """Check a staged VCF, then drop the index of the release it replaces.
+def _verify_new_vcf(
+    path: Path, expected_sha256: str, vcf_path: Path, sqlite_path: Path
+) -> None:
+    """Check a staged VCF, then drop the indexes of the release it replaces.
 
     Runs just before the VCF is replaced, so an interrupted update leaves the old
-    VCF without an index, never the new VCF with the old release's index.
+    VCF without its indexes, never the new VCF with the old release's indexes.
     """
     _verify_sha256(path, expected_sha256, vcf_path.name)
+    # First, because Windows refuses to delete an rsID index that is in use.
+    if rsid_sqlite_release(sqlite_path) != DBSNP_RELEASE:
+        sqlite_path.unlink(missing_ok=True)
     tbi_path = Path(f"{vcf_path}.tbi")
     for stale in (
         tbi_path,
@@ -512,6 +517,7 @@ def install_dbsnp(
                         _verify_new_vcf,
                         expected_sha256=expected_sha256,
                         vcf_path=vcf_path,
+                        sqlite_path=sqlite_path,
                     ),
                 ):
                     raise WGSExtractError(
