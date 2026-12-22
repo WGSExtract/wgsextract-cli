@@ -261,7 +261,8 @@ def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
         # An index can become online-only after admission. The worker must refuse it.
         status, job = client.request("POST", route, params)
         assert status == 202, job
-        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        client.events(job["id"])
+        status, done = client.request("GET", f"/jobs/{job['id']}")
         assert (status, done["status"]) == (200, "failed"), done
         assert f"Make {sa.name} available" in done["result"]["error"]["message"]
 
@@ -278,7 +279,8 @@ def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
             "POST", f"{route}?allow_online_only=1&online_only_digest={digest}", params
         )
         assert status == 202, job
-        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        client.events(job["id"])
+        status, done = client.request("GET", f"/jobs/{job['id']}")
         assert (status, done["status"]) == (200, "succeeded"), done
         assert done["result"]["details"]["dense_suffix_array_files"] == []
         assert not attempts
@@ -301,7 +303,8 @@ def test_2536_dense_sa_listing_needs_no_approval_for_online_only_locator(
             {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"},
         )
         assert status == 202, job
-        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        client.events(job["id"])
+        status, done = client.request("GET", f"/jobs/{job['id']}")
         assert (status, done["status"]) == (200, "succeeded"), done
     assert not attempts
 
