@@ -289,7 +289,8 @@ func StripJSONComments(input []byte) []byte {
 // LoadManifestFromRoot loads and parses manifest.json (including JSONC comments and external pages/*.json)
 // from bundleRoot using root-confined, no-follow, dataless-checked reads.
 func LoadManifestFromRoot(bundleRoot string) (*BundleManifest, error) {
-	return LoadManifestFromRootWithOptions(context.Background(), bundleRoot, nil)
+	manifest, err := LoadManifestFromRootWithOptions(context.Background(), bundleRoot, nil)
+	return manifest, manifestFolderDiagnostic(bundleRoot, err)
 }
 
 // LoadManifestFromRootWithOptions loads manifest.json and pages/*.json strictly confined inside bundleRoot
@@ -590,4 +591,20 @@ func FindConfigEditorControl(manifest *BundleManifest, controlID string) (*Contr
 		}
 	}
 	return nil, fmt.Errorf("Unknown settings editor: %s", controlID)
+}
+
+// Only local validation/setup entry points add filesystem paths to this error.
+// HTTP manifest loaders keep using LoadManifestFromRootWithOptions unchanged.
+func manifestFolderDiagnostic(root string, err error) error {
+	if err == nil {
+		return nil
+	}
+	link, target := confined.RootLinkHint(root)
+	if link == "" {
+		return err
+	}
+	if target == "" {
+		return fmt.Errorf("folder %q is a link; use the real folder instead: %w", link, err)
+	}
+	return fmt.Errorf("folder %q is a link; use the real path %q: %w", link, target, err)
 }

@@ -327,7 +327,7 @@ func ValidateBundle(ctx context.Context, source string) (*BundleManifest, error)
 
 	manifest, err := LoadManifestFromRootWithOptions(ctx, root, nil)
 	if err != nil {
-		return nil, err
+		return nil, manifestFolderDiagnostic(root, err)
 	}
 	if err := ValidateManifestSchema(manifest); err != nil {
 		return nil, err
