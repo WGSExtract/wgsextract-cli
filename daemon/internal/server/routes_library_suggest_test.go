@@ -160,7 +160,7 @@ func TestNativeLibrarySuggestAlreadyCancelledRequestContextDoesNotScan(t *testin
 func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.T) {
 	t.Run("MidScanCancel", func(t *testing.T) {
 		t.Parallel()
-		root := t.TempDir()
+		root := realServerTempDir(t)
 		aliceDir := filepath.Join(root, "Alice")
 		if err := os.MkdirAll(aliceDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -176,7 +176,7 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 		defer release()
 		srv, _ := newSuggestTestServer(t, library.Options{
 			AllowedRoots: []string{root},
-			RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+			RegistryPath: filepath.Join(realServerTempDir(t), "library.json"),
 			IsOnlineOnlyPath: func(ctx context.Context, _ string) (bool, error) {
 				select {
 				case enteredScan <- struct{}{}:
@@ -192,7 +192,7 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 			stopCalls.Add(1)
 			return nil
 		}}
-		cfgPath := filepath.Join(t.TempDir(), "config.toml")
+		cfgPath := filepath.Join(realServerTempDir(t), "config.toml")
 		if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -277,7 +277,7 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 
 	t.Run("SlotDeadlineCoversScan", func(t *testing.T) {
 		t.Parallel()
-		root := t.TempDir()
+		root := realServerTempDir(t)
 		aliceDir := filepath.Join(root, "Alice")
 		if err := os.MkdirAll(aliceDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -288,7 +288,7 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 
 		srv, _ := newSuggestTestServer(t, library.Options{
 			AllowedRoots: []string{root},
-			RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+			RegistryPath: filepath.Join(realServerTempDir(t), "library.json"),
 			IsOnlineOnlyPath: func(ctx context.Context, _ string) (bool, error) {
 				<-ctx.Done()
 				return false, ctx.Err()

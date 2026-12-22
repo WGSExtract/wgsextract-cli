@@ -77,7 +77,7 @@ func writeMinimalWGSExtractBundle(t *testing.T, bundleDir string) {
 
 func newViewerTestFixture(t *testing.T, extraCfg func(*Config, *viewerTestFixture)) *viewerTestFixture {
 	t.Helper()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	bundleDir := filepath.Join(root, "bundle")
 	workspaceDir := filepath.Join(bundleDir, "users")
 	libraryDir := filepath.Join(workspaceDir, "mygenomes")

@@ -1047,7 +1047,10 @@ func TestMigrationPathComparisonIsCaseSensitive(t *testing.T) {
 	}
 
 	// Marker recording differing-case spelling MUST NOT falsely cover a root on fast-path.
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	outDir := filepath.Join(root, "Out")
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1404,7 +1407,10 @@ with open(pid_file, "w", encoding="utf-8") as fh:
 }
 
 func TestMigrationMarkerNotCurrentWhenPendingCohortRepairsExistForRoot(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dirA := filepath.Join(root, "config_a")
 	dirB := filepath.Join(root, "config_b")
 	for _, d := range []string{dirA, dirB} {

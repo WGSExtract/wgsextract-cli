@@ -179,7 +179,7 @@ func startParityTestServer(
 	allowRefRemoval bool,
 ) (*Server, *httptest.Server, string, *jobs.Manager, *library.Service) {
 	t.Helper()
-	stateDir := t.TempDir()
+	stateDir := realServerTempDir(t)
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
 		JobsDir:           filepath.Join(stateDir, "jobs"),
 		Allowed:           allowed,
@@ -613,7 +613,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 
 func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
 		t.Fatal(err)
@@ -779,7 +779,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 
 func TestNativeGuardedConversionRemovalAndLabFileProtected(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	personDir := filepath.Join(root, "Dave")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -976,7 +976,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 
 func TestConversionReceiptPreservesNonRepresentableNanosecondInt64(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	personDir := filepath.Join(root, "Eve")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1078,7 +1078,7 @@ origin = "generated"
 
 func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
 		t.Fatal(err)
@@ -1143,7 +1143,7 @@ func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
 
 func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
 		t.Fatal(err)
@@ -1191,11 +1191,11 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	newRoot := t.TempDir()
+	newRoot := realServerTempDir(t)
 	newLib := library.NewService(library.Options{
 		AllowedRoots:  []string{newRoot},
 		MyGenomesRoot: newRoot,
-		RegistryPath:  filepath.Join(t.TempDir(), "library.json"),
+		RegistryPath:  filepath.Join(realServerTempDir(t), "library.json"),
 	})
 	srv.UpdateNativeLibrary(newLib)
 
