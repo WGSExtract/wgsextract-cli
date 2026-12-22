@@ -59,6 +59,41 @@ Use `config.toml`, flags and portable path placeholders instead. Machine-path
 exceptions cover synthetic fixtures, docs examples and fixed test/container
 accounts.
 
+### Full checks on Windows
+
+The setup smoke tests need only the native tools above. The full developer
+suite also runs shell-script checks and OpenSSH signing round trips. Use Git
+for Windows' shell and OpenSSH in this repository's PowerShell session:
+
+```powershell
+$gitRoot = Join-Path $env:ProgramFiles 'Git' # adjust for a custom Git installation
+$env:PATH = "$gitRoot\bin;$gitRoot\usr\bin;$env:PATH"
+pixi install --locked -e gatk
+pixi run test -n auto --dist loadgroup --basetemp=out/pytest-tmp
+pixi run test-e2e-fake --basetemp=out/e2e-tmp
+just lint
+just typecheck
+```
+
+This changes only the current shell and its children, not the user or system
+PATH. Close it when finished: Git's `usr\bin` also puts Unix `find`, `sort`
+and `link` ahead of the Windows commands with those names. The inbox OpenSSH
+can hang when signing files; WGS Extract bounds that wait at 60 seconds and
+reports which executable failed. Git for Windows' OpenSSH avoids that hang.
+The native Windows GATK kernel tests require the optional locked `gatk`
+environment even though the initial smoke tests do not.
+
+For GUI unit and quality checks, finish the GUI setup before running individual
+Next UI commands. The Classic build generates the shared server contracts used
+by Next UI's lint and type checks. Run `just gui-test` and `just gui-lint` from
+the contributor shell; `npm --prefix gui/next run typecheck` alone in a fresh
+checkout has no generated contracts yet. GUI setup details are in
+[the desktop developer guide](../gui/devdocs/developer_setup.md).
+
+The Next UI checks out with LF endings even when Git's `core.autocrlf` is true,
+matching its formatter without a global Git configuration change. Native
+Windows batch files continue to use CRLF.
+
 ### Pixi environments
 
 Optional tools live in separate environments. From a source checkout or the
