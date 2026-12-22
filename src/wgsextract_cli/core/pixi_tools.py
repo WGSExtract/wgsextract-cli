@@ -322,7 +322,15 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
                 isinstance(p, dict) and isinstance(p.get("subdir"), str)
                 for p in supported
             ):
-                host_supported = bool(matching_host)
+                if matching_host:
+                    host_supported = True
+                elif all(
+                    p["subdir"].partition("-")[0] != host.partition("-")[0]
+                    for p in supported
+                ):
+                    host_supported = False
+                # Same-OS architecture compatibility belongs to Pixi (for
+                # example, an Intel environment on an Apple silicon Mac).
             if (
                 len(matching_host) == 1
                 and matching_host[0].get("name") == host

@@ -1035,3 +1035,23 @@ def test_2968_pixi_distinguishes_incompatible_host_from_unknown_virtual_packages
             f"{INSTALL_HINTS['wgse-deepvariant']}"
         )
         assert not fake_pixi.installed("deepvariant")
+
+
+def test_2968_same_os_other_architecture_defers_to_pixi(fake_pixi):
+    prefix = fake_pixi.env("deepvariant", installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "osx-arm64",
+                "environments_info": [
+                    {
+                        "name": "deepvariant",
+                        "prefix": str(prefix),
+                        "platforms": [{"name": "osx-64", "subdir": "osx-64"}],
+                    }
+                ],
+            }
+        ),
+        list_stdout='[{"name": "wgse-deepvariant"}]',
+    )
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is True
