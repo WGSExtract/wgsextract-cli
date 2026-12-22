@@ -60,6 +60,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "health/target-cnv": ["next.data.field.target-intervals-bed", "next.data.field.target-intervals-bed-help"],
     "data/get": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
+  bins: {
+    "qc/coverage": ["next.data.field.bins"],
+    "reads/bin-quality": ["next.data.field.quality-bins", "next.data.field.quality-bins-help"],
+  },
   build: {
     ...forOps(["ancestry/admixture", "ancestry/roh", "report/hirisplex-s", "lookup/variant"], inputBuild),
     "call/impute": ["next.data.field.raw-input-build", "next.data.field.raw-input-build-help"],
@@ -192,6 +196,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["reads/convert", "qc/fastp", "reads/archive"], read1),
     "reads/align": ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
     "reads/realign": ["next.data.recipe.read", "next.data.field.extracted-read-1-help"],
+  },
+  output_r2: {
+    "reads/restore": ["next.data.field.output-r2", "next.data.field.output-r2-help"],
+    "reads/bin-quality": ["next.data.field.output-r2", "next.data.field.output-r2-quality-help"],
   },
   r2: {
     ...forOps(["reads/convert", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"], read2),

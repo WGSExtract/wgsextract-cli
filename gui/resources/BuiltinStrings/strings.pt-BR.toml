@@ -1398,6 +1398,7 @@
 "next.data.field.output-profile" = "Perfil de saída CRAM"  # i18n-source-hash:f2731555
 "next.data.field.output-r2" = "FASTQ de saída da Leitura 2"  # i18n-source-hash:d3be1f9c
 "next.data.field.output-r2-help" = "Novo caminho FASTQ sem compressão para a leitura 2. Obrigatório ao restaurar um arquivo pareado."  # i18n-source-hash:a5850cdb
+"next.data.field.output-r2-quality-help" = "Novo caminho FASTQ para a leitura 2. O arquivo é gravado com compressão BGZF."  # i18n-source-hash:8fa03c34
 "next.data.field.pacbio" = "Leituras PacBio HiFi"  # i18n-source-hash:9f3558c7
 "next.data.field.paint" = "Pintura cromossômica"  # i18n-source-hash:021785df
 "next.data.field.paint-help" = "Também colorir cada trecho de cada cromossomo pela sua ancestralidade provável, por continente. Um BAM/CRAM ou gVCF é lido pelo seu FASTA diploide, criado primeiro quando não existir. Um BAM/CRAM raso demais para chamadas diploides é lido diretamente."  # i18n-source-hash:9750ebbb
@@ -1426,6 +1427,11 @@
 "next.data.field.prefer-native-gpu" = "Preferir GPU nativa"  # i18n-source-hash:3d03d73f
 "next.data.field.prefer-native-gpu-help" = "No Windows, o CUDA é usado automaticamente dentro dos limites de memória; desativar força a CPU. Em outros sistemas, ativar pode ignorar os limites de memória."  # i18n-source-hash:6d2d63b5
 "next.data.field.primary" = "Arquivos padrão de análise"  # i18n-source-hash:bdb143f1
+"next.data.field.quality-bins" = "Faixas de qualidade personalizadas"  # i18n-source-hash:f650dee4
+"next.data.field.quality-bins-help" = "Faixas de qualidade a agrupar, no formato LOW-HIGH=VALUE. Use estas faixas ou uma predefinição, não ambas."  # i18n-source-hash:21f3c2b9
+"next.data.field.quality-illumina8" = "Illumina, 8 níveis"  # i18n-source-hash:8e6172c3
+"next.data.field.quality-rta3" = "Illumina RTA3, 4 níveis"  # i18n-source-hash:36d2cd7b
+"next.data.field.quality-scheme" = "Predefinição de qualidade"  # i18n-source-hash:c841c65b
 "next.data.field.quick" = "Estimativa rápida"  # i18n-source-hash:38d246ee
 "next.data.field.quirks" = "Convenção de fita do fornecedor"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Fita direta grava as chamadas corrigidas. Fita do fornecedor mantém as chamadas na fita reversa quando o fabricante do chip as relatou assim."  # i18n-source-hash:ba2fd436
@@ -2934,6 +2940,7 @@
 "next.jobs.task.qcFakeData" = "Gerar genoma de teste"  # i18n-source-hash:5fe7a66e
 "next.jobs.task.qcSegments" = "Segmentos autossômicos compartilhados"  # i18n-source-hash:b03229e1
 "next.jobs.task.readsArchive" = "Arquivar leituras FASTQ"  # i18n-source-hash:ff144069
+"next.jobs.task.readsBinQuality" = "Reduzir os níveis de qualidade das bases"  # i18n-source-hash:fcf883ff
 "next.jobs.task.readsRestore" = "Restaurar arquivo FASTQ"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "Realinhar %{person}"  # i18n-source-hash:fb431cb3
 "next.jobs.task.refAadr" = "Painéis de referência AADR"  # i18n-source-hash:f193538f
