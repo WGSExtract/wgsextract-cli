@@ -60,7 +60,8 @@ FACTS: dict[str, FactSpec] = {
         # 7: quick inspection adds evidence sources without changing alignment calls.
         # 8: reference-filled cFASTA ([uncalled=ref]) is not used to infer sex (#2633).
         # 9: microarray calls use shared non-PAR X and Y call-rate rules (#2915).
-        FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 9),
+        # 10: accession-named X and Y are measured, not left Unknown (#2944).
+        FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 10),
         # 5: FASTQ read names ending in /1 or /2 match sequencer patterns (#2740).
         FactSpec(
             "platform",

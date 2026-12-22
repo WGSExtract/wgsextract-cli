@@ -1,9 +1,12 @@
 """RefSeq and GenBank names stand for the chromosome of one assembly."""
 
+from dataclasses import replace
+
 import pytest
 
 from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
-from wgsextract_cli.core.alignment.metrics import is_primary_contig
+from wgsextract_cli.core import sample_workspace, sex_inference
+from wgsextract_cli.core.alignment.metrics import infer_sex_call, is_primary_contig
 from wgsextract_cli.core.builds import detect_build
 from wgsextract_cli.core.chromosomes import (
     chromosome_accessions,
@@ -99,6 +102,8 @@ def _paired(source: str, target: str) -> dict[str, str]:
 def test_header_contigs_without_lengths_pair_only_within_an_assembly():
     assert _paired("NC_000001.10", "NC_000001.11") == {}
     assert _paired("NC_000001.11", "CM000663.2") == {"NC_000001.11": "CM000663.2"}
+    # Both 16,569 bases, but their coordinates start at different points.
+    assert _paired("NC_012920.1", "CP068254.1") == {}
     assert _paired("chr1", "NC_000001.11") == {"chr1": "NC_000001.11"}
 
 
@@ -108,3 +113,39 @@ def test_vcf_comparison_refuses_accessions_of_two_assemblies():
     assert dictionary.mapping(["chr1"]) == {"chr1": "NC_000001.11"}
     with pytest.raises(UsageError, match="Reference build mismatch"):
         dictionary.mapping(["NC_000001.10"])
+    dictionary.mapping(["NC_012920.1"], allow_new=True)
+    with pytest.raises(UsageError, match="Reference build mismatch"):
+        dictionary.mapping(["CP068254.1"])
+
+
+def test_sex_is_measured_on_accession_named_chromosomes(monkeypatch):
+    def depths(_alignment, contigs, **_options):
+        return {c: (15.0 if c in {"X", "Y"} else 30.0, 0.9) for c in contigs}
+
+    monkeypatch.setattr(sex_inference, "sampled_depth", depths)
+    names = ("NC_000007.14", "NC_000019.10", "NC_000023.11", "NC_000024.10")
+    stats = [
+        {"name": name, "length": 10**8, "mapped": 1, "unmapped": 0} for name in names
+    ]
+    assert infer_sex_call(stats, alignment="sample.bam").sex == "Male"
+
+
+def test_sex_recorded_before_accessions_were_measured_is_detected_again(
+    tmp_path, monkeypatch
+):
+    alignment = tmp_path / "sample.bam"
+    alignment.write_bytes(b"reads")
+    workspace = sample_workspace.SampleWorkspace(str(tmp_path))
+
+    def record():
+        assert workspace.record(
+            "sex", alignment, "Unknown", method="sampling", confidence="low"
+        )
+        return workspace.detected("sex", alignment)
+
+    with monkeypatch.context() as older:
+        spec = sample_workspace.FACTS["sex"]
+        older.setitem(sample_workspace.FACTS, "sex", replace(spec, version=9))
+        assert record() is not None
+    assert workspace.detected("sex", alignment) is None
+    assert record() is not None
