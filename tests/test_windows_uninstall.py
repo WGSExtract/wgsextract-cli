@@ -504,6 +504,8 @@ def test_1717_windows_standalone_archive_digest_allows_safe_retry(
         "PIXI_CACHE_DIR": str(root / "cache"),
         "PIXI_PROJECT_ENVIRONMENT_DIR": str(root / "envs"),
         "WGSEXTRACT_ARCHIVE_URL": str(source),
+        "PROCESSOR_ARCHITECTURE": "AMD64",
+        "PROCESSOR_ARCHITEW6432": "AMD64",
     }
 
     def install(digest: str) -> subprocess.CompletedProcess[str]:

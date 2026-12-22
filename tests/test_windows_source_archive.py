@@ -52,6 +52,9 @@ def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
         "WGSE_BOOTSTRAP_DIR": str(app),
         "WGSE_REPO_URL": "https://github.com/WGSExtract/wgsextract-cli",
         "WGSE_REQUESTED_REF": "unused",
+        # Exercise the supported installer payload; ARM refusal is tested separately.
+        "PROCESSOR_ARCHITECTURE": "AMD64",
+        "PROCESSOR_ARCHITEW6432": "AMD64",
     }
 
 
