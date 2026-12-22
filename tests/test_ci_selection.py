@@ -4549,3 +4549,21 @@ def test_2836_inspect_vcf_selects_consumers(expected: str) -> None:
     )
     assert isinstance(selected, list)
     assert expected in selected
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_vcf_info.py",
+        "tests/test_qc_commands.py",
+        "tests/test_online_only_approvals.py",
+        "tests/test_api.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_vcf_qc_engines_select_consumers(expected: str) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/qc/vcf_tools.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert expected in selected
