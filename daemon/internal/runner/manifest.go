@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
@@ -598,6 +600,9 @@ func FindConfigEditorControl(manifest *BundleManifest, controlID string) (*Contr
 func manifestFolderDiagnostic(root string, err error) error {
 	if err == nil {
 		return nil
+	}
+	if runtime.GOOS == "windows" && !errors.Is(err, confined.ErrSymlink) && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	link, target := confined.RootLinkHint(root)
 	if link == "" {

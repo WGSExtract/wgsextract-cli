@@ -86,3 +86,34 @@ func TestManifestMissingFileKeepsDiagnostic(t *testing.T) {
 		t.Fatalf("original=%v hinted=%v", original, hinted)
 	}
 }
+
+func TestManifestInvalidJSONBehindLinkKeepsParseDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	if err := os.Mkdir(real, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "manifest.json"), []byte(`{"id":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	linkPtr, err := syscall.UTF16PtrFromString(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetPtr, err := syscall.UTF16PtrFromString(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.CreateSymbolicLink(linkPtr, targetPtr, 1); err != nil {
+		t.Skipf("directory symlink creation unavailable: %v", err)
+	}
+	_, original := LoadManifestFromRootWithOptions(context.Background(), link, nil)
+	if original == nil || !strings.HasPrefix(original.Error(), "parse manifest.json: ") {
+		t.Fatalf("parse error = %v", original)
+	}
+	_, diagnostic := LoadManifestFromRoot(link)
+	if diagnostic == nil || diagnostic.Error() != original.Error() {
+		t.Fatalf("diagnostic = %v, want %v", diagnostic, original)
+	}
+}
