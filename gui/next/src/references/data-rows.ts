@@ -256,9 +256,14 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       });
     };
 
-    const pushPerBuild = (id: ResourceID, name: string, viewer: boolean) => {
+    const pushPerBuild = (
+      id: ResourceID,
+      name: string,
+      viewer: boolean,
+      buildKeys: readonly string[] = ["hg38", "hg19"]
+    ) => {
       const meta = datasetMetadata(id);
-      for (const buildKey of ["hg38", "hg19"] as const) {
+      for (const buildKey of buildKeys) {
         const buildLabel = t.buildLabel[buildKey] ?? buildKey;
         const buildState = resourceState(id, buildKey);
         const rowId = `${id}-${buildKey}`;
@@ -283,7 +288,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     };
 
     pushMulti("gene-map", r.geneMap, true, r.sameScope);
-    pushPerBuild("dbsnp", r.dbsnp, true);
+    pushPerBuild("dbsnp", r.dbsnp, true, managed.t2t ? ["hg38", "hg19", "t2t"] : undefined);
     pushPerBuild("cytobands", r.cytobands, true);
     pushMulti("microarray-targets", r.microarray, false, r.sameScope);
 
@@ -437,7 +442,7 @@ export function dataStateLabel(row: DataRow): string {
     if (firstState && row.builds.every((item) => item.state === firstState)) return t.status[firstState];
     return row.builds.map((item) => `${item.buildLabel} · ${t.status[item.state]}`).join(" ");
   }
-  return t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"];
+  return t.status[row.state === "downloading" ? "missing" : row.state];
 }
 
 const dataSortColumns: readonly SortColumn<DataRow, DataSortColumn>[] = [

@@ -211,6 +211,8 @@ func installedRsidIndexWithMetadata(
 		displayBuild = "GRCh38"
 	case "hg19":
 		displayBuild = "GRCh37"
+	case "t2t":
+		displayBuild = "T2T-CHM13"
 	}
 	code := "rsidMissing"
 	if sawInvalid {

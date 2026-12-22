@@ -62,6 +62,7 @@ test("reference-data transform maps installed and missing resources with sizes, 
       geneMap: { installed: true },
       dbsnp: {
         hg38: { vcf: dbsnpVcf, indexed: true, rsidIndex: dbsnpSqlite, rsidIndexValid: true, installed: true },
+        t2t: { installed: true, installedRelease: "151", updateAvailable: true },
         hg19: { vcf: "", indexed: false, rsidIndex: "", rsidIndexValid: false, installed: false },
       },
       annotationVcf: { installed: false, file: "" },
@@ -94,12 +95,14 @@ test("reference-data transform maps installed and missing resources with sizes, 
   assert.equal(byId.get("dbsnp-hg38").status, "installed");
   assert.equal(byId.get("dbsnp-hg38").title, "dbSNP Common rsIDs (GRCh38)");
   assert.equal(byId.get("dbsnp-hg38").values.build, "38");
-  assert.equal(byId.get("dbsnp-hg38").values.version, "b151 (~37M SNPs)");
+  assert.equal(byId.get("dbsnp-hg38").values.version, "157 (~44M variants)");
   assert.equal(byId.get("dbsnp-hg38").values.size, "3.5 KB");
   assert.equal(byId.get("dbsnp-hg19").status, "missing");
   assert.equal(byId.get("dbsnp-hg19").title, "dbSNP Common rsIDs (GRCh37)");
   assert.equal(byId.get("dbsnp-hg19").values.build, "37");
-  assert.equal(byId.get("dbsnp-hg19").values.size, "~1.5 GB");
+  assert.equal(byId.get("dbsnp-hg19").values.size, "~450 MB");
+  assert.equal(byId.get("dbsnp-t2t").status, "update-available");
+  assert.equal(byId.get("dbsnp-t2t").values.version, "151 / 157");
   assert.equal(byId.get("cytobands-hg38").status, "installed");
   assert.equal(byId.get("cytobands-hg38").title, "Cytobands (GRCh38)");
   assert.equal(byId.get("cytobands-hg38").values.build, "38");

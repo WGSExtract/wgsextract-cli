@@ -32,7 +32,7 @@ export type LocalGenome = {
 };
 
 type Annotation = { installed: boolean; file?: string };
-export type ResourceState = "installed" | "unindexed" | "missing";
+export type ResourceState = "installed" | "update" | "unindexed" | "missing";
 export type GnomadRelease = "2.1.1" | "4.1";
 export type AnnotationResourceID =
   "clinvar" | "revel" | "gnomad" | "cadd" | "gerp" | "phylop" | "spliceai" | "alphamissense" | "pharmgkb";

@@ -8,24 +8,47 @@ from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.ref_library.layout import download_dirs, download_path
 from wgsextract_cli.core.utils import WGSExtractError
 
-# Archived NCBI dbSNP build 151 common human SNPs (MAF >= 1% in >= 1 1000G
-# population, ~37M variants per assembly). Static since April 2018; published
-# with adjacent .tbi and .md5 files.
+# NCBI's last common-variant file was build 151. These sets hold every build 157
+# record that dbSNP flags COMMON plus the build 151 common rsIDs, built by
+# scripts/build_dbsnp_common.py. T2T is lifted from GRCh38.
+DBSNP_RELEASE = "157"
+_RELEASE_URL = (
+    "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-1/"
+)
+# Build -> (VCF URL, VCF SHA-256). The matching ``.tbi`` sits beside each VCF.
 DBSNP_SOURCES: dict[str, tuple[str, str]] = {
     "hg38": (
-        "https://ftp.ncbi.nih.gov/snp/organisms/human_9606_b151_GRCh38p7/VCF/common_all_20180418.vcf.gz",
-        "a274dcecff9cfe6084eaef848080ad8d",
+        f"{_RELEASE_URL}dbsnp157_common_hg38.vcf.gz",
+        "f9c878754ae480b8a66ce7a1e6f6cad526d79e2b8db545013a041f9fa936f32f",
     ),
     "hg19": (
-        "https://ftp.ncbi.nih.gov/snp/organisms/human_9606_b151_GRCh37p13/VCF/common_all_20180423.vcf.gz",
-        "29b5ddb6f4da121de8fcfd061dc9000c",
+        f"{_RELEASE_URL}dbsnp157_common_hg19.vcf.gz",
+        "4974d83c7df91e69b1e415fc89adf9d0d9e97822a3b993debe36466eda9604f8",
+    ),
+    "t2t": (
+        f"{_RELEASE_URL}dbsnp157_common_t2t.vcf.gz",
+        "9a4c4418f15a8934c1599eee4f2a4edcbb861dcae02b7581881df64bad37c50a",
+    ),
+}
+DBSNP_BUILDS = tuple(DBSNP_SOURCES)
+DBSNP_INDEX_SHA256: dict[str, str] = {
+    f"{DBSNP_SOURCES['hg38'][0]}.tbi": (
+        "bdb15fe967d409d7e7545f462f0ec053f81a406e5554c042186c1bb7988743d1"
+    ),
+    f"{DBSNP_SOURCES['hg19'][0]}.tbi": (
+        "a24a5b3190581df2a6280f59f894523860b6eb5f317fda6bc3d0c5efcafb8a3d"
+    ),
+    f"{DBSNP_SOURCES['t2t'][0]}.tbi": (
+        "c9deb85162798526a431d948835832e6146bdb6fd30a1fffc7632e34bdd58d1a"
     ),
 }
 DBSNP_SIZES: dict[str, int] = {
-    DBSNP_SOURCES["hg38"][0]: 1_592_589_437,
-    f"{DBSNP_SOURCES['hg38'][0]}.tbi": 2_253_549,
-    DBSNP_SOURCES["hg19"][0]: 1_609_584_294,
-    f"{DBSNP_SOURCES['hg19'][0]}.tbi": 2_251_071,
+    DBSNP_SOURCES["hg38"][0]: 462_620_493,
+    f"{DBSNP_SOURCES['hg38'][0]}.tbi": 1_808_820,
+    DBSNP_SOURCES["hg19"][0]: 449_025_050,
+    f"{DBSNP_SOURCES['hg19'][0]}.tbi": 1_759_376,
+    DBSNP_SOURCES["t2t"][0]: 433_597_207,
+    f"{DBSNP_SOURCES['t2t'][0]}.tbi": 1_769_513,
 }
 
 
@@ -33,7 +56,8 @@ def _require_build(build: str) -> str:
     resolved = canonical_build(build) if build else None
     if resolved not in DBSNP_SOURCES:
         raise WGSExtractError(
-            f"dbSNP common rsIDs are available for GRCh38 and GRCh37 only, not {build!r}."
+            "dbSNP common rsIDs are available for GRCh38, GRCh37 and T2T-CHM13 only, "
+            f"not {build!r}."
         )
     return resolved
 

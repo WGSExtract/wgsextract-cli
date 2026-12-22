@@ -335,7 +335,16 @@ func (s *Server) handleViewerInstall(w http.ResponseWriter, r *http.Request, inf
 	resource, _ := body["resource"].(string)
 	build, _ := body["build"].(string)
 	build = strings.ToLower(strings.TrimSpace(build))
-	if build != "hg19" && build != "hg38" {
+	// Viewer notices name builds as shown to the user.
+	switch build {
+	case "grch38":
+		build = "hg38"
+	case "grch37":
+		build = "hg19"
+	case "t2t-chm13":
+		build = "t2t"
+	}
+	if build != "hg19" && build != "hg38" && (build != "t2t" || resource != "dbsnp") {
 		build = ""
 	}
 	var args []string

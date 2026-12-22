@@ -413,6 +413,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.ok(refDataTable.rowActions.find((action) => action.id === "annotation-vcf-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg38-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg19-download"));
+  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-t2t-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "spliceai-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "alphamissense-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "pharmgkb-download"));

@@ -686,7 +686,7 @@ def test_publisher_checksum_requires_exact_approval(
         # Exercise the BSD Python fallback even if the host has cksum or sum.
         monkeypatch.setenv("PATH", str(tmp_path))
     checks: dict[str, tuple[Callable[[], object], object]] = {
-        "dbsnp": (lambda: dbsnp._verify_md5(path, md5, path.name), None),
+        "dbsnp": (lambda: dbsnp._verify_sha256(path, sha256, path.name), None),
         "vep-md5": (lambda: vep_rs._check_download(path, md5, path.name), None),
         "vep-bsd": (lambda: _vep_resources.calculate_bsd_sum(str(path)), (65, 1)),
         "acmg-digests": (lambda: _acmg_data_checksums.digests(path), (sha256, md5)),

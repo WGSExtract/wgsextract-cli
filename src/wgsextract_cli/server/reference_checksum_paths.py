@@ -910,9 +910,10 @@ def _status_checksum_paths(
     if params.inventory_only:
         return
     library = resolve_status_library(params.ref)
-    for assembly in BUILDS:
+    for assembly in dbsnp.DBSNP_BUILDS:
         if database := dbsnp.find_dbsnp_sqlite(library, assembly):
             yield "ref", database
+    for assembly in BUILDS:
         yield "ref", Path(library, "ybrowse", assembly, "current.json")
     configured_sa = settings.get("acmg_sa_dir")
     sa_dir = acmg_data.acmg_sa_dir(

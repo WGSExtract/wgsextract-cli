@@ -468,6 +468,9 @@ export const referenceText = {
     get installed() {
       return message("next.references.status.installed");
     },
+    get update() {
+      return message("next.references.updateAvailable");
+    },
     get unindexed() {
       return message("next.references.status.unindexed");
     },

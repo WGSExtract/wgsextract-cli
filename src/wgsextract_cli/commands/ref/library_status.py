@@ -362,6 +362,7 @@ def ref_status_values(status: dict[str, Any]) -> dict[str, str]:
         ),
         "library.dbsnpHg19Installed": _json_bool(status["dbsnp"]["hg19"]["installed"]),
         "library.dbsnpHg38Installed": _json_bool(status["dbsnp"]["hg38"]["installed"]),
+        "library.dbsnpT2tInstalled": _json_bool(status["dbsnp"]["t2t"]["installed"]),
         "library.isBootstrapped": _json_bool(status["bootstrap"]["installed"]),
         "library.annotationVcfInstalled": _json_bool(
             status["annotationVcf"]["installed"]
@@ -421,7 +422,8 @@ def print_ref_status(status: dict[str, Any]) -> None:
     human_output(f"Bootstrap assets: {_status_label(status['bootstrap']['installed'])}")
     human_output(f"Gene maps: {_status_label(status['geneMap']['installed'])}")
     dbsnp_builds = [
-        display_build(b) or b
+        (display_build(b) or b)
+        + (" (update available)" if entry["updateAvailable"] else "")
         for b, entry in status["dbsnp"].items()
         if entry["installed"]
     ]
