@@ -501,6 +501,8 @@ test(
     const previewWorkers = Array.from({ length: 3 }, () =>
       spawn(process.execPath, ["--input-type=module", "-e", previewWorkerScript], {
         stdio: ["ignore", "ignore", "pipe", "ipc"],
+        // The workers report file identities as BigInt, which JSON messages can't carry.
+        serialization: "advanced",
       })
     );
     const previewStderr = new Map();
