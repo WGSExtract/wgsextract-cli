@@ -27,6 +27,7 @@ func setupIsolatedLegacyPath(t *testing.T, home string) string {
 	case "darwin":
 		return filepath.Join(home, ".config", "wgsextract", "config.toml")
 	case "windows":
+		t.Setenv("USERPROFILE", home)
 		localAppData := filepath.Join(home, "AppData", "Local")
 		t.Setenv("LOCALAPPDATA", localAppData)
 		t.Setenv("WIN_PD_OVERRIDE_LOCAL_APPDATA", localAppData)
