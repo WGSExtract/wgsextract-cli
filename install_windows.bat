@@ -134,7 +134,7 @@ if defined PROCESSOR_ARCHITEW6432 set "WGSE_NATIVE_ARCH=%PROCESSOR_ARCHITEW6432%
 if /I "%WGSE_NATIVE_ARCH%"=="ARM64" (
     echo ERROR: Native Windows ARM64 ^(win-arm64^) is not yet qualified.
     echo Do not use Prism, ARM64EC, WSL or x86 containers as a substitute.
-    echo Track native toolchain qualification in issue #236.
+    echo Track native CLI toolchain qualification in issue #2950 and desktop distribution in issue #2951.
     goto fail
 )
 if /I "%WGSE_SCOPE%"=="machine" call :machine_paths

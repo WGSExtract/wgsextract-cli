@@ -318,4 +318,8 @@ def test_native_arm64_installer_refuses_before_bootstrap() -> None:
     )
     assert result.returncode == 1
     assert "win-arm64" in result.stdout
+    assert (
+        "Track native CLI toolchain qualification in issue #2950 and desktop distribution in issue #2951."
+        in result.stdout.splitlines()
+    )
     assert "Ensuring Pixi" not in result.stdout
