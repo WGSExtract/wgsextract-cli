@@ -880,3 +880,26 @@ def test_ci9_needs_tools_is_lazy_at_import_and_cached_per_session(
     assert "missing_tool_ci9 missing" in result.stdout.str()
     # Each tool probed once across four test items.
     assert probed == ["missing_tool_ci9", "present_tool"]
+
+
+@pytest.mark.parametrize("workers", ["auto", "logical", "5"])
+def test_2977_worker_defaults_use_memory_but_explicit_counts_only_warn(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, workers: str
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    pytester.makeconftest(
+        "from tests.conftest import pytest_xdist_auto_num_workers, pytest_configure\n"
+        "from tests import worker_resources\n"
+        "import psutil\n"
+        "psutil.cpu_count = lambda logical=True: 8\n"
+        "worker_resources.available_test_memory = lambda: 4 * 1024**3\n"
+    )
+    expected = 5 if workers == "5" else 2
+    pytester.makepyfile(
+        "def test_count(request):\n"
+        f"    assert request.config.workerinput['workercount'] == {expected}\n"
+    )
+    result = pytester.runpytest_subprocess("-p", "xdist", "-n", workers)
+    result.assert_outcomes(passed=1)
+    if workers == "5":
+        assert "5 explicit pytest workers need about 7.25 GiB" in result.stderr.str()

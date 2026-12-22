@@ -1732,3 +1732,28 @@ def test_2820_host_probe_captures_output_and_closes_stdin(exit_code: int) -> Non
         )
     assert "stdout" in output
     assert "stderr" in output
+
+
+@pytest.mark.parametrize("workers", [None, 2])
+def test_2977_certification_worker_default_is_resolved_on_execution_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int | None
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "test_count.py").write_text(
+        "def test_count(request):\n"
+        "    assert request.config.workerinput['workercount'] <= 4\n",
+        encoding="utf-8",
+    )
+    _, log = run_layer(
+        "generic",
+        [[sys.executable, "-m", "pytest", "-p", "xdist", "-q", "test_count.py"]],
+        "memory-workers",
+        workers,
+    )
+    text = Path(log).read_text(encoding="utf-8")
+    # Contract: omitted --workers delegates to pytest on the execution host;
+    # an explicit number is never silently capped.
+    if workers is None:
+        assert '"logical", "--maxprocesses=4"' in text
+    else:
+        assert '"-n", "2"' in text and '"--maxprocesses=4"' not in text

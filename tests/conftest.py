@@ -6,7 +6,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+import warnings
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,18 @@ def _parse_ci_shard(value: str) -> tuple[int, int] | None:
     if not index.isdecimal() or not count.isdecimal() or int(index) >= int(count):
         raise ValueError("expected 0 <= shard index < shard count")
     return int(index), int(count)
+
+
+_AUTO_WORKERS = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(optionalhook=True, wrapper=True)
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int, int]:
+    from tests.worker_resources import available_test_memory, memory_worker_limit
+
+    cores = yield
+    config.stash[_AUTO_WORKERS] = True
+    return min(cores, memory_worker_limit(available_test_memory()))
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
@@ -223,6 +236,32 @@ def _check_needs_tools(item: pytest.Item) -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     configure_stderr_fd(config)
+    workers = config.getoption("numprocesses", None)
+    if (
+        not hasattr(config, "workerinput")
+        and not config.stash.get(_AUTO_WORKERS, False)
+        and isinstance(workers, int)
+        and workers > 0
+    ):
+        from tests.worker_resources import (
+            CONTROLLER_BYTES,
+            GIB,
+            WORKER_BYTES,
+            available_test_memory,
+            memory_worker_limit,
+        )
+
+        available = available_test_memory()
+        if workers > memory_worker_limit(available):
+            needed = CONTROLLER_BYTES + workers * WORKER_BYTES
+            warnings.warn(
+                pytest.PytestWarning(
+                    f"{workers} explicit pytest workers need about {needed / GIB:.2f} GiB; "
+                    f"{available / GIB:.2f} GiB is available. Keeping the override; "
+                    "use -n auto for memory-aware worker selection."
+                ),
+                stacklevel=2,
+            )
     from tests.fakes.in_process_callers import set_real_stand_ins
 
     set_real_stand_ins(bool(config.getoption("--real-stand-ins", False)))

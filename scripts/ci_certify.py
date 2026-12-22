@@ -198,7 +198,7 @@ def run_layer_result(
     name: str,
     commands: list[list[str]],
     sha: str,
-    workers: int,
+    workers: int | None,
     *,
     stream_output: bool = False,
     clean_pytest_env: bool = False,
@@ -259,7 +259,8 @@ def run_layer_result(
                 command = [
                     *command,
                     "-n",
-                    str(workers),
+                    str(workers) if workers is not None else "logical",
+                    *([] if workers is not None else ["--maxprocesses=4"]),
                     f"--junitxml={xml}",
                     f"--basetemp={pytest_basetemp(directory, sha, name, index)}",
                 ]
@@ -357,7 +358,7 @@ def run_layer(
     name: str,
     commands: list[list[str]],
     sha: str,
-    workers: int,
+    workers: int | None,
     *,
     stream_output: bool = False,
     clean_pytest_env: bool = False,
@@ -750,7 +751,7 @@ def validate_release_tag(repository: str, tag: str, sha: str) -> None:
 
 
 def run_release_suite(
-    sha: str, workers: int, *, stream_output: bool = False
+    sha: str, workers: int | None, *, stream_output: bool = False
 ) -> tuple[str, str]:
     validate_host_prerequisites()
     validate_environments(
@@ -789,7 +790,7 @@ def run_release_suite(
 
 def certify_release_tag(
     tag: str,
-    workers: int,
+    workers: int | None,
     *,
     remote: str | None = None,
     remote_config: Path = Path("config.toml"),
@@ -868,7 +869,13 @@ def main() -> None:
         action="store_true",
         help="For a remote run, refuse missing prepared inputs instead of provisioning.",
     )
-    parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 5),
+        default=None,
+        help="Force this worker count; default: memory-aware, up to four on the execution host.",
+    )
     args = parser.parse_args()
     if args.release_tag:
         if args.prepared_only:
