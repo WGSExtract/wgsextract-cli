@@ -70,7 +70,7 @@ func TestSupplementalTracksSupportsBAMAndCRAM(t *testing.T) {
 }
 
 func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
-	root := t.TempDir()
+	root := realViewerTempDir(t)
 	refDir := filepath.Join(root, "ref")
 	genomeDir := filepath.Join(root, "mygenomes")
 	otherAllowedDir := filepath.Join(root, "extra-library")

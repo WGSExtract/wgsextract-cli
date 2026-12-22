@@ -47,7 +47,7 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 		"inputs": []any{fileRecord(source, vcf)}, "outputs": []any{fileRecord(copyPath, packed)},
 	}
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
-		StateDir: t.TempDir(), Allowed: []string{root},
+		StateDir: realServerTempDir(t), Allowed: []string{root},
 		Spawner: &staticResultSpawner{buildResult: func(jobs.WorkerLaunchSpec) map[string]any { return result }},
 	})
 	if err != nil {
@@ -63,7 +63,7 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 		t.Fatalf("sort failed: %v, %v", finished, err)
 	}
 	pf := &stubPreflightEvaluator{}
-	svc := library.NewService(library.Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(t.TempDir(), "library.json")})
+	svc := library.NewService(library.Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(realServerTempDir(t), "library.json")})
 	_, client, base, _, _ := setupP4S4ServerWithRemote(t, Config{
 		NativeLibrary: svc, NativeJobManager: mgr, PreflightEvaluator: pf, PreflightAllowed: []string{root},
 	})

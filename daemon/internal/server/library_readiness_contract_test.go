@@ -33,7 +33,7 @@ func TestNativeLibraryReadinessGETMatchesClosedSchema(t *testing.T) {
 		{"index_reads", "sample.bam", "reads/index", buildServerTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:1000\n"), nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := realServerTempDir(t)
 			folder := filepath.Join(root, "Alice")
 			if err := os.Mkdir(folder, 0755); err != nil {
 				t.Fatal(err)
@@ -42,7 +42,7 @@ func TestNativeLibraryReadinessGETMatchesClosedSchema(t *testing.T) {
 			if err := os.WriteFile(path, tc.content, 0644); err != nil {
 				t.Fatal(err)
 			}
-			opts := library.Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(t.TempDir(), "library.json")}
+			opts := library.Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(realServerTempDir(t), "library.json")}
 			if tc.fileScoped {
 				opts.MyGenomesRoot = root
 				opts.AllowedRoots = []string{path}

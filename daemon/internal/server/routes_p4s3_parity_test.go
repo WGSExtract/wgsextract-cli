@@ -101,7 +101,7 @@ func (p *inlineWorkerProc) Terminate(context.Context, time.Duration) error { ret
 
 func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
 	regPath := filepath.Join(tmp, "library.json")

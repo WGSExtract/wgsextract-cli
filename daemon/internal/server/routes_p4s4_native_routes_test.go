@@ -197,7 +197,7 @@ func setupP4S4ServerWithRemote(
 
 func TestNativePersonPhotoRoutesDesktopAndRemotePrivacy(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	libRoot := filepath.Join(tmp, "genomes")
 	aliceDir := filepath.Join(libRoot, "Alice_Tester")
 	bobDir := filepath.Join(libRoot, "Bob_Unreadable")
@@ -439,7 +439,7 @@ func wgseFP1ForBytes(data []byte) string {
 
 func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {

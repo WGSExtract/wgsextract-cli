@@ -533,7 +533,7 @@ func TestPythonInputSignatureMatchesGoSexReceipt(t *testing.T) {
 		t.Skip("python interpreter unavailable")
 	}
 
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	allowedDir := filepath.Join(tmp, "allowed")
 	personDir := filepath.Join(allowedDir, "crosslang")
 	jobsDir := filepath.Join(tmp, "jobs")
