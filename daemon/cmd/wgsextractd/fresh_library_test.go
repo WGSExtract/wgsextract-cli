@@ -19,6 +19,13 @@ import (
 )
 
 func TestFreshDesktopLibraryHasNoMissingDefault(t *testing.T) {
+	for _, mode := range []string{"bundled", "implicit-workspace", "relative-workspace"} {
+		t.Run(mode, func(t *testing.T) { checkFreshDesktopLibrary(t, mode) })
+	}
+}
+
+func checkFreshDesktopLibrary(t *testing.T, mode string) {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +46,9 @@ func TestFreshDesktopLibraryHasNoMissingDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := filepath.Join(home, "workspace")
+	if mode == "implicit-workspace" {
+		workspace = filepath.Join(home, "wgs-extract")
+	}
 	bootstrap := exec.Command("sh", filepath.Join(bundle, "scripts/posix/bootstrap-wgsextract-config.sh"))
 	bootstrap.Env = append(os.Environ(), "WGSEXTRACT_GUI_USERS_WORKSPACE="+workspace, "WGSEXTRACT_GUI_BUNDLE_WORKSPACE="+filepath.Join(home, "bundle-workspace"))
 	data, err := bootstrap.Output()
@@ -55,10 +65,23 @@ func TestFreshDesktopLibraryHasNoMissingDefault(t *testing.T) {
 	if err := os.WriteFile(config.Path, []byte(config.Contents), 0600); err != nil {
 		t.Fatal(err)
 	}
+	args := []string{"--host", "127.0.0.1", "--port", "0", "--native-library", "--prewarm-python=false", "--app-support-dir", filepath.Join(home, "support")}
+	switch mode {
+	case "bundled":
+		args = append(args, "--bundle", bundle, "--workspace-dir", workspace)
+	case "relative-workspace":
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		relative, err := filepath.Rel(cwd, workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--workspace-dir", relative)
+	}
 	done := make(chan error, 1)
-	go func() {
-		done <- runServe([]string{"--host", "127.0.0.1", "--port", "0", "--bundle", bundle, "--workspace-dir", workspace, "--native-library", "--prewarm-python=false"})
-	}()
+	go func() { done <- runServe(args) }()
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	var port int
 	deadline := time.Now().Add(5 * time.Second)
