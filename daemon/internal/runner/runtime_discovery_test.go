@@ -67,3 +67,25 @@ func TestRuntimeDiscoveryTimeoutAndCache(t *testing.T) {
 		t.Fatalf("calls = %q, %v", data, err)
 	}
 }
+
+func TestRuntimeDiscoveryAppliesToPreparedWrapper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixtures; wrapper preparation is injected")
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{"python3": "exit 9", "python": "exit 0"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	manager := NewProcessManager(ProcessManagerOptions{
+		PrepareWindowsAdmin: func(ResolvedCommand, RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+			return ResolvedCommand{Executable: "python3"}, nil, nil
+		},
+	})
+	result, err := manager.Run(t.Context(), "unused", nil, RunOptions{RequiresAdmin: true})
+	if err != nil || result.ExitCode == nil || *result.ExitCode != 0 {
+		t.Fatalf("wrapper = %+v, %v", result, err)
+	}
+}

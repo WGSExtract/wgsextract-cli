@@ -220,7 +220,7 @@ def test_1717_windows_pixi_ownership_round_trips_across_install_and_update(
 ) -> None:
     if sys.platform != "win32" and shell_name == "powershell.exe":
         pytest.skip("Windows PowerShell 5.1 requires native Windows")
-    shell = shutil.which(shell_name)
+    shell = find_runtime(shell_name)
     if not shell:
         pytest.fail(f"{shell_name} is required for the ownership round-trip test")
     shared_bin = scenario == "shared-bin"

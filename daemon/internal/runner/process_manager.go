@@ -227,6 +227,12 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		return nil, ErrProcessCancelled
 	}
 
+	// Preparing an elevated launch can introduce a new interpreter wrapper.
+	resolved, err = PlatformCommand(resolved.Executable, resolved.Args)
+	if err != nil {
+		cleanupElevatedOnce()
+		return nil, err
+	}
 	// Deliberately use exec.Command (not exec.CommandContext) so we terminate the entire
 	// process group cleanly with SIGTERM -> grace -> SIGKILL rather than SIGKILL on PID alone.
 	cmd := exec.Command(resolved.Executable, resolved.Args...)

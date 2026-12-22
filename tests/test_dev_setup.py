@@ -13,7 +13,7 @@ from threading import Thread
 
 import pytest
 
-from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.runtime_discovery import find_runtime, require_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -295,7 +295,7 @@ foreach ($case in $cases) {
     )
     batch = subprocess.run(
         [
-            "pwsh",
+            require_runtime("pwsh"),
             "-NoProfile",
             "-File",
             str(runner),

@@ -16,7 +16,7 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
     tmp_path: Path, platform: str
 ) -> None:
     windows = platform == "windows"
-    shell = shutil.which("pwsh" if windows else "sh")
+    shell = find_runtime("pwsh") if windows else shutil.which("sh")
     node = shutil.which("node")
     if not shell or not node or (os.name == "nt" and not windows):
         pytest.skip(f"{platform} runner needs its shell and Node")
