@@ -35,7 +35,7 @@ def native_python_launcher() -> Path:
         if not target.is_file():
             with tempfile.TemporaryDirectory(dir=_cache, prefix="build-") as temporary:
                 output = Path(temporary) / "python-tool.exe"
-                subprocess.run(
+                result = subprocess.run(
                     [
                         _go,
                         "build",
@@ -50,15 +50,21 @@ def native_python_launcher() -> Path:
                         **os.environ,
                         "GOTOOLCHAIN": "local",
                         "GOPROXY": "off",
+                        "GOCACHE": str(_cache / "go-build"),
                         "GOSUMDB": "off",
                         "GOOS": "windows",
                         "GOARCH": "arm64",
                         "CGO_ENABLED": "0",
                     },
-                    check=True,
+                    check=False,
                     capture_output=True,
                     timeout=60,
                 )
+                if result.returncode:
+                    detail = result.stderr.decode("utf-8", errors="replace")
+                    raise RuntimeError(
+                        f"Go launcher build failed ({result.returncode}): {detail}"
+                    )
                 assert_arm64_pe(output)
                 output.replace(target)
     return target

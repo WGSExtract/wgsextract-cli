@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/winjob"
 )
 
 func run() int {
@@ -28,7 +28,7 @@ func run() int {
 	}
 	cmd := exec.Command(string(python), append([]string{stem + ".py"}, os.Args[1:]...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	tree, err := runner.StartProcessInTree(cmd, false)
+	tree, err := winjob.StartProcessInTree(cmd, false)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
