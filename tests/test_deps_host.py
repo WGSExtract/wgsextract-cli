@@ -337,3 +337,43 @@ def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
     assert packages[("gatk", "linux-64")] == frozenset({"gatk4"})
     assert sizes[("gatk", "linux-64")] == 123456789
     assert load_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("native_machine", "process_machine", "arm_locked", "expected"),
+    [
+        (0x8664, "AMD64", True, "~100 MB"),
+        (0xAA64, "ARM64", True, "~250 MB"),
+        (0xAA64, "AMD64", True, "~250 MB"),
+        (0xAA64, "ARM64", False, None),
+    ],
+)
+def test_tools_download_size_uses_native_windows_architecture(
+    tmp_path, monkeypatch, native_machine, process_machine, arm_locked, expected
+):
+    """ARM64 tool rows must not advertise the x64 environment's download size."""
+    from wgsextract_cli.core import optional_tools, runtime
+
+    arm_entry = (
+        "      win-arm64:\n      - conda: https://example.org/native-1.0-0.conda\n"
+        if arm_locked
+        else ""
+    )
+    (tmp_path / "pixi.lock").write_text(
+        "version: 7\nenvironments:\n  default:\n    packages:\n"
+        "      win-64:\n"
+        "      - conda: https://example.org/x64-1.0-0.conda\n"
+        f"{arm_entry}"
+        "packages:\n"
+        "- conda: https://example.org/x64-1.0-0.conda\n  size: 100000000\n"
+        "- conda: https://example.org/native-1.0-0.conda\n  size: 250000000\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(platform, "machine", lambda: process_machine)
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: native_machine)
+    row = optional_tools.tool_row(
+        {"name": "samtools", "path": None, "runtime": None}, "mandatory"
+    )
+    assert row["download_size"] == expected
