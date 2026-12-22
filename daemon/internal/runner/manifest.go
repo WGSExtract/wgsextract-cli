@@ -597,8 +597,8 @@ func FindConfigEditorControl(manifest *BundleManifest, controlID string) (*Contr
 // Only local validation/setup entry points add filesystem paths to this error.
 // HTTP manifest loaders keep using LoadManifestFromRootWithOptions unchanged.
 func manifestFolderDiagnostic(root string, err error) error {
-	// Unix accepts linked bundle roots: unrelated manifest failures keep their text.
-	if runtime.GOOS != "windows" && !errors.Is(err, confined.ErrSymlink) {
+	// Unix resolves accepted bundle roots first; a link error names something inside.
+	if runtime.GOOS != "windows" {
 		return err
 	}
 	if err == nil {
