@@ -12,9 +12,10 @@ from wgsextract_cli.core.utils import WGSExtractError
 # record that dbSNP flags COMMON plus the build 151 common rsIDs, built by
 # scripts/build_dbsnp_common.py. T2T is lifted from GRCh38.
 DBSNP_RELEASE = "157"
-_RELEASE_URL = (
-    "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-1/"
-)
+_RELEASES = "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
+_RELEASE_URL = f"{_RELEASES}dbsnp-157-common-1/"
+# The corrected T2T file; the first release's has 210 doubtful indels.
+_T2T_RELEASE_URL = f"{_RELEASES}dbsnp-157-common-2/"
 # Build -> (VCF URL, VCF SHA-256). The matching ``.tbi`` sits beside each VCF.
 DBSNP_SOURCES: dict[str, tuple[str, str]] = {
     "hg38": (
@@ -26,8 +27,8 @@ DBSNP_SOURCES: dict[str, tuple[str, str]] = {
         "4974d83c7df91e69b1e415fc89adf9d0d9e97822a3b993debe36466eda9604f8",
     ),
     "t2t": (
-        f"{_RELEASE_URL}dbsnp157_common_t2t.vcf.gz",
-        "9a4c4418f15a8934c1599eee4f2a4edcbb861dcae02b7581881df64bad37c50a",
+        f"{_T2T_RELEASE_URL}dbsnp157_common_t2t.vcf.gz",
+        "21a6cefc95d130dd47a72076120850ee370deaf23a0c508dad500ed01f32893e",
     ),
 }
 DBSNP_BUILDS = tuple(DBSNP_SOURCES)
@@ -39,7 +40,7 @@ DBSNP_INDEX_SHA256: dict[str, str] = {
         "a24a5b3190581df2a6280f59f894523860b6eb5f317fda6bc3d0c5efcafb8a3d"
     ),
     f"{DBSNP_SOURCES['t2t'][0]}.tbi": (
-        "c9deb85162798526a431d948835832e6146bdb6fd30a1fffc7632e34bdd58d1a"
+        "55586abaece249f289748325b46bd986240b803456e7a8d17f3484efd17c4756"
     ),
 }
 DBSNP_SIZES: dict[str, int] = {
@@ -47,8 +48,8 @@ DBSNP_SIZES: dict[str, int] = {
     f"{DBSNP_SOURCES['hg38'][0]}.tbi": 1_808_820,
     DBSNP_SOURCES["hg19"][0]: 449_025_050,
     f"{DBSNP_SOURCES['hg19'][0]}.tbi": 1_759_376,
-    DBSNP_SOURCES["t2t"][0]: 433_597_207,
-    f"{DBSNP_SOURCES['t2t'][0]}.tbi": 1_769_513,
+    DBSNP_SOURCES["t2t"][0]: 433_594_332,
+    f"{DBSNP_SOURCES['t2t'][0]}.tbi": 1_769_601,
 }
 
 

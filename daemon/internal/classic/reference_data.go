@@ -39,7 +39,7 @@ var refDataProvenance = map[string]Provenance{
 	},
 	"dbsnp-t2t": {
 		Summary:      "Common human rsIDs from NCBI dbSNP 157 for T2T-CHM13 (~42M variants), with a SQLite index for offline rsID search. Converted from GRCh38 by WGS Extract; not an NCBI release.",
-		Source:       "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
+		Source:       "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-2",
 		Organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
 		License:      "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
 	},
