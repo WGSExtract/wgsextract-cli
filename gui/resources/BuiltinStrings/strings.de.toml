@@ -1043,7 +1043,7 @@
 "next.data.choice.hs38dh" = "GRCh38 (hs38DH)"  # i18n-ignore
 "next.data.choice.https" = "HTTPS"  # i18n-ignore
 "next.data.choice.human" = "Mensch"  # i18n-source-hash:e31663b1
-"next.data.choice.illumina8" = "Illumina 8-Klassen"  # i18n-source-hash:73810805
+"next.data.choice.illumina8" = "Illumina 8-Stufen (verlustbehaftet)"  # i18n-source-hash:3a26d850
 "next.data.choice.imprinted-dmrs" = "Geprägte DMRs"  # i18n-source-hash:2abd3e6f
 "next.data.choice.ion-torrent" = "Ion Torrent"  # i18n-ignore
 "next.data.choice.keep" = "Behalten"  # i18n-source-hash:466fc492
@@ -1080,7 +1080,7 @@
 "next.data.choice.resource-microarray-targets" = "Microarray-SNP-Ziele"  # i18n-source-hash:f71dd01b
 "next.data.choice.resource-ybrowse" = "YBrowse"  # i18n-ignore
 "next.data.choice.roche-454" = "Roche 454"  # i18n-ignore
-"next.data.choice.rta3" = "Illumina RTA3 (4-Klassen)"  # i18n-source-hash:6e337640
+"next.data.choice.rta3" = "NovaSeq RTA3 4-Stufen (verlustbehaftet)"  # i18n-source-hash:4e8c30d6
 "next.data.choice.screen" = "ENCODE SCREEN"  # i18n-ignore
 "next.data.choice.shared" = "Gemeinsame Varianten"  # i18n-source-hash:f9f9923b
 "next.data.choice.short-reads" = "Kurze Reads"  # i18n-source-hash:904937fa
@@ -1313,7 +1313,7 @@
 "next.data.field.include-filtered-help" = "Auch Aufrufe verwenden, die die Filter des Callers nicht bestanden haben (FILTER ungleich PASS)."  # i18n-source-hash:0723fb20
 "next.data.field.include-help" = "Namen, die das Allel im Modus für gemeinsame oder einzigartige Varianten tragen müssen, einer pro Zeile."  # i18n-source-hash:288b9550
 "next.data.field.input-build-help" = "Wird verwendet, wenn der Header der Datei ihren Build nicht angibt."  # i18n-source-hash:9b1ed8b2
-"next.data.field.input-r2" = "Passende Mate-FASTQ"  # i18n-source-hash:458ee54c
+"next.data.field.input-r2" = "Read-2-Eingabe-FASTQ"  # i18n-source-hash:1b5fb006
 "next.data.field.input-ref" = "Quellreferenz"  # i18n-source-hash:3c71be9b
 "next.data.field.input-ref-help" = "Die FASTA, mit der eine Eingabe-CRAM kodiert wurde; sie kann von der Referenz abweichen, an der Sie ausrichten. Leer lassen, um automatisch eine passende zu wählen."  # i18n-source-hash:2f38ff75
 "next.data.field.install-test-genome" = "Testgenom installieren"  # i18n-source-hash:565aa679
@@ -1429,9 +1429,9 @@
 "next.data.field.prefer-native-gpu" = "Native GPU bevorzugen"  # i18n-source-hash:3d03d73f
 "next.data.field.prefer-native-gpu-help" = "Unter Windows wird CUDA innerhalb der Speichergrenzen automatisch genutzt; Ausschalten erzwingt die CPU. Anderswo kann Einschalten die Speichergrenzen übergehen."  # i18n-source-hash:6d2d63b5
 "next.data.field.primary" = "Standard-Analysedateien"  # i18n-source-hash:bdb143f1
-"next.data.field.quality-bins" = "Benutzerdefinierte Qualitätsklassen"  # i18n-source-hash:5bfc0806
-"next.data.field.quality-bins-help" = "Benutzerdefinierte Bereiche Q0–93 LOW-HIGH=VALUE; schließt die Qualitätsvoreinstellung aus."  # i18n-source-hash:8b633231
-"next.data.field.quality-scheme" = "Qualitätsvorgabe"  # i18n-source-hash:c841c65b
+"next.data.field.quality-bins" = "Benutzerdefinierte Qualitätsstufen"  # i18n-source-hash:5bfc0806
+"next.data.field.quality-bins-help" = "Benutzerdefinierte Q0–93-Bereiche (VON-BIS=WERT, verlustbehaftet); schließt Qualitätsvorlage aus."  # i18n-source-hash:40bbf9bc
+"next.data.field.quality-scheme" = "Qualitätsvorlage"  # i18n-source-hash:c841c65b
 "next.data.field.quick" = "Schnellschätzung"  # i18n-source-hash:38d246ee
 "next.data.field.quirks" = "Strangkonvention des Anbieters"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Vorwärtsstrang schreibt korrigierte Aufrufe. Anbieter-Strang behält Aufrufe auf dem Rückwärtsstrang, wo der Chiphersteller sie so gemeldet hat."  # i18n-source-hash:ba2fd436
@@ -2941,7 +2941,7 @@
 "next.jobs.task.qcFakeData" = "Testgenom erzeugen"  # i18n-source-hash:5fe7a66e
 "next.jobs.task.qcSegments" = "Gemeinsame autosomale Segmente"  # i18n-source-hash:b03229e1
 "next.jobs.task.readsArchive" = "FASTQ-Reads archivieren"  # i18n-source-hash:ff144069
-"next.jobs.task.readsBinQuality" = "Read-Qualitätswerte klassifizieren"  # i18n-source-hash:f3220de4
+"next.jobs.task.readsBinQuality" = "Read-Qualitätswerte bündeln"  # i18n-source-hash:f3220de4
 "next.jobs.task.readsRestore" = "FASTQ-Archiv wiederherstellen"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "%{person} ausrichten"  # i18n-source-hash:fb431cb3
 "next.jobs.task.refAadr" = "AADR-Referenzpanels"  # i18n-source-hash:f193538f
@@ -7018,10 +7018,20 @@
 "next.yfull.t2tLabel" = "Auf T2T CHM13 v2.0 ausrichten (YFull-Voreinstellung)"  # i18n-source-hash:4c449b18
 "next.yfull.uploadHint" = "Fertige BAM bei YFull hochladen:"  # i18n-source-hash:6db682ef
 "next.yfull.uploadInstructions" = "YFull-Upload-Anleitung"  # i18n-source-hash:07c97f63
+"viewer.addTrack" = "Spur hinzufügen"  # i18n-source-hash:316cad87
+"viewer.addTrackEmpty" = "Keine kompatiblen Bibliotheksspuren gefunden."  # i18n-source-hash:c77153b4
+"viewer.addTrackFilter" = "Nach Person, Dateiname oder Format filtern…"  # i18n-source-hash:2b7924eb
+"viewer.addTrackLoaded" = "Geladen"  # i18n-source-hash:6db90a0a
+"viewer.addTrackLoading" = "Bibliotheksspuren werden geladen…"  # i18n-source-hash:5ab05e69
+"viewer.addTrackNeedsFix" = "Index fehlt"  # i18n-source-hash:640d8259
+"viewer.addTrackOnlineOnly" = "Nur online"  # i18n-source-hash:f79cb9ff
+"viewer.addTrackTitle" = "Spur aus Bibliothek hinzufügen"  # i18n-source-hash:12902048
+"viewer.addTrackTooltip" = "Eine weitere Spur aus den verfügbaren Genombibliotheken hinzufügen."  # i18n-source-hash:8ebc71ac
 "viewer.ambiguousFile" = "Wählen Sie genau eine Referenz und vermeiden Sie doppelte Dateinamen. Öffnen Sie Dateien aus verschiedenen Ordnern getrennt."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Passende lokale Referenz: %{file}."  # i18n-source-hash:6e650985
 "viewer.back" = "Zurück zu WGS Extract"  # i18n-source-hash:78623ef3
 "viewer.buildMismatch" = "Die Position dieses Befunds gehört zu einem anderen Genom-Build als die Referenz der Probendatei und würde daher auf die falsche Stelle zeigen. Öffnen Sie eine Probendatei, die auf den Build des Befunds ausgerichtet ist."  # i18n-source-hash:161f9d0f
+"viewer.close" = "Schließen"  # i18n-source-hash:bbfa773e
 "viewer.cytobandBuildUnsupported" = "Zytobänder benötigen genau ein Chromosom 1 mit erkannter GRCh37/GRCh38-Länge. Öffnen Sie eine passende installierte menschliche Referenz, nachdem Sie Zytobänder auf der Seite Referenzdaten heruntergeladen haben. Reads und Koordinaten funktionieren weiterhin."  # i18n-source-hash:6a80022f
 "viewer.cytobandContigsSkipped" = "Einige Chromosomen in %{file} fehlen oder sind in dieser Referenz mehrdeutig und haben kein Ideogramm. Eine Referenz mit eindeutigen Chromosomennamen nutzen; Reads und Koordinaten funktionieren weiterhin."  # i18n-source-hash:080a2f20
 "viewer.cytobandInvalid" = "Die Zytoband-Ressource %{file} ist fehlerhaft, abgeschnitten oder zu groß. Installieren Sie sie über die Seite Referenzdaten neu und öffnen Sie diese Datei erneut. Reads und Koordinaten funktionieren weiterhin."  # i18n-source-hash:04d7f1f2
@@ -7033,7 +7043,7 @@
 "viewer.extraTracksHelp" = "Pro Zeile einen vollständigen lokalen Dateipfad eingeben, höchstens 16 Spuren: BED, bedGraph oder bigWig (.bw/.bigwig). Komprimierte BED/bedGraph-Dateien benötigen BGZF (.gz) und eine passende .tbi oder .csi daneben. Chromosomennamen müssen exakt zur Referenz passen. Zum Ändern der Spuren die Datei erneut öffnen."  # i18n-source-hash:ad8a5512
 "viewer.geneBuildUnsupported" = "Die Genkarte benötigt genau ein Chromosom 1 mit erkannter GRCh37/GRCh38-Länge. Der Build dieser Referenz kann nicht sicher zugeordnet werden. Eine passende installierte menschliche Referenz nutzen; Koordinaten funktionieren weiterhin."  # i18n-source-hash:850474cf
 "viewer.geneContigsSkipped" = "Einige Gene in %{file} haben fehlende oder mehrdeutige Contignamen und wurden aus Spur und Suche entfernt. Eine Referenz mit diesen Contigs nutzen oder mit Koordinaten navigieren."  # i18n-source-hash:d459277e
-"viewer.geneHelp" = "Eine 1-basierte inklusive Position oder ein exaktes RefSeq-Symbol eingeben (ohne Beachtung der Großschreibung). Die Suche nutzt nur die installierte Genkarte dieser Referenz, keine öffentliche Suche. Spannen zeigen ganze Gene; Exons und Transkripte stehen in der Spur RefSeq-Transkripte, sobald die Genkarte über die Seite Referenzdaten installiert wurde."  # i18n-source-hash:5b08a883
+"viewer.geneHelp" = "Eine 1-basierte inklusive Position oder ein exaktes RefSeq-Symbol eingeben (ohne Beachtung der Großschreibung). Die Suche nutzt nur die installierte Genkarte dieser Referenz, keine öffentliche Suche. Spannen zeigen ganze Gene; Exons und Transkripte stehen in der Spur RefSeq-Transkripte, sobald die Genkarte installiert ist."  # i18n-source-hash:24f1c146
 "viewer.geneMapInvalid" = "Genkarte %{file} ist fehlerhaft, doppelt, abgeschnitten oder zu groß. Installieren Sie die Genkarte über die Seite Referenzdaten neu und öffnen Sie diese Datei erneut. Koordinaten funktionieren weiterhin."  # i18n-source-hash:16b0acc0
 "viewer.geneMapMismatch" = "Genkarte %{file} passt nicht zu den Contigs oder Koordinatengrenzen dieser Referenz. Prüfen Sie den Referenzbuild, installieren Sie die Genkarte über die Seite Referenzdaten neu und öffnen Sie diese Datei erneut."  # i18n-source-hash:e9dd8969
 "viewer.geneMapMissing" = "Genkarte %{file} ist nicht installiert. Öffnen Sie die Seite Referenzdaten, um die Genkarte herunterzuladen, und öffnen Sie diese Datei erneut. Koordinaten funktionieren weiterhin."  # i18n-source-hash:c47eabfe
@@ -7043,6 +7053,9 @@
 "viewer.geneTrack" = "RefSeq-Genspannen"  # i18n-source-hash:d2c94706
 "viewer.go" = "Los"  # i18n-source-hash:2e0b45f2
 "viewer.headerToolMissing" = "Zum Lesen dieses Headers werden samtools (BAM/CRAM) oder bcftools (VCF) aus der WGS-Extract-Einrichtung benötigt. Schließen Sie die Einrichtung ab, prüfen Sie diese Werkzeuge und versuchen Sie es erneut. Es wird nichts automatisch installiert."  # i18n-source-hash:23d6688f
+"viewer.hideTrack" = "%{track} ausblenden"  # i18n-source-hash:a8231c61
+"viewer.ideogram" = "Ideogramm"  # i18n-source-hash:9d7bf32b
+"viewer.ideogramTooltip" = "Die Chromosomen-Ideogramm-Übersicht ein- oder ausblenden."  # i18n-source-hash:684d403f
 "viewer.indexMissing" = "Index für %{file} fehlt. Wählen Sie auch die passende BAI/CSI-, CRAI- oder TBI/CSI-Datei. Erstellen Sie bei Bedarf zuerst einen Index."  # i18n-source-hash:f6375924
 "viewer.invalidLocus" = "Geben Sie eine Position als Chromosom:Start-Ende mit 1-basierten einschließlich geltenden Koordinaten ein (z. B. chr1:1000-2000). Gen- und rsID-Suche sind nicht verfügbar."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Geben Sie den vollständigen Pfad einer indizierten BAM-, CRAM- oder bgzip-VCF/gVCF-Datei auf diesem Computer ein. Die installierte Referenz wird anhand des Headers gewählt. Ohne Position wird eine kartierte 100-bp-Region auf dem ersten Chromosom geöffnet."  # i18n-source-hash:fc72741c
@@ -7114,9 +7127,11 @@
 "viewer.rsidNotFound" = "rsID wurde im installierten dbSNP-Häufige-rsID-Index dieser Referenz nicht gefunden. rsID prüfen oder nach Gensymbol oder Koordinaten navigieren."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "Die rsID-Suche benötigt die dbSNP-Häufige-rsIDs-Datenbank für diesen Referenzbuild. Öffnen Sie die Seite Referenzdaten, um dbSNP-Häufige-rsIDs herunterzuladen, und öffnen Sie diese Datei erneut."  # i18n-source-hash:f1da0a0b
 "viewer.showInViewer" = "Im Genombetrachter anzeigen"  # i18n-source-hash:155bc8f9
+"viewer.showTrack" = "%{track} einblenden"  # i18n-source-hash:ebe7a7db
 "viewer.snapshot" = "Schnappschuss"  # i18n-source-hash:b08ae37e
 "viewer.snapshotTooltip" = "Ein PNG-Bild der gesamten Genombetrachter-Ansicht speichern."  # i18n-source-hash:d081bd2e
 "viewer.title" = "IGV-Genom-Betrachter"  # i18n-source-hash:7bd3d034
+"viewer.trackBarLabel" = "Betrachter-Spuren"  # i18n-source-hash:b5c76ab4
 "viewer.trackCompression" = "Nicht unterstützte Komprimierung für %{file}. Unkomprimiertes BED/bedGraph verwenden oder mit bgzip als .bed.gz/.bedgraph.gz komprimieren und einen Tabix-Index mit BED-Voreinstellung daneben erstellen. bigWig darf nicht gzip-komprimiert sein."  # i18n-source-hash:06dd70b7
 "viewer.trackContigs" = "Chromosomennamen oder -längen in %{file} passen nicht zur geladenen Referenz. Spuren derselben Genomversion mit identischen Namen verwenden (z. B. chr1 statt 1); Namen korrigieren und bei Bedarf den Index neu erstellen."  # i18n-source-hash:c2936859
 "viewer.trackIndexMissing" = "Tabix-Index neben %{file} fehlt. BGZF BED/bedGraph benötigt eine passende benachbarte .tbi oder .csi. Mit tabix -p bed FILE.gz erstellen (für CSI -C hinzufügen), dann die Bibliotheksdatei erneut öffnen."  # i18n-source-hash:659a4642

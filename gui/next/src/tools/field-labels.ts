@@ -103,6 +103,7 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   origin_mode: "next.data.field.origin-mode",
   outdir: "next.data.recipe.output-folder",
   output_profile: "next.data.field.output-profile",
+  output_r2: "next.data.field.output-r2",
   pacbio: "next.data.field.pacbio",
   parallel: "next.data.field.parallel",
   pedigree: "next.data.recipe.pedigree-file",
