@@ -253,7 +253,9 @@
       >
         <label class="utility-field" for="storage-policy">
           <span>
-            <span id="storage-policy-label">{labels.policy}</span><small id="storage-policy-help">
+            <span id="storage-policy-label" class="visually-hidden">{labels.policy}</span><small
+              id="storage-policy-help"
+            >
               {labels.policyHelp}
             </small>
           </span>
@@ -365,7 +367,7 @@
   <section class="utility-section" aria-labelledby="settings-about">
     <h2 id="settings-about">{t.about}</h2>
     <div class="settings-rows">
-      <AboutContent {settings} {update} {checkUpdate} inline showHostName />
+      <AboutContent {settings} {update} {checkUpdate} inline />
     </div>
   </section>
 </div>

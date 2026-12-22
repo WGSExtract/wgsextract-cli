@@ -1,22 +1,14 @@
 ---
-output: 'cli.html'
-title: 'CLI Guide | WGS Extract CLI'
+output: guides/command-line.html
 description: 'WGS Extract CLI command guide with command groups, global options, common recipes, and Pixi environments.'
-eyebrow: 'Command reference'
 heading: 'A map of the WGS Extract command line.'
 lede: 'The CLI is the best interface for repeatable work: scripts, batch jobs, remote machines, AI-agent workflows, and long-running analyses where exact commands matter.'
-toc: 'Global options|global; Start from what you have|journeys; Command groups|groups; Recipes|recipes; Pixi environments|environments; Best practices|patterns'
-footer_title: 'WGS Extract CLI'
-footer_text: 'Command guide and recipes.'
-footer_link_text: 'Next: workflows'
-footer_link_href: 'workflows.html'
 ---
-
 ::: section id=global
 ::: split
 ::: block
 ## Global options
-{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 general failure, 2 usage error, 3 recognized missing prerequisite), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it under `manifests/` in the output folder. Examples write plain `wgsextract`; see [Running the CLI](install.html#running){.inline-link} for the launcher that matches your install. }}
+{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 general failure, 2 usage error, 3 recognized missing prerequisite), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it under `manifests/` in the output folder. Examples write plain `wgsextract`; see [Running the CLI](../guides/install-command-line.html#running){.inline-link} for the launcher that matches your install. }}
 
 Exit `3` covers missing tools and environments, download-required errors, and the structured `reference_missing`, `public_data_missing`, and `vep_cache_missing` errors. It does not cover every missing-data path: missing gnomAD SV tables and a missing vep-rs cache reported by `data check vep` still exit `1`. Do not rely on exit `3` alone to detect all missing public data.
 

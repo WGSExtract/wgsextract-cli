@@ -242,3 +242,20 @@ test("lazy locale loader loads non-English catalogues once and falls back cleanl
   await ensureLocaleLoaded("fr");
   assert.equal(message("test.hello"), "Hello", "failed chunk load falls back to English");
 });
+
+test("#2896: sorted-copy size guidance is localized for Library and estimate diagnostics", async (t) => {
+  const { activeLocale, message, setLocale } = await import("../src/locale.ts");
+  const { diagnosticAdvice } = await import("../src/jobs/failure-advice.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const reason =
+    "This file or its sorted copy is larger than 3 MiB. The sorted copy can't be checked for changes, so it isn't counted as covering this file.";
+  for (const locale of ["en", "de", "fr", "pt-BR"] as const) {
+    setLocale(locale);
+    const expected = message("next.jobs.failure.sortedCopyTooLarge");
+    assert.notEqual(expected, "next.jobs.failure.sortedCopyTooLarge");
+    if (locale !== "en") assert.notEqual(expected, reason);
+    assert.equal(diagnosticAdvice({ message: reason })?.title, expected);
+    assert.equal(diagnosticAdvice({ code: "variant_not_indexable", message: reason })?.title, expected);
+  }
+});

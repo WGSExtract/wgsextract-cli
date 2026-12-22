@@ -32,6 +32,8 @@ export function makeLazy<T>(factory: () => Promise<{ default: T }>): LazyCompone
   };
 }
 
+export const AboutDialogView = makeLazy(() => import("./AboutDialog.svelte"));
+export const LibraryDialogView = makeLazy(() => import("./LibraryDialog.svelte"));
 export const AddGenomeRoute = makeLazy(() => import("./AddGenome.svelte"));
 export const DesktopAccessRoute = makeLazy(() => import("./routes/access/DesktopAccess.svelte"));
 export const JobResultRoute = makeLazy(() => import("./jobs/JobResult.svelte"));
@@ -41,6 +43,7 @@ export const LearnPageRoute = makeLazy(async () => {
   return mod;
 });
 export const ReferencesRoute = makeLazy(() => import("./references/References.svelte"));
+export const ReportIssuePanelRoute = makeLazy(() => import("./settings/ReportIssuePanel.svelte"));
 export const ReportIssuePageRoute = makeLazy(() => import("./settings/ReportIssuePage.svelte"));
 export const SettingsPageRoute = makeLazy(() => import("./settings/SettingsPage.svelte"));
 export const StatesPageRoute = makeLazy(() => import("./jobs/StatesPage.svelte"));

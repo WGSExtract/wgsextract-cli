@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { desktopFetch, desktopJson } from "../desktop-api.ts";
+  import { DesktopApiError, desktopRequest, desktopJson } from "../desktop-api.ts";
   import { bytes, time } from "../jobs/format.ts";
   import { activeLocale, formatNumber } from "../locale.ts";
   import { copyInventory, idleText, type WorkingCopy } from "../working-copies.ts";
@@ -50,8 +50,10 @@
   });
 
   function fetchCopies(url: `/v1/${string}`, signal: AbortSignal, method = "GET") {
-    return desktopFetch(url, {
+    return desktopRequest(url, {
       signal,
+      // List and delete both delegate to the daemon's 30 s Python preflight.
+      timeoutMs: null,
       method,
       headers: revision === undefined ? {} : { "x-wgse-workspace-revision": revision },
     });
@@ -62,7 +64,6 @@
     loading = true;
     try {
       const response = await fetchCopies("/v1/working-copies", signal);
-      if (!response.ok) throw new Error();
       const next = copyInventory(await desktopJson(response));
       if (!signal.aborted) inventory = next;
     } catch {
@@ -100,17 +101,11 @@
     let failed = false;
     try {
       for (const { id } of copies) {
-        const response = await fetchCopies(`/v1/working-copies/${id}`, signal, "DELETE");
-        if (response.status === 409) {
-          const problem = (await response.json().catch(() => undefined)) as { error?: { code?: string } } | undefined;
-          if (problem?.error?.code === "working_copy_busy") kept++;
-          else {
-            failed = true;
-            break;
-          }
-        } else if (!response.ok && response.status !== 404) {
-          failed = true;
-          break;
+        try {
+          await fetchCopies(`/v1/working-copies/${id}`, signal, "DELETE");
+        } catch (error) {
+          if (error instanceof DesktopApiError && error.status === 409 && error.code === "working_copy_busy") kept++;
+          else if (!(error instanceof DesktopApiError && error.status === 404)) throw error;
         }
       }
     } catch {

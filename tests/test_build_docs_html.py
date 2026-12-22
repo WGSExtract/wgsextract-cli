@@ -148,6 +148,9 @@ def test_build_docs_html_renders_cli_and_gui_docs_with_rewritten_links(
     for path in (cli_index, cli_privacy, app_index, app_privacy, app_arch):
         assert path.is_file(), f"Missing rendered HTML: {path}"
 
+    home = (site_dir / "readme.html").read_text(encoding="utf-8")
+    assert 'href="commands/index.html"' in home
+    assert 'href="get.html"' in home
     cli_index_html = cli_index.read_text(encoding="utf-8")
     assert 'href="privacy.html"' in cli_index_html
     assert 'href="../app/docs/index.html"' in cli_index_html
@@ -186,6 +189,10 @@ def test_build_docs_html_renders_cli_and_gui_docs_with_rewritten_links(
     )
     assert 'id="deepvariant-postprocess_variants"' in res_est_html
 
+    assert 'id="nvidia-gpus-parabricks"' in (site_dir / "docs/hardware.html").read_text(
+        encoding="utf-8"
+    )
+
     # Every relative link to a rendered doc or doc image must resolve to a generated file.
     missing_targets: list[str] = []
     resolved_site = site_dir.resolve()
@@ -195,20 +202,14 @@ def test_build_docs_html_renders_cli_and_gui_docs_with_rewritten_links(
             if attr.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             target_part = attr.split("#", 1)[0]
-            if not target_part or target_part.endswith("assets/site.css"):
+            if not target_part:
                 continue
-            # Top-level landing pages (index.html, install.html, etc.) are built by build_site.py;
-            # the mockups preview is added by the Pages workflow from the mockups/v2 branch.
             resolved = (html_file.parent / target_part).resolve()
             rel = resolved.relative_to(resolved_site).as_posix()
-            if "/" not in rel or rel in {
-                "app/index.html",
-                "app/architecture.html",
-                "app/wgsextract.html",
-                "app/docs.html",
-                "app/whats-different.html",
-                "app/mockups/preview/v2/index.html",
-            }:
+            # Landing pages and Learn are built by the full site generator.
+            if "/" not in rel or rel.startswith(
+                ("commands/", "reference/", "guides/", "learn/")
+            ):
                 continue
             if not resolved.is_file():
                 missing_targets.append(f"{html_file.relative_to(site_dir)} -> {attr}")

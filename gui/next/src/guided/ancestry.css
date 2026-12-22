@@ -1,10 +1,7 @@
-.guided-section {
-  margin-block: var(--section-gap);
+.guided-ancestry > :is(.notice, .guided-note) {
+  margin-block: 0;
 }
-.guided-ancestry > .guided-source-card {
-  margin-block: var(--sp-3) var(--section-gap);
-}
-.guided-section .guided-more {
+.guided-section .guided-disclosure {
   margin-block-start: var(--sp-3);
 }
 .guided-run,
@@ -427,7 +424,7 @@
 .ancestry-evidence .guided-note {
   max-inline-size: none;
 }
-.ancestry-evidence .guided-more {
+.ancestry-evidence .guided-disclosure {
   margin-block-start: 12px;
 }
 .ancestry-evidence .data-table {

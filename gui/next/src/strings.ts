@@ -602,6 +602,15 @@ export const text = {
   get aboutTitle() {
     return message("next.shell.aboutTitle");
   },
+  get aboutVersionDetails() {
+    return message("next.shell.aboutVersionDetails");
+  },
+  get aboutDaemonVersion() {
+    return message("next.shell.aboutDaemonVersion");
+  },
+  get aboutNotices() {
+    return message("next.shell.aboutNotices");
+  },
   get aboutLicense() {
     return message("next.shell.aboutLicense");
   },
@@ -609,14 +618,8 @@ export const text = {
     return message("next.shell.aboutAppVersion");
   },
   aboutAppVersionDev: (version: string) => message("next.shell.aboutAppVersionDev", { version }),
-  get aboutBundleVersion() {
-    return message("next.shell.aboutBundleVersion");
-  },
   get aboutCliVersion() {
     return message("next.shell.aboutCliVersion");
-  },
-  get aboutVersionUnavailable() {
-    return message("next.shell.aboutVersionUnavailable");
   },
   get aboutCopyVersions() {
     return message("next.shell.aboutCopyVersions");
@@ -639,9 +642,6 @@ export const text = {
   },
   get actions() {
     return message("next.shell.actions");
-  },
-  get personEditHelp() {
-    return message("next.shell.personEditHelp");
   },
   get removePersonFlow() {
     return message("next.shell.removePersonFlow");

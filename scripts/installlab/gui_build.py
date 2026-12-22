@@ -235,7 +235,7 @@ def in_container(
     repo_parent = gui_repo.parent
     has_monorepo_daemon = (repo_parent / "daemon" / "go.mod").is_file()
     if has_monorepo_daemon:
-        subtrees = [gui_repo.name, "daemon"]
+        subtrees = [gui_repo.name, "daemon", "LICENSE", "NOTICE"]
         if (repo_parent / "src" / "wgsextract_cli" / "policy").is_dir():
             subtrees.append("src/wgsextract_cli/policy")
         listed = run(

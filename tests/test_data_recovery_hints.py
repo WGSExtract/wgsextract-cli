@@ -15,10 +15,10 @@ from wgsextract_cli.api import AnnotateGnomadSvParams
 from wgsextract_cli.api.data import DataCheckParams, DataGetParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.annotate import sv_frequency
+from wgsextract_cli.commands.annotate.annotation_helpers import require_annotation_file
 from wgsextract_cli.commands.data_resources.vep import run_vep_verify
 from wgsextract_cli.commands.data_resources.vep_rs_cache import verify_vep_rs_cache
 from wgsextract_cli.commands.ref.managed_resources import verify_resource
-from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
 from wgsextract_cli.core import gnomad_sv, runtime
 from wgsextract_cli.core.errors import CodedError, WGSExtractError
 from wgsextract_cli.core.results import CommandResult, fail_from_exception

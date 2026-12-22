@@ -110,7 +110,9 @@
             <tr>
               <th>{message("next.ui.guided.ancestryProportions.component")}</th><th class="num">
                 {message("next.ui.guided.ancestryProportions.share")}
-              </th><th>{message("next.ui.guided.ancestryProportions.interval")}</th><th>
+              </th>
+              {#if hasIntervals}<th>{message("next.ui.guided.ancestryProportions.interval")}</th>{/if}
+              <th>
                 {message("next.ui.guided.ancestryProportions.carried-most-by")}
               </th>
             </tr>
@@ -123,28 +125,30 @@
                   <span class="ancestry-swatch" style:background-color={color} aria-hidden="true"></span>{row.label}
                 </th>
                 <td class="num">{percent.format(row.share)}</td>
-                <td>
-                  {#if row.interval.length === 2}
-                    {@const [lower, upper] = row.interval}
-                    <div class="ancestry-interval">
-                      <span class="interval-plot" aria-hidden="true">
-                        <span
-                          class="interval-share"
-                          style:inline-size={`${row.share * 100}%`}
-                          style:background-color={color}
-                        ></span>
-                        <span
-                          class="interval-range"
-                          style:inset-inline-start={`${lower * 100}%`}
-                          style:inline-size={`${(upper - lower) * 100}%`}
-                        ></span>
-                      </span>
-                      <span>{percent.format(lower)}–{percent.format(upper)}</span>
-                    </div>
-                  {:else}
-                    {message("next.ui.guided.ancestryProportions.not-reported")}
-                  {/if}
-                </td>
+                {#if hasIntervals}
+                  <td>
+                    {#if row.interval.length === 2}
+                      {@const [lower, upper] = row.interval}
+                      <div class="ancestry-interval">
+                        <span class="interval-plot" aria-hidden="true">
+                          <span
+                            class="interval-share"
+                            style:inline-size={`${row.share * 100}%`}
+                            style:background-color={color}
+                          ></span>
+                          <span
+                            class="interval-range"
+                            style:inset-inline-start={`${lower * 100}%`}
+                            style:inline-size={`${(upper - lower) * 100}%`}
+                          ></span>
+                        </span>
+                        <span>{percent.format(lower)}–{percent.format(upper)}</span>
+                      </div>
+                    {:else}
+                      {message("next.ui.guided.ancestryProportions.not-reported")}
+                    {/if}
+                  </td>
+                {/if}
                 <td>
                   {reportedPopulations(details, row.key).join(", ") ||
                     message("next.ui.guided.ancestryProportions.not-reported")}

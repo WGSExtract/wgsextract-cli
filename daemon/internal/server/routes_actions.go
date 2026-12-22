@@ -161,6 +161,8 @@ func (s *Server) handleDataSource(w http.ResponseWriter, r *http.Request, info r
 	var body struct {
 		Source  *runner.ManifestLocation `json:"source"`
 		Context any                      `json:"context"`
+		// Refresh runs a shared `tools list` data source again instead of reusing its cached output.
+		Refresh bool `json:"refresh"`
 	}
 	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
@@ -196,18 +198,29 @@ func (s *Server) handleDataSource(w http.ResponseWriter, r *http.Request, info r
 	defer releaseAdmit()
 
 	cmdCtx := s.parseCommandContextFromBody(body.Context, snap.manifest, snap.bundleRoot)
-	payload, err := runner.RunDataSource(runCtx, dsSpec, cmdCtx, snap.bundleRoot, s.pm, runner.DataSourceOptions{
-		Manifest:         snap.manifest,
-		UsersWorkspace:   s.activeWorkspaceDir(),
-		AppDataDir:       s.cfg.AppSupportDir,
-		ExtraEnv:         s.classicCLIExtraEnv(runCtx, nil),
-		IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
-	})
-	if err != nil {
-		var dsErr *runner.DataSourceProcessError
-		if errors.As(err, &dsErr) && dsErr.Diagnostic.Code == "setup-required" {
-			if fallbackPayload, handled, ferr := s.runDataSourceWithConfiguredPython(runCtx, dsSpec, cmdCtx, snap.bundleRoot, snap.manifest); handled {
-				payload, err = fallbackPayload, ferr
+	var payload map[string]any
+	if isClassicToolsListSource(dsSpec) {
+		// The Tools table and the variant-caller matrix share one `tools list` run.
+		payload, err = s.classicToolsListPayload(runCtx, snap, dsSpec, cmdCtx, body.Refresh)
+		var herr *auth.HTTPError
+		if errors.As(err, &herr) {
+			writeHTTPError(w, herr, false)
+			return
+		}
+	} else {
+		payload, err = runner.RunDataSource(runCtx, dsSpec, cmdCtx, snap.bundleRoot, s.pm, runner.DataSourceOptions{
+			Manifest:         snap.manifest,
+			UsersWorkspace:   s.activeWorkspaceDir(),
+			AppDataDir:       s.cfg.AppSupportDir,
+			ExtraEnv:         s.classicCLIExtraEnv(runCtx, nil),
+			IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
+		})
+		if err != nil {
+			var dsErr *runner.DataSourceProcessError
+			if errors.As(err, &dsErr) && dsErr.Diagnostic.Code == "setup-required" {
+				if fallbackPayload, handled, ferr := s.runDataSourceWithConfiguredPython(runCtx, dsSpec, cmdCtx, snap.bundleRoot, snap.manifest); handled {
+					payload, err = fallbackPayload, ferr
+				}
 			}
 		}
 	}
@@ -414,6 +427,9 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 			}
 			if evType == "complete" {
 				completed = true
+				// Any action may install or remove tools: drop cached tool lists before the
+				// client hears the run ended and loads them again.
+				s.invalidateToolsCache()
 				if historyJobID != "" {
 					switch resObj := ev["result"].(type) {
 					case *runner.ActionRunResult:
@@ -440,6 +456,10 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 			_ = sw.Emit(ev)
 		},
 	)
+
+	if !completed {
+		s.invalidateToolsCache()
+	}
 
 	// Persist non-quiet run history in bundleRoot/state.json.
 	if historyJobID != "" {
@@ -825,7 +845,7 @@ func (s *Server) loadConfiguredOutputDir(manifest *runner.BundleManifest, bundle
 	if configFile == "" {
 		return "", ""
 	}
-	doc, err := readConfigTOMLDoc(configFile)
+	doc, err := s.readCachedConfigTOMLDoc(configFile)
 	if err != nil {
 		return "", configFile
 	}

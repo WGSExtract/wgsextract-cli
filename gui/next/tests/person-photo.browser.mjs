@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import test from "node:test";
 import { launchBrowser as openBrowser, slugFor } from "./browser.mjs";
+import { openPhotoChooser } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
 
-const screenshotDir = fileURLToPath(new URL("../../../out/2191/", import.meta.url));
+const screenshotDir = fileURLToPath(new URL("../../../out/ann700/", import.meta.url));
 const adaId = "a".repeat(32);
 const graceId = "b".repeat(32);
 
@@ -337,23 +338,94 @@ test(
           await headerImg.waitFor();
           assert.equal(await headerImg.evaluate((img) => img.naturalWidth > 0), true);
 
-          // Grace has no photo -> fallback initials shown in sidebar.
-          assert.equal((await sidebarGrace.locator(".avatar").textContent())?.trim(), "GH");
+          // #2907 ann-1aefc2df: avatars under 24 px show one initial, including sidebar photo fallbacks.
+          assert.equal((await sidebarGrace.locator(".avatar").textContent())?.trim(), "G");
           assert.equal(await sidebarGrace.locator("img").count(), 0);
 
           // Non-uploaded folder photo shows Choose photo… but NOT Remove photo.
-          await page.getByRole("button", { name: "Choose photo…" }).waitFor();
-          assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
+          const settings = page.getByRole("button", { name: "Person settings", exact: true });
+          await settings.waitFor();
+          assert.equal(await settings.getAttribute("aria-haspopup"), "menu");
+          assert.equal(await settings.getAttribute("aria-expanded"), "false");
+          assert.equal(await page.getByRole("menu").count(), 0);
+          await settings.focus();
+          await page.keyboard.press("Enter");
+          const editItem = page.getByRole("menuitem", { name: "Edit name and details…", exact: true });
+          const chooseItem = page.getByRole("menuitem", { name: "Choose photo…", exact: true });
+          await chooseItem.waitFor();
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "true"
+          );
+          assert.equal(await settings.getAttribute("aria-expanded"), "true");
+          assert.equal(await editItem.evaluate((el) => el === document.activeElement), true);
+
+          // ArrowDown on an already-open trigger must keep the menu open, even with no enabled items.
+          await page.getByRole("menuitem").evaluateAll((items) => items.forEach((item) => (item.disabled = true)));
+          await settings.focus();
+          await page.keyboard.press("ArrowDown");
+          assert.equal(await settings.evaluate((el) => el.closest("details").open), true);
+          await page.getByRole("menuitem").evaluateAll((items) => items.forEach((item) => (item.disabled = false)));
+          await page.keyboard.press("ArrowDown");
+          assert.equal(await editItem.evaluate((el) => el === document.activeElement), true);
+          await page.keyboard.press("ArrowDown");
+          assert.equal(await chooseItem.evaluate((el) => el === document.activeElement), true);
+          await page.keyboard.press("ArrowDown");
+          assert.equal(
+            await page.getByRole("menuitem", { name: "Adjust photo" }).evaluate((el) => el === document.activeElement),
+            true
+          );
+          await page.keyboard.press("Home");
+          assert.equal(await editItem.evaluate((el) => el === document.activeElement), true);
+          assert.equal(await page.getByRole("menuitem", { name: "Adjust photo" }).count(), 1);
+          assert.equal(await page.getByRole("menuitem", { name: "Remove photo" }).count(), 0);
+          await page.keyboard.press("Escape");
+          await page.getByRole("menu").waitFor({ state: "hidden" });
+          // Native details visibility changes before its toggle event updates Svelte state and focus.
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "false"
+          );
+          assert.equal(await settings.evaluate((el) => el.closest("details").open), false);
+          assert.equal(await settings.evaluate((el) => el === document.activeElement), true);
+          assert.equal(await settings.getAttribute("aria-expanded"), "false");
+          await page.keyboard.press("Space");
+          await chooseItem.waitFor();
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "true"
+          );
+          assert.equal(await settings.evaluate((el) => el.closest("details").open), true);
+          assert.equal(await editItem.evaluate((el) => el === document.activeElement), true);
+          await page.mouse.click(1200, 750);
+          await page.getByRole("menu").waitFor({ state: "hidden" });
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "false"
+          );
+          assert.equal(await settings.evaluate((el) => el.closest("details").open), false);
+          assert.equal(await settings.getAttribute("aria-expanded"), "false");
+          await settings.focus();
+          await page.keyboard.press("ArrowDown");
+          await chooseItem.waitFor();
+          await page.waitForFunction(
+            () => document.querySelector(".action-menu > summary")?.getAttribute("aria-expanded") === "true"
+          );
+          assert.equal(await settings.evaluate((el) => el.closest("details").open), true);
+          assert.equal(await editItem.evaluate((el) => el === document.activeElement), true);
+          await page.keyboard.press("Tab");
+          await page.getByRole("menu").waitFor({ state: "hidden" });
+          assert.equal(await page.evaluate(() => document.activeElement?.closest('[role="menu"]') === null), true);
+          const chooser = await openPhotoChooser(page);
+          assert.equal(await page.getByRole("menuitem", { name: "Remove photo" }).count(), 0);
 
           // Upload a large 320x320 photo -> opens crop dialog, Save photo sends POST, updates avatar, reveals Remove photo,
           // and requests 64 px (sidebar) and 256 px (header) thumbnails bounded by canvas fallback.
-          await page.locator("header.person-heading input[type=file]").setInputFiles({
+          await chooser.setFiles({
             name: "portrait.png",
             mimeType: "image/png",
             buffer: largeUploadedPng,
           });
           await page.getByRole("button", { name: "Save photo" }).click();
-          await page.getByRole("button", { name: "Remove photo" }).waitFor();
+          await settings.click();
+          await page.getByRole("menuitem", { name: "Remove photo" }).waitFor();
+          await page.keyboard.press("Escape");
           assert.equal(getUploadCalls(), 1);
           await headerImg.waitFor();
           await sidebarImg.waitFor();
@@ -385,25 +457,50 @@ test(
 
           if (browser.browserType().name() === "chromium") {
             await mkdir(screenshotDir, { recursive: true });
-            await page.screenshot({ path: `${screenshotDir}person-photo.png`, fullPage: false });
+            for (const theme of ["light", "dark"]) {
+              await page.emulateMedia({ colorScheme: theme });
+              await page.screenshot({
+                path: `${screenshotDir}photo-${theme}-closed.png`,
+                fullPage: false,
+                animations: "disabled",
+              });
+              await settings.click();
+              await page.getByRole("menu").waitFor();
+              await page.screenshot({ path: `${screenshotDir}photo-${theme}-open.png`, fullPage: false });
+              await page.keyboard.press("Escape");
+            }
+            await page.setViewportSize({ width: 390, height: 844 });
+            await settings.click();
+            const menuBox = await page.getByRole("menu").boundingBox();
+            assert.ok(menuBox && menuBox.x >= 0 && menuBox.x + menuBox.width <= 390);
+            await page.screenshot({ path: `${screenshotDir}photo-narrow-open.png`, fullPage: false });
+            await page.keyboard.press("Escape");
+            await page.setViewportSize({ width: 1280, height: 800 });
           }
 
           // Failed DELETE surfaces the removal-error alert and keeps the photo visible.
-          await page.getByRole("button", { name: "Remove photo" }).click();
+          await settings.click();
+          await page.getByRole("menuitem", { name: "Remove photo" }).click();
           await page.locator("header.person-heading .person-photo-error[role=alert]").waitFor();
           assert.equal(getDeleteCalls(), 1);
           assert.equal(await headerImg.count(), 1);
 
           // Retry remove photo -> succeeds, restores fallback initials, hides Remove photo.
-          await page.getByRole("button", { name: "Remove photo" }).click();
+          await settings.click();
+          await page.getByRole("menuitem", { name: "Remove photo" }).click();
           await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
           assert.equal(getDeleteCalls(), 2);
-          assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
+          await settings.click();
+          assert.equal(await page.getByRole("menuitem", { name: "Remove photo" }).count(), 0);
           assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
-          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
+          // #2907 ann-1aefc2df: the 22 px sidebar avatar shows one initial; the heading keeps its pair.
+          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "A");
+          assert.equal(await page.getByRole("menuitem", { name: "Adjust photo" }).count(), 0);
+          await page.keyboard.press("Escape");
 
           // HEIC upload that cannot be decoded falls back to initials and shows a clear note.
-          await page.locator("header.person-heading input[type=file]").setInputFiles({
+          const heicChooser = await openPhotoChooser(page);
+          await heicChooser.setFiles({
             name: "iphone.heic",
             mimeType: "image/heic",
             buffer: fakeHeic,
@@ -427,21 +524,59 @@ test(
           const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
           const sidebarGrace = page.locator("nav.sidebar a.person-nav", { hasText: "Grace Hopper" });
 
+          const photoStatus = page.locator("header.person-heading .person-busy");
+          const settings = page.getByRole("button", { name: "Person settings", exact: true });
+          async function assertPhotoBusy(label) {
+            assert.equal(await photoStatus.getAttribute("role"), "status");
+            assert.equal(await photoStatus.getAttribute("title"), null);
+            const wrapper = await page.locator("header.person-heading .person-photo").boundingBox();
+            const avatar = await page.locator("header.person-heading .person-avatar").boundingBox();
+            assert.ok(Math.abs(wrapper.height - avatar.height) < 1, "Photo wrapper must fit the avatar");
+            assert.equal((await photoStatus.textContent()).trim(), label);
+            assert.equal(await page.locator("header.person-heading .person-photo-busy").isVisible(), true);
+            assert.equal(await photoStatus.locator("svg").count(), 0, "Photo work must not show a sex-row hourglass");
+            await mkdir(new URL("../../../out/2907h/", import.meta.url), { recursive: true });
+            await page.screenshot({
+              path: fileURLToPath(
+                new URL(
+                  `../../../out/2907h/photo-${label.startsWith("Saving") ? "saving" : "removing"}-busy.png`,
+                  import.meta.url
+                )
+              ),
+              animations: "disabled",
+            });
+            await settings.click();
+            assert.equal(await page.getByRole("menuitem", { name: label, exact: true }).isDisabled(), true);
+            assert.equal(
+              await page.getByRole("menuitem", { name: "Edit name and details…", exact: true }).isEnabled(),
+              true
+            );
+            await page.keyboard.press("Escape");
+          }
+          async function assertPhotoAvailable() {
+            assert.equal(await settings.getAttribute("aria-disabled"), "false");
+            assert.equal((await photoStatus.textContent()).trim(), "");
+            assert.equal(await page.locator("header.person-heading .person-photo-busy").count(), 0);
+            await settings.click();
+            assert.equal(await page.getByRole("menuitem", { name: "Choose photo…", exact: true }).isEnabled(), true);
+            await page.keyboard.press("Escape");
+          }
           const uploadGate = Promise.withResolvers();
           const uploadStarted = Promise.withResolvers();
           armUploadGate(uploadGate, uploadStarted);
           try {
             // Undecodable HEIC uploads directly without opening the modal crop dialog, allowing navigation mid-upload.
-            await page.locator("header.person-heading input[type=file]").setInputFiles({
+            const heicChooser = await openPhotoChooser(page);
+            await heicChooser.setFiles({
               name: "slow-fail.heic",
               mimeType: "image/heic",
               buffer: fakeHeic,
             });
             await uploadStarted.promise;
-            await page.getByRole("button", { name: "Saving photo…" }).waitFor();
+            await assertPhotoBusy("Saving photo…");
             await sidebarGrace.click();
             await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
-            assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
+            await assertPhotoAvailable();
             const uploadFailureDone = page.waitForResponse(
               (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "POST"
             );
@@ -465,12 +600,13 @@ test(
           const deleteStarted = Promise.withResolvers();
           armDeleteGate(deleteGate, deleteStarted);
           try {
-            await page.getByRole("button", { name: "Remove photo" }).click();
+            await settings.click();
+            await page.getByRole("menuitem", { name: "Remove photo" }).click();
             await deleteStarted.promise;
-            await page.getByRole("button", { name: "Removing photo…" }).waitFor();
+            await assertPhotoBusy("Removing photo…");
             await sidebarGrace.click();
             await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
-            assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
+            await assertPhotoAvailable();
             const deleteFailureDone = page.waitForResponse(
               (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "DELETE"
             );
@@ -492,12 +628,17 @@ test(
           // Return to Ada and retry remove photo -> must not be stuck in "Removing photo…", succeeds and restores initials.
           await sidebarAda.click();
           await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
-          await page.getByRole("button", { name: "Remove photo" }).click();
+          await settings.click();
+          await page.getByRole("menuitem", { name: "Remove photo" }).click();
           await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
           assert.equal(getDeleteCalls(), 2);
-          assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
+          await settings.click();
+          assert.equal(await page.getByRole("menuitem", { name: "Remove photo" }).count(), 0);
           assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
-          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
+          // #2907 ann-1aefc2df: the 22 px sidebar avatar shows one initial; the heading keeps its pair.
+          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "A");
+          assert.equal(await page.getByRole("menuitem", { name: "Adjust photo" }).count(), 0);
+          await page.keyboard.press("Escape");
         }
       ),
     ]);

@@ -59,10 +59,10 @@ def test_2606_p8_atomic_output_honors_live_publication_and_temp_directory_patche
     real_link_new_file = atomic_output.link_new_file
 
     def fake_link_new_file(
-        source: Path, destination: Path, *, locked: bool = True
+        source: Path, destination: Path, *, locked: bool = True, pins=None
     ) -> object:
         linked.append((Path(source), Path(destination), locked))
-        return real_link_new_file(source, destination, locked=locked)
+        return real_link_new_file(source, destination, locked=locked, pins=pins)
 
     monkeypatch.setattr(temp_directory, "link_new_file", fake_link_new_file)
     staged_file = tmp_path / "staged.txt"

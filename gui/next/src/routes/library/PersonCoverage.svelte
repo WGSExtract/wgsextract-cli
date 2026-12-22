@@ -1,21 +1,27 @@
 <script lang="ts">
   import ChromosomeDepth from "../../coverage/ChromosomeDepth.svelte";
-  import CoverageFacts from "../../coverage/CoverageFacts.svelte";
-  import { coverageState, measuredChromosomes } from "../../coverage/model.ts";
+  import SequencingDetails from "../../coverage/SequencingDetails.svelte";
+  import type { SavedResult } from "../../guided/saved-results-fetch.ts";
+  import { coverageState, formatDepth, measuredChromosomes } from "../../coverage/model.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { jobHref, bytes } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { sampleSex } from "../../sample-sex.ts";
-  import { text } from "../../strings.ts";
   import { toolTaskHref } from "../../tasks/routes.ts";
   import { buildReference, fileHref } from "./model.ts";
   import { canCalculateCoverage } from "./person-calc.ts";
   import type { PersonCalcRunner } from "./person-calc.svelte.ts";
   import PersonCalcStatus from "./PersonCalcStatus.svelte";
+  import { pickBestOriginResult } from "./file-origin.ts";
 
   let {
+    results = [],
+    showSex = true,
+    showReference = true,
+    showSize = true,
+    collapseSequencingDetails = true,
     files,
     file,
     person,
@@ -28,6 +34,11 @@
     onSubmitted,
     heading = $bindable(),
   }: {
+    results?: SavedResult[];
+    showSex?: boolean;
+    showReference?: boolean;
+    showSize?: boolean;
+    collapseSequencingDetails?: boolean;
     files: GenomeFile[];
     file: GenomeFile;
     person?: Person;
@@ -42,6 +53,31 @@
   } = $props();
   const { remote } = desktopLocation();
   const coverage = $derived(file.coverage);
+  let linkedJob = $state<SavedResult>();
+  const originJobId = $derived(pickBestOriginResult(results)?.jobId);
+  const originJob = $derived(results.find((job) => job.id === originJobId));
+  const storedJob = $derived(
+    results.find((job) => job.id === coverage?.job_id && job.op === "qc/coverage" && job.status === "succeeded")
+  );
+  const detailsJob = $derived(
+    storedJob ?? (linkedJob?.id === coverage?.job_id ? linkedJob : undefined) ?? (!coverage ? originJob : undefined)
+  );
+  $effect(() => {
+    linkedJob = undefined;
+    const id = coverage?.job_id;
+    if (!id || storedJob || !api || remote()) return;
+    const request = new AbortController();
+    void api
+      .get(id, request.signal)
+      .then((job) => {
+        if (!request.signal.aborted && job.id === id && job.op === "qc/coverage" && job.status === "succeeded")
+          linkedJob = job;
+      })
+      .catch(() => {
+        /* Keep the stored coverage summary when its receipt is unavailable. */
+      });
+    return () => request.abort();
+  });
   const optionsHref = $derived(toolTaskHref("coverage", { person, file }));
   const canLaunch = $derived(Boolean(calc && canCalculateCoverage(file, installed, remote())));
   const scopeKey = $derived(`${person?.id ?? "unassigned"}:${file.id}`);
@@ -132,11 +168,7 @@
           disabled={calcState?.busy}
           onclick={() => file.path && void calc?.launch("qc/coverage", scopeKey, file.path)}
         >
-          {calcState?.starting
-            ? message("next.ui.guided.guidedRun.starting")
-            : coverage
-              ? message("next.personCalc.recalculate")
-              : message("next.data.run.info-calculate-coverage.action")}
+          {coverage ? message("next.personCalc.recalculate") : message("next.data.run.info-calculate-coverage.action")}
         </button>
         <a class="ui-button" data-size="small" href={optionsHref}>
           {message("next.personCalc.options")}
@@ -162,7 +194,7 @@
           jobId={calcState.jobId}
           progress={calcState.progress}
           error={calcState.error}
-          {optionsHref}
+          optionsHref={remote() ? optionsHref : undefined}
           {api}
           onStarted={handlers.onStarted}
           onRetry={handlers.onRetry}
@@ -170,13 +202,24 @@
         />
       {/key}
     {/if}
-    <CoverageFacts
+    {#if showSize && file.size_gb > 0}<p>{message("next.coverage.size")}: {bytes(file.size_gb * 1e9)}</p>{/if}
+    {#if collapseSequencingDetails}
+      {@const depth = formatDepth(
+        coverage?.mean_depth ?? file.depth,
+        coverage ? coverage.depth_method === "sampled_windows" : file.depth_estimated
+      )}
+      {#if depth}<p>{message("next.coverage.meanDepth")}: {depth}</p>{/if}
+    {/if}
+    <SequencingDetails
+      collapsed={collapseSequencingDetails}
+      job={detailsJob}
+      {originJob}
+      {showSex}
+      {showReference}
       summary={coverage}
       depth={file.depth}
       estimated={file.depth_estimated}
-      reference={buildReference(file) || text.referenceUnknown}
-      size={bytes(file.size_gb * 1e9)}
-      alignment
+      reference={buildReference(file) || undefined}
     />
     {#if coverage?.chromosomes.length}
       {#key file.id}

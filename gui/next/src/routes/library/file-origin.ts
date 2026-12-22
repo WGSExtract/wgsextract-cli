@@ -189,6 +189,7 @@ export function extractFileOrigin(
     caller ||
     readLength !== undefined ||
     paired !== undefined ||
+    insertSize !== undefined ||
     reference ||
     flowcell ||
     runDate ||

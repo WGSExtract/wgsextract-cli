@@ -1,7 +1,7 @@
 import { state } from "./state.js";
-import { invalidateDataSources } from "./operations-data.js";
+import { invalidateDataSources, clearStorageSummaryCache } from "./operations-data.js";
 import { renderedCommand } from "../../../shared/rendering-placeholders.js";
-import type { ActionSpec, CommandContext } from "../../../shared/types.js";
+import type { ActionSpec, CommandContext, ConfigSetting } from "../../../shared/types.js";
 
 /**
  * Library lists (Tools, Reference Data, Reference Genomes), and checkbox matrices that read the same tool list, run a
@@ -14,6 +14,7 @@ interface CachedList {
     pageID: string;
     family: string;
     source: string;
+    readsLibraryInventory: boolean;
 }
 
 function cachedLists(): Map<string, CachedList> {
@@ -27,6 +28,8 @@ function cachedLists(): Map<string, CachedList> {
                         pageID: page.id,
                         family: commandFamily(Array.isArray(args) ? args.map(String) : []),
                         source: JSON.stringify(control.dataSource),
+                        readsLibraryInventory: control.dataSource.path === "scripts/run-wgsextract.sh" &&
+                            ["--json tools list", "--json ref list", "--json ref status", "--json library list"].includes(Array.isArray(args) ? args.join(" ") : ""),
                     });
                 }
             }
@@ -71,6 +74,24 @@ export function invalidateAfterFieldChange(ids: readonly string[]) {
         const used = placeholderNames(list.source);
         return ids.some((id) => used.some((name) => name === id || name.startsWith(`${id}.`)));
     });
+}
+
+/** These run preferences do not change the shipped CLI inventories or the folders counted for storage.
+ * Path and unknown settings remain conservative: CLI lists read config defaults even without placeholders
+ * (including Tools' host disks). Explicit placeholder dependencies always win.
+ */
+const INVENTORY_NEUTRAL_SETTINGS = new Set(["atomic_outputs", "keep_awake", "allow_reference_downloads"]);
+
+export function invalidateAfterSettingChange(setting: ConfigSetting, changedFields: readonly string[] = []) {
+    const neutral = INVENTORY_NEUTRAL_SETTINGS.has(setting.key ?? setting.id) && setting.kind === "toggle";
+    const ids = [setting.id, ...(setting.key ? [setting.key] : []), ...changedFields];
+    const lists = cachedLists();
+    invalidateDataSources((key) => {
+        const list = lists.get(key);
+        if (!neutral || !list?.readsLibraryInventory) return true;
+        return placeholderNames(list.source).some((name) => ids.some((id) => name === id || name.startsWith(`${id}.`)));
+    });
+    if (!neutral) clearStorageSummaryCache();
 }
 
 /** The fields a command's placeholders name, as interpolation reads them: `{{ ref_path }}` and `{{config.ref_path}}` both name ref_path. */

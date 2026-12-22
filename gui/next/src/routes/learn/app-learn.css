@@ -1,0 +1,32 @@
+/* The published Learn site shares learn.css; page-shell rules belong only to the app. */
+.learn,
+.learn-article {
+  gap: var(--section-gap);
+}
+.learn {
+  margin-inline: 0;
+}
+.learn .heading h1 {
+  width: fit-content;
+}
+.learn h3 {
+  font-size: 14px;
+}
+.learn .heading {
+  margin-bottom: 0;
+}
+.learn .learn-heading-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.learn .learn-intro {
+  margin-top: 4px;
+  color: var(--c-text-2);
+}
+.learn .v2-section,
+.learn .learn-glossary-body {
+  gap: var(--section-heading-gap);
+}
+.learn h2 {
+  font-size: var(--section-heading-size);
+}

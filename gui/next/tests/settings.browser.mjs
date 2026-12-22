@@ -415,6 +415,221 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.getByText("WGS Extract isn’t ready").waitFor({ state: "hidden" });
   });
 
+  for (const width of [1440, 390]) {
+    for (const colorScheme of ["light", "dark"]) {
+      test(`#2907: program licence review spans its row at ${width}px in ${colorScheme}`, async (t) => {
+        const { page, url } = await setupBrowser(
+          t,
+          { mode: "full", consent: "accepted", allowUpdateChecks: false },
+          { viewport: { width, height: 1000 }, colorScheme }
+        );
+        const requests = [];
+        let installed = false;
+        await page.route("**/api/next/tools", (route) =>
+          route.fulfill({
+            json: {
+              status: "ok",
+              tools: [
+                {
+                  name: "dorado",
+                  group: "optional",
+                  status: installed ? "installed" : "missing",
+                  environment: "jartools",
+                  canInstall: !installed,
+                  canUninstall: installed,
+                  downloadSize: "1.2 GB",
+                  licenseAcceptanceRequired: true,
+                  license: {
+                    name: "Fixture Public License",
+                    terms: "Research use only",
+                    url: "https://example.org/license",
+                  },
+                },
+                { name: "samtools", group: "mandatory", status: "installed", version: "1.21" },
+                { name: "plink2", group: "optional", status: "missing", environment: "jartools", canInstall: true },
+              ],
+            },
+          })
+        );
+        await page.route("**/api/next/setup/tool/stream", (route) => {
+          const request = route.request().postDataJSON();
+          requests.push(request);
+          installed = request.action === "install";
+          return setupStream(route, { type: "complete", result: { exitCode: 0 } });
+        });
+        await page.goto(`${url}/next/programs`, { waitUntil: "domcontentloaded" });
+        const table = page.getByRole("table", { name: "Required and optional programs" });
+        const toolRow = table.getByRole("row", { name: /^dorado/ });
+        const trigger = toolRow.getByRole("button", { name: "Review license for dorado" });
+        const panel = table.locator("#tool-dorado-install-disclosure");
+        await trigger.waitFor();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await panel.isVisible(), false);
+        assert.equal(await table.getByRole("button", { name: "Accept license and install" }).count(), 0);
+        await trigger.focus();
+        await page.keyboard.press("Enter");
+        await panel.waitFor();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+        assert.equal(await trigger.getAttribute("aria-controls"), await panel.getAttribute("id"));
+        assert.equal(await panel.getAttribute("aria-labelledby"), await trigger.getAttribute("id"));
+        assert.equal(await panel.getAttribute("colspan"), "4");
+        const paragraphs = await panel.locator(".tool-disclosure > p").allTextContents();
+        assert.match(paragraphs[0], /Oxford Nanopore Technologies.*No genome files are sent/);
+        assert.equal(paragraphs[1], "1.2 GB");
+        assert.equal(paragraphs[2], "Fixture Public License: Research use only");
+        assert.match(paragraphs[3], /Read the full license.*https:\/\/example.org\/license/);
+        const accept = panel.getByRole("button", { name: "Accept license and install" });
+        await accept.waitFor();
+        const [panelBox, rowBox, tableBox] = await Promise.all([
+          panel.boundingBox(),
+          toolRow.boundingBox(),
+          table.boundingBox(),
+        ]);
+        assert.ok(panelBox && rowBox && tableBox);
+        const expectedWidth = width > 720 ? tableBox.width : rowBox.width;
+        assert.ok(
+          Math.abs(panelBox.width - expectedWidth) <= 4,
+          `Panel width ${panelBox.width}, row width ${expectedWidth}`
+        );
+        assert.ok(panelBox.y >= rowBox.y + rowBox.height - 2, "Disclosure is below the program row");
+        assert.equal(await panel.evaluate((cell) => cell.scrollWidth <= cell.clientWidth), true);
+        assert.equal(
+          await panel.locator(".tool-disclosure").evaluate((element) => element.scrollHeight <= element.clientHeight),
+          true
+        );
+        assert.deepEqual(requests, []);
+        await panel.getByRole("button", { name: "Cancel", exact: true }).focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await panel.isVisible(), false);
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await trigger.evaluate((button) => button === document.activeElement), true);
+        await page.keyboard.press("Space");
+        await panel.waitFor();
+        assert.deepEqual(requests, []);
+        assert.equal(
+          await panel
+            .locator(".tool-disclosure")
+            .evaluate((element) => globalThis.getComputedStyle(element).backgroundColor),
+          colorScheme === "dark" ? "rgb(25, 35, 63)" : "rgb(239, 237, 231)"
+        );
+        const names = () => table.locator('tbody th[scope="row"]').allTextContents();
+        const assertAdjacent = async () => {
+          assert.equal(
+            await panel.evaluate((cell) =>
+              cell.parentElement.previousElementSibling.querySelector('th[scope="row"]').getAttribute("aria-label")
+            ),
+            "dorado"
+          );
+          assert.equal(await panel.isVisible(), true);
+        };
+        const sortProgram = table
+          .getByRole("columnheader", { name: "Program" })
+          .getByRole("button", { name: "Program", exact: true });
+        if (width <= 720) await page.getByRole("combobox", { name: "Sort", exact: true }).selectOption("name");
+        else await sortProgram.click();
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["dorado", "plink2", "samtools"]
+        );
+        await assertAdjacent();
+        if (width <= 720) await page.getByRole("button", { name: "Sort direction: Ascending", exact: true }).click();
+        else await sortProgram.click();
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["samtools", "plink2", "dorado"]
+        );
+        await assertAdjacent();
+        const search = page.getByRole("searchbox", { name: "Filter programs", exact: true });
+        await search.fill("dorado");
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["dorado"]
+        );
+        await assertAdjacent();
+        await search.fill("plink2");
+        assert.equal(await panel.count(), 0);
+        assert.deepEqual(
+          (await names()).map((name) => name.trim()),
+          ["plink2"]
+        );
+        await search.fill("");
+        await assertAdjacent();
+        await assertMainFits(page);
+        // Both action kinds must be recreated closed after successful runs.
+        await accept.click();
+        await toolRow.getByText("Installed", { exact: true }).waitFor();
+        const removeTrigger = toolRow.getByRole("button", { name: "Remove dorado", exact: true });
+        const removePanel = table.locator("#tool-dorado-remove-disclosure");
+        assert.equal(await removeTrigger.getAttribute("aria-expanded"), "false");
+        await removeTrigger.click();
+        await removePanel.getByRole("button", { name: "Remove dorado", exact: true }).click();
+        await trigger.waitFor();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await panel.isVisible(), false);
+        assert.equal(await table.getByRole("button", { name: "Accept license and install" }).count(), 0);
+        await trigger.click();
+        await accept.click();
+        await removeTrigger.waitFor();
+        assert.equal(await removeTrigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await removePanel.isVisible(), false);
+        assert.deepEqual(
+          requests.map(({ action }) => action),
+          ["install", "remove", "install"]
+        );
+      });
+    }
+  }
+
+  test("#2907: narrow cards join a remove expansion after a hidden install expansion", async (t) => {
+    const { page, url } = await setupBrowser(
+      t,
+      { mode: "full", consent: "accepted", allowUpdateChecks: false },
+      { viewport: { width: 390, height: 1000 } }
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          tools: [
+            { name: "pbsv", group: "optional", status: "missing", environment: "pacbio", canInstall: true },
+            { name: "sniffles", group: "optional", status: "installed", environment: "pacbio", canUninstall: true },
+          ],
+        },
+      })
+    );
+    await page.goto(`${url}/next/programs`, { waitUntil: "domcontentloaded" });
+    const table = page.getByRole("table", { name: "Required and optional programs" });
+    await page.getByRole("combobox", { name: "Sort", exact: true }).selectOption("name");
+    const row = table.getByRole("row", { name: /^pbsv/ });
+    await row.getByRole("button", { name: "Remove environment", exact: true }).click();
+    const panel = table.locator("#tool-pbsv-remove-disclosure");
+    await panel.waitFor();
+    assert.equal(await table.locator("#tool-pbsv-install-disclosure").isVisible(), false);
+    assert.equal(
+      await panel.evaluate((cell) =>
+        cell.parentElement.previousElementSibling.previousElementSibling
+          .querySelector('th[scope="row"]')
+          .getAttribute("aria-label")
+      ),
+      "pbsv"
+    );
+    assert.deepEqual(
+      await row.evaluate((element) => {
+        const style = globalThis.getComputedStyle(element);
+        return [style.borderBottomLeftRadius, style.borderBottomRightRadius];
+      }),
+      ["0px", "0px"]
+    );
+    assert.deepEqual(
+      await panel.evaluate((cell) => {
+        const style = globalThis.getComputedStyle(cell.parentElement);
+        return [style.borderTopLeftRadius, style.borderTopRightRadius];
+      }),
+      ["0px", "0px"]
+    );
+    await assertMainFits(page);
+  });
+
   test(
     "#2009: a blocked tool links to its licensed install and returns to the same inputs",
     { timeout: 45_000 },
@@ -505,10 +720,16 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
       const dorado = page.getByRole("row", { name: /^dorado/ });
       assert.equal(await input.isVisible(), false);
-      await dorado.getByText("Oxford Nanopore Technologies (cdn.oxfordnanoportal.com)", { exact: false }).waitFor();
-      await dorado.getByText("Research use only", { exact: false }).waitFor();
+      await page
+        .locator("#tool-dorado-install-disclosure")
+        .getByText("Oxford Nanopore Technologies (cdn.oxfordnanoportal.com)", { exact: false })
+        .waitFor();
+      await page.locator("#tool-dorado-install-disclosure").getByText("Research use only", { exact: false }).waitFor();
       assert.deepEqual(actions, []);
-      await dorado.getByRole("button", { name: "Accept license and install" }).click();
+      await page
+        .locator("#tool-dorado-install-disclosure")
+        .getByRole("button", { name: "Accept license and install" })
+        .click();
       await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).waitFor();
       assert.equal(actions[0].allowDownload, true);
       assert.equal(actions[0].licenseURL, license.url);
@@ -517,11 +738,17 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
         await input.waitFor();
       });
       assert.equal(returnEstimate.ok(), true);
-      await page.getByText("Input checks passed.").waitFor();
+      // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+      await page
+        .getByRole("region", { name: "Tool actions" })
+        .getByRole("status")
+        .filter({ hasText: /^Ready$/ })
+        .waitFor();
+      assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
       assert.equal(await input.inputValue(), "/fixture/sample.pod5");
       await page.goto(`${url}/next/programs`, { waitUntil: "domcontentloaded" });
       await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).click();
-      await dorado.getByRole("button", { name: "Remove dorado" }).click();
+      await page.locator("#tool-dorado-remove-disclosure").getByRole("button", { name: "Remove dorado" }).click();
       await page.getByText("Review license for dorado").waitFor();
       assert.deepEqual(
         actions.map(({ action }) => action),
@@ -581,7 +808,8 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
     const aboutSection = page.getByRole("region", { name: "About" });
     await aboutSection.getByText("You’re up to date.").waitFor();
-    await aboutSection.getByText("App version", { exact: true }).waitFor();
+    await aboutSection.getByText("WGS Extract 1.0.0", { exact: true }).waitFor();
+    await aboutSection.locator("details.version-details > summary").click();
     await aboutSection
       .locator("dd")
       .first()
@@ -591,6 +819,72 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     const rail = page.getByRole("navigation", { name: "WGS Extract" });
     assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
     assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata
+  });
+
+  test("#2912: Settings loads the last programs check without probing and retains it after navigation and reload", async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    let checks = 0;
+    let saved = {
+      status: "ok",
+      checkedAt: "2026-06-01T12:30:00Z",
+      tools: [{ name: "samtools", group: "mandatory", status: "installed" }],
+    };
+    await page.route("**/api/next/tools", (route) => {
+      if (!route.request().postDataJSON().cachedOnly) checks++;
+      return route.fulfill({ json: saved });
+    });
+    await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+    const tools = page.getByRole("region", { name: "Installed programs" });
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(checks, 0);
+    await tools.getByRole("link", { name: "Manage installed programs" }).click();
+    await page.getByRole("table", { name: "Required and optional programs" }).waitFor();
+    assert.equal(checks, 1);
+    await page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Settings", exact: true })
+      .click();
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await tools.getByText("1 of 1 required programs found.").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(await tools.getByText("Programs haven’t been checked yet.").count(), 0);
+    assert.equal(checks, 1);
+    saved = { status: "check_failed", checkedAt: "2026-06-02T12:30:00Z" };
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await tools.getByRole("alert").waitFor();
+    await tools.getByText(/^Last checked:/).waitFor();
+    assert.equal(checks, 1);
+  });
+
+  test("#2912: Settings ignores malformed saved programs checks without throwing", async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    let saved;
+    let checks = 0;
+    await page.route("**/api/next/tools", (route) => {
+      if (!route.request().postDataJSON().cachedOnly) checks++;
+      return route.fulfill({ json: saved });
+    });
+    for (const record of [
+      { status: "check_failed", checkedAt: "not-a-date" },
+      { status: "ok", checkedAt: "2026-06-01T12:30:00Z" },
+      { status: "ok", checkedAt: "2026-06-01T12:30:00Z", tools: null },
+      { status: "unknown", checkedAt: "2026-06-01T12:30:00Z" },
+    ]) {
+      saved = record;
+      await waitForApiResponse(page, url, "/api/next/tools", () =>
+        page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" })
+      );
+      const tools = page.getByRole("region", { name: "Installed programs" });
+      await tools.getByText("Programs haven’t been checked yet.").waitFor();
+      assert.equal(await tools.getByText(/^Last checked:/).count(), 0);
+      assert.equal(await tools.getByRole("alert").count(), 0);
+    }
+    assert.equal(checks, 0);
+    assert.deepEqual(errors, []);
   });
 
   test("#2009: Settings shows tool health without waiting for the offline check", { timeout: 45_000 }, async (t) => {
@@ -652,7 +946,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     const switchButton = page.getByRole("button", { name: "Switch to classic", exact: true });
     assert.equal(await switchButton.isEnabled(), true);
     await page
-      .getByRole("row", { name: /^sniffles/ })
+      .locator("#tool-sniffles-install-disclosure")
       .getByRole("button", { name: "Download and install" })
       .click();
     // Leaving the page would cancel the install mid-way.
@@ -695,16 +989,25 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       const inventory = page.getByRole("table", { name: "Required and optional programs" });
       const target = inventory.getByRole("row", { name: /^sniffles/ });
       await target.getByText("Set up sniffles", { exact: true }).waitFor();
-      await target.getByText("locked pacbio Pixi environment", { exact: false }).waitFor();
+      await page
+        .locator("#tool-sniffles-install-disclosure")
+        .getByText("locked pacbio Pixi environment", { exact: false })
+        .waitFor();
       assert.equal(await target.evaluate((row) => row === document.activeElement), true);
       assert.deepEqual(received, []);
-      await target.getByRole("button", { name: "Download and install" }).click();
+      await page
+        .locator("#tool-sniffles-install-disclosure")
+        .getByRole("button", { name: "Download and install" })
+        .click();
       await target.getByRole("cell", { name: "Installed", exact: true }).waitFor();
       assert.deepEqual(received, [{ tool: "sniffles", action: "install" }]);
       const environment = inventory.getByRole("row", { name: /pacbio environment/ });
       await environment.getByText("Remove environment", { exact: true }).filter({ visible: true }).click();
-      await environment.getByText(/removes every program it provides: pbsv, sniffles/).waitFor();
-      await environment.getByRole("button", { name: "Remove environment" }).click();
+      await page
+        .locator("#tool-pbsv-remove-disclosure")
+        .getByText(/removes every program it provides: pbsv, sniffles/)
+        .waitFor();
+      await page.locator("#tool-pbsv-remove-disclosure").getByRole("button", { name: "Remove environment" }).click();
       await target.getByRole("cell", { name: "Missing", exact: true }).waitFor();
       await page.getByRole("combobox", { name: "Show programs" }).selectOption({ label: "Installed" });
       await page.getByText("No programs match this filter.").waitFor();
@@ -833,7 +1136,13 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     });
     await copiesControl.click();
     const inventory = page.getByRole("group", { name: "Current working copies" });
-    const policy = page.getByRole("combobox", { name: "SSD working copies" });
+    // #2907 E6: one visible policy title, with the select's exact accessible label preserved.
+    const policy = page.getByRole("combobox", { name: "SSD working copies", exact: true });
+    assert.equal(await policy.count(), 1);
+    assert.equal(await copiesControl.innerText(), "SSD working copies");
+    assert.equal(await page.locator("#storage-policy-label").getAttribute("class"), "visually-hidden");
+    assert.equal(await policy.getAttribute("aria-labelledby"), "storage-policy-label");
+    assert.equal(await policy.getAttribute("aria-describedby"), "storage-policy-help");
     const row = (name) => inventory.getByRole("listitem").filter({ hasText: name });
     const remove = (name) => row(name).getByRole("button", { name: "Remove now" });
     await row("active.cram").getByText("Can’t remove while a job is using it.").waitFor();
@@ -946,7 +1255,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     const row = page.getByRole("group", { name: "Job history", exact: true });
     await row.getByText("212 jobs · 362.4 MiB").waitFor();
     const borders = await row.evaluate((field) => {
-      const style = globalThis.getComputedStyle(field);
+      const style = globalThis.globalThis.getComputedStyle(field);
       return [style.borderBlockStartWidth, style.borderBlockStartStyle, style.borderBlockEndWidth];
     });
     assert.deepEqual(borders, ["1px", "solid", "0px"], "the Job history row has only a top divider");
@@ -1138,6 +1447,11 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       if (pathname === "/api/next/jobs/events" && request.method() === "GET" && !searchParams.has("connect")) {
         return route.fulfill({ contentType: "text/event-stream", body: "" });
       }
+      // #2912: reading local history does not run a programs check.
+      if (pathname === "/api/next/tools" && request.postDataJSON().cachedOnly) {
+        assert.deepEqual(request.postDataJSON(), { cachedOnly: true });
+        return route.fulfill({ json: null });
+      }
       calls.push(pathname);
       if (pathname === "/api/next/settings") {
         return route.fulfill({
@@ -1313,8 +1627,8 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
           });
           return r * 0.2126 + g * 0.7152 + b * 0.0722;
         }
-        const track = luminance(globalThis.getComputedStyle(input).backgroundColor);
-        const knob = luminance(globalThis.getComputedStyle(input, "::after").backgroundColor);
+        const track = luminance(globalThis.globalThis.getComputedStyle(input).backgroundColor);
+        const knob = luminance(globalThis.globalThis.getComputedStyle(input, "::after").backgroundColor);
         return (Math.max(track, knob) + 0.05) / (Math.min(track, knob) + 0.05);
       });
       assert.ok(ratio >= 3, `The unchecked switch has ${ratio.toFixed(2)}:1 contrast in ${colorScheme}`);
@@ -1359,13 +1673,15 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
     const aboutSection = page.getByRole("region", { name: "About" });
+    await aboutSection.locator("details.version-details > summary").click();
     const systemName = aboutSection.getByText("Example workstation"); // locator-guard: dynamic — fixture metadata
     await systemName.waitFor();
     assert.equal(await systemName.isVisible(), true);
     await aboutSection.getByText("Computer name", { exact: true }).waitFor();
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
     const about = page.getByRole("dialog", { name: "About WGS Extract" });
-    await about.getByText("App version", { exact: true }).waitFor();
+    await about.locator("details.version-details > summary").click();
+    await about.getByText("Desktop app", { exact: true }).waitFor();
     await about
       .locator("dd")
       .first()
@@ -1437,7 +1753,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       const versionCell = inventory.getByRole("row", { name: /^custom-tool/ }).locator("td.tool-version");
       await versionCell.getByText("Version not reported", { exact: true }).waitFor();
       const metrics = await versionCell.evaluate((cell) => {
-        const style = globalThis.getComputedStyle(cell);
+        const style = globalThis.globalThis.getComputedStyle(cell);
         const range = document.createRange();
         range.selectNodeContents(cell);
         const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
@@ -1485,6 +1801,13 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.goto(`${url}/next/setup`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
 
+      // #2907 A10: numbered Setup steps use the shared section-heading gap.
+      assert.deepEqual(
+        await page
+          .locator(".setup-steps > li > h2")
+          .evaluateAll((headings) => headings.map((heading) => globalThis.getComputedStyle(heading).marginBottom)),
+        ["10px", "10px", "10px"]
+      );
       // 1. Primary CTA always reads "Continue to Library" -> /next/ even when alignments exist.
       const continueLink = page.getByRole("link", { name: "Continue to Library" });
       await continueLink.waitFor();
@@ -1527,7 +1850,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
   );
 
   test(
-    "Sidebar Report issue opens /next/report-issue with local screenshots, open-failure recovery, and legacy #report-issue redirect",
+    "Direct Report issue opens /next/report-issue with local screenshots, open-failure recovery, and legacy #report-issue redirect",
     { timeout: 60_000 },
     async (t) => {
       const { page, url } = await setupBrowser(t, {
@@ -1587,10 +1910,9 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByRole("heading", { name: "Settings" }).waitFor();
       assert.equal(await page.locator("details#report-issue").count(), 0);
 
-      // Navigate from Library via Sidebar "Report issue" link to /next/report-issue.
-      await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      // The dedicated full-page entry keeps the existing submission flow.
+      await page.goto(`${url}/next/report-issue`, { waitUntil: "domcontentloaded" });
       const nav = page.getByRole("navigation", { name: "WGS Extract" });
-      await nav.getByRole("link", { name: "Report issue", exact: true }).click();
       await page.waitForFunction(() => globalThis.location.pathname === "/next/report-issue");
       await page.getByRole("heading", { name: "Report issue", exact: true }).waitFor();
       assert.equal(

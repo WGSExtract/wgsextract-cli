@@ -127,7 +127,7 @@ def needs(
     check: bool = True,
 ) -> CommandResult:
     """Report missing reference data and optional tools for a command line (see ``ToolsNeedsParams``)."""
-    from wgsextract_cli.commands.ref.needs import run_needs
+    from wgsextract_cli.commands.tools.needs import run_needs
 
     return execute(params, run_needs, progress=progress, cancel=cancel, check=check)
 

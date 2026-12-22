@@ -782,6 +782,9 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		if manifest != nil && manifest.Version != "" {
 			payload["bundleVersion"] = manifest.Version
 		}
+		if s.cfg.DaemonVersion != "" {
+			payload["daemonVersion"] = s.cfg.DaemonVersion
+		}
 		if s.cfg.CLIVersion != "" {
 			payload["cliVersion"] = s.cfg.CLIVersion
 		}
@@ -897,8 +900,13 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 	if manifest != nil && manifest.Version != "" {
 		payload["bundleVersion"] = manifest.Version
 	}
+	if s.cfg.DaemonVersion != "" {
+		payload["daemonVersion"] = s.cfg.DaemonVersion
+	}
 	if s.cfg.CLIVersion != "" {
 		payload["cliVersion"] = s.cfg.CLIVersion
+	} else if version, ok := s.lastToolsCheck()["cliVersion"].(string); ok && version != "" {
+		payload["cliVersion"] = version
 	}
 	if bundleRoot != "" {
 		if st := s.readBundleState(bundleRoot); st != nil {
@@ -1260,6 +1268,10 @@ func (s *Server) handleNextTools(w http.ResponseWriter, r *http.Request, info re
 		writeHTTPError(w, herr, false)
 		return
 	}
+	if body.CachedOnly {
+		writeJSON(w, http.StatusOK, s.lastToolsCheck())
+		return
+	}
 	wantsStream := strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/x-ndjson")
 	if !wantsStream {
 		raw, err := s.cachedNextTools(r.Context(), body.Diagnostics, body.Force)
@@ -1543,7 +1555,7 @@ func (s *Server) resolveMovableFolders() map[string]string {
 	if err != nil {
 		target = cfgPath
 	}
-	doc, err := readConfigTOMLDoc(target)
+	doc, err := s.readCachedConfigTOMLDoc(target)
 	if err != nil {
 		return out
 	}
@@ -2345,6 +2357,11 @@ func (s *Server) readAppSettingsMap() map[string]any {
 }
 
 func (s *Server) updateAppSettingsMap(mutate func(m map[string]any)) error {
+	return s.updateAppSettingsMapWithRecovery(mutate, true)
+}
+
+// Automatic history saves must not recover a malformed shared settings file.
+func (s *Server) updateAppSettingsMapWithRecovery(mutate func(m map[string]any), recoverUnreadable bool) error {
 	if s.cfg.AppSettingsFilePath == "" {
 		s.appSettingsMu.Lock()
 		if s.inMemoryAppSettings == nil {
@@ -2365,6 +2382,9 @@ func (s *Server) updateAppSettingsMap(mutate func(m map[string]any)) error {
 			doc = make(map[string]any)
 		}
 		if unreadable {
+			if !recoverUnreadable {
+				return errors.New("could not save last programs check: unreadable app settings")
+			}
 			// Preserve malformed/non-object settings beside the new file (matching workspace-location.ts).
 			kept := fmt.Sprintf("%s.unreadable-%d", target, time.Now().UnixMilli())
 			if err := os.Rename(target, kept); err != nil {

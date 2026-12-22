@@ -913,9 +913,9 @@ def missing_reference_error(
     """Build a ``CodedError('reference_missing', ...)`` naming the needed
     reference genome and how to install it whenever identifiable."""
     import os
-    import shlex
 
     from wgsextract_cli.core.errors import ArtifactProblem, CodedError
+    from wgsextract_cli.core.pixi_tools import _join_command
 
     artifact_source = (
         os.fspath(ref)
@@ -960,9 +960,16 @@ def missing_reference_error(
             model = identify_reference(resolved_header, resolved_sig or "")
             model_name = model.name if model else None
 
+    install_cmd = (
+        _join_command(["wgsextract", "ref", "get", str(genome["code"])])
+        if genome
+        else "wgsextract ref get <CODE>"
+    )
+    if library_opt:
+        install_cmd += f" {_join_command(library_opt)}"
+
     if genome:
         code = str(genome["code"])
-        install_cmd = shlex.join(["wgsextract", "ref", "get", code, *library_opt])
         text = (
             f"--ref is required for {task}: matching reference genome {code} is not "
             f"installed. Install it with '{install_cmd}', or pass its FASTA with --ref."
@@ -971,12 +978,12 @@ def missing_reference_error(
         text = (
             f"--ref is required for {task}: matching reference ({model_name}) is not "
             "installed. List available genomes with 'wgsextract ref list', install "
-            "with 'wgsextract ref get <CODE>', or pass its FASTA with --ref."
+            f"with '{install_cmd}', or pass its FASTA with --ref."
         )
     else:
         text = (
             f"--ref is required for {task}. List available genomes with "
-            "'wgsextract ref list', install with 'wgsextract ref get <CODE>', "
+            f"'wgsextract ref list', install with '{install_cmd}', "
             "or pass a matching FASTA with --ref."
         )
     return CodedError("reference_missing", text, artifact=artifact)

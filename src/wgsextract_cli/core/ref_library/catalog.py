@@ -321,13 +321,15 @@ def genome_id_fasta(ref: str) -> GenomeIdFasta | None:
     )
 
 
-def catalog_genome_for(header: str, signature: str) -> dict[str, Any] | None:
-    """The catalog genome an alignment was made against: the one whose
+def catalog_genome_for(header: str, signature: str | None) -> dict[str, Any] | None:
+    """The catalog genome an alignment was made against: the one whose nonempty
     sequence-dictionary signature matches, else the FASTA its header names."""
     from wgsextract_cli.core.ref_library.models import identify_reference
 
     genomes = get_available_genomes()
-    matches = [g for g in genomes if g["md5"] == signature]
+    matches = [
+        g for g in genomes if signature and g.get("md5") and g["md5"] == signature
+    ]
     if matches and len({g["final"] for g in matches}) == 1:
         return matches[0]
     model = identify_reference(header, signature)

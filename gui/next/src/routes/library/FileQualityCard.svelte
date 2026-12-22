@@ -233,11 +233,7 @@
           disabled={calcState?.busy}
           onclick={launchNow}
         >
-          {calcState?.starting
-            ? message("next.ui.guided.guidedRun.starting")
-            : latestJob
-              ? rerunActionLabel
-              : primaryActionLabel}
+          {latestJob ? rerunActionLabel : primaryActionLabel}
         </button>
         <a class="ui-button" data-size="small" href={optionsHref}>
           {message("next.personCalc.options")}
@@ -268,7 +264,7 @@
           jobId={calcState.jobId}
           progress={calcState.progress}
           error={calcState.error}
-          {optionsHref}
+          optionsHref={remote() || file.status === "online_only" ? optionsHref : undefined}
           {api}
           onStarted={handlers.onStarted}
           onRetry={handlers.onRetry}

@@ -1,20 +1,25 @@
 <script lang="ts">
+  import { positionFloatingPanel } from "../../components/position-floating-panel.ts";
   import { message } from "../../locale.ts";
   import type { Snippet } from "svelte";
   import glossary from "./content/glossary.json";
   import { learnHref } from "./routes.ts";
+  import { learnSite } from "./site-mode.ts";
 
   let {
     term,
     definition,
+    definitionContent,
     mode = "link",
     children,
   }: {
     term: keyof typeof glossary;
     definition?: string;
+    definitionContent?: Snippet;
     mode?: "link" | "tooltip";
     children?: Snippet;
   } = $props();
+  const site = learnSite();
   const instanceId = $props.id();
   const tooltipId = `${instanceId}-definition`;
   const definitionText = $derived(definition ?? message(glossary[term].short));
@@ -30,20 +35,7 @@
 
   function position() {
     if (!trigger || !tooltip) return;
-    const rect = trigger.getBoundingClientRect();
-    const barHeight = __WGSE_DEV_BUILD__
-      ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0
-      : 0;
-    const margin = 8;
-    const availableBottom = window.innerHeight - barHeight - margin;
-    const maxHeight = Math.max(48, availableBottom - margin);
-    tooltip.style.maxBlockSize = `${maxHeight}px`;
-    const { offsetWidth, offsetHeight } = tooltip;
-    const viewportWidth = document.documentElement.clientWidth;
-    const left = Math.max(margin, Math.min(rect.left, viewportWidth - offsetWidth - margin));
-    const top = rect.bottom + offsetHeight <= availableBottom ? rect.bottom : rect.top - offsetHeight;
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${Math.max(margin, Math.min(top, availableBottom - offsetHeight))}px`;
+    positionFloatingPanel(trigger, tooltip);
   }
 
   function toggleTooltip() {
@@ -106,7 +98,7 @@
     if (!pinned && !focused) dismissed = false;
   }}
 >
-  {#if mode === "tooltip"}
+  {#if mode === "tooltip" && !site}
     <button
       type="button"
       class="term-link"
@@ -136,7 +128,8 @@
   {:else}
     <a
       class="term-link"
-      href={learnHref("glossary", term)}
+      href={site ? site.glossaryHref(term) : learnHref("glossary", term)}
+      title={site ? definitionText : undefined}
       aria-describedby={visible ? tooltipId : undefined}
       bind:this={trigger}
       onfocus={() => {
@@ -151,7 +144,7 @@
       {#if children}{@render children()}{:else}{message(glossary[term].term)}{/if}
     </a>
   {/if}{#if visible}<span class="definition" role="tooltip" id={tooltipId} bind:this={tooltip}>
-      {definitionText}
+      {#if definitionContent}{@render definitionContent()}{:else}{definitionText}{/if}
     </span>{/if}
 </span>
 

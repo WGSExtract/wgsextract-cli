@@ -9,7 +9,11 @@ const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
 async function openPage(t) {
   const browser = await launchBrowser(t);
-  return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  t.after(() => assert.deepEqual(pageErrors, [], "DNA-test must not raise browser errors"));
+  return page;
 }
 
 const installedAadrReferences = () => ({
@@ -109,8 +113,11 @@ test(
     await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
     const source = page.getByRole("region", { name: "Source file" });
-    await source.getByText("Change source", { exact: true }).click();
-    await source.getByRole("radio", { name: /second-source/ }).check();
+    await source.getByRole("button", { name: "Change person or file…" }).click();
+    await page
+      .getByRole("dialog", { name: "Choose a person and file" })
+      .getByRole("button", { name: /second-source/ })
+      .click();
     await page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     const qualifiedNote = page.getByText(
       "CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.",
@@ -193,6 +200,84 @@ test(
   }
 );
 
+test("#2907 C10: missing AADR panel owns the matrix Reference data link", async (t) => {
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+  const page = await openPage(t);
+  for (const state of ["missing", "installed"]) {
+    await page.route("**/api/next/references", (route) => {
+      const references = installedAadrReferences();
+      references.status.managedResources.shared.aadr = state;
+      return route.fulfill({ json: references });
+    });
+    await page.goto(`${url}/next/task/microarray`);
+    const matrix = page.getByRole("group", { name: "Which formats do you need?" });
+    const panel = matrix.locator(".aadr-panel-bar");
+    if (state === "missing") await panel.getByRole("link", { name: "Reference data", exact: true }).waitFor();
+    else if (state === "installed") await panel.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
+    const toolbarLink = matrix.locator(".matrix-toolbar").getByRole("link", { name: "Reference data", exact: true });
+    assert.equal(await toolbarLink.count(), state === "missing" ? 0 : 1);
+    const links = matrix
+      .locator(".matrix-toolbar, .aadr-panel-bar")
+      .getByRole("link", { name: "Reference data", exact: true });
+    assert.equal(await links.count(), 1);
+    assert.equal(await links.getAttribute("href"), "/next/references/data");
+    await page.unroute("**/api/next/references");
+  }
+});
+
+test("#2907: matrix data note is keyboard accessible and missing targets stay inline", async (t) => {
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+  const page = await openPage(t);
+  let targetsMissing = false;
+  await page.route("**/api/next/references", (route) => {
+    const references = installedAadrReferences();
+    references.status.managedResources.hg38["microarray-targets"] = targetsMissing ? "missing" : "installed";
+    return route.fulfill({ json: references });
+  });
+  await page.goto(`${url}/next/task/microarray`);
+  const matrix = page.getByRole("group", { name: "Which formats do you need?" });
+  const help = matrix.getByRole("button", { name: "About reference data", exact: true });
+  const referenceLink = matrix.locator(".matrix-toolbar").getByRole("link", { name: "Reference data", exact: true });
+  const tooltip = page.getByRole("tooltip");
+  await matrix.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
+  assert.equal(await matrix.getByText(/Uses installed microarray target and AADR reference data/).count(), 0);
+  assert.equal(await referenceLink.getAttribute("href"), "/next/references/data");
+  const helpBounds = await help.boundingBox();
+  assert.ok(helpBounds.width >= 44 && helpBounds.height >= 44, "Reference-data help has a 44px target");
+  for (const theme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
+    await help.focus();
+    await tooltip.getByText(/Uses installed microarray target and AADR reference data/).waitFor();
+    assert.equal(await help.getAttribute("aria-expanded"), "true");
+    assert.equal(await help.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
+    await help.press("Escape");
+    await tooltip.waitFor({ state: "hidden" });
+    assert.equal(await help.getAttribute("aria-expanded"), "false");
+    assert.equal(await help.evaluate((element) => element === document.activeElement), true);
+    await help.press("Tab");
+    assert.equal(await referenceLink.evaluate((element) => element === document.activeElement), true);
+  }
+  targetsMissing = true;
+  await page.reload();
+  await matrix.getByText("AADR SNP panels (HO, 1240K, 2M) are installed.").waitFor();
+  const missingTargets = matrix.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
+  await missingTargets.waitFor();
+  assert.equal(await missingTargets.isVisible(), true);
+  assert.equal(
+    await missingTargets.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
+    "/next/references/data"
+  );
+  await help.focus();
+  await tooltip.getByText(/Uses installed microarray target and AADR reference data/).waitFor();
+  assert.equal(await tooltip.getByText(/Microarray target data is missing/).count(), 0);
+  assert.equal(await help.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
+  await help.press("Escape");
+  await help.press("Tab");
+  await referenceLink.press("Enter");
+  await page.waitForURL(`${url}/next/references/data`);
+});
+
 test(
   "#2201: DNA-test presets, full vendor matrix, and offline AADR opt-in submit expected formats",
   { timeout: 45_000 },
@@ -219,6 +304,7 @@ test(
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox").count(), 34);
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 3);
+    assert.equal(await matrix.getByText(/^Recommended:/).count(), 0); // #2907: recommendations are shown by the preset selection.
     assert.equal(await matrix.getByRole("region").count(), 0);
     const wgse = matrix.getByRole("group", { name: "WGSE", exact: true });
     await wgse.waitFor();
@@ -430,8 +516,20 @@ test(
         },
       });
     });
-    await page.route("**/v1/jobs/aadr-install-job/events", (route) =>
-      route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"succeeded"}\n\n' })
+    let perJobStreams = 0;
+    await page.route("**/v1/jobs/*/events", (route) => {
+      perJobStreams += 1;
+      return route.abort();
+    });
+    await page.route("**/api/next/jobs?detail=1*", (route) =>
+      route.fulfill({
+        json: {
+          complete: true,
+          jobs: approvals.length
+            ? [{ id: "aadr-install-job", op: "data/get", lane: "download", status: "succeeded", created: "2026-01-01" }]
+            : [],
+        },
+      })
     );
     await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
     const submittedBodies = [];
@@ -452,8 +550,9 @@ test(
     });
 
     await page.goto(`${url}/next/task/microarray`);
-    await page.getByText(/Microarray target data is missing/).waitFor();
-    const refLink = page.getByRole("link", { name: "Reference data" }).first();
+    const missingTargets = page.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
+    await missingTargets.waitFor();
+    const refLink = missingTargets.getByRole("link", { name: "Reference data", exact: true });
     assert.equal(await refLink.getAttribute("href"), "/next/references/data");
 
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
@@ -492,6 +591,7 @@ test(
     assert.equal(await aadr2m.isDisabled(), true);
     assert.equal(await aadr2m.isChecked(), true);
     assert.equal(submittedBodies.length, 1);
+    assert.equal(perJobStreams, 0, "AADR installs must subscribe to the shared jobs store");
     assert.equal(submittedBodies[0].formats, "aadr_2m");
     assert.equal("download" in submittedBodies[0], false); // #2609: no microarray download
   }
@@ -512,6 +612,10 @@ test(
       { terminal: "interrupted", jobId: "aadr-interrupt-3", text: /installation was interrupted/i, role: "alert" },
     ];
     let index = 0;
+    const installedJobs = [];
+    await page.route("**/api/next/jobs?detail=1*", (route) =>
+      route.fulfill({ json: { jobs: installedJobs, complete: true } })
+    );
     await page.route("**/api/next/references", (route) =>
       route.fulfill({
         json: {
@@ -537,6 +641,13 @@ test(
       const payload = route.request().postDataJSON();
       const current = cases[index];
       if (payload.approval) {
+        installedJobs.push({
+          id: current.jobId,
+          op: "data/get",
+          lane: "download",
+          status: current.terminal,
+          created: "2026-01-01",
+        });
         return route.fulfill({ json: { job: { id: current.jobId } } });
       }
       return route.fulfill({
@@ -552,12 +663,10 @@ test(
         },
       });
     });
-    await page.route("**/v1/jobs/aadr-*/events", (route) => {
-      const current = cases[index];
-      return route.fulfill({
-        contentType: "text/event-stream",
-        body: `event: status\ndata: {"status":"${current.terminal}"}\n\n`,
-      });
+    await page.route("**/api/next/jobs/aadr-*", (route) => {
+      const current = installedJobs.find((job) => new URL(route.request().url()).pathname.endsWith(`/${job.id}`));
+      assert.ok(current, "the submitted install job must exist before its targeted lookup");
+      return route.fulfill({ json: current });
     });
 
     await page.goto(`${url}/next/task/microarray`);
@@ -693,7 +802,7 @@ test(
     await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/shared-jobs.vcf.gz");
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const missingTargets = page.getByText(/Microarray target data is missing/);
+    const missingTargets = page.getByRole("status").filter({ hasText: /Microarray target data is missing/ });
     const run = page.getByRole("button", { name: "Make the files" });
     await missingTargets.waitFor();
     assert.equal(await aadr2m.isDisabled(), true);
@@ -862,9 +971,18 @@ test(
       release = resolve;
     });
     t.after(() => release());
-    await page.route("**/v1/jobs/*/events", async (route) => {
+    let exportedId;
+    let perJobStreams = 0;
+    await page.route("**/v1/jobs/*/events", (route) => {
+      perJobStreams += 1;
+      return route.abort();
+    });
+    await page.route("**/v1/jobs/events", async (route) => {
       await finish;
-      await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"failed"}\n\n' });
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: status\ndata: ${JSON.stringify({ job_id: exportedId, status: "failed" })}\n\n`,
+      });
     });
 
     await page.goto(`${url}/next/task/microarray`);
@@ -879,8 +997,10 @@ test(
     await page.goBack();
     await job.waitFor();
     assert.equal(await input.inputValue(), "/data/manual.vcf.bgz");
+    exportedId = (await job.getAttribute("href")).split("/").at(-1);
     release();
     await restart.click();
+    assert.equal(perJobStreams, 0, "Microarray exports must use the global stream");
     await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).waitFor();
   }
 );
@@ -1400,6 +1520,15 @@ test(
     const formats = page.getByRole("group", { name: "Which formats do you need?" });
     const retry = formats.getByRole("button", { name: "Try again", exact: true });
     await retry.and(page.locator(":enabled")).waitFor();
+    // #2907 C10: failed inventory has no panel link, so keep the toolbar's route available.
+    assert.equal(
+      await formats.locator(".matrix-toolbar").getByRole("link", { name: "Reference data", exact: true }).count(),
+      1
+    );
+    assert.equal(
+      await formats.locator(".aadr-panel-bar").getByRole("link", { name: "Reference data", exact: true }).count(),
+      0
+    );
 
     // Retrying once inventory is reachable reveals the removed panel and keeps Resend blocked.
     failReferences = false;

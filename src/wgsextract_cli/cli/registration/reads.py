@@ -20,6 +20,7 @@ from wgsextract_cli.api._specs.reads import (
     ReadsUnindexParams,
     ReadsUnsortParams,
 )
+from wgsextract_cli.api._specs.reads.bin_quality import ReadsBinQualityParams
 from wgsextract_cli.api._specs.reads.extract import ReadsExtractParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.bam import CLI_HELP as BAM_HELP
@@ -51,8 +52,23 @@ cmd_extract = command_handler(
 cmd_region = command_handler("wgsextract_cli.commands.reads.region", "cmd_region")
 cmd_subset = command_handler("wgsextract_cli.commands.reads.extract", "cmd_bam_subset")
 cmd_repair = command_handler("wgsextract_cli.commands.reads.repair", "repair_bam")
+cmd_bin_quality = command_handler(
+    "wgsextract_cli.commands.reads.bin_quality", "cmd_bin_quality"
+)
 cmd_archive = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_archive")
 cmd_restore = command_handler("wgsextract_cli.commands.reads.fastq", "cmd_restore")
+
+
+def _post_parse_bin_quality(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> None:
+    from wgsextract_cli.core.quality_binning import resolve_bins
+    from wgsextract_cli.core.utils import UsageError
+
+    try:
+        resolve_bins(args.scheme, args.bins)
+    except UsageError as exc:
+        parser.error(str(exc))
 
 
 def _post_parse_align(
@@ -132,6 +148,13 @@ def register(
             REPAIR_HELP["cmd_repair-ftdna-bam"],
             None,
         ),
+        (
+            "bin-quality",
+            ReadsBinQualityParams,
+            cmd_bin_quality,
+            "Rewrite read qualities into fewer levels (lossy).",
+            None,
+        ),
         ("archive", ReadsArchiveParams, cmd_archive, READS_HELP["cmd_archive"], None),
         ("restore", ReadsRestoreParams, cmd_restore, READS_HELP["cmd_restore"], None),
     ):
@@ -141,7 +164,9 @@ def register(
         sub = reads_subs.add_parser(name, **kwargs)  # type: ignore[arg-type]
         add_arguments(sub, cls)
         defaults: dict[str, object] = {"func": func}
-        if name == "align":
+        if name == "bin-quality":
+            defaults["_post_parse"] = _post_parse_bin_quality
+        elif name == "align":
             defaults["_post_parse"] = _post_parse_align
         elif name == "merge":
             defaults["_post_parse"] = _post_parse_merge

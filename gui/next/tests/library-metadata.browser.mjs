@@ -6,7 +6,8 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, slugFor, waitForLayoutSettled } from "./browser.mjs";
+import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
 
 async function runConcurrent(promises) {
@@ -356,6 +357,55 @@ async function startMetadataFixture(options = {}) {
   };
 }
 
+test("#2785: a failed Library editor chunk preserves layout and focus and the next edit retries", async (t) => {
+  await startMetadataFixture();
+  const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const chunk = /\/assets\/LibraryDialog-[^/]+\.js$/;
+  const held = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.route(
+    chunk,
+    async (route) => {
+      requested.resolve();
+      await held.promise;
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  await page.goto(`${url}${personRoute}`);
+  await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+  await waitForLayoutSettled(page);
+  const before = await page.locator(".app").boundingBox();
+  const pageBefore = await page.locator(".page").boundingBox();
+  const opener = page.getByRole("button", { name: "Person settings", exact: true });
+  await choosePersonAction(page, "Edit name and details…");
+  await requested.promise;
+  try {
+    await waitForLayoutSettled(page);
+    assert.equal(await page.locator(".page > .loading-state, .page > .state-notice").count(), 0);
+    assert.deepEqual(await page.locator(".app").boundingBox(), before);
+    assert.deepEqual(await page.locator(".page").boundingBox(), pageBefore);
+  } finally {
+    held.resolve();
+  }
+  await page.getByRole("status").filter({ hasText: "Couldn’t open the editor. Try again." }).waitFor();
+  await waitForLayoutSettled(page);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.equal(await page.locator(".page > .loading-state, .page > .state-notice").count(), 0);
+  assert.deepEqual(await page.locator(".app").boundingBox(), before);
+  assert.equal(await opener.evaluate((element) => element === document.activeElement), true);
+
+  await choosePersonAction(page, "Edit name and details…");
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.getByLabel("First tested").inputValue(), "2020");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(pageErrors, []);
+});
+
 test(
   "#2199: person metadata (first_tested), primary file selector, origin toggle, batch unlist, and confirmed output deletion",
   { timeout: 60_000 },
@@ -364,20 +414,30 @@ test(
     const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 
+    const editorRequests = [];
+    page.on("request", (request) => {
+      if (/\/assets\/LibraryDialog-[^/]+\.js$/.test(new URL(request.url()).pathname)) {
+        editorRequests.push(request.url());
+      }
+    });
     await page.goto(`${url}${personRoute}`);
     await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+    assert.deepEqual(editorRequests, [], "#2785: viewing a person must not load the library editor");
     assert.equal(await page.locator(".person-meta-line").count(), 0);
     assert.equal(await page.getByText("First tested 2020", { exact: false }).count(), 0);
 
     // 1. Edit first_tested metadata in LibraryDialog.
-    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    await choosePersonAction(page, "Edit name and details…");
     const dialog = page.getByRole("dialog");
     assert.equal(await dialog.getByLabel("First tested").inputValue(), "2020");
+    assert.ok(editorRequests.length > 0, "#2785: editing loads the library dialog on demand");
+    const firstEditorRequests = [...editorRequests];
     await dialog.getByLabel("First tested").fill("2021-06");
     await dialog.getByRole("button", { name: "Done" }).click();
     await dialog.waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    await choosePersonAction(page, "Edit name and details…");
     assert.equal(await dialog.getByLabel("First tested").inputValue(), "2021-06");
+    assert.deepEqual(editorRequests, firstEditorRequests, "#2785: reopening reuses the library dialog");
     await dialog.getByRole("button", { name: "Done" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await page.getByText("First tested 2021-06", { exact: false }).count(), 0);
@@ -430,9 +490,8 @@ test(
     await page.locator(".source-files > li").filter({ hasText: "alice_calls.vcf.gz" }).waitFor({ state: "detached" });
 
     // 5. Remove person with separate explicit confirmed deletion of generated outputs.
-    await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+    await choosePersonAction(page, "Remove from library…");
     const removeDialog = page.getByRole("dialog");
-    await removeDialog.getByRole("button", { name: "Remove from library…" }).click();
     await removeDialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
 
     const deleteToggle = removeDialog.getByLabel("Also delete 1 generated output file");
@@ -507,9 +566,8 @@ test(
           await page.goto(`${url}${personRoute}`);
           // A person whose shared genome-config.toml can't be read carries a warning.
           await page.getByText("This person’s genome-config.toml can’t be read.", { exact: false }).waitFor();
-          await page.getByRole("button", { name: "Rename, notes, remove" }).click();
+          await choosePersonAction(page, "Remove from library…");
           const dialog = page.getByRole("dialog");
-          await dialog.getByRole("button", { name: "Remove from library…" }).click();
           const toggle = dialog.getByLabel("Also delete 1 generated output file");
           assert.equal(await toggle.isDisabled(), true);
           assert.equal(await toggle.isChecked(), false);

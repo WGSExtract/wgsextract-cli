@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+globalThis.localStorage = { getItem() { return null; }, setItem() {} };
+globalThis.window = { innerHeight: 900 };
+class VisibilityDocument extends EventTarget {
+  hidden = false;
+  querySelector() { return null; }
+  show(visible) { this.hidden = !visible; this.dispatchEvent(new Event("visibilitychange")); }
+}
+globalThis.document = new VisibilityDocument();
+const { state, createInitialState } = await import("../dist/web/src/client/state.js");
+const { runSetup } = await import("../dist/web/src/client/operations-setup.js");
+
+for (const initiallyHidden of [false, true]) {
+  test(`#2914 setup display timer pauses while hidden (initially hidden: ${initiallyHidden}) without pausing events`, async (t) => {
+    Object.assign(state, createInitialState(), { manifest: { pages: [] }, labels: { setupTitle: "Setup" } });
+    const doc = new VisibilityDocument();
+    doc.hidden = initiallyHidden;
+    t.mock.property(globalThis, "document", doc);
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 100000 });
+    let wakeups = 0;
+    const interval = globalThis.setInterval;
+    t.mock.method(globalThis, "setInterval", (callback, delay) => interval(() => { wakeups++; callback(); }, delay));
+    let stream;
+    const body = new ReadableStream({ start(controller) { stream = controller; } });
+    const requests = [];
+    t.mock.method(globalThis, "fetch", async (url) => {
+      requests.push(url);
+      if (url === "/api/network-settings") return Response.json({ ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained", allowUpdateChecks: false });
+      if (url === "/api/setup/stream") return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
+      assert.equal(url, "/api/state/save");
+      return Response.json({});
+    });
+    const send = async (event) => {
+      stream.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+      await new Promise(setImmediate);
+    };
+    const running = runSetup();
+    await new Promise(setImmediate);
+    await send({ type: "step-start", step: { id: "install", label: "Install" } });
+    try {
+      t.mock.timers.tick(1000);
+      assert.equal(state.setupRun.currentStepElapsedMs, initiallyHidden ? 0 : 1000);
+      doc.show(false);
+      const before = wakeups;
+      t.mock.timers.tick(60000);
+      assert.equal(wakeups, before, "hidden display creates no timer wakeups");
+      await send({ type: "output", text: "progress while hidden" });
+      assert.match(state.terminalEntries.find((entry) => entry.id === state.activeTerminalID).body, /progress while hidden/);
+      doc.show(true);
+      assert.equal(state.setupRun.currentStepElapsedMs, 61000, "returning catches up from wall time immediately");
+      t.mock.timers.tick(1000);
+      assert.equal(state.setupRun.currentStepElapsedMs, 62000);
+      doc.show(false);
+      await send({ type: "complete", result: { status: "ok", results: [] } });
+      stream.close();
+      await running;
+      assert.equal(state.setupRun.status, "ok", "completion is consumed and saved while hidden");
+      assert.ok(requests.includes("/api/state/save"));
+      const completedWakeups = wakeups;
+      doc.show(true);
+      t.mock.timers.tick(60000);
+      assert.equal(wakeups, completedWakeups, "completion disposes the visibility listener and timer");
+    } finally {
+      // Close even on a regression so the setup stream and its clock do not leak into other tests.
+      if (state.setupRun?.status === "running") {
+        await send({ type: "complete", result: { status: "ok", results: [] } });
+        stream.close();
+        await running;
+      }
+    }
+  });
+}

@@ -184,8 +184,7 @@
               : message("next.ui.tools.toolRunStrip.failed")}
         </Status>
       </strong>
-      {#if stopped}<span>{message("next.ui.tools.toolRunStrip.the-job-was-stopped")}</span>
-      {:else}<JobFailure job={current} inline />{/if}
+      {#if !stopped}<JobFailure job={current} inline />{/if}
     {/if}
   </div>
   {#if !refreshFailed && active}

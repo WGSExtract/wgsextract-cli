@@ -41,7 +41,6 @@ from scripts.ci_changes import (  # noqa: E402
     removed_ci_policy_tests,
     routes,
     setup_checks,
-    site_validation,
 )
 from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
 from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests  # noqa: E402
@@ -214,6 +213,9 @@ def run_layer_result(
         for index, command in enumerate(commands):
             xml = directory / f"tests-{index}.xml"
             optional_reports: list[Path] = []
+            if command[-2:] == ["scripts/build_site.py", "--check"]:
+                output = tempfile.mkdtemp(prefix="site-", dir=directory)
+                command = [*command, "--output", output]
             if command[:5] == [
                 "pixi",
                 "run",
@@ -623,11 +625,18 @@ def generic_commands(head: HeadSelection) -> list[list[str]]:
     site_routed = routes(
         paths, repository=repository, removed_ci_tests=head.removed_ci_tests
     )["site"]
-    if site_validation(paths) or site_routed:
-        commands.append([*pixi, "python", "gui/scripts/validate_site_sources.py"])
     if site_routed:
-        commands.append([*pixi, "-e", "dev", "python", "scripts/build_site.py"])
-        commands.append([*pixi, "python", "gui/scripts/build_site.py"])
+        commands.append(
+            [
+                *pixi,
+                "python",
+                "-c",
+                "from scripts.ci_certify_inputs import validate_site_dependencies; validate_site_dependencies()",
+            ]
+        )
+        commands.append(
+            [*pixi, "-e", "dev", "python", "scripts/build_site.py", "--check"]
+        )
         commands.append(
             [
                 *pixi,

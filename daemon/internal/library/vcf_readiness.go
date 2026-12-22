@@ -908,6 +908,9 @@ func applyVCFCopyConflictReadiness(readiness *LibraryReadiness, filePath, confli
 	}
 	if vcfSortConflict(dest) != "" {
 		readiness.IndexBlocker = vcfCopyNamesTakenMessage
+		if reason := sortedVCFCopySizeBlocker(filePath, normAllowedRoots); reason != "" {
+			readiness.IndexBlocker = reason
+		}
 		return false
 	}
 	if !isDirWritable(filepath.Dir(dest)) {
@@ -1057,6 +1060,11 @@ func applyVCFSortReadiness(readiness *LibraryReadiness, filePath string, normAll
 			readiness.IndexBlocker = "The sorted copy's location isn't allowed for writes by this app."
 		} else if conflict := vcfSortConflict(dest); conflict != "" {
 			readiness.IndexBlocker = conflict
+			if readiness.PlainVCF {
+				if reason := sortedVCFCopySizeBlocker(filePath, normAllowedRoots); reason != "" {
+					readiness.IndexBlocker = reason
+				}
+			}
 		} else if !isDirWritable(filepath.Dir(dest)) {
 			readiness.IndexBlocker = "The file's folder isn't writable."
 		} else {

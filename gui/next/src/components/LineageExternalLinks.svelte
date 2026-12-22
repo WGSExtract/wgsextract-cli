@@ -7,6 +7,7 @@
     type LineageExternalLinkId,
   } from "../../../app/shared/lineage-links.ts";
   import { message } from "../locale.ts";
+  import ServiceMark from "../icons/ServiceMark.svelte";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
 
   let { op, metrics, details }: { op?: string; metrics?: Record<string, unknown>; details?: Record<string, unknown> } =
@@ -51,6 +52,7 @@
     {#each links as link (link.id)}
       {@const disclosure = linkDescription(link.id, link.haplogroup)}
       <ExternalLink href={link.href} button sampleDerived title={disclosure} description={disclosure}>
+        <ServiceMark service={link.id} />
         {linkLabel(link.id)}
         <ExternalIcon size={16} aria-hidden="true" />
       </ExternalLink>
@@ -63,13 +65,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     margin-block-start: var(--sp-1);
   }
   .lineage-external-links :global(.ui-button) {
-    gap: 5px;
+    gap: 3px;
     min-height: 26px;
-    padding: 3px 8px;
+    padding: 3px 4px;
     border: 1px solid var(--c-border);
     border-radius: var(--r-pill);
     background: var(--c-surface-2);

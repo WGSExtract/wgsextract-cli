@@ -7,6 +7,10 @@ inputs:
   key:
     description: Immutable dependency key (include the lockfile hash).
     required: true
+  save:
+    description: Save downloads after a main-branch miss.
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -18,7 +22,7 @@ runs:
         key: ${{ inputs.key }}
     # Register a post-job save after the package manager populates the cache.
     - name: Save downloads after a main-branch miss
-      if: github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      if: github.ref == 'refs/heads/main' && inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.path }}

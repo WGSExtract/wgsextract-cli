@@ -192,7 +192,6 @@ test(
       await page.screenshot({ path: `${output}/convert-${theme}.png`, animations: "disabled" });
     }
 
-    await page.getByText("Change source", { exact: true }).click();
     await page.getByRole("link", { name: "Use a different file" }).click();
     await source.fill("/data/fixture.bam");
     await page.getByText("All options", { exact: true }).click();
@@ -354,6 +353,9 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
   const saved = page.getByRole("link", { name: "View saved result" });
   await saved.waitFor();
+  // #2907 C12: the disclosure retains its name; the inner heading identifies only the format.
+  assert.equal(await page.getByRole("heading", { name: /^Saved conversion/ }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Unaligned BAM", exact: true }).count(), 1);
   assert.equal(await saved.getAttribute("href"), `/next/jobs/${summary.id}`);
   assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
 

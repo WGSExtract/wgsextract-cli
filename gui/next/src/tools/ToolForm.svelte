@@ -261,6 +261,7 @@
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(toolOutputPreview(op, recipe, drafts));
   const readiness = $derived(readinessConfig(op, slug, source?.file.build, drafts));
+  let readinessActionHref = $state<string>();
   const offlineData = $derived(
     op.startsWith("data/") ||
       op.startsWith("vcf/") ||
@@ -1016,7 +1017,7 @@
         {formText.someOptionsCanRemoveExistingFiles}
       </p>{/if}
     {#if readiness}
-      <ReferenceReadiness {...readiness} />
+      <ReferenceReadiness {...readiness} bind:actionHref={readinessActionHref} />
     {/if}
     <CompatibilityStrip
       {operation}
@@ -1056,7 +1057,12 @@
       </section>
     {/if}
     {#if offlineData || operation.params.properties.download}
-      <p class="offline">{referenceText.toolOffline} <a href={offlineRefHref(op)}>{referenceText.manage}</a></p>
+      <p class="offline">
+        {referenceText.toolOffline}
+        {#if !readiness || readinessActionHref !== offlineRefHref(op)}
+          <a href={offlineRefHref(op)}>{referenceText.manage}</a>
+        {/if}
+      </p>
     {/if}
     {#if advanced.length}
       <details
@@ -1142,7 +1148,7 @@
               </button>{/if}
           {:else}
             <button class="ui-button" type="submit" disabled={busy || checking || !!blocked}>
-              {checking ? formText.checking : attempted ? formText.recheck : formText.checkInputs}
+              {attempted ? formText.recheck : formText.checkInputs}
             </button>
             {#if dryRunAvailable}
               <button
@@ -1162,7 +1168,7 @@
               disabled={!checked || busy || checking || !!blocked || Boolean(incomplete)}
               onclick={() => run()}
             >
-              {phase === "starting" ? formText.starting : action}
+              {action}
             </button>
           {/if}
         </div>

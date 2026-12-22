@@ -905,12 +905,12 @@ def test_2633_cfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
     assert resolve_cfasta_sex(ref_filled) == "Male"
 
     # 1b. A persisted v7 detected Male fact on an [uncalled=ref] cFASTA must be invalidated
-    # after bumping the sex detector to v8, so neither file_sex(), resolve_cfasta_sex(), nor
+    # with sex detector v8 or later, so neither file_sex(), resolve_cfasta_sex(), nor
     # PharmCAT uses the stale Male classification.
     from wgsextract_cli.core import sample_workspace
     from wgsextract_cli.core.quick_sex import file_sex
 
-    assert sample_workspace.FACTS["sex"].version == 8
+    assert sample_workspace.FACTS["sex"].version >= 8
     v7_ws = tmp_path / "v7_uncalled_ref_ws"
     v7_ws.mkdir()
     (v7_ws / "genome-config.toml").write_text("", encoding="utf-8")

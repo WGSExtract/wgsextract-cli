@@ -15,6 +15,11 @@ from wgsextract_cli.api._specs.reads import (
     ReadsArchiveParams,
     ReadsRestoreParams,
 )
+from wgsextract_cli.core.atomic_output import (
+    link_new_file,
+    move_new_file,
+    publication_lock,
+)
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.fastq_archive import (
     FastqArchiveError,
@@ -75,7 +80,7 @@ def _validate_manifest(sources: tuple[Path, ...], outputs: tuple[Path, ...]) -> 
 
 @contextmanager
 def _stage_outputs(
-    paths: tuple[Path, ...], sources: tuple[Path, ...]
+    paths: tuple[Path, ...], sources: tuple[Path, ...], *, move: bool = False
 ) -> Iterator[tuple[FastqWriter, ...]]:
     keys = [_destination_key(path) for path in paths]
     if len(set(keys)) != len(paths):
@@ -115,10 +120,10 @@ def _stage_outputs(
         complete = False
         try:
             for temporary, path in zip(staged_paths, paths, strict=True):
-                # Linking publishes the validated file without replacing a name
-                # created by another process while this run was working.
-                path.hardlink_to(temporary)
-                published.append((temporary, path))
+                publish = move_new_file if move else link_new_file
+                pins = staged.enter_context(ExitStack())
+                identity = publish(temporary, path, pins=pins)
+                published.append((path, identity, pins))
             # A new mate can only alias a sidecar by file identity once it exists.
             _validate_manifest(sources, paths)
             complete = True
@@ -137,10 +142,13 @@ def _stage_outputs(
                 _rollback_outputs(published)
 
 
-def _rollback_outputs(published: list[tuple[Path, Path]]) -> None:
-    for temporary, path in published:
-        with suppress(OSError):
-            if path.samefile(temporary):
+def _rollback_outputs(
+    published: list[tuple[Path, os.stat_result, ExitStack]],
+) -> None:
+    for path, identity, pins in reversed(published):
+        with publication_lock(path), suppress(OSError):
+            if os.path.samestat(path.lstat(), identity):
+                pins.close()
                 path.unlink()
 
 

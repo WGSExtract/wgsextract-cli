@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import {
   encodeHaplogroup,
   lineageExternalLinks,
@@ -9,6 +10,24 @@ import {
   resultLineageLinks,
   resultLinkHaplogroup,
 } from "../../app/shared/lineage-links.ts";
+
+test("#2907: service marks are bundled as small PNGs with source and trademark notices", () => {
+  const root = new URL("../src/icons/brands/", import.meta.url);
+  const notices = readFileSync(new URL("README.md", root), "utf8");
+  for (const name of ["yfull", "yseq", "ftdna"]) {
+    const png = readFileSync(new URL(`${name}.png`, root));
+    assert.ok(png.length < 2048, `${name} mark stays under 2 KB`);
+    assert.equal(png.subarray(1, 4).toString(), "PNG");
+    assert.equal(png.readUInt32BE(16), 16);
+    assert.equal(png.readUInt32BE(20), 16);
+    assert.ok(notices.includes(`\`${name}.png\``));
+  }
+  assert.ok(notices.includes("2026-12-21"));
+  assert.match(notices, /App-drawn Y monogram/);
+  assert.match(notices, /HTML 404 pages, not icons/);
+  assert.doesNotMatch(notices, /YSEQ GmbH|Gene by Gene/);
+  assert.equal((notices.match(/trademark of/g) ?? []).length, 3);
+});
 
 test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metrics", () => {
   assert.equal(lineageKindForOp("lineage/y"), "y");

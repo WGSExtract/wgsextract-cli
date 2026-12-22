@@ -20,7 +20,9 @@ cmd_check = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_ch
 cmd_get = command_handler("wgsextract_cli.commands.ref.genomes", "cmd_get")
 cmd_index = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_index")
 cmd_list = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_list")
-cmd_ref_status = command_handler("wgsextract_cli.commands.ref.status", "cmd_ref_status")
+cmd_ref_status = command_handler(
+    "wgsextract_cli.commands.ref.status_runner", "cmd_ref_status"
+)
 cmd_remove = command_handler("wgsextract_cli.commands.ref.genomes", "cmd_remove")
 Handler = Callable[[argparse.Namespace], None]
 

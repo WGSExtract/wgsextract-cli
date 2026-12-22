@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpButton from "../components/HelpButton.svelte";
   import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import Segmented from "../components/Segmented.svelte";
@@ -279,15 +280,14 @@
         </p>
       </fieldset>{/if}
 
-    <details class="guided-more">
-      <summary>{message("next.ui.guided.convert.what-changes-when-you-convert")}</summary>
+    <HelpButton showLabel label={message("next.ui.guided.convert.what-changes-when-you-convert")}>
       <p>
         {message("next.ui.guided.convert.cram-stores-aligned-reads-more-compactly")}
       </p>
       <p>
         {message("next.ui.guided.convert.unaligned-bam-keeps-read-groups-but")}
       </p>
-    </details>
+    </HelpButton>
 
     <section aria-labelledby={`${fieldId}-original`}>
       <h2 id={`${fieldId}-original`}>
@@ -414,10 +414,10 @@
   </AllOptions>
 
   {#if choice && validPath(input)}
-    <details class="guided-more" open={Boolean(saved)}>
+    <details class="guided-disclosure" open={Boolean(saved)}>
       <summary>{message("next.ui.guided.convert.saved-conversions")}</summary>
       <section class="guided-output" aria-labelledby={`${fieldId}-saved`}>
-        <h2 id={`${fieldId}-saved`}>{message("next.ui.guided.convert.saved-conversion")} {choice.label}</h2>
+        <h2 id={`${fieldId}-saved`}>{choice.label}</h2>
         {#if saved}
           <p>
             <a class="ui-button" data-size="small" href={jobLink(saved.id)}>

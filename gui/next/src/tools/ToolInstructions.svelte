@@ -7,6 +7,7 @@
 
   let { slug, recipe }: { slug: string; recipe?: Recipe } = $props();
   const lessonHref = $derived(toolLearnHref(slug, recipe?.topic));
+  const additionalLesson = $derived(recipe?.lesson && recipe.lesson !== recipe.summary ? recipe.lesson : undefined);
 </script>
 
 {#if recipe?.summary}<p class="summary">{recipe.summary}</p>{/if}
@@ -17,15 +18,17 @@
     <ExternalLink href={recipe.externalLink.href}>{recipe.externalLink.label}</ExternalLink>
   </p>
 {/if}
-{#if recipe || lessonHref}
+{#if additionalLesson}
   <details class="tool-disclosure">
     <summary>
       <ChevronRight size={16} aria-hidden="true" />
       {formText.whatIsThisFor}
     </summary>
-    {#if recipe}<p>{recipe.lesson}</p>{/if}
+    <p>{additionalLesson}</p>
     {#if lessonHref}<p><a href={lessonHref}>{formText.readTheLesson}</a></p>{/if}
   </details>
+{:else if lessonHref}
+  <p><a href={lessonHref}>{formText.readTheLesson}</a></p>
 {/if}
 
 <style>

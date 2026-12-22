@@ -374,7 +374,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-pixi
-        if: needs.changes.outputs.test_certified != 'true' && needs.changes.outputs.docs_tests != '[]'
         with:
           environments: ci-policy
           scope: ci-policy
@@ -385,11 +384,9 @@ jobs:
         run: |
           mkdir -p out
           pixi run --no-install -e ci-policy -x python -c 'import json, os, subprocess, sys; subprocess.run([sys.executable, "-m", "pytest", "-q", *json.loads(os.environ["DOCS_TESTS"]), "--basetemp=out/docs-tmp"], check=True)'
-      - name: Validate changed site sources without package installation
+      - name: Validate site sources and rendered documentation links
         if: needs.changes.outputs.site_validation == 'true'
-        run: |
-          python3 scripts/validate_site_sources.py
-          python3 gui/scripts/validate_site_sources.py
+        run: pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py --check-links
 
   python-lint:
     name: Changed Python lint
@@ -658,11 +655,19 @@ jobs:
         with:
           environments: ci-policy
           scope: ci-policy
+      - uses: ./.github/actions/setup-gui
+        with:
+          go: "false"
+          npm-install: node-only
+      - name: Install locked Learn renderer dependencies
+        run: npm --prefix gui/next ci --ignore-scripts
+      - name: Check Learn module coverage in both site routes
+        run: |
+          pixi run --no-install -e ci-policy -x python -m pytest -q tests/test_workflow_paths.py::test_2871_learn_modules_trigger_both_site_builds --junitxml=out/learn-inventory.xml
+          pixi run --no-install -e ci-policy -x python -c 'from pathlib import Path; from scripts.ci_optional_tools import require_executed; require_executed(Path("out/learn-inventory.xml"))'
       - run: |
           pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py
-          pixi run --no-install -e ci-policy -x python scripts/build_site.py
-          pixi run --no-install -e ci-policy -x python gui/scripts/validate_site_sources.py
-          pixi run --no-install -e ci-policy -x python gui/scripts/build_site.py
+          pixi run --no-install -e ci-policy -x python scripts/build_site.py --check
           test -d gui/mockups
 
   # The PR check replays against its own parent, not the queue's stacked tree.

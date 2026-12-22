@@ -4,7 +4,7 @@ import { delegateControls } from "./delegated-controls.js";
 import { bindGenomeViewerEvents } from "./genome-viewer-entry.js";
 import { errorMessage } from "./model.js";
 import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
-import { openHistoryResultCard, openResultCard } from "./result-card-dialog.js";
+import { openHistoryResultCard, openResultCard } from "./feature-modules.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";

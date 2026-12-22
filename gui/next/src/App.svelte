@@ -1,4 +1,11 @@
 <script lang="ts">
+  import {
+    captureScreenPng,
+    isScreenCaptureDismissedError,
+    supportsScreenCapture,
+  } from "./settings/problem-report-screenshots.ts";
+  import { reportRoutePattern } from "./settings/report-route-pattern.ts";
+  import { settingsText } from "./settings/strings.ts";
   import { pollWhileVisible } from "./poll-visible.ts";
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import BatchSheet from "./batch/BatchSheet.svelte";
@@ -53,14 +60,12 @@
   import { healthTasks } from "./tasks/health.svelte.ts";
   import { acceptsDna, dnaSourcePath } from "./guided/dna-test.ts";
   import { localPath } from "./guided/operations.ts";
-  import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
   import { createBeingMadeWatchers } from "./being-made-watchers.ts";
   import {
     orderPeople,
     readDisks,
     readLibrary,
-    watchJob,
     type Disk,
     type GenomeFile,
     type JobUpdate,
@@ -73,7 +78,6 @@
   import { learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
-  import AboutDialog from "./AboutDialog.svelte";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
@@ -87,13 +91,16 @@
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import LazyView from "./LazyView.svelte";
   import {
+    AboutDialogView,
     AddGenomeRoute,
+    LibraryDialogView,
     DesktopAccessRoute,
     JobResultRoute,
     JobsPageRoute,
     LearnPageRoute,
     ReferencesRoute,
     ReportIssuePageRoute,
+    ReportIssuePanelRoute,
     SettingsPageRoute,
     StatesPageRoute,
     TaskRouteView,
@@ -114,6 +121,42 @@
   setUseNamesInLinks(initialLinkNames);
   let linkNames = $state(initialLinkNames);
   let linkNamesChosen = false;
+  let menuOpen = $state(false);
+  let reportPanel = $state<{ capture?: Blob; description: string; error?: string }>();
+  let reportOpening = false;
+  let reportOpener: HTMLAnchorElement | undefined;
+  async function openReportPanel(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (parseRoute(fragment).reportIssue) return;
+    event.preventDefault();
+    if (reportOpening || reportPanel) return;
+    reportOpening = true;
+    void ReportIssuePanelRoute.load().catch(() => undefined);
+    reportOpener = event.currentTarget;
+    menuOpen = false;
+    // Close the mobile drawer before invoking the screen/window picker.
+    document.querySelector<HTMLDialogElement>("#navigation-drawer[open]")?.close();
+    const description = message("next.settings.reportPageContext", { page: reportRoutePattern(fragment) });
+    let capture: Blob | undefined;
+    let error: string | undefined;
+    try {
+      if (supportsScreenCapture()) capture = (await captureScreenPng({ signal: scope.signal })).blob;
+    } catch (reason) {
+      if (!isScreenCaptureDismissedError(reason)) error = settingsText.reportScreenshotCaptureError;
+    } finally {
+      reportOpening = false;
+    }
+    if (!scope.signal.aborted) reportPanel = { capture, description, error };
+  }
+  async function closeReportPanel() {
+    reportPanel = undefined;
+    if (matchMedia("(max-width: 800px)").matches) menuOpen = true;
+    await tick();
+    const opener = reportOpener?.isConnected
+      ? reportOpener
+      : document.querySelector<HTMLAnchorElement>('.sidebar a[href="/next/report-issue"]');
+    opener?.focus();
+  }
   let aboutOpen = $state(false);
   const showAbout = () => (aboutOpen = true);
   let systemDark = $state(systemTheme.matches);
@@ -161,6 +204,8 @@
   let viewerBack = $state<HTMLButtonElement>();
   let parentLink = $state<HTMLAnchorElement>();
   const beingMadeWatchers = createBeingMadeWatchers({
+    watch: (id, update, finished, options) =>
+      jobs.watchJob(id, update, finished, typeof options === "function" ? options : options?.onStopped),
     onProgress: (id, update) => {
       progress[id] = update;
     },
@@ -399,7 +444,7 @@
       stopped = true;
       if (libraryJobWatchers.get(id) === handle) libraryJobWatchers.delete(id);
     };
-    handle = watchJob(
+    handle = jobs.watchJob(
       id,
       () => {},
       (status) => {
@@ -815,7 +860,27 @@
   </LazyView>
 {/snippet}
 
+{#if reportPanel}
+  {@const panelDraft = reportPanel}
+  <LazyView loader={ReportIssuePanelRoute}>
+    {#snippet fallback()}{/snippet}
+    {#snippet failed()}{#await Promise.resolve().then(closeReportPanel)}{/await}{/snippet}
+    {#snippet children(ReportIssuePanel)}
+      <ReportIssuePanel
+        state={desktopSettings}
+        failed={desktopError}
+        retry={() => void loadDesktop()}
+        initialCapture={panelDraft.capture}
+        initialDescription={panelDraft.description}
+        initialCaptureError={panelDraft.error}
+        onClose={() => void closeReportPanel()}
+      />
+    {/snippet}
+  </LazyView>
+{/if}
+
 <Shell
+  bind:menuOpen
   {bareSetup}
   focusMain={() => mainContent.focus()}
   back={resolved.back}
@@ -835,6 +900,7 @@
       route={viewerEntry ? "viewer" : route}
       selection={viewerEntry ? null : (resolved.selection?.id ?? resolved.filePerson?.id ?? null)}
       settings={parsed.settings && !toolSettings}
+      onReportIssue={openReportPanel}
       reportIssue={parsed.reportIssue && installed && !remote && !toolSettings}
       referenceSection={toolSettings ? null : resolved.refSection}
       tasks={Boolean(parsed.tasks || parsed.task || parsed.gene) && !toolSettings}
@@ -995,11 +1061,13 @@
             {/snippet}
           </LazyView>
         {:else if parsed.reportIssue && installed && !remote}
-          <LazyView loader={ReportIssuePageRoute} loadingLabel={text.loading}>
-            {#snippet children(ReportIssuePage)}
-              <ReportIssuePage state={desktopSettings} failed={desktopError} retry={() => void loadDesktop()} />
-            {/snippet}
-          </LazyView>
+          {#if !reportPanel}
+            <LazyView loader={ReportIssuePageRoute} loadingLabel={text.loading}>
+              {#snippet children(ReportIssuePage)}
+                <ReportIssuePage state={desktopSettings} failed={desktopError} retry={() => void loadDesktop()} />
+              {/snippet}
+            </LazyView>
+          {/if}
         {:else if parsed.reportIssue && installed}
           {@render settingsPage("settings")}
         {:else if parsed.settings}
@@ -1034,9 +1102,9 @@
                   <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
                 {/if}
               </div>
-              {#if canEdit && !parsed.personSlug && !parsed.fileRoute}
+              {#if canEdit && !parsed.personSlug && !parsed.fileRoute && (loadState !== "ready" || people.length || files.length)}
                 <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
-              {:else if demo && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
+              {:else if demo && !canEdit && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
                 <button class="primary" type="button" disabled title={text.addLater}>
                   <Plus size={16} aria-hidden="true" />{text.add}
                 </button>
@@ -1092,13 +1160,17 @@
               {/snippet}
             </StateNotice>
           {:else if parsed.personSlug && !resolved.selection}
-            <p>{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
-            <a class="back" href="/next/">{text.allPeople}</a>
+            <StateEmpty title={resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}>
+              {#snippet actions()}<a class="back" href="/next/">{text.allPeople}</a>{/snippet}
+            </StateEmpty>
           {:else if parsed.fileRoute && !resolved.file}
-            <p>{resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}</p>
-            <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
-              {resolved.filePerson ? resolved.filePerson.name : text.library}
-            </a>
+            <StateEmpty title={resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}>
+              {#snippet actions()}
+                <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
+                  {resolved.filePerson ? resolved.filePerson.name : text.library}
+                </a>
+              {/snippet}
+            </StateEmpty>
           {:else}
             {#if resolved.file}
               {@const activeFile = resolved.file}
@@ -1168,13 +1240,26 @@
               />
             {/if}
             {#if editor}
-              <LibraryDialog
-                {...editor}
-                people={orderedPeople}
-                cancel={dismissEditor}
-                reload={refreshLibrary}
-                saved={edited}
-              />
+              <LazyView loader={LibraryDialogView}>
+                {#snippet fallback()}{/snippet}
+                {#snippet failed()}
+                  {#await Promise.resolve().then(() => {
+                    dismissEditor();
+                    feedback = message("next.libraryMeta.editorOpenFailed");
+                  })}{/await}
+                {/snippet}
+                {#snippet children(LibraryDialog)}
+                  {#if editor}
+                    <LibraryDialog
+                      {...editor}
+                      people={orderedPeople}
+                      cancel={dismissEditor}
+                      reload={refreshLibrary}
+                      saved={edited}
+                    />
+                  {/if}
+                {/snippet}
+              </LazyView>
             {/if}
           {/if}
         {/if}
@@ -1200,11 +1285,19 @@
     </main>
   {/snippet}
 </Shell>
-{#if aboutOpen}<AboutDialog
-    {demo}
-    settings={desktopSettings}
-    update={updates.visible}
-    checkUpdate={updates.checkManual}
-    refresh={patchDesktop}
-    close={() => (aboutOpen = false)}
-  />{/if}
+{#if aboutOpen}
+  <LazyView loader={AboutDialogView}>
+    {#snippet fallback()}{/snippet}
+    {#snippet failed()}{#await Promise.resolve().then(() => (aboutOpen = false))}{/await}{/snippet}
+    {#snippet children(AboutDialog)}
+      <AboutDialog
+        {demo}
+        settings={desktopSettings}
+        update={updates.visible}
+        checkUpdate={updates.checkManual}
+        refresh={patchDesktop}
+        close={() => (aboutOpen = false)}
+      />
+    {/snippet}
+  </LazyView>
+{/if}

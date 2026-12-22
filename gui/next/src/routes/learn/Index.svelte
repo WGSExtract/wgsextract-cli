@@ -3,13 +3,16 @@
   import ExternalLink from "./ExternalLink.svelte";
   import TermLink from "./TermLink.svelte";
   import { lessons } from "./content/lessons.ts";
+  import { learnSite } from "./site-mode.ts";
   import { learnHref } from "./routes.ts";
+
+  const site = learnSite();
 </script>
 
-<header class="v2-head">
-  <div class="v2-head__text">
+<header class={site ? "v2-head" : "heading"}>
+  <div class={site ? "v2-head__text" : "learn-heading-text"}>
     <h1 tabindex="-1">{message("next.ui.routes.index.understand-your-genome")}</h1>
-    <p class="v2-head__sub">
+    <p class={site ? "v2-head__sub" : "learn-intro"}>
       {message("next.ui.routes.index.eight-short-guides-written-for-curious")}
     </p>
   </div>
@@ -18,7 +21,6 @@
 <section class="v2-section">
   <div class="v2-section__head">
     <h2>{message("next.ui.routes.index.genomics-basics")}</h2>
-    <span class="v2-small v2-muted">{message("next.ui.routes.index.in-order-or-jump-to-any")}</span>
   </div>
   <nav class="v2-lesson-list" aria-label={message("next.ui.routes.index.genomics-basics-lessons")}>
     {#each lessons as lesson, index (lesson.id)}

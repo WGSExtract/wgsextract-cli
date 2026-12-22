@@ -1,17 +1,9 @@
 ---
-output: 'install.html'
-title: 'Install | WGS Extract CLI'
+output: guides/install-command-line.html
 description: 'Install WGS Extract CLI with the standalone macOS/Linux installer, native Windows installer, or developer Pixi workflow.'
-eyebrow: 'Setup guide'
 heading: 'Install once, then run repeatable genome workflows.'
 lede: 'WGS Extract CLI v0.17.2 uses Pixi to manage Python, the app itself, and many external bioinformatics tools. macOS and Linux use the standalone terminal installer; Windows uses `install_windows.bat` from PowerShell, which installs native Windows builds of the tools through Pixi. Run v0.17.2 user-scope installs with `pixi run wgsextract` from the install folder; use `.\wgsextract.cmd` instead if the installer created that launcher. Linux x86_64 and native Linux ARM64 both use the terminal installer.'
-toc: 'macOS/Linux|quickstart; Running the CLI|running; Windows|windows; Developer Pixi setup|developer; Platforms|platforms; References|references; Download checks|checksums; Configuration|config; Verify|verify'
-footer_title: 'WGS Extract CLI'
-footer_text: 'Install guide and environment reference.'
-footer_link_text: 'Next: CLI guide'
-footer_link_href: 'cli.html'
 ---
-
 ::: section id=quickstart
 ::: section-head
 ## MacOS/Linux Install
@@ -138,7 +130,7 @@ Commands on this site are written as plain `wgsextract`. Use the form that match
 | Windows installer with a user-scope launcher | `.\wgsextract.cmd`, or `wgsextract` after adding the install folder to `PATH` | Written beside `install_windows.bat`. |
 | Windows installer (`--scope machine`) | `wgsextract` | Added to every user's `PATH` automatically. |
 | Source checkout | `pixi run wgsextract`, from the project folder | |
-| Specialized Pixi environments | `pixi run -e pacbio wgsextract ...` (also `vep`), from the app or project folder | See [Pixi environments](cli.html#environments){.inline-link}. |
+| Specialized Pixi environments | `pixi run -e pacbio wgsextract ...` (also `vep`), from the app or project folder | See [Pixi environments](../guides/command-line.html#environments){.inline-link}. |
 :::
 
 To keep the standalone launcher on `PATH`, add `export PATH="/path/to/wgsextract-cli:$PATH"` to your shell profile.

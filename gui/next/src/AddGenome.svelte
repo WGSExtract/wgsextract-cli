@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StateNotice from "./components/StateNotice.svelte";
   import SexValue from "./components/SexValue.svelte";
   import { formatList, message, plural } from "./locale.ts";
   import { onMount, tick, untrack } from "svelte";
@@ -310,8 +311,8 @@
 </script>
 
 {#if staleAssignment}
-  <h1>{text.choosePerson}</h1>
-  <p role="status">{text.addFileChanged}</p>
+  <div class="heading"><div><h1>{text.choosePerson}</h1></div></div>
+  <StateNotice kind="info" title={text.addFileChanged} announce="status" />
 {:else}
   <div class="heading">
     <div>
@@ -343,12 +344,16 @@
       >
         {message("next.scan.scanFolderAction")}
       </button>
-      <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("files")}>
-        {text.browseForFiles}
-      </button>
-      <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("folder")}>
-        {text.browseForFolder}
-      </button>
+      {#if picking || !unsaved.length || pickerMode !== "files"}
+        <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("files")}>
+          {text.browseForFiles}
+        </button>
+      {/if}
+      {#if picking || !unsaved.length || pickerMode !== "folder"}
+        <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("folder")}>
+          {text.browseForFolder}
+        </button>
+      {/if}
       <button
         class="ui-button"
         data-size="small"

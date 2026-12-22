@@ -359,6 +359,7 @@ func waitReferenceFlight(ctx context.Context, fl *referenceProbeFlight) (referen
 type nextToolsRequest struct {
 	Diagnostics bool `json:"diagnostics"`
 	Force       bool `json:"force"`
+	CachedOnly  bool `json:"cachedOnly"`
 }
 
 type toolsWatchedPaths struct {
@@ -589,8 +590,10 @@ func (s *Server) invalidateReferencesCache() {
 	}
 }
 
+// invalidateToolsCache drops the New UI tool inventory and Classic's cached `tools list` output.
 func (s *Server) invalidateToolsCache() {
 	if s.toolsProbeCache != nil {
 		s.toolsProbeCache.invalidate()
 	}
+	s.invalidateClassicToolsListCache()
 }

@@ -7,6 +7,7 @@ import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
+import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
 import { withPausedPollClock } from "./poll-clock.mjs";
 
@@ -1548,7 +1549,13 @@ test(
     assert.equal(await page.getByRole("button", { name: "Start realign" }).isDisabled(), true);
     assert.equal(submissions.length, 0);
     await page.getByRole("button", { name: "Recheck" }).click();
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     await page.getByText("Check details", { exact: true }).click();
     await page.getByText(/GPU: Metal/).waitFor();
     await page.getByRole("main").evaluate((main) => {
@@ -1781,7 +1788,13 @@ test(
     assert.equal(await readsInput.inputValue(), "");
     assert.equal(await vcfInput.inputValue(), calls);
     await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
 
     const sample = page.getByRole("textbox", { name: "Sample name" });
     await sample.fill("Sample");
@@ -1990,7 +2003,13 @@ test(
       );
       await edit();
       const { params } = (await request).postDataJSON();
-      await page.getByText(/Input checks passed/).waitFor();
+      // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+      await page
+        .getByRole("region", { name: "Tool actions" })
+        .getByRole("status")
+        .filter({ hasText: /^Ready$/ })
+        .waitFor();
+      assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
       return params;
     };
     assert.equal((await check(() => bed.fill("/fixture/targets.bed"))).bed, "/fixture/targets.bed");
@@ -2092,7 +2111,13 @@ test(
     );
     await page.goto(`${url}/next/task/variants?tool=deepvariant`);
     await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     assert.equal(await button("Start DeepVariant").isEnabled(), true);
     await page.getByRole("radio", { name: "Whole genome" }).focus();
     await page.keyboard.press("ArrowRight");
@@ -2100,7 +2125,13 @@ test(
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
     await page.getByText("Enter at least one chromosome.").waitFor();
     await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     await page.getByText("Type it", { exact: true }).click();
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
 
@@ -2157,7 +2188,13 @@ test(
     await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
     await button("Move REVEL earlier").click();
     assert.equal(await page.getByRole("button", { name: /Move GTEx/ }).count(), 0);
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     const submission = () =>
       page.waitForRequest((request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST");
     const dryRun = submission();
@@ -2674,7 +2711,9 @@ test(
     const document = await page.goto(`${url}/next/`);
     assert.ok(!(await document.text()).includes(token));
     await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-    await page.getByText("2 GB of genome files", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture total
+    // #2907 B2: the legend owns the total; the footer retains free space and job budgets.
+    await page.getByText("Total 2 GB", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture total
+    assert.equal(await page.getByText("2 GB of genome files", { exact: true }).count(), 0); // locator-guard: dynamic — removed fixture total
     await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture disk measurements
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;
@@ -2686,7 +2725,7 @@ test(
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
     await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.getByRole("listitem").getByText("2 GB", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-    assert.equal(await page.getByRole("button", { name: "Rename, notes, remove" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Person settings", exact: true }).count(), 0);
     people.length = 0;
     await page.goto(`${url}/next/`);
     await page.reload();
@@ -2799,6 +2838,10 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
   await page.getByRole("button", { name: "Fixture folder" }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Select files in this folder" }).click();
   await page.getByRole("button", { name: "Review files" }).click();
+  // #2907 B4: folder review keeps Change selection and the distinct file picker.
+  assert.equal(await page.getByRole("button", { name: "Choose a folder", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Choose files", exact: true }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Change selection", exact: true }).count(), 1);
   const row = (name) => page.getByRole("listitem").filter({ hasText: name });
   await row("new.vcf").getByLabel("Whose is it?").selectOption(personId);
   await row("more.vcf").getByLabel("Name of the new person").fill("Example New");
@@ -2844,6 +2887,11 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   await button("Select files in this folder").click();
   await button("Review files").click();
   const review = page.getByRole("region", { name: "Review files" });
+  // #2907 B4: the contextual change action replaces only the matching picker action.
+  assert.equal(await page.getByRole("button", { name: "Choose files", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Choose a folder", exact: true }).count(), 1);
+  await page.getByRole("button", { name: "Change selection", exact: true }).click();
+  await page.getByRole("button", { name: "Review files", exact: true }).click();
   assert.equal(await review.getByRole("listitem").count(), 2);
   assert.equal(await review.getByRole("listitem").filter({ hasText: "new.vcf" }).count(), 1);
   const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
@@ -2890,7 +2938,9 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
     0
   );
   await page.getByRole("link", { name: "Choose a person", exact: true }).press("Enter");
-  await page.getByRole("button", { name: "Choose files", exact: true }).waitFor();
+  // #2907 B4: direct assignment starts in review, with the contextual picker action.
+  await page.getByRole("button", { name: "Change selection", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Choose files", exact: true }).count(), 0);
   const review = page.getByRole("region", { name: "Review files" });
   await review.getByText(pairName, { exact: true }).waitFor();
   await page.waitForFunction(() => document.activeElement?.textContent === "Found 1 item");
@@ -3022,7 +3072,9 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   // Owner review: FASTQ beside an alignment are raw reads, not "Needs aligning".
   const readsCard = page.getByRole("listitem").filter({ hasText: "reads.fq.gz" });
   await readsCard.getByText("Raw reads", { exact: true }).waitFor();
-  await readsCard.getByText(/Analyses use fixture\.cram/).waitFor();
+  // #2907 B10: common alignment guidance is beside the list, not repeated in FASTQ rows.
+  await page.getByText(/Analyses use fixture\.cram/).waitFor();
+  assert.equal(await readsCard.getByText(/Analyses use fixture\.cram/).count(), 0);
   assert.equal(await page.getByText("Needs aligning").count(), 0); // locator-guard: dynamic — assert obsolete copy stays absent
   const coverage = page.getByRole("link", { name: "Check a genome file" });
   const changeSource = page.getByRole("button", { name: "Change", exact: true });
@@ -3067,10 +3119,14 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(strEstimate.postDataJSON().params.input, fixtureLocation);
 
   await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(foreignId)}`);
-  await source.getByText("Change source", { exact: true }).click();
-  const ownedAlignment = source.getByRole("radio", { name: /fixture\.cram/ });
-  assert.equal(await ownedAlignment.isChecked(), false);
-  assert.equal(await source.getByRole("radio", { name: /other\.bam/ }).count(), 0);
+  await source.getByRole("button", { name: "Change person or file…" }).click();
+  const sourceDialog = page.getByRole("dialog", { name: "Choose a person and file" });
+  const ownedAlignment = sourceDialog.getByRole("button", { name: /fixture\.cram/ });
+  assert.notEqual(await ownedAlignment.getAttribute("aria-pressed"), "true");
+  const foreignAlignment = sourceDialog.getByRole("button", { name: /other\.bam/ });
+  assert.equal(await foreignAlignment.count(), 1);
+  assert.notEqual(await foreignAlignment.getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
 
   await page.goto(ancestryUrl);
   await page.getByRole("link", { name: /Relatedness/ }).click();
@@ -3169,6 +3225,12 @@ test("#1992: library exposes readiness and person pages show only known results"
     "Coverage sits above Files, like the other person sections"
   );
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
+  // #2907 ann-0da03122 keeps person sequencing details collapsed until requested.
+  const sequencingDetails = coverage.locator("details").filter({ hasText: "Sequencing details" });
+  assert.equal(await sequencingDetails.evaluate((details) => details.open), false);
+  assert.equal(await coverage.getByText("GRCh38 · hs38", { exact: true }).isVisible(), false); // locator-guard: dynamic — fixture-derived reference label
+  await sequencingDetails.locator("summary").click();
+  assert.equal(await sequencingDetails.evaluate((details) => details.open), true);
   await coverage.getByText("GRCh38 · hs38", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   await page
     .getByRole("row")
@@ -3411,9 +3473,15 @@ test(
         assert.match(await kit.getAttribute("class"), /\bui-button\b/);
         assert.equal(await page.locator(".source-files [data-kind='primary']").count(), 0);
         assert.equal(await page.getByRole("link", { name: "Add a file for Ada" }).getAttribute("data-kind"), "primary");
-        await fileRow("reads.1/2.fq.gz")
-          .getByText(/Analyses use aligned\.cram/)
-          .waitFor();
+        // #2907 B10: raw-read guidance appears once outside the file rows.
+        await page.getByText(/Analyses use aligned\.cram/).waitFor();
+        assert.equal(await page.getByText(/Analyses use aligned\.cram/).count(), 1);
+        assert.equal(
+          await fileRow("reads.1/2.fq.gz")
+            .getByText(/Analyses use aligned\.cram/)
+            .count(),
+          0
+        );
         await fileRow("unverified.bam").getByRole("button", { name: "View coverage" }).press("Enter");
         assert.equal(await page.getByRole("combobox", { name: "Sequencing file" }).inputValue(), "unverified");
       }
@@ -3617,11 +3685,15 @@ test(
 
     await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter"); // locator-guard: dynamic — composed fixture alignment measurements
     assert.equal(await file.inputValue(), "original");
-    assert.ok(await coverage.getByRole("heading").evaluate((h) => h === document.activeElement));
+    assert.ok(
+      await coverage
+        .getByRole("heading", { name: "Coverage", exact: true })
+        .evaluate((h) => h === document.activeElement)
+    );
     await coverage.getByText("Mitochondrial DNA (MT)").waitFor();
     await coverage.getByRole("figure").getByText("≈ 2,140×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     const assertFactsFit = async () => {
-      for (const value of ["Paired · 2 × 148.8 bp", "GRCh38 · hs38DH"]) {
+      for (const value of ["148.8 bp", "Paired-end", "GRCh38 · hs38DH"]) {
         const fact = coverage.getByText(value, { exact: true });
         assert.equal(
           await fact.evaluate((element) => {
@@ -3676,7 +3748,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   const second = await browser.newPage();
   await page.goto(`${url}${personPage}`);
   await second.goto(`${url}${personPage}`);
-  const edit = (tab) => tab.getByRole("button", { name: "Rename, notes, remove" }).click();
+  const edit = (tab) => choosePersonAction(tab, "Edit name and details…");
   const dialog = page.getByRole("dialog");
   await edit(page);
   await dialog.getByLabel("Name", { exact: true }).fill("Stale name");
@@ -3698,15 +3770,30 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await mkdir(reviewOutput, { recursive: true });
   await page.screenshot({ path: `${reviewOutput}/person-edit-light.png`, animations: "disabled" });
 
-  await dialog.getByRole("button", { name: "Remove from library…" }).click();
-  await dialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const waitForPersonSettingsFocus = () =>
+    page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Person settings");
+  await waitForPersonSettingsFocus();
+  await edit(page);
+  await dialog.getByLabel("Name", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
+  await waitForPersonSettingsFocus();
+  await choosePersonAction(page, "Remove from library…");
+  const removeHeading = dialog.getByRole("heading", { name: "Remove this person from the library?", exact: true });
+  await removeHeading.waitFor();
+  assert.equal(await removeHeading.evaluate((heading) => heading === document.activeElement), true);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await waitForPersonSettingsFocus();
+  await choosePersonAction(page, "Remove from library…");
+  await removeHeading.waitFor();
+  assert.equal(await removeHeading.evaluate((heading) => heading === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await waitForPersonSettingsFocus();
   await page.getByRole("heading", { name: "Current name" }).waitFor(); // locator-guard: dynamic — fixture person name
   await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-  await edit(page);
-  await dialog.getByRole("button", { name: "Remove from library…" }).click();
+  await choosePersonAction(page, "Remove from library…");
   await page.screenshot({ path: `${reviewOutput}/person-remove-dark.png`, animations: "disabled" });
   await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
@@ -3765,7 +3852,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   }
   const second = await browser.newPage();
   await second.goto(`${url}${personPage}`);
-  await second.getByRole("button", { name: "Rename, notes, remove" }).click();
+  await choosePersonAction(second, "Edit name and details…");
   await second.getByRole("dialog").getByLabel("Note").fill("An edit from another tab");
   await second.getByRole("button", { name: "Done" }).click();
   await second.getByRole("dialog").waitFor({ state: "hidden" });
@@ -4430,15 +4517,16 @@ test(
       const realFetch = globalThis.fetch.bind(globalThis);
       globalThis.fetch = (input, init) => {
         const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (target.endsWith("/v1/jobs/job-gordon-realign/events")) {
+        if (target.endsWith("/api/next/jobs/events")) {
           const encoder = new globalThis.TextEncoder();
           const body = new globalThis.ReadableStream({
             start(controller) {
-              controller.enqueue(
-                encoder.encode(
-                  'id: 1\nevent: progress\ndata: {"stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
-                )
-              );
+              globalThis.sendLibraryProgress = () =>
+                controller.enqueue(
+                  encoder.encode(
+                    'id: 1\nevent: progress\ndata: {"job_id":"job-gordon-realign","stage":"sort","fraction":0.9,"fraction_scope":"step"}\n\n'
+                  )
+                );
               init?.signal?.addEventListener("abort", () => {
                 try {
                   controller.close();
@@ -4553,9 +4641,9 @@ test(
 
     // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
     const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
-    await page.waitForFunction(
-      () => !document.querySelector('table progress[aria-label="Job progress"]')?.hasAttribute("value")
-    );
+    await page.waitForFunction(() => typeof globalThis.sendLibraryProgress === "function");
+    await page.evaluate(() => globalThis.sendLibraryProgress());
+    await gordonRow.locator('progress[aria-label="Job progress"]:not([value])').waitFor();
     assert.equal(await progressBar.getAttribute("value"), null);
     const gordonText = await gordonRow.textContent();
     assert.doesNotMatch(gordonText ?? "", /90%/);

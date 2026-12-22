@@ -1,6 +1,6 @@
 import unittest
 
-from tools.localization.lint_next_locales import missing_message_values
+from tools.localization.lint_next_locales import REFERENCE, missing_message_values
 
 
 class NextLocaleLintTests(unittest.TestCase):
@@ -28,3 +28,7 @@ class NextLocaleLintTests(unittest.TestCase):
         self.assertTrue(
             missing_message_values("settings/Desktop.svelte", deferred, english)
         )
+
+    def test_2871_key_prefixes_are_not_key_references(self) -> None:
+        source = 'keyPrefixes: ["next.learn.", "next.ui.learn.coverage."], key: "next.learn.title"'
+        self.assertEqual(REFERENCE.findall(source), ["next.learn.title"])

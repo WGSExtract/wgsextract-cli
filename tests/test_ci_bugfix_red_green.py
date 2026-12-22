@@ -2140,6 +2140,346 @@ def test_2290_fixture_repo_detects_red_to_green_and_runs_only_changed_test(
     assert _worktree_count(repo) == 1
 
 
+@pytest.mark.parametrize("reproduces", [True, False])
+def test_2290_fixture_repo_same_file_worker_children(
+    tmp_path: Path, reproduces: bool
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_workers.py"
+    original = "def _worker_children(child):\n    return [child.status()]\n"
+    fixed = (
+        "def _worker_children(child):\n"
+        "    try:\n        return [child.status()]\n"
+        "    except ProcessLookupError:\n        return []\n"
+    )
+    # A separate fixture error on the parent must not supply the matching red.
+    setup = (
+        "import pytest\n"
+        "class MockChild:\n    def status(self): raise ProcessLookupError\n"
+        "@pytest.fixture\ndef worker():\n    return _worker_children(MockChild())\n"
+        "def test_existing():\n    pass\n"
+    )
+    _write_files(repo, {path: setup + original})
+    base = _commit(repo, "worker may exit during inspection")
+    cases = "[False, True]" if reproduces else "[False]"
+    imports = "from unittest.mock import Mock\n"
+    tests = (
+        f"@pytest.mark.parametrize('gone', {cases})\n"
+        "def test_inspection(gone):\n"
+        "    child = Mock()\n    child.status.return_value = 'live'\n"
+        "    if gone: child.status.side_effect = ProcessLookupError\n"
+        "    assert _worker_children(child) == ([] if gone else ['live'])\n"
+    )
+    setup_test = (
+        "def test_setup(worker):\n    assert _worker_children(MockChild()) == worker\n"
+    )
+    _write_files(
+        repo,
+        {
+            path: imports + setup + fixed + tests + setup_test,
+            "tests/test_other.py": "def test_other(): pass\n",
+        },
+    )
+    head = _commit(repo, "ignore a disappearing child (#2910)")
+    verdict = verify_red_green(repo=repo, base=base, head=head)
+    assert verdict.passed is reproduces, verdict.summary
+    assert verdict.targets == (
+        "tests/test_other.py",
+        path + "::test_inspection",
+        path + "::test_setup",
+    )
+    assert verdict.red_tests == (
+        ("tests.test_workers::test_inspection[True]",) if reproduces else ()
+    )
+    assert "_worker_children" in verdict.summary
+    if reproduces:
+        assert "red came from parent helper(s) _worker_children" in verdict.summary
+    overlay = bugfix_red_green_mod._same_file_overlay(
+        setup + original, imports + setup + fixed + tests + setup_test
+    )
+    assert overlay.source.decode() == imports + setup + original + tests + setup_test
+    if not reproduces:
+        assert "setup/teardown" in verdict.summary
+        _write_files(repo, {path: imports + setup + fixed + tests})
+        weak = _commit(repo, "only inspect live children")
+        verdict = verify_red_green(repo=repo, base=base, head=weak)
+        assert not verdict.passed and verdict.classification == "green-green"
+
+
+def test_2290_fixture_repo_same_file_overlay_rejects_indirect_fixture_errors(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_items.py"
+    # Only the unchanged conftest connects the two changed modules.
+    _write_files(
+        repo,
+        {
+            path: "def first(items): return items[0]\n",
+            "tests/conftest.py": (
+                "import pytest\n"
+                "from test_items import first\n"
+                "@pytest.fixture\ndef empty():\n    return first([])\n"
+                "@pytest.fixture\ndef cleanup():\n    yield\n    first([])\n"
+            ),
+        },
+    )
+    base = _commit(repo, "fixtures inspect empty lists")
+    _write_files(
+        repo,
+        {
+            path: (
+                "def first(items): return items[0] if items else None\n"
+                "def test_nonempty(): assert first([1]) == 1\n"
+            ),
+            "tests/test_consumer.py": (
+                "def test_setup(empty): assert empty is None\n"
+                "class TestConsumer:\n    def test_teardown(self, cleanup): pass\n"
+            ),
+        },
+    )
+    head = _commit(repo, "handle empty lists but directly test only a nonempty list")
+    verdict = verify_red_green(repo=repo, base=base, head=head)
+    assert not verdict.passed, verdict.summary
+    assert verdict.classification == "parent-error", verdict.summary
+    assert verdict.red_tests == ()
+    assert path + "::test_nonempty" in verdict.targets
+    assert {error.partition(":")[0] for error in verdict.collection_errors} == {
+        "test_setup",
+        "test_teardown",
+    }
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("def test_old(): pass", "def test_old(): assert True", "existing test"),
+        (
+            "@pytest.fixture\ndef f(): pass",
+            "@pytest.fixture\ndef f(): return 1",
+            "fixture",
+        ),
+        ("import os", "import os\nimport sys as os", "import rebinds os"),
+        ("FLAG = 0", "FLAG = 1", "module statement"),
+        ("def setUpModule(): pass", "def setUpModule(): return 1", "hook setUpModule"),
+        (
+            "def tearDownModule(): pass",
+            "def tearDownModule(): return 1",
+            "hook tearDownModule",
+        ),
+    ],
+)
+def test_2290_fixture_repo_unsupported_same_file_overlay(
+    tmp_path: Path, old: str, new: str, reason: str
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_calc.py"
+    before = f"import pytest\n{old}\ndef helper(): return 0\n"
+    after = (
+        f"import pytest\n{new}\ndef helper(): return 1\n"
+        "def test_new():\n    assert helper()\n"
+    )
+    if reason.startswith("hook "):
+        after += f"    {reason.removeprefix('hook ')}()\n"
+    _write_files(repo, {path: before})
+    base = _commit(repo, "old helper")
+    _write_files(repo, {path: after})
+    head = _commit(repo, "ambiguous same-file change")
+    verdict = verify_red_green(repo=repo, base=base, head=head)
+    assert not verdict.passed and verdict.classification == "green-green"
+    assert verdict.targets == (path,)
+    assert "same-file overlay unavailable" in verdict.summary
+    assert reason in verdict.summary
+
+
+@pytest.mark.parametrize("product_fixed", [False, True])
+def test_2290_fixture_repo_product_change_refuses_same_file_overlay(
+    tmp_path: Path, product_fixed: bool
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_helper.py"
+    _write_files(repo, {path: "def helper(): return 0\n"})
+    base = _commit(repo, "old test helper")
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": "def add(a, b): return a + b\n",
+            path: (
+                ("from demo.calc import add\n" if product_fixed else "")
+                + "def helper(): return 1\n"
+                "def test_helper(): assert helper() == 1\n"
+                + (
+                    "def test_product(): assert add(2, 3) == 5 and helper() == 1\n"
+                    if product_fixed
+                    else ""
+                )
+            ),
+        },
+    )
+    head = _commit(repo, "product change and helper edit")
+    verdict = verify_red_green(repo=repo, base=base, head=head)
+    assert verdict.passed is product_fixed, verdict.summary
+    assert verdict.targets == (path,)
+    assert verdict.classification == ("red-green" if product_fixed else "green-green")
+    assert verdict.red_tests == (
+        ("tests.test_helper::test_product",) if product_fixed else ()
+    )
+    assert (
+        "same-file overlay unavailable: non-test files changed, so the helper "
+        "could be setup rather than the fix; using whole file."
+    ) in verdict.summary
+    assert "red came from parent helper" not in verdict.summary
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        (
+            "class C:\n    def helper(): return 0\n",
+            "class C:\n    def helper(): return 1\n",
+            "no changed ordinary",
+        ),
+        (
+            "if True:\n    def helper(): return 0\n",
+            "if True:\n    def helper(): return 1\n",
+            "no changed ordinary",
+        ),
+        ("def helper(): return 0\n", "", "no changed ordinary"),
+        (
+            "def helper(): return 0\n",
+            "def renamed(): return 1\n",
+            "no changed ordinary",
+        ),
+        (
+            "def helper(): return 0\n",
+            "def helper(value=1): return value\n",
+            "changed helper signature",
+        ),
+        (
+            "def helper(): return 0\n",
+            "def helper(): return 1\ndef test_new(helper): assert helper()\n",
+            "ambiguous binding",
+        ),
+        (
+            "def helper(): return 0\n",
+            "def helper(): return 1\ndef helper(): return 2\n",
+            "extra module statement",
+        ),
+        (
+            "def helper(): return 0\n",
+            "def helper(): return 1\n@pytest.mark.slow\ndef test_new(): assert helper()\n",
+            "unsupported decorator",
+        ),
+        (
+            "def helper(): return 0\n",
+            "def helper(): return 1\ndef test_new():\n    indirect = helper\n    assert indirect()\n",
+            "does not directly call",
+        ),
+        (
+            "def helper(): return 0\n",
+            "def helper(): return 1\ndef test_new():\n    def nested(): return helper()\n    assert nested()\n",
+            "does not directly call",
+        ),
+        (
+            "def helper(): return 0\n",
+            "from __future__ import annotations\ndef helper(): return 1\n",
+            "changed future import",
+        ),
+        (
+            "def helper(): return 0\n",
+            "from sys import *\ndef helper(): return 1\n",
+            "import rebinds",
+        ),
+    ],
+    ids=[
+        "class",
+        "conditional",
+        "deleted",
+        "renamed",
+        "signature",
+        "local-shadow",
+        "duplicate",
+        "decorator",
+        "indirect",
+        "nested",
+        "future-import",
+        "star-import",
+    ],
+)
+def test_2290_same_file_overlay_rejects_ambiguous_shapes(
+    before: str, after: str, reason: str
+) -> None:
+    if "def test_new" not in after:
+        after += "def test_new(): assert helper()\n"
+    with pytest.raises(ValueError, match=reason):
+        bugfix_red_green_mod._same_file_overlay(before, after)
+
+
+@pytest.mark.parametrize("new_test", [False, True])
+def test_2290_plan_ordinary_fixture_edit_has_no_overlay_note(
+    tmp_path: Path, new_test: bool
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_fixture.py"
+    source = "import pytest\n@pytest.fixture\ndef fixture(): return 0\n"
+    _write_files(repo, {path: source})
+    base = _commit(repo, "old fixture")
+    after = source.replace("return 0", "return 1")
+    if new_test:
+        after += "def test_new(fixture): assert fixture == 1\n"
+    _write_files(repo, {path: after})
+    head = _commit(repo, "change fixture")
+    plan = bugfix_red_green_mod._OverlayPlan()
+    _, targets, _ = plan_changed_tests(repo, base, head, repo, [], plan)
+    assert targets == [path]
+    assert not plan.modules
+    assert not plan.notes
+
+
+@pytest.mark.parametrize(
+    ("other", "contents", "cap", "reason"),
+    [
+        ("tests/conftest.py", "", 50, "changed test setup or helper"),
+        ("conftest.py", "", 50, "non-test files changed"),
+        ("tests/test_other.py", "import test_helper\n", 50, "possible test dependency"),
+        ("tests/test_other.py", "def test_other(): pass\n", 2, "target cap"),
+    ],
+    ids=["shared-setup", "root-setup", "cross-module", "target-cap"],
+)
+def test_2290_plan_same_file_overlay_refuses_shared_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    other: str,
+    contents: str,
+    cap: int,
+    reason: str,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_helper.py"
+    _write_files(repo, {path: "def helper(): return 0\n"})
+    base = _commit(repo, "old helper")
+    _write_files(
+        repo,
+        {
+            path: (
+                "def helper(): return 1\n"
+                "def test_one(): assert helper() == 1\n"
+                "def test_two(): assert helper() != 0\n"
+            ),
+            other: contents,
+        },
+    )
+    head = _commit(repo, "helper fix with shared changes")
+    monkeypatch.setattr(bugfix_red_green_mod, "MAX_TARGETS", cap)
+    plan = bugfix_red_green_mod._OverlayPlan()
+    _, targets, _ = plan_changed_tests(repo, base, head, repo, [], plan)
+    assert path in targets
+    if other == "tests/test_other.py":
+        assert other in targets
+    assert not plan.modules
+    assert any(reason in note for note in plan.notes)
+
+
 def test_2290_fixture_repo_rejects_green_to_green_test(tmp_path: Path) -> None:
     repo, base = _make_fixture_repo(tmp_path)
     _write_files(
@@ -3586,6 +3926,7 @@ def test_2666_gui_browser_timeout_scales_independently_and_honors_small_override
         python_executable: str = sys.executable,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         extra_args: tuple[str, ...] = (),
+        call_only: bool = False,
     ) -> ReplayRunResult:
         del junit_path, basetemp, python_executable, extra_args
         recorded_python.append(timeout)

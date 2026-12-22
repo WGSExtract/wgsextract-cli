@@ -44,7 +44,7 @@ def status(
     check: bool = True,
 ) -> CommandResult:
     """Report the reference library; the report is the result's ``details``."""
-    from wgsextract_cli.commands.ref.status import run_status
+    from wgsextract_cli.commands.ref.status_runner import run_status
 
     return execute(params, run_status, progress=progress, cancel=cancel, check=check)
 

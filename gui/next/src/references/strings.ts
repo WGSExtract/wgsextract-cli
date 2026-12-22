@@ -8,6 +8,15 @@ export function referenceSize(bytes: number) {
 }
 
 export const referenceText = {
+  get view() {
+    return message("next.references.view");
+  },
+  get someInstalled() {
+    return message("next.references.someInstalled");
+  },
+  get emptyData() {
+    return message("next.references.emptyData");
+  },
   get intro() {
     return message("next.references.intro");
   },
@@ -330,6 +339,7 @@ export const referenceText = {
   get noIndexes() {
     return message("next.references.noIndexes");
   },
+  actionsFor: (name: string) => message("next.references.actionsFor", { name }),
   get action() {
     return message("next.references.action");
   },
@@ -524,6 +534,9 @@ export const referenceText = {
   },
   get keep() {
     return message("next.references.keep");
+  },
+  get checking() {
+    return message("next.references.checking");
   },
   get removing() {
     return message("next.references.removing");

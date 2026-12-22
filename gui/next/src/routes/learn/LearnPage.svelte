@@ -20,6 +20,7 @@
   import { scrollIntoScrollParent } from "../../scroll-into-view.ts";
   import { text } from "./text.ts";
   import "./learn.css";
+  import "./app-learn.css";
   import "./diagrams.css";
 
   let {
@@ -225,10 +226,10 @@
     </nav>
   {:else if lesson && bodyLoader}
     <article class="learn-article">
-      <header class="v2-head">
-        <div class="v2-head__text">
+      <header class="heading">
+        <div class="learn-heading-text">
           <h1 tabindex="-1">{message(lesson.title)}</h1>
-          <p class="v2-head__sub">
+          <p class="learn-intro">
             {#each lesson.intro as part (part)}{#if typeof part === "string"}{message(part)}{:else}<TermLink
                   term={part[0]}
                 >

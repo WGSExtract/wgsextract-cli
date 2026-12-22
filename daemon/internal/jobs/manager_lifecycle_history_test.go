@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -575,44 +576,108 @@ func (w *reapDependentWorker) Terminate(ctx context.Context, _ time.Duration) er
 }
 
 // P1 #7: History removal waits for terminal save and never resurrects removed records/logs.
-func TestRemoveHistoryCoordinatesWithFinishSaveAndUnsavedRetry(t *testing.T) {
+func TestRemoveHistoryWaitsForTerminalSave(t *testing.T) {
 	t.Parallel()
-	mgr, err := NewManager(ManagerOptions{
-		StateDir: t.TempDir(),
-		Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
-			return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, _ io.Reader, stdout io.Writer, _ io.Writer, _ <-chan struct{}) (int, string) {
-				fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
-				return 0, ""
-			})
-		}),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close(context.Background())
-
-	// Hammer finish + immediate RemoveHistory concurrently to ensure records/logs are NEVER resurrected.
-	for i := 0; i < 20; i++ {
-		snap, err := mgr.Submit(SubmitRequest{Op: "info/quick", Kind: KindQuery})
+	stateDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		const jobID = "00000000-0000-4000-8000-000000000001"
+		saveEntered := make(chan struct{})
+		releaseSave := make(chan struct{})
+		var saveHeld atomic.Bool
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseSave) }) }
+		mgr, err := NewManager(ManagerOptions{
+			StateDir: stateDir,
+			Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
+				return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, _ io.Reader, stdout io.Writer, _ io.Writer, _ <-chan struct{}) (int, string) {
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0, ""
+				})
+			}),
+		})
 		if err != nil {
-			t.Fatalf("Submit #%d: %v", i, err)
+			t.Fatal(err)
 		}
-		if _, err := mgr.Wait(context.Background(), snap.ID(), 5*time.Second); err != nil {
-			t.Fatalf("Wait #%d: %v", i, err)
+		var removeDone chan struct{}
+		defer func() {
+			release()
+			// Close joins the manager's worker, including its terminal persistence.
+			if err := mgr.Close(context.Background()); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+			if removeDone != nil {
+				<-removeDone
+			}
+		}()
+		mgr.history.onBeforeSave = func(id string, status Status) {
+			// Hold only the first terminal save: a synchronous retry must not
+			// conceal a missing wait in RemoveHistory by blocking here too.
+			if id == jobID && status.IsFinished() && saveHeld.CompareAndSwap(false, true) {
+				close(saveEntered)
+				<-releaseSave
+			}
 		}
-		removed, err := mgr.RemoveHistory([]string{snap.ID()}, false, true)
-		if err != nil || len(removed) != 1 || removed[0] != snap.ID() {
-			t.Fatalf("RemoveHistory #%d = (%v, %v)", i, removed, err)
+
+		if _, err := mgr.Submit(SubmitRequest{ID: jobID, Op: "info/quick", Kind: KindQuery}); err != nil {
+			t.Fatal(err)
 		}
-		// Give any stray goroutine a moment, then assert record & log stay gone!
-		time.Sleep(5 * time.Millisecond)
-		if _, err := os.Stat(filepath.Join(mgr.JobsDir(), snap.ID()+".json")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("record %s was resurrected after RemoveHistory! stat err=%v", snap.ID(), err)
+		<-saveEntered
+		for _, ext := range []string{".json", ".log"} {
+			if _, err := os.Stat(filepath.Join(mgr.JobsDir(), jobID+ext)); err != nil {
+				t.Fatalf("before removal, %s%s: %v", jobID, ext, err)
+			}
 		}
-		if _, err := os.Stat(filepath.Join(mgr.JobsDir(), snap.ID()+".log")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("log %s was resurrected after RemoveHistory! stat err=%v", snap.ID(), err)
+
+		var removed []string
+		var removeErr error
+		removeDone = make(chan struct{})
+		go func() {
+			defer close(removeDone)
+			removed, removeErr = mgr.RemoveHistory([]string{jobID}, false, true)
+		}()
+		synctest.Wait()
+		select {
+		case <-removeDone:
+			t.Fatalf("RemoveHistory returned before terminal Save was released: (%v, %v)", removed, removeErr)
+		default:
 		}
-	}
+
+		release()
+		<-removeDone
+		// Removal may already have forgotten the job, so Manager.Wait cannot
+		// join it here. Drain the worker before checking for late publication.
+		mgr.wg.Wait()
+		if removeErr != nil || len(removed) != 1 || removed[0] != jobID {
+			t.Fatalf("RemoveHistory = (%v, %v), want [%s]", removed, removeErr, jobID)
+		}
+		assertAbsent := func(m *Manager) {
+			t.Helper()
+			_, err := m.Get(jobID)
+			var reqErr *RequestError
+			if !errors.As(err, &reqErr) || reqErr.Status != 404 || reqErr.Code != "unknown_job" {
+				t.Errorf("Get removed job: %v, want unknown_job (404)", err)
+			}
+			for _, ext := range []string{".json", ".log"} {
+				if _, err := os.Stat(filepath.Join(m.JobsDir(), jobID+ext)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("removed %s%s still exists: stat err=%v", jobID, ext, err)
+				}
+			}
+		}
+		assertAbsent(mgr)
+		if err := mgr.Close(context.Background()); err != nil {
+			t.Fatalf("Close after save: %v", err)
+		}
+		reopened, err := NewManager(ManagerOptions{StateDir: stateDir})
+		if err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		defer func() {
+			if err := reopened.Close(context.Background()); err != nil {
+				t.Errorf("Close reopened manager: %v", err)
+			}
+		}()
+		assertAbsent(reopened)
+	})
 }
 
 // P1 #8: Close refuses new mutations and waits for admitted mutations before releasing owner.guard.

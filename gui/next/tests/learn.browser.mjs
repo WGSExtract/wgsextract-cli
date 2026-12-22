@@ -69,8 +69,31 @@ test(
         await page.getByRole("heading", { name: "Understand your genome" }).waitFor();
         assert.equal(await learn.getAttribute("aria-current"), "page");
         assert.equal(await page.getByRole("link", { name: "Library", exact: true }).getAttribute("aria-current"), null);
+        // #2907 A9: one shared heading, without changing the readable lesson list.
+        assert.equal(await page.locator(".learn .heading h1").textContent(), "Understand your genome");
         const lessons = page.getByRole("navigation", { name: "Genomics basics lessons" });
         assert.equal(await lessons.getByRole("link").count(), 8);
+        // #2907 E10: keep the introduction and ordered links, not a second ordering instruction.
+        assert.equal(await page.getByText("In order, or jump to any one", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 E10 removed instruction must remain absent
+        assert.equal(
+          await page
+            .getByText(
+              "Eight short guides written for curious readers without a biology background. Start with the first, or jump to the one about the file on your screen.",
+              { exact: true }
+            )
+            .count(),
+          1
+        );
+        assert.deepEqual(await lessons.locator(".v2-lesson-list__n").allTextContents(), [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+        ]);
 
         await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
         await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
@@ -241,7 +264,11 @@ test(
         await attachHelpGuard(page);
         await page.goto(`${url}/next/learn/health/clinvar`);
         await page.getByRole("heading", { name: "Interpreting health findings", exact: true }).waitFor();
-        assert.match(await page.locator("main .v2-head__sub").innerText(), /drug-response genes\.$/);
+        // #2907 A9: the shared heading keeps the complete lesson introduction unchanged.
+        assert.equal(
+          await page.locator("main .heading .learn-intro").innerText(),
+          "How software compares your variants against clinical records, population frequencies, effect predictors and drug-response genes."
+        );
         const example = page.getByRole("link", { name: "Jump to Example: review stars and read support" });
         await example.click();
         await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");

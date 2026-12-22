@@ -4,6 +4,8 @@
   import Avatar from "../components/Avatar.svelte";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
+  import TaskIcon from "./TaskIcon.svelte";
+  import { taskIconFor } from "./icons.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
   import { personTaskHref } from "./person.ts";
@@ -57,8 +59,11 @@
             <li>
               <a class="sheet-row task-row" href={href(entry)}>
                 <span class="task-copy">
-                  <strong>{entry.name}</strong>
-                  <small>{entry.about}</small>
+                  <TaskIcon icon={taskIconFor(entry.id)} />
+                  <span>
+                    <strong>{entry.name}</strong>
+                    <small>{entry.about}</small>
+                  </span>
                 </span>
                 <span class="task-kinds">
                   {#if entry.multiPerson}<span class="people">
@@ -95,7 +100,6 @@
   .tasks-heading-title :global(.tasks-avatar) {
     width: 28px;
     height: 28px;
-    font-size: 12px;
     font-weight: 650;
   }
   .task-search {
@@ -103,7 +107,7 @@
     align-items: center;
     gap: 6px;
     max-inline-size: 560px;
-    margin-block: 0 var(--sp-4);
+    margin-block: 0 var(--section-gap);
     background: var(--c-surface);
     border: 1px solid var(--c-border-strong);
     border-radius: var(--v2-r);
@@ -122,11 +126,11 @@
     background: transparent;
   }
   .task-group {
-    margin-block: 0 var(--sp-4);
+    margin-block: 0 var(--section-gap);
   }
   h2 {
-    margin: 0 0 var(--sp-2);
-    font-size: var(--subheading-size);
+    margin: 0 0 var(--section-heading-gap);
+    font-size: var(--section-heading-size);
     line-height: var(--heading-leading);
   }
   .task-list {
@@ -147,6 +151,12 @@
   }
   .task-row:focus-visible {
     outline-offset: -2px;
+  }
+  .task-copy {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+    gap: 14px;
   }
   .task-copy small {
     display: block;
@@ -202,6 +212,7 @@
     .task-list .task-kinds {
       grid-column: 1;
       grid-row: 2;
+      padding-inline-start: 30px;
       justify-content: start;
     }
     .task-list .task-row > :global(svg) {
@@ -217,6 +228,7 @@
     .task-kinds {
       grid-column: 1;
       grid-row: 2;
+      padding-inline-start: 30px;
       justify-content: start;
     }
     .task-row > :global(svg) {

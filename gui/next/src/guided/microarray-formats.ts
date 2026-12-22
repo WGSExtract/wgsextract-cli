@@ -1,4 +1,4 @@
-import { formatList, message } from "../locale.ts";
+import { message } from "../locale.ts";
 
 export type MicroarrayCategoryId = "combined" | "consumer" | "reich";
 export type MicroarrayFootnote = "build36" | "build38";
@@ -456,12 +456,6 @@ export function formatDisplayName(id: string): string {
   const group = groupById.get(spec.groupId);
   const vendor = group ? groupLabel(group) : spec.vendorLabel;
   return `${vendor} · ${spec.version}`;
-}
-
-export function recommendedMicroarraySummary(): string {
-  return message("next.ui.guided.dnaTest.recommended-summary", {
-    formats: formatList(recommendedMicroarrayFormats.map(formatDisplayName)),
-  });
 }
 
 export function isFormatEnabled(id: string, opts: { aadr2mInstalled: boolean }): boolean {

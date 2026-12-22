@@ -415,6 +415,32 @@ def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
         assert sorted_entry["sources_complete"] is True
         # Original no longer offers quick_sort now that the sorted copy exists.
         assert "quick_sort" not in files[filename]["readiness"]
+        if kind == "plain":
+            assert files[filename]["compressed_copy_id"] == sorted_entry["id"]
+            assert "index_blocker" not in files[filename]["readiness"]
+            assert "repairs" not in files[filename]["readiness"]
+            payload = {"op": "vcf/index", "params": {"input": str(source)}}
+            status, estimate = client.request("POST", "/estimate", payload)
+            assert status == 200 and not estimate["ready"]
+            problem = next(
+                row
+                for row in estimate["diagnostics"]
+                if row["code"] == "variant_not_indexable"
+            )
+            assert f"{expected_name} is a sorted, indexed copy" in problem["message"]
+            assert "repair" not in problem
+
+            source.write_bytes(before.replace(b"A\tG", b"A\tC"))
+            status, changed = client.request("POST", "/estimate", payload)
+            assert status == 200 and not changed["ready"]
+            assert any(
+                row["code"] == "variant_not_indexable"
+                and expected_name not in row["message"]
+                for row in changed["diagnostics"]
+            )
+            _, after = client.request("GET", "/library?include_unlisted=1")
+            files = {item["name"]: item for item in after["people"][0]["files"]}
+            assert "compressed_copy_id" not in files[filename]
 
 
 @needs_tools("bgzip")

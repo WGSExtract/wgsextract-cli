@@ -144,7 +144,7 @@ The macOS release builds natively on an Apple Silicon runner and an Intel runner
 `scripts/bump-wgsextract-cli.py vX.Y.Z` points the WGSExtract bundle at another
 wgsextract-cli release: the tag setup installs, the bundle version that names the
 installers, and the tests that pin both. It leaves the public app site
-(`gui/site_src/` and `gui/site/`) on the previously published release so public
+(`site_src/` at the repository root) on the previously published release so public
 download links do not break before the new installers exist; once the release is
 published with all assets, `pages.yml` and `scripts/update_site_release.py`
 update the site links. Release assembly updates the

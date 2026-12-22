@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { desktopFetch } from "../desktop-api.ts";
+  import { desktopRequest } from "../desktop-api.ts";
   import { activeLocale, formatNumber } from "../locale.ts";
   import { bytesPerMiB } from "./api.ts";
 
@@ -22,9 +22,8 @@
   $effect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
-    void desktopFetch("/v1/job-history", { signal })
+    void desktopRequest("/v1/job-history", { signal })
       .then(async (response) => {
-        if (!response.ok) return;
         const data: unknown = await response.json();
         if (
           data &&

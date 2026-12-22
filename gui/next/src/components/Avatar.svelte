@@ -25,6 +25,16 @@
     onImageReady?: (ready: boolean) => void;
   } = $props();
 
+  let renderedSize = $state<DOMRectReadOnly>();
+  const text = $derived.by(() => {
+    const letters = initials(person.name);
+    // Use the CSS circle, not the photo thumbnail size. Pairs need 26 px for wide glyphs
+    // at the 9 px floor in wider system fonts; wide scripts also use one initial.
+    return (renderedSize && renderedSize.width < 26) ||
+      /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(letters)
+      ? (Array.from(letters)[0] ?? "")
+      : letters;
+  });
   const location = desktopLocation();
   const avatarKey = $derived(person.avatar ? photoCacheKey(person.id, person.avatar, size) : "");
   let photoUrl = $state<string | null>(null);
@@ -97,8 +107,8 @@
   }
 </script>
 
-<span class={className ? `avatar ${className}` : "avatar"} aria-hidden="true">
-  {#if !imageReady}{initials(person.name)}{/if}
+<span class={className ? `avatar ${className}` : "avatar"} aria-hidden="true" bind:contentRect={renderedSize}>
+  {#if !imageReady}<span class="avatar-initials" data-glyphs={Array.from(text).length}>{text}</span>{/if}
   {#if showImage && photoUrl}
     <img class="avatar-img" class:ready={imageReady} src={photoUrl} alt="" onload={handleLoad} onerror={handleError} />
   {/if}

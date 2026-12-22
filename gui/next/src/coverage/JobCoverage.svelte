@@ -2,10 +2,11 @@
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { message } from "../locale.ts";
   import ChromosomeDepth from "./ChromosomeDepth.svelte";
-  import CoverageFacts from "./CoverageFacts.svelte";
+  import SequencingDetails from "./SequencingDetails.svelte";
+  import type { SavedResult } from "../guided/saved-results-fetch.ts";
   import { formatPercent, gapLabel, type CoverageOutcome } from "./model.ts";
 
-  let { id, api }: { id: string; api: JobsApi } = $props();
+  let { id, api, job }: { id: string; api: JobsApi; job?: SavedResult } = $props();
   let outcome = $state<CoverageOutcome>();
   let error = $state<"stale" | "unavailable">();
   $effect(() => {
@@ -48,12 +49,17 @@
           {message(summary.breadth_method === "exact" ? "next.coverage.exactBreadth" : "next.coverage.sampleBreadth")}
         </p>{/if}
       {#if summary.depth_method || summary.breadth_method}<p>{gapLabel(summary.n_gaps_excluded)}</p>{/if}
-      <CoverageFacts {summary} />
+      <SequencingDetails {summary} {job} />
       <ChromosomeDepth {summary} />
       {#if bands}
         <div>
           <h3>{message("next.coverage.bands")}</h3>
-          <p>{message("next.coverage.bandMethod")} · {gapLabel(bands.n_gaps_excluded)}</p>
+          <p>
+            {message("next.coverage.bandMethod")}
+            {#if !(summary.depth_method || summary.breadth_method) || summary.n_gaps_excluded === undefined || bands.n_gaps_excluded === undefined || summary.n_gaps_excluded !== bands.n_gaps_excluded}
+              · {gapLabel(bands.n_gaps_excluded)}
+            {/if}
+          </p>
           {#if bands.rows.length}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the coverage bands.) -->
             <div

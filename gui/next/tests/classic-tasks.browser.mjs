@@ -839,7 +839,7 @@ test(
     assert.match(await result.getAttribute("href"), /^\/next\/jobs\//);
     await main.getByText("helen.cfa", { exact: true }).waitFor(); // locator-guard: dynamic — fixture output name
 
-    await main.getByText("Related tools", { exact: true }).click();
+    await main.getByRole("button", { name: "Related tools", exact: true }).click();
     const decode = main.getByRole("link", { name: "Decode to gVCF", exact: true });
     assert.equal(await decode.getAttribute("href"), "/next/task/cfasta?tool=consensus-fasta&op=consensus%2Fto-gvcf");
     const compare = main.getByRole("link", { name: "Compare cFASTA files", exact: true });

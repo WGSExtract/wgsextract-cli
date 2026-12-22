@@ -95,7 +95,7 @@ make dev BUNDLE=examples/GitHelper PORT=9000
 | `make ci` | Lint and test, as CI does. |
 | `make package` | Build Tauri distributables for this host into `out/release/tauri/`. |
 | `make package-windows-cross` | Cross-build the Windows installer from macOS or Linux. |
-| `make site` | Regenerate the static project site into `site/` from `site_src/`. |
+| `make site` | Build the [website](devdocs/site_generation.md) in `../site/`. |
 
 Development targets run through `tools/tasks.py`, so `uv run python tools/tasks.py <action> [target]` works too.
 

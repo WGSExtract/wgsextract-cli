@@ -303,7 +303,7 @@
       onManageError={(msg: string) => {
         actionError = msg;
       }}
-      {review}
+      review={issue && !remote() ? undefined : review}
       {unlist}
       toggleOrigin={libraryEdit?.version ? handleToggleOrigin : undefined}
       {moveFile}
@@ -435,7 +435,7 @@
           onManageError={(msg: string) => {
             actionError = msg;
           }}
-          {review}
+          review={issue && !remote() ? undefined : review}
           {unlist}
           toggleOrigin={libraryEdit?.version ? handleToggleOrigin : undefined}
           {moveFile}
@@ -463,6 +463,10 @@
   {#if isAlignment(file)}
     {#if file.status !== "being_made" && file.status !== "online_only"}
       <PersonCoverage
+        collapseSequencingDetails={false}
+        showSize={false}
+        showReference={false}
+        results={originResults}
         files={[file]}
         {file}
         {person}
@@ -476,6 +480,7 @@
     {/if}
     {#if isInspectableFile(file)}
       <PersonFileOrigin
+        sequencingInCoverage={file.status !== "being_made" && file.status !== "online_only"}
         files={[file]}
         {file}
         {person}

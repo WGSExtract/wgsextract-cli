@@ -46,6 +46,7 @@ export type DataRow = RowMeta &
         id: string;
         resourceId: ResourceID;
         name: string;
+        displayName?: string;
         build: string;
         scope: "build" | "shared" | "multi";
         buildKey?: string;
@@ -268,6 +269,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
           id: rowId,
           resourceId: id,
           name: `${name} · ${buildLabel}`,
+          displayName: name,
           build: buildLabel,
           scope: "build",
           buildKey,
@@ -479,6 +481,7 @@ export function filterDataRows(rows: readonly DataRow[], filter: DataFilter, que
         row.license,
         row.version,
         row.build,
+        row.build.replace(/Build 36/g, "NCBI36").replace(/Build (37|38)/g, "GRCh$1"),
         dataStateLabel(row),
         versions,
         detail,

@@ -748,10 +748,23 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
       }, expectedFrom);
       assert.equal(page.url().toLowerCase().includes("minoo"), false);
 
+      // #2907 A11: the existing canonical return URL belongs to one heading action.
+      const returnLink = page
+        .locator(".heading .utility-actions")
+        .getByRole("link", { name: "Back to your task", exact: true });
+      assert.equal(await returnLink.count(), 1);
+      assert.equal(await returnLink.getAttribute("href"), `/next/${expectedFrom}`);
+
       // 5. Unresolved deleted person URL strips the name down to its suffix when names are off.
       await page.goto(`${url}/next/people/deleted-person-abc123`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction((expected) => globalThis.location.pathname === expected, "/next/people/abc123");
-      await page.getByText("This person isn’t available in the library.").waitFor();
+      // #2907 A12: deleted people keep the Library heading and a plain empty recovery state.
+      await page
+        .locator(".empty-state")
+        .getByRole("heading", { name: "This person isn’t available in the library.", exact: true })
+        .waitFor();
+      assert.equal(await page.locator(".page .heading h1").textContent(), "Library");
+      assert.equal(await page.locator(".empty-state a").getAttribute("href"), "/next/");
       assert.equal(page.url().toLowerCase().includes("deleted"), false);
     }
   );

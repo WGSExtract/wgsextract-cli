@@ -63,8 +63,14 @@ def _health_lines(health: Mapping[str, Any]) -> list[str]:
         lines.append(f"{'Duplicates Marked':<28}No (realign marks them)")
     levels = health.get("quality_levels")
     if levels:
-        kind = "binned" if levels <= 8 else "full resolution"
+        kind = (
+            "binned"
+            if health.get("quality_binned") or levels <= 8
+            else "full resolution"
+        )
         lines.append(f"{'Base Quality Values':<28}{levels} ({kind})")
+    elif health.get("quality_binned"):
+        lines.append(f"{'Base Quality Values':<28}binned (reads bin-quality @PG)")
     if mapq := health.get("map_quality"):
         lines.append(f"{'Map Quality':<28}Q{mapq[0]:.0f} ± {mapq[1]:.0f}")
     if baseq := health.get("base_quality"):

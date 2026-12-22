@@ -1,8 +1,10 @@
 <script lang="ts">
+  import HelpButton from "../components/HelpButton.svelte";
   import { message, plural } from "../locale.ts";
   import { text } from "../strings.ts";
   import { untrack } from "svelte";
   import { watchJob, type GenomeFile, type Person } from "../library.ts";
+  import { sharedJobsStore } from "../jobs/store.svelte.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import type { TaskHeading } from "../tasks/guided-state.ts";
   import type { Draft } from "../tools/schema.ts";
@@ -39,6 +41,8 @@
   import { navigate } from "../router.ts";
   import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
+
+  const jobsStore = sharedJobsStore();
 
   let {
     header,
@@ -203,7 +207,7 @@
     const source = input.trim();
     const job = submission;
     if (job?.state !== "submitted" || job.terminal) return;
-    return watchJob(
+    return (jobsStore?.watchJob ?? watchJob)(
       job.id,
       () => {},
       (terminal) => {
@@ -325,20 +329,18 @@
     }}
     hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
     manualHref={taskHref("microarray")}
-  >
-    <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
-  </SourceField>
+    caveat={message("next.coverage.markerCaveat")}
+  />
 
-  <details class="guided-more">
-    <summary>{message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}</summary>
+  <HelpButton showLabel label={message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}>
     <p>
       {message("next.ui.guided.dnaTest.testing-companies-such-as-andme-ancestrydna")}
     </p>
     <p>
       {message("next.ui.guided.dnaTest.wgs-extract-builds-marker-tables-from")}
     </p>
-    <p>{message("next.ui.guided.dnaTest.uploading-shares-the-person-s-genotypes")}</p>
-  </details>
+  </HelpButton>
+  <p class="guided-note">{message("next.ui.guided.dnaTest.uploading-shares-the-person-s-genotypes")}</p>
 
   <form onsubmit={run}>
     <fieldset>
@@ -588,11 +590,6 @@
 </article>
 
 <style>
-  .source-caveat {
-    margin-block: 6px 0;
-    color: var(--c-text-2);
-    font-size: 13px;
-  }
   .field-error {
     margin: 0;
     color: var(--c-danger);
