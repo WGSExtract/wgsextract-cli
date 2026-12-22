@@ -1973,3 +1973,52 @@ def test_2836_bam_writer_bindings_are_shared(name: str) -> None:
     from wgsextract_cli.commands.qc import bam_writer as former
 
     assert getattr(former, name) is getattr(current, name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_index_kind",
+        "_parse_header_metadata",
+        "_indexed_counts",
+        "_unindexed_counts",
+        "_content_summary",
+        "_render_vcf_info",
+        "run_vcf_info",
+    ],
+)
+def test_2836_former_vcf_info_pickles_and_runtime_bindings(name: str) -> None:
+    from inspect import get_annotations
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.inspect import vcf
+
+    moved = getattr(vcf, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.info\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.inspect.vcf"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in get_annotations(moved, eval_str=True).items()
+    }
+    assert moved.__globals__ is vars(vcf)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_MAX_UNINDEXED_SCAN_BYTES",
+        "_VCF_FORMAT_RE",
+        "_SOURCE_RE",
+        "_GATK_RE",
+        "_BCFTOOLS_RE",
+    ],
+)
+def test_2836_vcf_info_constants_are_shared(name: str) -> None:
+    from wgsextract_cli.commands.inspect import vcf as current
+    from wgsextract_cli.commands.vcf import info as former
+
+    assert getattr(former, name) is getattr(current, name)

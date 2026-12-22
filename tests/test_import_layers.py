@@ -359,6 +359,8 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
             "wgsextract_cli.commands.annotate.matching",
             "wgsextract_cli.commands.vcf.matching_tables",
             "wgsextract_cli.commands.annotate.matching_tables",
+            "wgsextract_cli.commands.vcf.info",
+            "wgsextract_cli.commands.inspect.vcf",
             "wgsextract_cli.commands.vcf.resource_cache",
             "wgsextract_cli.commands.annotate.resource_cache",
             "wgsextract_cli.commands.qc.fake_data_cmd",
