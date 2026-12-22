@@ -4494,3 +4494,21 @@ def test_2836_annotation_matching_modules_select_consumers(
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_vcf_info.py",
+        "tests/test_qc_commands.py",
+        "tests/test_online_only_approvals.py",
+        "tests/test_api.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_vcf_qc_engines_select_consumers(expected: str) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/qc/vcf_tools.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert expected in selected

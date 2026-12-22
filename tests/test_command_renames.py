@@ -6011,3 +6011,198 @@ def test_2836_annotation_matching_guard_accepts_current_and_historical_reference
             __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
         )
         test_2836_annotation_matching_consumers_use_task_modules()
+
+
+def test_2836_vcf_qc_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/vcf/qc_tools.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {"wgsextract_cli.commands.qc.vcf_tools"}
+    assert {alias.name for node in imports for alias in node.names} == {
+        "_vcf_stem",
+        "_discvrseq_argv",
+        "_granite_argv",
+        "_variantqc_label",
+        "_fresh_tbi",
+        "_variantqc_input",
+        "run_variantqc",
+        "_pedigree_gender",
+        "_pedigree_has_parents",
+        "_summarize_granite_json",
+        "_run_granite_with_diploid_fallback",
+        "run_granite_qc",
+    }
+
+
+def _vcf_qc_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.vcf"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "qc_tools" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "vcf"
+                )
+            elif module == former_package + ".qc_tools":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".qc_tools":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "qc_tools":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_vcf_qc_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/vcf/qc_tools.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.vcf.qc_tools",
+        b"commands/vcf/qc_tools.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"qc_tools" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _vcf_qc_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif b"\0" in text:
+            continue
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from .qc_tools import run_variantqc",
+        ),
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from . import qc_tools as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.vcf import qc_tools as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.vcf.qc_tools as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import vcf as former\nformer.qc_tools.run_variantqc",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf as former\nformer.qc_tools.run_variantqc",
+        ),
+    ],
+)
+def test_2836_vcf_qc_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _vcf_qc_former_imports(text.encode(), relative)
+
+
+def test_2836_vcf_qc_import_guard_accepts_task_and_shared_modules() -> None:
+    text = b"from wgsextract_cli.commands.qc import vcf_tools\nfrom wgsextract_cli.commands.vcf import inputs as helpers"
+    assert not _vcf_qc_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/vcf_qc_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.vcf.qc_tools.get_tool_path", finder)',
+        ),
+        (
+            "paths.lock",
+            b"wgsextract_cli.commands.vcf.qc_tools:run_variantqc",
+        ),
+        (
+            "paths.lock",
+            b"src/wgsextract_cli/commands/vcf/qc_tools.py",
+        ),
+        (
+            "docs/improvement-audit-2026-12.md",
+            b"commands/vcf/qc_tools.py:110",
+        ),
+    ],
+)
+def test_2836_vcf_qc_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text,
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_vcf_qc_consumers_use_task_modules()

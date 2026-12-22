@@ -21,6 +21,7 @@ without adding public aliases or changing command behavior. The historical
 | Microarray | `commands/microarray/` (make, identify, compare, merge, liftover and VCF export, with combined-kit, CHM13, output and reuse mechanics) |
 | Lookup | `commands/lookup/variant.py`, `gene.py` |
 | Annotation support | `commands/annotate/bigwig_scores.py`, `resource_ref_check.py`, `annotation_helpers.py`, `matching.py`, `matching_tables.py`, `resource_cache.py` |
+| VCF QC engines | `commands/qc/vcf_tools.py` |
 | Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
 
 Imports, lazy registration targets, generator inputs, test monkeypatch targets,
@@ -389,3 +390,19 @@ retain their original line numbers qualified by the audited commit.
 This completes the annotation/build-check boundary, not all of #2836. Scientific
 matching, provenance, cache schemas, subprocess order, warnings, publication,
 CLI/API/daemon names, help, JSON schemas and saved-name migration are unchanged.
+
+
+## VCF QC engines (part 31)
+
+`commands/qc/vcf_tools.py` owns DISCVRSeq VariantQC and granite qcVCF report
+engines. The complete implementation moved byte-for-byte: all 12 functions,
+including tool lookup, input preparation, pedigree interpretation, diploid
+fallback and report publication. The former VCF module retains only explicit
+same-name imports for saved-pickle definition lookups, not a public alias.
+
+The QC dispatcher and direct test patches use the actual defining module.
+Tests cover each former GLOBAL lookup, new-module pickle round trip, runtime
+annotations and defining globals, exact import-only exports, retired import
+and dotted-string consumers, and literal selector paths. The import-layer
+guard includes both owners. Public `api.qc.vcf`, CLI and daemon names, help,
+parameters, warnings, report fields and behavior are unchanged.

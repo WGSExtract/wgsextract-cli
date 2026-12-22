@@ -1868,3 +1868,38 @@ def test_2836_former_resource_cache_pickles_and_runtime_bindings(name: str) -> N
     }
     implementation = getattr(moved, "__wrapped__", moved)
     assert implementation.__globals__ is vars(resource_cache)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_vcf_stem",
+        "_discvrseq_argv",
+        "_granite_argv",
+        "_variantqc_label",
+        "_fresh_tbi",
+        "_variantqc_input",
+        "run_variantqc",
+        "_pedigree_gender",
+        "_pedigree_has_parents",
+        "_summarize_granite_json",
+        "_run_granite_with_diploid_fallback",
+        "run_granite_qc",
+    ],
+)
+def test_2836_former_vcf_qc_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.qc import vcf_tools
+
+    moved = getattr(vcf_tools, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.vcf.qc_tools\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.qc.vcf_tools"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    hints = get_type_hints(moved)
+    assert hints.keys() == moved.__annotations__.keys()
+    assert all(not isinstance(annotation, str) for annotation in hints.values())
+    assert moved.__globals__ is vars(vcf_tools)
