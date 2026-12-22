@@ -91,7 +91,8 @@ func TestFolderDiagnosticDoesNotReadLinkTargets(t *testing.T) {
 	base := realTempDir(t)
 	for _, tc := range []struct{ name, target, suggestion string }{
 		{"absolute", filepath.Join(base, "nonexistent"), filepath.Join(base, "nonexistent", "child")},
-		{"relative", "nonexistent", ""},
+		{"relative", "nonexistent", filepath.Join(base, "nonexistent", "child")},
+		{"parent", "../nonexistent", filepath.Join(filepath.Dir(base), "nonexistent", "child")},
 		{"network", "//server/share", ""},
 		{"loop", filepath.Join(base, "loop"), filepath.Join(base, "loop", "child")},
 	} {

@@ -43,7 +43,10 @@ func diagnoseRootFailure(raw string, cause error) LibraryRootDiagnostic {
 		}
 		d.Reason = "link"
 		target, err := os.Readlink(current)
-		if err == nil && filepath.IsAbs(target) && !IsNetworkPath(target) && !isDeviceLinkTarget(target) {
+		if err == nil && target != "" && !IsNetworkPath(target) && !isDeviceLinkTarget(target) {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(current), target)
+			}
 			d.SuggestedFolder = filepath.Join(append([]string{target}, parts[i+1:]...)...)
 		}
 		return d
