@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.windows_arm64 import windows_native_machine
+
 HOST_IS_WINDOWS = os.name == "nt"
+HOST_IS_WINDOWS_ARM64 = HOST_IS_WINDOWS and windows_native_machine() == 0xAA64
 
 
 def require_bare_name_fakes() -> None:
@@ -59,7 +62,7 @@ def expose_tool_fakes(
 
 
 def python_tool(bindir: Path, name: str, source: str) -> Path:
-    """Write an executable Python tool, with a .cmd launcher on Windows."""
+    """Write a Python tool with a native ARM64 entry point or an x64 .cmd launcher."""
     bindir.mkdir(parents=True, exist_ok=True)
     if not HOST_IS_WINDOWS:
         path = bindir / name
@@ -67,6 +70,13 @@ def python_tool(bindir: Path, name: str, source: str) -> Path:
         path.chmod(0o755)
         return path
     (bindir / f"{name}.py").write_text(source, encoding="utf-8")
+    if HOST_IS_WINDOWS_ARM64:
+        from tests.native_python_launcher import native_python_launcher
+
+        launcher = bindir / f"{name}.exe"
+        shutil.copyfile(native_python_launcher(), launcher)
+        (bindir / f"{name}.python").write_text(sys.executable, encoding="utf-8")
+        return launcher
     launcher = bindir / f"{name}.cmd"
     # These attributes exist only on Windows; HOST_IS_WINDOWS deliberately
     # remains fixed while tests simulate another platform.
