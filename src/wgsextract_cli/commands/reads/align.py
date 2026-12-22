@@ -427,7 +427,7 @@ def run_align(params: ReadsAlignParams) -> None:
     outdir = job.outdir or str(absolute_path(input_path).parent)
     out_path = aligned_output_path(outdir, job.r1, job.r2, job.format, selected_aligner)
     target = _resolve_align_target_ref(job)
-    threads, _ = get_resource_defaults(job.threads, job.memory)
+    threads, memory = get_resource_defaults(job.threads, job.memory)
     policy = resume_policy(params)
 
     if params.dry_run:
@@ -468,8 +468,37 @@ def run_align(params: ReadsAlignParams) -> None:
                 "threads": int(threads),
                 "outputs": [out_path, _index_path(out_path)],
             }
+            if (
+                selected_aligner == "bwa"
+                and not job.gpu
+                and job.r2
+                and target
+                and Path(target + ".fai").is_file()
+                and duplicate_marker(paired=True) == "samblaster"
+            ):
+                stats = fastq_input_statistics(job.r1, job.r2)
+                filled = sort_memory(
+                    threads,
+                    memory,
+                    input_bytes=regular_files_bytes([job.r1, job.r2]),
+                    log=False,
+                )
+                command, sorting = short_read_command(
+                    job,
+                    target,
+                    threads=threads,
+                    memory=filled,
+                    samblaster=True,
+                    reads=stats.reads if stats else None,
+                    read_length=stats.read_length if stats else None,
+                    announce=False,
+                )
+                if command.engine == "bwa" and not command.gpu:
+                    plan["bwa_sort_memory"] = sorting
             current_result().set_details(plan)
             human_output(f"Dry run: reads align ({selected_aligner}, {job.platform})")
+            if "bwa_sort_memory" in plan:
+                human_output(f"  Sort memory per thread: {plan['bwa_sort_memory']}")
             human_output(f"  Read 1:    {plan['r1']}")
             if plan["r2"]:
                 human_output(f"  Read 2:    {plan['r2']}")

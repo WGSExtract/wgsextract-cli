@@ -11,6 +11,7 @@ __lazy_modules__ = [
 
 import logging
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -28,7 +29,10 @@ from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
     windows_available_commit,
 )
-from wgsextract_cli.core.alignment.samtools_commands import parse_memory
+from wgsextract_cli.core.alignment.samtools_commands import (
+    parse_memory,
+    samtools_sort_consolidates,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_aligners import (
@@ -48,6 +52,7 @@ from wgsextract_cli.core.native_aligners import (
 )
 from wgsextract_cli.core.pixi_tools import pixi_install_command
 from wgsextract_cli.core.resource_policy import stage_thread_plan
+from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -150,7 +155,7 @@ def short_read_command(
     )
     if tool == "bwa-mem2":
         ensure_fasta_index(ref)
-    return native_short_read_aligner(
+    aligner, sorting = native_short_read_aligner(
         job,
         tool,
         ref,
@@ -162,6 +167,67 @@ def short_read_command(
         additional_ram_bytes=additional_ram_bytes,
         announce=announce,
     )
+    # Only change the downstream sort. Realignment's collate budget determines
+    # the order of the pairs that reach BWA, and hence their alignments.
+    # Keep the existing streaming fit check: if collation does not fit beside
+    # alignment, realign extracts first and sizes the downstream sort then.
+    requested = job.memory if job.memory_explicit else settings.get("memory_limit")
+    if (
+        aligner.engine != "bwa"
+        or aligner.gpu
+        or not samblaster
+        or additional_ram_bytes
+        or (requested is not None and str(requested).strip().lower() != "auto")
+    ):
+        return aligner, sorting
+    amount, unit = parse_memory(sorting)
+    mib = amount * (1024 if unit == "G" else 1)
+    if mib <= 64:
+        return aligner, sorting
+    estimate = estimate_mapping_memory(
+        ref,
+        "bwa",
+        threads=threads,
+        alignment_threads=str(
+            job.alignment_threads or stage_thread_plan(job.threads).alignment
+        ),
+        memory=sorting,
+        reads=reads,
+        read_length=read_length,
+        platform=job.platform,
+        dense_sa_bytes=aligner.dense_sa_bytes,
+    )
+    available = available_memory()
+    remaining = available - (estimate.total - estimate.sort)
+    # Older samtools needs a file descriptor per spill. A smaller budget can
+    # make a previously feasible sort fail after FASTQ extraction.
+    if remaining >= estimate.sort or not samtools_sort_consolidates():
+        return aligner, sorting
+    # Sort memory scales linearly with -m. Keep the largest fitting step;
+    # even when BWA alone is too large, leave its existing LOW warning intact.
+    chosen = 64
+    for step in (4096, 2048, 1024, *_GPU_SORT_MEMORY_STEPS_MIB, 128):
+        if step < mib and estimate.sort * step <= remaining * mib:
+            chosen = step
+            break
+    reduced = f"{chosen}M"
+    if aligner.memory_decision:
+        aligner = replace(
+            aligner,
+            memory_decision=replace(
+                aligner.memory_decision, sort_memory_actual=reduced
+            ),
+        )
+    if announce:
+        logging.info(
+            "With %.1f GiB available, reducing BWA sort memory from %s to %s per thread. "
+            "Sorting may take longer and use more temporary files.",
+            available / 1024**3,
+            sorting,
+            reduced,
+        )
+        current_result().provenance.params["bwa_sort_memory"] = reduced
+    return aligner, reduced
 
 
 def stand_in_label(aligner: AlignerCommand) -> str | None:
