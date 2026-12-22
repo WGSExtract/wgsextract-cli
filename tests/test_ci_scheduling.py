@@ -42,6 +42,7 @@ def _clear_outer_xdist_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep an outer xdist worker's env vars from confusing an inner xdist run."""
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
 
 
 def test_shared_smoke_modules_run_on_one_xdist_worker(
