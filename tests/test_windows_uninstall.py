@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.windows_arm64 import windows_native_machine
 
 ROOT = Path(__file__).resolve().parents[1]
 POWERSHELL = find_runtime("pwsh") or find_runtime("powershell.exe")
@@ -474,6 +475,10 @@ def test_1717_windows_batch_reports_literal_option_text(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")
+@pytest.mark.skipif(
+    windows_native_machine() == 0xAA64,
+    reason="native ARM64 installer refuses before archive bootstrap",
+)
 def test_1717_windows_standalone_archive_digest_allows_safe_retry(
     tmp_path: Path,
 ) -> None:
@@ -504,8 +509,6 @@ def test_1717_windows_standalone_archive_digest_allows_safe_retry(
         "PIXI_CACHE_DIR": str(root / "cache"),
         "PIXI_PROJECT_ENVIRONMENT_DIR": str(root / "envs"),
         "WGSEXTRACT_ARCHIVE_URL": str(source),
-        "PROCESSOR_ARCHITECTURE": "AMD64",
-        "PROCESSOR_ARCHITEW6432": "AMD64",
     }
 
     def install(digest: str) -> subprocess.CompletedProcess[str]:

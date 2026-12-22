@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.windows_arm64 import windows_native_machine
 
 ROOT = Path(__file__).resolve().parents[1]
 POWERSHELL = find_runtime("pwsh") or find_runtime("powershell.exe")
@@ -24,12 +25,7 @@ def _installer(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[s
     return subprocess.run(
         ["cmd.exe", "/d", "/c", str(ROOT / "install_windows.bat"), *args],
         cwd=ROOT,
-        env={
-            **os.environ,
-            "PROCESSOR_ARCHITECTURE": "AMD64",
-            "PROCESSOR_ARCHITEW6432": "AMD64",
-            **env,
-        },
+        env={**os.environ, **env},
         capture_output=True,
         text=True,
         check=False,
@@ -57,6 +53,11 @@ def test_machine_scope_dry_run_plans_program_files_and_program_data(tmp_path):
             "PIXI_CACHE_DIR": str(tmp_path / "mine-cache"),
         },
     )
+    if windows_native_machine() == 0xAA64:
+        assert result.returncode == 1
+        assert "Native Windows ARM64 (win-arm64) is not yet qualified." in result.stdout
+        assert not (tmp_path / "PF").exists() and not (tmp_path / "PD").exists()
+        return
     assert result.returncode == 0, result.stdout + result.stderr
     out = result.stdout
     assert (
@@ -75,6 +76,10 @@ def test_machine_scope_dry_run_plans_program_files_and_program_data(tmp_path):
 @windows_only
 def test_user_scope_dry_run_keeps_the_folder_layout(tmp_path):
     result = _installer("--scope", "user", "--dry-run", env={})
+    if windows_native_machine() == 0xAA64:
+        assert result.returncode == 1
+        assert "Native Windows ARM64 (win-arm64) is not yet qualified." in result.stdout
+        return
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Install for:" not in result.stdout
     assert str(ROOT / "tmp" / "pixi-envs" / "windows") in result.stdout

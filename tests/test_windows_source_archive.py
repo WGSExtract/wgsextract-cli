@@ -12,7 +12,8 @@ import pytest
 
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.runtime_discovery import find_runtime, require_runtime
+from wgsextract_cli.core.windows_arm64 import windows_native_machine
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS_INSTALLER = ROOT / "install_windows.bat"
@@ -52,9 +53,6 @@ def _bootstrap_env(app: Path, archive: Path, temp_dir: Path) -> dict[str, str]:
         "WGSE_BOOTSTRAP_DIR": str(app),
         "WGSE_REPO_URL": "https://github.com/WGSExtract/wgsextract-cli",
         "WGSE_REQUESTED_REF": "unused",
-        # Exercise the supported installer payload; ARM refusal is tested separately.
-        "PROCESSOR_ARCHITECTURE": "AMD64",
-        "PROCESSOR_ARCHITEW6432": "AMD64",
     }
 
 
@@ -219,6 +217,16 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
                 r".\install_windows.bat",
                 "--allow-nonempty-bootstrap-dir",
             ]
+            if windows_native_machine() == 0xAA64:
+                # Test archive validation independently of the unsupported installer entry point.
+                payload = tmp_path / "restore.ps1"
+                payload.write_text(_bootstrap_command(), encoding="utf-8")
+                command = [
+                    require_runtime("pwsh", "powershell.exe"),
+                    "-NoProfile",
+                    "-File",
+                    str(payload),
+                ]
         else:
             pytest.skip("No Windows command interpreter or PowerShell available")
         result = _run_archive_installer(
