@@ -1006,8 +1006,14 @@ def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
 @pytest.mark.parametrize(
     ("tool", "reason"),
     [
-        ("pharmcat_python", "the PharmCAT environment does not include Linux ARM64"),
-        ("cyrius", "WGS Extract packages it for Linux x64 and macOS only"),
+        (
+            "pharmcat_python",
+            "the PharmCAT Pixi environment does not provide it for this platform",
+        ),
+        (
+            "cyrius",
+            "the Cyrius Pixi environment does not provide it for this platform",
+        ),
     ],
 )
 def test_2964_environment_excluding_host_is_not_offered_for_install(
@@ -1043,3 +1049,37 @@ def test_2964_environment_excluding_host_is_not_offered_for_install(
     assert row["status"] == "unavailable"
     assert row["can_install"] is False
     assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."
+
+
+@pytest.mark.parametrize("tool", ["pharmcat_python", "cyrius", "sniffles"])
+def test_2966_linux_arm_optional_tools_are_offered_from_shipped_lock(
+    host, fake_pixi, capsys, monkeypatch, tool
+):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    env = PIXI_TOOL_ENVS[tool]
+    fake_pixi.env(env, installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [
+                    {
+                        "name": env,
+                        "platforms": [
+                            {"name": "linux-aarch64", "subdir": "linux-aarch64"}
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
+    assert pixi_tools.locked_for_platform(tool) is True
+    host_is_arm64.cache_clear()
+    try:
+        _, document = _json(capsys, "tools", "list")
+    finally:
+        host_is_arm64.cache_clear()
+    row = _row(document, tool)
+    assert row["status"] != "unavailable"
+    assert row["can_install"] is True

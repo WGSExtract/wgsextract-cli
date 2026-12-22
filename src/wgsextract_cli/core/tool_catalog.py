@@ -174,8 +174,8 @@ UNAVAILABLE_WHY = {
     "sambamba": "WGS Extract packages it for Linux x64 only; samtools sorts instead",
     "bonefish": "it has no native Windows release; run it under WSL, or align "
     "with minimap2",
-    "cyrius": "WGS Extract packages it for Linux x64 and macOS only",
-    "pharmcat_python": "the PharmCAT environment does not include Linux ARM64",
+    "cyrius": "the Cyrius Pixi environment does not provide it for this platform",
+    "pharmcat_python": "the PharmCAT Pixi environment does not provide it for this platform",
     "smn_caller.py": _NEEDS_PYSAM,
     "paraphase": f"{_BIOCONDA_ONLY}, and {_NEEDS_PYSAM}",
     "whatshap": _NEEDS_PYSAM,
@@ -197,8 +197,7 @@ UNAVAILABLE_WHY = {
     "freebayes": _BIOCONDA_ONLY,
     "pbmm2": "PacBio publishes it on Bioconda for Linux x64 only",
     "pbsv": "PacBio publishes it on Bioconda for Linux x64 only",
-    "sniffles": "WGS Extract packages it for Linux x64 and macOS, but not Linux "
-    "ARM64 or Windows",
+    "sniffles": _BIOCONDA_ONLY,
     "run_clair3.sh": "Bioconda builds Clair3 2.0.5+ for Linux and Apple silicon "
     "Macs only",
     "run_deepvariant": "Google's DeepVariant image is x86-64 only; Apple "

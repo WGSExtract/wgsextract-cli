@@ -350,3 +350,23 @@ def test_windows_setup_reads_path_with_platform_separator(
     assert result.returncode == 0, result.stderr
     assert "Setup complete" in result.stdout
     assert "Open a new terminal" not in result.stdout
+
+
+def test_lint_task_resolves_shared_dependencies_without_environment_selection():
+    """The documented `pixi run lint` must not ask which zizmor task to use."""
+    result = subprocess.run(
+        ["pixi", "run", "--locked", "--no-install", "--dry-run", "lint"],
+        cwd=ROOT,
+        env={
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"PIXI_ENVIRONMENT_NAME", "PIXI_IN_SHELL"}
+        },
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "zizmor" in result.stdout + result.stderr
