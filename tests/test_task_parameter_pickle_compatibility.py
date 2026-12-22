@@ -1868,3 +1868,108 @@ def test_2836_former_resource_cache_pickles_and_runtime_bindings(name: str) -> N
     }
     implementation = getattr(moved, "__wrapped__", moved)
     assert implementation.__globals__ is vars(resource_cache)
+
+
+@pytest.mark.parametrize("name", ["run_fake_data"])
+def test_2836_former_fake_data_cmd_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.dev import fake_data_cmd
+
+    moved = getattr(fake_data_cmd, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.qc.fake_data_cmd\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.dev.fake_data_cmd"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    assert moved.__globals__ is vars(fake_data_cmd)
+
+
+@pytest.mark.parametrize("name", ["cmd_fake_data"])
+def test_2836_fake_data_cmd_bindings_are_shared(name: str) -> None:
+    from wgsextract_cli.commands.dev import fake_data_cmd as current
+    from wgsextract_cli.commands.qc import fake_data_cmd as former
+
+    assert getattr(former, name) is getattr(current, name)
+    assert pickle.loads(
+        ("cwgsextract_cli.commands.qc.fake_data_cmd\n" + name + "\n.").encode()
+    ) is getattr(current, name)
+    assert current.cmd_fake_data.__module__ == current.__name__
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "fake_contig_name",
+        "_apply_legacy_variants",
+        "_random_calls",
+        "generate_fake_genomics_data",
+    ],
+)
+def test_2836_former_fake_data_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.dev import fake_data
+
+    moved = getattr(fake_data, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.qc.fake_data\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.dev.fake_data"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    assert moved.__globals__ is vars(fake_data)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_reference_backed_sequence_provider",
+        "_samtools_view_bam_writer_cmd",
+        "_write_sam_header",
+        "_fast_sam_record",
+        "_first_fast_bam_variant_pos",
+        "fast_bam_snps",
+        "_fast_bam_alt_base",
+        "_apply_fast_bam_variants",
+        "_stream_fast_bam_sam",
+        "_create_fast_fake_bam",
+        "_write_fake_reference",
+    ],
+)
+def test_2836_former_bam_writer_pickles_and_runtime_bindings(name: str) -> None:
+    from typing import get_type_hints
+
+    from wgsextract_cli.commands.dev import bam_writer
+
+    moved = getattr(bam_writer, name)
+    legacy = pickle.loads(
+        ("cwgsextract_cli.commands.qc.bam_writer\n" + name + "\n.").encode()
+    )
+    assert legacy is moved
+    assert moved.__module__ == "wgsextract_cli.commands.dev.bam_writer"
+    assert pickle.loads(pickle.dumps(moved)) is moved
+    assert get_type_hints(moved) == {
+        key: type(None) if annotation is None else annotation
+        for key, annotation in moved.__annotations__.items()
+    }
+    assert moved.__globals__ is vars(bam_writer)
+
+
+@pytest.mark.parametrize(
+    "name", ["SamWriter", "SequenceProvider", "_FAST_BAM_VARIANT_SPACING"]
+)
+def test_2836_bam_writer_bindings_are_shared(name: str) -> None:
+    from wgsextract_cli.commands.dev import bam_writer as current
+    from wgsextract_cli.commands.qc import bam_writer as former
+
+    assert getattr(former, name) is getattr(current, name)
