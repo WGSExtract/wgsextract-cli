@@ -1447,3 +1447,132 @@ def test_move_publication_rollback_retains_replaced_first_mate(tmp_path, monkeyp
     assert first.read_bytes() == b"another publisher"
     assert not second.exists()
     assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        "after-rename",
+        pytest.param(
+            "unlink-recreate",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason="Windows may keep an unlinked, pinned name delete-pending; "
+                "covered by test_windows_publication_recreate_is_safe",
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("fallback", [False, True])
+def test_move_publication_rollback_preserves_other_writer(
+    tmp_path, monkeypatch, window, fallback
+):
+    """Observe pin ownership: inode reuse itself depends on the filesystem."""
+    from wgsextract_cli.core import atomic_output
+
+    handles = []
+    fdopen = os.fdopen
+
+    def observe_handle(*args, **kwargs):
+        handle = fdopen(*args, **kwargs)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(os, "fdopen", observe_handle)
+    pinned = []
+
+    source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    source.write_bytes(_fastq())
+    mate.write_bytes(_fastq(2))
+    first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    native = os.rename if fallback else atomic_output.rename_noreplace
+
+    def publish(src, dst):
+        if Path(dst) == second:
+            if window == "unlink-recreate":
+                identity = first.stat()
+                pinned.append(
+                    any(
+                        not handle.closed
+                        and os.path.samestat(os.fstat(handle.fileno()), identity)
+                        for handle in handles
+                    )
+                )
+                # Real filesystem operations, without relying on inode reuse.
+                first.unlink()
+                first.write_bytes(b"another publisher")
+            raise OSError("second publication failed")
+        native(src, dst)
+        if Path(dst) == first and window == "after-rename":
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(b"another publisher")
+            os.replace(replacement, first)
+
+    if fallback:
+
+        def unsupported(src, dst):
+            raise OSError(errno.ENOTSUP, "exclusive rename unsupported")
+
+        monkeypatch.setattr(atomic_output, "rename_noreplace", unsupported)
+        monkeypatch.setattr(os, "rename", publish)
+    else:
+        monkeypatch.setattr(atomic_output, "rename_noreplace", publish)
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(
+            input=source, input_r2=mate, output=first, output_r2=second
+        ),
+        check=False,
+    )
+    assert result.error and result.error.code == "fastq_publication_failed"
+    if window == "unlink-recreate":
+        assert pinned == [True], "published inode must remain pinned until rollback"
+    assert all(handle.closed for handle in handles)
+    assert first.read_bytes() == b"another publisher"
+    assert not second.exists()
+    assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+@pytest.mark.parametrize("fail_second", [False, True])
+def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
+    from wgsextract_cli.core import atomic_output
+
+    source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    source.write_bytes(_fastq())
+    mate.write_bytes(_fastq(2))
+    first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    native, fdopen, unlink = atomic_output.rename_noreplace, os.fdopen, os.unlink
+    handles = []
+
+    def observe(*args, **kwargs):
+        handle = fdopen(*args, **kwargs)
+        handles.append(handle)
+        return handle
+
+    def publish(src, dst):
+        if Path(dst) == second and fail_second:
+            raise OSError("second publication failed")
+        native(src, dst)
+
+    def remove(path, *args, **kwargs):
+        if Path(path) == first:
+            identity = first.stat()
+            assert not any(
+                not handle.closed
+                and os.path.samestat(os.fstat(handle.fileno()), identity)
+                for handle in handles
+            ), "close pin before rollback unlink for Windows"
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "fdopen", observe)
+    monkeypatch.setattr(os, "unlink", remove)
+    monkeypatch.setattr(atomic_output, "rename_noreplace", publish)
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(
+            input=source, input_r2=mate, output=first, output_r2=second
+        ),
+        check=False,
+    )
+    assert result.status == ("failed" if fail_second else "ok")
+    assert first.exists() == second.exists() == (not fail_second)
+    assert handles and all(handle.closed for handle in handles)
+    assert not list(tmp_path.glob(".wgse_fastq_*"))

@@ -121,8 +121,9 @@ def _stage_outputs(
         try:
             for temporary, path in zip(staged_paths, paths, strict=True):
                 publish = move_new_file if move else link_new_file
-                identity = publish(temporary, path)
-                published.append((path, identity))
+                pins = staged.enter_context(ExitStack())
+                identity = publish(temporary, path, pins=pins)
+                published.append((path, identity, pins))
             # A new mate can only alias a sidecar by file identity once it exists.
             _validate_manifest(sources, paths)
             complete = True
@@ -141,10 +142,13 @@ def _stage_outputs(
                 _rollback_outputs(published)
 
 
-def _rollback_outputs(published: list[tuple[Path, os.stat_result]]) -> None:
-    for path, identity in reversed(published):
+def _rollback_outputs(
+    published: list[tuple[Path, os.stat_result, ExitStack]],
+) -> None:
+    for path, identity, pins in reversed(published):
         with publication_lock(path), suppress(OSError):
             if os.path.samestat(path.lstat(), identity):
+                pins.close()
                 path.unlink()
 
 

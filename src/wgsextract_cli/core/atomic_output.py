@@ -334,20 +334,73 @@ def _publishing_lock(
     return publication_lock(final) if locked else contextlib.nullcontext()
 
 
+def _pin_file(path: Path, pins: contextlib.ExitStack | None) -> None:
+    """Keep an inode alive through rollback's identity check, even after unlink.
+
+    Windows needs delete sharing so the staged file can still be renamed.
+    The caller closes the pin after checking identity, before rollback unlink.
+    """
+    if pins is None:
+        return
+    if sys.platform == "win32":
+        import msvcrt
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel.CreateFileW
+        create.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        create.restype = wintypes.HANDLE
+        close = kernel.CloseHandle
+        close.argtypes = [wintypes.HANDLE]
+        close.restype = wintypes.BOOL
+        # GENERIC_READ, SHARE_READ | SHARE_WRITE | SHARE_DELETE, OPEN_EXISTING.
+        handle = create(str(path), 0x80000000, 0x07, None, 3, 0, None)
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        except BaseException:
+            close(handle)
+            raise
+    else:
+        descriptor = os.open(path, os.O_RDONLY)
+    try:
+        stream = os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    pins.enter_context(stream)
+
+
 def link_new_file(
-    source: PathInput, destination: PathInput, *, locked: bool = True
+    source: PathInput,
+    destination: PathInput,
+    *,
+    locked: bool = True,
+    pins: contextlib.ExitStack | None = None,
 ) -> os.stat_result:
     """Publish a finished file from the temporary work as ``destination``
     only if no file has that name: FileExistsError otherwise. A hard link on
     one volume; across volumes a copy beside ``destination``, then a link. On
     a volume without hard links, the copy is renamed into place instead.
     Returns the published identity before releasing its lock. With
-    ``locked=False`` the caller must already hold the publication lock."""
+    ``locked=False`` the caller must already hold the publication lock.
+    Rollback callers must retain ``pins`` through their identity checks."""
     final = Path(destination)
     # Every link or rename into ``final`` holds its publication lock (copies
     # happen outside it), so another run's link or locked replacement can't
     # land between a fallback's existence check and its rename.
     with _publishing_lock(final, locked):
+        _pin_file(Path(source), pins)
+        identity = Path(source).lstat()
         try:
             os.link(source, final)
         except OSError as error:
@@ -355,11 +408,13 @@ def link_new_file(
                 raise
             linkable = error.errno == errno.EXDEV
         else:
-            return final.lstat()
+            return identity
     staged = final.with_name(f".{final.name}.{uuid.uuid4().hex}.partial")
     try:
         shutil.copy2(source, staged)
         with _publishing_lock(final, locked):
+            _pin_file(staged, pins)
+            identity = staged.lstat()
             if linkable:
                 try:
                     os.link(staged, final)
@@ -367,7 +422,7 @@ def link_new_file(
                     if error.errno not in _NO_HARD_LINK:
                         raise
                 else:
-                    return final.lstat()
+                    return identity
             # Without hard links nothing both checks that a name is free and
             # fills it with a complete file in one step (macOS's RENAME_EXCL
             # is unsupported on exFAT too). Under the lock, WGS Extract runs
@@ -380,7 +435,7 @@ def link_new_file(
                     errno.EEXIST, os.strerror(errno.EEXIST), str(final)
                 )
             os.rename(staged, final)
-            return final.lstat()
+            return identity
     finally:
         staged.unlink(missing_ok=True)
 
@@ -420,7 +475,11 @@ def rename_noreplace(source: PathInput, destination: PathInput) -> None:
 
 
 def move_new_file(
-    source: PathInput, destination: PathInput, *, locked: bool = True
+    source: PathInput,
+    destination: PathInput,
+    *,
+    locked: bool = True,
+    pins: contextlib.ExitStack | None = None,
 ) -> os.stat_result:
     """Publish same-directory staging without copying its bytes.
 
@@ -430,11 +489,14 @@ def move_new_file(
     publishers cannot race, but an unrelated creator between check and rename
     can be replaced on Unix. Returns the published stat identity for rollback.
     With locked=False the caller must already hold the publication lock.
+    Rollback callers must retain ``pins`` through their identity checks.
     """
     staged, final = Path(source), Path(destination)
     if not staged.parent.samefile(final.parent):
         raise ValueError("Staged output and destination must be in the same directory")
     with _publishing_lock(final, locked):
+        _pin_file(staged, pins)
+        identity = staged.lstat()
         try:
             rename_noreplace(staged, final)
         except OSError as error:
@@ -450,7 +512,7 @@ def move_new_file(
                     errno.EEXIST, os.strerror(errno.EEXIST), str(final)
                 ) from error
             os.rename(staged, final)
-        return final.lstat()
+        return identity
 
 
 def publish_new_output_set(files: Mapping[Path, Path]) -> None:
@@ -464,13 +526,14 @@ def publish_new_output_set(files: Mapping[Path, Path]) -> None:
     with contextlib.ExitStack() as local:
         scope = _publication_locks.get()
         (local if scope is None else scope).enter_context(publication_lock(primary))
-        published: list[tuple[Path, os.stat_result]] = []
+        published: list[tuple[Path, os.stat_result, contextlib.ExitStack]] = []
         try:
             for staged, final in ordered:
-                identity = link_fn(staged, final, locked=final != primary)
-                published.append((final, identity))
+                pins = local.enter_context(contextlib.ExitStack())
+                identity = link_fn(staged, final, locked=final != primary, pins=pins)
+                published.append((final, identity, pins))
         except BaseException:
-            for final, identity in reversed(published):
+            for final, identity, pins in reversed(published):
                 lock = (
                     publication_lock(final)
                     if final != primary
@@ -478,6 +541,7 @@ def publish_new_output_set(files: Mapping[Path, Path]) -> None:
                 )
                 with lock, contextlib.suppress(FileNotFoundError):
                     if os.path.samestat(final.lstat(), identity):
+                        pins.close()
                         final.unlink()
             raise
 

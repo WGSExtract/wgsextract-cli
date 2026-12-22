@@ -9,5 +9,7 @@
   restarts only after the previous writer has exited.
 - `reads bin-quality` moves completed outputs into place without a second copy
   on drives without hard links. Paired-output rollback retains files replaced
-  by another writer. On Unix filesystems without exclusive rename, the existing
-  lock-and-check race limitation still applies to unrelated writers.
+  by another writer, including replacements made during publication. FASTQ
+  archive and restore use the same rollback protection. On Unix filesystems
+  without exclusive rename, the existing lock-and-check race limitation still
+  applies to unrelated writers.
