@@ -386,6 +386,7 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
 
 
 @needs_tools("bwa", "samtools", "bgzip")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -408,7 +409,14 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
     # Preflight fails without --ref (default_lib has no T2T) and passes with --ref custom_lib.
     fai = Path(f"{t2t_gz}.fai")
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[fai])
+    worker = recorded_worker(
+        trace,
+        setup=(
+            "from wgsextract_cli.core.alignment import memory\n"
+            "memory.total_memory = lambda: 16 * 1024**3\n"
+        ),
+        online_only=[fai],
+    )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, without_ref = client.request(
             "POST",
@@ -582,6 +590,7 @@ def test_2188_yfull_t2t_preflight_blocks_plain_gzip_and_unreadable_fasta(
 
 
 @needs_tools("bwa", "samtools", "bgzip")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_2188_yfull_t2t_tilde_ref_library_expanded_in_preflight_and_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -704,6 +713,7 @@ def _subset_y_mt_cram(
 
 
 @needs_tools("bwa", "samtools", "bgzip")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_2228_yfull_subset_cram_with_library_reference_passes_preflight_and_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

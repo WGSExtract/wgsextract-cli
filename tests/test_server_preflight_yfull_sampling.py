@@ -396,6 +396,7 @@ def test_2188_yfull_server_check_dependencies_does_not_resample_or_escape_scope(
 
 
 @needs_tools("samtools", "bgzip", "bwa", "minimap2")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

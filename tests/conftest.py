@@ -535,6 +535,14 @@ def short_tmp_path() -> Iterator[Path]:
 
 
 @pytest.fixture
+def reference_memory_capacity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tiny reference workflows test output, not the host/container RAM floor."""
+    from wgsextract_cli.core.alignment import memory
+
+    monkeypatch.setattr(memory, "total_memory", lambda: 16 * 1024**3)
+
+
+@pytest.fixture
 def ram(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Set this computer's RAM: ``ram(total, available=total)`` in bytes, as
     psutil reports it, with no Linux cgroup cap below it (the test runner's
