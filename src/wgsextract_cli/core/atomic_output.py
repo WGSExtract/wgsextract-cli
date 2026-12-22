@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from pathlib import Path
+from typing import BinaryIO
 
 from wgsextract_cli.core._atomic_write import _atomic_write_impl
 from wgsextract_cli.core.alignment._index_sidecars import retired_alignment_indexes
@@ -334,14 +335,15 @@ def _publishing_lock(
     return publication_lock(final) if locked else contextlib.nullcontext()
 
 
-def _pin_file(path: Path, pins: contextlib.ExitStack | None) -> None:
+def _pin_file(path: Path, pins: contextlib.ExitStack | None) -> BinaryIO | None:
     """Keep an inode alive through rollback's identity check, even after unlink.
 
     Windows needs delete sharing so the staged file can still be renamed.
     The caller closes the pin after checking identity, before rollback unlink.
+    FAT/exFAT may reuse a directory-entry file ID even with this handle open.
     """
     if pins is None:
-        return
+        return None
     if sys.platform == "win32":
         import msvcrt
         from ctypes import wintypes
@@ -377,7 +379,7 @@ def _pin_file(path: Path, pins: contextlib.ExitStack | None) -> None:
     except BaseException:
         os.close(descriptor)
         raise
-    pins.enter_context(stream)
+    return pins.enter_context(stream)
 
 
 def link_new_file(
@@ -399,8 +401,10 @@ def link_new_file(
     # happen outside it), so another run's link or locked replacement can't
     # land between a fallback's existence check and its rename.
     with _publishing_lock(final, locked):
-        _pin_file(Path(source), pins)
-        identity = Path(source).lstat()
+        stream = _pin_file(Path(source), pins)
+        identity = (
+            os.fstat(stream.fileno()) if stream is not None else Path(source).lstat()
+        )
         try:
             os.link(source, final)
         except OSError as error:
@@ -408,13 +412,15 @@ def link_new_file(
                 raise
             linkable = error.errno == errno.EXDEV
         else:
-            return identity
+            return os.fstat(stream.fileno()) if stream is not None else identity
     staged = final.with_name(f".{final.name}.{uuid.uuid4().hex}.partial")
     try:
         shutil.copy2(source, staged)
         with _publishing_lock(final, locked):
-            _pin_file(staged, pins)
-            identity = staged.lstat()
+            stream = _pin_file(staged, pins)
+            identity = (
+                os.fstat(stream.fileno()) if stream is not None else staged.lstat()
+            )
             if linkable:
                 try:
                     os.link(staged, final)
@@ -422,7 +428,7 @@ def link_new_file(
                     if error.errno not in _NO_HARD_LINK:
                         raise
                 else:
-                    return identity
+                    return os.fstat(stream.fileno()) if stream is not None else identity
             # Without hard links nothing both checks that a name is free and
             # fills it with a complete file in one step (macOS's RENAME_EXCL
             # is unsupported on exFAT too). Under the lock, WGS Extract runs
@@ -435,7 +441,7 @@ def link_new_file(
                     errno.EEXIST, os.strerror(errno.EEXIST), str(final)
                 )
             os.rename(staged, final)
-            return identity
+            return os.fstat(stream.fileno()) if stream is not None else identity
     finally:
         staged.unlink(missing_ok=True)
 
@@ -495,8 +501,8 @@ def move_new_file(
     if not staged.parent.samefile(final.parent):
         raise ValueError("Staged output and destination must be in the same directory")
     with _publishing_lock(final, locked):
-        _pin_file(staged, pins)
-        identity = staged.lstat()
+        stream = _pin_file(staged, pins)
+        identity = os.fstat(stream.fileno()) if stream is not None else staged.lstat()
         try:
             rename_noreplace(staged, final)
         except OSError as error:
@@ -512,7 +518,9 @@ def move_new_file(
                     errno.EEXIST, os.strerror(errno.EEXIST), str(final)
                 ) from error
             os.rename(staged, final)
-        return identity
+        # FAT/exFAT can change the file ID on rename; read the pinned file,
+        # not the destination path, which another writer may have replaced.
+        return os.fstat(stream.fileno()) if stream is not None else identity
 
 
 def publish_new_output_set(files: Mapping[Path, Path]) -> None:

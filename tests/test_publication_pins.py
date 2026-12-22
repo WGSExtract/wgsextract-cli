@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.fat_volume import exfat_volume as exfat_volume
 from wgsextract_cli.core.atomic_output import publish_new_output_set
 
 
@@ -49,6 +50,7 @@ def test_publish_new_output_set_preserves_other_writer(
         source.write_bytes(b"ours")
     link, rename = os.link, os.rename
     pinned = []
+    rejected = []
 
     def publish(operation, src, dst):
         if Path(dst) == second:
@@ -68,7 +70,14 @@ def test_publish_new_output_set_preserves_other_writer(
         if Path(dst) == first and window == "after-publish":
             replacement = tmp_path / "replacement"
             replacement.write_bytes(b"other writer")
-            os.replace(replacement, first)
+            try:
+                os.replace(replacement, first)
+            except OSError as error:
+                assert sys.platform == "win32"
+                assert isinstance(error, PermissionError) or error.winerror in (32, 33)
+                rejected.append(True)
+            else:
+                rejected.append(False)
 
     def publish_link(src, dst):
         if mode == "no-hard-links":
@@ -83,7 +92,12 @@ def test_publish_new_output_set_preserves_other_writer(
         publish_new_output_set(dict(zip(sources, (first, second), strict=True)))
     if window == "unlink-recreate":
         assert pinned == [True], "published inode must remain pinned until rollback"
-    assert first.read_bytes() == b"other writer"
+    if window == "after-publish":
+        assert len(rejected) == 1
+    if rejected == [True]:
+        assert not first.exists()
+    else:
+        assert first.read_bytes() == b"other writer"
     assert not second.exists()
     assert all(handle.closed for handle in publication_handles)
     assert not list(tmp_path.glob("*.partial"))
@@ -254,7 +268,7 @@ def test_windows_publication_recreate_is_safe(
         )
         assert result.error and result.error.code == "fastq_publication_failed"
     else:
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="second publication failed"):
             publish_new_output_set(dict(zip(sources, (first, second), strict=True)))
     assert pinned == [True]
     assert len(rejected) == 1
@@ -264,3 +278,77 @@ def test_windows_publication_recreate_is_safe(
         assert first.read_bytes() == b"other writer"
     assert not second.exists()
     assert all(handle.closed for handle in publication_handles)
+
+
+@pytest.mark.parametrize("volume", ["renumbered", "exfat"])
+@pytest.mark.parametrize("mode", ["move", "move-fallback", "no-hard-links"])
+def test_publication_rollback_after_rename_changes_file_id(
+    tmp_path, monkeypatch, request, volume, mode
+):
+    """FAT-style directory-entry IDs must be read from the pin after rename."""
+    from wgsextract_cli import api
+    from wgsextract_cli.core import atomic_output
+
+    root = request.getfixturevalue("exfat_volume") if volume == "exfat" else tmp_path
+    sources = [root / name for name in ("r1.fastq", "r2.fastq")]
+    first, second = [
+        root / f"long-output-name-mate-{mate}.binned.fastq.gz" for mate in (1, 2)
+    ]
+    for index, source in enumerate(sources, 1):
+        source.write_bytes(f"@read/{index}\nACGT\n+\nIIII\n".encode())
+    rename, native = os.rename, atomic_output.rename_noreplace
+    stat, fstat = os.stat, os.fstat
+    renamed = []
+
+    def renumber(info):
+        if any(os.path.samestat(info, identity) for identity in renamed):
+            fields = list(info)
+            fields[1] += 1000000  # Simulate a relocated directory-entry ID.
+            return os.stat_result(fields)
+        return info
+
+    if volume == "renumbered":
+        monkeypatch.setattr(os, "stat", lambda *a, **kw: renumber(stat(*a, **kw)))
+        monkeypatch.setattr(os, "fstat", lambda fd: renumber(fstat(fd)))
+
+    def publish(operation, src, dst):
+        if Path(dst) == second:
+            assert first.is_file(), "the first output must have been published"
+            raise OSError("second publication failed")
+        identity = stat(src, follow_symlinks=False)
+        operation(src, dst)
+        if Path(dst) == first:
+            renamed.append(identity)
+
+    def unsupported(src, dst):
+        raise OSError(errno.ENOTSUP, "exclusive rename unsupported")
+
+    def no_hard_links(src, dst):
+        raise OSError(errno.EPERM, "no hard links")
+
+    monkeypatch.setattr(os, "rename", lambda src, dst: publish(rename, src, dst))
+    monkeypatch.setattr(
+        atomic_output,
+        "rename_noreplace",
+        unsupported
+        if mode == "move-fallback"
+        else lambda src, dst: publish(native, src, dst),
+    )
+    if mode == "no-hard-links":
+        if volume == "renumbered":
+            monkeypatch.setattr(os, "link", no_hard_links)
+        with pytest.raises(OSError, match="second publication failed"):
+            publish_new_output_set(dict(zip(sources, (first, second), strict=True)))
+    else:
+        result = api.reads.bin_quality(
+            api.ReadsBinQualityParams(
+                input=sources[0], input_r2=sources[1], output=first, output_r2=second
+            ),
+            check=False,
+        )
+        assert result.error and result.error.code == "fastq_publication_failed"
+        assert "second publication failed" in result.error.message
+    assert renamed
+    assert not first.exists() and not second.exists()
+    assert not list(root.glob("*.partial"))
+    assert not list(root.glob(".wgse_fastq_*"))

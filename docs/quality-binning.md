@@ -203,6 +203,10 @@ No existing read output, input or reference is replaced. Files are staged
 in the destination folder and published only after the complete rewrite;
 paired publication is guarded and rolls back if either destination conflicts,
 removing only files whose identity still matches this run's publication.
+On FAT/exFAT, file IDs can be reused even while the published file is held open.
+Rollback can therefore mistake another writer's replacement for this run's
+output and remove it. Avoid concurrent writes to the same output names on
+these volumes.
 Publication moves the staged file without a second byte copy, including on
 volumes without hard links such as exFAT/FAT. Native exclusive rename protects
 against destination races when supported (including Windows). On Unix volumes

@@ -1480,6 +1480,7 @@ def test_move_publication_rollback_preserves_other_writer(
 
     monkeypatch.setattr(os, "fdopen", observe_handle)
     pinned = []
+    rejected = []
 
     source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
     source.write_bytes(_fastq())
@@ -1506,7 +1507,14 @@ def test_move_publication_rollback_preserves_other_writer(
         if Path(dst) == first and window == "after-rename":
             replacement = tmp_path / "replacement"
             replacement.write_bytes(b"another publisher")
-            os.replace(replacement, first)
+            try:
+                os.replace(replacement, first)
+            except OSError as error:
+                assert sys.platform == "win32"
+                assert isinstance(error, PermissionError) or error.winerror in (32, 33)
+                rejected.append(True)
+            else:
+                rejected.append(False)
 
     if fallback:
 
@@ -1524,10 +1532,16 @@ def test_move_publication_rollback_preserves_other_writer(
         check=False,
     )
     assert result.error and result.error.code == "fastq_publication_failed"
+    assert "second publication failed" in result.error.message
     if window == "unlink-recreate":
         assert pinned == [True], "published inode must remain pinned until rollback"
     assert all(handle.closed for handle in handles)
-    assert first.read_bytes() == b"another publisher"
+    if window == "after-rename":
+        assert len(rejected) == 1
+    if rejected == [True]:
+        assert not first.exists()
+    else:
+        assert first.read_bytes() == b"another publisher"
     assert not second.exists()
     assert not list(tmp_path.glob(".wgse_fastq_*"))
 
