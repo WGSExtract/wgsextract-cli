@@ -203,41 +203,336 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         assert RENAMED_OPS[old.replace(" ", "/")] == new.replace(" ", "/")
 
 
+# Fixed historical inventory, not a second runtime rename registry. Keep the
+# original 181 source names even when current destinations change.
+_ORIGINAL_COMMAND_NAMES = frozenset(
+    """info
+info calculate-coverage
+info coverage-sample
+info gene
+info chip
+microarray
+microarray compare
+microarray merge
+microarray liftover
+lineage y-haplogroup
+lineage y-str
+lineage mt-haplogroup
+extract mito-fasta
+extract mito-vcf
+extract mt-bam
+extract ydna-bam
+extract ydna-vcf
+extract y-mt-extract
+extract unmapped
+extract custom
+extract region
+realign
+align
+vcf snp
+vcf indel
+vcf call
+vcf annotate
+vcf filter
+vcf table
+vcf prepare
+vcf compare
+vcf clinvar
+vcf revel
+vcf gnomad
+vcf sv-freq
+vcf pharmgkb
+vcf regulatory
+vcf gtex
+vcf info
+vcf index
+vcf unindex
+vcf bgzf
+vcf gvcf-to-vcf
+vcf merge
+vcf variantqc
+vcf granite-qc
+vep download
+vep verify
+vep delete
+vep run
+report
+ref aadr
+ref ybrowse
+ref somalier
+ref ancestry
+ref gnomad-sv
+ref imputation
+ref download
+ref index
+ref clair3-onnx
+ref dense-sa
+ref count-ns
+ref verify
+ref library
+ref status
+ref recheck
+ref test-genome
+ref needs
+ref gene-map
+ref cytobands
+ref regulatory
+ref gtex
+ref clinvar
+ref dbsnp
+ref revel
+ref phylop
+ref gnomad
+ref spliceai
+ref alphamissense
+ref pharmgkb
+ref cadd
+ref gerp
+ref bootstrap
+ref acmg-data
+ref microarray-targets
+deps check
+deps list
+deps ready
+deps install
+deps uninstall
+example-genome list
+example-genome download
+mygenomes list
+mygenomes show
+mygenomes scan
+mygenomes import
+mygenomes add
+mygenomes remove
+mygenomes set
+sample show
+sample set
+sample unset
+config
+report-issue
+help
+lineage y-private
+extract bam-subset
+vcf callability
+vcf to-fasta
+vcf trio
+vcf cnv
+vcf sv
+vcf freebayes
+vcf gatk
+vcf deepvariant
+vcf clair3
+vcf clair3-onnx
+vcf phase
+vcf impute
+vcf phylop
+vcf cadd
+vcf gerp
+vcf spliceai
+vcf alphamissense
+vcf acmg
+vcf pharmcat
+vcf chain-annotate
+bam sort
+bam index
+bam unindex
+bam unsort
+bam to-cram
+bam to-bam
+bam unalign
+bam identify
+bam merge
+bam to-ubam
+qc fastp
+qc fastqc
+qc multiqc
+qc multiqc-metrics
+qc vcf
+qc relate
+qc ancestry
+qc contamination
+qc roh
+qc fake-data
+fastq info
+fastq archive
+fastq restore
+fastq merge
+fastq split
+raw to-fasta
+raw from-fasta
+cohort summarize
+cohort export-beacon
+cohort export-burden
+repair ftdna-bam
+repair ftdna-vcf
+analyze comprehensive
+analyze batch-gen
+typing cyp2d6
+typing hla
+typing paraphase
+typing smn
+typing str
+typing target-cnv
+methylation pileup
+methylation regions
+basecall
+panel bed
+panel check
+panel audit
+pet-align
+sign create
+sign verify
+score pgs
+lookup
+report-delta
+benchmark
+serve""".splitlines()
+)
+
+
+def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> None:
+    rows = re.findall(
+        r"^\| `([^`]+)` \| `([^`]+)` \| (Original|Later) \| (.*?) \| .* \|$",
+        text,
+        re.MULTILINE,
+    )
+    table = {old: invocation for old, invocation, _, _ in rows}
+    assert len(table) == len(rows), "Each historical command needs exactly one row"
+    assert len(_ORIGINAL_COMMAND_NAMES) == 181
+    assert {old for old, _, origin, _ in rows if origin == "Original"} == (
+        _ORIGINAL_COMMAND_NAMES
+    )
+    assert {old for old, _, origin, _ in rows if origin == "Later"} == (
+        RENAMED_COMMANDS.keys() - _ORIGINAL_COMMAND_NAMES
+    )
+    assert table.keys() == _ORIGINAL_COMMAND_NAMES | RENAMED_COMMANDS.keys()
+    entries = {entry.path: entry for entry in cli_help.command_index(root)}
+    alternatives = {
+        "extract custom": "reads extract --region LOCUS; reads extract --gene GENE; reads extract --literal-region LOCUS",
+        "pet-align": "reads align --species cat; reads align --species dog",
+        "ref download": "ref get --url URL",
+        "ref library": "ref list; ref get; ref remove",
+    }
+    resource_actions = {
+        "get_only": ("get",),
+        "check_only": ("check",),
+        "remove_only": ("remove",),
+        "check_or_delete": ("check", "remove"),
+        "opt_in_no_delete": ("get", "check"),
+        "install_or_delete": ("get", "check", "remove"),
+        "get_or_delete": ("get", "check", "remove"),
+        "opt_in": ("get", "check", "remove"),
+        "acmg": ("get", "check", "remove"),
+        "regulatory": ("get", "check", "remove"),
+    }
+    phase15_path = "release-notes/v0.15.0.md#changed"
+    phase17_path = "release-notes/v0.17.0.md#changed"
+    data_path = "release-notes/unreleased/2181-data-group.md"
+    phase15 = (ROOT / "docs" / phase15_path.split("#")[0]).read_text()
+    phase15_names = set(re.findall(r"^  \| `([^`]+)` \|", phase15, re.MULTILINE))
+    for old, invocation, _, phase in rows:
+        command = RENAMED_COMMANDS.get(old, old)
+        assert command in entries, old
+        expected = command
+        for name, value in RENAMED_COMMAND_ARGUMENTS.get(old, {}).items():
+            flag = "--" + name.replace("_", "-")
+            action = next(
+                a for a in entries[command].parser._actions if flag in a.option_strings
+            )
+            expected += " " + flag
+            if action.nargs != 0:
+                expected += " " + str(value)
+        if old in command_migration.LEGACY_DATA_COMMANDS:
+            dataset, mode = command_migration.LEGACY_DATA_COMMANDS[old]
+            expected = "; ".join(
+                f"data {verb} {dataset}" for verb in resource_actions[mode]
+            )
+        expected = alternatives.get(old, expected)
+        assert invocation == expected, (old, invocation, expected)
+
+        # Check every alternative against actual command paths, option names,
+        # enum choices and dataset positional choices, without running commands.
+        for alternative in invocation.split("; "):
+            path = max(
+                (
+                    path
+                    for path in entries
+                    if alternative == path or alternative.startswith(path + " ")
+                ),
+                key=len,
+            )
+            parser = entries[path].parser
+            tokens = shlex.split(alternative[len(path) :])
+            while tokens:
+                token = tokens.pop(0)
+                if token.startswith("--"):
+                    action = next(
+                        a for a in parser._actions if token in a.option_strings
+                    )
+                    if action.nargs == 0:
+                        continue
+                    value = tokens.pop(0)
+                else:
+                    action = next(a for a in parser._actions if a.dest == "dataset")
+                    value = token
+                if action.choices is not None:
+                    assert value in action.choices, (old, token, value)
+
+        if old not in RENAMED_COMMANDS:
+            assert phase == "Unchanged", old
+        else:
+            assert old not in entries, old
+            if old in command_migration.LEGACY_DATA_COMMANDS or old == "ref recheck":
+                expected_phase = data_path
+            elif old in phase15_names:
+                expected_phase = phase15_path
+            else:
+                expected_phase = phase17_path
+            assert re.fullmatch(
+                r"\[[^]]+\]\(" + re.escape(expected_phase) + r"\)", phase
+            ), old
+            assert (ROOT / "docs" / expected_phase.split("#")[0]).is_file()
+    assert table["extract region"] == "reads region"
+    assert table["vcf clair3-onnx"] == "call clair3-onnx"
+
+
 def test_complete_command_name_crosswalk_matches_shipped_commands(
     _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
     text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
-    original, later = text.split("## Later commands and saved-name mappings")
-    row_pattern = r"^\| `([^`]+)` \| `([^`]+)` \|"
-    original_rows = re.findall(row_pattern, original, re.MULTILINE)
-    assert len(original_rows) == 181
-    rows = original_rows + re.findall(row_pattern, later, re.MULTILINE)
-    table = dict(rows)
-    assert len(table) == len(rows), "Each historical command needs exactly one row"
-    assert RENAMED_COMMANDS.keys() <= table.keys()
-    root, _ = _cli_parser_pair
-    current = {entry.path for entry in cli_help.command_index(root)}
-    for old, invocation in rows:
-        expected = RENAMED_COMMANDS.get(old, old)
-        assert expected in current, old
-        assert any(
-            action == expected or action.startswith(expected + " ")
-            for action in invocation.split("; ")
-        ), (old, invocation, expected)
-    entries = {entry.path: entry for entry in cli_help.command_index(root)}
-    for old, arguments in RENAMED_COMMAND_ARGUMENTS.items():
-        tokens = shlex.split(table[old])
-        entry = entries[RENAMED_COMMANDS[old]]
-        for name, value in arguments.items():
-            flag = "--" + name.replace("_", "-")
-            index = tokens.index(flag)
-            action = next(a for a in entry.parser._actions if flag in a.option_strings)
-            if action.nargs == 0:
-                assert index + 1 == len(tokens) or tokens[index + 1].startswith("--")
-            else:
-                assert tokens[index + 1] == str(value)
-    assert table["extract region"] == "reads region"
-    assert table["vcf clair3-onnx"] == "call clair3-onnx"
+    _check_command_name_crosswalk(text, _cli_parser_pair[0])
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("`reads region` | Original", "`reads extract` | Original"),
+        ("`call clair3-onnx` | Original", "`call small --caller clair3` | Original"),
+        ("`reads convert --to cram`", "`reads convert --to bam`"),
+        ("data remove aadr`", "data remove missing-dataset`"),
+        ("`ref list; ref get; ref remove`", "`ref list; ref get; retired remove`"),
+        ("`microarray compare` | `microarray compare`", "`vcf sort` | `vcf sort`"),
+        (
+            "`raw compare` | `consensus compare` | Later",
+            "`raw compare` | `consensus compare` | Original",
+        ),
+        (
+            "[0.15.0](release-notes/v0.15.0.md#changed)",
+            "[0.15.0](release-notes/missing.md)",
+        ),
+    ],
+)
+def test_command_name_crosswalk_rejects_drift(
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+    before: str,
+    after: str,
+) -> None:
+    text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
+    assert before in text
+    with pytest.raises(AssertionError):
+        _check_command_name_crosswalk(
+            text.replace(before, after, 1), _cli_parser_pair[0]
+        )
 
 
 @pytest.mark.parametrize(

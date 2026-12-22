@@ -4,8 +4,8 @@ This is the complete historical crosswalk for the 181 commands in
 [#2181 (task-based command organisation)](https://github.com/WGSExtract/wgsextract-cli/issues/2181),
 plus commands added or reconciled during implementation. It records **shipped
 names**, not the original proposal. Unchanged commands are included so that
-no original entry is omitted. Alternatives separated by semicolons are distinct
-resource actions, not aliases; replace placeholders with your own values.
+no original entry is omitted. Alternatives separated by semicolons select
+different actions or inputs, not aliases; replace placeholders with your own values.
 
 Only current names are accepted by the CLI and public Python/HTTP APIs. There
 are no retired-name aliases or read-time fallbacks. Existing saved results and
@@ -77,202 +77,203 @@ the invocations below or the public API.
 
 ## Original 181 commands
 
-| Old command | Current invocation | Notes |
-| --- | --- | --- |
-| `info` | `inspect` | Input format is detected by inspect. |
-| `info calculate-coverage` | `qc coverage` |  |
-| `info coverage-sample` | `qc coverage --quick` |  |
-| `info gene` | `lookup gene` |  |
-| `info chip` | `microarray identify` |  |
-| `microarray` | `microarray make` |  |
-| `microarray compare` | `microarray compare` | Unchanged. |
-| `microarray merge` | `microarray merge` | Unchanged. |
-| `microarray liftover` | `microarray liftover` | Unchanged. |
-| `lineage y-haplogroup` | `lineage y` |  |
-| `lineage y-str` | `lineage y-str` | Unchanged. |
-| `lineage mt-haplogroup` | `lineage mt` |  |
-| `extract mito-fasta` | `consensus mt` |  |
-| `extract mito-vcf` | `call mt` |  |
-| `extract mt-bam` | `reads extract --region mt` |  |
-| `extract ydna-bam` | `reads extract --region y` |  |
-| `extract ydna-vcf` | `call y` |  |
-| `extract y-mt-extract` | `reads extract --region ymt` |  |
-| `extract unmapped` | `reads extract --region unmapped` |  |
-| `extract custom` | `reads extract --region LOCUS / --gene GENE / --literal-region LOCUS` | Choose the selector matching the input; literal regions bypass gene lookup. |
-| `extract region` | `reads region` | Later approved destination, not the original proposed split; retains the regional workflow. |
-| `realign` | `reads realign` |  |
-| `align` | `reads align` |  |
-| `vcf snp` | `call small --caller bcftools --variants snp` |  |
-| `vcf indel` | `call small --caller bcftools --variants indel` |  |
-| `vcf call` | `call all` |  |
-| `vcf annotate` | `annotate custom` |  |
-| `vcf filter` | `vcf filter` | Unchanged. |
-| `vcf table` | `vcf export` |  |
-| `vcf prepare` | `vcf repair` |  |
-| `vcf compare` | `vcf compare` | Unchanged. |
-| `vcf clinvar` | `annotate clinvar` |  |
-| `vcf revel` | `annotate revel` |  |
-| `vcf gnomad` | `annotate gnomad` |  |
-| `vcf sv-freq` | `annotate gnomad-sv` |  |
-| `vcf pharmgkb` | `annotate pharmgkb` |  |
-| `vcf regulatory` | `annotate regulatory` |  |
-| `vcf gtex` | `annotate gtex` |  |
-| `vcf info` | `inspect` | Input format is detected by inspect. |
-| `vcf index` | `vcf index` | Unchanged. |
-| `vcf unindex` | `vcf unindex` | Unchanged. |
-| `vcf bgzf` | `vcf compress` |  |
-| `vcf gvcf-to-vcf` | `vcf convert --to vcf` |  |
-| `vcf merge` | `vcf merge` | Unchanged. |
-| `vcf variantqc` | `qc vcf --engine variantqc` |  |
-| `vcf granite-qc` | `qc vcf --engine granite` |  |
-| `vep download` | `data get vep` |  |
-| `vep verify` | `data check vep` |  |
-| `vep delete` | `data remove vep` |  |
-| `vep run` | `annotate vep` |  |
-| `report` | `report make` |  |
-| `ref aadr` | `data get aadr; data check aadr; data remove aadr` | Use the resource verb for the former download/check/delete action. |
-| `ref ybrowse` | `data get ybrowse; data check ybrowse; data remove ybrowse` | Use the resource verb for the former download/check/delete action. |
-| `ref somalier` | `data get somalier; data check somalier; data remove somalier` | Use the resource verb for the former download/check/delete action. |
-| `ref ancestry` | `data get ancestry; data check ancestry; data remove ancestry` | Use the resource verb for the former download/check/delete action. |
-| `ref gnomad-sv` | `data get gnomad-sv; data check gnomad-sv; data remove gnomad-sv` | Use the resource verb for the former download/check/delete action. |
-| `ref imputation` | `data get imputation; data check imputation; data remove imputation` | Use the resource verb for the former download/check/delete action. |
-| `ref download` | `ref get --url URL` |  |
-| `ref index` | `ref index` | Unchanged. |
-| `ref clair3-onnx` | `tools model clair3-onnx` |  |
-| `ref dense-sa` | `ref index --dense-sa` |  |
-| `ref count-ns` | `ref check --count-ns` |  |
-| `ref verify` | `ref check` |  |
-| `ref library` | `ref list; ref get; ref remove` | Choose the verb matching the former list/get/delete action. |
-| `ref status` | `ref status` | Unchanged. |
-| `ref recheck` | `data recheck` | Rechecks annotation and analysis datasets. |
-| `ref test-genome` | `library examples --test-genome` |  |
-| `ref needs` | `tools needs` |  |
-| `ref gene-map` | `data get gene-map; data check gene-map; data remove gene-map` | Use the resource verb for the former download/check/delete action. |
-| `ref cytobands` | `data get cytobands; data check cytobands; data remove cytobands` | Use the resource verb for the former download/check/delete action. |
-| `ref regulatory` | `data get regulatory; data check regulatory; data remove regulatory` | Use the resource verb for the former download/check/delete action. |
-| `ref gtex` | `data get gtex; data check gtex` | Use the resource verb for the former download/check/delete action. |
-| `ref clinvar` | `data get clinvar; data check clinvar; data remove clinvar` | Use the resource verb for the former download/check/delete action. |
-| `ref dbsnp` | `data get dbsnp; data check dbsnp; data remove dbsnp` | Use the resource verb for the former download/check/delete action. |
-| `ref revel` | `data get revel; data check revel; data remove revel` | Use the resource verb for the former download/check/delete action. |
-| `ref phylop` | `data get phylop; data check phylop; data remove phylop` | Use the resource verb for the former download/check/delete action. |
-| `ref gnomad` | `data get gnomad; data check gnomad; data remove gnomad` | Use the resource verb for the former download/check/delete action. |
-| `ref spliceai` | `data get spliceai; data check spliceai; data remove spliceai` | Use the resource verb for the former download/check/delete action. |
-| `ref alphamissense` | `data get alphamissense; data check alphamissense; data remove alphamissense` | Use the resource verb for the former download/check/delete action. |
-| `ref pharmgkb` | `data get pharmgkb; data check pharmgkb; data remove pharmgkb` | Use the resource verb for the former download/check/delete action. |
-| `ref cadd` | `data get cadd; data check cadd; data remove cadd` | Use the resource verb for the former download/check/delete action. |
-| `ref gerp` | `data get gerp; data check gerp; data remove gerp` | Use the resource verb for the former download/check/delete action. |
-| `ref bootstrap` | `data get bootstrap` | Use the resource verb for the former download/check/delete action. |
-| `ref acmg-data` | `data get acmg-data; data check acmg-data; data remove acmg-data` | Use the resource verb for the former download/check/delete action. |
-| `ref microarray-targets` | `data check microarray-targets; data remove microarray-targets` | Use the resource verb for the former download/check/delete action. |
-| `deps check` | `tools check` |  |
-| `deps list` | `tools list` |  |
-| `deps ready` | `tools ready` |  |
-| `deps install` | `tools install` |  |
-| `deps uninstall` | `tools remove` |  |
-| `example-genome list` | `library examples` |  |
-| `example-genome download` | `library examples --download` |  |
-| `mygenomes list` | `library list` |  |
-| `mygenomes show` | `library show` |  |
-| `mygenomes scan` | `library scan` |  |
-| `mygenomes import` | `library import` |  |
-| `mygenomes add` | `library add` |  |
-| `mygenomes remove` | `library remove` |  |
-| `mygenomes set` | `library set` |  |
-| `sample show` | `library facts` |  |
-| `sample set` | `library facts set` |  |
-| `sample unset` | `library facts unset` |  |
-| `config` | `config` | Unchanged. |
-| `report-issue` | `report-issue` | Unchanged. |
-| `help` | `help` | Unchanged. |
-| `lineage y-private` | `lineage y-private` | Unchanged. |
-| `extract bam-subset` | `reads subset` |  |
-| `vcf callability` | `health callability` |  |
-| `vcf to-fasta` | `consensus apply` |  |
-| `vcf trio` | `vcf trio` | Unchanged. |
-| `vcf cnv` | `call cnv` |  |
-| `vcf sv` | `call sv` |  |
-| `vcf freebayes` | `call small --caller freebayes` |  |
-| `vcf gatk` | `call small --caller gatk` |  |
-| `vcf deepvariant` | `call small --caller deepvariant` |  |
-| `vcf clair3` | `call small --caller clair3` |  |
-| `vcf clair3-onnx` | `call clair3-onnx` | Later approved standalone ONNX workflow, not a call small caller or a dev command. |
-| `vcf phase` | `call phase` |  |
-| `vcf impute` | `call impute` |  |
-| `vcf phylop` | `annotate phylop` |  |
-| `vcf cadd` | `annotate cadd` |  |
-| `vcf gerp` | `annotate gerp` |  |
-| `vcf spliceai` | `annotate spliceai` |  |
-| `vcf alphamissense` | `annotate alphamissense` |  |
-| `vcf acmg` | `health acmg` |  |
-| `vcf pharmcat` | `health pgx` |  |
-| `vcf chain-annotate` | `annotate chain` |  |
-| `bam sort` | `reads sort` |  |
-| `bam index` | `reads index` |  |
-| `bam unindex` | `reads unindex` |  |
-| `bam unsort` | `reads unsort` |  |
-| `bam to-cram` | `reads convert --to cram` |  |
-| `bam to-bam` | `reads convert --to bam` |  |
-| `bam unalign` | `reads convert --to fastq` |  |
-| `bam identify` | `inspect build` |  |
-| `bam merge` | `reads merge` |  |
-| `bam to-ubam` | `reads convert --to ubam` |  |
-| `qc fastp` | `qc fastp` | Unchanged. |
-| `qc fastqc` | `qc fastqc` | Unchanged. |
-| `qc multiqc` | `qc multiqc` | Unchanged. |
-| `qc multiqc-metrics` | `qc multiqc --metrics-only` |  |
-| `qc vcf` | `qc vcf` | Unchanged. |
-| `qc relate` | `ancestry relate` |  |
-| `qc ancestry` | `ancestry admixture` |  |
-| `qc contamination` | `qc contamination` | Unchanged. |
-| `qc roh` | `ancestry roh` |  |
-| `qc fake-data` | `dev fake-data` |  |
-| `fastq info` | `inspect` | Input format is detected by inspect. |
-| `fastq archive` | `reads archive` |  |
-| `fastq restore` | `reads restore` |  |
-| `fastq merge` | `reads merge` |  |
-| `fastq split` | `reads split` |  |
-| `raw to-fasta` | `consensus cfasta` |  |
-| `raw from-fasta` | `consensus to-gvcf` |  |
-| `cohort summarize` | `cohort summarize` | Unchanged. |
-| `cohort export-beacon` | `cohort export-beacon` | Unchanged. |
-| `cohort export-burden` | `cohort export-burden` | Unchanged. |
-| `repair ftdna-bam` | `reads repair` |  |
-| `repair ftdna-vcf` | `vcf repair --source ftdna` |  |
-| `analyze comprehensive` | `workflow run` |  |
-| `analyze batch-gen` | `workflow batch` |  |
-| `typing cyp2d6` | `health cyp2d6` |  |
-| `typing hla` | `health hla` |  |
-| `typing paraphase` | `health paralogs` |  |
-| `typing smn` | `health smn` |  |
-| `typing str` | `health repeats` |  |
-| `typing target-cnv` | `health target-cnv` |  |
-| `methylation pileup` | `methylation pileup` | Unchanged. |
-| `methylation regions` | `methylation regions` | Unchanged. |
-| `basecall` | `reads basecall` |  |
-| `panel bed` | `health panel bed` |  |
-| `panel check` | `health panel check` |  |
-| `panel audit` | `health panel audit` |  |
-| `pet-align` | `reads align --species cat/dog` |  |
-| `sign create` | `sign create` | Unchanged. |
-| `sign verify` | `sign verify` | Unchanged. |
-| `score pgs` | `health pgs` |  |
-| `lookup` | `lookup variant` |  |
-| `report-delta` | `report diff` |  |
-| `benchmark` | `dev benchmark` |  |
-| `serve` | `serve` | Unchanged. |
+The **Origin** column distinguishes the original 181 entries from the 11 later
+saved-name mappings. Every changed row links its phase notes. Phase notes are
+historical: this table resolves intermediate names to the current invocation.
+Tests compare every row and selector with the migration table and live CLI
+catalog; they also check every alternative, not only the default action.
 
-## Later commands and saved-name mappings
-
-| Old command | Current invocation | Notes |
-| --- | --- | --- |
-| `consensus dfasta` | `consensus cfasta` |  |
-| `extract hirisplex-s` | `report hirisplex-s` |  |
-| `mygenomes migrate` | `library migrate` |  |
-| `raw compare` | `consensus compare` |  |
-| `raw info` | `inspect` | Input format is detected by inspect. |
-| `raw phase` | `consensus phase` |  |
-| `ref haplogrep` | `data get haplogrep; data check haplogrep; data remove haplogrep` | Use the resource verb for the former download/check/delete action. |
-| `ref library-delete` | `ref remove` |  |
-| `ref library-list` | `ref list` |  |
-| `ref yleaf` | `data get yleaf; data check yleaf; data remove yleaf` | Use the resource verb for the former download/check/delete action. |
-| `sample detect-sex` | `library facts detect-sex` |  |
+| Old command | Current invocation | Origin | Shipped phase | Notes |
+| --- | --- | --- | --- | --- |
+| `info` | `inspect` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Input format is detected by inspect. |
+| `info calculate-coverage` | `qc coverage` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `info coverage-sample` | `qc coverage --quick` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `info gene` | `lookup gene` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `info chip` | `microarray identify` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `microarray` | `microarray make` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `microarray compare` | `microarray compare` | Original | Unchanged | Unchanged. |
+| `microarray merge` | `microarray merge` | Original | Unchanged | Unchanged. |
+| `microarray liftover` | `microarray liftover` | Original | Unchanged | Unchanged. |
+| `lineage y-haplogroup` | `lineage y` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `lineage y-str` | `lineage y-str` | Original | Unchanged | Unchanged. |
+| `lineage mt-haplogroup` | `lineage mt` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `extract mito-fasta` | `consensus mt` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `extract mito-vcf` | `call mt` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `extract mt-bam` | `reads extract --region mt` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `extract ydna-bam` | `reads extract --region y` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `extract ydna-vcf` | `call y` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `extract y-mt-extract` | `reads extract --region ymt` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `extract unmapped` | `reads extract --region unmapped` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `extract custom` | `reads extract --region LOCUS; reads extract --gene GENE; reads extract --literal-region LOCUS` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Choose the selector matching the input; literal regions bypass gene lookup. |
+| `extract region` | `reads region` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Later approved destination, not the original proposed split; retains the regional workflow. |
+| `realign` | `reads realign` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `align` | `reads align` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `vcf snp` | `call small --caller bcftools --variants snp` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf indel` | `call small --caller bcftools --variants indel` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf call` | `call all` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf annotate` | `annotate custom` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf filter` | `vcf filter` | Original | Unchanged | Unchanged. |
+| `vcf table` | `vcf export` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf prepare` | `vcf repair` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf compare` | `vcf compare` | Original | Unchanged | Unchanged. |
+| `vcf clinvar` | `annotate clinvar` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf revel` | `annotate revel` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf gnomad` | `annotate gnomad` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf sv-freq` | `annotate gnomad-sv` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf pharmgkb` | `annotate pharmgkb` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf regulatory` | `annotate regulatory` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf gtex` | `annotate gtex` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf info` | `inspect` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Input format is detected by inspect. |
+| `vcf index` | `vcf index` | Original | Unchanged | Unchanged. |
+| `vcf unindex` | `vcf unindex` | Original | Unchanged | Unchanged. |
+| `vcf bgzf` | `vcf compress` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf gvcf-to-vcf` | `vcf convert --to vcf` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf merge` | `vcf merge` | Original | Unchanged | Unchanged. |
+| `vcf variantqc` | `qc vcf --engine variantqc` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf granite-qc` | `qc vcf --engine granite` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vep download` | `data get vep` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `vep verify` | `data check vep` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `vep delete` | `data remove vep` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `vep run` | `annotate vep` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `report` | `report make` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref aadr` | `data get aadr; data check aadr; data remove aadr` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref ybrowse` | `data get ybrowse; data check ybrowse; data remove ybrowse` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref somalier` | `data get somalier; data check somalier; data remove somalier` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref ancestry` | `data get ancestry; data check ancestry; data remove ancestry` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gnomad-sv` | `data get gnomad-sv; data check gnomad-sv; data remove gnomad-sv` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref imputation` | `data get imputation; data check imputation; data remove imputation` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref download` | `ref get --url URL` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref index` | `ref index` | Original | Unchanged | Unchanged. |
+| `ref clair3-onnx` | `tools model clair3-onnx` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref dense-sa` | `ref index --dense-sa` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref count-ns` | `ref check --count-ns` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref verify` | `ref check` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref library` | `ref list; ref get; ref remove` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Choose the verb matching the former list/get/delete action. |
+| `ref status` | `ref status` | Original | Unchanged | Ordinary genome status is unchanged. Dataset verification uses `data check DATASET`; see the status-option reconciliation above. |
+| `ref recheck` | `data recheck` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Rechecks annotation and analysis datasets. |
+| `ref test-genome` | `library examples --test-genome` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref needs` | `tools needs` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref gene-map` | `data get gene-map; data check gene-map; data remove gene-map` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref cytobands` | `data get cytobands; data check cytobands; data remove cytobands` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref regulatory` | `data get regulatory; data check regulatory; data remove regulatory` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gtex` | `data get gtex; data check gtex` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref clinvar` | `data get clinvar; data check clinvar; data remove clinvar` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref dbsnp` | `data get dbsnp; data check dbsnp; data remove dbsnp` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref revel` | `data get revel; data check revel; data remove revel` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref phylop` | `data get phylop; data check phylop; data remove phylop` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gnomad` | `data get gnomad; data check gnomad; data remove gnomad` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref spliceai` | `data get spliceai; data check spliceai; data remove spliceai` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref alphamissense` | `data get alphamissense; data check alphamissense; data remove alphamissense` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref pharmgkb` | `data get pharmgkb; data check pharmgkb; data remove pharmgkb` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref cadd` | `data get cadd; data check cadd; data remove cadd` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gerp` | `data get gerp; data check gerp; data remove gerp` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref bootstrap` | `data get bootstrap` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref acmg-data` | `data get acmg-data; data check acmg-data; data remove acmg-data` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref microarray-targets` | `data check microarray-targets; data remove microarray-targets` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `deps check` | `tools check` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `deps list` | `tools list` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `deps ready` | `tools ready` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `deps install` | `tools install` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `deps uninstall` | `tools remove` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `example-genome list` | `library examples` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `example-genome download` | `library examples --download` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes list` | `library list` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes show` | `library show` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes scan` | `library scan` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes import` | `library import` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes add` | `library add` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes remove` | `library remove` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes set` | `library set` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `sample show` | `library facts` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `sample set` | `library facts set` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `sample unset` | `library facts unset` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `config` | `config` | Original | Unchanged | Unchanged. |
+| `report-issue` | `report-issue` | Original | Unchanged | Unchanged. |
+| `help` | `help` | Original | Unchanged | Unchanged. |
+| `lineage y-private` | `lineage y-private` | Original | Unchanged | Unchanged. |
+| `extract bam-subset` | `reads subset` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `vcf callability` | `health callability` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `vcf to-fasta` | `consensus apply` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf trio` | `vcf trio` | Original | Unchanged | Unchanged. |
+| `vcf cnv` | `call cnv` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf sv` | `call sv` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf freebayes` | `call small --caller freebayes` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf gatk` | `call small --caller gatk` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf deepvariant` | `call small --caller deepvariant` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf clair3` | `call small --caller clair3` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf clair3-onnx` | `call clair3-onnx` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Later approved standalone ONNX workflow, not a call small caller or a dev command. |
+| `vcf phase` | `call phase` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf impute` | `call impute` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf phylop` | `annotate phylop` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf cadd` | `annotate cadd` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf gerp` | `annotate gerp` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf spliceai` | `annotate spliceai` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf alphamissense` | `annotate alphamissense` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `vcf acmg` | `health acmg` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `vcf pharmcat` | `health pgx` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `vcf chain-annotate` | `annotate chain` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `bam sort` | `reads sort` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `bam index` | `reads index` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `bam unindex` | `reads unindex` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `bam unsort` | `reads unsort` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `bam to-cram` | `reads convert --to cram` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `bam to-bam` | `reads convert --to bam` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `bam unalign` | `reads convert --to fastq` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `bam identify` | `inspect build` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `bam merge` | `reads merge` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `bam to-ubam` | `reads convert --to ubam` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `qc fastp` | `qc fastp` | Original | Unchanged | Unchanged. |
+| `qc fastqc` | `qc fastqc` | Original | Unchanged | Unchanged. |
+| `qc multiqc` | `qc multiqc` | Original | Unchanged | Unchanged. |
+| `qc multiqc-metrics` | `qc multiqc --metrics-only` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `qc vcf` | `qc vcf` | Original | Unchanged | Unchanged. |
+| `qc relate` | `ancestry relate` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `qc ancestry` | `ancestry admixture` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `qc contamination` | `qc contamination` | Original | Unchanged | Unchanged. |
+| `qc roh` | `ancestry roh` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `qc fake-data` | `dev fake-data` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `fastq info` | `inspect` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Input format is detected by inspect. |
+| `fastq archive` | `reads archive` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `fastq restore` | `reads restore` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `fastq merge` | `reads merge` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `fastq split` | `reads split` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `raw to-fasta` | `consensus cfasta` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The intermediate name was consensus dfasta; the shipped name is consensus cfasta. |
+| `raw from-fasta` | `consensus to-gvcf` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `cohort summarize` | `cohort summarize` | Original | Unchanged | Unchanged. |
+| `cohort export-beacon` | `cohort export-beacon` | Original | Unchanged | Unchanged. |
+| `cohort export-burden` | `cohort export-burden` | Original | Unchanged | Unchanged. |
+| `repair ftdna-bam` | `reads repair` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `repair ftdna-vcf` | `vcf repair --source ftdna` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `analyze comprehensive` | `workflow run` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `analyze batch-gen` | `workflow batch` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `typing cyp2d6` | `health cyp2d6` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `typing hla` | `health hla` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `typing paraphase` | `health paralogs` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `typing smn` | `health smn` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `typing str` | `health repeats` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `typing target-cnv` | `health target-cnv` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `methylation pileup` | `methylation pileup` | Original | Unchanged | Unchanged. |
+| `methylation regions` | `methylation regions` | Original | Unchanged | Unchanged. |
+| `basecall` | `reads basecall` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `panel bed` | `health panel bed` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `panel check` | `health panel check` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `panel audit` | `health panel audit` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `pet-align` | `reads align --species cat; reads align --species dog` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `sign create` | `sign create` | Original | Unchanged | Unchanged. |
+| `sign verify` | `sign verify` | Original | Unchanged | Unchanged. |
+| `score pgs` | `health pgs` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
+| `lookup` | `lookup variant` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `report-delta` | `report diff` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `benchmark` | `dev benchmark` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `serve` | `serve` | Original | Unchanged | Unchanged. |
+| `consensus dfasta` | `consensus cfasta` | Later | [0.17.0](release-notes/v0.17.0.md#changed) | The intermediate name was consensus dfasta; the shipped name is consensus cfasta. |
+| `extract hirisplex-s` | `report hirisplex-s` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `mygenomes migrate` | `library migrate` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `raw compare` | `consensus compare` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `raw info` | `inspect` | Later | [0.17.0](release-notes/v0.17.0.md#changed) | Input format is detected by inspect. |
+| `raw phase` | `consensus phase` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref haplogrep` | `data get haplogrep; data check haplogrep; data remove haplogrep` | Later | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref library-delete` | `ref remove` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref library-list` | `ref list` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref yleaf` | `data get yleaf; data check yleaf; data remove yleaf` | Later | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `sample detect-sex` | `library facts detect-sex` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
