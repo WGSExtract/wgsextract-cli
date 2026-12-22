@@ -800,17 +800,20 @@ func (s *Server) close() error {
 	s.sessions.Close()
 	s.serverCancel()
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	managerCtx, cancelManagers := context.WithTimeout(context.Background(), 5*time.Second)
 	if s.mcpOwnedManager != nil {
-		_ = s.mcpOwnedManager.Close(shutdownCtx)
+		_ = s.mcpOwnedManager.Close(managerCtx)
 	}
 	for _, manager := range ownedNativeJobs {
-		_ = manager.Close(shutdownCtx)
+		_ = manager.Close(managerCtx)
 	}
+	cancelManagers()
 	if s.mcpTempDir != "" {
 		_ = os.RemoveAll(s.mcpTempDir)
 	}
+	// A moved workspace may need the full grace period to stop its workers.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	if jm := s.currentJobManager(); jm != nil {
 		_ = jm.Close(shutdownCtx)
 	}

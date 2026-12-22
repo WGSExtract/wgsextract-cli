@@ -13,9 +13,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func ownershipManager(t *testing.T, spawner jobs.WorkerSpawner) (*jobs.Manager, jobs.ManagerOptions) {
@@ -54,11 +56,16 @@ func assertStoreHeld(t *testing.T, opts jobs.ManagerOptions) {
 }
 
 func TestOwnedNativeManagerCloseCancelsOnceAndPreservesExternalManager(t *testing.T) {
+	if os.Getenv("WGSE_TEST_SHUTDOWN_CHILD") == "1" {
+		time.Sleep(time.Minute)
+		return
+	}
 	started := make(chan struct{})
 	var stopped atomic.Int32
 	owned, ownedOpts := ownershipManager(t, &serverFakeSpawner{handler: func(jobs.WorkerLaunchSpec) jobs.WorkerProcess {
 		return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, output io.Writer, cancel <-chan struct{}) int {
 			close(started)
+			// Ignore cooperative cancellation until the manager exhausts its grace.
 			<-cancel
 			stopped.Add(1)
 			fmt.Fprintln(output, `{"event":"result","result":{"status":"cancelled","exit_code":130}}`)
@@ -79,6 +86,19 @@ func TestOwnedNativeManagerCloseCancelsOnceAndPreservesExternalManager(t *testin
 	}
 	<-started
 	srv.UpdateNativeJobManager(external, false)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	processStopped := make(chan struct{})
+	child, err := srv.pm.Start(t.Context(), exe, []string{"-test.run=^" + t.Name() + "$"}, runner.RunOptions{
+		Env:          append(os.Environ(), "WGSE_TEST_SHUTDOWN_CHILD=1"),
+		OnTerminated: func() { close(processStopped) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Terminate(context.Background())
 	var wg sync.WaitGroup
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
@@ -90,6 +110,12 @@ func TestOwnedNativeManagerCloseCancelsOnceAndPreservesExternalManager(t *testin
 		}()
 	}
 	wg.Wait()
+	select {
+	case <-processStopped:
+	default:
+		t.Fatal("Close returned before confirming process termination")
+	}
+
 	if got := stopped.Load(); got != 1 {
 		t.Fatalf("worker stops = %d, want 1", got)
 	}
