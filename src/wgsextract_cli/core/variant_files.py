@@ -12,6 +12,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
+from wgsextract_cli.core.atomic_output import _pin_file
 from wgsextract_cli.core.chromosomes import (
     chromosome_aliases as chromosome_aliases,
 )
@@ -153,7 +154,10 @@ def ensure_vcf_indexed(vcf_path: PathInput, *, display_name: str | None = None) 
         raise MissingDependencyError("tabix dependency is required to index VCF files.")
     logging.info(LOG_MESSAGES["vcf_indexing"].format(path=display_name or vcf_path))
     try:
-        with tempfile.TemporaryDirectory(prefix=".wgse-", dir=vcf.parent) as stage:
+        with (
+            tempfile.TemporaryDirectory(prefix=".wgse-", dir=vcf.parent) as stage,
+            contextlib.ExitStack() as publication_pins,
+        ):
             staged_vcf = Path(stage, "input.vcf.gz")
             generation = _stage_vcf_for_indexing(vcf.resolve(strict=True), staged_vcf)
             tbi = append_suffix(staged_vcf, ".tbi")
@@ -176,7 +180,7 @@ def ensure_vcf_indexed(vcf_path: PathInput, *, display_name: str | None = None) 
                 )
             if file_generation(vcf) != generation:
                 raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
-            published: dict[Path, os.stat_result] = {}
+            published: dict[Path, tuple[os.stat_result, contextlib.ExitStack]] = {}
             if need_csi and all(index.suffix != ".csi" for index in destinations):
                 destinations.insert(0, append_suffix(vcf, ".csi"))
             try:
@@ -184,9 +188,11 @@ def ensure_vcf_indexed(vcf_path: PathInput, *, display_name: str | None = None) 
                     if index.suffix == ".tbi" and not tbi.exists():
                         index.unlink(missing_ok=True)
                     else:
-                        published[index] = _publish_vcf_index(
-                            csi if index.suffix == ".csi" else tbi, index, vcf
+                        pins = publication_pins.enter_context(contextlib.ExitStack())
+                        identity = _publish_vcf_index(
+                            csi if index.suffix == ".csi" else tbi, index, vcf, pins
                         )
+                        published[index] = (identity, pins)
             finally:
                 _check_published_indexes(vcf, generation, published)
     except MissingDependencyError:
@@ -222,7 +228,9 @@ def _stage_vcf_for_indexing(
     return file_generation(staged)
 
 
-def _publish_vcf_index(source: Path, destination: Path, vcf: Path) -> os.stat_result:
+def _publish_vcf_index(
+    source: Path, destination: Path, vcf: Path, pins: contextlib.ExitStack
+) -> os.stat_result:
     # Keep the staged index available for the other name of the same format.
     duplicate = source.with_name("publish")
     shutil.copy2(source, duplicate)
@@ -233,24 +241,28 @@ def _publish_vcf_index(source: Path, destination: Path, vcf: Path) -> os.stat_re
         apply_source_read_mode(duplicate, vcf)
     else:
         duplicate.chmod(stat.S_IMODE(previous_mode))
-    identity = duplicate.stat()
+    stream = _pin_file(duplicate, pins)
+    assert stream is not None
     duplicate.replace(destination)
-    return identity
+    # Read the pinned file, not a name another writer may already have replaced.
+    # FAT/exFAT can change its directory-entry file ID during the rename.
+    return os.fstat(stream.fileno())
 
 
 def _check_published_indexes(
     vcf: Path,
     generation: tuple[int, int, int, int, int],
-    published: Mapping[Path, os.stat_result],
+    published: Mapping[Path, tuple[os.stat_result, contextlib.ExitStack]],
 ) -> None:
     with contextlib.suppress(FileNotFoundError):
         if file_generation(vcf) == generation:
             return
     # A replacement can retain an older mtime, so the next run must not
     # treat any index we just published as current.
-    for index, identity in published.items():
+    for index, (identity, pins) in published.items():
         with contextlib.suppress(FileNotFoundError):
             if os.path.samestat(index.stat(), identity):
+                pins.close()
                 index.unlink()
     raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
 
