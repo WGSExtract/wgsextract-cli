@@ -306,6 +306,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
 def test_issue1403_realign_respects_windows_cuda_policy_on_resume(
     tmp_path, monkeypatch, ram, _bwa_baselines, streaming, cuda, hardware_supported
 ):
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     monkeypatch.setattr(
         native_aligners,
         "platform",
