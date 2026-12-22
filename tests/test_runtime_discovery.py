@@ -49,3 +49,12 @@ def test_runtime_discovery_tries_later_path_entry(monkeypatch, tmp_path: Path):
     good = python_tool(tmp_path / "good", "python", "raise SystemExit(0)\n")
     monkeypatch.setenv("PATH", os.pathsep.join((str(bad.parent), str(good.parent))))
     assert find_runtime(good.name) == str(good)
+
+
+def test_runtime_discovery_keeps_relative_path_entries(monkeypatch, tmp_path: Path):
+    tool = python_tool(tmp_path / "bin", "python", "raise SystemExit(0)\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    found = find_runtime("python")
+    assert found is not None
+    assert Path(found) == tool

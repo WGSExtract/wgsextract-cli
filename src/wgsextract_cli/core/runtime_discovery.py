@@ -38,12 +38,15 @@ def _starts(
 def find_runtime(*names: str) -> str | None:
     """Return the first candidate that starts; cache checks for at most a minute."""
     for name in names:
-        for directory in os.get_exec_path():
-            if not Path(directory).is_absolute():
+        candidates = [shutil.which(name)]
+        candidates.extend(
+            shutil.which(str(Path(directory).absolute() / name))
+            for directory in os.get_exec_path()
+        )
+        for found in candidates:
+            if found is None:
                 continue
-            candidate = shutil.which(str(Path(directory) / name))
-            if candidate is None:
-                continue
+            candidate = str(Path(found).absolute())
             try:
                 info = Path(candidate).stat()
             except OSError:
