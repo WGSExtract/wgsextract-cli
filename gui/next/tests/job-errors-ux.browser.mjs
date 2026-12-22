@@ -3,10 +3,15 @@ import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
-async function openBrowser(t) {
+async function openBrowser(t, deviceScaleFactor = 1) {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light", locale: "en-US" });
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor,
+    colorScheme: "light",
+    locale: "en-US",
+  });
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-token";
     Object.defineProperty(globalThis.navigator, "clipboard", {
@@ -149,90 +154,101 @@ test(
   }
 );
 
-for (const status of ["failed", "interrupted"]) {
-  test(`JobCard uses one keyboard log disclosure and Copy error & log (${status})`, { timeout: 45_000 }, async (t) => {
-    const { page, url } = await openBrowser(t);
-    const command = "wgsextract reads index --input /allowed/sample.bam";
-    const failedJob = {
-      id: "card-fail",
-      op: "reads/index",
-      status,
-      created: "2026-12-15T01:00:00Z",
-      finished: "2026-12-15T01:01:00Z",
-      output_count: 0,
-      invocation: { shell: "posix", command, argv: ["wgsextract", "reads", "index"] },
-      error: { code: "usage", message: "Missing required parameter(s): input." },
-    };
-    await page.route("**/api/next/settings", (route) =>
-      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
-    );
-    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
-    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
-      route.fulfill({ json: { jobs: [failedJob] } })
-    );
-    await page.route("**/api/next/jobs/card-fail?connect=1", (route) => route.fulfill({ json: failedJob }));
-    await page.route("**/api/next/jobs/card-fail/log", (route) =>
-      route.fulfill({
-        body: "Traceback (most recent call last):\nRequestError: Missing required parameter(s): input.\n",
-      })
-    );
+for (const deviceScaleFactor of [1, 2]) {
+  for (const status of ["failed", "interrupted"]) {
+    test(
+      `JobCard uses one keyboard log disclosure and Copy error & log (${status}, scale ${deviceScaleFactor})`,
+      { timeout: 45_000 },
+      async (t) => {
+        const { page, url } = await openBrowser(t, deviceScaleFactor);
+        const command = "wgsextract reads index --input /allowed/sample.bam";
+        const failedJob = {
+          id: "card-fail",
+          op: "reads/index",
+          status,
+          created: "2026-12-15T01:00:00Z",
+          finished: "2026-12-15T01:01:00Z",
+          output_count: 0,
+          invocation: { shell: "posix", command, argv: ["wgsextract", "reads", "index"] },
+          error: { code: "usage", message: "Missing required parameter(s): input." },
+        };
+        await page.route("**/api/next/settings", (route) =>
+          route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+        );
+        await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+        await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+          route.fulfill({ json: { jobs: [failedJob] } })
+        );
+        await page.route("**/api/next/jobs/card-fail?connect=1", (route) => route.fulfill({ json: failedJob }));
+        await page.route("**/api/next/jobs/card-fail/log", (route) =>
+          route.fulfill({
+            body: "Traceback (most recent call last):\nRequestError: Missing required parameter(s): input.\n",
+          })
+        );
 
-    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
-    const card = page.getByRole("region", { name: "Needs you" }).getByRole("article");
-    assert.equal(await card.getByRole("region", { name: "Job output" }).count(), 0);
+        await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+        const card = page.getByRole("region", { name: "Needs you" }).getByRole("article");
+        assert.equal(await card.getByRole("region", { name: "Job output" }).count(), 0);
 
-    // #2907 D1: the native disclosure replaces both duplicate toggle buttons.
-    const log = card.locator("details.job-log");
-    const summary = log.locator("summary");
-    await summary.waitFor();
-    assert.equal(await summary.count(), 1);
-    assert.equal(await summary.innerText(), "Log");
-    assert.equal(await card.getByRole("button", { name: /^(View|Hide) log$/ }).count(), 0);
-    // #2907 D1: opening the log must reveal it inside a short scroll container.
-    await card.evaluate((element) => {
-      element.style.height = "320px";
-      element.style.overflowY = "auto";
-    });
-    await log.evaluate((element) => {
-      element.parentElement.style.marginTop = "400px";
-      element.style.height = "180px";
-      element.style.overflowY = "auto";
-    });
-    await summary.evaluate((element) => {
-      element.focus({ preventScroll: true });
-      const card = element.closest("article");
-      card.scrollTop += element.getBoundingClientRect().top - card.getBoundingClientRect().top - 250;
-    });
-    const scrollBeforeOpen = await card.evaluate((element) => element.scrollTop);
-    await page.keyboard.press("Enter");
-    await card.locator("details.job-log[open]").waitFor();
-    await card
-      .getByRole("region", { name: "Job output" })
-      .getByText(/RequestError: Missing required parameter/)
-      .waitFor(); // locator-guard: dynamic — mocked log line
-    assert.equal(await card.getByLabel("Recorded command").textContent(), command);
-    await page.waitForFunction(
-      ({ element, before }) => {
-        const card = element.closest("article");
-        const bounds = card.getBoundingClientRect();
-        const logBounds = element.getBoundingClientRect();
-        return card.scrollTop > before && logBounds.top >= bounds.top && logBounds.bottom <= bounds.bottom;
-      },
-      { element: await log.elementHandle(), before: scrollBeforeOpen }
+        // #2907 D1: the native disclosure replaces both duplicate toggle buttons.
+        const log = card.locator("details.job-log");
+        const summary = log.locator("summary");
+        await summary.waitFor();
+        assert.equal(await summary.count(), 1);
+        assert.equal(await summary.innerText(), "Log");
+        assert.equal(await card.getByRole("button", { name: /^(View|Hide) log$/ }).count(), 0);
+        // #2907 D1: opening the log must reveal it inside a short scroll container.
+        await card.evaluate((element) => {
+          element.style.height = "320px";
+          element.style.overflowY = "auto";
+        });
+        await log.evaluate((element) => {
+          element.parentElement.style.marginTop = "400px";
+          element.style.height = "180px";
+          element.style.overflowY = "auto";
+          // Chromium rounds scrollTop to CSS pixels. Align the synthetic log offset
+          // within the card so full containment is attainable with any font metrics.
+          const card = element.closest("article");
+          const offset = element.getBoundingClientRect().top - card.getBoundingClientRect().top;
+          element.parentElement.style.marginTop = `${400 + Math.ceil(offset) - offset}px`;
+        });
+        await summary.evaluate((element) => {
+          element.focus({ preventScroll: true });
+          const card = element.closest("article");
+          card.scrollTop += element.getBoundingClientRect().top - card.getBoundingClientRect().top - 250;
+        });
+        const scrollBeforeOpen = await card.evaluate((element) => element.scrollTop);
+        await page.keyboard.press("Enter");
+        await card.locator("details.job-log[open]").waitFor();
+        await card
+          .getByRole("region", { name: "Job output" })
+          .getByText(/RequestError: Missing required parameter/)
+          .waitFor(); // locator-guard: dynamic — mocked log line
+        assert.equal(await card.getByLabel("Recorded command").textContent(), command);
+        await page.waitForFunction(
+          ({ element, before }) => {
+            const card = element.closest("article");
+            const bounds = card.getBoundingClientRect();
+            const logBounds = element.getBoundingClientRect();
+            return card.scrollTop > before && logBounds.top >= bounds.top && logBounds.bottom <= bounds.bottom;
+          },
+          { element: await log.elementHandle(), before: scrollBeforeOpen }
+        );
+
+        await card.getByRole("button", { name: "Copy error & log", exact: true }).click();
+        await card.getByText("Error and log copied.").waitFor();
+        const copied = await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard"));
+        assert.match(copied, /^Error: Missing required parameter\(s\): input\. \(usage\)/);
+        assert.match(copied, /Command: wgsextract reads index --input \/allowed\/sample\.bam/);
+        assert.match(copied, /Log:\nTraceback \(most recent call last\):/);
+        await summary.focus();
+        await page.keyboard.press("Space");
+        await card.locator("details.job-log:not([open])").waitFor();
+        assert.equal(await summary.evaluate((element) => element === globalThis.document.activeElement), true);
+        assert.equal(await card.getByRole("region", { name: "Job output" }).count(), 0);
+      }
     );
-
-    await card.getByRole("button", { name: "Copy error & log", exact: true }).click();
-    await card.getByText("Error and log copied.").waitFor();
-    const copied = await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard"));
-    assert.match(copied, /^Error: Missing required parameter\(s\): input\. \(usage\)/);
-    assert.match(copied, /Command: wgsextract reads index --input \/allowed\/sample\.bam/);
-    assert.match(copied, /Log:\nTraceback \(most recent call last\):/);
-    await summary.focus();
-    await page.keyboard.press("Space");
-    await card.locator("details.job-log:not([open])").waitFor();
-    assert.equal(await summary.evaluate((element) => element === globalThis.document.activeElement), true);
-    assert.equal(await card.getByRole("region", { name: "Job output" }).count(), 0);
-  });
+  }
 }
 
 test(

@@ -119,7 +119,10 @@ class RunLog:
     def metadata(
         self, args: argparse.Namespace, argv: Sequence[str], status: str
     ) -> dict[str, object]:
-        from wgsextract_cli.core.dependency_checks import get_tool_version
+        from wgsextract_cli.core.dependency_checks import (
+            get_tool_version,
+            reported_tool_version,
+        )
         from wgsextract_cli.core.tool_versions import tools_in_command
 
         tools: set[str] = set()
@@ -128,7 +131,7 @@ class RunLog:
         versions = {
             tool: platform.python_version()
             if tool.startswith("python")
-            else get_tool_version(tool)
+            else reported_tool_version(get_tool_version(tool))
             for tool in sorted(tools)
         }
         reference: dict[str, object] = {

@@ -651,6 +651,22 @@ def test_an_unknown_subcommand_without_a_close_match_lists_the_choices(capsys):
     assert "Choose from: filter, export, repair," in err
 
 
+def test_2973_dev_fake_data_help_explains_scaled_round_trip_limit(root):
+    text = " ".join(
+        cli_help.resolve_command(root, ["dev", "fake-data"]).format_help().split()
+    )
+
+    assert "Default scaled output has a repetitive reference:" in text
+    assert "MAPQ 0 and no variant calls." in text
+    assert "It is not suitable for validating an align-then-call round trip." in text
+    assert (
+        "tests.htslib_helpers.snp_sample (a unique 3 kb reference with exact SNP truth)"
+        in text
+    )
+    assert "extract FASTQ from its BAM before aligning." in text
+    assert "Keep caller filters unchanged." in text
+
+
 def test_vcf_help_marks_advanced_subcommands(root):
     vcf_text = cli_help.resolve_command(root, ["vcf"]).format_help()
     assert vcf_text.index("filter ") < vcf_text.index("trio")

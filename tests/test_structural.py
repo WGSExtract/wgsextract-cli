@@ -1200,6 +1200,9 @@ def test_pacbio_without_pbsv_or_sniffles_refuses(tmp_path, request, pacbio):
     assert failed.error.kind == "missing_dependency"
     assert "neither pbsv nor Sniffles is installed" in failed.error.message
     assert "pacbio Pixi environment" in failed.error.message
+    assert "Sniffles on Linux and macOS" in failed.error.message
+    assert "pbsv on Linux x64 only" in failed.error.message
+    assert "uses pbsv if present, otherwise Sniffles" in failed.error.message
     assert "--caller delly" in failed.error.message
     assert not failed.outputs
 

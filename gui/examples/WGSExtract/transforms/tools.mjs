@@ -605,7 +605,7 @@ function row(tool) {
             name: label,
             tool: tool.name,
             usedBy: (tool.used_by ?? []).join(","),
-            details: installed ? tool.version ?? "" : tool.note ?? "",
+            details: installed ? (["Unknown", "Available"].includes(tool.version) ? "" : tool.version ?? "") : tool.note ?? "",
             environment: source(tool),
             size: tool.download_size ?? "",
             environmentTools: (tool.environment_tools ?? []).join(", "),
