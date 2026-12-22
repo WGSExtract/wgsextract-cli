@@ -359,7 +359,8 @@ def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
         assert client.request("GET", route) == (200, {"kind": "offline"})
         status, retry = client.request("POST", f"{route}?offline=1")
         assert status == 202
-        _, refused = client.request("GET", f"/jobs/{retry['id']}?wait=20")
+        client.events(retry["id"])
+        _, refused = client.request("GET", f"/jobs/{retry['id']}")
         assert refused["status"] == "failed", refused
         assert (
             f"Make {reference.name} available on this device first."
@@ -380,7 +381,8 @@ def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
             "POST", f"{route}?offline=1&allow_online_only=1&online_only_digest={digest}"
         )
         assert status == 202
-        _, done = client.request("GET", f"/jobs/{approved['id']}?wait=20")
+        client.events(approved["id"])
+        _, done = client.request("GET", f"/jobs/{approved['id']}")
         assert done["status"] == "failed", done
         assert "pinned SHA-256" in done["result"]["error"]["message"]
         assert opened.read_text(encoding="utf-8").splitlines() == ["open"]

@@ -264,7 +264,8 @@ def test_hirisplex_guided_history_keeps_only_unambiguous_source_results(
         )
         assert status == 202, queued
         job_id = queued["id"]
-        status, result = http.request("GET", f"/jobs/{job_id}?wait=30")
+        http.events(job_id)
+        status, result = http.request("GET", f"/jobs/{job_id}")
         assert status == 200 and result["status"] == "succeeded", result
         assert result["result"]["metrics"]["vcf_multisample"] is joint
         assert "vcf_sample" not in result["result"]["metrics"]
