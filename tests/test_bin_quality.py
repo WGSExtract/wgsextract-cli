@@ -6,7 +6,9 @@ import hashlib
 import io
 import json
 import os
+import struct
 import subprocess
+import sys
 from array import array
 from pathlib import Path
 
@@ -520,6 +522,12 @@ def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_s
     source.write_bytes(_fastq())
     mate.write_bytes(_fastq(2))
     first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    import shutil
+
+    from wgsextract_cli.core import atomic_output
+
+    copies = []
+    monkeypatch.setattr(shutil, "copy2", lambda *args: copies.append(args))
     real_rename = os.rename
 
     def refused_link(src, dst):
@@ -531,6 +539,7 @@ def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_s
         return real_rename(src, dst)
 
     monkeypatch.setattr(os, "link", refused_link)
+    monkeypatch.setattr(atomic_output, "rename_noreplace", refused_link)
     monkeypatch.setattr(os, "rename", rename)
     result = api.reads.bin_quality(
         api.ReadsBinQualityParams(
@@ -548,6 +557,7 @@ def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_s
         assert gzip.decompress(second.read_bytes()).startswith(b"@same/2")
     assert not list(tmp_path.glob(".wgse_fastq_*"))
     assert not list(tmp_path.glob(".*.partial"))
+    assert copies == []
 
 
 def test_alignment_preflight_stops_reader_above_sample_cap(tmp_path):
@@ -606,33 +616,188 @@ time.sleep(60)
         assert sample.records == 10_000
 
 
-@pytest.mark.parametrize("tag_type", ["f", "B:f"])
-def test_float_aux_precision_loss_is_rejected(tmp_path, tag_type):
+def _bam_aux_bytes(path, ref):
+    """Decode CRAM to BAM, never SAM text, then slice raw BAM auxiliary data."""
+    raw = subprocess.check_output(
+        [
+            "samtools",
+            "view",
+            "--no-PG",
+            "-b",
+            "-T",
+            str(ref),
+            "--input-fmt-option",
+            "decode_md=0",
+            str(path),
+        ]
+    )
+    data = gzip.decompress(raw)
+    assert data[:4] == b"BAM\x01"
+    offset = 8 + struct.unpack_from("<i", data, 4)[0]
+    references = struct.unpack_from("<i", data, offset)[0]
+    offset += 4
+    for _ in range(references):
+        offset += 8 + struct.unpack_from("<i", data, offset)[0]
+    tags = []
+    while offset < len(data):
+        size = struct.unpack_from("<i", data, offset)[0]
+        record = data[offset + 4 : offset + 4 + size]
+        name_length = record[8]
+        cigar_count = struct.unpack_from("<H", record, 12)[0]
+        bases = struct.unpack_from("<i", record, 16)[0]
+        aux_start = 32 + name_length + 4 * cigar_count + (bases + 1) // 2 + bases
+        tags.append(record[aux_start:])
+        offset += 4 + size
+    return tags
+
+
+@pytest.mark.parametrize(
+    "fmt,version", [("bam", None), ("cram", "2.1"), ("cram", "3.0"), ("cram", "3.1")]
+)
+def test_float_aux_bytes_preserved(tmp_path, fmt, version):
     pysam = pytest.importorskip("pysam")
-    source, _ = _alignment(tmp_path, "bam", None)
-    tagged = tmp_path / "float.bam"
+    source, ref = _alignment(tmp_path, "bam", None)
+    tagged = tmp_path / f"float.{fmt}"
     with (
         pysam.AlignmentFile(source) as reader,
-        pysam.AlignmentFile(tagged, "wb", header=reader.header) as writer,
+        pysam.AlignmentFile(
+            tagged,
+            "wb" if fmt == "bam" else "wc",
+            header=reader.header,
+            reference_filename=str(ref),
+            format_options=(
+                [f"version={version}".encode(), b"store_md=1", b"store_nm=1"]
+                if version
+                else []
+            ),
+        ) as writer,
     ):
         for read in reader:
-            if tag_type == "f":
-                read.set_tag("XF", 0.123456789, value_type="f")
-            else:
-                read.set_tag("XF", array("f", [0.123456789]))
+            read.set_tag("de", 0.123456789, value_type="f")
+            read.set_tag("rq", 0.999876543, value_type="f")
+            read.set_tag("XF", array("f", [0.123456789, -0.987654321]))
             writer.write(read)
-    sam = subprocess.check_output(["samtools", "view", "--no-PG", "-h", str(tagged)])
-    roundtrip = tmp_path / "roundtrip.bam"
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=tagged, ref=ref))
+    output = Path(result.outputs[0].path)
+    assert _bam_aux_bytes(tagged, ref) == _bam_aux_bytes(output, ref)
+    with (
+        pysam.AlignmentFile(tagged, reference_filename=str(ref)) as before,
+        pysam.AlignmentFile(output, reference_filename=str(ref)) as after,
+    ):
+        old_header, new_header = before.header.to_dict(), after.header.to_dict()
+        assert new_header.pop("PG")[:-1] == old_header.pop("PG")
+        assert new_header == old_header
+        for old, new in zip(before, after, strict=True):
+            assert new.to_string().split("\t")[:10] == old.to_string().split("\t")[:10]
+            if old.query_qualities is not None:
+                assert list(new.query_qualities) == [
+                    q - 33
+                    for q in bin_qualities(
+                        old.query_sequence.encode(),
+                        bytes(q + 33 for q in old.query_qualities),
+                        quality_table("illumina8"),
+                    )
+                ]
+            else:
+                assert new.query_qualities is None
+    if version:
+        assert output.read_bytes()[:6] == tagged.read_bytes()[:6]
+
+
+@pytest.mark.parametrize(
+    "fmt,version", [("bam", None), ("cram", "2.1"), ("cram", "3.0"), ("cram", "3.1")]
+)
+@pytest.mark.parametrize("header", ["", "@HD\tVN:1.6\n@RG\tID:reads\n"])
+def test_unaligned_without_sq_float_aux_bytes_preserved(tmp_path, fmt, version, header):
+    pysam = pytest.importorskip("pysam")
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\n" + "A" * 100 + "\n")
+    pysam.faidx(str(ref))
+    source = tmp_path / f"unaligned.{fmt}"
+    with pysam.AlignmentFile(
+        source,
+        "wc" if version else "wb",
+        header=pysam.AlignmentHeader.from_text(header),
+        reference_filename=str(ref),
+        format_options=[f"version={version}".encode()] if version else [],
+    ) as writer:
+        read = pysam.AlignedSegment(writer.header)
+        read.query_name = "unaligned"
+        read.flag = 4
+        read.query_sequence = "ACGT" * 10 + "NN"
+        read.query_qualities = list(range(40)) + [0, 1]
+        read.set_tag("rq", 0.999876543, value_type="f")
+        read.set_tag("de", 0.123456789, value_type="f")
+        read.set_tag("XF", array("f", [0.123456789, -0.987654321]))
+        writer.write(read)
+    original = source.read_bytes()
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, ref=ref))
+    assert result.status == "ok"
+    output = Path(result.outputs[0].path)
+    assert _bam_aux_bytes(source, ref) == _bam_aux_bytes(output, ref)
+    with (
+        pysam.AlignmentFile(source, check_sq=False) as before,
+        pysam.AlignmentFile(output, check_sq=False) as after,
+    ):
+        assert before.references == after.references == ()
+        old_header, new_header = before.header.to_dict(), after.header.to_dict()
+        assert new_header.pop("PG")[-1]["ID"] == "wgsextract-bin-quality"
+        assert new_header == old_header
+        old, new = next(before), next(after)
+        assert new.to_string().split("\t")[:10] == old.to_string().split("\t")[:10]
+        assert list(new.query_qualities) == [
+            q - 33
+            for q in bin_qualities(
+                old.query_sequence.encode(),
+                bytes(q + 33 for q in old.query_qualities),
+                quality_table("illumina8"),
+            )
+        ]
+    assert source.read_bytes() == original
+    if version:
+        assert output.read_bytes()[:6] == source.read_bytes()[:6]
+
+
+def test_binary_reader_error_has_user_facing_advice(tmp_path, monkeypatch):
+    pysam = pytest.importorskip("pysam")
+    source = tmp_path / "float.bam"
     subprocess.run(
-        ["samtools", "view", "--no-PG", "-b", "-o", str(roundtrip), "-"],
-        input=sam,
+        ["samtools", "view", "--no-PG", "-b", "-o", str(source), "-"],
+        input=b"read\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\t!5?I\trq:f:0.999877\n",
         check=True,
     )
-    with pysam.AlignmentFile(tagged) as before, pysam.AlignmentFile(roundtrip) as after:
-        assert next(before).get_tag("XF") != next(after).get_tag("XF")
-    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=tagged), check=False)
+
+    def unreadable(*args, **kwargs):
+        raise ValueError(
+            "file has no sequences defined. Consider opening with check_sq=False"
+        )
+
+    monkeypatch.setattr(pysam, "AlignmentFile", unreadable)
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
     assert result.status == "failed"
-    assert "float" in result.error.message and "precision" in result.error.message
+    assert "Cannot open BAM/CRAM input" in result.error.message
+    assert "--ref" in result.error.message
+    assert "check_sq" not in result.error.message
+    assert not result.outputs
+    assert not list(tmp_path.rglob(".wgse_fastq_*"))
+
+
+@pytest.mark.parametrize(
+    "tag", [b"de:f:0.123457", b"rq:f:0.999877", b"XF:B:f,0.123457"]
+)
+def test_float_tags_without_pysam_refused(monkeypatch, tmp_path, tag):
+    line = b"read\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\t!5?I\t" + tag + b"\n"
+    source = tmp_path / "float.bam"
+    subprocess.run(
+        ["samtools", "view", "--no-PG", "-b", "-o", str(source), "-"],
+        input=line,
+        check=True,
+    )
+    monkeypatch.setitem(sys.modules, "pysam", None)
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
+    assert result.status == "failed"
+    assert "optional pysam" in result.error.message
+    assert "Windows" in result.error.message
     assert not result.outputs
 
 
@@ -699,7 +864,10 @@ def test_fastq_builtin_codec_fallback(tmp_path):
     assert output.read_bytes()[12:14] == b"BC"
 
 
-def test_float_tag_after_preflight_aborts_without_publishing(tmp_path):
+@pytest.mark.parametrize("available", [False, True])
+def test_float_tag_after_preflight_uses_binary_or_refuses(
+    tmp_path, monkeypatch, available
+):
     pysam = pytest.importorskip("pysam")
     source, _ = _alignment(tmp_path, "bam", None)
     late = tmp_path / "late-float.bam"
@@ -712,13 +880,84 @@ def test_float_tag_after_preflight_aborts_without_publishing(tmp_path):
             writer.write(read)
         read.set_tag("XF", 0.123456789, value_type="f")
         writer.write(read)
+    if not available:
+        monkeypatch.setitem(sys.modules, "pysam", None)
+    destination = tmp_path / "binned.bam"
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(input=late, output=destination), check=False
+    )
+    if available:
+        assert result.status == "ok"
+        with pysam.AlignmentFile(destination) as reader:
+            records = list(reader)
+            assert len(records) == 10_001
+            assert records[-1].get_tag("XF") == read.get_tag("XF")
+    else:
+        assert result.status == "failed"
+        assert "optional pysam" in result.error.message
+        assert not destination.exists()
+    assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+def test_late_float_refuses_restart_while_samtools_writer_lives(tmp_path, monkeypatch):
+    pysam = pytest.importorskip("pysam")
+    from wgsextract_cli.commands.reads import bin_quality
+
+    source, _ = _alignment(tmp_path, "bam", None)
+    late = tmp_path / "late-float.bam"
+    with (
+        pysam.AlignmentFile(source) as reader,
+        pysam.AlignmentFile(late, "wb", header=reader.header) as writer,
+    ):
+        read = next(reader)
+        for _ in range(10_000):
+            writer.write(read)
+        read.set_tag("rq", 0.999876543, value_type="f")
+        writer.write(read)
+
+    class StuckWriter:
+        pid = 12345
+
+        def __init__(self):
+            self.stdin = io.BytesIO()
+            self.killed = False
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout):
+            raise subprocess.TimeoutExpired("samtools", timeout)
+
+    stuck = StuckWriter()
+    real_popen = bin_quality.popen
+    real_alignment_file = pysam.AlignmentFile
+    binary_opens = []
+
+    def popen(command, **kwargs):
+        if command[-1] == "-" and "-b" in command:
+            return stuck
+        return real_popen(command, **kwargs)
+
+    def alignment_file(*args, **kwargs):
+        binary_opens.append(args)
+        return real_alignment_file(*args, **kwargs)
+
+    monkeypatch.setattr(bin_quality, "popen", popen)
+    monkeypatch.setattr(pysam, "AlignmentFile", alignment_file)
     destination = tmp_path / "binned.bam"
     result = api.reads.bin_quality(
         api.ReadsBinQualityParams(input=late, output=destination), check=False
     )
     assert result.status == "failed"
-    assert "precision" in result.error.message
+    assert "samtools writer did not exit" in result.error.message
+    assert "Cannot restart" in result.error.message
+    assert stuck.killed
+    assert binary_opens == []
     assert not destination.exists()
+    assert not result.outputs
     assert not list(tmp_path.glob(".wgse_fastq_*"))
 
 
@@ -997,9 +1236,10 @@ def test_bin_quality_import_without_pysam(target):
     assert completed.returncode == 0, completed.stderr
 
 
+@pytest.mark.parametrize("float_tags", [False, True])
 @pytest.mark.parametrize("base", ["A", "N"])
 @pytest.mark.parametrize("late", [False, True], ids=["preflight", "rewrite"])
-def test_one_base_q9_bam_round_trip_is_refused(tmp_path, base, late):
+def test_one_base_q9_bam_round_trip_is_refused(tmp_path, base, late, float_tags):
     pysam = pytest.importorskip("pysam")
     source, _ = _alignment(tmp_path, "bam", None)
     ambiguous = tmp_path / "q9.bam"
@@ -1008,6 +1248,8 @@ def test_one_base_q9_bam_round_trip_is_refused(tmp_path, base, late):
         pysam.AlignmentFile(ambiguous, "wb", header=reader.header) as writer,
     ):
         read = next(reader)
+        if float_tags:
+            read.set_tag("de", 0.123456789, value_type="f")
         for _ in range(10_000 if late else 1):
             writer.write(read)
         read.query_sequence = base
@@ -1167,3 +1409,212 @@ def test_alignment_refuses_dangling_destination_index(tmp_path):
     assert "index" in result.error.message
     assert index.is_symlink()
     assert not output.exists()
+
+
+def test_sam_alignment_rewrite_does_not_need_pysam(tmp_path, monkeypatch):
+    source, ref = _alignment(tmp_path, "bam", None)
+    monkeypatch.setitem(sys.modules, "pysam", None)
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source, ref=ref))
+    assert result.status == "ok"
+    assert Path(result.outputs[0].path).is_file()
+
+
+def test_move_publication_rollback_retains_replaced_first_mate(tmp_path, monkeypatch):
+    from wgsextract_cli.core import atomic_output
+
+    source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    source.write_bytes(_fastq())
+    mate.write_bytes(_fastq(2))
+    first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    native = atomic_output.rename_noreplace
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"another publisher")
+    rejected = False
+
+    def fail_second(src, dst):
+        nonlocal rejected
+        if Path(dst) == second:
+            assert first.is_file()
+            try:
+                os.replace(replacement, first)
+            except OSError as error:
+                # Windows can rename a delete-shared source but reject replacing
+                # an open destination. Rollback still owns the first mate then.
+                assert sys.platform == "win32" and error.winerror in (5, 32, 33)
+                rejected = True
+            raise OSError("second publication failed")
+        native(src, dst)
+
+    monkeypatch.setattr(atomic_output, "rename_noreplace", fail_second)
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(
+            input=source, input_r2=mate, output=first, output_r2=second
+        ),
+        check=False,
+    )
+    assert result.error and result.error.code == "fastq_publication_failed"
+    assert "second publication failed" in result.error.message
+    if rejected:
+        assert not first.exists()
+        assert replacement.read_bytes() == b"another publisher"
+    else:
+        assert first.read_bytes() == b"another publisher"
+        assert not replacement.exists()
+    assert not second.exists()
+    assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        "after-rename",
+        pytest.param(
+            "unlink-recreate",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason="Windows may keep an unlinked, pinned name delete-pending; "
+                "covered by test_windows_publication_recreate_is_safe",
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("fallback", [False, True])
+def test_move_publication_rollback_preserves_other_writer(
+    tmp_path, monkeypatch, window, fallback
+):
+    """Observe pin ownership: inode reuse itself depends on the filesystem."""
+    from wgsextract_cli.core import atomic_output
+
+    handles = []
+    fdopen = os.fdopen
+
+    def observe_handle(*args, **kwargs):
+        handle = fdopen(*args, **kwargs)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(os, "fdopen", observe_handle)
+    pinned = []
+    rejected = []
+
+    source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    source.write_bytes(_fastq())
+    mate.write_bytes(_fastq(2))
+    first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    native = os.rename if fallback else atomic_output.rename_noreplace
+
+    def publish(src, dst):
+        if Path(dst) == second:
+            if window == "unlink-recreate":
+                identity = first.stat()
+                pinned.append(
+                    any(
+                        not handle.closed
+                        and os.path.samestat(os.fstat(handle.fileno()), identity)
+                        for handle in handles
+                    )
+                )
+                # Real filesystem operations, without relying on inode reuse.
+                first.unlink()
+                first.write_bytes(b"another publisher")
+            raise OSError("second publication failed")
+        native(src, dst)
+        if Path(dst) == first and window == "after-rename":
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(b"another publisher")
+            try:
+                os.replace(replacement, first)
+            except OSError as error:
+                assert sys.platform == "win32"
+                assert isinstance(error, PermissionError) or error.winerror in (32, 33)
+                rejected.append(True)
+            else:
+                rejected.append(False)
+
+    if fallback:
+
+        def unsupported(src, dst):
+            raise OSError(errno.ENOTSUP, "exclusive rename unsupported")
+
+        monkeypatch.setattr(atomic_output, "rename_noreplace", unsupported)
+        monkeypatch.setattr(os, "rename", publish)
+    else:
+        monkeypatch.setattr(atomic_output, "rename_noreplace", publish)
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(
+            input=source, input_r2=mate, output=first, output_r2=second
+        ),
+        check=False,
+    )
+    assert result.error and result.error.code == "fastq_publication_failed"
+    assert "second publication failed" in result.error.message
+    if window == "unlink-recreate":
+        assert pinned == [True], "published inode must remain pinned until rollback"
+    assert all(handle.closed for handle in handles)
+    if window == "after-rename":
+        assert len(rejected) == 1
+    if rejected == [True]:
+        assert not first.exists()
+    else:
+        assert first.read_bytes() == b"another publisher"
+    assert not second.exists()
+    assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+@pytest.mark.parametrize("fail_second", [False, True])
+def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
+    from wgsextract_cli.commands.reads import fastq
+    from wgsextract_cli.core import atomic_output
+
+    source, mate = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    source.write_bytes(_fastq())
+    mate.write_bytes(_fastq(2))
+    first, second = tmp_path / "one.fastq.gz", tmp_path / "two.fastq.gz"
+    native, fdopen, unlink = atomic_output.rename_noreplace, os.fdopen, os.unlink
+    temporary_file = fastq.NamedTemporaryFile
+    writers = []
+    handles = []
+
+    def observe_writer(*args, **kwargs):
+        writer = temporary_file(*args, **kwargs)
+        writers.append(writer)
+        return writer
+
+    def observe(*args, **kwargs):
+        handle = fdopen(*args, **kwargs)
+        handles.append(handle)
+        return handle
+
+    def publish(src, dst):
+        # An open temporary writer would deny the Windows rename despite the pin.
+        assert len(writers) == 2 and all(writer.closed for writer in writers)
+        if Path(dst) == second and fail_second:
+            raise OSError("second publication failed")
+        native(src, dst)
+
+    def remove(path, *args, **kwargs):
+        if Path(path) == first:
+            identity = first.stat()
+            assert not any(
+                not handle.closed
+                and os.path.samestat(os.fstat(handle.fileno()), identity)
+                for handle in handles
+            ), "close pin before rollback unlink for Windows"
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(fastq, "NamedTemporaryFile", observe_writer)
+    monkeypatch.setattr(os, "fdopen", observe)
+    monkeypatch.setattr(os, "unlink", remove)
+    monkeypatch.setattr(atomic_output, "rename_noreplace", publish)
+    result = api.reads.bin_quality(
+        api.ReadsBinQualityParams(
+            input=source, input_r2=mate, output=first, output_r2=second
+        ),
+        check=False,
+    )
+    assert result.status == ("failed" if fail_second else "ok")
+    if fail_second:
+        assert result.error and "second publication failed" in result.error.message
+    assert first.exists() == second.exists() == (not fail_second)
+    assert handles and all(handle.closed for handle in handles)
+    assert not list(tmp_path.glob(".wgse_fastq_*"))

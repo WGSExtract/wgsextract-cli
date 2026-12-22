@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 import subprocess
 import tempfile
 import zlib
+from array import array
 from collections.abc import Generator, Iterator
 from contextlib import ExitStack, contextmanager
+from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import IO, cast
 
 from wgsextract_cli.api._cli import cli_handler
@@ -205,8 +209,23 @@ def _bgzf_writer(
                 _kill_process(process)
 
 
+class _FloatAuxTags(WGSExtractError):
+    """The rewrite must restart without a SAM-text round trip."""
+
+
+def _binary_codec() -> ModuleType:
+    try:
+        return import_module("pysam")
+    except ImportError as exc:
+        raise WGSExtractError(
+            "Float auxiliary tags need the optional pysam package to preserve precision. "
+            "Use a macOS/Linux installation with pysam; native Windows and minimal "
+            "installs without pysam cannot rewrite these inputs. No output written."
+        ) from exc
+
+
 def _sam_records(
-    stream: IO[bytes], table: bytes
+    stream: IO[bytes], table: bytes, *, allow_float: bool = False
 ) -> Iterator[tuple[bytes, bytes, bytes, bytes]]:
     for count, line in enumerate(stream, 1):
         if not count % 10_000:
@@ -217,8 +236,10 @@ def _sam_records(
         fields = line.rstrip(b"\n").split(b"\t")
         if len(fields) < 11:
             raise WGSExtractError("Invalid SAM record from samtools.")
-        if any(field[3:5] == b"f:" or field[3:7] == b"B:f," for field in fields[11:]):
-            raise WGSExtractError(
+        if not allow_float and any(
+            field[3:5] == b"f:" or field[3:7] == b"B:f," for field in fields[11:]
+        ):
+            raise _FloatAuxTags(
                 "Input contains float auxiliary tags (f or B:f); samtools SAM text loses precision. No output written."
             )
         quality = fields[10]
@@ -241,9 +262,9 @@ def _sam_records(
 
 
 def _alignment_sample_records(
-    reader: IO[bytes], table: bytes
+    reader: IO[bytes], table: bytes, *, allow_float: bool = False
 ) -> Iterator[tuple[bytes, bytes, bytes, bytes]]:
-    for record in _sam_records(reader, table):
+    for record in _sam_records(reader, table, allow_float=allow_float):
         if record[2].startswith(b"@"):
             if has_bin_quality_program(record[2].decode("utf-8", errors="replace")):
                 raise WGSExtractError(
@@ -297,6 +318,7 @@ def _rewrite_alignment(
             stderr=error,
         )
         assert writer.stdin is not None
+        restart = False
         try:
             pg_ids: set[bytes] = set()
             inserted = False
@@ -318,11 +340,98 @@ def _rewrite_alignment(
                 raise WGSExtractError(
                     f"samtools writer failed (exit {writer.returncode}): {_tail(error)}"
                 )
+        except _FloatAuxTags:
+            restart = True
+            raise
         except BrokenPipeError as exc:
             raise WGSExtractError(f"samtools writer failed: {_tail(error)}") from exc
         finally:
             if writer.poll() is None:
                 _kill_process(writer)
+            if restart and writer.poll() is None:
+                # The binary rewrite truncates the same staged file. A live
+                # writer could still append stale bytes after that truncation.
+                raise WGSExtractError(
+                    "samtools writer did not exit after being killed. "
+                    "Cannot restart quality binning while it is still running. "
+                    "No output written."
+                )
+
+
+def _rewrite_alignment_binary(
+    source: Path,
+    staged: IO[bytes],
+    ref: Path | None,
+    version: str | None,
+    table: bytes,
+    scheme: str,
+    read_threads: int,
+    write_threads: int,
+    mapping: str | None = None,
+) -> None:
+    pysam = _binary_codec()
+    # A late float tag may have left a partial SAM-path output. Start again.
+    staged.seek(0)
+    staged.truncate()
+    numeric_table = bytes(table[q + 33] - 33 if q <= 93 else q for q in range(256))
+    try:
+        reader = pysam.AlignmentFile(
+            str(source),
+            reference_filename=str(ref) if ref else None,
+            threads=read_threads,
+            format_options=[b"decode_md=0"] if version else [],
+            check_sq=False,
+        )
+    except (OSError, ValueError) as exc:
+        raise WGSExtractError(
+            f"Cannot open BAM/CRAM input for quality binning: {source}. "
+            "Check that the file is readable and valid and, for CRAM, that "
+            "--ref matches its reference. No output written."
+        ) from exc
+    with reader:
+        # pysam appends a blank line to SQ-less headers; it cannot precede @PG.
+        header = str(reader.header).rstrip("\n")
+        if header:
+            header += "\n"
+        pg = io.BytesIO()
+        ids = {entry["ID"].encode() for entry in reader.header.to_dict().get("PG", [])}
+        _write_pg(pg, ids, scheme, mapping)
+        header += pg.getvalue().decode()
+        with pysam.AlignmentFile(
+            staged,
+            "wc" if version else "wb",
+            header=pysam.AlignmentHeader.from_text(header),
+            reference_filename=str(ref) if ref else None,
+            threads=write_threads,
+            format_options=(
+                [f"version={version}".encode(), b"store_md=1", b"store_nm=1"]
+                if version
+                else []
+            ),
+        ) as writer:
+            for count, record in enumerate(reader.fetch(until_eof=True)):
+                if not count % 10_000:
+                    checkpoint()
+                quality = record.query_qualities
+                sequence = (record.query_sequence or "").encode()
+                rewritten = (
+                    bin_qualities(sequence, bytes(quality), numeric_table)
+                    if quality is not None
+                    else None
+                )
+                # Keep the SAM path's fail-closed single-base contract even
+                # when a float elsewhere selects this binary implementation.
+                if len(sequence) == 1 and (
+                    quality is None or quality[0] == 9 or rewritten == b"\x09"
+                ):
+                    raise WGSExtractError(
+                        "Ambiguous single-base QUAL '*': Q9 or missing quality. "
+                        "This input or mapping cannot be rewritten. No output written."
+                    )
+                if rewritten is not None:
+                    # The setter replaces only BAM's QUAL region, not the aux bytes.
+                    record.query_qualities = array("B", rewritten)
+                writer.write(record)
 
 
 def _write_pg(
@@ -424,6 +533,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
     # Each mate has its own codec process; share the stage's budget between them.
     read_threads = max(1, read_threads // len(sources))
     write_threads = max(1, write_threads // len(sources))
+    binary = False
     try:
         if fastq:
             samples = []
@@ -460,8 +570,17 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
             )
         else:
             verify_dependencies(["samtools"])
-            with _sam_reader(sources[0], ref, read_threads, sample=True) as reader:
-                sample = sample_quality(_alignment_sample_records(reader, table))
+            try:
+                with _sam_reader(sources[0], ref, read_threads, sample=True) as reader:
+                    sample = sample_quality(_alignment_sample_records(reader, table))
+            except _FloatAuxTags:
+                _binary_codec()
+                binary = True
+                # SAM text is safe for this estimate, never for writing tags.
+                with _sam_reader(sources[0], ref, read_threads, sample=True) as reader:
+                    sample = sample_quality(
+                        _alignment_sample_records(reader, table, allow_float=True)
+                    )
     except (OSError, EOFError, zlib.error, ValueError) as exc:
         raise WGSExtractError(f"Quality binning failed: {exc}") from exc
     logging.info(
@@ -497,7 +616,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
         for path in sources
     ]
     try:
-        with _stage_outputs(outputs, protected) as staged:
+        with _stage_outputs(outputs, protected, move=True) as staged:
             if fastq:
                 with ExitStack() as stack:
                     writers = [
@@ -513,7 +632,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                     ):
                         writers[index].write(after)
             else:
-                _rewrite_alignment(
+                arguments = (
                     sources[0],
                     cast(IO[bytes], staged[0]),
                     ref,
@@ -524,6 +643,13 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                     write_threads,
                     mapping,
                 )
+                if binary:
+                    _rewrite_alignment_binary(*arguments)
+                else:
+                    try:
+                        _rewrite_alignment(*arguments)
+                    except _FloatAuxTags:
+                        _rewrite_alignment_binary(*arguments)
     except (OSError, EOFError, zlib.error, ValueError) as exc:
         raise WGSExtractError(f"Quality binning failed: {exc}") from exc
     before_size = sum(path.stat().st_size for path in sources)
