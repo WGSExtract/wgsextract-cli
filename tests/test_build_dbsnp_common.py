@@ -129,6 +129,19 @@ def test_reverse_lift_checks_the_replaced_anchor() -> None:
     )
 
 
+def test_lifted_indels_are_left_aligned() -> None:
+    # Source GACACAT, whose leftmost form deletes the first AC, lands reversed on
+    # CHM13 as ATGTGTC: deleting any GT gives the same sequence.
+    target = b"CATGTGTCC"
+    block = build.Block(0, 7, "1", 1, 9, True)
+    lifter = build.Lifter([block], {"1": target})
+    placed = lifter.lift(1, b"GAC", b"G")
+    assert placed == build.Lifted("1", 2, b"ATG", b"A", False)
+    assert lifter.lift(1, b"GAC", b"G,GACAC") == build.Lifted(
+        "1", 2, b"ATG", b"A,ATGTG", False
+    )
+
+
 def test_only_unique_full_placements_lift(lifter: build.Lifter) -> None:
     assert lifter.lift(15, b"A", b"G") == "unmapped"
     assert lifter.lift(10, b"AC", b"A") == "partly_mapped"

@@ -29,6 +29,7 @@ The T2T file is the GRCh38 file lifted with the T2T consortium's chain, so it is
 a conversion and not an NCBI release. A record is kept only when exactly one
 chain block covers its whole REF, and CHM13 has the REF there, or for an SNV one
 of its ALTs (REF and ALT are then exchanged and the record is flagged SWAP).
+Insertions and deletions are then left-aligned on CHM13.
 """
 
 from __future__ import annotations
@@ -381,6 +382,27 @@ def reverse_complement(sequence: bytes) -> bytes:
     return sequence.translate(COMPLEMENT)[::-1]
 
 
+def left_align(sequence: bytes, at: int, alleles: list[bytes]) -> int:
+    """Trim alleles and move them to their leftmost place, as VCF requires.
+
+    Reversing an indel in a repeat leaves it at the right-hand end of the repeat.
+    """
+    while all(len(allele) > 1 for allele in alleles) or at > 0:
+        if len({allele[-1:] for allele in alleles}) > 1:
+            break
+        if any(len(allele) == 1 for allele in alleles):
+            at -= 1
+            alleles[:] = [sequence[at : at + 1] + allele for allele in alleles]
+        alleles[:] = [allele[:-1] for allele in alleles]
+    while (
+        all(len(allele) > 1 for allele in alleles)
+        and len({allele[:1] for allele in alleles}) == 1
+    ):
+        at += 1
+        alleles[:] = [allele[1:] for allele in alleles]
+    return at
+
+
 class Lifter:
     def __init__(self, blocks: list[Block], sequences: dict[str, bytes]) -> None:
         self.blocks = blocks
@@ -435,6 +457,10 @@ class Lifter:
                 return "reference_mismatch"
             alts = [ref if a == found else a for a in alts]
             ref, swapped = found, True
+        if any(len(a) != len(ref) for a in alts):
+            alleles = [ref, *alts]
+            to = left_align(sequence, to, alleles)
+            ref, *alts = alleles
         return Lifted(block.chrom, to + 1, ref, b",".join(alts), swapped)
 
 
