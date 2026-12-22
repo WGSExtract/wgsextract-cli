@@ -530,11 +530,14 @@ def test_dbsnp_same_release_replacement_rebuilds_the_rsid_index(
     reflib = tmp_path / "reference"
     vcf = dbsnp.dbsnp_vcf_path(reflib, "hg38")
     vcf.parent.mkdir(parents=True)
-    vcf.write_bytes(gzip.compress(_SAMPLE_VCF.replace("rs429358", "rs5").encode()))
+    # A complete, indexed file whose only difference is an extra empty block.
+    vcf.write_bytes(vcf_bytes + vcf_bytes[-28:])
     tbi = Path(f"{vcf}.tbi")
-    tbi.write_bytes(b"old index")
+    tbi.write_bytes(tbi_bytes)
+    old = tmp_path / "old.vcf.gz"
+    old.write_bytes(gzip.compress(_SAMPLE_VCF.replace("rs429358", "rs5").encode()))
     database = dbsnp.dbsnp_sqlite_path(reflib, "hg38")
-    dbsnp.build_rsid_sqlite(vcf, database, "hg38")
+    dbsnp.build_rsid_sqlite(old, database, "hg38")
     assert dbsnp.rsid_sqlite_release(database) == "157"
 
     with serving(data=None) as server:
@@ -545,8 +548,6 @@ def test_dbsnp_same_release_replacement_rebuilds_the_rsid_index(
             dbsnp.DBSNP_SOURCES, "hg38", (url, hashlib.sha256(vcf_bytes).hexdigest())
         )
         if cause == "corrected file":
-            # Isolates the size check: the old file is otherwise complete.
-            monkeypatch.setattr(dbsnp, "_check_vcf_complete", lambda _path: None)
             monkeypatch.setitem(DBSNP_SIZES, url, len(vcf_bytes))
             assert dbsnp.dbsnp_status(reflib)["hg38"]["updateAvailable"] is True
             assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "update"
@@ -562,6 +563,41 @@ def test_dbsnp_same_release_replacement_rebuilds_the_rsid_index(
         server.requests.clear()
         api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
         assert server.requests == []
+
+
+@needs_htslib
+@pytest.mark.usefixtures("_fast_dbsnp_runtime")
+@pytest.mark.parametrize("linked", ["rsid.sqlite", "vcf.gz"])
+def test_dbsnp_update_never_changes_a_linked_library(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _dbsnp_bgzf_fixture: tuple[bytes, bytes],
+    linked: str,
+) -> None:
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    reflib, other = tmp_path / "reference", tmp_path / "other"
+    (reflib / "downloads").mkdir(parents=True)
+    other.mkdir()
+    try:
+        (reflib / "ref").symlink_to(other, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted here")
+    old = other / f"dbsnp_common_hg38.{linked}"
+    old.write_bytes(b"other library")
+
+    vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
+    with serving(data=None) as server:
+        server.files["new.vcf.gz"] = vcf_bytes
+        server.files["new.vcf.gz.tbi"] = tbi_bytes
+        url = server.url_for("new.vcf.gz")
+        monkeypatch.setitem(
+            dbsnp.DBSNP_SOURCES, "hg38", (url, hashlib.sha256(vcf_bytes).hexdigest())
+        )
+        with pytest.raises(WGSExtractError, match="outside the reference library"):
+            dbsnp.install_dbsnp(reflib, ("hg38",))
+        assert server.requests == []
+    assert old.read_bytes() == b"other library"
 
 
 def test_dbsnp_covers_t2t_by_default(tmp_path: Path) -> None:

@@ -508,6 +508,17 @@ def _vcf_ready(vcf_path: Path, build: str) -> bool:
         return False
 
 
+def _require_in_library(reflib: str | Path, paths: Sequence[Path]) -> None:
+    """Refuse to change files that a linked folder places in another library."""
+    root = Path(reflib).resolve()
+    for path in paths:
+        if not path.parent.resolve().is_relative_to(root):
+            raise WGSExtractError(
+                f"{path} is in a linked folder outside the reference library. "
+                "Update that library instead, or remove the link."
+            )
+
+
 def install_dbsnp(
     reflib: str | Path,
     builds: Sequence[str] = DBSNP_BUILDS,
@@ -536,6 +547,8 @@ def install_dbsnp(
 
         with build_lock(f"{vcf_path}.lock"):
             if not _vcf_ready(vcf_path, build):
+                rsid_indexes = dbsnp_sqlite_copies(reflib, build)
+                _require_in_library(reflib, [vcf_path, sqlite_path, *rsid_indexes])
                 logging.info("Downloading dbSNP common rsIDs (%s)...", build)
                 if not download_file(
                     url,
@@ -546,7 +559,7 @@ def install_dbsnp(
                         _verify_new_vcf,
                         expected_sha256=expected_sha256,
                         vcf_path=vcf_path,
-                        rsid_indexes=dbsnp_sqlite_copies(reflib, build),
+                        rsid_indexes=rsid_indexes,
                     ),
                 ):
                     raise WGSExtractError(
@@ -591,6 +604,7 @@ def install_dbsnp(
                 not validate_rsid_sqlite(sqlite_path, build)
                 or rsid_sqlite_release(sqlite_path) != DBSNP_RELEASE
             ):
+                _require_in_library(reflib, [sqlite_path])
                 build_rsid_sqlite(
                     vcf_path, sqlite_path, build, cancel_event=cancel_event
                 )
