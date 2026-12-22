@@ -180,7 +180,7 @@ export function renderRadioControl(control: ControlSpec, context: CommandContext
         const checked = option.id === value;
         return `
           <label class="checkbox-option${disabled ? " is-disabled" : ""}"${disabled ? ` title="${escapeAttribute(disabled)}"` : ""}>
-            <input type="radio" name="control-${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}" data-field-id="${escapeAttribute(control.id)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
+            <input type="radio" name="control-${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}" data-field-id="${escapeAttribute(control.id)}" data-option-id="${escapeAttribute(option.id)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
             <span>${escapeHTML(displayOption(option))}</span>
           </label>
         `;

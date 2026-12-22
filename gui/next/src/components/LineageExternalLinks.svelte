@@ -49,7 +49,7 @@
     role="group"
     aria-label={message("next.lineage.links.group", { haplogroup: groupHaplogroup })}
   >
-    {#each links as link (link.id)}
+    {#each links as link (`${link.id}:${link.href}`)}
       {@const disclosure = linkDescription(link.id, link.haplogroup)}
       <ExternalLink href={link.href} button sampleDerived title={disclosure} description={disclosure}>
         <ServiceMark service={link.id} />

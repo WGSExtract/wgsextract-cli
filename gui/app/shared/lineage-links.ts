@@ -136,6 +136,15 @@ function primaryTreeId(details: Record<string, unknown> | undefined): string | u
     return undefined;
 }
 
+function firstValidMarker(marker: unknown): string | undefined {
+    if (typeof marker !== "string") return undefined;
+    for (const part of marker.split(";")) {
+        const cleaned = normalizeHaplogroup(part);
+        if (cleaned && cleaned.toLowerCase() !== "etc.") return cleaned;
+    }
+    return undefined;
+}
+
 function treeCallTarget(
     kind: LineageKind,
     entry: Record<string, unknown>,
@@ -145,7 +154,7 @@ function treeCallTarget(
         if (isTheytreeId(treeId)) {
             return theytreeTarget("y", entry["haplogroup"]);
         }
-        return normalizeHaplogroup(entry["haplogroup_marker"]) ?? normalizeHaplogroup(entry["haplogroup"]);
+        return firstValidMarker(entry["haplogroup_marker"]) ?? normalizeHaplogroup(entry["haplogroup"]);
     }
     return normalizeHaplogroup(entry["haplogroup"]);
 }
@@ -212,7 +221,7 @@ export function resultLinkHaplogroup(
         if (isTheytreeId(treeId)) {
             return theytreeTarget("y", metrics["haplogroup"]);
         }
-        return normalizeHaplogroup(metrics["haplogroup_marker"]) ?? normalizeHaplogroup(metrics["haplogroup"]);
+        return firstValidMarker(metrics["haplogroup_marker"]) ?? normalizeHaplogroup(metrics["haplogroup"]);
     }
     return normalizeHaplogroup(metrics["haplogroup"]);
 }
@@ -229,7 +238,7 @@ export function resultLineageLinks(
     const links: LineageExternalLink[] = [];
     const pushUnique = (candidates: LineageExternalLink[]) => {
         for (const candidate of candidates) {
-            if (!links.some((item) => item.id === candidate.id)) {
+            if (!links.some((item) => item.id === candidate.id && item.href === candidate.href)) {
                 links.push(candidate);
             }
         }

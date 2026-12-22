@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { recipeErrors } from "../src/tools/recipes.ts";
 import { readFileSync } from "node:fs";
 import {
   encodeHaplogroup,
@@ -102,7 +103,8 @@ test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metri
     ),
     [{ id: "theytree", href: "https://www.theytree.com/tree/O-M122", haplogroup: "O-M122" }]
   );
-  // Primary TheYtree retains secondary tree_calls links with each call's own target.
+  // Primary TheYtree retains secondary tree_calls links with each call's own target
+  // and splits semicolon-separated Yleaf marker lists like M269;PF6517;etc.
   assert.deepEqual(
     resultLineageLinks(
       "lineage/y",
@@ -111,7 +113,7 @@ test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metri
         tree: { id: "theytree" },
         tree_calls: [
           { id: "theytree", haplogroup: "R-M343*(xR-L23)" },
-          { id: "ftdna", haplogroup: "R-M269", haplogroup_marker: "M269" },
+          { id: "ftdna", haplogroup: "R-M269", haplogroup_marker: "M269;PF6517;etc." },
         ],
       }
     ),
@@ -150,15 +152,40 @@ test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metri
         tree: { id: "theytree-rcrs" },
         tree_calls: [
           { id: "theytree-rcrs", haplogroup: "H1a+152" },
+          { id: "phylotree-rcrs", haplogroup: "H1a" },
+          { id: "yfull-mtree-rcrs", haplogroup: "H1a1" },
           { id: "mitotree-rcrs", haplogroup: "H1a1" },
         ],
       }
     ),
     [
       { id: "theytree", href: "https://www.theytree.com/en/mtintro/H1a%2B152", haplogroup: "H1a+152" },
+      { id: "yfull", href: "https://www.yfull.com/mtree/H1a/", haplogroup: "H1a" },
+      { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=H1a", haplogroup: "H1a" },
+      { id: "yfull", href: "https://www.yfull.com/mtree/H1a1/", haplogroup: "H1a1" },
       { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a1/tree", haplogroup: "H1a1" },
     ]
   );
+  // Switching from named tree checklist to mutually exclusive tree_file leaves tree=""
+  // and must not raise "Choose at least one." for either lineage/y or lineage/mt.
+  const treeAltSchema = {
+    type: "object",
+    "x-ui-input-alternatives": [[["tree"], ["tree_file"]]],
+    properties: {
+      tree: { type: "string" },
+      tree_file: { type: "string", format: "path" },
+    },
+  };
+  assert.deepEqual(
+    recipeErrors("lineage/y", "y-haplogroup", treeAltSchema, { tree: "", tree_file: "/tmp/y.json" }),
+    {}
+  );
+  assert.deepEqual(
+    recipeErrors("lineage/mt", "mt-haplogroup", treeAltSchema, { tree: "", tree_file: "/tmp/mt.yaml" }),
+    {}
+  );
+  assert.equal(recipeErrors("lineage/y", "y-haplogroup", treeAltSchema, { tree: "" }).tree, "Choose at least one.");
+  assert.equal(recipeErrors("lineage/mt", "mt-haplogroup", treeAltSchema, { tree: "" }).tree, "Choose at least one.");
   assert.equal(lineageLinkUrl("https://www.theytree.com/tree/O-M122")?.href, "https://www.theytree.com/tree/O-M122");
   assert.equal(
     lineageLinkUrl("https://www.theytree.com/en/mtintro/H1a%2B152")?.href,
