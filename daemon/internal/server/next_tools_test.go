@@ -173,3 +173,30 @@ func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 		t.Fatalf("unexpected inventory in complete event: %+v", last["inventory"])
 	}
 }
+
+func Test2969ExtractToolVersion(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"Unknown", ""},
+		{"Python 3.12.16", "3.12.16"},
+		{"bsdtar 3.7.4 - libarchive 3.7.4", "3.7.4"},
+		{"ExpansionHunter v5.0.0", "5.0.0"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			if got := extractToolVersion(tc.raw); got != tc.want {
+				t.Fatalf("extractToolVersion(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func Test2969UnknownToolVersionRemainsInstalled(t *testing.T) {
+	entry, ok := normalizeToolEntry(map[string]any{
+		"name": "samtools", "path": "/tools/samtools", "version": "Unknown",
+	}, false, "mandatory")
+	if !ok || entry["status"] != "installed" {
+		t.Fatalf("unknown version must not change availability: %#v", entry)
+	}
+	if _, exists := entry["version"]; exists {
+		t.Fatalf("desktop must receive no version field: %#v", entry)
+	}
+}
