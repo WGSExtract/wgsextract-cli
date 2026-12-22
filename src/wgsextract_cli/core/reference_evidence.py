@@ -273,8 +273,14 @@ def ploidy_zero(
     rows: Iterable[Sequence[str]], sex: str, lengths: Mapping[str, int]
 ) -> tuple[str, ...]:
     """The reference's ploidy-0 intervals for a sample of ``sex`` (M or F)."""
+    from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
+
     items = []
-    for contig, start, end, rule_sex, ploidy in rows:
+    rows = list(rows)
+    for contig, start, end, rule_sex, ploidy in [
+        *rows,
+        *accession_ploidy_rules(rows, list(lengths)),
+    ]:
         if ploidy != "0" or rule_sex not in {sex, "*"} or contig not in lengths:
             continue
         first = int(start) if start.isdigit() else 1

@@ -45,6 +45,20 @@ placing it under a folder named `hg19` or `chm13` does not identify it.
 FASTA descriptions and assembly tags, and VCF reference/assembly metadata,
 remain build evidence. Tool command-history lines in VCF headers are not.
 
+## Contig names
+
+Chromosomes are recognized as `1`, `chr1`, or their RefSeq or GenBank
+accession in GRCh37, GRCh38 or T2T-CHM13v2.0 (`NC_000001.11`, `CM000663.2`),
+taken from NCBI's assembly reports. An accession's version identifies its
+assembly, so `NC_000001.10` (GRCh37) never matches `NC_000001.11` (GRCh38),
+and a version of neither is not recognized. Sex-chromosome ploidy follows the
+same names. `microarray make` refuses an alignment with no recognized
+chromosome.
+
+Variant calling still needs a FASTA with exactly the alignment's names
+([calling reference](calling-reference.md)). Unplaced, ALT and patch contigs
+are not translated.
+
 ## Verification and gene maps
 
 The CLI refuses to open online-only reference files or their sidecars on macOS

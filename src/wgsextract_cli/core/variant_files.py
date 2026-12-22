@@ -14,6 +14,12 @@ from pathlib import Path
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
 from wgsextract_cli.core.atomic_output import _pin_file
 from wgsextract_cli.core.chromosomes import (
+    chromosome_accessions as chromosome_accessions,
+)
+from wgsextract_cli.core.chromosomes import (
+    chromosome_alias_key as chromosome_alias_key,
+)
+from wgsextract_cli.core.chromosomes import (
     chromosome_aliases as chromosome_aliases,
 )
 from wgsextract_cli.core.chromosomes import (

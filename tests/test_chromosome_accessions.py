@@ -1,0 +1,87 @@
+"""RefSeq and GenBank names stand for the chromosome of one assembly."""
+
+import pytest
+
+from wgsextract_cli.core.alignment.metrics import is_primary_contig
+from wgsextract_cli.core.builds import detect_build
+from wgsextract_cli.core.chromosomes import (
+    chromosome_accessions,
+    chromosome_name,
+    chromosome_rename_mapping,
+    match_chromosome_name,
+)
+from wgsextract_cli.core.reference_evidence import ploidy_zero
+from wgsextract_cli.core.region_selection import resolved_region
+from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
+
+CHROMOSOMES = [*map(str, range(1, 23)), "X", "Y"]
+
+
+@pytest.mark.parametrize(
+    ("accession", "standard"),
+    [
+        ("NC_000001.10", "chr1"),
+        ("CM000663.2", "chr1"),
+        ("NC_000023.11", "chrX"),
+        ("CP086569.2", "chrY"),
+        ("NC_012920.1", "chrM"),
+        ("J01415.2", "chrM"),
+        ("CP068254.1", "chrM"),
+    ],
+)
+def test_an_accession_and_a_standard_name_find_each_other(accession, standard):
+    bare = chromosome_name(standard, prefixed=False)
+    for name in (standard, bare):
+        assert match_chromosome_name(name, ["other", accession]) == accession
+        assert match_chromosome_name(accession, ["other", name]) == name
+    assert chromosome_name(accession, prefixed=True) == standard
+
+
+def test_an_accession_never_matches_another_assembly():
+    assert match_chromosome_name("NC_000001.10", ["NC_000001.11"]) is None
+    assert match_chromosome_name("NC_000001.10", ["CM000663.2"]) is None
+    assert match_chromosome_name("NC_000001.11", ["CM000663.2"]) == "CM000663.2"
+
+
+@pytest.mark.parametrize("name", ["KI270740.1", "NC_000001.99", "NW_015148969.2"])
+def test_other_accessions_are_not_chromosomes(name):
+    assert match_chromosome_name(name, ["chr1", "1", "chrY", "Y"]) is None
+    assert chromosome_name(name, prefixed=False) == name
+
+
+def test_every_primary_chromosome_has_both_names_in_three_assemblies():
+    names = [name for chrom in CHROMOSOMES for name in chromosome_accessions(chrom)]
+    assert len(names) == len(set(names)) == 24 * 3 * 2
+    assert all(is_primary_contig(name) for name in names)
+
+
+def test_a_whole_accession_dictionary_is_renamed_to_standard_names():
+    refseq = [chromosome_accessions(chrom)[2] for chrom in CHROMOSOMES]
+    prefixed = [f"chr{chrom}" for chrom in CHROMOSOMES]
+    pairs = list(zip(refseq, prefixed, strict=True))
+    assert chromosome_rename_mapping(refseq, prefixed) == pairs
+    assert chromosome_rename_mapping(prefixed, refseq) == [(b, a) for a, b in pairs]
+
+
+def test_chr1_accession_length_identifies_the_build():
+    assert detect_build({"NC_000001.11": 248_956_422}) == "hg38"
+    assert detect_build({"CM000663.1": 249_250_621}) == "hg19"
+    assert detect_build({"CP068277.2": 248_387_328}) == "t2t"
+
+
+def test_a_standard_region_selects_the_accession_contig():
+    lengths = {"NC_000020.11": 5000}
+    assert resolved_region("chr20:10-20", lengths) == ("NC_000020.11", 10, 20)
+
+
+def test_ploidy_rules_follow_the_accession():
+    rows = [["chrY", "1", "100", "F", "0"], ["*", "*", "*", "F", "2"]]
+    assert accession_ploidy_rules(rows, ["NC_000024.10", "chrY", "KI270740.1"]) == [
+        ["NC_000024.10", "1", "100", "F", "0"]
+    ]
+    assert ploidy_zero(rows, "F", {"NC_000024.10": 80}) == ("NC_000024.10:1-80",)
+
+
+def test_a_tables_own_accession_rule_wins():
+    rows = [["chrX", "1", "9", "M", "1"], ["NC_000023.11", "1", "9", "M", "2"]]
+    assert accession_ploidy_rules(rows, ["NC_000023.11"]) == []

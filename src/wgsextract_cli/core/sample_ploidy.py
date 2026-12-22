@@ -8,13 +8,13 @@ import contextlib
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import Protocol
 
 from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.builds import ploidy_preset
-from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.chromosomes import chromosome_aliases, strip_chr_prefix
 from wgsextract_cli.core.par_regions import par_regions_for_x_length
 from wgsextract_cli.core.sample_types import is_sex
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -152,7 +152,9 @@ def sex_dependent_ploidy(
             return False
         if contigs is not None and preset in {"GRCh37", "GRCh38"}:
             autosomes = {str(i) for i in range(1, 23)} | {"m", "mt"}
-            return any(strip_chr_prefix(c.lower()) not in autosomes for c in contigs)
+            return any(
+                strip_chr_prefix(c.lower()).lower() not in autosomes for c in contigs
+            )
         return True
     if "--ploidy-file" in ploidy_args:
         path = ploidy_args[ploidy_args.index("--ploidy-file") + 1]
@@ -170,7 +172,9 @@ def sex_dependent_ploidy(
         if contigs is None:
             contigs = {row[0] for row in rows if row}
         for contig in contigs:
-            relevant = [row for row in rows if row[0] in {"*", contig}]
+            relevant = [
+                row for row in rows if row[0] in {"*", contig}
+            ] + accession_ploidy_rules(rows, [contig])
             # Be conservative about malformed/custom tables and overlapping
             # rules: only skip a scan when all applicable rules agree, and
             # every sex-specific interval has an identical opposite-sex rule.
@@ -194,6 +198,76 @@ def sex_dependent_ploidy(
 
 def _sex_aware(ploidy_args: list[str], region: str | None = None) -> bool:
     return sex_dependent_ploidy(ploidy_args, region)
+
+
+def accession_ploidy_rules(
+    rows: Sequence[Sequence[str]], contigs: Collection[str]
+) -> list[list[str]]:
+    """The rules a ploidy table gives a chromosome by its standard name, for
+    each of ``contigs`` named by accession. bcftools matches names literally,
+    so without them a man's NC_000023.11 is called diploid. A contig the
+    table names itself keeps only its own rules."""
+    named = {row[0] for row in rows if row}
+    rules = []
+    for contig in contigs:
+        if contig in named or not _names_by_accession(contig):
+            continue
+        source = next(
+            (a for a in chromosome_aliases(ploidy_contig_kind(contig)) if a in named),
+            None,
+        )
+        rules += [[contig, *row[1:]] for row in rows if row and row[0] == source]
+    return rules
+
+
+def _names_by_accession(contig: str) -> bool:
+    kind = ploidy_contig_kind(contig)
+    return len(contig) >= 8 and (kind in {"X", "Y", "M"} or kind.isdigit())
+
+
+@contextlib.contextmanager
+def accession_ploidy_args(
+    ploidy_args: list[str], contigs: Collection[str], directory: str
+) -> Iterator[list[str]]:
+    """Call arguments to add after ``ploidy_args`` so that they also cover
+    accession-named contigs; none when no rule applies to one."""
+    accessions = [c for c in contigs if _names_by_accession(c)]
+    if not accessions or not ploidy_args:
+        yield []
+        return
+    from wgsextract_cli.core.reference_evidence import ploidy_definitions
+
+    rows = ploidy_definitions(ploidy_args)
+    extra = accession_ploidy_rules(rows, accessions)
+    if not extra:
+        yield []
+        return
+    # Rows keep their order: bcftools' default sex is the last one it reads.
+    text = "".join("\t".join(row) + "\n" for row in [*extra, *rows])
+    with _argument_file(directory, ".contigs.ploidy.txt", text) as path:
+        yield ["--ploidy-file", path]
+
+
+@contextlib.contextmanager
+def _argument_file(directory: str, suffix: str, text: str) -> Iterator[str]:
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=suffix, dir=directory, delete=False, encoding="utf-8", newline="\n"
+    ) as f:
+        f.write(text)
+    try:
+        yield f.name
+    finally:
+        Path(f.name).unlink(missing_ok=True)
+
+
+def assigns_male(sex_args: Sequence[str]) -> bool:
+    """Whether ``sex_samples_args`` assigned male ploidy, by sample or default."""
+    return "--samples-file" in sex_args or any(
+        arg.endswith(_MALE_PLOIDY_SUFFIX) for arg in sex_args
+    )
+
+
+_MALE_PLOIDY_SUFFIX = ".male.ploidy.txt"
 
 
 def _male_default_ploidy(ploidy_args: list[str]) -> str:
@@ -229,17 +303,38 @@ def sex_samples_args(
     """Call arguments assigning male ploidy, or no override for female.
     Unknown sex refuses sex-dependent calling. Regions whose ploidy is the
     same for both sexes need no whole-alignment sex scan."""
-    from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
     from wgsextract_cli.core.ref_library.models import sequence_lengths
-    from wgsextract_cli.core.results import current_result
 
     if not alignment.lower().endswith((".bam", ".cram")):
         yield []
         return
-    contigs = None
-    if not region:
-        header = run_command(["samtools", "view", "-H", alignment], capture_output=True)
-        contigs = set(sequence_lengths(header.stdout))
+    header = run_command(["samtools", "view", "-H", alignment], capture_output=True)
+    contigs = set(sequence_lengths(header.stdout))
+    with accession_ploidy_args(ploidy_args, contigs, directory) as named:
+        with _sex_args(
+            alignment,
+            directory,
+            named or ploidy_args,
+            region=region,
+            contigs=None if region else contigs,
+            reference=reference,
+        ) as sex_args:
+            yield [*named, *sex_args]
+
+
+@contextlib.contextmanager
+def _sex_args(
+    alignment: str,
+    directory: str,
+    ploidy_args: list[str],
+    *,
+    region: str | None,
+    contigs: set[str] | None,
+    reference: str | None,
+) -> Iterator[list[str]]:
+    from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
+    from wgsextract_cli.core.results import current_result
+
     if not sex_dependent_ploidy(ploidy_args, region, contigs=contigs):
         yield []
         return
@@ -269,19 +364,13 @@ def sex_samples_args(
         not name or name.startswith("#") or any(c.isspace() for c in name)
         for name in names
     ):
-        option, suffix = "--ploidy-file", ".ploidy.txt"
+        option, suffix = "--ploidy-file", _MALE_PLOIDY_SUFFIX
         text = _male_default_ploidy(ploidy_args)
     else:
         option, suffix = "--samples-file", ".samples.txt"
         text = "".join(f"{name}\tM\n" for name in names)
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=suffix, dir=directory, delete=False, encoding="utf-8", newline="\n"
-    ) as f:
-        f.write(text)
-    try:
-        yield [option, f.name]
-    finally:
-        Path(f.name).unlink(missing_ok=True)
+    with _argument_file(directory, suffix, text) as path:
+        yield [option, path]
 
 
 _SEX_LABELS = {

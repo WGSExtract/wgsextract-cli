@@ -11,7 +11,7 @@ from wgsextract_cli.core.builds import (
     canonical_build,
 )
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.core.variant_files import chromosome_aliases, header_attributes
+from wgsextract_cli.core.variant_files import chromosome_alias_key, header_attributes
 
 
 def vcf_header_ids(header: str, kind: str) -> set[str]:
@@ -100,7 +100,7 @@ def match_contig_names(
     def groups(names: set[str]) -> dict[str, list[str]]:
         aliases: dict[str, list[str]] = {}
         for name in names:
-            aliases.setdefault(min(chromosome_aliases(name)), []).append(name)
+            aliases.setdefault(chromosome_alias_key(name), []).append(name)
         return aliases
 
     left, right = groups(a - exact), groups(b - exact)

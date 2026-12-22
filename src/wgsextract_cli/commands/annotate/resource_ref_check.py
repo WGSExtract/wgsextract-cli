@@ -19,7 +19,7 @@ from wgsextract_cli.core.builds import (
     canonical_build,
     reference_header_name,
 )
-from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES, chromosome_name
+from wgsextract_cli.core.chromosomes import chromosome_name, is_mitochondrial
 from wgsextract_cli.core.cytobands import CHROMOSOME_LENGTHS
 from wgsextract_cli.core.methylation_annotations import (
     chromosomes as methylation_chromosomes,
@@ -130,7 +130,8 @@ def check_contig_lengths(
         if expected is not None and expected != length:
             if (
                 is_resource
-                and alias in MITOCHONDRIAL_ALIASES
+                and alias is not None
+                and is_mitochondrial(alias)
                 and {length, expected} == {16569, 16571}
             ):
                 incompatible_mito.add(contig)
@@ -207,7 +208,7 @@ def check_table_build(
         name = names[row[chrom]]
         if (
             not name
-            or name in MITOCHONDRIAL_ALIASES  # hg19's chrM is another sequence
+            or is_mitochondrial(name)  # hg19's chrM is another sequence
             or not row[pos].isdigit()
             or len(row[ref]) != 1
             or len(row[alt]) != 1
@@ -824,7 +825,8 @@ def check_annotation_build_concordance(
                     # disagreeing chrM lengths would silently mis-annotate chrM.
                     if (
                         reference is not None
-                        and alias in MITOCHONDRIAL_ALIASES
+                        and alias is not None
+                        and is_mitochondrial(alias)
                         and {length, expected} == {16569, 16571}
                     ):
                         exempt_mito_contigs.add(contig)

@@ -348,7 +348,7 @@ def _in_targets_naming(region: str, targets: str) -> list[str]:
         contig, start, end = (
             (part, 1, None) if part in named else region_coordinates(part)
         )
-        contig = next((a for a in chromosome_aliases(contig) if a in named), contig)
+        contig = match_chromosome_name(contig, named) or contig
         regions.append(format_region(contig, start, end))
     return regions
 

@@ -310,3 +310,75 @@ def test_samples_are_named_as_mpileup_names_them(tmp_path):
     rows = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chrY\tLN:3000"]
     no_rg = sam_to_bam(rows, tmp_path / "plain.bam")
     assert sample_ploidy.alignment_samples(no_rg) == [no_rg]
+
+
+@pytest.mark.parametrize("contig", ["NC_000023.11", "CM000686.2"])
+def test_accession_named_sex_chromosomes_are_haploid_for_a_man(tmp_path, contig):
+    ref, bam = _cached_snp_bam(tmp_path / "sample", (contig,), sex="Male")
+    out = tmp_path / "out"
+    calls = _snp(ref, bam, out, "--ploidy", "GRCh38")
+    assert [call[-1] for call in calls] == ["1"]
+    assert not list(out.glob("*.ploidy.txt"))
+
+
+def test_accession_named_chry_is_not_called_for_a_woman(tmp_path):
+    ref, bam = _cached_snp_bam(tmp_path / "sample", ("NC_000024.10",), sex="Female")
+    assert _snp(ref, bam, tmp_path / "out", "--ploidy", "GRCh38") == []
+
+
+@pytest.mark.parametrize("region", [None, "NC_000023.11:1-100"])
+def test_accession_named_chrx_refuses_unknown_sex(tmp_path, region):
+    _ref, bam = _snp_bam(tmp_path / "sample", "NC_000023.11")
+    library = tmp_path / "ploidy_hg38.txt"
+    library.write_text(
+        "chrX 1 9999 M 1\n* * * M 2\n* * * F 2\n", encoding="utf-8", newline="\n"
+    )
+    with pytest.raises(WGSExtractError, match="refusing sex-dependent ploidy"):
+        with sample_ploidy.sex_samples_args(
+            bam, str(tmp_path), ["--ploidy-file", str(library)], region=region
+        ):
+            pass
+
+
+def test_only_the_male_assignment_is_recorded_as_male(tmp_path):
+    for sex, male in (("Male", True), ("Female", False)):
+        _ref, bam = _cached_snp_bam(tmp_path / sex, ("NC_000024.10",), sex=sex)
+        with sample_ploidy.sex_samples_args(
+            bam, str(tmp_path), ["--ploidy", "GRCh38"]
+        ) as args:
+            assert args[0] == "--ploidy-file"
+            assert sample_ploidy.assigns_male(args) is male
+
+
+def _kit_target(tmp_path: Path) -> str:
+    _templates(tmp_path / "sample", "23andMe_V4.txt", "", "rs1000\t20\t1000\n")
+    targets = tmp_path / "targets.tab"
+    targets.write_text("chr20\t1000\trs1000\tA\n", encoding="utf-8")
+    run_command(["bgzip", "-f", str(targets)])
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", f"{targets}.gz"])
+    return f"{targets}.gz"
+
+
+def _make_kit(tmp_path: Path, contig: str) -> Path:
+    ref, bam = _cached_snp_bam(tmp_path / "sample", (contig,), sex="Male")
+    target = _kit_target(tmp_path)
+    ploidy = tmp_path / "custom.ploidy"
+    ploidy.write_text("* * * * 2\n", encoding="utf-8")
+    out = tmp_path / "out"
+    run_wgsextract("microarray", "make", "--input", bam, "--ref", ref,
+                   "--ref-vcf-tab", target, "--ploidy-file", str(ploidy),
+                   "--formats", "23andme_v4", "--threads", "1",
+                   "--outdir", str(out))  # fmt: skip
+    return out
+
+
+def test_microarray_reads_an_accession_named_alignment(tmp_path):
+    out = _make_kit(tmp_path, "NC_000020.11")
+    export = kit_text(next(out.glob("*23andMe_V4.zip")))
+    assert export == "rs1000\t20\t1000\tAA\n"
+
+
+def test_microarray_refuses_an_alignment_without_kit_chromosomes(tmp_path):
+    with pytest.raises(WGSExtractError, match="None of the contigs in"):
+        _make_kit(tmp_path, "NC_000020.99")
+    assert not list((tmp_path / "out").glob("*23andMe_V4.zip"))

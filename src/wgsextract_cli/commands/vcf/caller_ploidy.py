@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -17,12 +16,15 @@ from wgsextract_cli.api._specs.call_variants import (
 from wgsextract_cli.commands.call.setup import CallerSetup
 from wgsextract_cli.commands.inspect.metrics import sample_sex
 from wgsextract_cli.core.bgzf import is_bgzf
-from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths, sequence_dictionary
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import Intervals, selected_intervals
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.sample_ploidy import ploidy_args
+from wgsextract_cli.core.sample_ploidy import (
+    accession_ploidy_rules,
+    ploidy_args,
+    ploidy_contig_kind,
+)
 from wgsextract_cli.core.temp_directory import link_new_file, scratch_parent
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -41,15 +43,8 @@ class PloidyInterval:
 
 
 def _sex_contig(chrom: str) -> str | None:
-    key = chromosome_name(chrom.upper(), prefixed=False, ignore_case=True)
-    if key in {"X", "Y"}:
-        return key
-    if key == "MT" or re.fullmatch(r"NC_012920\.\d+", key):
-        return "M"
-    for accession, name in (("NC_000023", "X"), ("NC_000024", "Y")):
-        if re.fullmatch(rf"{accession}\.\d+", key):
-            return name
-    return None
+    kind = ploidy_contig_kind(chrom)
+    return kind if kind in {"X", "Y", "M"} else None
 
 
 def _policy(
@@ -194,6 +189,7 @@ def calling_ploidy(
             "This caller does not support a single-sex or custom-sex ploidy table. "
             "Provide M and F rules or a sex-neutral '*' fallback."
         )
+    rows += accession_ploidy_rules(rows, selected)
     male, female = _policy(rows, selected, "M"), _policy(rows, selected, "F")
     if male == female:
         return female

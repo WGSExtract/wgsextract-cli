@@ -3,6 +3,7 @@ import re
 from collections.abc import Collection, Mapping
 
 from wgsextract_cli.core._header_parsing import sequence_lengths as _sequence_lengths
+from wgsextract_cli.core.chromosomes import chromosome_accessions
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.vcf_header import attributes as _vcf_attributes
@@ -126,7 +127,7 @@ CHRY_LENGTH_BUILDS = {
     57_772_954: "hg18",
 }
 
-_CHR1_NAMES = ("chr1", "1", "CHR1")
+_CHR1_NAMES = ("chr1", "1", "CHR1", *chromosome_accessions("1"))
 _CHRY_NAMES = ("chrY", "Y", "CHRY")
 _Y_ACCESSION_RE = re.compile(r"(?:NC_000024|CM000686|NC_060948|CP086569)\.\d+")
 _UNKNOWN_SIGNATURE = "0" * 32

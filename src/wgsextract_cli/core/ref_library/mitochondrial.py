@@ -43,9 +43,14 @@ def header_md5(header: str, contig: str) -> str | None:
 
 def fasta_mito(fasta: str, chr_m: str) -> str | None:
     """The FASTA's mitochondrial sequence under any of its names, or None."""
-    from wgsextract_cli.core.chromosomes import chromosome_aliases
+    from wgsextract_cli.core.chromosomes import (
+        chromosome_accessions,
+        chromosome_aliases,
+    )
 
-    for name in dict.fromkeys((chr_m, *chromosome_aliases(chr_m))):
+    for name in dict.fromkeys(
+        (chr_m, *chromosome_aliases(chr_m), *chromosome_accessions(chr_m))
+    ):
         result = run_command(
             ["samtools", "faidx", fasta, name], capture_output=True, check=False
         )

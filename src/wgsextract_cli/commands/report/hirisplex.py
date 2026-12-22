@@ -25,6 +25,7 @@ from wgsextract_cli.core.builds import (
 )
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.chromosomes import (
+    chromosome_accessions,
     chromosome_aliases,
     match_chromosome_name,
     strip_chr_prefix,
@@ -215,9 +216,11 @@ def _write_targets(
     intervals: list[tuple[str, int, int]] = []
     for marker in PANEL:
         pos = marker.position(build)
-        candidates = [
-            name for name in chromosome_aliases(marker.chrom) if name in order
-        ]
+        names = (
+            *chromosome_aliases(marker.chrom),
+            *chromosome_accessions(marker.chrom),
+        )
+        candidates = [name for name in names if name in order]
         if not all_aliases:
             candidates = candidates[:1]
         intervals.extend(
@@ -439,7 +442,14 @@ def _vcf_calls(
     # An unindexed header can be partial. Probe both spellings rather than
     # returning early, so the shared subsetter can detect and repair it.
     panel_contigs = sorted(
-        {name for m in PANEL for name in chromosome_aliases(m.chrom)}
+        {
+            name
+            for m in PANEL
+            for name in (
+                *chromosome_aliases(m.chrom),
+                *chromosome_accessions(m.chrom),
+            )
+        }
     )
     if indexed_contigs and not _write_targets(targets, build, indexed_contigs):
         return build, {}

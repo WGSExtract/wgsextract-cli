@@ -7,13 +7,174 @@ MITOCHONDRIAL_ALIASES = ("chrM", "MT", "chrMT", "M")
 _VENDOR_CHROMS = {"23": "X", "24": "Y", "25": "X", "26": "MT", "XY": "X"}
 _AADR_CHROMS = {"23": "X", "24": "Y", "90": "MT"}
 
+# (RefSeq, GenBank) names of each primary chromosome in GRCh37, GRCh38 and
+# T2T-CHM13v2.0, from NCBI's assembly reports (GCA_000001405.14,
+# GCA_000001405.29 and GCA_009914755.4). The version is part of the name: it
+# identifies the assembly, so another version is another sequence.
+_CHROMOSOME_ACCESSIONS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "1": (
+        ("NC_000001.10", "CM000663.1"),
+        ("NC_000001.11", "CM000663.2"),
+        ("NC_060925.1", "CP068277.2"),
+    ),
+    "2": (
+        ("NC_000002.11", "CM000664.1"),
+        ("NC_000002.12", "CM000664.2"),
+        ("NC_060926.1", "CP068276.2"),
+    ),
+    "3": (
+        ("NC_000003.11", "CM000665.1"),
+        ("NC_000003.12", "CM000665.2"),
+        ("NC_060927.1", "CP068275.2"),
+    ),
+    "4": (
+        ("NC_000004.11", "CM000666.1"),
+        ("NC_000004.12", "CM000666.2"),
+        ("NC_060928.1", "CP068274.2"),
+    ),
+    "5": (
+        ("NC_000005.9", "CM000667.1"),
+        ("NC_000005.10", "CM000667.2"),
+        ("NC_060929.1", "CP068273.2"),
+    ),
+    "6": (
+        ("NC_000006.11", "CM000668.1"),
+        ("NC_000006.12", "CM000668.2"),
+        ("NC_060930.1", "CP068272.2"),
+    ),
+    "7": (
+        ("NC_000007.13", "CM000669.1"),
+        ("NC_000007.14", "CM000669.2"),
+        ("NC_060931.1", "CP068271.2"),
+    ),
+    "8": (
+        ("NC_000008.10", "CM000670.1"),
+        ("NC_000008.11", "CM000670.2"),
+        ("NC_060932.1", "CP068270.2"),
+    ),
+    "9": (
+        ("NC_000009.11", "CM000671.1"),
+        ("NC_000009.12", "CM000671.2"),
+        ("NC_060933.1", "CP068269.2"),
+    ),
+    "10": (
+        ("NC_000010.10", "CM000672.1"),
+        ("NC_000010.11", "CM000672.2"),
+        ("NC_060934.1", "CP068268.2"),
+    ),
+    "11": (
+        ("NC_000011.9", "CM000673.1"),
+        ("NC_000011.10", "CM000673.2"),
+        ("NC_060935.1", "CP068267.2"),
+    ),
+    "12": (
+        ("NC_000012.11", "CM000674.1"),
+        ("NC_000012.12", "CM000674.2"),
+        ("NC_060936.1", "CP068266.2"),
+    ),
+    "13": (
+        ("NC_000013.10", "CM000675.1"),
+        ("NC_000013.11", "CM000675.2"),
+        ("NC_060937.1", "CP068265.2"),
+    ),
+    "14": (
+        ("NC_000014.8", "CM000676.1"),
+        ("NC_000014.9", "CM000676.2"),
+        ("NC_060938.1", "CP068264.2"),
+    ),
+    "15": (
+        ("NC_000015.9", "CM000677.1"),
+        ("NC_000015.10", "CM000677.2"),
+        ("NC_060939.1", "CP068263.2"),
+    ),
+    "16": (
+        ("NC_000016.9", "CM000678.1"),
+        ("NC_000016.10", "CM000678.2"),
+        ("NC_060940.1", "CP068262.2"),
+    ),
+    "17": (
+        ("NC_000017.10", "CM000679.1"),
+        ("NC_000017.11", "CM000679.2"),
+        ("NC_060941.1", "CP068261.2"),
+    ),
+    "18": (
+        ("NC_000018.9", "CM000680.1"),
+        ("NC_000018.10", "CM000680.2"),
+        ("NC_060942.1", "CP068260.2"),
+    ),
+    "19": (
+        ("NC_000019.9", "CM000681.1"),
+        ("NC_000019.10", "CM000681.2"),
+        ("NC_060943.1", "CP068259.2"),
+    ),
+    "20": (
+        ("NC_000020.10", "CM000682.1"),
+        ("NC_000020.11", "CM000682.2"),
+        ("NC_060944.1", "CP068258.2"),
+    ),
+    "21": (
+        ("NC_000021.8", "CM000683.1"),
+        ("NC_000021.9", "CM000683.2"),
+        ("NC_060945.1", "CP068257.2"),
+    ),
+    "22": (
+        ("NC_000022.10", "CM000684.1"),
+        ("NC_000022.11", "CM000684.2"),
+        ("NC_060946.1", "CP068256.2"),
+    ),
+    "X": (
+        ("NC_000023.10", "CM000685.1"),
+        ("NC_000023.11", "CM000685.2"),
+        ("NC_060947.1", "CP068255.2"),
+    ),
+    "Y": (
+        ("NC_000024.9", "CM000686.1"),
+        ("NC_000024.10", "CM000686.2"),
+        ("NC_060948.1", "CP086569.2"),
+    ),
+    # The rCRS of GRCh37 and GRCh38, then CHM13's own mitochondrion.
+    "MT": (("NC_012920.1", "J01415.2"), ("CP068254.1",)),
+    # UCSC hg19's chrM is the older Yoruba sequence, not the rCRS.
+    "M": (("NC_001807.4",),),
+}
+_ACCESSION_CHROMOSOMES = {
+    name: (chrom, names)
+    for chrom, assemblies in _CHROMOSOME_ACCESSIONS.items()
+    for names in assemblies
+    for name in names
+}
+
+
+def accession_chromosome(name: str) -> str | None:
+    """The bare chromosome (1, X, MT) a RefSeq or GenBank accession names, or
+    None for any other name, an unplaced contig's accession included."""
+    if len(name) < 8:  # every other primary name: skip the case folding
+        return None
+    known = _ACCESSION_CHROMOSOMES.get(name.upper())
+    return known[0] if known else None
+
+
+def chromosome_accessions(chrom: str) -> tuple[str, ...]:
+    """Every accession of a chromosome given by its standard name."""
+    bare = strip_chr_prefix(chrom, ignore_case=True).upper()
+    keys = ("MT", "M") if bare in ("M", "MT") else (bare,)
+    return tuple(
+        name
+        for key in keys
+        for names in _CHROMOSOME_ACCESSIONS.get(key, ())
+        for name in names
+    )
+
 
 def has_chr_prefix(name: str, *, ignore_case: bool = False) -> bool:
     return (name[:3].lower() if ignore_case else name[:3]) == "chr"
 
 
 def strip_chr_prefix(name: str, *, ignore_case: bool = False) -> str:
-    return name[3:] if has_chr_prefix(name, ignore_case=ignore_case) else name
+    """The bare chromosome name; a primary chromosome's accession is one too."""
+    if has_chr_prefix(name, ignore_case=ignore_case):
+        return name[3:]
+    return accession_chromosome(name) or name
 
 
 def toggle_chr_prefix(name: str) -> str:
@@ -43,9 +204,22 @@ def aadr_chrom(name: str) -> str:
 def chromosome_aliases(
     chrom: str, *, ignore_prefix_case: bool = False
 ) -> tuple[str, ...]:
-    """The exact name first, then aliases, including for nonprimary contigs."""
+    """The exact name first, then aliases, including for nonprimary contigs.
+
+    An accession's aliases are its own assembly's names. A standard name says
+    nothing about the assembly, so its accessions are not listed here: use
+    ``match_chromosome_name`` to find a chromosome under any name.
+    """
     if not chrom:
         return ()
+    if known := _ACCESSION_CHROMOSOMES.get(chrom.upper()):
+        standard, names = known
+        spellings = (
+            ("MT", "chrMT", "chrM", "M")
+            if standard == "MT"
+            else (standard, f"chr{standard}")
+        )
+        return tuple(dict.fromkeys((chrom, *names, *spellings)))
     bare = strip_chr_prefix(chrom, ignore_case=ignore_prefix_case)
     if bare.upper() in ("M", "MT"):
         # chrM may be hg19's non-rCRS sequence. Prefer MT spellings over
@@ -65,17 +239,34 @@ def chromosome_aliases(
     return tuple(dict.fromkeys((chrom, bare, f"chr{bare}")))
 
 
+def is_mitochondrial(name: str) -> bool:
+    return chromosome_alias_key(name) == "M"
+
+
+def chromosome_alias_key(name: str) -> str:
+    """One key for every name of a chromosome: 1, chr1 and NC_000001.11."""
+    bare = strip_chr_prefix(name)
+    return "M" if bare.upper() in ("M", "MT") else bare
+
+
 def match_chromosome_name(target: str, available: Iterable[str]) -> str | None:
     """Return the first spelling of ``target`` present in ``available``."""
     names = available if isinstance(available, Collection) else set(available)
-    return next(
-        (
-            alias
-            for alias in chromosome_aliases(target, ignore_prefix_case=True)
-            if alias in names
-        ),
-        None,
-    )
+    for alias in chromosome_aliases(target, ignore_prefix_case=True):
+        if alias in names:
+            return alias
+    # Checked only once the ordinary names miss: this runs once per record.
+    if accession_chromosome(target):
+        return None
+    return next((a for a in chromosome_accessions(target) if a in names), None)
+
+
+def _all_names(chrom: str) -> tuple[str, ...]:
+    """A name's aliases, with the accessions a standard name may stand for."""
+    aliases = chromosome_aliases(chrom, ignore_prefix_case=True)
+    if accession_chromosome(chrom):
+        return aliases
+    return (*aliases, *chromosome_accessions(chrom))
 
 
 def chromosome_rename_mapping(
@@ -92,11 +283,7 @@ def chromosome_rename_mapping(
     for source in source_chroms:
         if source in targets:
             continue
-        aliases = [
-            alias
-            for alias in chromosome_aliases(source, ignore_prefix_case=True)
-            if alias in targets
-        ]
+        aliases = [alias for alias in _all_names(source) if alias in targets]
         if not aliases:
             continue
         available = [alias for alias in aliases if alias in unclaimed] or aliases

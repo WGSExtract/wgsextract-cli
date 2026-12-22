@@ -35,7 +35,10 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 from wgsextract_cli.core.variant_confidence import SPLIT_TAG, SYMBOLIC_REFERENCE_ALTS
-from wgsextract_cli.core.variant_files import chromosome_aliases, vcf_header_chromosomes
+from wgsextract_cli.core.variant_files import (
+    chromosome_alias_key,
+    vcf_header_chromosomes,
+)
 
 _CONTIG = re.compile(r"^##contig=<.*?\bID=([^,>]+)")
 _BASES = re.compile("[ACGTN]+", re.IGNORECASE | re.ASCII)
@@ -117,7 +120,7 @@ class Input:
 
 
 def _alias_key(name: str) -> str:
-    return min(chromosome_aliases(name))
+    return chromosome_alias_key(name)
 
 
 @dataclass(frozen=True)
