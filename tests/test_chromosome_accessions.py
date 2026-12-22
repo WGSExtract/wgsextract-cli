@@ -2,6 +2,7 @@
 
 import pytest
 
+from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
 from wgsextract_cli.core.alignment.metrics import is_primary_contig
 from wgsextract_cli.core.builds import detect_build
 from wgsextract_cli.core.chromosomes import (
@@ -10,9 +11,11 @@ from wgsextract_cli.core.chromosomes import (
     chromosome_rename_mapping,
     match_chromosome_name,
 )
+from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
 from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
+from wgsextract_cli.core.vcf_headers import Contig, match_contig_names
 
 CHROMOSOMES = [*map(str, range(1, 23)), "X", "Y"]
 
@@ -85,3 +88,23 @@ def test_ploidy_rules_follow_the_accession():
 def test_a_tables_own_accession_rule_wins():
     rows = [["chrX", "1", "9", "M", "1"], ["NC_000023.11", "1", "9", "M", "2"]]
     assert accession_ploidy_rules(rows, ["NC_000023.11"]) == []
+
+
+def _paired(source: str, target: str) -> dict[str, str]:
+    return match_contig_names(
+        {source: Contig(source)}, {target: Contig(target)}, label="inputs"
+    )
+
+
+def test_header_contigs_without_lengths_pair_only_within_an_assembly():
+    assert _paired("NC_000001.10", "NC_000001.11") == {}
+    assert _paired("NC_000001.11", "CM000663.2") == {"NC_000001.11": "CM000663.2"}
+    assert _paired("chr1", "NC_000001.11") == {"chr1": "NC_000001.11"}
+
+
+def test_vcf_comparison_refuses_accessions_of_two_assemblies():
+    dictionary = Dictionary({}, {}, None)
+    dictionary.mapping(["NC_000001.11"], allow_new=True)
+    assert dictionary.mapping(["chr1"]) == {"chr1": "NC_000001.11"}
+    with pytest.raises(UsageError, match="Reference build mismatch"):
+        dictionary.mapping(["NC_000001.10"])

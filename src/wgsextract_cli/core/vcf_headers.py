@@ -10,6 +10,7 @@ from wgsextract_cli.core.builds import (
     build_from_reference_header,
     canonical_build,
 )
+from wgsextract_cli.core.chromosomes import different_assemblies
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import chromosome_alias_key, header_attributes
 
@@ -107,10 +108,16 @@ def match_contig_names(
     for key in sorted(left.keys() & right.keys()):
         x, y = left[key], right[key]
         if len(x) == len(y) == 1:
+            if different_assemblies(x[0], y[0]):
+                continue
             result[x[0]] = y[0]
             continue
         candidates = [
-            (s, t) for s in x for t in y if _same_contig_evidence(source[s], target[t])
+            (s, t)
+            for s in x
+            for t in y
+            if not different_assemblies(s, t)
+            and _same_contig_evidence(source[s], target[t])
         ]
         unique = {
             s: t

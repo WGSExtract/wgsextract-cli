@@ -249,6 +249,13 @@ def chromosome_alias_key(name: str) -> str:
     return "M" if bare.upper() in ("M", "MT") else bare
 
 
+def different_assemblies(a: str, b: str) -> bool:
+    """Whether two accessions name chromosomes of different assemblies, which
+    ``chromosome_alias_key`` cannot tell apart."""
+    first, second = (_ACCESSION_CHROMOSOMES.get(name.upper()) for name in (a, b))
+    return first is not None and second is not None and first[1] != second[1]
+
+
 def match_chromosome_name(target: str, available: Iterable[str]) -> str | None:
     """Return the first spelling of ``target`` present in ``available``."""
     names = available if isinstance(available, Collection) else set(available)

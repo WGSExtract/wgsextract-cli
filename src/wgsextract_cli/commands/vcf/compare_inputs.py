@@ -18,6 +18,7 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     build_from_reference_header,
 )
+from wgsextract_cli.core.chromosomes import different_assemblies
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.process_registry import terminate_trees
@@ -137,6 +138,11 @@ class Dictionary:
                 self.names.setdefault(key, name)
             if key not in self.names:
                 raise UsageError(f"Contig {name!r} is not in the comparison reference.")
+            if different_assemblies(name, self.names[key]):
+                raise UsageError(
+                    f"Reference build mismatch: {name} and {self.names[key]} are "
+                    "the same chromosome in different assemblies."
+                )
             mapping[name] = self.names[key]
         if len(set(mapping.values())) != len(names):
             raise UsageError(
