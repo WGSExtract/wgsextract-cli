@@ -9,9 +9,11 @@ import textwrap
 import threading
 import time
 import unittest
+from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import psutil
@@ -761,14 +763,19 @@ subprocess.Popen(
     real_spawn = process_registry.ProcessRegistry.spawn
     leader: subprocess.Popen[bytes] | None = None
 
-    def spawn(registry, command, **kwargs):
+    def spawn(
+        registry: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
         nonlocal leader
         if list(command[:3]) == [sys.executable, "-m", "wgsextract_cli.main"]:
             leader = real_spawn(
-                registry, [sys.executable, "-c", launcher_code], **kwargs
+                registry, key, [sys.executable, "-c", launcher_code], **kwargs
             )
             return leader
-        return real_spawn(registry, command, **kwargs)
+        return real_spawn(registry, key, command, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
