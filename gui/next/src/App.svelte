@@ -1115,7 +1115,7 @@
               {/if}
             </div>
           {/if}
-          {#each rootDiagnostics as diagnostic (diagnostic)}
+          {#each rootDiagnostics as diagnostic, index (`${index}:${rootDiagnosticMessage(diagnostic)}`)}
             <div class="library-feedback" role="alert">{rootDiagnosticMessage(diagnostic)}</div>
           {/each}
           {#if feedback}
