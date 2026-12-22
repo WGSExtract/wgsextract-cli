@@ -29,7 +29,10 @@ from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
     windows_available_commit,
 )
-from wgsextract_cli.core.alignment.samtools_commands import parse_memory
+from wgsextract_cli.core.alignment.samtools_commands import (
+    parse_memory,
+    samtools_sort_consolidates,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_aligners import (
@@ -196,7 +199,9 @@ def short_read_command(
     )
     available = available_memory()
     remaining = available - (estimate.total - estimate.sort)
-    if remaining >= estimate.sort:
+    # Older samtools needs a file descriptor per spill. A smaller budget can
+    # make a previously feasible sort fail after FASTQ extraction.
+    if remaining >= estimate.sort or not samtools_sort_consolidates():
         return aligner, sorting
     # Sort memory scales linearly with -m. Keep the largest fitting step;
     # even when BWA alone is too large, leave its existing LOW warning intact.

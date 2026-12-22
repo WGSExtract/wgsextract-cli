@@ -447,7 +447,9 @@ least, as well as what its reads fill.
 
 For paired reads mapped by BWA on the CPU with samblaster, the automatic
 sort budget also accounts for RAM available now. If the pipeline estimate
-is too high, WGS Extract tries smaller sort buffers down to 64M per thread.
+is too high, WGS Extract tries smaller sort buffers down to 64M per thread
+with samtools 1.17 or newer. Earlier versions keep the original budget to
+avoid exceeding the open-file limit when more records spill to disk.
 It keeps a smaller input-based budget and does not change `--memory` or a
 configured budget in this step. More records may spill to disk. This does
 not change the aligner, batch size, worker count or FASTQ collation order.

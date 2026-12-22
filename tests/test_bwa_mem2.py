@@ -34,7 +34,7 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.commands.reads import align
-from wgsextract_cli.core import bwa_mem2, process_registry
+from wgsextract_cli.core import bwa_mem2, dependency_checks, process_registry
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment.read_counts import fastq_input_reads
@@ -250,8 +250,11 @@ def test_auto_takes_bwa_mem2_when_its_index_is_there_and_fits(
     ],
 )
 def test_bwa_auto_sort_uses_available_ram_after_mapper_and_duplicates(
-    tmp_path, ram, total, available, reads, expected
+    tmp_path, ram, monkeypatch, total, available, reads, expected
 ):
+    monkeypatch.setattr(
+        dependency_checks, "get_tool_version", lambda tool: "samtools 1.17"
+    )
     ref = _reference(tmp_path, bases=3_099_922_541)
     ram(total * GB, available * GB)
     threads, memory = align.get_resource_defaults(4, None)
@@ -266,6 +269,34 @@ def test_bwa_auto_sort_uses_available_ram_after_mapper_and_duplicates(
     )
     assert command.engine == "bwa"
     assert sorting == expected
+
+
+def test_bwa_auto_sort_keeps_legacy_samtools_within_open_file_limit(
+    tmp_path, ram, monkeypatch
+):
+    from wgsextract_cli.core.alignment import samtools_commands
+
+    ref = _reference(tmp_path, bases=3_099_922_541)
+    ram(16 * GB, 9 * GB)
+    monkeypatch.setattr(
+        dependency_checks, "get_tool_version", lambda tool: "samtools 1.16"
+    )
+    monkeypatch.setattr(samtools_commands, "raise_nofile_limit", lambda: 4096)
+    threads, memory = align.get_resource_defaults(4, None)
+    _, sorting = align.short_read_command(
+        align.AlignJob(aligner="bwa", threads=4),
+        ref,
+        threads=threads,
+        memory=memory,
+        samblaster=True,
+        reads=680_000_000,
+        read_length=150,
+    )
+    # The 70 GB pair of FASTQs can be sorted by concentrating 4 GiB in one
+    # worker. Four 64 MiB buffers would exhaust the file descriptor budget.
+    assert samtools_commands.samtools_sort_resources(
+        threads, sorting, input_bytes=70_000_000_000
+    ) == ("1", "4096M")
 
 
 @pytest.mark.parametrize("explicit", [True, False])
