@@ -1,10 +1,12 @@
 """Local input-readiness diagnostics through the HTTP preflight API."""
 
+import contextlib
 import gzip
 import hashlib
 import json
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -17,7 +19,7 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.server_contract_validation import validate
-from tests.server_helpers import _serve
+from tests.server_helpers import Client, _serve
 from tests.session_probe_cache import install_session_probe_cache
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -27,7 +29,7 @@ from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
 from wgsextract_cli.core import dependencies, read_scope
-from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.config import get_config_path, reload_settings, scoped_config
 from wgsextract_cli.core.managed_binaries import managed_binary
 from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.ref_library.assets import (
@@ -65,6 +67,22 @@ def _fast_readiness_probes(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+@pytest.fixture(scope="module")
+def _readonly_estimates(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path]]:
+    """Share the native daemon only for estimates with explicit, per-case inputs."""
+    root = tmp_path_factory.mktemp("readiness_estimates")
+    cases = root / "cases"
+    cases.mkdir()
+    config = root / "config.toml"
+    config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        with scoped_config(config):
+            client = stack.enter_context(_serve(root, [cases]))
+        yield client, cases
 
 
 def _bgzip_file(source: Path, dest: Path, *, keep: bool = True) -> None:
@@ -1087,8 +1105,11 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
 @needs_tools("samtools", "bgzip")
 @pytest.mark.parametrize("sidecar", [".fai", ".dict", ".gzi"])
 def test_2003_preflight_targets_a_fasta_missing_one_sidecar(
-    tmp_path: Path, sidecar: str
+    _readonly_estimates: tuple[Client, Path], tmp_path: Path, sidecar: str
 ) -> None:
+    client, cases = _readonly_estimates
+    tmp_path = cases / tmp_path.name
+    tmp_path.mkdir()
     reads = tmp_path / "reads.bam"
     _readiness_bam(reads)
     plain = write_fasta(tmp_path / "reference.fa", {"1": "A" * 1000}, assembly="GRCh38")
@@ -1102,28 +1123,27 @@ def test_2003_preflight_targets_a_fasta_missing_one_sidecar(
         else Path(f"{reference}{sidecar}")
     )
     missing.unlink()
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, result = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "call/small",
-                "params": {"input": str(reads), "ref": str(reference)},
-            },
-        )
-        assert status == 200 and result["ready"]
-        issue = next(
-            row
-            for row in result["diagnostics"]
-            if row["code"] == "reference_metadata_unavailable"
-        )
-        assert missing.name in issue["message"]
-        assert issue["repair"] == {
-            "op": "ref/index",
-            "path": str(reference),
-            "params": {"ref": str(reference), "download": False},
-        }
-        assert not missing.exists()
+    status, result = client.request(
+        "POST",
+        "/estimate",
+        {
+            "op": "call/small",
+            "params": {"input": str(reads), "ref": str(reference)},
+        },
+    )
+    assert status == 200 and result["ready"]
+    issue = next(
+        row
+        for row in result["diagnostics"]
+        if row["code"] == "reference_metadata_unavailable"
+    )
+    assert missing.name in issue["message"]
+    assert issue["repair"] == {
+        "op": "ref/index",
+        "path": str(reference),
+        "params": {"ref": str(reference), "download": False},
+    }
+    assert not missing.exists()
 
 
 @needs_tools("samtools")
@@ -1354,8 +1374,16 @@ def test_1993_index_refuses_missing_bgzf_eof_and_explains_the_tail(
     ids=["empty-chrY", "empty-decoys", "unknown-length", "reference-block"],
 )
 def test_2104_empty_later_contigs_are_not_alone_evidence_of_a_cut_off(
-    tmp_path: Path, length: str, pos: int, later: list[str], info: str
+    _readonly_estimates: tuple[Client, Path],
+    tmp_path: Path,
+    length: str,
+    pos: int,
+    later: list[str],
+    info: str,
 ) -> None:
+    client, cases = _readonly_estimates
+    tmp_path = cases / tmp_path.name
+    tmp_path.mkdir()
     source = tmp_path / "calls.vcf"
     source.write_text(
         f"##fileformat=VCFv4.2\n##contig=<ID=chrX{length}>\n"
@@ -1368,16 +1396,15 @@ def test_2104_empty_later_contigs_are_not_alone_evidence_of_a_cut_off(
     _bgzip_file(source, tmp_path / "calls.vcf.gz")
     compressed = tmp_path / "calls.vcf.gz"
     compressed.write_bytes(compressed.read_bytes()[:-28])
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, preflight = client.request(
-            "POST",
-            "/estimate",
-            {"op": "vcf/index", "params": {"input": str(compressed)}},
-        )
-        assert status == 200 and not preflight["ready"]
-        [problem] = preflight["diagnostics"]
-        assert problem["code"] == "variant_eof_missing"
-        assert "completeness could not be verified" in problem["message"]
+    status, preflight = client.request(
+        "POST",
+        "/estimate",
+        {"op": "vcf/index", "params": {"input": str(compressed)}},
+    )
+    assert status == 200 and not preflight["ready"]
+    [problem] = preflight["diagnostics"]
+    assert problem["code"] == "variant_eof_missing"
+    assert "completeness could not be verified" in problem["message"]
 
 
 @needs_tools("bgzip")

@@ -32,6 +32,8 @@ FASTQ_SUFFIXES = (
     ".fq.gz",
     ".fastq.bgz",
     ".fq.bgz",
+    ".fastq.bgzf",
+    ".fq.bgzf",
     ".fastq",
     ".fq",
 )

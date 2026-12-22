@@ -55,6 +55,7 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "qc": (lambda: import_module("wgsextract_cli.api._specs.qc"),),
     "reads": (
         lambda: import_module("wgsextract_cli.api._specs.reads.align"),
+        lambda: import_module("wgsextract_cli.api._specs.reads.bin_quality"),
         lambda: import_module("wgsextract_cli.api._specs.reads.files"),
         lambda: import_module("wgsextract_cli.api._specs.reads.region"),
         lambda: import_module("wgsextract_cli.api._specs.reads.extract"),
@@ -178,6 +179,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "reads/repair",
     "reads/archive",
     "reads/restore",
+    "reads/bin-quality",
     "ref/list",
     "ref/status",
     "ref/get",
