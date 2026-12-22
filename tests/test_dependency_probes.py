@@ -1154,9 +1154,10 @@ def test_2969_debug_dependency_info_hides_unknown(host, caplog):
     executable = _echo_tool(host, "fastp", out=("Preparing cache",))
     with caplog.at_level(logging.DEBUG):
         dependency_checks.log_dependency_info(["fastp"])
-    assert (
-        f"Dependency: fastp -> {executable} (version not reported)" in caplog.messages
-    )
+    # Windows resolves PATHEXT's .CMD spelling on a case-insensitive filesystem.
+    resolved = shutil.which("fastp")
+    assert resolved is not None and Path(resolved) == Path(executable)
+    assert f"Dependency: fastp -> {resolved} (version not reported)" in caplog.messages
 
 
 def test_2969_fastvep_gate_explains_unreported_version(host):
