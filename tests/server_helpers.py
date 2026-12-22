@@ -140,6 +140,7 @@ def _serve(
     mygenomes_root: Path | None = None,
     viewer_files: bool = False,
     card: bool | None = None,
+    stderr_path: Path | None = None,
 ) -> Iterator[Any]:
     if worker_command is not None or in_process:
         with serve_preflight(
@@ -185,7 +186,9 @@ def _serve(
         viewer_files=viewer_files,
         card=card,
     )
-    stderr_file = tempfile.TemporaryFile()
+    stderr_file = (
+        tempfile.TemporaryFile() if stderr_path is None else stderr_path.open("wb")
+    )
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
