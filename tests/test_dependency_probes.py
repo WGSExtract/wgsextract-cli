@@ -1148,3 +1148,49 @@ def test_cli8_persistent_version_cache_invalidates_on_default_pixi_env_tool_upda
     clear_tool_caches()
     assert get_tool_version("samtools") == "samtools 1.25"
     assert _runs(log) == 4
+
+
+def test_2969_debug_dependency_info_hides_unknown(host, caplog):
+    executable = _echo_tool(host, "fastp", out=("Preparing cache",))
+    with caplog.at_level(logging.DEBUG):
+        dependency_checks.log_dependency_info(["fastp"])
+    assert (
+        f"Dependency: fastp -> {executable} (version not reported)" in caplog.messages
+    )
+
+
+def test_2969_fastvep_gate_explains_unreported_version(host):
+    from wgsextract_cli.core.acmg_data import fastvep_version
+
+    _echo_tool(host, "fastvep", out=("Preparing cache",))
+    with pytest.raises(WGSExtractError) as error:
+        fastvep_version()
+    assert str(error.value) == (
+        "fastVEP 0.5 is needed (found: version not reported); its "
+        "classifier and messages are what WGS Extract was validated with."
+    )
+
+
+@pytest.mark.parametrize("unknown", ["bonefish", "samtools"])
+def test_2969_bonefish_gate_explains_unreported_version(host, unknown):
+    from wgsextract_cli.commands.alignment.bonefish import verify_bonefish
+    from wgsextract_cli.core.dependency_checks import INSTALL_HINTS
+    from wgsextract_cli.core.utils import UsageError
+
+    for tool, version in (("bonefish", "0.5.2"), ("samtools", "1.25")):
+        _echo_tool(
+            host,
+            tool,
+            out=("Preparing cache" if tool == unknown else f"{tool} {version}",),
+        )
+    with pytest.raises(UsageError) as error:
+        verify_bonefish()
+    expected = (
+        "bonefish 0.5.2 or later is required to preserve modification tags "
+        "on full-length records (found version not reported). "
+        + INSTALL_HINTS["bonefish"]
+        if unknown == "bonefish"
+        else "bonefish requires samtools 1.13 or later to read tagged FASTQ. "
+        "Update the samtools on PATH (found version not reported)."
+    )
+    assert str(error.value) == expected

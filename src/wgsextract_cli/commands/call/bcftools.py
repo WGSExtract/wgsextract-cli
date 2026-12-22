@@ -19,6 +19,7 @@ from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     get_tool_version,
     log_dependency_info,
+    reported_tool_version,
     verify_dependencies,
 )
 from wgsextract_cli.core.mimalloc import bcftools_environment
@@ -87,7 +88,7 @@ def run_small_variants(
         if not match or tuple(map(int, match.groups())) < (1, 13):
             raise MissingDependencyError(
                 "--baq requires bcftools 1.13 or newer for heuristic BAQ "
-                f"(detected: {version or 'unknown'}). Use --no-baq otherwise."
+                f"(detected: {reported_tool_version(version) or 'version not reported'}). Use --no-baq otherwise."
             )
     if params.baq and ultima.alignment_is_ultima(input_file):
         raise UsageError(

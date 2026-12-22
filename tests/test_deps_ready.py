@@ -939,3 +939,33 @@ def test_2970_tool_cache_round_trips_supported_integer_install_stamps(
         fingerprint,
         "1.0",
     )
+
+
+def test_2969_ready_hides_unknown_version_without_losing_runnable(monkeypatch):
+    from wgsextract_cli.commands import _readiness
+    from wgsextract_cli.core.readiness.model import Report
+
+    row = {
+        "name": "fastp",
+        "path": "/bin/fastp",
+        "version": "Unknown",
+        "runtime": "native",
+        "alt_env": None,
+    }
+    monkeypatch.setattr(
+        readiness_components,
+        "check_all_dependencies",
+        lambda *args: {"optional": [row]},
+    )
+    monkeypatch.setattr(readiness_components, "package_evidence", lambda *args: {})
+    native = readiness_components.tool_item("fastp")
+    report = Report(
+        "qc fastp", ["qc", "fastp"], {"os": "Linux", "machine": "aarch64"}, [native]
+    )
+    monkeypatch.setattr(_readiness, "inspect_command", lambda argv: report)
+
+    result = tools.ready(tools.ToolsReadyParams(command_line=["qc", "fastp"]))
+
+    assert "runnable     tool       fastp" in result.text.splitlines()
+    assert result.details["items"][0]["version"] == "Unknown"
+    assert result.details["items"][0]["status"] == "runnable"

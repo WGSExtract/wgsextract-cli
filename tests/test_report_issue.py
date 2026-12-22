@@ -887,3 +887,56 @@ def test_unresolved_tilde_user_folder_emits_opaque_placeholder_without_crashing(
     )
     assert "nonexistentuser" not in report.diagnostics
     assert "nonexistentuser" not in report.url
+
+
+@pytest.mark.parametrize("recorded", [None, "Unknown", "Available", "1.20"])
+@pytest.mark.parametrize("present", [True, False])
+def test_2969_report_distinguishes_unreported_version_from_missing_tool(
+    monkeypatch, recorded, present
+):
+    from wgsextract_cli.core import dependencies, dependency_checks
+    from wgsextract_cli.core.issue_report.environment import tool_versions
+
+    monkeypatch.setattr(
+        dependencies, "get_tool_path", lambda tool: "/bin/cnvpytor" if present else None
+    )
+    monkeypatch.setattr(
+        dependency_checks,
+        "get_tool_version",
+        lambda tool: "Unknown" if present else None,
+    )
+    run = issue_report.RunRecord(
+        "last run",
+        {"command": "info", "provenance": {"tools": {"cnvpytor": recorded}}},
+    )
+    report = issue_report.build_report(run=run, probe_tools=tool_versions)
+    now = "version not reported" if present else "not found"
+    expected = f"- cnvpytor: {now}"
+    if recorded == "1.20":
+        expected = f"- cnvpytor: 1.20 (used by the run; installed now: {now})"
+    assert (
+        next(
+            line
+            for line in report.diagnostics.splitlines()
+            if line.startswith("- cnvpytor:")
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize("recorded", ["Unknown", "Available"])
+def test_2969_legacy_unknown_is_not_a_version_mismatch(recorded):
+    run = issue_report.RunRecord(
+        "last run", {"command": "info", "provenance": {"tools": {"cnvpytor": recorded}}}
+    )
+    report = issue_report.build_report(
+        run=run, probe_tools=lambda used: {"cnvpytor": "0.3.0"}
+    )
+    assert (
+        next(
+            line
+            for line in report.diagnostics.splitlines()
+            if line.startswith("- cnvpytor:")
+        )
+        == "- cnvpytor: 0.3.0"
+    )
