@@ -8,8 +8,6 @@ const child = spawn(
     "--experimental-strip-types",
     "--import",
     "./tests/use-catalogues.mjs",
-    "--test",
-    "--test-timeout=120000",
     ...testConcurrencyArgs(process.argv.slice(2)),
     "tests/*.test.*",
   ],
