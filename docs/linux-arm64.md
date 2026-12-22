@@ -61,8 +61,8 @@ Install these environments explicitly before running a command:
 
 Direct native tool runs matched the same versions on Linux x64 on small
 synthetic inputs: multi-gene non-reference PharmCAT diplotypes, Cyrius star
-alleles and a gene deletion, and Sniffles insertions, inversions and
-heterozygous deletions. Only run timestamps differed. This is small-input
+alleles and a gene deletion, and one insertion, one inversion and one
+heterozygous deletion in Sniffles. Only run timestamps differed. This is small-input
 qualification, not full-WGS or clinical validation. pbmm2 and pbsv remain
 Linux x64-only; the ARM `pacbio` environment provides Sniffles, not those tools.
 
