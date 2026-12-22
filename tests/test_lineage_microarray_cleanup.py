@@ -19,12 +19,12 @@ from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.microarray_helpers import microarray_params
 from wgsextract_cli.commands import lineage
 from wgsextract_cli.commands._lineage import ydna as _lineage_ydna
+from wgsextract_cli.commands.dev.fake_data import fake_contig_name
 from wgsextract_cli.commands.inspect import cache as info_cache
 from wgsextract_cli.commands.inspect import metrics
 from wgsextract_cli.commands.microarray import combined as _microarray_combined
 from wgsextract_cli.commands.microarray import make as microarray
 from wgsextract_cli.commands.microarray import vcf as _microarray_vcf
-from wgsextract_cli.commands.qc.fake_data import fake_contig_name
 from wgsextract_cli.commands.qc.targets import read_bed
 from wgsextract_cli.core import variant_files
 from wgsextract_cli.core.dependencies import get_tool_path

@@ -6413,3 +6413,308 @@ def test_2836_annotation_matching_guard_accepts_current_and_historical_reference
             __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
         )
         test_2836_annotation_matching_consumers_use_task_modules()
+
+
+def test_2836_fake_data_cmd_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/qc/fake_data_cmd.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.dev.fake_data_cmd"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "run_fake_data",
+        "cmd_fake_data",
+    }
+
+
+def test_2836_fake_data_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/qc/fake_data.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.dev.fake_data"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "fake_contig_name",
+        "_apply_legacy_variants",
+        "_random_calls",
+        "generate_fake_genomics_data",
+    }
+
+
+def test_2836_bam_writer_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/qc/bam_writer.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.dev.bam_writer"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "_reference_backed_sequence_provider",
+        "_samtools_view_bam_writer_cmd",
+        "_write_sam_header",
+        "_fast_sam_record",
+        "_first_fast_bam_variant_pos",
+        "fast_bam_snps",
+        "_fast_bam_alt_base",
+        "_apply_fast_bam_variants",
+        "_stream_fast_bam_sam",
+        "_create_fast_fake_bam",
+        "_write_fake_reference",
+        "SamWriter",
+        "SequenceProvider",
+        "_FAST_BAM_VARIANT_SPACING",
+    }
+
+
+_SYNTHETIC_DATA_LOOKUPS = {
+    "fake_data_cmd",
+    "fake_data",
+    "bam_writer",
+    "cmd_fake_data",
+    "run_fake_data",
+    "generate_fake_genomics_data",
+}
+
+
+def _synthetic_data_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.qc"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name in _SYNTHETIC_DATA_LOOKUPS for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "qc"
+                )
+            elif module.removeprefix(former_package + ".") in _SYNTHETIC_DATA_LOOKUPS:
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif (
+                    alias.name.removeprefix(former_package + ".")
+                    in _SYNTHETIC_DATA_LOOKUPS
+                ):
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _SYNTHETIC_DATA_LOOKUPS:
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_synthetic_data_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/qc/fake_data_cmd.py",
+        "src/wgsextract_cli/commands/qc/fake_data.py",
+        "src/wgsextract_cli/commands/qc/bam_writer.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.qc.cmd_fake_data",
+        b"wgsextract_cli.commands.qc.run_fake_data",
+        b"wgsextract_cli.commands.qc.generate_fake_genomics_data",
+        b"wgsextract_cli.commands.qc.fake_data_cmd",
+        b"wgsextract_cli.commands.qc.fake_data",
+        b"wgsextract_cli.commands.qc.bam_writer",
+        b"commands/qc/fake_data_cmd.py",
+        b"commands/qc/fake_data.py",
+        b"commands/qc/bam_writer.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if path.suffix == ".py":
+            assert not _synthetic_data_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif b"\0" in text:
+            continue
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+        assert (
+            re.search(
+                rb"wgsextract_cli\.commands\.qc[\"']\s*,\s*[\"']"
+                rb"(?:cmd_fake_data|run_fake_data|generate_fake_genomics_data)[\"']",
+                text,
+            )
+            is None
+        ), relative
+
+
+@pytest.mark.parametrize("module", sorted(_SYNTHETIC_DATA_LOOKUPS))
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        ("src/wgsextract_cli/commands/qc/consumer.py", "from .MODULE import function"),
+        (
+            "src/wgsextract_cli/commands/qc/consumer.py",
+            "from . import MODULE as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.qc import MODULE as runner",
+        ),
+        ("tests/consumer.py", "import wgsextract_cli.commands.qc.MODULE as runner"),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import qc as former\nformer.MODULE.function",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.qc as former\nformer.MODULE.function",
+        ),
+    ],
+)
+def test_2836_synthetic_data_import_guard_rejects_former_consumers(
+    module: str, relative: str, text: str
+) -> None:
+    assert _synthetic_data_former_imports(
+        text.replace("MODULE", module).encode(), relative
+    )
+
+
+def test_2836_synthetic_data_import_guard_accepts_task_and_format_modules() -> None:
+    text = b"from wgsextract_cli.commands.dev import fake_data_cmd, fake_data, bam_writer\nfrom wgsextract_cli.commands.qc import coverage"
+    assert not _synthetic_data_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize("module", ["fake_data_cmd", "fake_data", "bam_writer"])
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/synthetic_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.qc.MODULE.run_command", runner)',
+        ),
+        ("paths.lock", b"wgsextract_cli.commands.qc.MODULE:function"),
+        ("paths.lock", b"src/wgsextract_cli/commands/qc/MODULE.py"),
+        ("docs/improvement-audit-2026-12.md", b"commands/qc/MODULE.py:110"),
+    ],
+)
+def test_2836_synthetic_data_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, module: str, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text.replace(b"MODULE", module.encode()),
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_synthetic_data_consumers_use_task_modules()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b'command_handler("wgsextract_cli.commands.qc", "cmd_fake_data")',
+        b'("wgsextract_cli.commands.qc", "run_fake_data")',
+        b'("wgsextract_cli.commands.qc", "generate_fake_genomics_data")',
+    ],
+)
+def test_2836_synthetic_data_guard_rejects_former_lazy_targets(
+    monkeypatch: pytest.MonkeyPatch, text: bytes
+) -> None:
+    relative = "paths.lock"
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(path.__class__, "read_bytes", lambda self: text)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+        )
+        with pytest.raises(AssertionError, match=re.escape(relative)):
+            test_2836_synthetic_data_consumers_use_task_modules()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"wgsextract_cli.commands.dev.fake_data_cmd:run_fake_data",
+        b"src/wgsextract_cli/commands/dev/fake_data.py",
+        b"wgsextract_cli.commands.dev.bam_writer:fast_bam_snps",
+        b'command_handler("wgsextract_cli.commands.dev", "cmd_fake_data")',
+        b'command_handler("wgsextract_cli.commands.qc.coverage", "cmd_coverage")',
+    ],
+)
+def test_2836_synthetic_data_guard_accepts_current_references(
+    monkeypatch: pytest.MonkeyPatch, text: bytes
+) -> None:
+    relative = "paths.lock"
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(path.__class__, "read_bytes", lambda self: text)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+        )
+        test_2836_synthetic_data_consumers_use_task_modules()

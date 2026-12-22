@@ -4494,3 +4494,40 @@ def test_2836_annotation_matching_modules_select_consumers(
     assert isinstance(selected, list)
     assert behavior_test in selected
     assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "src/wgsextract_cli/commands/dev/fake_data_cmd.py",
+        "src/wgsextract_cli/commands/dev/fake_data.py",
+        "src/wgsextract_cli/commands/dev/bam_writer.py",
+    ],
+)
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_fake_data_generation.py",
+        "tests/test_fast_fake_bam.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_synthetic_data_modules_select_consumers(
+    source: str, expected: str
+) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert expected in selected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "src/wgsextract_cli/commands/dev/fake_data.py",
+        "src/wgsextract_cli/commands/dev/bam_writer.py",
+    ],
+)
+def test_2836_synthetic_data_helpers_select_lineage(source: str) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert "tests/test_lineage_microarray_cleanup.py" in selected

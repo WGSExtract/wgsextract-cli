@@ -15,6 +15,7 @@ without adding public aliases or changing command behavior. The historical
 | Tools | `commands/tools/manage.py`, `_status.py`, `needs.py` |
 | Library | `commands/library/manage.py`, `facts.py`, `examples.py`, `mini_genome.py` |
 | Data resources | `commands/data_resources/datasets.py`, `status.py`, `acmg_data.py`, `cytobands.py`, `gtex.py`, `recheck.py`, `regulatory.py`, `vep.py`, `vep_rs_cache.py` |
+| Developer synthetic data | `commands/dev/fake_data_cmd.py`, `fake_data.py`, `bam_writer.py` |
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
 | Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
@@ -404,3 +405,20 @@ retain their original line numbers qualified by the audited commit.
 This completes the annotation/build-check boundary, not all of #2836. Scientific
 matching, provenance, cache schemas, subprocess order, warnings, publication,
 CLI/API/daemon names, help, JSON schemas and saved-name migration are unchanged.
+
+
+## Developer synthetic data (part 29)
+
+`commands/dev/fake_data_cmd.py`, `fake_data.py` and `bam_writer.py` own the
+synthetic-data runner, generator and BAM writer. All three complete implementations
+moved byte-for-byte: 16 functions, the CLI handler binding, two callable type
+aliases and the variant-spacing constant. Relative imports resolve to the new
+peers; evaluated annotations and reference-backed sequence providers are unchanged.
+
+The former QC modules retain only explicit same-name imports for saved-pickle
+lookups, not public aliases. Developer-package lazy exports, CLI registration,
+the API facade, benchmark consumers and behavior-test patches use the new owners.
+Tests cover former GLOBAL identities, new-module round trips, runtime bindings,
+exact shim exports, retired consumers, import layers and literal selector paths.
+Public CLI/API/daemon names, help, schemas, deterministic generation, variant
+placement, subprocess streaming and output behavior are unchanged.

@@ -8,12 +8,12 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.commands import qc as _qc_entry
-from wgsextract_cli.commands.qc import bam_writer as _qc_bam_writer
+from wgsextract_cli.commands import dev as _dev_entry
+from wgsextract_cli.commands.dev import bam_writer as _dev_bam_writer
+from wgsextract_cli.commands.dev import fake_data as _dev_fake_data
+from wgsextract_cli.commands.dev import fake_data_cmd as _dev_fake_data_cmd
+from wgsextract_cli.commands.dev.fake_data import generate_fake_genomics_data
 from wgsextract_cli.commands.qc import commands as _qc_commands
-from wgsextract_cli.commands.qc import fake_data as _qc_fake_data
-from wgsextract_cli.commands.qc import fake_data_cmd as _qc_fake_data_cmd
-from wgsextract_cli.commands.qc.fake_data import generate_fake_genomics_data
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
@@ -38,7 +38,7 @@ class _ModuleGroup:
         raise TypeError(f"patch {name!r} on the module that uses it")
 
 
-qc = _ModuleGroup(_qc_entry, _qc_commands, _qc_bam_writer, _qc_fake_data)
+qc = _ModuleGroup(_dev_entry, _qc_commands, _dev_bam_writer, _dev_fake_data)
 
 
 def test_stream_fast_bam_sam_is_coordinate_sorted_and_human_like():
@@ -331,8 +331,8 @@ def test_dev_fake_data_accepts_build_aliases() -> None:
 
 
 def test_cmd_fake_data_rejects_legacy_bam_with_full_size(monkeypatch, tmp_path):
-    monkeypatch.setattr(_qc_fake_data_cmd, "verify_dependencies", lambda _tools: None)
-    monkeypatch.setattr(_qc_fake_data_cmd, "log_dependency_info", lambda _tools: None)
+    monkeypatch.setattr(_dev_fake_data_cmd, "verify_dependencies", lambda _tools: None)
+    monkeypatch.setattr(_dev_fake_data_cmd, "log_dependency_info", lambda _tools: None)
 
     args = Namespace(
         outdir=str(tmp_path),
@@ -384,8 +384,8 @@ def test_create_fast_fake_bam_kills_samtools_on_unexpected_stream_error(
 
     process = FakeProcess()
 
-    monkeypatch.setattr(_qc_bam_writer, "popen", lambda _cmd, stdin: process)
-    monkeypatch.setattr(_qc_bam_writer, "get_tool_path", lambda _tool: "samtools")
+    monkeypatch.setattr(_dev_bam_writer, "popen", lambda _cmd, stdin: process)
+    monkeypatch.setattr(_dev_bam_writer, "get_tool_path", lambda _tool: "samtools")
 
     def noise(_chrom_idx: int, pos: int, length: int) -> str:
         source = "ACGT" * ((pos + length + 4) // 4)
