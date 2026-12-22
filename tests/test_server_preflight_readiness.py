@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -1268,12 +1269,14 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
     damaged.write_bytes(bcf.read_bytes()[:-28])
     zipped = tmp_path / "ordinary.vcf.gz"
     zipped.write_bytes(gzip.compress(variants.read_bytes()))
-    with _serve(tmp_path, [tmp_path]) as client:
+    daemon_stderr = tmp_path / "daemon-stderr.log"
+    with _serve(tmp_path, [tmp_path], stderr_path=daemon_stderr) as client:
         for path, code, repair in (
             (variants, "variant_not_indexable", "vcf/compress"),
             (zipped, "variant_not_indexable", "vcf/compress"),
             (damaged, "variant_eof_missing", None),
         ):
+            started = time.monotonic()
             status, body = client.request(
                 "POST",
                 "/estimate",
@@ -1282,7 +1285,11 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
                     "params": {"vcf_input": str(path)},
                 },
             )
-            assert status == 200 and not body["ready"]
+            assert status == 200 and not body["ready"], (
+                f"{path.name}: {status=}, elapsed={time.monotonic() - started:.3f}s, "
+                f"{body=}; daemon stderr:\n"
+                f"{daemon_stderr.read_text(encoding='utf-8', errors='replace')}"
+            )
             assert body["diagnostics"][0]["code"] == code
             assert body["diagnostics"][0].get("repair_op") == repair
             if repair:
