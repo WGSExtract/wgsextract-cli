@@ -462,15 +462,19 @@ def test_2292_p3_remote_chip_benchmark_selection_fails_open(
     assert "if: github.event_name != 'pull_request'" in wf
 
 
-@pytest.mark.skipif(
-    shutil.which("sh") is None,
-    reason="POSIX sh is required for shell syntax validation",
-)
 def test_2292_p3_test_install_sh_streams_archive_without_per_file_copy_loop() -> None:
     script = ROOT / "scripts" / "test_install_sh.sh"
     text = script.read_text(encoding="utf-8")
     assert "tarfile.open" in text
     assert "cp -pP" not in text
+
+
+@pytest.mark.skipif(
+    shutil.which("sh") is None,
+    reason="POSIX sh is required for shell syntax validation",
+)
+def test_2292_p3_test_install_sh_syntax() -> None:
+    script = ROOT / "scripts" / "test_install_sh.sh"
     result = subprocess.run(
         ["sh", "-n", str(script)], capture_output=True, text=True, check=False
     )
