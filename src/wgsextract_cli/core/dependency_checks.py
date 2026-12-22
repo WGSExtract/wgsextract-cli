@@ -62,9 +62,6 @@ def _pixi_alt_env(tool: str, path: str | None) -> str | None:
     return env
 
 
-_VERSION_LIKE_RE = re.compile(r"version|release|\bv\d", re.IGNORECASE)
-
-
 def _pixi_run_env(command: list[str]) -> str | None:
     """The environment of a `pixi run ...` command (including `default`)."""
     if not command or "run" not in command[:2]:
@@ -185,7 +182,7 @@ def _version_output(stdout: str, stderr: str) -> str:
 
 
 # Tools whose version isn't printed by --version (bwa-mem2 prints its usage).
-# vep-cache-builder has no --version; its help's first line names it.
+# Help-only tools can be available without reporting a version.
 VERSION_ARGS = {
     "bwa-mem2": "version",
     "bwa-mem3": "version",
@@ -197,7 +194,44 @@ VERSION_ARGS = {
 # samtools 1.10 added --write-index and the file##idx##index output name.
 MINIMUM_VERSIONS = {"bcftools": (1, 0), "samtools": (1, 10)}
 # Tools whose banner names them differently ("Haplogrep 3 3.2.2").
-VERSION_BANNER_NAMES = {"haplogrep3": "haplogrep 3 ", "granite": "granite ("}
+VERSION_BANNER_NAMES = {
+    "haplogrep3": "haplogrep 3",
+    "python3": "python",
+    "java": "openjdk|java",
+    "java17": "openjdk|java",
+    "vep": "ensembl-vep|vep",
+    "vep-rs": "vep",
+    "sniffles": "sniffles2|sniffles",
+    "run_clair3.sh": "clair3",
+    "run-t1k": "t1k",
+    "plink2": "plink",
+    "gatk": "gatk|rgatk|(?:the )?genome analysis toolkit",
+    "run_deepvariant": "deepvariant",
+    "wgse-deepvariant": "deepvariant|wgse-deepvariant",
+}
+
+
+def _version_banner(tool: str, output: str) -> str:
+    """Keep a version-bearing banner, not startup diagnostics or help text.
+
+    Some tools log their version after a logger prefix. Keep subsequent lines
+    for callers that request bundled-library versions with full_banner=True.
+    """
+    name = VERSION_BANNER_NAMES.get(tool, re.escape(tool))
+    number = r"v?\d+(?:\.\d+)+[\w.+-]*"
+    labelled = r"(?:version|release|ver)\s*[:=]?\s*[\"']?v?\d[\w.+-]*"
+    pattern = re.compile(
+        rf"(?:^|>\s+|\[Starting\s+)(?P<banner>"
+        rf"(?:(?:{name})(?:\s+\([^)]*\))?[\s,:]+"
+        rf"(?:{labelled}|[(\"']?{number})|{labelled}|{number}$).*)",
+        re.IGNORECASE,
+    )
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
+        # Logger prefixes can include the tool name, timestamps and severity.
+        if match := pattern.search(line):
+            return "\n".join([match.group("banner"), *lines[index + 1 :]])
+    return "Unknown"
 
 
 def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
@@ -216,7 +250,7 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
-_VERSION_CACHE_SCHEMA = 2
+_VERSION_CACHE_SCHEMA = 3
 _VERSION_CACHE_LOCK = threading.Lock()
 _SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
@@ -422,7 +456,7 @@ def _probe_version_in(tool: str, full_cmd: list[str], cwd: str | None) -> str:
             return failure
 
         if res.returncode == 0 and output and not output.startswith("[main]"):
-            return output
+            return _version_banner(tool, output)
 
         # 2. Fallback for tools that use bare command or --help
         res = _run_probe(tool, full_cmd, cwd)
@@ -449,26 +483,7 @@ def _probe_version_in(tool: str, full_cmd: list[str], cwd: str | None) -> str:
         if failures and not excused:
             return f"Error: {output.splitlines()[0]}"
 
-        # Search for "Version:" or similar in the output
-        for line in output.splitlines():
-            line_l = line.lower()
-            if "version:" in line_l:
-                return line.strip()
-            name = VERSION_BANNER_NAMES.get(tool, tool.lower())
-            if name in line_l and any(c.isdigit() for c in line):
-                if len(line.strip()) < 50:
-                    return line.strip()
-
-        # Generalized fallback for tools like VEP or others with multi-line help
-        if not output:
-            return "Available"
-
-        # Check first 5 lines for anything that looks like a version string
-        for line in output.splitlines()[:5]:
-            if _VERSION_LIKE_RE.search(line) and len(line.strip()) < 60:
-                return line.strip()
-
-        return "Available"
+        return _version_banner(tool, output)
     except _SlowToStart as e:
         return f"Error: {e}"
     except OSError as e:
