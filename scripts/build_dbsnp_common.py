@@ -416,7 +416,7 @@ class Lifter:
         to = block.target + start - block.start
         if block.reverse:
             to = block.size - to - len(ref)
-            if len(ref) == 1 and all(len(a) == 1 for a in alts):
+            if all(len(a) == len(ref) for a in alts):
                 ref, alts = reverse_complement(ref), list(map(reverse_complement, alts))
             else:
                 # The shared first base ends up last: anchor on the base before.

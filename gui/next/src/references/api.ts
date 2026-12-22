@@ -65,6 +65,7 @@ export type Inventory = {
     annotations: Record<string, Record<string, Annotation>>;
     gnomadReleases?: Partial<Record<GnomadRelease, Record<string, Annotation>>>;
     managedResources?: Record<string, Partial<Record<ResourceID, ResourceState>>>;
+    dbsnpReleases?: Record<string, string>;
     resourceSizes?: Record<string, number>;
     bootstrap?: {
       installed?: boolean;

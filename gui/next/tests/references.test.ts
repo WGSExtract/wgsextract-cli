@@ -789,6 +789,13 @@ test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38,
   assert.equal(t2t?.state, "update");
   assert.ok(t2t && isInstalledData(t2t));
   assert.equal(t2t && dataStateLabel(t2t), "Update available");
+  const versionOf = (dbsnpReleases: Record<string, string>) =>
+    buildDataRows({ ...inventory, status: { ...inventory.status, managedResources, dbsnpReleases } }, []).find(
+      (row) => row.id === "dbsnp-t2t"
+    )?.version;
+  assert.equal(versionOf({ t2t: "151" }), "151 installed · 157 available");
+  assert.equal(versionOf({ t2t: "157" }), "157");
+  assert.equal(versionOf({}), "157");
   assert.equal(dbsnp?.kind, "managed");
   if (dbsnp?.kind === "managed") {
     assert.equal(dbsnp.displayName, "dbSNP common rsIDs");

@@ -228,6 +228,23 @@ def _dbsnp_state(library: str, build: str) -> str:
     return _state(installed, _file(vcf) or _file(sqlite))
 
 
+def dbsnp_releases(library: str) -> dict[str, str]:
+    """The dbSNP release of each build's installed common rsID index, where known."""
+    releases = {}
+    for build in dbsnp.DBSNP_BUILDS:
+        sqlite = dbsnp.find_dbsnp_sqlite(library, build)
+        if sqlite is None or not _file(sqlite):
+            continue
+        try:
+            with local_reads_only():
+                release = dbsnp.rsid_sqlite_release(sqlite, guard_reads=True)
+        except OnlineOnlyError:
+            continue  # Reading a placeholder would download it.
+        if release:
+            releases[build] = release
+    return releases
+
+
 def managed_inventory(library: str) -> dict[str, dict[str, str]]:
     states = {}
     for build in BUILDS:

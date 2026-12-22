@@ -105,6 +105,18 @@ def test_reverse_lift_complements_and_reanchors(lifter: build.Lifter) -> None:
     assert edited[20:28] == build.reverse_complement(source_edited)
 
 
+def test_reverse_lift_complements_equal_length_substitutions(
+    lifter: build.Lifter,
+) -> None:
+    # Source bases 27 and 28 are the complement of CHM13 bases 24 and 23.
+    ref = build.reverse_complement(TARGET[22:24])
+    assert ref == b"GT"
+    for alt in (b"AC", b"GA"):
+        assert lifter.lift(27, ref, alt) == build.Lifted(
+            "1", 23, TARGET[22:24], build.reverse_complement(alt), False
+        )
+
+
 def test_only_unique_full_placements_lift(lifter: build.Lifter) -> None:
     assert lifter.lift(15, b"A", b"G") == "unmapped"
     assert lifter.lift(10, b"AC", b"A") == "partly_mapped"

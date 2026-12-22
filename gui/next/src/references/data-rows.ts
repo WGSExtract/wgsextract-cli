@@ -267,6 +267,10 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
         const buildLabel = t.buildLabel[buildKey] ?? buildKey;
         const buildState = resourceState(id, buildKey);
         const rowId = `${id}-${buildKey}`;
+        const release =
+          id === "dbsnp" && (buildState === "installed" || buildState === "update")
+            ? status.dbsnpReleases?.[buildKey]
+            : undefined;
         // Build-specific transfers (dbsnp, cytobands) lack explicit build metadata on Job,
         // so keep them in the ReferenceTransfers fallback list rather than mis-attaching to both rows.
         rows.push({
@@ -282,6 +286,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
           viewer,
           state: buildState,
           ...meta,
+          version: release && release !== meta.version ? r.versionPair(release, meta.version) : meta.version,
           diskBytes: sizes[rowId],
         });
       }

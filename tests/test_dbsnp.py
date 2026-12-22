@@ -416,7 +416,10 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
     index_fails: bool,
 ) -> None:
     from wgsextract_cli.api.data import DataGetParams
-    from wgsextract_cli.commands.ref.managed_resources import managed_inventory
+    from wgsextract_cli.commands.ref.managed_resources import (
+        dbsnp_releases,
+        managed_inventory,
+    )
     from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
     vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
@@ -449,6 +452,7 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
     assert before["hg38"]["updateAvailable"] is True
     assert before["hg19"]["updateAvailable"] is False
     assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "update"
+    assert dbsnp_releases(str(reflib)) == {"hg38": "151"}
     assert dbsnp.lookup_rsid(database, "rs5") == ("19", 44908684)
 
     with serving(data=None) as server:
@@ -482,6 +486,7 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
     assert after["installedRelease"] == "157"
     assert after["updateAvailable"] is False
     assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "installed"
+    assert dbsnp_releases(str(reflib)) == {"hg38": "157"}
     assert tbi.read_bytes() == tbi_bytes
     assert dbsnp.lookup_rsid(database, "rs5") is None
     assert dbsnp.lookup_rsid(database, "rs429358") == ("19", 44908684)

@@ -63,6 +63,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 from .managed_resources import (
     GNOMAD_RELEASE_EXTENSIONS,
+    dbsnp_releases,
     managed_inventory,
     resource_disk_sizes,
     test_genome_inventory,
@@ -120,6 +121,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "annotations": _annotation_status(reflib) if available else {},
             "gnomadReleases": _gnomad_release_status(reflib) if available else {},
             "managedResources": managed_inventory(reflib) if available else {},
+            "dbsnpReleases": dbsnp_releases(reflib) if available else {},
             "resourceSizes": resource_disk_sizes(reflib) if available else {},
             "bootstrap": _bootstrap_status(reflib) if available else {},
             "testGenome": test_genome_inventory(
