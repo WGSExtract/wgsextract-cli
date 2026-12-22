@@ -514,6 +514,56 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
     assert dbsnp.lookup_rsid(database, "rs429358") == ("19", 44908684)
 
 
+@needs_htslib
+@pytest.mark.usefixtures("_fast_dbsnp_runtime")
+@pytest.mark.parametrize("cause", ["corrected file", "missing tabix index"])
+def test_dbsnp_same_release_replacement_rebuilds_the_rsid_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _dbsnp_bgzf_fixture: tuple[bytes, bytes],
+    cause: str,
+) -> None:
+    from wgsextract_cli.api.data import DataGetParams
+    from wgsextract_cli.commands.ref.managed_resources import managed_inventory
+
+    vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
+    reflib = tmp_path / "reference"
+    vcf = dbsnp.dbsnp_vcf_path(reflib, "hg38")
+    vcf.parent.mkdir(parents=True)
+    vcf.write_bytes(gzip.compress(_SAMPLE_VCF.replace("rs429358", "rs5").encode()))
+    tbi = Path(f"{vcf}.tbi")
+    tbi.write_bytes(b"old index")
+    database = dbsnp.dbsnp_sqlite_path(reflib, "hg38")
+    dbsnp.build_rsid_sqlite(vcf, database, "hg38")
+    assert dbsnp.rsid_sqlite_release(database) == "157"
+
+    with serving(data=None) as server:
+        server.files["new.vcf.gz"] = vcf_bytes
+        server.files["new.vcf.gz.tbi"] = tbi_bytes
+        url = server.url_for("new.vcf.gz")
+        monkeypatch.setitem(
+            dbsnp.DBSNP_SOURCES, "hg38", (url, hashlib.sha256(vcf_bytes).hexdigest())
+        )
+        if cause == "corrected file":
+            # Isolates the size check: the old file is otherwise complete.
+            monkeypatch.setattr(dbsnp, "_check_vcf_complete", lambda _path: None)
+            monkeypatch.setitem(DBSNP_SIZES, url, len(vcf_bytes))
+            assert dbsnp.dbsnp_status(reflib)["hg38"]["updateAvailable"] is True
+            assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "update"
+        else:
+            tbi.unlink()
+        api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+
+        assert vcf.read_bytes() == vcf_bytes
+        assert dbsnp.lookup_rsid(database, "rs5") is None
+        assert dbsnp.lookup_rsid(database, "rs429358") == ("19", 44908684)
+        assert dbsnp.dbsnp_status(reflib)["hg38"]["updateAvailable"] is False
+        assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "installed"
+        server.requests.clear()
+        api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+        assert server.requests == []
+
+
 def test_dbsnp_covers_t2t_by_default(tmp_path: Path) -> None:
     from wgsextract_cli.api.data import DataGetParams
     from wgsextract_cli.commands.ref.managed_resources import managed_inventory

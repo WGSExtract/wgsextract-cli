@@ -223,7 +223,7 @@ def _dbsnp_state(library: str, build: str) -> str:
         except OnlineOnlyError:
             pass  # A placeholder is present, but its index cannot be validated.
     installed = _file(vcf) and indexed and rsid
-    if installed and dbsnp.is_older_release(release):
+    if installed and dbsnp.update_available(release, vcf, build):
         return "update"
     return _state(installed, _file(vcf) or _file(sqlite))
 

@@ -31,6 +31,9 @@ from wgsextract_cli.core.dbsnp_paths import (
     DBSNP_RELEASE as DBSNP_RELEASE,
 )
 from wgsextract_cli.core.dbsnp_paths import (
+    DBSNP_SIZES as DBSNP_SIZES,
+)
+from wgsextract_cli.core.dbsnp_paths import (
     DBSNP_SOURCES as DBSNP_SOURCES,
 )
 from wgsextract_cli.core.dbsnp_paths import (
@@ -127,7 +130,7 @@ def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
             "installed": installed,
             "installedRelease": release or "",
             "availableRelease": DBSNP_RELEASE,
-            "updateAvailable": is_older_release(release),
+            "updateAvailable": update_available(release, vcf, build),
         }
     return result
 
@@ -135,6 +138,28 @@ def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
 def is_older_release(release: str | None) -> bool:
     """Whether a known installed release predates the one WGS Extract installs."""
     return release is not None and int(release) < int(DBSNP_RELEASE)
+
+
+def is_superseded_file(vcf_path: Path, build: str) -> bool:
+    """Whether a VCF of the current release isn't the file now pinned for it.
+
+    A corrected file keeps its dbSNP release number. Its size tells the two apart
+    without hashing hundreds of megabytes each time.
+    """
+    expected = DBSNP_SIZES.get(DBSNP_SOURCES[build][0])
+    try:
+        return expected is not None and vcf_path.stat().st_size != expected
+    except OSError:
+        return False
+
+
+def update_available(release: str | None, vcf_path: Path | None, build: str) -> bool:
+    """Whether an installed build is an older release or a superseded file."""
+    return is_older_release(release) or (
+        release == DBSNP_RELEASE
+        and vcf_path is not None
+        and is_superseded_file(vcf_path, build)
+    )
 
 
 def rsid_sqlite_release(sqlite_path: Path, *, guard_reads: bool = False) -> str | None:
@@ -432,16 +457,16 @@ def _verify_sha256(path: Path, expected_sha256: str, filename: str) -> None:
 def _verify_new_vcf(
     path: Path, expected_sha256: str, vcf_path: Path, rsid_indexes: Sequence[Path]
 ) -> None:
-    """Check a staged VCF, then drop the indexes of the release it replaces.
+    """Check a staged VCF, then drop the indexes of the file it replaces.
 
     Runs just before the VCF is replaced, so an interrupted update leaves the old
-    VCF without its indexes, never the new VCF with the old release's indexes.
+    VCF without its indexes, never the new VCF with the old file's indexes. They
+    go even at the same release, because a corrected file keeps its number.
     """
     _verify_sha256(path, expected_sha256, vcf_path.name)
     # First, because Windows refuses to delete an rsID index that is in use.
     for index in rsid_indexes:
-        if rsid_sqlite_release(index) != DBSNP_RELEASE:
-            index.unlink(missing_ok=True)
+        index.unlink(missing_ok=True)
     tbi_path = Path(f"{vcf_path}.tbi")
     for stale in (
         tbi_path,
@@ -467,11 +492,11 @@ def _check_vcf_complete(vcf_path: Path) -> None:
         _check_indexed(str(vcf_path))
 
 
-def _vcf_ready(vcf_path: Path) -> bool:
+def _vcf_ready(vcf_path: Path, build: str) -> bool:
     tbi_path = Path(f"{vcf_path}.tbi")
     if not (vcf_path.is_file() and tbi_path.is_file()):
         return False
-    if vcf_release(vcf_path) != DBSNP_RELEASE:
+    if vcf_release(vcf_path) != DBSNP_RELEASE or is_superseded_file(vcf_path, build):
         return False
     verify_indexed_download(vcf_path)
     try:
@@ -510,7 +535,7 @@ def install_dbsnp(
         url, expected_sha256 = DBSNP_SOURCES[build]
 
         with build_lock(f"{vcf_path}.lock"):
-            if not _vcf_ready(vcf_path):
+            if not _vcf_ready(vcf_path, build):
                 logging.info("Downloading dbSNP common rsIDs (%s)...", build)
                 if not download_file(
                     url,
