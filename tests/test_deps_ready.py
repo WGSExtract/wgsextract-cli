@@ -917,21 +917,25 @@ def test_2181_dense_sa_readiness_checks_wgse_bwa_only_for_build(
         assert all(i["kind"] != "tool" for i in mode_details["items"])
 
 
-def test_tool_version_disk_cache_declines_structured_install_stamps(tmp_path):
-    stamp = (tmp_path / "manifest", (1, 2))
-    encoded = _encode_tool_entry(
-        ("pixi", "run", "run_clair3.sh"), (tmp_path / "pixi", (3, 4), stamp), "2.0.6"
-    )
-    assert encoded is None
+def test_2970_tool_cache_declines_nested_pixi_install_stamps(tmp_path: Path) -> None:
+    stamp = (1, 2, 3, 4, 5)
+    fingerprint = (tmp_path / "pixi", stamp, (tmp_path / "prefix", stamp))
+
+    assert _encode_tool_entry(("pixi", "run", "clair3"), fingerprint, "2.0.6") is None
 
 
-def test_tool_version_disk_cache_round_trips_numeric_install_stamps(tmp_path):
-    key = ("samtools", "--version")
-    fingerprint = (tmp_path / "samtools", (1, 2), (3, 4))
-    encoded = _encode_tool_entry(key, fingerprint, "samtools 1.25")
-    assert encoded is not None
-    assert _decode_tool_entry(json.loads(json.dumps(encoded))) == (
-        key,
+def test_2970_tool_cache_round_trips_supported_integer_install_stamps(
+    tmp_path: Path,
+) -> None:
+    stamp = (1, 2, 3, 4, 5)
+    command = ("tool", "--version")
+    fingerprint = (tmp_path / "tool", stamp, stamp)
+
+    entry = _encode_tool_entry(command, fingerprint, "1.0")
+
+    assert entry is not None
+    assert _decode_tool_entry(json.loads(json.dumps(entry))) == (
+        command,
         fingerprint,
-        "samtools 1.25",
+        "1.0",
     )
