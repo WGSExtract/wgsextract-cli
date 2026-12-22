@@ -24,6 +24,7 @@ from wgsextract_cli.core.genotype_qc import TARGETS
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
 from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
+from wgsextract_cli.core.variant_files import check_header_build
 from wgsextract_cli.core.vcf_headers import (
     AssemblyEvidence,
     Contig,
@@ -43,7 +44,6 @@ CHROMOSOMES = [*map(str, range(1, 23)), "X", "Y"]
         ("CP086569.2", "chrY"),
         ("NC_012920.1", "chrM"),
         ("J01415.2", "chrM"),
-        ("CP068254.1", "chrM"),
     ],
 )
 def test_an_accession_and_a_standard_name_find_each_other(accession, standard):
@@ -130,27 +130,36 @@ def _paired(source: str, target: str) -> dict[str, str]:
 def test_header_contigs_without_lengths_pair_only_within_an_assembly():
     assert _paired("NC_000001.10", "NC_000001.11") == {}
     assert _paired("NC_000001.11", "CM000663.2") == {"NC_000001.11": "CM000663.2"}
-    # Both 16,569 bases, but their coordinates start at different points.
-    assert _paired("NC_012920.1", "CP068254.1") == {}
+    assert _paired("NC_012920.1", "NC_001807.4") == {}
     assert _paired("chr1", "NC_000001.11") == {"chr1": "NC_000001.11"}
 
 
 def _trio(**mitochondria: str) -> dict[str, AssemblyEvidence]:
     return {
-        role: AssemblyEvidence(
-            (Contig("chr1", 248_956_422), Contig(name, 16_569)), "hg38"
-        )
+        role: AssemblyEvidence((Contig("chr1", 248_956_422), Contig(name)), "hg38")
         for role, name in mitochondria.items()
     }
 
 
 @pytest.mark.parametrize("third", ["proband", "gVCF reference"])
 def test_a_standard_name_does_not_join_accessions_of_two_assemblies(third):
-    parents = {"mother": "NC_012920.1", "father": "CP068254.1"}
-    with pytest.raises(UsageError, match="mother and father: NC_012920.1 and CP068"):
+    parents = {"mother": "NC_012920.1", "father": "NC_001807.4"}
+    with pytest.raises(UsageError, match="mother and father: NC_012920.1 and NC_0018"):
         verify_common_assembly(_trio(**{third: "chrM"}, **parents))
     # RefSeq and GenBank names of one sequence are not a conflict.
     verify_common_assembly(_trio(**{third: "chrM"}, **parents | {"father": "J01415.2"}))
+
+
+@pytest.mark.parametrize("renames", [None, {}])
+def test_the_vcf_build_check_compares_accessions_of_two_assemblies(renames):
+    header = "##contig=<ID=NC_000024.9,length=59373566>\n"
+    with pytest.raises(WGSExtractError, match="NC_000024.9 .* vs NC_000024.10"):
+        check_header_build(
+            header, {"NC_000024.10": 57_227_415}, "--ref", renames=renames
+        )
+    check_header_build(header, {"NC_000024.9": 59_373_566}, "--ref", renames=renames)
+    check_header_build(header, {"CM000686.1": 59_373_566}, "--ref")
+    check_header_build(header, {"NC_000001.11": 248_956_422}, "--ref")
 
 
 def test_vcf_comparison_refuses_accessions_of_two_assemblies():
@@ -161,7 +170,22 @@ def test_vcf_comparison_refuses_accessions_of_two_assemblies():
         dictionary.mapping(["NC_000001.10"])
     dictionary.mapping(["NC_012920.1"], allow_new=True)
     with pytest.raises(UsageError, match="Reference build mismatch"):
-        dictionary.mapping(["CP068254.1"])
+        dictionary.mapping(["NC_001807.4"])
+
+
+@pytest.mark.parametrize("name", ["chrM", "MT", "chrMT", "M", "NC_012920.1"])
+def test_chm13s_mitochondrion_never_stands_for_another(name):
+    """It is as long as the rCRS but starts elsewhere, so no length check could
+    tell once chrM matched both."""
+    chm13 = "CP068254.1"
+    for source, target in ((name, chm13), (chm13, name)):
+        assert match_chromosome_name(source, [target]) is None
+        assert chromosome_rename_mapping([source], [target]) == []
+        assert _paired(source, target) == {}
+        dictionary = Dictionary({}, {}, None)
+        dictionary.mapping([source], allow_new=True)
+        with pytest.raises(UsageError, match="not in the comparison reference"):
+            dictionary.mapping([target])
 
 
 def test_sex_is_measured_on_accession_named_chromosomes(monkeypatch):

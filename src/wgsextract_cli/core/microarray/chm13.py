@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
-from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.microarray.chm13_calls import canonical_chromosome
 from wgsextract_cli.core.microarray.site_map import (
     _CHROMS,
     SiteMap,
@@ -253,7 +253,7 @@ def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> CHM13Nam
         for line in lines:
             fields = line.split("\t")
             actual, length_text = fields[:2]
-            chrom = chromosome_name(actual, prefixed=True)
+            chrom = canonical_chromosome(actual)
             if chrom not in catalogue.contigs or chrom in names:
                 raise ValueError(f"Unexpected or duplicate reference contig: {actual}")
             if int(length_text) != catalogue.contigs[chrom].length:
@@ -355,7 +355,7 @@ def validate_chm13_alignment_header(
                 continue
             fields = dict(field.split(":", 1) for field in line.split("\t")[1:])
             actual = fields["SN"]
-            chrom = chromosome_name(actual, prefixed=True)
+            chrom = canonical_chromosome(actual)
             if chrom not in catalogue.contigs:
                 continue
             expected = catalogue.contigs[chrom]

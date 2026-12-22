@@ -132,8 +132,8 @@ _CHROMOSOME_ACCESSIONS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("NC_000024.10", "CM000686.2"),
         ("NC_060948.1", "CP086569.2"),
     ),
-    # The rCRS of GRCh37 and GRCh38, then CHM13's own mitochondrion.
-    "MT": (("NC_012920.1", "J01415.2"), ("CP068254.1",)),
+    # The rCRS of GRCh37 and GRCh38. CHM13_MITOCHONDRION is left out.
+    "MT": (("NC_012920.1", "J01415.2"),),
     # UCSC hg19's chrM is the older Yoruba sequence, not the rCRS.
     "M": (("NC_001807.4",),),
 }
@@ -144,11 +144,21 @@ _ACCESSION_CHROMOSOMES = {
     for name in names
 }
 
+# CHM13's mitochondrion is as long as the rCRS but starts elsewhere, so once it
+# stands for chrM no length check can tell the two apart. Only code that knows
+# its reference is CHM13 may translate it.
+CHM13_MITOCHONDRION = "CP068254.1"
+
 T2T_ACCESSIONS = frozenset(
-    name
-    for chrom, assemblies in _CHROMOSOME_ACCESSIONS.items()
-    if chrom != "M"
-    for name in assemblies[-1]
+    {
+        CHM13_MITOCHONDRION,
+        *(
+            name
+            for chrom, assemblies in _CHROMOSOME_ACCESSIONS.items()
+            if chrom not in {"MT", "M"}
+            for name in assemblies[-1]
+        ),
+    }
 )
 
 

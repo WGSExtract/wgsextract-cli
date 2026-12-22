@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
+from wgsextract_cli.core.chromosomes import CHM13_MITOCHONDRION, different_assemblies
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
@@ -438,6 +439,14 @@ def gvcf_to_haploid_fasta(
     vcf_contig = resolve_haploid_target_contig(canon_target, vcf_contigs)
     if vcf_contig is None:
         vcf_contig = match_chromosome_name(ref_contig, vcf_contigs)
+    other = vcf_contig
+    if other is None and canon_target == "mt":
+        other = next((c for c in vcf_contigs if c.upper() == CHM13_MITOCHONDRION), None)
+    if other and (vcf_contig is None or different_assemblies(ref_contig, other)):
+        raise WGSExtractError(
+            f"Reference mismatch: the VCF's {other} isn't known to be the "
+            f"same sequence as {ref_contig} in reference FASTA {Path(ref_path).name}."
+        )
 
     header_name, ref_bytes = fetch_reference_region(ref_path, ref_contig)
     records = (

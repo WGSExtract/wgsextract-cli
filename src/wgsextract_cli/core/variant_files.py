@@ -13,6 +13,7 @@ from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
 from wgsextract_cli.core.atomic_output import _pin_file
+from wgsextract_cli.core.chromosomes import accession_chromosome, different_assemblies
 from wgsextract_cli.core.chromosomes import (
     chromosome_accessions as chromosome_accessions,
 )
@@ -435,6 +436,21 @@ def check_header_build(
         f"{name} ({length:,} vs {lengths[other]:,})"
         for name, length in declared.items()
         if (other := target(name)) and lengths[other] != length
+    ]
+    # Accessions of two assemblies never match, so no length above compared them.
+    accessions = {
+        chromosome_alias_key(name): name
+        for name in lengths
+        if accession_chromosome(name)
+    }
+    mismatched += [
+        f"{name} ({length:,}) vs {other} ({lengths[other]:,})"
+        for name, length in declared.items()
+        if accessions
+        and accession_chromosome(name)
+        and target(name) is None
+        and (other := accessions.get(chromosome_alias_key(name)))
+        and different_assemblies(name, other)
     ]
     if mismatched:
         raise WGSExtractError(
