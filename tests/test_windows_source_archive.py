@@ -307,3 +307,44 @@ def test_windows_archive_module_mismatch_does_not_break_install(
     )
     assert not (app / ".wgse-bootstrap").exists()
     assert not list(temp_dir.glob("wgse-bootstrap-*"))
+
+
+@pytest.mark.parametrize("shell", SHELLS or [None])
+@pytest.mark.parametrize("matches", [True, False])
+def test_source_archive_digest_does_not_need_powershell_hash_module(
+    tmp_path: Path, shell: str | None, matches: bool
+) -> None:
+    if shell is None:
+        pytest.skip("PowerShell is not installed")
+    import hashlib
+
+    archive = tmp_path / "source.zip"
+    archive.write_bytes(b"source archive fixture")
+    expected = hashlib.sha256(archive.read_bytes()).hexdigest()
+    function = (
+        "function Get-Archive"
+        + _bootstrap_command()
+        .split("function Get-Archive", 1)[1]
+        .split("\nfunction Enable-DurablePublication", 1)[0]
+    )
+    script = tmp_path / "digest.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "function Get-FileHash { throw 'hash module unavailable' }\n"
+        + function
+        + "\nGet-Archive (Join-Path $env:TEMP 'copy.zip')\n",
+        encoding="utf-8",
+    )
+    result = _run_archive_installer(
+        [shell, "-NoProfile", "-File", str(script)],
+        env={
+            **_bootstrap_env(tmp_path, archive, tmp_path),
+            "WGSE_BOOTSTRAP_SHA256": expected.upper() if matches else "0" * 64,
+        },
+    )
+    if matches:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1] == expected
+    else:
+        assert result.returncode != 0
+        assert "source archive SHA-256 verification failed" in result.stderr

@@ -515,7 +515,15 @@ function Get-Archive([string]$Destination) {
     } else {
         Request @{ Uri = $url; OutFile = $Destination } | Out-Null
     }
-    $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash
+    # PowerShell 5.1 can inherit a PSModulePath without Get-FileHash from PS7.
+    $stream = [IO.File]::OpenRead($Destination)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actual = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+    } finally {
+        $sha256.Dispose()
+        $stream.Dispose()
+    }
     if ($expected -and $actual -ine $expected) {
         throw 'WGS Extract CLI source archive SHA-256 verification failed.'
     }
