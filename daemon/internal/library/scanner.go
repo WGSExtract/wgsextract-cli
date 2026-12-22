@@ -32,6 +32,8 @@ const (
 
 // Options configures a native Go library Scanner/Service.
 type Options struct {
+	// WorkspaceDir identifies the existing workspace whose uncreated descendants are expected.
+	WorkspaceDir string
 	// AllowedRoots specifies the host root directories allowed to be scanned.
 	AllowedRoots []string
 	// BrowseRoots optionally restricts /v1/browse and genome selection independently of AllowedRoots.
@@ -431,6 +433,7 @@ func (s *Service) RelocateOptions(oldRoot, newRoot string) Options {
 	opts.RegistryPath = relocateLibraryPrefix(opts.RegistryPath, oldRoot, newRoot)
 	opts.CacheDir = relocateLibraryPrefix(opts.CacheDir, oldRoot, newRoot)
 	opts.MyGenomesRoot = relocateLibraryPrefix(opts.MyGenomesRoot, oldRoot, newRoot)
+	opts.WorkspaceDir = relocateLibraryPrefix(opts.WorkspaceDir, oldRoot, newRoot)
 	if opts.AllowedRoots != nil {
 		relocated := make([]string, len(opts.AllowedRoots))
 		for i, r := range opts.AllowedRoots {
@@ -884,6 +887,7 @@ func buildSnapshotScopeFingerprint(
 		BrowseRoots:      append([]string(nil), normBrowseRoots...),
 		ReferenceRoots:   append([]string(nil), normRefRoots...),
 		MyGenomesRoot:    normMG,
+		WorkspaceDir:     opts.WorkspaceDir,
 		RegistryPath:     opts.RegistryPath,
 		RegistryStatus:   regRes.Status,
 		RegistryStamp:    regStampCopy,
@@ -2905,7 +2909,10 @@ func (s *Service) scanAndBuild(
 			}
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
-				rootDiagnostics = append(rootDiagnostics, diagnoseRootFailure(configuredRootName(opts, root), err))
+				diagnostic := diagnoseRootFailure(configuredRootName(opts, root), err)
+				if diagnostic.Reason != "missing" || !uncreatedWorkspaceRoot(root, opts.WorkspaceDir) {
+					rootDiagnostics = append(rootDiagnostics, diagnostic)
+				}
 				continue
 			}
 			walkDir(rootFD, walkItem{

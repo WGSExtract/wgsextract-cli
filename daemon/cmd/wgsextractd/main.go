@@ -460,6 +460,7 @@ func runServe(args []string) error {
 		}
 		accessOnly, _ := effectiveDoc["server_allowed_paths_access_only"].(bool)
 		nativeLibrarySvc = library.NewService(library.Options{
+			WorkspaceDir:           *workspaceDir,
 			AllowedRoots:           nativeAllowed,
 			BrowseRoots:            browseAllowed,
 			MyGenomesRoot:          mgDir,
