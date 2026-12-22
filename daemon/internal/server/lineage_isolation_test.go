@@ -227,10 +227,10 @@ func TestLaunchPublicDownloadPassesJobIDToPreparePublicDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &stubIsolationPreflight{outRoot: outRoot}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{tmp},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -303,10 +303,10 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &stubIsolationPreflight{outRoot: outRoot}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{tmp},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -453,10 +453,10 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 		t.Fatal(err)
 	}
 	stub := &stubIsolationPreflight{outRoot: outRoot}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{tmp},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

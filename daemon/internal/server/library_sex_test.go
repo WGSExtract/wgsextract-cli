@@ -216,10 +216,10 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 		},
 	})
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,10 +426,10 @@ func TestLibrarySexEnrichmentRejectsSamePathReplacementOutsideSampledBlocks(t *t
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -603,10 +603,10 @@ print(json.dumps(res.to_dict()))
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,10 +697,10 @@ func TestPersistedRecordUseNumberPreservesOutputSizesAndRemoteProjections(t *tes
 	if err := os.WriteFile(filepath.Join(jobsDir, "11111111-2222-4333-8444-555555555555.json"), rawJob, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{dir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

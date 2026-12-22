@@ -62,11 +62,11 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: filepath.Join(base, "state"),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestNativeSSEDisconnectsOnWorkspaceSwitchWithCancel(t *testing.T) {
 	releaseCh := make(chan struct{})
 	startedCh := make(chan struct{}, 2)
 	makeMgr := func() *jobs.Manager {
-		mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 			StateDir: t.TempDir(),
 			Spawner: &serverFakeSpawner{
 				handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
@@ -357,7 +357,7 @@ func TestNativeSSEDisconnectsOnWorkspaceSwitchWithCancel(t *testing.T) {
 					})
 				},
 			},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,7 +447,7 @@ func TestNativeSSEDisconnectsOnWorkspaceSwitchWithCancel(t *testing.T) {
 // /next-job-log/{id}/{ticket} streams full download, and /v1 raw=1/HEAD supports byte ranges.
 func TestNativeLogNextPreviewTicketFullDownloadAndV1RawRange(t *testing.T) {
 	t.Parallel()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir()})
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{StateDir: t.TempDir()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +618,7 @@ func TestNativeV1RouterPreservesAnalysisBatchAndSourceQueryProxy(t *testing.T) {
 	defer upstream.Close()
 	upURL, _ := url.Parse(upstream.URL)
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir()})
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{StateDir: t.TempDir()}))
 	if err != nil {
 		t.Fatal(err)
 	}

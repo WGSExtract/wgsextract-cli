@@ -269,11 +269,11 @@ func TestNativeBatchWorkersReceiveOnlyMemberOnlineOnlyApprovals(t *testing.T) {
 			}
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: filepath.Join(tmp, "state"),
 		Allowed:  []string{allowed},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

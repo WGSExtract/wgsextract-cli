@@ -78,6 +78,7 @@ func TestMCPCredentialIsolationFromStandaloneHTMLAndRootValidation(t *testing.T)
 	}
 
 	srv, err := New(Config{
+		MCPJobManager:              newTestMCPManager(t, false),
 		APIToken:                   testDesktopToken,
 		APITokenInjectedByLauncher: false, // standalone mode embeds desktop bootstrap token
 		NextDistDir:                nextDir,
@@ -194,6 +195,7 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 
 	// NO EffectiveNetworkMode callback injected!
 	srv, err := New(Config{
+		MCPJobManager:       newTestMCPManager(t, true),
 		APIToken:            testDesktopToken,
 		AppSettingsFilePath: settingsFile,
 		PreflightEvaluator:  pf,
@@ -254,6 +256,7 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 	}
 	pyPF := &jobs.PythonPreflightEvaluator{Executable: pyExec}
 	realSrv, err := New(Config{
+		MCPJobManager:       newTestMCPManager(t, true),
 		APIToken:            testDesktopToken,
 		AppSettingsFilePath: settingsFile,
 		PreflightEvaluator:  pyPF,
@@ -324,13 +327,13 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 	}
 
 	cardTrue := true
-	desktopMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	desktopMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{allowedDir},
 		Card:           &cardTrue,
 		Spawner:        spawner,
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager desktop: %v", err)
 	}
@@ -503,11 +506,11 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{wsDir},
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -515,6 +518,7 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 
 	t.Run("mcp_active_refused", func(t *testing.T) {
 		srv, err := New(Config{
+			MCPJobManager:  newTestMCPManager(t, false),
 			APIToken:       testDesktopToken,
 			WorkspaceDir:   wsDir,
 			ConfigFilePath: filepath.Join(wsDir, "config.toml"),
@@ -553,12 +557,12 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(moveWS, "config.toml"), []byte("output_directory = '"+filepath.Join(moveWS, "output")+"'\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		relocMgr, err := jobs.NewManager(jobs.ManagerOptions{
+		relocMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 			JobsDir:        jobsInWS,
 			ConfigPath:     filepath.Join(moveWS, "config.toml"),
 			Allowed:        []string{moveWS},
 			DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-		})
+		}))
 		if err != nil {
 			t.Fatalf("NewManager: %v", err)
 		}
@@ -606,11 +610,11 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	t.Parallel()
 	allowedDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{allowedDir},
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

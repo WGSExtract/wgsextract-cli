@@ -513,7 +513,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mgr, err := NewManager(ManagerOptions{StateDir: stateDir})
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: stateDir}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -569,7 +569,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 	}
 
 	// Second manager on same dir must fail while first holds owner lock.
-	if _, err := NewManager(ManagerOptions{StateDir: stateDir}); err == nil {
+	if _, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: stateDir})); err == nil {
 		t.Fatalf("expected second Manager on same stateDir to fail owner lock")
 	}
 }
@@ -707,14 +707,14 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 	stateDir := t.TempDir()
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Spawner: &ExecWorkerSpawner{
 			Executable: exe,
 			Args:       []string{"-test.run=^TestHelperWorkerProcess$"},
 			Env:        append(os.Environ(), "WGSE_TEST_WORKER_MODE=roundtrip"),
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -765,7 +765,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 
 	t.Run("graceful_stdin_cancel", func(t *testing.T) {
 		t.Parallel()
-		mgr, err := NewManager(ManagerOptions{
+		mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 5 * time.Second,
 			Spawner: &ExecWorkerSpawner{
@@ -773,7 +773,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 				Args:       []string{"-test.run=^TestHelperWorkerProcess$"},
 				Env:        append(os.Environ(), "WGSE_TEST_WORKER_MODE=graceful_cancel"),
 			},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -814,7 +814,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 
 	t.Run("stubborn_worker_killed_after_grace", func(t *testing.T) {
 		t.Parallel()
-		mgr, err := NewManager(ManagerOptions{
+		mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 150 * time.Millisecond,
 			KillGrace:   150 * time.Millisecond,
@@ -823,7 +823,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 				Args:       []string{"-test.run=^TestHelperWorkerProcess$"},
 				Env:        append(os.Environ(), "WGSE_TEST_WORKER_MODE=stubborn_ignore_cancel"),
 			},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -890,13 +890,13 @@ func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
 		},
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:     t.TempDir(),
 		MaxJobs:      1,
 		MaxDownloads: 2,
 		CancelGrace:  time.Second,
 		Spawner:      spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1175,13 +1175,13 @@ func TestConcurrentSubmitCancelAndSSEUnderRace(t *testing.T) {
 		},
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:     t.TempDir(),
 		MaxJobs:      3,
 		MaxDownloads: 3,
 		CancelGrace:  500 * time.Millisecond,
 		Spawner:      spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

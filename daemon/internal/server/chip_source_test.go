@@ -103,13 +103,13 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{allowedDir},
 		MaxJobs: 2,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

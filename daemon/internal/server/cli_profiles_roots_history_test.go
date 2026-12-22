@@ -39,10 +39,10 @@ func TestCLIOnlyProfileEnforcesBearerAuthAndBlocksDesktopAdminRoutes(t *testing.
 	}
 
 	jobsDir := filepath.Join(tmp, "jobs")
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowed, opOnly},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +223,7 @@ func TestCLIOnlyMCPModeBlocksV1AndDesktopRoutes(t *testing.T) {
 	token, _ := auth.GenerateAPIToken()
 	mcpToken, _ := auth.GenerateAPIToken()
 	srv, err := server.New(server.Config{
+		MCPJobManager:    newTestMCPManager(t, false),
 		APIToken:         token,
 		CLIOnly:          true,
 		MCPEnabled:       true,
@@ -317,14 +318,14 @@ func TestExplicitZeroHistoryPolicyPrunesPrunableRecords(t *testing.T) {
 	}
 
 	// High MinJobs protects the record even with tiny MaxBytes.
-	mgrKeep, err := jobs.NewManager(jobs.ManagerOptions{
+	mgrKeep, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		HistoryPolicy: jobs.HistoryPolicy{
 			MinJobs:  5,
 			MaxBytes: 1,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,14 +336,14 @@ func TestExplicitZeroHistoryPolicyPrunesPrunableRecords(t *testing.T) {
 	_ = mgrKeep.Close(t.Context())
 
 	// Explicit MinJobs=0, MaxBytes=0 prunes the prunable record on startup.
-	mgrPrune, err := jobs.NewManager(jobs.ManagerOptions{
+	mgrPrune, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		HistoryPolicy: jobs.HistoryPolicy{
 			MinJobs:  0,
 			MaxBytes: 0,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
