@@ -61,7 +61,7 @@ def fake_data(
 ) -> CommandResult:
     """Generate the fake data (output roles ``reference``, ``alignment``,
     ``variants``, ``fastq_r1`` and ``fastq_r2``, by type)."""
-    from wgsextract_cli.commands.qc import run_fake_data
+    from wgsextract_cli.commands.dev import run_fake_data
 
     return execute(params, run_fake_data, progress=progress, cancel=cancel, check=check)
 

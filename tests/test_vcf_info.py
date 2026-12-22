@@ -524,10 +524,10 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
 
     # Without discvrseq or granite on PATH/config, clear MissingDependencyError is raised.
     monkeypatch.setattr(
-        "wgsextract_cli.commands.vcf.qc_tools.find_discvrseq_jar", lambda *_: None
+        "wgsextract_cli.commands.qc.vcf_tools.find_discvrseq_jar", lambda *_: None
     )
     monkeypatch.setattr(
-        "wgsextract_cli.commands.vcf.qc_tools.get_tool_path",
+        "wgsextract_cli.commands.qc.vcf_tools.get_tool_path",
         lambda t: None if t in ("discvrseq", "granite") else t,
     )
     with pytest.raises(api.CommandFailed, match="DISCVRSeq") as vqc_err:
@@ -562,7 +562,7 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
         "pathlib.Path(out).write_text(json.dumps({'HG002': {'TiTv': 2.08, 'HetHom': 1.54}}))\n",
     )
     monkeypatch.setattr(
-        "wgsextract_cli.commands.vcf.qc_tools.get_tool_path",
+        "wgsextract_cli.commands.qc.vcf_tools.get_tool_path",
         lambda t: (
             str(discvrseq_exe)
             if t == "discvrseq"
@@ -672,7 +672,7 @@ def test_variantqc_input_falls_back_only_when_tabix_fails(tmp_path, monkeypatch)
     could pass as fresh); a tabix run that failed falls back to a copy."""
     from contextlib import ExitStack
 
-    from wgsextract_cli.commands.vcf import qc_tools
+    from wgsextract_cli.commands.qc import vcf_tools
     from wgsextract_cli.core.utils import WGSExtractError
 
     vcf = tmp_path / "sample.vcf.gz"
@@ -681,9 +681,9 @@ def test_variantqc_input_falls_back_only_when_tabix_fails(tmp_path, monkeypatch)
     def changed(_vcf):
         raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
 
-    monkeypatch.setattr(qc_tools, "ensure_vcf_indexed", changed)
+    monkeypatch.setattr(vcf_tools, "ensure_vcf_indexed", changed)
     with ExitStack() as cleanup, pytest.raises(WGSExtractError, match="changed"):
-        qc_tools._variantqc_input(vcf, tmp_path, cleanup)
+        vcf_tools._variantqc_input(vcf, tmp_path, cleanup)
 
     def tabix_failed(_vcf):
         try:
@@ -700,10 +700,12 @@ def test_variantqc_input_falls_back_only_when_tabix_fails(tmp_path, monkeypatch)
         Path(f"{out}.tbi").write_bytes(b"")
         return str(out)
 
-    monkeypatch.setattr(qc_tools, "ensure_vcf_indexed", tabix_failed)
-    monkeypatch.setattr(qc_tools, "indexed_sample_vcf", copy)
+    monkeypatch.setattr(vcf_tools, "ensure_vcf_indexed", tabix_failed)
+    monkeypatch.setattr(vcf_tools, "indexed_sample_vcf", copy)
     with ExitStack() as cleanup:
-        assert qc_tools._variantqc_input(vcf, tmp_path, cleanup).endswith("copy.vcf.gz")
+        assert vcf_tools._variantqc_input(vcf, tmp_path, cleanup).endswith(
+            "copy.vcf.gz"
+        )
     assert copies == [str(vcf)]
 
 

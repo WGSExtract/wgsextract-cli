@@ -21,8 +21,8 @@ from tests.htslib_helpers import needs_htslib
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.commands import qc as qc_entry
-from wgsextract_cli.commands.qc import bam_writer, fake_data, fake_data_cmd
+from wgsextract_cli.commands import dev as dev_entry
+from wgsextract_cli.commands.dev import bam_writer, fake_data, fake_data_cmd
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -663,7 +663,7 @@ def test_cmd_fake_data_parses_types_and_uses_installed_library_genome(
         lambda *a, **k: calls.append((a, k)),
     )
     outdir = tmp_path / "new" / "dir"
-    qc_entry.cmd_fake_data(
+    dev_entry.cmd_fake_data(
         Namespace(
             outdir=str(outdir),
             ref=None,
@@ -692,7 +692,7 @@ def test_cmd_fake_data_ignores_ref_directory_without_fasta(tmp_path, monkeypatch
     )
     empty = tmp_path / "empty"
     empty.mkdir()
-    qc_entry.cmd_fake_data(
+    dev_entry.cmd_fake_data(
         Namespace(
             outdir=str(tmp_path),
             ref=str(empty),

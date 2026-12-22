@@ -15,12 +15,14 @@ without adding public aliases or changing command behavior. The historical
 | Tools | `commands/tools/manage.py`, `_status.py`, `needs.py` |
 | Library | `commands/library/manage.py`, `facts.py`, `examples.py`, `mini_genome.py` |
 | Data resources | `commands/data_resources/datasets.py`, `status.py`, `acmg_data.py`, `cytobands.py`, `gtex.py`, `recheck.py`, `regulatory.py`, `vep.py`, `vep_rs_cache.py` |
+| Developer synthetic data | `commands/dev/fake_data_cmd.py`, `fake_data.py`, `bam_writer.py` |
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
-| Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
+| Inspect | `commands/inspect/` (polymorphic runner, alignment and VCF inspection, format readers and shared alignment reporting helpers) |
 | Microarray | `commands/microarray/` (make, identify, compare, merge, liftover and VCF export, with combined-kit, CHM13, output and reuse mechanics) |
 | Lookup | `commands/lookup/variant.py`, `gene.py` |
 | Annotation support | `commands/annotate/bigwig_scores.py`, `resource_ref_check.py`, `annotation_helpers.py`, `matching.py`, `matching_tables.py`, `resource_cache.py` |
+| VCF QC engines | `commands/qc/vcf_tools.py` |
 | Reads parameter implementation | `api/_specs/reads/_alignment.py` (shared alignment fields; no public BAM API module) |
 
 Imports, lazy registration targets, generator inputs, test monkeypatch targets,
@@ -121,14 +123,27 @@ reference parameter declarations (13), private server read conversion (14),
 VEP data resources (15), and the ACMG, cytoband, GTEx and regulatory dataset
 runners (16).
 
-## Remaining internal work
+## Internal task boundaries complete
 
-These are not claimed complete by the single-domain move. They need a separate
-split or move with import, API, selection and regeneration checks:
+Parts 29–31 complete the three task boundaries identified after part 28:
+developer synthetic data, VCF inspection and VCF QC engines. No remaining
+slice is identified by the #2836 inventory.
 
-| Current implementation | Task destination or boundary still to extract |
+No remaining retired-domain API implementation was found: concrete declarations
+and facades use the task groups, with VCF-format fields and reference-library
+helpers retained under their existing shared owners. Former API definition
+paths are import-only pickle lookups, not public aliases.
+
+Calling and annotation moves through parts 27–28 are complete. Actual VCF-format
+helpers remain in `commands/vcf/`, including shared ploidy and reference-evidence
+mechanics; they must not be duplicated into each caller. The historical
+[command-name table](command-name-changes.md#all-command-names) now checks
+all original and later mappings against the migration table and live catalog.
+The internal moves and public-name coverage are now complete.
+
+| Audited implementation | Completed task destinations and retained format helpers |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring, resource/reference concordance, annotation preparation, matching, table adapters and normalized-resource caching are annotation-owned (parts 23, 27–28). Retain actual VCF-format helpers in `commands/vcf/` without duplicating shared machinery; these moves do not complete the other remaining boundaries or the historical rename table. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring, resource/reference concordance, annotation preparation, matching, table adapters and normalized-resource caching are annotation-owned (parts 23, 27–28); VCF inspection is inspect-owned (part 30); VCF QC engines are QC-owned (part 31). Retain actual VCF-format helpers in `commands/vcf/` without duplicating shared machinery; no task boundary remains to extract in this inventory. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -161,7 +176,7 @@ annotation or consensus task implementations. No further module move is needed.
 
 | Module | Ownership evidence | Decision |
 | --- | --- | --- |
-| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#original-181-commands) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
+| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#all-command-names) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
 | [`compare.py`](../src/wgsextract_cli/api/vcf_specs/compare.py) | `VcfCompareParams.COMMAND` is `vcf compare`; inputs are labelled local VCF, gVCF or BCF callsets. It selects normalized alleles and concordance/partition outputs, not consensus sequences. | Retain VCF comparison, as the crosswalk requires; do not move it to `consensus`. |
 | [`site_evidence.py`](../src/wgsextract_cli/api/vcf_specs/site_evidence.py) | `VcfSiteEvidenceParams.COMMAND` is `vcf site-evidence`. It accepts a sites file and either alignment or gVCF evidence, and reports SNP evidence without assigning genotypes. | Retain site evidence beside VCF operations; accepting reads does not make this a variant caller. |
 | [`shared.py`](../src/wgsextract_cli/api/vcf_specs/shared.py) | Provides VCF input/output fields, resource/score/region field factories and reference-evidence choices. Consumers include task-owned calling, annotation and consensus specs, plus QC and health specs. Caller-specific region parsers and `_AnnotatorParams` are reusable field mechanics, not concrete command declarations or runners. | Retain shared mechanics without duplicating them into task modules. |
@@ -386,6 +401,57 @@ retired imports and dotted-string patch targets. Selector regressions remain in
 `test_ci_selection`, separate from scientific tests. Historical audit citations
 retain their original line numbers qualified by the audited commit.
 
-This completes the annotation/build-check boundary, not all of #2836. Scientific
+Part 28 completed the annotation/build-check boundary; parts 29–31 complete the
+remaining task boundaries. Scientific
 matching, provenance, cache schemas, subprocess order, warnings, publication,
 CLI/API/daemon names, help, JSON schemas and saved-name migration are unchanged.
+
+
+## Developer synthetic data (part 29)
+
+`commands/dev/fake_data_cmd.py`, `fake_data.py` and `bam_writer.py` own the
+synthetic-data runner, generator and BAM writer. All three complete implementations
+moved byte-for-byte: 16 functions, the CLI handler binding, two callable type
+aliases and the variant-spacing constant. Relative imports resolve to the new
+peers; evaluated annotations and reference-backed sequence providers are unchanged.
+
+The former QC modules retain only explicit same-name imports for saved-pickle
+lookups, not public aliases. Developer-package lazy exports, CLI registration,
+the API facade, benchmark consumers and behavior-test patches use the new owners.
+Tests cover former GLOBAL identities, new-module round trips, runtime bindings,
+exact shim exports, retired consumers, import layers and literal selector paths.
+Public CLI/API/daemon names, help, schemas, deterministic generation, variant
+placement, subprocess streaming and output behavior are unchanged.
+
+
+## VCF inspection (part 30)
+
+`commands/inspect/vcf.py` owns VCF/gVCF/BCF inspection. The complete implementation
+moved byte-for-byte: seven functions and five own constants. The polymorphic
+inspection dispatcher imports this module; the public inspection API and lazy
+CLI target still reach that dispatcher without new names or aliases. There was
+no existing `inspect/vcf.py` module or `inspect/vcf/` package to shadow.
+
+The former VCF module contains only explicit same-name imports for
+saved-pickle definition lookups. Tests cover every former function GLOBAL,
+current-module round trips, evaluated annotations, defining globals, shared
+constants, exact shim exports and retired consumer references. Literal selector
+regressions live in `test_ci_selection`; the import-layer guard covers both owners.
+Bounded unindexed scanning, indexed counts, reference detection, provenance,
+rendering, CLI/API/daemon names, help and schemas are unchanged.
+
+
+## VCF QC engines (part 31)
+
+`commands/qc/vcf_tools.py` owns DISCVRSeq VariantQC and granite qcVCF report
+engines. The complete implementation moved byte-for-byte: all 12 functions,
+including tool lookup, input preparation, pedigree interpretation, diploid
+fallback and report publication. The former VCF module retains only explicit
+same-name imports for saved-pickle definition lookups, not a public alias.
+
+The QC dispatcher and direct test patches use the actual defining module.
+Tests cover each former GLOBAL lookup, new-module pickle round trip, runtime
+annotations and defining globals, exact import-only exports, retired import
+and dotted-string consumers, and literal selector paths. The import-layer
+guard includes both owners. Public `api.qc.vcf`, CLI and daemon names, help,
+parameters, warnings, report fields and behavior are unchanged.

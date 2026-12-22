@@ -19,7 +19,7 @@ from wgsextract_cli.commands.dev.benchmark.datasets import (
     _real_dataset_cache_dir,
     _verify_digest,
 )
-from wgsextract_cli.commands.qc.fake_data import fake_contig_name
+from wgsextract_cli.commands.dev.fake_data import fake_contig_name
 from wgsextract_cli.core.benchmark_models import (
     BENCHMARK_EXTERNAL_TOOLS,
     DEFAULT_REAL_DATASET_URL,

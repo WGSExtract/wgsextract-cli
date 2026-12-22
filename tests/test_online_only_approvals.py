@@ -668,7 +668,7 @@ def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
         "pathlib.Path(out).write_text(json.dumps({'HG002': {'TiTv': 2.0}}))\n",
     )
     monkeypatch.setattr(
-        "wgsextract_cli.commands.vcf.qc_tools.get_tool_path",
+        "wgsextract_cli.commands.qc.vcf_tools.get_tool_path",
         lambda tool: str(granite) if tool == "granite" else tool,
     )
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")

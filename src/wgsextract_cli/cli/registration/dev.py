@@ -23,7 +23,7 @@ def register(
     )
     add_arguments(fake_data, DevFakeDataParams)
     fake_data.set_defaults(
-        func=command_handler("wgsextract_cli.commands.qc", "cmd_fake_data")
+        func=command_handler("wgsextract_cli.commands.dev", "cmd_fake_data")
     )
 
     benchmark = dev_subs.add_parser(
