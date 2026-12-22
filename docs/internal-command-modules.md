@@ -17,7 +17,7 @@ without adding public aliases or changing command behavior. The historical
 | Data resources | `commands/data_resources/datasets.py`, `status.py`, `acmg_data.py`, `cytobands.py`, `gtex.py`, `recheck.py`, `regulatory.py`, `vep.py`, `vep_rs_cache.py` |
 | Dev benchmarks | `commands/dev/benchmark/` (runner, datasets, execution, reports and supporting benchmark mechanics) |
 | Consensus | `commands/consensus/compare.py`, `phase.py` |
-| Inspect | `commands/inspect/` (polymorphic runner, alignment inspection, format readers and shared alignment reporting helpers) |
+| Inspect | `commands/inspect/` (polymorphic runner, alignment and VCF inspection, format readers and shared alignment reporting helpers) |
 | Microarray | `commands/microarray/` (make, identify, compare, merge, liftover and VCF export, with combined-kit, CHM13, output and reuse mechanics) |
 | Lookup | `commands/lookup/variant.py`, `gene.py` |
 | Annotation support | `commands/annotate/bigwig_scores.py`, `resource_ref_check.py`, `annotation_helpers.py`, `matching.py`, `matching_tables.py`, `resource_cache.py` |
@@ -128,7 +128,7 @@ split or move with import, API, selection and regeneration checks:
 
 | Current implementation | Task destination or boundary still to extract |
 | --- | --- |
-| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring, resource/reference concordance, annotation preparation, matching, table adapters and normalized-resource caching are annotation-owned (parts 23, 27–28). Retain actual VCF-format helpers in `commands/vcf/` without duplicating shared machinery; these moves do not complete the other remaining boundaries or the historical rename table. |
+| Remaining `commands/vcf/` runners and mixed helpers | GATK, FreeBayes, bcftools small-variant calling and custom annotation are split, as are Clair3 and DeepVariant (parts 19–20) and the bcftools contig-calling and cleanup helpers (part 21); bigWig scoring, resource/reference concordance, annotation preparation, matching, table adapters and normalized-resource caching are annotation-owned (parts 23, 27–28); VCF inspection is inspect-owned (part 30). Retain actual VCF-format helpers in `commands/vcf/` without duplicating shared machinery; these moves do not complete the other remaining boundaries or the historical rename table. |
 
 Format names such as BAM, FASTQ and VCF remain valid for actual file-format
 helpers; only retired task/domain ownership needs changing. Internal function
@@ -389,3 +389,20 @@ retain their original line numbers qualified by the audited commit.
 This completes the annotation/build-check boundary, not all of #2836. Scientific
 matching, provenance, cache schemas, subprocess order, warnings, publication,
 CLI/API/daemon names, help, JSON schemas and saved-name migration are unchanged.
+
+
+## VCF inspection (part 30)
+
+`commands/inspect/vcf.py` owns VCF/gVCF/BCF inspection. The complete implementation
+moved byte-for-byte: seven functions and five own constants. The polymorphic
+inspection dispatcher imports this module; the public inspection API and lazy
+CLI target still reach that dispatcher without new names or aliases. There was
+no existing `inspect/vcf.py` module or `inspect/vcf/` package to shadow.
+
+The former `commands/vcf/info.py` contains only explicit same-name imports for
+saved-pickle definition lookups. Tests cover every former function GLOBAL,
+current-module round trips, evaluated annotations, defining globals, shared
+constants, exact shim exports and retired consumer references. Literal selector
+regressions live in `test_ci_selection`; the import-layer guard covers both owners.
+Bounded unindexed scanning, indexed counts, reference detection, provenance,
+rendering, CLI/API/daemon names, help and schemas are unchanged.
