@@ -86,11 +86,12 @@ def find_dbsnp_vcf(reflib: str | Path, build: str) -> Path | None:
     return None
 
 
-def find_dbsnp_sqlite(reflib: str | Path, build: str) -> Path | None:
+def dbsnp_sqlite_copies(reflib: str | Path, build: str) -> list[Path]:
+    """Every installed rsID index for a build, in the order lookups try them."""
     build = _require_build(build)
     name = f"dbsnp_common_{build}.rsid.sqlite"
-    for directory in _search_dirs(reflib):
-        candidate = directory / name
-        if candidate.is_file():
-            return candidate
-    return None
+    return [d / name for d in _search_dirs(reflib) if (d / name).is_file()]
+
+
+def find_dbsnp_sqlite(reflib: str | Path, build: str) -> Path | None:
+    return next(iter(dbsnp_sqlite_copies(reflib, build)), None)

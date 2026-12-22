@@ -408,7 +408,9 @@ def test_dbsnp_install_lookup_status_and_delete(
 
 @needs_htslib
 @pytest.mark.usefixtures("_fast_dbsnp_runtime")
-@pytest.mark.parametrize("failure", [None, "tabix", "rsid"])
+@pytest.mark.parametrize(
+    "failure", [None, "tabix", "rsid", "rsid, old files in library root"]
+)
 def test_dbsnp_151_install_is_offered_and_replaced_by_157(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -446,6 +448,11 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
     )
     database = dbsnp.dbsnp_sqlite_path(reflib, "hg38")
     dbsnp.build_rsid_sqlite(vcf, database, "hg38")
+    if failure and "library root" in failure:
+        for path in (vcf, tbi, database):
+            path.rename(reflib / path.name)
+        manifest_path(tbi).unlink()
+        database = reflib / database.name
 
     before = dbsnp.dbsnp_status(reflib)
     assert before["hg38"]["installed"] is True
@@ -482,7 +489,7 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
             assert not tbi.exists()
             assert not database.exists()
             return
-        if failure == "rsid":
+        if failure and failure.startswith("rsid"):
 
             def fail(*_args: object, **_kwargs: object) -> int:
                 raise WGSExtractError("rsID index build failed")

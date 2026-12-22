@@ -117,6 +117,18 @@ def test_reverse_lift_complements_equal_length_substitutions(
         )
 
 
+def test_reverse_lift_checks_the_replaced_anchor() -> None:
+    # CHM13 has CGC where the source REF reads CGT, so only its anchor differs.
+    block = build.Block(0, 3, "1", 0, 4, True)
+    assert (
+        build.Lifter([block], {"1": b"GCGC"}).lift(1, b"ACG", b"A")
+        == "reference_mismatch"
+    )
+    assert build.Lifter([block], {"1": b"GCGT"}).lift(1, b"ACG", b"A") == (
+        build.Lifted("1", 1, b"GCG", b"G", False)
+    )
+
+
 def test_only_unique_full_placements_lift(lifter: build.Lifter) -> None:
     assert lifter.lift(15, b"A", b"G") == "unmapped"
     assert lifter.lift(10, b"AC", b"A") == "partly_mapped"

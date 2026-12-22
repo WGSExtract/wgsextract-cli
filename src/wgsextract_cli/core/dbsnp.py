@@ -40,6 +40,9 @@ from wgsextract_cli.core.dbsnp_paths import (
     _search_dirs as _search_dirs,
 )
 from wgsextract_cli.core.dbsnp_paths import (
+    dbsnp_sqlite_copies as dbsnp_sqlite_copies,
+)
+from wgsextract_cli.core.dbsnp_paths import (
     dbsnp_sqlite_path as dbsnp_sqlite_path,
 )
 from wgsextract_cli.core.dbsnp_paths import (
@@ -427,7 +430,7 @@ def _verify_sha256(path: Path, expected_sha256: str, filename: str) -> None:
 
 
 def _verify_new_vcf(
-    path: Path, expected_sha256: str, vcf_path: Path, sqlite_path: Path
+    path: Path, expected_sha256: str, vcf_path: Path, rsid_indexes: Sequence[Path]
 ) -> None:
     """Check a staged VCF, then drop the indexes of the release it replaces.
 
@@ -436,8 +439,9 @@ def _verify_new_vcf(
     """
     _verify_sha256(path, expected_sha256, vcf_path.name)
     # First, because Windows refuses to delete an rsID index that is in use.
-    if rsid_sqlite_release(sqlite_path) != DBSNP_RELEASE:
-        sqlite_path.unlink(missing_ok=True)
+    for index in rsid_indexes:
+        if rsid_sqlite_release(index) != DBSNP_RELEASE:
+            index.unlink(missing_ok=True)
     tbi_path = Path(f"{vcf_path}.tbi")
     for stale in (
         tbi_path,
@@ -517,7 +521,7 @@ def install_dbsnp(
                         _verify_new_vcf,
                         expected_sha256=expected_sha256,
                         vcf_path=vcf_path,
-                        sqlite_path=sqlite_path,
+                        rsid_indexes=dbsnp_sqlite_copies(reflib, build),
                     ),
                 ):
                     raise WGSExtractError(

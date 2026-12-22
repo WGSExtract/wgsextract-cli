@@ -422,6 +422,8 @@ class Lifter:
                 # The shared first base ends up last: anchor on the base before.
                 if any(a[:1] != ref[:1] for a in alts) or to < 1:
                     return "unanchored_indel"
+                if sequence[to : to + len(ref)] != reverse_complement(ref):
+                    return "reference_mismatch"
                 anchor = sequence[to - 1 : to]
                 ref = anchor + reverse_complement(ref[1:])
                 alts = [anchor + reverse_complement(a[1:]) for a in alts]
