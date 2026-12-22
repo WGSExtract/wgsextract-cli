@@ -4034,6 +4034,10 @@
 "next.library.summary.person" = "Personne"  # i18n-source-hash:8c41ae88
 "next.library.summary.search" = "Filtrer personnes ou fichiers"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Vue de la bibliothèque"  # i18n-source-hash:58c2a275
+"next.libraryFolder.link" = "Ce dossier est un lien. Choisissez plutôt le dossier réel."  # i18n-source-hash:2552e978
+"next.libraryFolder.linkTarget" = "Ce dossier est un lien. Choisissez plutôt le dossier réel : %{folder}"  # i18n-source-hash:e694a2f3
+"next.libraryFolder.missing" = "Ce dossier est introuvable. Vérifiez son emplacement ou reconnectez le disque."  # i18n-source-hash:b92220b8
+"next.libraryFolder.unreadable" = "Ce dossier ne peut pas être lu. Vérifiez ses autorisations et réessayez."  # i18n-source-hash:f1260fd7
 "next.libraryMeta.batchUnlistConfirm" = "Masquer les fichiers"  # i18n-source-hash:bf4f0962
 "next.libraryMeta.batchUnlistDeleteInstructions" = "Pour supprimer ces fichiers vous-même et libérer de l’espace disque, supprimez-les manuellement dans votre gestionnaire de fichiers (Finder, Explorateur de fichiers ou votre gestionnaire de fichiers système)."  # i18n-source-hash:bf199299
 "next.libraryMeta.batchUnlistHelp" = "Par mesure de sécurité, afin que des fichiers génomiques et de séquençage irremplaçables ne soient jamais supprimés du disque par erreur, WGS Extract masque uniquement les fichiers sélectionnés pour cette personne et dans votre bibliothèque, et laisse les fichiers intacts sur le disque. Vous pourrez les restaurer plus tard depuis Fichiers non répertoriés."  # i18n-source-hash:b6cb3b51

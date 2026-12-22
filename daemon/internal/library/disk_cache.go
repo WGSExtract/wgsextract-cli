@@ -56,6 +56,7 @@ type diskVCFCopyEntry struct {
 // input that affects a Library snapshot. Any warm record lacking a valid ScopeVersion or
 // differing on any field is rejected as a warm cache miss.
 type snapshotScopeFingerprint struct {
+	WorkspaceDir     string             `json:"workspace_dir,omitempty"`
 	ScopeVersion     int                `json:"scope_version"`
 	Roots            []string           `json:"roots"`
 	BrowseRoots      []string           `json:"browse_roots"`
@@ -95,6 +96,7 @@ func sameSnapshotScope(a, b snapshotScopeFingerprint) bool {
 		sameStringSlice(a.BrowseRoots, b.BrowseRoots) &&
 		sameStringSlice(a.ReferenceRoots, b.ReferenceRoots) &&
 		a.MyGenomesRoot == b.MyGenomesRoot &&
+		a.WorkspaceDir == b.WorkspaceDir &&
 		a.RegistryPath == b.RegistryPath &&
 		a.RegistryStatus == b.RegistryStatus &&
 		sameOptionalStamp(a.RegistryStamp, b.RegistryStamp) &&
