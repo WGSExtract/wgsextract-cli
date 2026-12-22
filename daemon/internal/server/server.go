@@ -1547,6 +1547,8 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/viewer/check", handler: (*Server).handleViewerCheck},
 	{method: http.MethodPost, path: "/api/viewer/close", handler: (*Server).handleViewerClose},
 	{method: http.MethodPost, path: "/api/viewer/rsid", handler: (*Server).handleViewerRsid},
+	{method: http.MethodPost, path: "/api/viewer/library-tracks", handler: (*Server).handleViewerLibraryTracks},
+	{method: http.MethodPost, path: "/api/viewer/add-track", handler: (*Server).handleViewerAddTrack},
 	{method: http.MethodPost, path: "/api/viewer/remote/status", handler: (*Server).handleViewerRemoteStatus},
 	{method: http.MethodPost, path: "/api/viewer/remote/import", handler: (*Server).handleViewerRemoteImport},
 	{method: http.MethodPost, path: "/api/viewer/remote/forget", handler: (*Server).handleViewerRemoteForget},

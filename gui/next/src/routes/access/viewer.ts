@@ -62,7 +62,11 @@ export function viewerReturnLabel(entry: ViewerEntry, person?: string) {
   return entry.source === "result" || entry.source === "job-input" ? t.backToResult : t.back;
 }
 
-export async function viewerPost<T>(action: "open-context" | "close" | "rsid", body: object, keepalive = false) {
+export async function viewerPost<T>(
+  action: "open-context" | "close" | "rsid" | "library-tracks" | "add-track",
+  body: object,
+  keepalive = false
+) {
   const response = await desktopRequest(`/api/viewer/${action}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
