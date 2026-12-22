@@ -19,7 +19,7 @@ source:
     - ../htslib/patches/0002-bundled-character-device-flush.patch
 
 build:
-  number: 3
+  number: 4
   string: wgse_arm64_${{ build_number }}
   script:
     content:

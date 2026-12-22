@@ -62,7 +62,16 @@ try {
         throw "Broken-output control did not exit"
     }
     $errorText = $errors.GetAwaiter().GetResult()
-    if ($process.ExitCode -eq 0) { throw "Lost stdout was reported as success: $errorText" }
+    if ($Tool -eq "samtools") {
+        $reported = $process.ExitCode -eq 1 -and
+            ($errorText -split '\r?\n') -ccontains "[bam_cat] Error on closing '-'."
+    } else {
+        # Process.ExitCode is the signed Windows exit status; bcftools error() exits -1.
+        $reported = $process.ExitCode -eq -1 -and $errorText.TrimEnd() -ceq "Failed to write 90 bytes"
+    }
+    if (-not $reported) {
+        throw "Unexpected broken stdout result from $Tool (exit $($process.ExitCode)): $errorText"
+    }
     $brokenExit = $process.ExitCode
 } finally { $process.Dispose() }
 @{tool=$Tool; named_and_stdout_identical=$true; broken_stdout_exit=$brokenExit} |

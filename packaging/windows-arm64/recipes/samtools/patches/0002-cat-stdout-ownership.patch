@@ -23,3 +23,12 @@
      if (fp == 0) {
          print_error_errno("cat", "fail to open output file '%s'", outbam);
          goto fail;
+@@ -791,6 +805,7 @@
+-    free(buf);
+     if (bgzf_close(fp) < 0) {
++        fp = NULL;  // Do not retry a failed close in the shared cleanup.
+         fprintf(stderr, "[%s] Error on closing '%s'.\n", __func__, outbam);
+         goto fail;
+     }
++    free(buf);
+     for (i = 1; i < nfn; ++i) {     //skip firstfile and close rest
