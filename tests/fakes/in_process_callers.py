@@ -1056,6 +1056,8 @@ def _run_fake_docker(
 
     if args[0] != "run":
         log({"cmd": args[0], "args": args})
+    if args[0] == "--version":
+        return 0, "Docker version 27.3.1, build ce12230\n", ""
     if args[0] == "info":
         if st["info_error"]:
             return 1, "", str(st["info_error"]) + "\n"
