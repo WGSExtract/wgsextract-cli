@@ -609,6 +609,20 @@ def test_hs38dh_has_a_prebuilt_index():
     assert all(len(sha) == 64 for _size, sha in prebuilt.files.values())
 
 
+@pytest.mark.parametrize("allowance", [8, 16, 64])
+def test_missing_mem2_index_checks_the_process_memory_allowance(
+    tmp_path, monkeypatch, ram, allowance
+):
+    ref = _reference(tmp_path, bases=GB)  # 28 GiB to build
+    ram(128 * GB)
+    monkeypatch.setattr(alignment_memory, "total_memory", lambda: allowance * GB)
+    if allowance == 64:
+        bwa_mem2.check_index(ref)
+    else:
+        with pytest.raises(WGSExtractError, match=rf"{allowance} GB.*--aligner bwa"):
+            bwa_mem2.check_index(ref)
+
+
 def test_missing_index_without_memory_to_build_says_what_to_do(
     tmp_path, monkeypatch, ram
 ):
