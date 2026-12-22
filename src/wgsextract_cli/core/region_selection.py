@@ -140,16 +140,19 @@ def resolved_region(
 
 def _resolve_contig(name: str, lengths: Mapping[str, int | None]) -> str | None:
     from wgsextract_cli.core.chromosomes import (
+        accession_chromosome,
+        chromosome_accessions,
         chromosome_aliases,
-        match_chromosome_name,
     )
 
     if name in lengths:
         return name
     aliases = [alias for alias in chromosome_aliases(name) if alias in lengths]
+    if not aliases and not accession_chromosome(name):
+        aliases = [a for a in chromosome_accessions(name) if a in lengths]
     if len(aliases) > 1:
         raise ValueError(f"Ambiguous contig alias {name!r}: {', '.join(aliases)}.")
-    return aliases[0] if aliases else match_chromosome_name(name, lengths)
+    return aliases[0] if aliases else None
 
 
 def format_region(

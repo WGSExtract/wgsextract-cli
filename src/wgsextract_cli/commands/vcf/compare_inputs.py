@@ -8,7 +8,7 @@ import re
 import subprocess
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
@@ -18,7 +18,7 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     build_from_reference_header,
 )
-from wgsextract_cli.core.chromosomes import different_assemblies
+from wgsextract_cli.core.chromosomes import accession_chromosome, different_assemblies
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.process_registry import terminate_trees
@@ -129,6 +129,8 @@ class Dictionary:
     names: dict[str, str]
     lengths: dict[str, int]
     build: str | None
+    # The accession seen for each chromosome, whatever name it is written under.
+    accessions: dict[str, str] = field(default_factory=dict)
 
     def mapping(self, names: list[str], *, allow_new: bool = False) -> dict[str, str]:
         mapping: dict[str, str] = {}
@@ -138,11 +140,13 @@ class Dictionary:
                 self.names.setdefault(key, name)
             if key not in self.names:
                 raise UsageError(f"Contig {name!r} is not in the comparison reference.")
-            if different_assemblies(name, self.names[key]):
-                raise UsageError(
-                    f"Reference build mismatch: {name} and {self.names[key]} are "
-                    "the same chromosome in different assemblies."
-                )
+            if accession_chromosome(name):
+                seen = self.accessions.setdefault(key, name)
+                if different_assemblies(name, seen):
+                    raise UsageError(
+                        f"Reference build mismatch: {name} and {seen} are the "
+                        "same chromosome in different assemblies."
+                    )
             mapping[name] = self.names[key]
         if len(set(mapping.values())) != len(names):
             raise UsageError(

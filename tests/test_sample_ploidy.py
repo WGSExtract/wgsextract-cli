@@ -326,6 +326,16 @@ def test_accession_named_chry_is_not_called_for_a_woman(tmp_path):
     assert _snp(ref, bam, tmp_path / "out", "--ploidy", "GRCh38") == []
 
 
+def test_accession_rules_keep_the_tables_default_sex(tmp_path):
+    """bcftools calls an unassigned sample as the last sex a table introduces."""
+    ref, bam = _cached_snp_bam(tmp_path / "sample", ("NC_000024.10",), sex="Female")
+    table = tmp_path / "custom.ploidy"
+    table.write_text(
+        "* * * M 2\nchrY 1 9999 F 0\n* * * F 2\n", encoding="utf-8", newline="\n"
+    )
+    assert _snp(ref, bam, tmp_path / "out", "--ploidy-file", str(table)) == []
+
+
 @pytest.mark.parametrize("region", [None, "NC_000023.11:1-100"])
 def test_accession_named_chrx_refuses_unknown_sex(tmp_path, region):
     _ref, bam = _snp_bam(tmp_path / "sample", "NC_000023.11")

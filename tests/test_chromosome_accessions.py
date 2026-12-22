@@ -149,3 +149,20 @@ def test_sex_recorded_before_accessions_were_measured_is_detected_again(
         assert record() is not None
     assert workspace.detected("sex", alignment) is None
     assert record() is not None
+
+
+@pytest.mark.parametrize("first", ["chr1", "NC_000001.10"])
+def test_vcf_comparison_refuses_two_assemblies_behind_a_standard_name(first):
+    dictionary = Dictionary({}, {}, None)
+    dictionary.mapping([first], allow_new=True)
+    dictionary.mapping(["NC_000001.10"], allow_new=True)
+    dictionary.mapping(["chr1"], allow_new=True)
+    with pytest.raises(UsageError, match="Reference build mismatch"):
+        dictionary.mapping(["NC_000001.11"], allow_new=True)
+
+
+def test_a_standard_region_refuses_accessions_of_two_assemblies():
+    lengths = {"NC_000001.10": 5000, "NC_000001.11": 5000}
+    with pytest.raises(ValueError, match="Ambiguous contig alias 'chr1'"):
+        resolved_region("chr1:10-20", lengths)
+    assert resolved_region("NC_000001.11:10-20", lengths)[0] == "NC_000001.11"

@@ -242,8 +242,9 @@ def accession_ploidy_args(
     if not extra:
         yield []
         return
-    # Rows keep their order: bcftools' default sex is the last one it reads.
-    text = "".join("\t".join(row) + "\n" for row in [*extra, *rows])
+    # Added last, the copies introduce no sex the table hasn't: bcftools calls
+    # an unassigned sample as the last sex a table introduces.
+    text = "".join("\t".join(row) + "\n" for row in [*rows, *extra])
     with _argument_file(directory, ".contigs.ploidy.txt", text) as path:
         yield ["--ploidy-file", path]
 
