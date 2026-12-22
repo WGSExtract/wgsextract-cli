@@ -48,14 +48,3 @@ func uncreatedWorkspaceRoot(root, workspace string) bool {
 	_ = fd.Close()
 	return true
 }
-
-// FolderDiagnostic explains a refused folder without changing admission rules.
-func FolderDiagnostic(path string) *LibraryRootDiagnostic {
-	dir, err := confined.OpenDirNoFollow(normalizeConfiguredPath(path))
-	if err == nil {
-		_ = dir.Close()
-		return nil
-	}
-	d := diagnoseRootFailure(path, err)
-	return &d
-}

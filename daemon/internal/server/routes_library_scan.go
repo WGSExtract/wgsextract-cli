@@ -720,7 +720,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		if err != nil {
-			if writeFolderScanDiagnostic(w, rawPath, err) {
+			if writeFolderScanDiagnostic(w, err) {
 				return
 			}
 			writeJobsError(w, err, true)
@@ -747,7 +747,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if verr != nil {
-		if writeFolderScanDiagnostic(w, rawPath, verr) {
+		if writeFolderScanDiagnostic(w, verr) {
 			return
 		}
 		writeJobsError(w, verr, true)

@@ -51,6 +51,7 @@ class OnlineOnlyDisclosure(TypedDict):
 
 class Error(ErrorRequired, total=False):
     online_only: OnlineOnlyDisclosure
+    folder_diagnostic: "LibraryRootDiagnostic"
 
 
 class Capabilities(TypedDict):

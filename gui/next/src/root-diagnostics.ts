@@ -18,7 +18,6 @@ export function rootDiagnosticMessage(diagnostic: RootDiagnostic): string {
 
 export function folderDiagnosticError(error: unknown, root: string): string | undefined {
   if (!(error instanceof DesktopApiError)) return;
-  const reason = error.code?.replace(/^folder_/, "");
-  if (reason !== "link" && reason !== "missing" && reason !== "unreadable") return;
-  return rootDiagnosticMessage({ root, reason, suggested_folder: error.path });
+  if (!error.folderDiagnostic) return;
+  return rootDiagnosticMessage({ ...error.folderDiagnostic, root: error.folderDiagnostic.root ?? root });
 }

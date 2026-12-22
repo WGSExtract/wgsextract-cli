@@ -1,5 +1,5 @@
 import { DesktopApiError, desktopFetch, desktopJson, desktopRequest } from "./desktop-api.ts";
-import type { GenomeFile, Person } from "./library.ts";
+import type { GenomeFile, Person, RootDiagnostic } from "./library.ts";
 
 export interface Location {
   root: string;
@@ -115,8 +115,8 @@ export type LibraryAction =
   | { kind: "move"; file: GenomeFile; currentPersonId?: string };
 
 export class LibraryError extends DesktopApiError {
-  constructor(status: number, code?: string, path?: string) {
-    super(status, { code, path, message: code ?? "library_request_failed" });
+  constructor(status: number, code?: string, path?: string, folderDiagnostic?: RootDiagnostic) {
+    super(status, { code, path, folderDiagnostic, message: code ?? "library_request_failed" });
   }
 }
 
@@ -129,7 +129,7 @@ async function request<T>(path: `/v1/${string}`, signal: AbortSignal, data?: obj
     return desktopJson<T>(response);
   } catch (error) {
     if (error instanceof DesktopApiError) {
-      throw new LibraryError(error.status, error.code, error.path);
+      throw new LibraryError(error.status, error.code, error.path, error.folderDiagnostic);
     }
     throw error;
   }
@@ -311,7 +311,7 @@ export async function cancelFolderScan(id: string): Promise<DeepScan | undefined
   } catch (error) {
     if (error instanceof DesktopApiError) {
       if (error.status === 404) return undefined;
-      throw new LibraryError(error.status, error.code, error.path);
+      throw new LibraryError(error.status, error.code, error.path, error.folderDiagnostic);
     }
     throw error;
   }

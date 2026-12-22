@@ -166,10 +166,34 @@
         },
         "online_only": {
           "$ref": "#/$defs/OnlineOnlyDisclosure"
+        },
+        "folder_diagnostic": {
+          "$ref": "#/$defs/LibraryRootDiagnostic"
         }
       },
       "required": [
         "error"
+      ]
+    },
+    "LibraryRootDiagnostic": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "enum": [
+            "link",
+            "missing",
+            "unreadable"
+          ]
+        },
+        "root": {
+          "type": "string"
+        },
+        "suggested_folder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
       ]
     },
     "Capabilities": {
@@ -1063,27 +1087,6 @@
         "id",
         "name",
         "files"
-      ]
-    },
-    "LibraryRootDiagnostic": {
-      "type": "object",
-      "properties": {
-        "reason": {
-          "enum": [
-            "link",
-            "missing",
-            "unreadable"
-          ]
-        },
-        "root": {
-          "type": "string"
-        },
-        "suggested_folder": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "reason"
       ]
     },
     "Library": {
