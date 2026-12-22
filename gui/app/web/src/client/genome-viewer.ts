@@ -241,6 +241,8 @@ function bindManualForms(root: HTMLElement, labels: Awaited<ReturnType<typeof ge
     const filesForm = required<HTMLFormElement>("[data-files]");
     const libraryForm = required<HTMLFormElement>("[data-library]");
     bindRemoteViewer(root, text, status, async (session) => {
+        currentPrimaryPath = "";
+        currentExtraTrackPaths = [];
         await openTracks(session.files, session.locus, navigation, host);
     }, () => {
         if (!remoteActive) return;
@@ -360,6 +362,8 @@ async function openFiles(form: HTMLFormElement, navigation: HTMLFormElement, hos
             [...(required<HTMLInputElement>('[name="tracks"]').files ?? [])],
         );
         const locus = localViewerLocus(form.querySelector<HTMLInputElement>('[name="locus"]')?.value ?? "");
+        currentPrimaryPath = "";
+        currentExtraTrackPaths = [];
         await releaseLibraryViewer();
         await openTracks(files, locus, navigation, host);
     } catch (error) {
@@ -648,6 +652,7 @@ async function goToLocus(value: string) {
         if (!await browser?.search(locus)) {
             throw new ViewerFileError("locusNotFound");
         }
+        reapplyVisibilityState();
         required<HTMLInputElement>('[data-locus] [name="locus"]').value = locus;
         readyStatus();
     } catch (error) {
@@ -821,6 +826,20 @@ function setIdeogramVisible(visible: boolean) {
     const ideogramView = browser?.trackViews?.find((view) => view.track?.id === "ideogram" || view.track?.type === "ideogram");
     setTrackViewVisible(ideogramView, visible);
     reapplyHeightResize?.();
+}
+
+function reapplyVisibilityState() {
+    if (!browser) return;
+    if (!ideogramVisible) {
+        const ideogramView = browser.trackViews?.find((view) => view.track?.id === "ideogram" || view.track?.type === "ideogram");
+        setTrackViewVisible(ideogramView, false);
+    }
+    for (const entry of managedTracks) {
+        if (!entry.visible) {
+            const view = browser.trackViews?.find((tv) => tv.track === entry.track);
+            setTrackViewVisible(view, false);
+        }
+    }
 }
 
 function hideCytobandTooltip() {
