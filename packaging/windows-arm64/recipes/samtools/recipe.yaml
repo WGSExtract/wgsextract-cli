@@ -15,6 +15,7 @@ source:
     - ../../../windows/recipes/samtools/patches/0003-vector-bam-sequence-packing.patch
     - ../../../windows/recipes/samtools/patches/0004-reuse-cram-buffers.patch
     - patches/0001-reheader-stdout-ownership.patch
+    - patches/0002-cat-stdout-ownership.patch
     - ../htslib/patches/0002-bundled-character-device-flush.patch
 
 build:
