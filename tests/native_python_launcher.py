@@ -31,7 +31,7 @@ def native_python_launcher() -> Path:
     assert_arm64_pe(Path(_go))
     _cache.mkdir(parents=True, exist_ok=True)
     target = _cache / "python-tool.exe"
-    with build_lock(_cache / "build.lock"):
+    with build_lock(str(_cache / "build.lock")):
         if not target.is_file():
             with tempfile.TemporaryDirectory(dir=_cache, prefix="build-") as temporary:
                 output = Path(temporary) / "python-tool.exe"
