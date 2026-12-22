@@ -4829,3 +4829,152 @@ def test_2290_mixed_next_and_app_same_filename_cases_do_not_collide(
     assert verdict.classification == "red-green"
     assert verdict.red_tests == (f"{app_test}.4:1::same title",)
     assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.parametrize("failure", ["assertion", "import", "setup", "flaky-import"])
+def test_2981_parent_recovers_only_selected_red_after_node_collection_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int, failure: str
+) -> None:
+    from scripts.ci_bugfix_verdict import evaluate_red_green
+
+    repo, _ = _make_fixture_repo(tmp_path)
+    targets = [
+        "tests/test_good.py::test_selected",
+        "tests/test_unloadable.py::test_selected",
+    ]
+    good = "def test_selected():\n    assert True\n"
+    _write_files(repo, {path.split("::")[0]: good for path in targets})
+    args = ("-p", "xdist", "-n", str(workers)) if workers else ()
+    budgets = []
+    run = subprocess.run
+
+    def recorded_run(command, **kwargs):
+        if command[1:3] == ["-m", "pytest"]:
+            budgets.append(kwargs["timeout"])
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+
+    def replay(name, parent=False):
+        return run_pytest(
+            repo,
+            targets,
+            junit_path=tmp_path / f"{name}.xml",
+            basetemp=tmp_path / name,
+            timeout=30,
+            extra_args=(*args, *bugfix_red_green_mod.PARENT_PYTEST_ARGS)
+            if parent
+            else args,
+        )
+
+    head = replay("head")
+    assert head.passed_cleanly
+    if failure == "assertion":
+        good = "def test_selected():\n    assert False, 'selected red'\n"
+    elif failure == "setup":
+        good = "import pytest\n@pytest.fixture\ndef broken():\n    raise RuntimeError('setup only')\ndef test_selected(broken):\n    pass\n"
+    bad = "raise ImportError('unloadable')\n"
+    if failure == "flaky-import":
+        bad = (
+            "import os\nfrom pathlib import Path\n"
+            "marker = Path('import-' + os.environ.get('PYTEST_XDIST_WORKER', 'serial'))\n"
+            "if not marker.exists():\n    marker.touch()\n    raise ImportError('first import')\n"
+            "def test_selected():\n    assert True\n"
+            "class TestUnselected:\n    def test_red(self):\n        assert False, 'unselected red'\n"
+            "    def test_green(self):\n        pass\n"
+        )
+    _write_files(repo, {"tests/test_good.py": good, "tests/test_unloadable.py": bad})
+    budgets.clear()
+    parent = replay("parent", parent=True)
+    assert len(budgets) == 2, parent.stdout + parent.stderr
+    assert 0 < budgets[1] < budgets[0] == 30
+    assert (
+        "",
+        "tests.test_unloadable",
+        "collection failure",
+    ) in parent.collection_errors
+    assert all(
+        not case[0].startswith("tests.test_unloadable")
+        for case in parent.passed | parent.failed | parent.skipped
+    )
+    verdict = evaluate_red_green(
+        head, parent, targets=targets, parent_sha="123456789abc"
+    )
+    if failure == "assertion":
+        assert verdict.red_tests == ("tests.test_good::test_selected",), verdict.summary
+        assert verdict.passed
+    else:
+        assert not verdict.passed, verdict.summary
+        assert not parent.failed
+        assert parent.passed == (
+            frozenset()
+            if failure == "setup"
+            else frozenset({("tests.test_good", "test_selected")})
+        )
+    if failure == "flaky-import":
+        assert (
+            "unselected red" in parent.stdout
+        )  # It loaded on retry, but cannot supply evidence.
+
+
+def test_2981_ordinary_parent_setup_verdict_is_unchanged(tmp_path: Path) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/test_setup.py": "import pytest\n@pytest.fixture\ndef broken():\n    raise RuntimeError('setup only')\ndef test_selected(broken):\n    pass\n"
+        },
+    )
+    result = run_pytest(
+        repo,
+        ["tests/test_setup.py::test_selected"],
+        junit_path=tmp_path / "setup.xml",
+        basetemp=tmp_path / "setup",
+        extra_args=bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+    )
+    assert result.failed == frozenset({("tests.test_setup", "test_selected")})
+
+
+@pytest.mark.parametrize("mode", ["head", "executed", "deadline"])
+def test_2981_collection_recovery_does_not_change_other_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/test_good.py": "def test_red():\n    assert False\n",
+            "tests/test_bad.py": "raise ImportError('unloadable')\n",
+        },
+    )
+    targets = ["tests/test_good.py::test_red", "tests/test_bad.py"]
+    if mode != "executed":
+        targets[1] += "::test_selected"
+    run = subprocess.run
+    calls = []
+    clock = time.monotonic
+    elapsed = 0
+
+    def recorded_run(command, **kwargs):
+        nonlocal elapsed
+        result = run(command, **kwargs)
+        if command[1:3] == ["-m", "pytest"]:
+            calls.append(command)
+            if mode == "deadline":
+                elapsed = 31
+        return result
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + elapsed)
+    result = run_pytest(
+        repo,
+        targets,
+        junit_path=tmp_path / "result.xml",
+        basetemp=tmp_path / "run",
+        timeout=30,
+        extra_args=() if mode == "head" else bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+    )
+    assert len(calls) == 1
+    assert result.collection_errors
+    assert bool(result.failed) == (mode == "executed")
