@@ -1245,7 +1245,7 @@ func validReferenceResourceChoices(resource, action string, choices map[string]a
 		if !ok {
 			return false
 		}
-		if _, valid := refBuilds[bs]; !valid {
+		if _, valid := refBuilds[bs]; !valid && (resource != "dbsnp" || bs != "t2t") {
 			return false
 		}
 	}

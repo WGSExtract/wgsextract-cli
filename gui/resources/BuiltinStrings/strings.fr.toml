@@ -1401,6 +1401,7 @@
 "next.data.field.output-profile" = "Profil de sortie CRAM"  # i18n-source-hash:f2731555
 "next.data.field.output-r2" = "FASTQ de sortie Lecture 2"  # i18n-source-hash:d3be1f9c
 "next.data.field.output-r2-help" = "Nouveau chemin FASTQ non compressé pour la lecture 2. Obligatoire pour restaurer une archive en paires."  # i18n-source-hash:a5850cdb
+"next.data.field.output-r2-quality-help" = "Nouveau chemin FASTQ pour la lecture 2. Le fichier est compressé au format BGZF."  # i18n-source-hash:8fa03c34
 "next.data.field.pacbio" = "Lectures PacBio HiFi"  # i18n-source-hash:9f3558c7
 "next.data.field.paint" = "Peinture chromosomique"  # i18n-source-hash:021785df
 "next.data.field.paint-help" = "Colorer aussi chaque segment de chaque chromosome selon son ascendance probable, par continent. Un BAM/CRAM ou un gVCF est lu via son FASTA diploïde, créé d’abord s’il manque. Un BAM/CRAM trop peu profond pour des appels diploïdes est lu directement."  # i18n-source-hash:9750ebbb
@@ -4452,7 +4453,7 @@
 "next.references.meta.cadd.purpose" = "Scores CADD v1.7 de nocivité sur tout le génome pour les SNV et indels (GRCh37 et GRCh38)."  # i18n-source-hash:71f3ee39
 "next.references.meta.clinvar.purpose" = "Signification clinique et associations pathologiques (GRCh37 et GRCh38) pour l’annotation, la page Gène et les rapports."  # i18n-source-hash:100ff5dd
 "next.references.meta.cytobands.purpose" = "Tables de bandes chromosomiques UCSC pour la piste idéogramme du visualiseur de génome."  # i18n-source-hash:91664b38
-"next.references.meta.dbsnp.purpose" = "SNP humains courants NCBI dbSNP b151 (~37 M de rsID) et index de recherche SQLite."  # i18n-source-hash:63aca667
+"next.references.meta.dbsnp.purpose" = "rsID humains courants de NCBI dbSNP 157, avec un index SQLite pour la recherche rsID hors ligne."  # i18n-source-hash:bebf7d87
 "next.references.meta.geneMap.purpose" = "Intervalles géniques et modèles d’exons RefSeq (GRCh37 et GRCh38) pour le filtrage de gènes et le visualiseur."  # i18n-source-hash:8645b0b3
 "next.references.meta.gerp.purpose" = "Scores de conservation évolutive GERP++ RS (bigWig) pour l’annotation et les pistes du visualiseur."  # i18n-source-hash:c94fcf78
 "next.references.meta.gnomad.purpose" = "Fréquences alléliques en population (v2.1.1 / v4.1) pour le filtrage de variants rares, la page Gène et le visualiseur."  # i18n-source-hash:e6ac7c83
@@ -7070,8 +7071,8 @@
 "viewer.navigation" = "Position ou symbole de gène RefSeq"  # i18n-source-hash:3020fced
 "viewer.navigationCoordsOnly" = "Position"  # i18n-ignore
 "viewer.navigationHelpCoordsOnly" = "Saisissez une position inclusive à base 1 (par exemple chr1:1000-2000)."  # i18n-source-hash:d66a0d43
-"viewer.navigationHelpWithRsid" = "Saisissez une position inclusive à base 1 (chr1:1000-2000), un symbole de gène RefSeq exact (APOE) ou un rsID courant (rs429358). Seuls les rsID humains les plus courants (~37 M de dbSNP) sont chargés et disponibles localement ; les recherches utilisent uniquement les bases locales installées, sans requête publique."  # i18n-source-hash:5bbbf053
-"viewer.navigationHelpWithRsidOnly" = "Saisissez une position inclusive à base 1 (chr1:1000-2000) ou un rsID courant (rs429358). Seuls les rsID humains les plus courants (~37 M de dbSNP) sont chargés et disponibles localement, sans requête publique."  # i18n-source-hash:4332d96d
+"viewer.navigationHelpWithRsid" = "Saisissez une position inclusive à base 1 (chr1:1000-2000), un symbole de gène RefSeq exact (APOE) ou un rsID courant (rs429358). Seuls les rsID humains les plus courants (plus de 40 millions de dbSNP) sont chargés et disponibles localement ; les recherches utilisent uniquement les bases locales installées, sans requête publique."  # i18n-source-hash:36b03570
+"viewer.navigationHelpWithRsidOnly" = "Saisissez une position inclusive à base 1 (chr1:1000-2000) ou un rsID courant (rs429358). Seuls les rsID humains les plus courants (plus de 40 millions de dbSNP) sont chargés et disponibles localement, sans requête publique."  # i18n-source-hash:00d88dce
 "viewer.navigationWithRsid" = "Position, symbole de gène RefSeq ou rsID courant"  # i18n-source-hash:96b2421c
 "viewer.navigationWithRsidOnly" = "Position ou rsID courant"  # i18n-source-hash:e7a60b99
 "viewer.nextApplyOverlays" = "Appliquer les pistes supplémentaires"  # i18n-source-hash:90c73b2c

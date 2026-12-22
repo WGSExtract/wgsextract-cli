@@ -201,7 +201,7 @@
         type="button"
         class="utility-button"
         disabled={downloadBlocked}
-        aria-label={r.install(managedRow.name)}
+        aria-label={managedRow.state === "update" ? r.update(managedRow.name) : r.install(managedRow.name)}
         onclick={() =>
           review({
             kind: "resource",
@@ -210,7 +210,7 @@
             options: managedRow.buildKey ? { build: managedRow.buildKey } : undefined,
           })}
       >
-        {installLabel}
+        {managedRow.state === "update" ? r.updateAction : installLabel}
       </button>
     </div>
     {#if managedRow.scope === "multi"}

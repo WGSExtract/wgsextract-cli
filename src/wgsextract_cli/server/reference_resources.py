@@ -83,10 +83,14 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
             for build, url in GENE_MAP_URLS.items()
         ]
     if ds == "dbsnp":
-        from wgsextract_cli.core.dbsnp import DBSNP_SOURCES, dbsnp_vcf_path
+        from wgsextract_cli.core.dbsnp import (
+            DBSNP_BUILDS,
+            DBSNP_SOURCES,
+            dbsnp_vcf_path,
+        )
 
         files = []
-        for build in (get_params.build,) if get_params.build else DBSNP_SOURCES:
+        for build in (get_params.build,) if get_params.build else DBSNP_BUILDS:
             source, _ = DBSNP_SOURCES[build]
             destination = dbsnp_vcf_path(get_params.library(), build)
             files.extend(

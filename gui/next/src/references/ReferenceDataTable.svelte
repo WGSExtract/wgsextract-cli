@@ -261,9 +261,13 @@
                   </Status>
                 {:else}
                   <Status
-                    tone={row.state === "installed" ? "ready" : row.state === "unindexed" ? "needs_fix" : "neutral"}
+                    tone={row.state === "installed"
+                      ? "ready"
+                      : row.state === "unindexed" || row.state === "update"
+                        ? "needs_fix"
+                        : "neutral"}
                   >
-                    {t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"]}
+                    {t.status[row.state === "downloading" ? "missing" : row.state]}
                   </Status>
                 {/if}
               </td>

@@ -152,10 +152,11 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
             sizes[key] = total
 
     record("gene-map", sum(_file_bytes(gene_map_path(library, b)) for b in BUILDS))
-    for build in BUILDS:
+    for build in dbsnp.DBSNP_BUILDS:
         vcf = dbsnp.find_dbsnp_vcf(library, build)
         sqlite = dbsnp.find_dbsnp_sqlite(library, build)
         record(f"dbsnp-{build}", _with_index_bytes(vcf) + _file_bytes(sqlite))
+    for build in BUILDS:
         record(f"cytobands-{build}", _file_bytes(cytoband_path(library, build)))
     record(
         "microarray-targets",
@@ -206,28 +207,52 @@ def _state(installed: bool, present: bool = False) -> str:
     return "installed" if installed else "unindexed" if present else "missing"
 
 
+def _dbsnp_state(library: str, build: str) -> str:
+    vcf = dbsnp.find_dbsnp_vcf(library, build)
+    sqlite = dbsnp.find_dbsnp_sqlite(library, build)
+    indexed = vcf is not None and any(
+        _file(Path(f"{vcf}{ext}")) for ext in (".tbi", ".csi")
+    )
+    rsid = False
+    release = None
+    if sqlite is not None and _file(sqlite):
+        try:
+            with local_reads_only():
+                rsid = dbsnp.validate_rsid_sqlite(sqlite, build, guard_reads=True)
+                release = dbsnp.rsid_sqlite_release(sqlite, guard_reads=True)
+        except OnlineOnlyError:
+            pass  # A placeholder is present, but its index cannot be validated.
+    installed = _file(vcf) and indexed and rsid
+    if installed and dbsnp.update_available(release, vcf, build):
+        return "update"
+    return _state(installed, _file(vcf) or _file(sqlite))
+
+
+def dbsnp_releases(library: str) -> dict[str, str]:
+    """The dbSNP release of each build's installed common rsID index, where known."""
+    releases = {}
+    for build in dbsnp.DBSNP_BUILDS:
+        sqlite = dbsnp.find_dbsnp_sqlite(library, build)
+        if sqlite is None or not _file(sqlite):
+            continue
+        try:
+            with local_reads_only():
+                release = dbsnp.rsid_sqlite_release(sqlite, guard_reads=True)
+        except OnlineOnlyError:
+            continue  # Reading a placeholder would download it.
+        if release:
+            releases[build] = release
+    return releases
+
+
 def managed_inventory(library: str) -> dict[str, dict[str, str]]:
     states = {}
     for build in BUILDS:
         marker_path = Path(genome_wide_target_path(library, build))
         marker = _file(marker_path)
-        vcf = dbsnp.find_dbsnp_vcf(library, build)
-        sqlite = dbsnp.find_dbsnp_sqlite(library, build)
-        indexed = vcf is not None and any(
-            _file(Path(f"{vcf}{ext}")) for ext in (".tbi", ".csi")
-        )
-        rsid = False
-        if sqlite is not None and _file(sqlite):
-            try:
-                with local_reads_only():
-                    rsid = dbsnp.validate_rsid_sqlite(sqlite, build, guard_reads=True)
-            except OnlineOnlyError:
-                pass  # A placeholder is present, but its index cannot be validated.
         states[build] = {
             "gene-map": _state(_file(gene_map_path(library, build))),
-            "dbsnp": _state(
-                _file(vcf) and indexed and rsid, _file(vcf) or _file(sqlite)
-            ),
+            "dbsnp": _dbsnp_state(library, build),
             "cytobands": _state(_file(cytoband_path(library, build))),
             "microarray-targets": _state(
                 marker and _file(Path(f"{marker_path}.tbi")), marker
@@ -239,6 +264,7 @@ def managed_inventory(library: str) -> dict[str, dict[str, str]]:
         states[build]["ybrowse"] = _state(
             bool(version and _file(root / version / "manifest.json")), offline
         )
+    states["t2t"] = {"dbsnp": _dbsnp_state(library, "t2t")}
     states["shared"] = {
         "aadr": _state(
             _file(aadr_ho_1240k_path(library))

@@ -13,7 +13,14 @@ import {
   type Inventory,
 } from "../src/references/api.ts";
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
-import { buildDataRows, compareBuildKey, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
+import {
+  buildDataRows,
+  compareBuildKey,
+  dataRowLicense,
+  dataStateLabel,
+  filterDataRows,
+  isInstalledData,
+} from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
 import { referenceUsage, unmatchedReferences } from "../src/references/model.ts";
 import { referenceSection } from "../src/references/routes.ts";
@@ -774,6 +781,21 @@ test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38,
   const byId = (id: string) => rows.find((row) => row.id === id);
 
   const dbsnp = byId("dbsnp-hg38");
+  assert.equal(byId("dbsnp-t2t"), undefined, "older CLIs report no T2T dbSNP");
+  const managedResources = { ...inventory.status.managedResources, t2t: { dbsnp: "update" as const } };
+  const t2t = buildDataRows({ ...inventory, status: { ...inventory.status, managedResources } }, []).find(
+    (row) => row.id === "dbsnp-t2t"
+  );
+  assert.equal(t2t?.state, "update");
+  assert.ok(t2t && isInstalledData(t2t));
+  assert.equal(t2t && dataStateLabel(t2t), "Update available");
+  const versionOf = (dbsnpReleases: Record<string, string>) =>
+    buildDataRows({ ...inventory, status: { ...inventory.status, managedResources, dbsnpReleases } }, []).find(
+      (row) => row.id === "dbsnp-t2t"
+    )?.version;
+  assert.equal(versionOf({ t2t: "151" }), "151 installed · 157 available");
+  assert.equal(versionOf({ t2t: "157" }), "157");
+  assert.equal(versionOf({}), "157");
   assert.equal(dbsnp?.kind, "managed");
   if (dbsnp?.kind === "managed") {
     assert.equal(dbsnp.displayName, "dbSNP common rsIDs");

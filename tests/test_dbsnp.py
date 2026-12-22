@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import json
 import os
 import shutil
 import struct
@@ -23,6 +25,7 @@ from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core import dbsnp
+from wgsextract_cli.core.dbsnp_paths import DBSNP_SIZES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
@@ -34,10 +37,11 @@ _PYSAM_MOD: Any = _PYSAM_SENTINEL
 _SAMPLE_VCF = (
     "##fileformat=VCFv4.0\n"
     "##source=dbSNP\n"
+    "##dbSNP_BUILD_ID=157\n"
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     "1\t10177\trs367896724\tA\tAC\t.\t.\tCOMMON=1\n"
     "1\t13116\trs62635286;rs999999999\tT\tG\t.\t.\tCOMMON=1\n"
-    "19\t44908684\trs429358\tT\tC\t.\t.\tCOMMON=1\n"
+    "19\t44908684\trs429358\tT\tC\t.\t.\tCOMMON;OLDRS=rs777,rs123456\n"
     "X\t154032200\trs123456\tG\tA\t.\t.\tCOMMON=1\n"
 )
 
@@ -328,7 +332,7 @@ def test_dbsnp_install_lookup_status_and_delete(
     from wgsextract_cli.commands.ref.library_status import ref_status_values
 
     vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
-    md5 = hashlib.md5(vcf_bytes, usedforsecurity=False).hexdigest()
+    sha256 = hashlib.sha256(vcf_bytes).hexdigest()
     reflib = tmp_path / "reference"
 
     with serving(data=None) as server:
@@ -337,7 +341,7 @@ def test_dbsnp_install_lookup_status_and_delete(
         monkeypatch.setitem(
             dbsnp.DBSNP_SOURCES,
             "hg38",
-            (server.url_for("common_all_hg38.vcf.gz"), md5),
+            (server.url_for("common_all_hg38.vcf.gz"), sha256),
         )
 
         result = api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
@@ -360,6 +364,8 @@ def test_dbsnp_install_lookup_status_and_delete(
         assert dbsnp.lookup_rsid(sqlite_path, "RS367896724") == ("1", 10177)
         assert dbsnp.lookup_rsid(sqlite_path, "rs999999999") == ("1", 13116)
         assert dbsnp.lookup_rsid(sqlite_path, "rs123456") == ("X", 154032200)
+        # Merged rsIDs find their variant, but never displace a current rsID.
+        assert dbsnp.lookup_rsid(sqlite_path, "rs777") == ("19", 44908684)
         assert dbsnp.lookup_rsid(sqlite_path, "rs404") is None
         assert dbsnp.lookup_rsid(sqlite_path, "BRCA1") is None
 
@@ -402,7 +408,215 @@ def test_dbsnp_install_lookup_status_and_delete(
 
 @needs_htslib
 @pytest.mark.usefixtures("_fast_dbsnp_runtime")
-def test_dbsnp_md5_mismatch_rejects_corrupt_download(
+@pytest.mark.parametrize(
+    "failure", [None, "tabix", "rsid", "rsid, old files in library root"]
+)
+def test_dbsnp_151_install_is_offered_and_replaced_by_157(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _dbsnp_bgzf_fixture: tuple[bytes, bytes],
+    failure: str | None,
+) -> None:
+    from wgsextract_cli.api.data import DataGetParams
+    from wgsextract_cli.commands.ref.managed_resources import (
+        dbsnp_releases,
+        managed_inventory,
+    )
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
+    reflib = tmp_path / "reference"
+    vcf = dbsnp.dbsnp_vcf_path(reflib, "hg38")
+    vcf.parent.mkdir(parents=True)
+    old = _SAMPLE_VCF.replace("BUILD_ID=157", "BUILD_ID=151").replace("rs429358", "rs5")
+    vcf.write_bytes(gzip.compress(old.encode()))
+    tbi = Path(f"{vcf}.tbi")
+    tbi.write_bytes(b"old index")
+    # Earlier versions recorded the NCBI index URL on first use.
+    manifest_path(tbi).write_text(
+        json.dumps(
+            {
+                "verification": "trust-on-first-use",
+                "url_sha256": "0" * 64,
+                "sha256": hashlib.sha256(b"old index").hexdigest(),
+                "size": 9,
+                "etag": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    database = dbsnp.dbsnp_sqlite_path(reflib, "hg38")
+    dbsnp.build_rsid_sqlite(vcf, database, "hg38")
+    if failure and "library root" in failure:
+        for path in (vcf, tbi, database):
+            path.rename(reflib / path.name)
+        manifest_path(tbi).unlink()
+        database = reflib / database.name
+
+    before = dbsnp.dbsnp_status(reflib)
+    assert before["hg38"]["installed"] is True
+    assert before["hg38"]["installedRelease"] == "151"
+    assert before["hg38"]["updateAvailable"] is True
+    assert before["hg19"]["updateAvailable"] is False
+    assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "update"
+    assert dbsnp_releases(str(reflib)) == {"hg38": "151"}
+    assert dbsnp.lookup_rsid(database, "rs5") == ("19", 44908684)
+
+    with serving(data=None) as server:
+        server.files["new.vcf.gz"] = vcf_bytes
+        if failure != "tabix":
+            server.files["new.vcf.gz.tbi"] = tbi_bytes
+        url = server.url_for("new.vcf.gz")
+        monkeypatch.setitem(
+            dbsnp.DBSNP_SOURCES, "hg38", (url, hashlib.sha256(vcf_bytes).hexdigest())
+        )
+        monkeypatch.setitem(
+            dbsnp.DBSNP_INDEX_SHA256,
+            f"{url}.tbi",
+            hashlib.sha256(tbi_bytes).hexdigest(),
+        )
+        if failure == "tabix":
+            monkeypatch.setattr(
+                dbsnp,
+                "get_tool_path",
+                lambda tool: None if tool == "tabix" else get_tool_path(tool),
+            )
+            with pytest.raises(api.CommandFailed, match="tabix index"):
+                api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+            # The old index must never sit beside the new VCF.
+            assert vcf.read_bytes() == vcf_bytes
+            assert not tbi.exists()
+            assert not database.exists()
+            return
+        if failure and failure.startswith("rsid"):
+
+            def fail(*_args: object, **_kwargs: object) -> int:
+                raise WGSExtractError("rsID index build failed")
+
+            monkeypatch.setattr(dbsnp, "build_rsid_sqlite", fail)
+            with pytest.raises(api.CommandFailed, match="rsID index build failed"):
+                api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+            assert vcf.read_bytes() == vcf_bytes
+            # Lookups must not keep answering from the old release.
+            assert not database.exists()
+            assert dbsnp.dbsnp_status(reflib)["hg38"]["installed"] is False
+            return
+        api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+
+    after = dbsnp.dbsnp_status(reflib)["hg38"]
+    assert after["installedRelease"] == "157"
+    assert after["updateAvailable"] is False
+    assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "installed"
+    assert dbsnp_releases(str(reflib)) == {"hg38": "157"}
+    assert tbi.read_bytes() == tbi_bytes
+    assert dbsnp.lookup_rsid(database, "rs5") is None
+    assert dbsnp.lookup_rsid(database, "rs429358") == ("19", 44908684)
+
+
+@needs_htslib
+@pytest.mark.usefixtures("_fast_dbsnp_runtime")
+@pytest.mark.parametrize("cause", ["corrected file", "missing tabix index"])
+def test_dbsnp_same_release_replacement_rebuilds_the_rsid_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _dbsnp_bgzf_fixture: tuple[bytes, bytes],
+    cause: str,
+) -> None:
+    from wgsextract_cli.api.data import DataGetParams
+    from wgsextract_cli.commands.ref.managed_resources import managed_inventory
+
+    vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
+    reflib = tmp_path / "reference"
+    vcf = dbsnp.dbsnp_vcf_path(reflib, "hg38")
+    vcf.parent.mkdir(parents=True)
+    # A complete, indexed file whose only difference is an extra empty block.
+    vcf.write_bytes(vcf_bytes + vcf_bytes[-28:])
+    tbi = Path(f"{vcf}.tbi")
+    tbi.write_bytes(tbi_bytes)
+    old = tmp_path / "old.vcf.gz"
+    old.write_bytes(gzip.compress(_SAMPLE_VCF.replace("rs429358", "rs5").encode()))
+    database = dbsnp.dbsnp_sqlite_path(reflib, "hg38")
+    dbsnp.build_rsid_sqlite(old, database, "hg38")
+    assert dbsnp.rsid_sqlite_release(database) == "157"
+
+    with serving(data=None) as server:
+        server.files["new.vcf.gz"] = vcf_bytes
+        server.files["new.vcf.gz.tbi"] = tbi_bytes
+        url = server.url_for("new.vcf.gz")
+        monkeypatch.setitem(
+            dbsnp.DBSNP_SOURCES, "hg38", (url, hashlib.sha256(vcf_bytes).hexdigest())
+        )
+        if cause == "corrected file":
+            monkeypatch.setitem(DBSNP_SIZES, url, len(vcf_bytes))
+            assert dbsnp.dbsnp_status(reflib)["hg38"]["updateAvailable"] is True
+            assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "update"
+        else:
+            tbi.unlink()
+        api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+
+        assert vcf.read_bytes() == vcf_bytes
+        assert dbsnp.lookup_rsid(database, "rs5") is None
+        assert dbsnp.lookup_rsid(database, "rs429358") == ("19", 44908684)
+        assert dbsnp.dbsnp_status(reflib)["hg38"]["updateAvailable"] is False
+        assert managed_inventory(str(reflib))["hg38"]["dbsnp"] == "installed"
+        server.requests.clear()
+        api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
+        assert server.requests == []
+
+
+@needs_htslib
+@pytest.mark.usefixtures("_fast_dbsnp_runtime")
+@pytest.mark.parametrize("linked", ["rsid.sqlite", "vcf.gz"])
+def test_dbsnp_update_never_changes_a_linked_library(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _dbsnp_bgzf_fixture: tuple[bytes, bytes],
+    linked: str,
+) -> None:
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    reflib, other = tmp_path / "reference", tmp_path / "other"
+    (reflib / "downloads").mkdir(parents=True)
+    other.mkdir()
+    try:
+        (reflib / "ref").symlink_to(other, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted here")
+    old = other / f"dbsnp_common_hg38.{linked}"
+    old.write_bytes(b"other library")
+
+    vcf_bytes, tbi_bytes = _dbsnp_bgzf_fixture
+    with serving(data=None) as server:
+        server.files["new.vcf.gz"] = vcf_bytes
+        server.files["new.vcf.gz.tbi"] = tbi_bytes
+        url = server.url_for("new.vcf.gz")
+        monkeypatch.setitem(
+            dbsnp.DBSNP_SOURCES, "hg38", (url, hashlib.sha256(vcf_bytes).hexdigest())
+        )
+        with pytest.raises(WGSExtractError, match="outside the reference library"):
+            dbsnp.install_dbsnp(reflib, ("hg38",))
+        assert server.requests == []
+    assert old.read_bytes() == b"other library"
+
+
+def test_dbsnp_covers_t2t_by_default(tmp_path: Path) -> None:
+    from wgsextract_cli.api.data import DataGetParams
+    from wgsextract_cli.commands.ref.managed_resources import managed_inventory
+    from wgsextract_cli.server.reference_resources import resource_download_files
+
+    files = resource_download_files(DataGetParams(dataset="dbsnp", ref=tmp_path))
+    names = [path.name for _, path in files if path.suffix == ".gz"]
+    assert names == [f"dbsnp_common_{b}.vcf.gz" for b in ("hg38", "hg19", "t2t")]
+    assert {url for url, _ in files} == set(DBSNP_SIZES)
+    one = DataGetParams(dataset="dbsnp", ref=tmp_path, build="t2t")
+    assert len(resource_download_files(one)) == 2
+    assert managed_inventory(str(tmp_path))["t2t"] == {"dbsnp": "missing"}
+
+
+@needs_htslib
+@pytest.mark.usefixtures("_fast_dbsnp_runtime")
+def test_dbsnp_checksum_mismatch_rejects_corrupt_download(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     _dbsnp_bgzf_fixture: tuple[bytes, bytes],
@@ -418,9 +632,9 @@ def test_dbsnp_md5_mismatch_rejects_corrupt_download(
         monkeypatch.setitem(
             dbsnp.DBSNP_SOURCES,
             "hg38",
-            (server.url_for("bad.vcf.gz"), "0" * 32),
+            (server.url_for("bad.vcf.gz"), "0" * 64),
         )
-        with pytest.raises(api.CommandFailed, match="MD5 mismatch"):
+        with pytest.raises(api.CommandFailed, match="SHA-256 mismatch"):
             api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
         assert not (reflib / "downloads" / "dbsnp_common_hg38.vcf.gz").exists()
         assert not (reflib / "downloads" / "dbsnp_common_hg38.rsid.sqlite").exists()

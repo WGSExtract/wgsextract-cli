@@ -171,7 +171,6 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   no_ref_inference: ["next.data.field.no-ref-inference", "next.data.field.no-ref-inference-help"],
   online: ["next.data.field.online", "next.data.field.online-help"],
   output: ["next.data.recipe.save-as", "next.data.recipe.choose-a-separate-output-file-or"],
-  output_r2: ["next.data.field.output-r2", "next.data.field.output-r2-help"],
   outside_call: ["next.data.recipe.existing-gene-calls", "next.data.recipe.add-compatible-calls-from-a-separate"],
   pad_kb: ["next.data.recipe.padding-around-targets-kb", "next.data.recipe.expand-each-side-of-the-target"],
   paint: ["next.data.field.paint", "next.data.field.paint-help"],

@@ -161,14 +161,17 @@ func installedRsidIndexWithMetadata(
 	referenceRoot string,
 	checkOnlineOnly OnlineOnlyFunc,
 ) (RsidStatus, *RsidIndex, error) {
-	if metadata == nil || metadata.Build == "" {
+	build := ""
+	if metadata != nil {
+		build = annotationBuild(metadata.Reference, metadata.Build)
+	}
+	if build == "" {
 		return RsidStatus{
 			Available: false,
 			FileName:  "dbsnp_common.rsid.sqlite",
 			Notices:   []RsidNotice{},
 		}, nil, nil
 	}
-	build := metadata.Build
 	fileName := "dbsnp_common_" + build + ".rsid.sqlite"
 	sawInvalid := false
 
@@ -211,6 +214,8 @@ func installedRsidIndexWithMetadata(
 		displayBuild = "GRCh38"
 	case "hg19":
 		displayBuild = "GRCh37"
+	case "t2t":
+		displayBuild = "T2T-CHM13"
 	}
 	code := "rsidMissing"
 	if sawInvalid {

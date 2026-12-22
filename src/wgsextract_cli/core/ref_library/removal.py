@@ -26,6 +26,7 @@ from wgsextract_cli.core.aadr_resources import (
     aadr_readme_path,
 )
 from wgsextract_cli.core.config import get_config_path, read_toml, settings
+from wgsextract_cli.core.dbsnp_paths import DBSNP_BUILDS
 from wgsextract_cli.core.file_lock import exclusive_lock, held, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
@@ -248,7 +249,7 @@ def remove_pharmgkb(reflib: str) -> list[Path]:
     return remove(annotation_resource_paths(reflib, "pharmgkb"))
 
 
-def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:
+def dbsnp_paths(reflib: str, builds: Iterable[str] = DBSNP_BUILDS) -> list[Path]:
     """dbSNP common rsID VCFs, tabix indexes, SQLite lookup DBs and leftovers."""
     directories = [
         d for d in (Path(reflib), *download_dirs(reflib)) if read_scope.may_follow(d)
@@ -270,7 +271,7 @@ def dbsnp_paths(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[P
     return paths
 
 
-def remove_dbsnp(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[Path]:
+def remove_dbsnp(reflib: str, builds: Iterable[str] = DBSNP_BUILDS) -> list[Path]:
     """Delete installed dbSNP resources after coordinating with active installers."""
     build_list = tuple(builds)
     directories = _discovery_dirs(reflib)

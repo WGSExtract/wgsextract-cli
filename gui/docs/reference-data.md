@@ -37,7 +37,7 @@ An older installation is marked **Update available**.
 | --- | --- | --- |
 | **Library Bootstrap** | Core liftover chains, microarray chip templates, and N-count tables | Marked **Required** for microarray, liftover, and reference helpers. |
 | **Gene Map** | RefSeq gene spans and exon/transcript models (GRCh37 & GRCh38) | Powers the [Gene Page](gene-page.md), Genome Viewer gene search & transcript tracks, and gene filtering. |
-| **dbSNP (hg38 / hg19)** | NCBI dbSNP common human SNPs (~37M rsIDs) and offline SQLite lookup index | Enables offline rsID annotation and lookup. Large download; asks for confirmation before downloading. |
+| **dbSNP (hg38 / hg19 / T2T)** | Common human rsIDs from NCBI dbSNP 157 (42 to 44 million per build) and offline SQLite lookup index | Enables offline rsID annotation and lookup. About 450 MB per build; asks for confirmation before downloading. Shows **Update available** when an older dbSNP release is installed. |
 | **Cytobands (hg38 / hg19)** | UCSC chromosome banding tables | Draws the chromosome ideogram track in the [Genome Viewer](genome-viewer.md). |
 | **Microarray Targets** | Genome-wide GRCh37 & GRCh38 SNP target files | Built locally from Library Bootstrap chip templates. |
 | **AADR 2M** | Allen Ancient DNA Resource (v66.p1) 2M SNP marker panel | Optional research panel for ancient DNA exports; must be installed explicitly. |
