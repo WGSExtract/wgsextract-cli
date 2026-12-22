@@ -443,9 +443,17 @@ order are unchanged: a sort that fits its input sorts in memory, and a sort
 that spills merges its spills stably. FASTQ collation uses the total budget
 to size its buckets and does not have samtools sort's per-thread minimum.
 Alignment memory checks count the sort's reservation (threads × `-m`) at
-least, as well as what its reads fill. `reads realign`'s checks before extracting
-FASTQs use the requested `--memory`, so they never ask for less than its
-alignment uses.
+least, as well as what its reads fill.
+
+For paired reads mapped by BWA on the CPU with samblaster, the automatic
+sort budget also accounts for RAM available now. If the pipeline estimate
+is too high, WGS Extract tries smaller sort buffers down to 64M per thread.
+It keeps a smaller input-based budget and does not change `--memory` or a
+configured budget in this step. More records may spill to disk. This does
+not change the aligner, batch size, worker count or FASTQ collation order.
+`reads realign` checks whether collation fits beside alignment before this
+adjustment. If not, it extracts FASTQs first and sizes the sort again when
+mapping starts. A `LOW` warning means the run may still exceed available RAM.
 
 ## minimap2 (long reads)
 

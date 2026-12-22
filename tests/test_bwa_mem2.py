@@ -239,6 +239,109 @@ def test_auto_takes_bwa_mem2_when_its_index_is_there_and_fits(
     assert align.short_read_aligner("bwa", ref) == "bwa"
 
 
+@pytest.mark.parametrize(
+    ("total", "available", "reads", "expected"),
+    [
+        (8, 7, 680_000_000, "64M"),
+        (16, 9, 680_000_000, "64M"),
+        (16, 9, 2_000_000, "256M"),
+        (16, 14, 2_000_000, "1G"),
+        (64, 50, 680_000_000, "4G"),
+    ],
+)
+def test_bwa_auto_sort_uses_available_ram_after_mapper_and_duplicates(
+    tmp_path, ram, total, available, reads, expected
+):
+    ref = _reference(tmp_path, bases=3_099_922_541)
+    ram(total * GB, available * GB)
+    threads, memory = align.get_resource_defaults(4, None)
+    command, sorting = align.short_read_command(
+        align.AlignJob(aligner="bwa", threads=4),
+        ref,
+        threads=threads,
+        memory=memory,
+        samblaster=True,
+        reads=reads,
+        read_length=150,
+    )
+    assert command.engine == "bwa"
+    assert sorting == expected
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_bwa_low_memory_keeps_user_sort_budget(tmp_path, ram, monkeypatch, explicit):
+    ref = _reference(tmp_path, bases=3_099_922_541)
+    ram(16 * GB, 8 * GB)
+    if not explicit:
+        monkeypatch.setitem(settings, "memory_limit", "512M")
+    job = align.AlignJob(
+        aligner="bwa", threads=4, memory="512M", memory_explicit=explicit
+    )
+    _, sorting = align.short_read_command(
+        job,
+        ref,
+        threads="4",
+        memory="512M",
+        samblaster=True,
+        reads=680_000_000,
+        read_length=150,
+    )
+    assert sorting == "512M"
+
+
+@needs_tools("bwa", "samblaster", "samtools")
+def test_bwa_auto_sort_dry_run_matches_sort_and_preserves_records(tmp_path, ram):
+    from dataclasses import replace
+
+    from wgsextract_cli import api
+
+    ref, r1, r2 = _prepared_genome(tmp_path, pairs=5000, index_bwa=True)
+    params = api.ReadsAlignParams(
+        r1=Path(r1),
+        r2=Path(r2),
+        ref=Path(ref),
+        outdir=tmp_path / "out",
+        aligner="bwa",
+        platform="illumina",
+        threads=2,
+        native_aligners="off",
+    )
+    ram(16 * GB, 5 * GB // 2)
+    dry = api.reads.align(replace(params, dry_run=True))
+    assert dry.details["bwa_sort_memory"] == "64M"
+    actual = api.reads.align(params)
+    assert actual.provenance.params["bwa_sort_memory"] == "64M"
+    (bam,) = (tmp_path / "out").glob("*_aligned.bam")
+    assert " -m 64M " in _header(str(bam))
+    control = _align(
+        ref, r1, r2, tmp_path / "control", "--aligner", "bwa", "--memory", "128M"
+    )
+    assert " -m 64M " not in _header(control)
+    assert (
+        run_command(["samtools", "view", str(bam)], capture_output=True).stdout
+        == run_command(["samtools", "view", control], capture_output=True).stdout
+    )
+
+    realign = api.ReadsRealignParams(
+        input=bam,
+        r1=Path(r1),
+        r2=Path(r2),
+        ref=Path(ref),
+        outdir=tmp_path / "realigned",
+        aligner="bwa",
+        platform="illumina",
+        threads=2,
+        native_aligners="off",
+    )
+    preview = api.reads.realign(replace(realign, dry_run=True))
+    assert (
+        "Estimated BWA sort memory per thread: 64M."
+        in preview.details["stage_plan"]["notes"]
+    )
+    rerun = api.reads.realign(realign)
+    assert rerun.provenance.params["bwa_sort_memory"] == "64M"
+
+
 def test_auto_memory_budget_counts_sort_threads_and_available_not_total(
     tmp_path, monkeypatch, ram
 ):
