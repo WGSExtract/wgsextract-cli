@@ -1833,14 +1833,14 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
     })
   );
   await page.goto(`${url}/next/task/haplogroups?tool=y-haplogroup`);
-  const named = page.getByRole("textbox", { name: "Reference tree" });
+  const named = page.getByRole("checkbox", { name: "YFull" });
   const tree = page.getByRole("textbox", { name: "Tree file" });
   const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
-  await named.fill("yfull");
+  await named.check();
   await page.getByText("More options", { exact: true }).click();
   await callsOnly.selectOption("true");
   await tree.fill("/fixture/custom.json");
-  assert.equal(await named.inputValue(), "");
+  assert.equal(await named.isChecked(), false);
   assert.equal(await callsOnly.inputValue(), "true");
   await page.getByRole("combobox", { name: "Assume reference" }).selectOption("true");
   assert.equal(await callsOnly.inputValue(), "");

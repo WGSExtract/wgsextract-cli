@@ -21,7 +21,6 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   assembly: "next.data.field.assembly",
   assume_hom_ref: "next.recipe.assumeHomRef",
   base_quality: "next.data.field.base-quality",
-  bins: "next.data.field.bins",
   catalog_only: "next.data.field.catalog-only",
   checkpoint: "next.data.field.checkpoint",
   cnv_ploidy: "next.data.field.cnv-ploidy",
