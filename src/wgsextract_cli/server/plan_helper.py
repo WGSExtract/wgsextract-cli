@@ -18,41 +18,56 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO, TypedDict, cast
 
-from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._runtime import use_config
-from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.config import scoped_config
-from wgsextract_cli.core.config import settings as settings
-from wgsextract_cli.core.dataless_io import without_dataless_materialization
-from wgsextract_cli.core.folder_scope import is_network_path
-from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
-from . import (
-    job_paths,
-    library_scan_helper,
-    library_variant_facts,
-    online_only_approval,
-    plan_helper_coverage,
-    plan_helper_downloads,
-    plan_helper_rerun,
-    preflight,
-    queries,
-    working_copies,
-)
-from .lookup_inputs import ManifestInputs, ReportInputs, VariantInputs
-from .operation_specs import find_spec as find
-from .operation_specs import spec_operations as operations
-from .path_guard import (
-    REFERENCE_REMOVAL,
-    Operation,
-    PathGuard,
-    RequestError,
-    params_from_json,
-)
-from .preflight_callers import CALLER_OPERATIONS
-from .queries import QUERIES
-from .transport import JobOrigin
+def _announce_serve(stdout: TextIO) -> None:
+    stdout.write('{"ready":true,"protocol":1}\n')
+    stdout.flush()
+
+
+# The banner confirms protocol support, not that all imports have finished.
+# Otherwise a slow import can exhaust the handshake deadline and make the
+# daemon repeat the same cold start in a one-shot process.
+_SERVE_ENTRYPOINT = __name__ == "__main__" and sys.argv[1:2] == ["--serve"]
+with contextlib.ExitStack() as _startup:
+    if _SERVE_ENTRYPOINT:
+        _announce_serve(sys.stdout)
+        _startup.enter_context(contextlib.redirect_stdout(sys.stderr))
+
+    from wgsextract_cli.api._params import Params
+    from wgsextract_cli.api._runtime import use_config
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.config import scoped_config
+    from wgsextract_cli.core.config import settings as settings
+    from wgsextract_cli.core.dataless_io import without_dataless_materialization
+    from wgsextract_cli.core.folder_scope import is_network_path
+    from wgsextract_cli.core.paths import is_cloud_offline_path
+    from wgsextract_cli.core.working_copies import WorkingCopyOverrides
+
+    from . import (
+        job_paths,
+        library_scan_helper,
+        library_variant_facts,
+        online_only_approval,
+        plan_helper_coverage,
+        plan_helper_downloads,
+        plan_helper_rerun,
+        preflight,
+        queries,
+        working_copies,
+    )
+    from .lookup_inputs import ManifestInputs, ReportInputs, VariantInputs
+    from .operation_specs import find_spec as find
+    from .operation_specs import spec_operations as operations
+    from .path_guard import (
+        REFERENCE_REMOVAL,
+        Operation,
+        PathGuard,
+        RequestError,
+        params_from_json,
+    )
+    from .preflight_callers import CALLER_OPERATIONS
+    from .queries import QUERIES
+    from .transport import JobOrigin
 
 # Bounds a single preflight request read from stdin (characters and UTF-8 bytes).
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
@@ -987,12 +1002,8 @@ def run_serve_loop(
     in_stream = sys.stdin if stdin is None else stdin
     out_stream = sys.stdout if stdout is None else stdout
 
-    # Protocol handshake so the Go daemon can verify --serve support before
-    # dispatching requests and fall back to one-shot mode on older CLIs.
-    out_stream.write(
-        json.dumps({"ready": True, "protocol": 1}, separators=(",", ":")) + "\n"
-    )
-    out_stream.flush()
+    if not _SERVE_ENTRYPOINT:
+        _announce_serve(out_stream)
 
     while True:
         raw = in_stream.readline(max_request_bytes + 1)
