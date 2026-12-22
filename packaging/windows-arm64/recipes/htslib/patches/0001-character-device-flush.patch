@@ -1,0 +1,16 @@
+--- a/hfile.c
++++ b/hfile.c
+@@ -614,6 +614,13 @@
+ #elif defined(HAVE_FSYNC)
+         hFILE_fd *fp = (hFILE_fd *) fpv;
+         ret = fsync(fp->fd);
++#ifdef _WIN32
++        // The Windows CRT reports EBADF when committing NUL/console handles.
++        // Ignore it only for a valid character device, never for a disk file.
++        if (ret < 0 && errno == EBADF &&
++            GetFileType((HANDLE)_get_osfhandle(fp->fd)) == FILE_TYPE_CHAR)
++            ret = 0;
++#endif
+ #endif
+         // Ignore invalid-for-fsync(2) errors due to being, e.g., a pipe,
+         // and operation-not-supported errors (Mac OS X)
