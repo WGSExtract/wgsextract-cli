@@ -187,7 +187,7 @@ def _serve(
         card=card,
     )
     stderr_file = (
-        tempfile.TemporaryFile() if stderr_path is None else stderr_path.open("wb")
+        tempfile.TemporaryFile() if stderr_path is None else stderr_path.open("w+b")
     )
     proc = subprocess.Popen(
         cmd,
