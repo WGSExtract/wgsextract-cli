@@ -101,8 +101,8 @@ func TestFolderDiagnosticDoesNotReadLinkTargets(t *testing.T) {
 			if err := os.Symlink(tc.target, link); err != nil {
 				t.Fatal(err)
 			}
-			d := FolderDiagnostic(filepath.Join(link, "child"))
-			if d == nil || d.Reason != "link" || d.SuggestedFolder != tc.suggestion {
+			d := diagnoseRootFailure(filepath.Join(link, "child"), os.ErrNotExist)
+			if d.Reason != "link" || d.SuggestedFolder != tc.suggestion {
 				t.Fatalf("got %+v", d)
 			}
 		})

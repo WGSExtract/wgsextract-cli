@@ -54,3 +54,28 @@ func TestStaleLibraryOmitsRootDiagnostics(t *testing.T) {
 		t.Fatalf("stale=%v diagnostics=%v err=%v", stale, snapshot.RootDiagnostics, err)
 	}
 }
+
+func TestUncreatedWorkspaceDoesNotHideLinkOrUnreadable(t *testing.T) {
+	for _, reason := range []string{"link", "unreadable"} {
+		t.Run(reason, func(t *testing.T) {
+			workspace := realTempDir(t)
+			root := filepath.Join(workspace, "mygenomes")
+			if reason == "link" {
+				if err := os.Symlink(filepath.Join(workspace, "absent"), root); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Mkdir(root, 0000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(root, 0700) })
+			}
+			svc := NewService(Options{WorkspaceDir: workspace, AllowedRoots: []string{root}})
+			t.Cleanup(func() { _ = svc.Close() })
+			snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+			if err != nil || len(snap.RootDiagnostics) != 1 || snap.RootDiagnostics[0].Reason != reason {
+				t.Fatalf("suppressed nonmissing default: %+v %v", snap, err)
+			}
+		})
+	}
+}
