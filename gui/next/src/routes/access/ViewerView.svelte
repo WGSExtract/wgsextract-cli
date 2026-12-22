@@ -185,6 +185,7 @@
       controls = undefined;
       trackVisible = true;
       trackPending = false;
+      ideogramVisible = true;
       iframeVersion++;
     } catch (error) {
       overlayProblem = viewerFileProblem(error, labels?.strings);

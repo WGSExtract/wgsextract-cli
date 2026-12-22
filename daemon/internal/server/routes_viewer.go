@@ -1483,8 +1483,10 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 		if ws.nativeJobs != nil {
 			jobEpoch = ws.nativeJobs.FinishedGeneration()
 		}
+		// Request the desktop-detail projection (IncludeUnlisted: true) so person/file
+		// Location fields are populated, while continuing to omit snap.Unlisted below.
 		snap, _, err := ws.nativeLibrary.SnapshotWithStale(r.Context(), library.SnapshotOptions{
-			IncludeUnlisted: false,
+			IncludeUnlisted: true,
 			RedactRemote:    false,
 			JobEpoch:        jobEpoch,
 		}, true)
@@ -1642,13 +1644,27 @@ func (s *Server) handleViewerAddTrack(w http.ResponseWriter, r *http.Request, in
 		writeHTTPError(w, herr, false)
 		return
 	}
+	ws := s.snapshotWorkspace()
+	var trackAuth viewer.PathAuthorizer
+	if allowedRoots, aerr := s.allowedPathsWithSnapshot(r.Context(), ws); aerr == nil && len(allowedRoots) > 0 {
+		combined := make([]string, 0, len(allowedRoots)+len(lib.GenomeRoots))
+		combined = append(combined, allowedRoots...)
+		combined = append(combined, lib.GenomeRoots...)
+		if scope, serr := viewer.NewScope(combined); serr == nil {
+			trackAuth = func(file string) (string, error) {
+				return scope.Authorize(file, true)
+			}
+		}
+	}
 	res, err := viewer.AddLibraryTrack(r.Context(), viewer.AddLibraryTrackOptions{
-		SessionID:       body.ID,
-		Path:            body.Path,
-		Library:         lib,
-		Files:           s.viewerFiles,
-		ExpandPath:      func(p string) string { return s.expandViewerPath(p, snap.bundleRoot) },
-		CheckOnlineOnly: s.checkPlatformOnlineOnly,
+		SessionID:        body.ID,
+		Path:             body.Path,
+		Library:          lib,
+		Files:            s.viewerFiles,
+		TrackPath:        trackAuth,
+		ExpandPath:       func(p string) string { return s.expandViewerPath(p, snap.bundleRoot) },
+		CheckOnlineOnly:  s.checkPlatformOnlineOnly,
+		ResolveReference: s.viewerReferenceResolver(snap.bundleRoot),
 	})
 	if err != nil {
 		writeViewerError(w, err)

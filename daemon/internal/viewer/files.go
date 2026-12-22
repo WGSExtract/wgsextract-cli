@@ -137,6 +137,7 @@ type fileGrant struct {
 	trackPath       PathAuthorizer
 	rsidIndex       *RsidIndex
 	reference       map[string]int64
+	referenceFasta  string
 	checkOnlineOnly OnlineOnlyFunc
 }
 
@@ -148,6 +149,7 @@ type GrantOptions struct {
 	TrackFiles         []string
 	RsidIndex          *RsidIndex
 	Reference          map[string]int64
+	ReferenceFasta     string
 	TrackPath          PathAuthorizer
 	ApprovedOnlineOnly []string
 	CheckOnlineOnly    OnlineOnlyFunc
@@ -382,6 +384,7 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		trackPath:       trackPath,
 		rsidIndex:       opts.RsidIndex,
 		reference:       refCopy,
+		referenceFasta:  opts.ReferenceFasta,
 		checkOnlineOnly: checkOnlineOnly,
 	}
 	fs.order = append(fs.order, id)
@@ -412,8 +415,32 @@ func (fs *FileStore) ReferenceFor(id, rootKey string) map[string]int64 {
 	return out
 }
 
+// ReferenceFastaFor returns the canonical reference FASTA path recorded for a live viewer session.
+func (fs *FileStore) ReferenceFastaFor(id, rootKey string) string {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.expireLocked()
+	grant := fs.sessions[id]
+	if grant == nil || (rootKey != "" && grant.rootKey != rootKey) {
+		return ""
+	}
+	return grant.referenceFasta
+}
+
+// TrackAuthorizerFor returns the path authorizer recorded for a live viewer session.
+func (fs *FileStore) TrackAuthorizerFor(id, rootKey string) PathAuthorizer {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.expireLocked()
+	grant := fs.sessions[id]
+	if grant == nil || (rootKey != "" && grant.rootKey != rootKey) {
+		return nil
+	}
+	return grant.trackPath
+}
+
 // AddTrackFiles grants additional local track files onto an existing live viewer session.
-func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trackFiles []string) (*GrantResult, error) {
+func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trackFiles []string, trackPath PathAuthorizer) (*GrantResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -425,7 +452,9 @@ func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trac
 		return nil, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
 	}
 	token := grant.token
-	trackPath := grant.trackPath
+	if trackPath == nil {
+		trackPath = grant.trackPath
+	}
 	checkOnlineOnly := grant.checkOnlineOnly
 	fs.mu.Unlock()
 

@@ -10,21 +10,33 @@ import (
 
 func TestSupplementalTracksSupportsBAMAndCRAM(t *testing.T) {
 	dir := t.TempDir()
+	refFile := filepath.Join(dir, "grch38.fa")
+	otherRef := filepath.Join(dir, "grch37.fa")
 	bamPath := filepath.Join(dir, "sample.bam")
 	baiPath := bamPath + ".bai"
 	cramPath := filepath.Join(dir, "sample.cram")
 	craiPath := cramPath + ".crai"
 	unindexedBam := filepath.Join(dir, "noindex.bam")
 
-	for _, f := range []string{bamPath, baiPath, cramPath, craiPath, unindexedBam} {
+	for _, f := range []string{refFile, otherRef, bamPath, baiPath, cramPath, craiPath, unindexedBam} {
 		if err := os.WriteFile(f, []byte("stub"), 0o644); err != nil {
 			t.Fatalf("write %s: %v", f, err)
 		}
 	}
 
-	tracks, err := supplementalTracksWithReference(context.Background(), []string{bamPath, cramPath}, nil, nil, nil)
+	matchingResolver := func(_ context.Context, _ []string) (*ReferenceResult, error) {
+		return &ReferenceResult{Fasta: refFile, Locus: "chr1:1-100"}, nil
+	}
+	mismatchResolver := func(_ context.Context, _ []string) (*ReferenceResult, error) {
+		return &ReferenceResult{Fasta: otherRef, Locus: "chr1:1-100"}, nil
+	}
+
+	tracks, err := supplementalTracksWithOptions(context.Background(), []string{bamPath, cramPath}, supplementalTrackOptions{
+		sessionFasta:     refFile,
+		resolveReference: matchingResolver,
+	})
 	if err != nil {
-		t.Fatalf("supplementalTracksWithReference failed: %v", err)
+		t.Fatalf("supplementalTracksWithOptions failed: %v", err)
 	}
 	if len(tracks) != 2 {
 		t.Fatalf("expected 2 tracks, got %d", len(tracks))
@@ -36,8 +48,20 @@ func TestSupplementalTracksSupportsBAMAndCRAM(t *testing.T) {
 		t.Fatalf("unexpected CRAM track: %+v", tracks[1])
 	}
 
-	_, err = supplementalTracksWithReference(context.Background(), []string{unindexedBam}, nil, nil, nil)
+	_, err = supplementalTracksWithOptions(context.Background(), []string{bamPath}, supplementalTrackOptions{
+		sessionFasta:     refFile,
+		resolveReference: mismatchResolver,
+	})
 	fe, ok := err.(*FileError)
+	if !ok || fe.Code != "trackContigs" {
+		t.Fatalf("expected trackContigs FileError for mismatched reference, got %v", err)
+	}
+
+	_, err = supplementalTracksWithOptions(context.Background(), []string{unindexedBam}, supplementalTrackOptions{
+		sessionFasta:     refFile,
+		resolveReference: matchingResolver,
+	})
+	fe, ok = err.(*FileError)
 	if !ok || fe.Code != "indexMissing" {
 		t.Fatalf("expected indexMissing FileError for unindexed BAM, got %v", err)
 	}
@@ -47,18 +71,19 @@ func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
 	root := t.TempDir()
 	refDir := filepath.Join(root, "ref")
 	genomeDir := filepath.Join(root, "mygenomes")
-	if err := os.MkdirAll(refDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(genomeDir, 0o755); err != nil {
-		t.Fatal(err)
+	otherAllowedDir := filepath.Join(root, "extra-library")
+	for _, d := range []string{refDir, genomeDir, otherAllowedDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	refFile := filepath.Join(refDir, "ref.fa")
+	otherRef := filepath.Join(refDir, "other.fa")
 	primaryBam := filepath.Join(genomeDir, "primary.bam")
-	extraBam := filepath.Join(genomeDir, "extra.bam")
+	extraBam := filepath.Join(otherAllowedDir, "extra.bam")
 	extraBai := extraBam + ".bai"
-	for _, f := range []string{refFile, primaryBam, extraBam, extraBai} {
+	for _, f := range []string{refFile, otherRef, primaryBam, extraBam, extraBai} {
 		if err := os.WriteFile(f, []byte("stub"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -71,6 +96,7 @@ func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
 		RootKey:        "test-root-key",
 		TrackFiles:     []string{primaryBam},
 		Reference:      map[string]int64{"chr1": 1000},
+		ReferenceFasta: refFile,
 	})
 	if err != nil {
 		t.Fatalf("GrantWithOptions failed: %v", err)
@@ -83,11 +109,23 @@ func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
 		Key:            "test-root-key",
 	}
 
+	scope, err := NewScope([]string{genomeDir, otherAllowedDir})
+	if err != nil {
+		t.Fatalf("NewScope failed: %v", err)
+	}
+	multiRootAuth := func(file string) (string, error) {
+		return scope.Authorize(file, true)
+	}
+
 	res, err := AddLibraryTrack(context.Background(), AddLibraryTrackOptions{
 		SessionID: grant.ID,
 		Path:      extraBam,
 		Library:   lib,
 		Files:     store,
+		TrackPath: multiRootAuth,
+		ResolveReference: func(_ context.Context, _ []string) (*ReferenceResult, error) {
+			return &ReferenceResult{Fasta: refFile, Locus: "chr1:1-100"}, nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("AddLibraryTrack failed: %v", err)
@@ -102,8 +140,26 @@ func TestAddLibraryTrackExtendsLiveSession(t *testing.T) {
 		t.Fatalf("expected session viewer token header, got %+v", res.Track.Headers)
 	}
 
+	// Reject mismatched reference FASTA on BAM addition.
+	mismatch, err := AddLibraryTrack(context.Background(), AddLibraryTrackOptions{
+		SessionID: grant.ID,
+		Path:      extraBam,
+		Library:   lib,
+		Files:     store,
+		TrackPath: multiRootAuth,
+		ResolveReference: func(_ context.Context, _ []string) (*ReferenceResult, error) {
+			return &ReferenceResult{Fasta: otherRef, Locus: "chr1:1-100"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("AddLibraryTrack mismatch returned error: %v", err)
+	}
+	if mismatch.Problem != "trackContigs" {
+		t.Fatalf("expected trackContigs for mismatched reference, got %+v", mismatch)
+	}
+
 	// Reject mismatched session ID.
-	if _, err := store.AddTrackFiles(context.Background(), "missing-session", "test-root-key", []string{extraBam}); err == nil {
+	if _, err := store.AddTrackFiles(context.Background(), "missing-session", "test-root-key", []string{extraBam}, multiRootAuth); err == nil {
 		t.Fatalf("expected error for unknown session ID")
 	}
 }

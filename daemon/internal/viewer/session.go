@@ -491,7 +491,15 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 	if metadata != nil {
 		refMap = metadata.Reference
 	}
-	supplemental, err := supplementalTracksWithReference(ctx, opts.TrackPaths, refMap, opts.ExpandPath, optionalOnlineCheck)
+	supplemental, err := supplementalTracksWithOptions(ctx, opts.TrackPaths, supplementalTrackOptions{
+		reference:        refMap,
+		sessionFasta:     fasta,
+		configPath:       opts.Library.ConfigPath,
+		expandPath:       opts.ExpandPath,
+		trackPath:        scope,
+		checkOnlineOnly:  optionalOnlineCheck,
+		resolveReference: opts.ResolveReference,
+	})
 	if err != nil {
 		var fe *FileError
 		if errors.As(err, &fe) {
@@ -542,6 +550,7 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		TrackFiles:         localFiles,
 		RsidIndex:          rsidIndex,
 		Reference:          refMap,
+		ReferenceFasta:     fasta,
 		TrackPath:          scope,
 		ApprovedOnlineOnly: eligibleApproved,
 		CheckOnlineOnly:    opts.CheckOnlineOnly,

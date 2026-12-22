@@ -42,6 +42,16 @@ func SupplementalTracks(
 	return supplementalTracksWithReference(ctx, paths, reference, expandPath, checkOnlineOnly)
 }
 
+type supplementalTrackOptions struct {
+	reference        map[string]int64
+	sessionFasta     string
+	configPath       string
+	expandPath       func(string) string
+	trackPath        PathAuthorizer
+	checkOnlineOnly  OnlineOnlyFunc
+	resolveReference ReferenceResolverFunc
+}
+
 func supplementalTracksWithReference(
 	ctx context.Context,
 	paths []string,
@@ -49,9 +59,61 @@ func supplementalTracksWithReference(
 	expandPath func(string) string,
 	checkOnlineOnly OnlineOnlyFunc,
 ) ([]Track, error) {
+	return supplementalTracksWithOptions(ctx, paths, supplementalTrackOptions{
+		reference:       reference,
+		expandPath:      expandPath,
+		checkOnlineOnly: checkOnlineOnly,
+	})
+}
+
+func validateAlignmentReference(
+	ctx context.Context,
+	trackPath string,
+	name string,
+	opts supplementalTrackOptions,
+) error {
+	if opts.resolveReference == nil {
+		return &FileError{Code: "headerToolMissing", FileName: name}
+	}
+	resolved, err := opts.resolveReference(ctx, ReferenceArgs(trackPath, opts.configPath, false, ""))
+	if err != nil {
+		var herr *auth.HTTPError
+		if errors.As(err, &herr) {
+			return herr
+		}
+		return &FileError{Code: "headerToolMissing", FileName: name}
+	}
+	if resolved == nil {
+		return &FileError{Code: "trackContigs", FileName: name}
+	}
+	if resolved.Problem != "" {
+		probFile := resolved.FileName
+		if probFile == "" {
+			probFile = name
+		}
+		return &FileError{Code: resolved.Problem, FileName: probFile}
+	}
+	if resolved.Fasta == "" {
+		return &FileError{Code: "trackContigs", FileName: name}
+	}
+	if opts.sessionFasta != "" {
+		same, serr := SameViewerOutput(opts.sessionFasta, resolved.Fasta)
+		if serr != nil || !same {
+			return &FileError{Code: "trackContigs", FileName: name}
+		}
+	}
+	return nil
+}
+
+func supplementalTracksWithOptions(
+	ctx context.Context,
+	paths []string,
+	opts supplementalTrackOptions,
+) ([]Track, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
+	reference := opts.reference
 	if reference == nil {
 		reference = map[string]int64{}
 	}
@@ -59,11 +121,11 @@ func supplementalTracksWithReference(
 	tracks := make([]Track, 0, len(paths))
 	for _, requested := range paths {
 		file := requested
-		if expandPath != nil {
-			file = expandPath(requested)
+		if opts.expandPath != nil {
+			file = opts.expandPath(requested)
 		}
 		name := filepath.Base(file)
-		dataVF, err := openLocalViewerFile(ctx, file, nil, false, false, checkOnlineOnly)
+		dataVF, err := openLocalViewerFile(ctx, file, opts.trackPath, false, false, opts.checkOnlineOnly)
 		if err != nil {
 			if errors.Is(err, confined.ErrOnlineOnly) {
 				return nil, &FileError{Code: "trackOnlineOnly", FileName: name}
@@ -115,7 +177,7 @@ func supplementalTracksWithReference(
 				candidates = []string{file + ".crai", stem + ".crai"}
 			}
 			for _, candidate := range candidates {
-				ivf, ierr := openLocalViewerFile(ctx, candidate, nil, false, false, checkOnlineOnly)
+				ivf, ierr := openLocalViewerFile(ctx, candidate, opts.trackPath, false, false, opts.checkOnlineOnly)
 				if ierr == nil {
 					indexVF = ivf
 					break
@@ -136,7 +198,7 @@ func supplementalTracksWithReference(
 			}
 		} else if format == "cfasta" || format == "bfa" {
 			if format == "cfasta" {
-				ivf, ierr := openLocalViewerFile(ctx, file+".fai", nil, false, false, checkOnlineOnly)
+				ivf, ierr := openLocalViewerFile(ctx, file+".fai", opts.trackPath, false, false, opts.checkOnlineOnly)
 				if ierr != nil {
 					_ = dataVF.Close()
 					if errors.Is(ierr, confined.ErrOnlineOnly) {
@@ -150,7 +212,7 @@ func supplementalTracksWithReference(
 				indexVF = ivf
 			}
 			if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
-				gvf, gerr := openLocalViewerFile(ctx, file+".gzi", nil, false, false, checkOnlineOnly)
+				gvf, gerr := openLocalViewerFile(ctx, file+".gzi", opts.trackPath, false, false, opts.checkOnlineOnly)
 				if gerr != nil {
 					_ = dataVF.Close()
 					if indexVF != nil {
@@ -168,7 +230,7 @@ func supplementalTracksWithReference(
 			}
 		} else if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
 			for _, candidate := range []string{file + ".tbi", file + ".csi"} {
-				ivf, ierr := openLocalViewerFile(ctx, candidate, nil, false, false, checkOnlineOnly)
+				ivf, ierr := openLocalViewerFile(ctx, candidate, opts.trackPath, false, false, opts.checkOnlineOnly)
 				if ierr == nil {
 					indexVF = ivf
 					break
@@ -202,7 +264,9 @@ func supplementalTracksWithReference(
 			gziCanonical = gziVF.canonical
 		}
 		var verr error
-		if format != "bam" && format != "cram" && format != "vcf" && format != "cfasta" && format != "bfa" {
+		if format == "bam" || format == "cram" {
+			verr = validateAlignmentReference(ctx, dataVF.canonical, name, opts)
+		} else if format != "vcf" && format != "cfasta" && format != "bfa" {
 			verr = ValidateViewerTrackHandles(dataVF.file, dataVF.meta.Size, format, idxFile, idxSize, reference)
 		}
 		_ = dataVF.Close()
@@ -254,12 +318,14 @@ func supplementalTracksWithReference(
 
 // AddLibraryTrackOptions configures AddLibraryTrack for appending a track to an open session.
 type AddLibraryTrackOptions struct {
-	SessionID       string
-	Path            string
-	Library         LibraryConfig
-	Files           *FileStore
-	ExpandPath      func(string) string
-	CheckOnlineOnly OnlineOnlyFunc
+	SessionID        string
+	Path             string
+	Library          LibraryConfig
+	Files            *FileStore
+	TrackPath        PathAuthorizer
+	ExpandPath       func(string) string
+	CheckOnlineOnly  OnlineOnlyFunc
+	ResolveReference ReferenceResolverFunc
 }
 
 // AddTrackResult is returned by POST /api/viewer/add-track.
@@ -278,15 +344,32 @@ func AddLibraryTrack(ctx context.Context, opts AddLibraryTrackOptions) (AddTrack
 	if opts.ExpandPath != nil {
 		expanded = opts.ExpandPath(opts.Path)
 	}
-	if _, err := GuardedViewerPath(expanded, opts.Library.GenomeRoots); err != nil {
+	authorize := opts.TrackPath
+	if authorize == nil {
+		authorize = opts.Files.TrackAuthorizerFor(opts.SessionID, opts.Library.Key)
+	}
+	if authorize == nil {
+		authorize = func(file string) (string, error) {
+			return GuardedViewerPath(file, opts.Library.GenomeRoots)
+		}
+	}
+	if _, err := authorize(expanded); err != nil {
 		if IsMissingViewerPath(err) {
 			return AddTrackResult{Problem: "trackMissing", FileName: filepath.Base(expanded)}, nil
 		}
 		return AddTrackResult{}, err
 	}
 	refMap := opts.Files.ReferenceFor(opts.SessionID, opts.Library.Key)
+	sessionFasta := opts.Files.ReferenceFastaFor(opts.SessionID, opts.Library.Key)
 	optionalOnlineCheck := memoizeOnlineOnlyChecker(opts.CheckOnlineOnly)
-	resolved, err := supplementalTracksWithReference(ctx, []string{expanded}, refMap, nil, optionalOnlineCheck)
+	resolved, err := supplementalTracksWithOptions(ctx, []string{expanded}, supplementalTrackOptions{
+		reference:        refMap,
+		sessionFasta:     sessionFasta,
+		configPath:       opts.Library.ConfigPath,
+		trackPath:        authorize,
+		checkOnlineOnly:  optionalOnlineCheck,
+		resolveReference: opts.ResolveReference,
+	})
 	if err != nil {
 		var fe *FileError
 		if errors.As(err, &fe) {
@@ -305,7 +388,7 @@ func AddLibraryTrack(ctx context.Context, opts AddLibraryTrackOptions) (AddTrack
 	if tr.CompressedIndexURL != "" {
 		localFiles = append(localFiles, tr.CompressedIndexURL)
 	}
-	grant, err := opts.Files.AddTrackFiles(ctx, opts.SessionID, opts.Library.Key, localFiles)
+	grant, err := opts.Files.AddTrackFiles(ctx, opts.SessionID, opts.Library.Key, localFiles, authorize)
 	if err != nil {
 		return AddTrackResult{}, err
 	}

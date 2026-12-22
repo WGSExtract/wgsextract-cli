@@ -13,6 +13,7 @@ export function bindScopedViewerControls(
     search: (value: string) => Promise<void>, loadPrimary: () => Promise<IgvLocalTrack | undefined>, trackFailed: () => void,
     onSnapshot?: () => void,
     onIdeogramToggle?: (visible: boolean) => void,
+    onPrimaryToggle?: (visible: boolean) => boolean,
 ): () => void {
     let active = true;
     let toggling = false;
@@ -40,6 +41,11 @@ export function bindScopedViewerControls(
             const target = Math.max(240, Math.floor(height - 160));
             primaryView?.setTrackHeight?.(target);
         } else if (type === "genomeViewerTrack" && typeof visible === "boolean" && !toggling) {
+            if (onPrimaryToggle) {
+                const nowVisible = onPrimaryToggle(visible);
+                if (active) send("genomeViewerTrack", { visible: nowVisible });
+                return;
+            }
             toggling = true;
             try {
                 if (!visible && primary) {

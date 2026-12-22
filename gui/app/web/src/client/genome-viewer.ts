@@ -556,8 +556,9 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
         const scoped = document.documentElement.hasAttribute("data-viewer-scoped");
         const loadPrimary = () => primaryTrack ? loadLocalTrack(primaryTrack, scoped) : Promise.resolve(undefined);
         const primary = await loadPrimary();
+        let primaryManagedID = "";
         if (primary && primaryTrack) {
-            registerManagedTrack(primaryTrack.name, primary, currentPrimaryPath || undefined);
+            primaryManagedID = registerManagedTrack(primaryTrack.name, primary, currentPrimaryPath || undefined);
         }
         if (files.genes?.features.length) {
             const loaded = await browser.loadTrack({ name: text("geneTrack"), type: "annotation", features: files.genes.features, searchable: false });
@@ -599,7 +600,7 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
                 void captureViewerSnapshot(required<HTMLInputElement>('[data-locus] [name="locus"]').value || locus);
             }, (visible) => {
                 setIdeogramVisible(visible);
-            });
+            }, (visible) => setManagedTrackVisible(primaryManagedID, visible));
         } else {
             if (typeof files.reference.fastaURL === "string") {
                 const info = document.createElement("span");
@@ -789,7 +790,7 @@ async function loadLocalTrack(track: LocalViewerFiles<File | string>["tracks"][n
     return loaded;
 }
 
-function registerManagedTrack(rawName: string, track: IgvLocalTrack, path?: string) {
+function registerManagedTrack(rawName: string, track: IgvLocalTrack, path?: string): string {
     const id = `track-${++trackCounter}`;
     managedTracks.push({
         id,
@@ -798,6 +799,19 @@ function registerManagedTrack(rawName: string, track: IgvLocalTrack, path?: stri
         track,
         visible: true,
     });
+    return id;
+}
+
+function setManagedTrackVisible(id: string, visible: boolean): boolean {
+    const entry = managedTracks.find((item) => item.id === id);
+    if (!entry || !browser) return false;
+    entry.visible = visible;
+    const view = browser.trackViews?.find((tv) => tv.track === entry.track);
+    setTrackViewVisible(view, entry.visible);
+    if (entry.visible) void browser.updateViews?.();
+    refreshTrackBar();
+    reapplyHeightResize?.();
+    return entry.visible;
 }
 
 function refreshTrackBar() {
@@ -907,15 +921,13 @@ function bindTrackBarControls() {
     bar?.addEventListener("click", (event) => {
         const toggleBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-track-toggle]") : null;
         if (toggleBtn) {
-            const id = toggleBtn.dataset.trackToggle;
+            const id = toggleBtn.dataset.trackToggle ?? "";
             const entry = managedTracks.find((item) => item.id === id);
             if (!entry || !browser) return;
-            entry.visible = !entry.visible;
-            const view = browser.trackViews?.find((tv) => tv.track === entry.track);
-            setTrackViewVisible(view, entry.visible);
-            if (entry.visible) void browser.updateViews?.();
-            refreshTrackBar();
-            reapplyHeightResize?.();
+            const nowVisible = setManagedTrackVisible(id, !entry.visible);
+            if (document.documentElement.hasAttribute("data-viewer-scoped") && managedTracks[0]?.id === id) {
+                window.parent.postMessage({ type: "genomeViewerTrack", visible: nowVisible }, location.origin);
+            }
             return;
         }
         const addBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-add-track]") : null;
@@ -959,13 +971,16 @@ function bindTrackBarControls() {
         if (!pickBtn || pickBtn.disabled || !activeSessionID || !browser) return;
         const path = pickBtn.dataset.pickTrack ?? "";
         if (!path) return;
+        const reqSessionID = activeSessionID;
+        const reqBrowser = browser;
         if (dialogError) {
             dialogError.textContent = "";
             dialogError.hidden = true;
         }
         pickBtn.disabled = true;
-        void addLibraryTrack(activeSessionID, path)
+        void addLibraryTrack(reqSessionID, path)
             .then(async (result) => {
+                if (activeSessionID !== reqSessionID || browser !== reqBrowser) return;
                 if ("problem" in result) {
                     pickBtn.disabled = false;
                     if (dialogError) {
@@ -975,6 +990,10 @@ function bindTrackBarControls() {
                     return;
                 }
                 const loaded = await loadLocalTrack(result.track);
+                if (activeSessionID !== reqSessionID || browser !== reqBrowser) {
+                    reqBrowser.removeTrack(loaded);
+                    return;
+                }
                 registerManagedTrack(result.track.name, loaded, path);
                 loadedTrackPaths.add(path.toLowerCase());
                 if (!currentExtraTrackPaths.includes(path)) {
@@ -987,6 +1006,7 @@ function bindTrackBarControls() {
                 dialog.close();
             })
             .catch(() => {
+                if (activeSessionID !== reqSessionID || browser !== reqBrowser) return;
                 pickBtn.disabled = false;
                 if (dialogError) {
                     dialogError.textContent = text("loadFailed");
