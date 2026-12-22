@@ -2236,11 +2236,20 @@ func (s *Service) validateCachedTree(
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					if _, wasCached := pubDirs[root]; !wasCached {
+						hadMissingDiagnostic := false
 						for _, diagnostic := range pub.snapshot.RootDiagnostics {
-							if normalizeConfiguredPath(diagnostic.Root) == root && diagnostic.Reason != "missing" {
+							if normalizeConfiguredPath(diagnostic.Root) != root {
+								continue
+							}
+							if diagnostic.Reason != "missing" {
 								valid = false
 								return nil
 							}
+							hadMissingDiagnostic = true
+						}
+						if hadMissingDiagnostic == uncreatedWorkspaceRoot(root, pub.scope.WorkspaceDir) {
+							valid = false
+							return nil
 						}
 						continue
 					}

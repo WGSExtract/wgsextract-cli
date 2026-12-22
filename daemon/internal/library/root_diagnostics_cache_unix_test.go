@@ -79,3 +79,28 @@ func TestUncreatedWorkspaceDoesNotHideLinkOrUnreadable(t *testing.T) {
 		})
 	}
 }
+
+func TestUncreatedWorkspaceDiagnosticTracksWorkspaceExistence(t *testing.T) {
+	base := realTempDir(t)
+	workspace := filepath.Join(base, "workspace")
+	root := filepath.Join(workspace, "mygenomes")
+	svc := NewService(Options{WorkspaceDir: workspace, AllowedRoots: []string{root}})
+	useSettledObservationClock(svc)
+	t.Cleanup(func() { _ = svc.Close() })
+	check := func(wantDiagnostic bool) {
+		t.Helper()
+		snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+		if err != nil || (len(snap.RootDiagnostics) > 0) != wantDiagnostic {
+			t.Fatalf("diagnostics=%v want present %v err=%v", snap.RootDiagnostics, wantDiagnostic, err)
+		}
+	}
+	check(true)
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := os.Remove(workspace); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
