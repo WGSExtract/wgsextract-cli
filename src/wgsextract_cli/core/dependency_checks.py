@@ -198,6 +198,7 @@ NAMED_VERSION_TOOLS = frozenset(
     {
         *MINIMUM_VERSIONS,
         "bonefish",
+        "bwa-mem3",
         "fastvep",
         "run_clair3.sh",
         "gatk",
@@ -221,8 +222,23 @@ VERSION_BANNER_NAMES = {
 UNKNOWN_TOOL_VERSION = "Unknown"
 
 
+def reported_tool_version(version: object) -> str | None:
+    """Version text without current or legacy unknown-version markers.
+
+    Keep raw probe values for availability checks; normalize only at display
+    and provenance boundaries.
+    """
+    if not isinstance(version, str) or version.strip() in (
+        "",
+        UNKNOWN_TOOL_VERSION,
+        "Available",
+    ):
+        return None
+    return version
+
+
 def _version_banner(tool: str, output: str) -> str:
-    """Prefer named/labelled versions, then a plain dotted banner, else unknown.
+    """Prefer named, then labelled versions, then a plain dotted banner.
 
     Keep subsequent lines for callers requesting bundled-library versions.
     """
@@ -238,17 +254,21 @@ def _version_banner(tool: str, output: str) -> str:
         rf"(?:{labelled}|[(\"']?{named_number})"
     )
     pattern = re.compile(
-        rf"(?:^|>\s+|(?P<starting>\[Starting\s+))(?P<banner>{named}.*)"
-        rf"|^(?P<labelled>{labelled}.*)",
+        rf"(?:^|>\s+|(?P<starting>\[Starting\s+))(?P<banner>{named}.*)",
         re.IGNORECASE,
     )
     lines = output.splitlines()
     for index, line in enumerate(lines):
         if match := pattern.search(line):
-            banner = match.group("banner") or match.group("labelled")
+            banner = match.group("banner")
             if match.group("starting"):
                 banner = banner.removesuffix("]")
             return "\n".join([banner, *lines[index + 1 :]])
+
+    labelled_pattern = re.compile(rf"^{labelled}.*", re.IGNORECASE)
+    for index, line in enumerate(lines):
+        if labelled_pattern.match(line):
+            return "\n".join(lines[index:])
 
     for index, line in enumerate(lines):
         if re.fullmatch(number, line):
@@ -293,7 +313,7 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
-_VERSION_CACHE_SCHEMA = 4
+_VERSION_CACHE_SCHEMA = 5
 _VERSION_CACHE_LOCK = threading.Lock()
 _SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
@@ -812,7 +832,9 @@ def log_dependency_info(tool_list: list[str]) -> None:
     for tool in tool_list:
         path = get_tool_path(tool)
         if path:
-            version = get_tool_version(tool)
+            version = (
+                reported_tool_version(get_tool_version(tool)) or "version not reported"
+            )
             logging.debug(f"Dependency: {tool} -> {path} ({version})")
         else:
             logging.debug(f"Dependency: {tool} -> NOT FOUND")

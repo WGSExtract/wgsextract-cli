@@ -166,3 +166,20 @@ def test_gatk_worker_retains_tool_diagnostics_without_capturing_data(tmp_path):
             Event(),
         )
     assert "native kernel diagnostic" in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("version", ["Unknown", "Available", "samtools 1.25"])
+def test_2969_run_log_does_not_record_unknown_as_a_version(
+    tmp_path, monkeypatch, version
+):
+    from wgsextract_cli.core.run_log import record_command
+
+    monkeypatch.setattr(dependency_checks, "get_tool_version", lambda tool: version)
+    path = tmp_path / "run.log"
+    args = argparse.Namespace(log_file=str(path), log_dir=None, ref=None)
+    with run_logging(args, ["inspect"]):
+        record_command(["samtools", "--version"])
+    metadata = json.loads(path.with_suffix(".log.provenance.json").read_text())
+    assert metadata["tool_versions"] == {
+        "samtools": version if version == "samtools 1.25" else None
+    }

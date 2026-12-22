@@ -555,7 +555,7 @@
     "tool": "granite",
     "output": "granite (0.5.0)",
     "expected": "granite (0.5.0)",
-    "source": "tests/test_dependency_probes.py; recorded optional sweep"
+    "source": "Existing test fixture (not a fleet capture)"
   },
   {
     "tool": "gatk",
@@ -814,5 +814,29 @@
     "output": "libfoo 2.3",
     "expected": "Unknown",
     "source": "version-gated tool cannot use unnamed fallback regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "Version: 2.3\nsamtools 1.25",
+    "expected": "samtools 1.25",
+    "source": "#2969 round-2 named-before-labelled regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "Version: 0.1.19",
+    "expected": "Version: 0.1.19",
+    "source": "samtools 0.1.x documented labelled banner"
+  },
+  {
+    "tool": "bwa-mem3",
+    "output": "libfoo 2.3",
+    "expected": "Unknown",
+    "source": "#2969 round-2 dependency-only version-gate regression"
+  },
+  {
+    "tool": "granite",
+    "output": "granite (0.5.1) is a collection of software to work with genomic variants. The",
+    "expected": "granite (0.5.1) is a collection of software to work with genomic variants. The",
+    "source": "Recorded optional sweep (Linux ARM64)"
   }
 ]

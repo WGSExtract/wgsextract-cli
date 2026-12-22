@@ -36,7 +36,10 @@ from wgsextract_cli.core.dependencies import (
     get_tool_path,
     get_tool_runtime,
 )
-from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.dependency_checks import (
+    get_tool_version,
+    reported_tool_version,
+)
 from wgsextract_cli.core.dev_download_cache import (
     restore_cached_download,
     store_download_in_dev_cache,
@@ -197,7 +200,7 @@ def _format_tool_line(tool: dict[str, str | bool | None]) -> str:
     requirement = "required" if tool["required"] else "optional"
     path = tool["path"] or "missing"
     runtime = tool["runtime"] or "missing"
-    version = tool["version"] or "version unavailable"
+    version = reported_tool_version(tool["version"]) or "version unavailable"
     return (
         f"{tool['name']} [{requirement}, {tool['status']}] - {tool['purpose']} | "
         f"{runtime}: {path} | {version}"

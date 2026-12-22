@@ -12,6 +12,7 @@ from wgsextract_cli.commands.dev.benchmark.machine import (
     _machine_stat_display_value,
 )
 from wgsextract_cli.core.benchmark_models import BenchmarkResult, _say
+from wgsextract_cli.core.dependency_checks import reported_tool_version
 from wgsextract_cli.core.results import current_result
 
 
@@ -154,7 +155,7 @@ def _format_markdown_report(
             f"{tool['status']} | "
             f"{tool['runtime'] or 'missing'} | "
             f"`{tool['path'] or 'missing'}` | "
-            f"{tool['version'] or 'version unavailable'} | "
+            f"{reported_tool_version(tool['version']) or 'version unavailable'} | "
             f"{tool['purpose']} |"
         )
 
