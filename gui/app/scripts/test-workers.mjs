@@ -46,7 +46,7 @@ export function testWorkerCount({ cores, available }) {
 }
 
 export function testConcurrencyArgs(args, resources = testResources()) {
-  const explicit = args.findIndex((arg) => arg === "--test-concurrency" || arg.startsWith("--test-concurrency="));
+  const explicit = args.findLastIndex((arg) => arg === "--test-concurrency" || arg.startsWith("--test-concurrency="));
   if (explicit !== -1) {
     const count = Number(args[explicit].split("=")[1] ?? args[explicit + 1]);
     const needed = controllerBytes + count * workerBytes;

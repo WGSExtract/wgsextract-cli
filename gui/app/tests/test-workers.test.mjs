@@ -46,7 +46,11 @@ test("#2977: an explicit concurrency wins, with a warning rather than a clamp", 
   for (const args of [["--test-concurrency=8"], ["--test-concurrency", "8"]]) {
     assert.deepEqual(testConcurrencyArgs(args, resources), args);
   }
-  assert.equal(warnings.mock.callCount(), 2);
+  const lastWins = ["--test-concurrency=2", "--test-concurrency=8"];
+  assert.deepEqual(testConcurrencyArgs(lastWins, resources), lastWins);
+  const smallerLast = ["--test-concurrency=8", "--test-concurrency=2"];
+  assert.deepEqual(testConcurrencyArgs(smallerLast, resources), smallerLast);
+  assert.equal(warnings.mock.callCount(), 3);
   assert.match(warnings.mock.calls[0].arguments[0], /8 explicit.*7\.00 GiB.*4\.00 GiB/);
   assert.deepEqual(testConcurrencyArgs(["--test-name-pattern=example"], resources),
     ["--test-concurrency=4", "--test-name-pattern=example"]);
