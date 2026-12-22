@@ -23,7 +23,12 @@ from wgsextract_cli.core.errors import UsageError, WGSExtractError
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
 from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
-from wgsextract_cli.core.vcf_headers import Contig, match_contig_names
+from wgsextract_cli.core.vcf_headers import (
+    AssemblyEvidence,
+    Contig,
+    match_contig_names,
+    verify_common_assembly,
+)
 
 CHROMOSOMES = [*map(str, range(1, 23)), "X", "Y"]
 
@@ -110,6 +115,24 @@ def test_header_contigs_without_lengths_pair_only_within_an_assembly():
     # Both 16,569 bases, but their coordinates start at different points.
     assert _paired("NC_012920.1", "CP068254.1") == {}
     assert _paired("chr1", "NC_000001.11") == {"chr1": "NC_000001.11"}
+
+
+def _trio(**mitochondria: str) -> dict[str, AssemblyEvidence]:
+    return {
+        role: AssemblyEvidence(
+            (Contig("chr1", 248_956_422), Contig(name, 16_569)), "hg38"
+        )
+        for role, name in mitochondria.items()
+    }
+
+
+@pytest.mark.parametrize("third", ["proband", "gVCF reference"])
+def test_a_standard_name_does_not_join_accessions_of_two_assemblies(third):
+    parents = {"mother": "NC_012920.1", "father": "CP068254.1"}
+    with pytest.raises(UsageError, match="mother and father: NC_012920.1 and CP068"):
+        verify_common_assembly(_trio(**{third: "chrM"}, **parents))
+    # RefSeq and GenBank names of one sequence are not a conflict.
+    verify_common_assembly(_trio(**{third: "chrM"}, **parents | {"father": "J01415.2"}))
 
 
 def test_vcf_comparison_refuses_accessions_of_two_assemblies():

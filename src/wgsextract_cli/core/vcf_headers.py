@@ -10,7 +10,7 @@ from wgsextract_cli.core.builds import (
     build_from_reference_header,
     canonical_build,
 )
-from wgsextract_cli.core.chromosomes import different_assemblies
+from wgsextract_cli.core.chromosomes import accession_chromosome, different_assemblies
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import chromosome_alias_key, header_attributes
 
@@ -134,6 +134,26 @@ def match_contig_names(
     return result
 
 
+def _refuse_conflicting_accessions(
+    source: dict[str, Contig], target: dict[str, Contig], *, label: str
+) -> None:
+    """Refuse accessions of two assemblies for one chromosome. Pairing leaves
+    them apart, but a third input's standard name would match both."""
+    accessions: dict[str, list[str]] = {}
+    for name in sorted(target):
+        if accession_chromosome(name):
+            accessions.setdefault(chromosome_alias_key(name), []).append(name)
+    for name in sorted(source):
+        if not accession_chromosome(name):
+            continue
+        others = accessions.get(chromosome_alias_key(name), [])
+        if others and all(different_assemblies(name, other) for other in others):
+            raise UsageError(
+                f"Reference build mismatch between {label}: {name} and {others[0]} "
+                "are the same chromosome in different assemblies."
+            )
+
+
 def verify_common_assembly(sources: dict[str, AssemblyEvidence]) -> None:
     """Reject contradictions and require affirmative evidence for each pair."""
     dictionaries = {label: item.by_name() for label, item in sources.items()}
@@ -146,6 +166,7 @@ def verify_common_assembly(sources: dict[str, AssemblyEvidence]) -> None:
                 f"{right} is {second.build}."
             )
         a, b = dictionaries[left], dictionaries[right]
+        _refuse_conflicting_accessions(a, b, label=labels)
         shared = match_contig_names(a, b, label=labels)
         unsupported = False
         for name, target in sorted(shared.items()):
