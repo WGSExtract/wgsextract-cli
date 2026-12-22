@@ -174,7 +174,8 @@ UNAVAILABLE_WHY = {
     "sambamba": "WGS Extract packages it for Linux x64 only; samtools sorts instead",
     "bonefish": "it has no native Windows release; run it under WSL, or align "
     "with minimap2",
-    "cyrius": _NEEDS_PYSAM,
+    "cyrius": "WGS Extract packages it for Linux x64 and macOS only",
+    "pharmcat_python": "the PharmCAT environment does not include Linux ARM64",
     "smn_caller.py": _NEEDS_PYSAM,
     "paraphase": f"{_BIOCONDA_ONLY}, and {_NEEDS_PYSAM}",
     "whatshap": _NEEDS_PYSAM,

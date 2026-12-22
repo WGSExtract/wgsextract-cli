@@ -262,6 +262,7 @@ def _workspace(pixi_cmd: str, manifest: Path | None) -> _Workspace:
 class _Environment(NamedTuple):
     prefix: Path | None
     platform: str | None
+    host_supported: bool | None
 
 
 _metadata_lock = threading.Lock()
@@ -311,11 +312,17 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
         # A nonstandard platform (e.g. linux-64-cuda) can depend on current
         # virtual packages, not just the previously installed platform.
         platform = None
+        host_supported = None
         supported = env.get("platforms")
         if isinstance(host, str) and isinstance(supported, list):
             matching_host = [
                 p for p in supported if isinstance(p, dict) and p.get("subdir") == host
             ]
+            if all(
+                isinstance(p, dict) and isinstance(p.get("subdir"), str)
+                for p in supported
+            ):
+                host_supported = bool(matching_host)
             if (
                 len(matching_host) == 1
                 and matching_host[0].get("name") == host
@@ -325,6 +332,7 @@ def _read_pixi_environments(workspace: _Workspace) -> dict[str, _Environment]:
         result_by_name[name] = _Environment(
             Path(prefix) if isinstance(prefix, str) and prefix else None,
             platform,
+            host_supported,
         )
     return result_by_name
 
@@ -461,6 +469,8 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
         stamp = dict(workspace.files).get(lockfile)
         if stamp is not None:
             info = _pixi_environments(workspace).get(env)
+            if info is not None and info.host_supported is False:
+                return frozenset()
             if info is not None and info.platform is not None:
                 with hold_metadata_lock(_metadata_lock):
                     packages = cached_locked_packages(lockfile, stamp).get(

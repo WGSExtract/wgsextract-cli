@@ -989,3 +989,38 @@ def test_cli8_env_only_tool_still_uses_dedicated_pixi_env(
     assert command is not None
     assert pixi_tools.is_pixi_tool_command(command)
     assert _run(command, "-c", "import sys; print(sys.prefix)") == f"{cyrius_prefix}\n"
+
+
+@pytest.mark.parametrize(
+    ("platforms", "expected"),
+    [
+        ([{"name": "linux-64", "subdir": "linux-64"}], False),
+        (None, None),
+        ([{}], None),
+        (
+            [
+                {
+                    "name": "linux-aarch64-custom",
+                    "subdir": "linux-aarch64",
+                    "virtual_packages": {"__cuda": "12"},
+                }
+            ],
+            None,
+        ),
+    ],
+)
+def test_2964_platform_exclusion_is_distinct_from_unknown_or_virtual_selection(
+    fake_pixi, platforms, expected
+):
+    fake_pixi.env("pharmcat", installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [{"name": "pharmcat", "platforms": platforms}],
+            }
+        ),
+        list_stdout="unavailable",
+        list_returncode=1,
+    )
+    assert pixi_tools.locked_for_platform("pharmcat_python") is expected
