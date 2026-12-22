@@ -300,24 +300,57 @@ def test_bwa_auto_sort_keeps_legacy_samtools_within_open_file_limit(
 
 
 @pytest.mark.parametrize("explicit", [True, False])
-def test_bwa_low_memory_keeps_user_sort_budget(tmp_path, ram, monkeypatch, explicit):
+@pytest.mark.parametrize(("requested", "expected"), [("512M", "512M"), ("auto", "64M")])
+def test_bwa_low_memory_keeps_user_sort_budget(
+    tmp_path, ram, monkeypatch, explicit, requested, expected
+):
+    monkeypatch.setattr(
+        dependency_checks, "get_tool_version", lambda tool: "samtools 1.17"
+    )
     ref = _reference(tmp_path, bases=3_099_922_541)
     ram(16 * GB, 8 * GB)
     if not explicit:
-        monkeypatch.setitem(settings, "memory_limit", "512M")
+        monkeypatch.setitem(settings, "memory_limit", requested)
     job = align.AlignJob(
-        aligner="bwa", threads=4, memory="512M", memory_explicit=explicit
+        aligner="bwa", threads=4, memory=requested, memory_explicit=explicit
     )
+    threads, memory = align.get_resource_defaults(4, requested)
     _, sorting = align.short_read_command(
         job,
         ref,
-        threads="4",
-        memory="512M",
+        threads=threads,
+        memory=memory,
         samblaster=True,
         reads=680_000_000,
         read_length=150,
     )
-    assert sorting == "512M"
+    assert sorting == expected
+
+
+@needs_tools("samtools")
+def test_samtools_sort_preserves_equal_position_order_across_spills(tmp_path):
+    from wgsextract_cli.core.alignment.samtools_commands import get_sam_sort_cmd
+
+    source = tmp_path / "ties.sam"
+    with source.open("w", encoding="ascii") as stream:
+        stream.write("@SQ\tSN:chr1\tLN:1000\n")
+        for i in range(20_000):
+            stream.write(
+                f"r{20_000 - i}\t0\tchr1\t{1 + i % 2}\t60\t100M\t*\t0\t0\t"
+                f"{'A' * 100}\t{'I' * 100}\n"
+            )
+
+    def sorted_records(memory):
+        bam = tmp_path / f"ties-{memory}.bam"
+        cmd = get_sam_sort_cmd(bam, "2", memory, sam_input=True)
+        run_command([*cmd, str(source)])
+        return run_command(["samtools", "view", str(bam)], capture_output=True).stdout
+
+    # The record payload alone exceeds two 1 MiB buffers. Each position
+    # appears in every spill, with names in reverse rather than lexical order.
+    in_memory = sorted_records("16M")
+    assert len(in_memory.splitlines()) == 20_000
+    assert sorted_records("1M") == in_memory
 
 
 @needs_tools("bwa", "samblaster", "samtools")

@@ -1148,7 +1148,8 @@ also applies.
   memory pressure. Completion under compression/swap does not validate an
   8–10 GiB working-set budget. This heavy swapping is tracked as product bug
   [#747](https://github.com/WGSExtract/wgsextract-cli/issues/747): LOW memory
-  predicts the problem, but defaults do not yet adapt to avoid it.
+  predicted the problem. Current defaults can reduce the sort buffers or
+  select a CPU backend, but a whole genome may still exceed available RAM.
   The conservative RAM model is unchanged.
 - Ultima pipelines using GATK flow duplicate marking pass
   `duplicate_marking="gatk-flow"`. Their temporary budget includes retained

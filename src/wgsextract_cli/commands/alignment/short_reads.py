@@ -171,13 +171,13 @@ def short_read_command(
     # the order of the pairs that reach BWA, and hence their alignments.
     # Keep the existing streaming fit check: if collation does not fit beside
     # alignment, realign extracts first and sizes the downstream sort then.
+    requested = job.memory if job.memory_explicit else settings.get("memory_limit")
     if (
         aligner.engine != "bwa"
         or aligner.gpu
         or not samblaster
         or additional_ram_bytes
-        or job.memory_explicit
-        or settings.get("memory_limit")
+        or (requested is not None and str(requested).strip().lower() != "auto")
     ):
         return aligner, sorting
     amount, unit = parse_memory(sorting)
