@@ -390,6 +390,48 @@ serve""".splitlines()
 )
 
 
+_UNRELEASED_CROSSWALK_PHASE_ENTRIES = {
+    "release-notes/unreleased/2181-data-group.md": (
+        "- Moved managed reference datasets, `ref recheck`, and the `vep` cache commands "
+        "into the new `data` command group"
+    ),
+    "release-notes/unreleased/2883-cfasta-part-1.md": (
+        "- Renamed `dFASTA` / diploid FASTA (`.dfna`) to `cFASTA` / consensus FASTA (`.cfa`), "
+        "added `=` as the insertion-anchored deletion symbol and binary `.bfa` support, and "
+        "omitted missing, empty, or female-Y contigs from generated cFASTA files"
+    ),
+}
+
+
+def _check_crosswalk_phase(phase: str, expected: str, docs: Path) -> None:
+    link = re.fullmatch(r"\[[^]]+\]\(([^)]+)\)", phase)
+    assert link is not None, phase
+    destination = link[1]
+    if expected in _UNRELEASED_CROSSWALK_PHASE_ENTRIES:
+        # The release PR retargets unreleased links to the containing release's #changed.
+        if destination != expected:
+            release = re.fullmatch(
+                r"release-notes/v(\d+)\.(\d+)\.(\d+)\.md#changed", destination
+            )
+            assert release is not None, destination
+            # Both phases were still unreleased at 0.17.2.
+            assert tuple(map(int, release.groups())) > (0, 17, 2), destination
+        note = docs / destination.split("#")[0]
+        assert note.is_file(), destination
+        changed = re.search(
+            r"^## Changed\n(.*?)(?=^## |\Z)",
+            note.read_text(encoding="utf-8"),
+            re.MULTILINE | re.DOTALL,
+        )
+        assert changed is not None, destination
+        assert _UNRELEASED_CROSSWALK_PHASE_ENTRIES[expected] in " ".join(
+            changed[1].split()
+        ), destination
+    else:
+        assert destination == expected, (destination, expected)
+        assert (docs / destination.split("#")[0]).is_file(), destination
+
+
 def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> None:
     rows = re.findall(
         r"^\| `([^`]+)` \| `([^`]+)` \| (Original|Later) \| (.*?) \| .* \|$",
@@ -484,16 +526,66 @@ def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> N
             assert old not in entries, old
             if old in command_migration.LEGACY_DATA_COMMANDS or old == "ref recheck":
                 expected_phase = data_path
+            elif old == "consensus dfasta":
+                expected_phase = "release-notes/unreleased/2883-cfasta-part-1.md"
             elif old in phase15_names:
                 expected_phase = phase15_path
             else:
                 expected_phase = phase17_path
-            assert re.fullmatch(
-                r"\[[^]]+\]\(" + re.escape(expected_phase) + r"\)", phase
-            ), old
-            assert (ROOT / "docs" / expected_phase.split("#")[0]).is_file()
+            _check_crosswalk_phase(phase, expected_phase, ROOT / "docs")
     assert table["extract region"] == "reads region"
     assert table["vcf clair3-onnx"] == "call clair3-onnx"
+
+
+@pytest.mark.parametrize("expected", _UNRELEASED_CROSSWALK_PHASE_ENTRIES)
+@pytest.mark.parametrize("version", ["0.17.3", "0.18.0", "1.0.0"])
+def test_command_name_crosswalk_accepts_released_phase(
+    tmp_path: Path, expected: str, version: str
+) -> None:
+    destination = f"release-notes/v{version}.md#changed"
+    note = tmp_path / destination.split("#")[0]
+    note.parent.mkdir()
+    note.write_text(
+        f"## Changed\n\n{_UNRELEASED_CROSSWALK_PHASE_ENTRIES[expected]}\n\n"
+        "## New\n\n- An unrelated addition.\n",
+        encoding="utf-8",
+    )
+    _check_crosswalk_phase(f"[Phase]({destination})", expected, tmp_path)
+
+
+@pytest.mark.parametrize("expected", _UNRELEASED_CROSSWALK_PHASE_ENTRIES)
+@pytest.mark.parametrize(
+    ("destination", "section", "include_entry", "create_note"),
+    [
+        ("release-notes/v0.17.0.md#changed", "Changed", True, True),
+        ("release-notes/v0.17.2.md#changed", "Changed", True, True),
+        ("release-notes/v0.18.0.md#new", "Changed", True, True),
+        ("release-notes/v0.18.0.md", "Changed", True, True),
+        ("release-notes/v0.18.0.md#changed", "Changed", False, True),
+        ("release-notes/v0.18.0.md#changed", "New", True, True),
+        ("release-notes/v0.18.0.md#changed", "Changed", True, False),
+        ("release-notes/unreleased/other.md", "Changed", True, True),
+    ],
+)
+def test_command_name_crosswalk_rejects_incorrect_released_phase(
+    tmp_path: Path,
+    expected: str,
+    destination: str,
+    section: str,
+    include_entry: bool,
+    create_note: bool,
+) -> None:
+    if create_note:
+        note = tmp_path / destination.split("#")[0]
+        note.parent.mkdir(parents=True)
+        entry = (
+            _UNRELEASED_CROSSWALK_PHASE_ENTRIES[expected]
+            if include_entry
+            else "- An unrelated change."
+        )
+        note.write_text(f"## {section}\n\n{entry}\n", encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _check_crosswalk_phase(f"[Phase]({destination})", expected, tmp_path)
 
 
 def test_complete_command_name_crosswalk_matches_shipped_commands(
@@ -501,6 +593,21 @@ def test_complete_command_name_crosswalk_matches_shipped_commands(
 ) -> None:
     text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
     _check_command_name_crosswalk(text, _cli_parser_pair[0])
+
+
+def test_command_name_crosswalk_rejects_dfasta_wrong_phase(
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
+    wrong_phase, replacements = re.subn(
+        r"(?m)^(\| `consensus dfasta` \| `consensus cfasta` \| Later \| )[^|]+",
+        r"\g<1>[0.17.0](release-notes/v0.17.0.md#changed) ",
+        text,
+    )
+    assert replacements == 1
+    assert wrong_phase != text
+    with pytest.raises(AssertionError):
+        _check_command_name_crosswalk(wrong_phase, _cli_parser_pair[0])
 
 
 @pytest.mark.parametrize(

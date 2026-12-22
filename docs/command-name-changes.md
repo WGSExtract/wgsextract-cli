@@ -75,13 +75,11 @@ in private common modules and `api/vcf_specs/shared.py`; the remaining VCF
 specs describe file-format operations. These internal splits do not change
 the invocations below or the public API.
 
-## Original 181 commands
+## All command names
 
 The **Origin** column distinguishes the original 181 entries from the 11 later
 saved-name mappings. Every changed row links its phase notes. Phase notes are
 historical: this table resolves intermediate names to the current invocation.
-Tests compare every row and selector with the migration table and live CLI
-catalog; they also check every alternative, not only the default action.
 
 | Old command | Current invocation | Origin | Shipped phase | Notes |
 | --- | --- | --- | --- | --- |
@@ -237,7 +235,7 @@ catalog; they also check every alternative, not only the default action.
 | `fastq restore` | `reads restore` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
 | `fastq merge` | `reads merge` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `fastq split` | `reads split` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
-| `raw to-fasta` | `consensus cfasta` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The intermediate name was consensus dfasta; the shipped name is consensus cfasta. |
+| `raw to-fasta` | `consensus cfasta` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was consensus dfasta; the [cFASTA notes](release-notes/unreleased/2883-cfasta-part-1.md) record the current name. |
 | `raw from-fasta` | `consensus to-gvcf` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `cohort summarize` | `cohort summarize` | Original | Unchanged | Unchanged. |
 | `cohort export-beacon` | `cohort export-beacon` | Original | Unchanged | Unchanged. |
@@ -266,7 +264,7 @@ catalog; they also check every alternative, not only the default action.
 | `report-delta` | `report diff` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `benchmark` | `dev benchmark` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `serve` | `serve` | Original | Unchanged | Unchanged. |
-| `consensus dfasta` | `consensus cfasta` | Later | [0.17.0](release-notes/v0.17.0.md#changed) | The intermediate name was consensus dfasta; the shipped name is consensus cfasta. |
+| `consensus dfasta` | `consensus cfasta` | Later | [cFASTA](release-notes/unreleased/2883-cfasta-part-1.md) | Renamed from diploid FASTA to consensus FASTA. |
 | `extract hirisplex-s` | `report hirisplex-s` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `mygenomes migrate` | `library migrate` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `raw compare` | `consensus compare` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |

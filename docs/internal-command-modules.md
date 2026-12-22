@@ -141,7 +141,7 @@ paths are import-only pickle lookups, not public aliases.
 Calling and annotation moves through parts 27–28 are complete. Actual VCF-format
 helpers remain in `commands/vcf/`, including shared ploidy and reference-evidence
 mechanics; they must not be duplicated into each caller. The historical
-[command-name table](command-name-changes.md#original-181-commands) now checks
+[command-name table](command-name-changes.md#all-command-names) now checks
 all original and later mappings against the migration table and live catalog.
 That public-name coverage does not complete the three internal moves above.
 
@@ -176,7 +176,7 @@ annotation or consensus task implementations. No further module move is needed.
 
 | Module | Ownership evidence | Decision |
 | --- | --- | --- |
-| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#original-181-commands) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
+| [`files.py`](../src/wgsextract_cli/api/vcf_specs/files.py) | Defines index, unindex, compress, sort, convert, merge, filter, export, repair and trio parameters, all with `COMMAND = "vcf …"`. Conversion removes gVCF reference blocks; export reads existing annotations rather than running an annotator. `VcfTrioParams` describes the retained `vcf trio` operation, including its joint-calling input mode. | Retain VCF file operations. The [command-name crosswalk](command-name-changes.md#all-command-names) explicitly keeps `vcf trio` under VCF; its BAM/CRAM input mode does not create a new task destination. |
 | [`compare.py`](../src/wgsextract_cli/api/vcf_specs/compare.py) | `VcfCompareParams.COMMAND` is `vcf compare`; inputs are labelled local VCF, gVCF or BCF callsets. It selects normalized alleles and concordance/partition outputs, not consensus sequences. | Retain VCF comparison, as the crosswalk requires; do not move it to `consensus`. |
 | [`site_evidence.py`](../src/wgsextract_cli/api/vcf_specs/site_evidence.py) | `VcfSiteEvidenceParams.COMMAND` is `vcf site-evidence`. It accepts a sites file and either alignment or gVCF evidence, and reports SNP evidence without assigning genotypes. | Retain site evidence beside VCF operations; accepting reads does not make this a variant caller. |
 | [`shared.py`](../src/wgsextract_cli/api/vcf_specs/shared.py) | Provides VCF input/output fields, resource/score/region field factories and reference-evidence choices. Consumers include task-owned calling, annotation and consensus specs, plus QC and health specs. Caller-specific region parsers and `_AnnotatorParams` are reusable field mechanics, not concrete command declarations or runners. | Retain shared mechanics without duplicating them into task modules. |
