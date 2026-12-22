@@ -19,8 +19,6 @@ target-version = "py313"
 select = ["E4", "E7", "E9", "F"]
 
 [tool.ruff.lint.per-file-ignores]
-# The site entry point also re-exports helpers for importing callers.
-"scripts/build_site.py" = ["F401"]
 # Scripts and tests that locate imports relative to the checkout.
 "tests/wgsextract/test_bundle_cli_args.py" = ["E402"]
 "tests/wgsextract/test_viewer_region.py" = ["E402"]

@@ -945,6 +945,8 @@ func parseGeneDocument(value any) (map[string]any, error) {
 	covOk := covMap["status"] == "ok"
 	covStatus := "missing"
 	covThreshold := 0.0
+	covPloidy := ""
+	var covHaploidThreshold *float64
 	var covGene any
 	covBins := []any{}
 	covExons := []any{}
@@ -953,6 +955,14 @@ func parseGeneDocument(value any) (map[string]any, error) {
 		covThreshold, err = reqNum(covMap["threshold"], "threshold")
 		if err != nil {
 			return nil, err
+		}
+		if p, ok := covMap["ploidy"].(string); ok && (p == "haploid" || p == "diploid" || p == "mixed") {
+			covPloidy = p
+		}
+		if rawHT, exists := covMap["haploid_threshold"]; exists && rawHT != nil {
+			if ht, err := reqNum(rawHT, "haploid threshold"); err == nil {
+				covHaploidThreshold = &ht
+			}
 		}
 		covGene, err = parseStats(covMap["gene"], "gene coverage")
 		if err != nil {
@@ -1033,6 +1043,20 @@ func parseGeneDocument(value any) (map[string]any, error) {
 		})
 	}
 
+	covOut := map[string]any{
+		"status":    covStatus,
+		"threshold": covThreshold,
+		"gene":      covGene,
+		"bins":      covBins,
+		"exons":     covExons,
+	}
+	if covPloidy != "" {
+		covOut["ploidy"] = covPloidy
+	}
+	if covHaploidThreshold != nil {
+		covOut["haploidThreshold"] = *covHaploidThreshold
+	}
+
 	return map[string]any{
 		"build": build,
 		"gene": map[string]any{
@@ -1058,14 +1082,8 @@ func parseGeneDocument(value any) (map[string]any, error) {
 			"total":          varTotal,
 			"truncated":      varMap["truncated"] == true,
 		},
-		"coverage": map[string]any{
-			"status":    covStatus,
-			"threshold": covThreshold,
-			"gene":      covGene,
-			"bins":      covBins,
-			"exons":     covExons,
-		},
-		"notices": notices,
+		"coverage": covOut,
+		"notices":  notices,
 	}, nil
 }
 

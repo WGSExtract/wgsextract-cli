@@ -176,11 +176,8 @@ venv.bak/
 # Rope project settings
 .ropeproject
 
-# Generated HTML; site_src and hand-maintained site assets remain tracked.
-/site/*.html
-/site/docs/
-# The desktop app's site, copied from gui/site by pages.yml.
-/site/app/
+# Built from site_src/ by scripts/build_site.py.
+/site/
 /site_build
 
 # mypy

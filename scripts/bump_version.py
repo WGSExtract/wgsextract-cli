@@ -8,7 +8,7 @@ the desktop app's bundle at the same CLI release tag with
 gui/scripts/bump-wgsextract-cli.py; release.yml compares all of them with the
 vX.Y.Z tag (see docs/releasing.md).
 
-Public website pages (site_src/ and gui/site_src/) are NOT bumped here: they
+Public website pages (site_src/) are NOT bumped here: they
 keep the previous published release's working links until the new release's
 files exist on GitHub Releases (updated by scripts/update_site_release.py and
 pages.yml).

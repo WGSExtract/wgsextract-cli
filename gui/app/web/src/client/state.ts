@@ -39,6 +39,7 @@ export function createInitialState(): WebUIState {
         storageSummary: null,
         storageSummaryKey: "",
         loadingStorageSummary: false,
+        storageSummaryRequested: false,
         setupRevision: 0,
         bundleGeneration: 0,
         bundleStateStale: false,

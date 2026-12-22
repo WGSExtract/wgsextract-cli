@@ -1,6 +1,6 @@
 <script lang="ts">
   import { FolderOpen } from "@lucide/svelte";
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import Avatar from "./components/Avatar.svelte";
   import { extractFileActionError } from "./components/artifact-actions.ts";
   import { desktopFetch } from "./desktop-api.ts";
@@ -48,7 +48,7 @@
   let firstTested = $state("");
   let targetPersonId = $state("");
   let newPersonName = $state("");
-  let removing = $state(false);
+  const removing = $derived(action.kind === "remove_person");
   let removeOutputs = $state<RemoveOutputsState>({
     deleteOutputs: false,
     fileIds: [],
@@ -81,15 +81,15 @@
   const title = $derived(
     action.kind === "new_person"
       ? message("next.library.personCreate.title")
-      : action.kind === "person"
-        ? removing
-          ? text.removePersonTitle
-          : action.person.name
-        : action.kind === "move"
-          ? message("next.files.movePersonTitle")
-          : action.listed
-            ? text.restoreFileTitle
-            : text.unlistFileTitle
+      : action.kind === "remove_person"
+        ? text.removePersonTitle
+        : action.kind === "person"
+          ? action.person.name
+          : action.kind === "move"
+            ? message("next.files.movePersonTitle")
+            : action.listed
+              ? text.restoreFileTitle
+              : text.unlistFileTitle
   );
 
   onMount(() => {
@@ -102,6 +102,7 @@
       targetPersonId = people.find(({ id }) => id !== action.currentPersonId)?.id ?? "";
     }
     dialog.showModal();
+    if (removing) confirmTitle?.focus();
     return () => scope.abort();
   });
 
@@ -133,16 +134,9 @@
     }
   }
 
-  async function confirmRemove() {
-    removing = true;
-    error = "";
-    await tick();
-    confirmTitle?.focus();
-  }
-
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (saving || stale || removeBlocked || moveBlocked || (isPersonForm && !removing && !name.trim())) return;
+    if (saving || stale || removeBlocked || moveBlocked || (isPersonForm && !name.trim())) return;
     saving = true;
     error = "";
     try {
@@ -164,7 +158,7 @@
         saved(message("next.library.personCreate.createdNamed", { name: trimmed }), {
           person: { id: result.person_id, name: trimmed },
         });
-      } else if (removing) {
+      } else if (action.kind === "remove_person") {
         await removePerson(
           action.person.id,
           removeOutputs.deleteOutputs ? (removeOutputs.version ?? version) : version,
@@ -223,7 +217,11 @@
 >
   <form onsubmit={submit} aria-busy={saving}>
     <header class="dialog-header">
-      {#if action.kind === "person"}<Avatar person={action.person} size={64} class="dialog-avatar" />{/if}
+      {#if action.kind === "person" || action.kind === "remove_person"}<Avatar
+          person={action.person}
+          size={64}
+          class="dialog-avatar"
+        />{/if}
       <h2 tabindex="-1" bind:this={confirmTitle} id="library-dialog-title">{title}</h2>
     </header>
     <div class="library-dialog-body">
@@ -270,7 +268,7 @@
           {/if}
           {#if revealError}<p class="library-edit-error" role="alert">{revealError}</p>{/if}
         {/if}
-      {:else if removing && action.kind === "person"}
+      {:else if action.kind === "remove_person"}
         <PersonRemoveConfirm
           person={action.person}
           disabled={saving || stale}
@@ -294,16 +292,11 @@
           </label>
         {/if}
         <label>{text.note}<input bind:value={note} maxlength="500" disabled={saving || stale} /></label>
-        <p>{action.kind === "new_person" ? message("next.library.personCreate.help") : text.personEditHelp}</p>
+        {#if action.kind === "new_person"}<p>{message("next.library.personCreate.help")}</p>{/if}
       {/if}
       {#if error}<p class="library-edit-error" role="alert">{error}</p>{/if}
     </div>
     <footer>
-      {#if action.kind === "person" && !removing && !stale}
-        <button type="button" class="quiet danger push-start" disabled={saving} onclick={confirmRemove}>
-          {text.removePersonFlow}
-        </button>
-      {/if}
       <button type="button" class="quiet" disabled={saving} onclick={dismiss}>{text.cancel}</button>
       {#if stale}
         <button
@@ -321,7 +314,7 @@
           class="primary"
           class:danger-action={removing || (action.kind === "file" && !action.listed)}
           type="submit"
-          disabled={saving || removeBlocked || moveBlocked || (isPersonForm && !removing && !name.trim())}
+          disabled={saving || removeBlocked || moveBlocked || (isPersonForm && !name.trim())}
         >
           {saving
             ? text.saving
@@ -353,7 +346,6 @@
   .dialog-header :global(.dialog-avatar) {
     width: 28px;
     height: 28px;
-    font-size: 12px;
     font-weight: 650;
   }
   .unlist-reveal-row {

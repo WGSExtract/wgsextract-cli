@@ -41,6 +41,7 @@
     selection,
     settings,
     reportIssue = false,
+    onReportIssue,
     referenceSection,
     tasks,
     programTools,
@@ -66,6 +67,7 @@
     selection: string | null;
     settings: boolean;
     reportIssue?: boolean;
+    onReportIssue?: (event: MouseEvent & { currentTarget: HTMLAnchorElement }) => void;
     referenceSection: ReferenceSection | null;
     tasks: boolean;
     programTools: boolean;
@@ -240,7 +242,13 @@
       <BookOpen size={18} aria-hidden="true" />{text.learn}
     </a>
     {#if canReportIssue}
-      <a class="nav" href="/next/report-issue" aria-current={reportIssue ? "page" : undefined}>
+      <a
+        class="nav"
+        href="/next/report-issue"
+        aria-current={reportIssue ? "page" : undefined}
+        aria-haspopup="dialog"
+        onclick={onReportIssue}
+      >
         <Bug size={18} aria-hidden="true" />{text.reportIssue}
       </a>
     {/if}
@@ -254,18 +262,10 @@
         disabled={remoteSignOut.busy}
         onclick={() => remoteSignOut.signOut(false)}
       >
-        <LogOut size={18} aria-hidden="true" />{signInText.signOut}
+        <LogOut size={18} aria-hidden="true" />{remoteSignOut.error ? text.retry : signInText.signOut}
       </button>
       {#if remoteSignOut.error}
         <p class="rail-switch-error" role="alert">{signInText.signOutFailed}</p>
-        <button
-          type="button"
-          class="nav rail-button"
-          disabled={remoteSignOut.busy}
-          onclick={() => remoteSignOut.signOut(false)}
-        >
-          {text.retry}
-        </button>
       {/if}
     {/if}
     {#if canSwitchUI}

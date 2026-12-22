@@ -1,0 +1,18 @@
+:root:root {
+  --c-bg: var(--bg);
+  --c-surface: var(--bg);
+  --c-surface-2: var(--surface);
+  --c-surface-3: var(--rule);
+  --c-border: var(--rule);
+  --c-border-strong: var(--muted);
+  --c-text: var(--ink);
+  --c-text-2: var(--muted);
+  --c-text-3: var(--muted);
+  --c-primary: var(--ink);
+  --c-primary-hover: var(--accent);
+  --c-primary-soft: var(--surface);
+  --c-primary-soft-text: var(--ink);
+  --c-accent: var(--accent);
+  --c-focus: var(--focus);
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+}

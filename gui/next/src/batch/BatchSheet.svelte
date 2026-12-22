@@ -163,7 +163,6 @@
   .batch-group-heading :global(.batch-avatar) {
     width: 22px;
     height: 22px;
-    font-size: 11px;
     font-weight: 650;
   }
   details > .batch-group {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,6 +66,9 @@ type PreflightContext struct {
 	Local                 bool              `json:"local,omitempty"`
 	ExpectedIdentity      *ArtifactIdentity `json:"expected_identity,omitempty"`
 	VariantVerdictsPath   string            `json:"variant_verdicts_path,omitempty"`
+
+	// A single native Library decision, only for vcf/index estimates.
+	SortedVCFStamps map[string][5]int64 `json:"sorted_vcf_stamps,omitempty"`
 }
 
 // Clone returns a defensive copy of pctx preserving nil vs non-nil empty Allowed.
@@ -75,6 +79,7 @@ func (pctx PreflightContext) Clone() PreflightContext {
 		copy(cp.Allowed, pctx.Allowed)
 	}
 	cp.WorkingCopyOverrides = cloneMap(pctx.WorkingCopyOverrides)
+	cp.SortedVCFStamps = maps.Clone(pctx.SortedVCFStamps)
 	if pctx.ExpectedIdentity != nil {
 		id := *pctx.ExpectedIdentity
 		cp.ExpectedIdentity = &id

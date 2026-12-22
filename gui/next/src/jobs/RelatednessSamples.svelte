@@ -116,9 +116,8 @@
     gap: 6px;
   }
   .sample-cell :global(.sample-avatar) {
-    width: 20px;
-    height: 20px;
-    font-size: 10px;
+    width: 22px;
+    height: 22px;
     font-weight: 650;
   }
   .data-table {

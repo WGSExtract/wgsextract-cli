@@ -203,41 +203,443 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         assert RENAMED_OPS[old.replace(" ", "/")] == new.replace(" ", "/")
 
 
+# Fixed historical inventory, not a second runtime rename registry. Keep the
+# original 181 source names even when current destinations change.
+_ORIGINAL_COMMAND_NAMES = frozenset(
+    """info
+info calculate-coverage
+info coverage-sample
+info gene
+info chip
+microarray
+microarray compare
+microarray merge
+microarray liftover
+lineage y-haplogroup
+lineage y-str
+lineage mt-haplogroup
+extract mito-fasta
+extract mito-vcf
+extract mt-bam
+extract ydna-bam
+extract ydna-vcf
+extract y-mt-extract
+extract unmapped
+extract custom
+extract region
+realign
+align
+vcf snp
+vcf indel
+vcf call
+vcf annotate
+vcf filter
+vcf table
+vcf prepare
+vcf compare
+vcf clinvar
+vcf revel
+vcf gnomad
+vcf sv-freq
+vcf pharmgkb
+vcf regulatory
+vcf gtex
+vcf info
+vcf index
+vcf unindex
+vcf bgzf
+vcf gvcf-to-vcf
+vcf merge
+vcf variantqc
+vcf granite-qc
+vep download
+vep verify
+vep delete
+vep run
+report
+ref aadr
+ref ybrowse
+ref somalier
+ref ancestry
+ref gnomad-sv
+ref imputation
+ref download
+ref index
+ref clair3-onnx
+ref dense-sa
+ref count-ns
+ref verify
+ref library
+ref status
+ref recheck
+ref test-genome
+ref needs
+ref gene-map
+ref cytobands
+ref regulatory
+ref gtex
+ref clinvar
+ref dbsnp
+ref revel
+ref phylop
+ref gnomad
+ref spliceai
+ref alphamissense
+ref pharmgkb
+ref cadd
+ref gerp
+ref bootstrap
+ref acmg-data
+ref microarray-targets
+deps check
+deps list
+deps ready
+deps install
+deps uninstall
+example-genome list
+example-genome download
+mygenomes list
+mygenomes show
+mygenomes scan
+mygenomes import
+mygenomes add
+mygenomes remove
+mygenomes set
+sample show
+sample set
+sample unset
+config
+report-issue
+help
+lineage y-private
+extract bam-subset
+vcf callability
+vcf to-fasta
+vcf trio
+vcf cnv
+vcf sv
+vcf freebayes
+vcf gatk
+vcf deepvariant
+vcf clair3
+vcf clair3-onnx
+vcf phase
+vcf impute
+vcf phylop
+vcf cadd
+vcf gerp
+vcf spliceai
+vcf alphamissense
+vcf acmg
+vcf pharmcat
+vcf chain-annotate
+bam sort
+bam index
+bam unindex
+bam unsort
+bam to-cram
+bam to-bam
+bam unalign
+bam identify
+bam merge
+bam to-ubam
+qc fastp
+qc fastqc
+qc multiqc
+qc multiqc-metrics
+qc vcf
+qc relate
+qc ancestry
+qc contamination
+qc roh
+qc fake-data
+fastq info
+fastq archive
+fastq restore
+fastq merge
+fastq split
+raw to-fasta
+raw from-fasta
+cohort summarize
+cohort export-beacon
+cohort export-burden
+repair ftdna-bam
+repair ftdna-vcf
+analyze comprehensive
+analyze batch-gen
+typing cyp2d6
+typing hla
+typing paraphase
+typing smn
+typing str
+typing target-cnv
+methylation pileup
+methylation regions
+basecall
+panel bed
+panel check
+panel audit
+pet-align
+sign create
+sign verify
+score pgs
+lookup
+report-delta
+benchmark
+serve""".splitlines()
+)
+
+
+_UNRELEASED_CROSSWALK_PHASE_ENTRIES = {
+    "release-notes/unreleased/2181-data-group.md": (
+        "- Moved managed reference datasets, `ref recheck`, and the `vep` cache commands "
+        "into the new `data` command group"
+    ),
+    "release-notes/unreleased/2883-cfasta-part-1.md": (
+        "- Renamed `dFASTA` / diploid FASTA (`.dfna`) to `cFASTA` / consensus FASTA (`.cfa`), "
+        "added `=` as the insertion-anchored deletion symbol and binary `.bfa` support, and "
+        "omitted missing, empty, or female-Y contigs from generated cFASTA files"
+    ),
+}
+
+
+def _check_crosswalk_phase(phase: str, expected: str, docs: Path) -> None:
+    link = re.fullmatch(r"\[[^]]+\]\(([^)]+)\)", phase)
+    assert link is not None, phase
+    destination = link[1]
+    if expected in _UNRELEASED_CROSSWALK_PHASE_ENTRIES:
+        # The release PR retargets unreleased links to the containing release's #changed.
+        if destination != expected:
+            release = re.fullmatch(
+                r"release-notes/v(\d+)\.(\d+)\.(\d+)\.md#changed", destination
+            )
+            assert release is not None, destination
+            # Both phases were still unreleased at 0.17.2.
+            assert tuple(map(int, release.groups())) > (0, 17, 2), destination
+        note = docs / destination.split("#")[0]
+        assert note.is_file(), destination
+        changed = re.search(
+            r"^## Changed\n(.*?)(?=^## |\Z)",
+            note.read_text(encoding="utf-8"),
+            re.MULTILINE | re.DOTALL,
+        )
+        assert changed is not None, destination
+        assert _UNRELEASED_CROSSWALK_PHASE_ENTRIES[expected] in " ".join(
+            changed[1].split()
+        ), destination
+    else:
+        assert destination == expected, (destination, expected)
+        assert (docs / destination.split("#")[0]).is_file(), destination
+
+
+def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> None:
+    rows = re.findall(
+        r"^\| `([^`]+)` \| `([^`]+)` \| (Original|Later) \| (.*?) \| .* \|$",
+        text,
+        re.MULTILINE,
+    )
+    table = {old: invocation for old, invocation, _, _ in rows}
+    assert len(table) == len(rows), "Each historical command needs exactly one row"
+    assert len(_ORIGINAL_COMMAND_NAMES) == 181
+    assert {old for old, _, origin, _ in rows if origin == "Original"} == (
+        _ORIGINAL_COMMAND_NAMES
+    )
+    assert {old for old, _, origin, _ in rows if origin == "Later"} == (
+        RENAMED_COMMANDS.keys() - _ORIGINAL_COMMAND_NAMES
+    )
+    assert table.keys() == _ORIGINAL_COMMAND_NAMES | RENAMED_COMMANDS.keys()
+    entries = {entry.path: entry for entry in cli_help.command_index(root)}
+    alternatives = {
+        "extract custom": "reads extract --region LOCUS; reads extract --gene GENE; reads extract --literal-region LOCUS",
+        "pet-align": "reads align --species cat; reads align --species dog",
+        "ref download": "ref get --url URL",
+        "ref library": "ref list; ref get; ref remove",
+    }
+    resource_actions = {
+        "get_only": ("get",),
+        "check_only": ("check",),
+        "remove_only": ("remove",),
+        "check_or_delete": ("check", "remove"),
+        "opt_in_no_delete": ("get", "check"),
+        "install_or_delete": ("get", "check", "remove"),
+        "get_or_delete": ("get", "check", "remove"),
+        "opt_in": ("get", "check", "remove"),
+        "acmg": ("get", "check", "remove"),
+        "regulatory": ("get", "check", "remove"),
+    }
+    phase15_path = "release-notes/v0.15.0.md#changed"
+    phase17_path = "release-notes/v0.17.0.md#changed"
+    data_path = "release-notes/unreleased/2181-data-group.md"
+    phase15 = (ROOT / "docs" / phase15_path.split("#")[0]).read_text()
+    phase15_names = set(re.findall(r"^  \| `([^`]+)` \|", phase15, re.MULTILINE))
+    for old, invocation, _, phase in rows:
+        command = RENAMED_COMMANDS.get(old, old)
+        assert command in entries, old
+        expected = command
+        for name, value in RENAMED_COMMAND_ARGUMENTS.get(old, {}).items():
+            flag = "--" + name.replace("_", "-")
+            action = next(
+                a for a in entries[command].parser._actions if flag in a.option_strings
+            )
+            expected += " " + flag
+            if action.nargs != 0:
+                expected += " " + str(value)
+        if old in command_migration.LEGACY_DATA_COMMANDS:
+            dataset, mode = command_migration.LEGACY_DATA_COMMANDS[old]
+            expected = "; ".join(
+                f"data {verb} {dataset}" for verb in resource_actions[mode]
+            )
+        expected = alternatives.get(old, expected)
+        assert invocation == expected, (old, invocation, expected)
+
+        # Check every alternative against actual command paths, option names,
+        # enum choices and dataset positional choices, without running commands.
+        for alternative in invocation.split("; "):
+            path = max(
+                (
+                    path
+                    for path in entries
+                    if alternative == path or alternative.startswith(path + " ")
+                ),
+                key=len,
+            )
+            parser = entries[path].parser
+            tokens = shlex.split(alternative[len(path) :])
+            while tokens:
+                token = tokens.pop(0)
+                if token.startswith("--"):
+                    action = next(
+                        a for a in parser._actions if token in a.option_strings
+                    )
+                    if action.nargs == 0:
+                        continue
+                    value = tokens.pop(0)
+                else:
+                    action = next(a for a in parser._actions if a.dest == "dataset")
+                    value = token
+                if action.choices is not None:
+                    assert value in action.choices, (old, token, value)
+
+        if old not in RENAMED_COMMANDS:
+            assert phase == "Unchanged", old
+        else:
+            assert old not in entries, old
+            if old in command_migration.LEGACY_DATA_COMMANDS or old == "ref recheck":
+                expected_phase = data_path
+            elif old == "consensus dfasta":
+                expected_phase = "release-notes/unreleased/2883-cfasta-part-1.md"
+            elif old in phase15_names:
+                expected_phase = phase15_path
+            else:
+                expected_phase = phase17_path
+            _check_crosswalk_phase(phase, expected_phase, ROOT / "docs")
+    assert table["extract region"] == "reads region"
+    assert table["vcf clair3-onnx"] == "call clair3-onnx"
+
+
+@pytest.mark.parametrize("expected", _UNRELEASED_CROSSWALK_PHASE_ENTRIES)
+@pytest.mark.parametrize("version", ["0.17.3", "0.18.0", "1.0.0"])
+def test_command_name_crosswalk_accepts_released_phase(
+    tmp_path: Path, expected: str, version: str
+) -> None:
+    destination = f"release-notes/v{version}.md#changed"
+    note = tmp_path / destination.split("#")[0]
+    note.parent.mkdir()
+    note.write_text(
+        f"## Changed\n\n{_UNRELEASED_CROSSWALK_PHASE_ENTRIES[expected]}\n\n"
+        "## New\n\n- An unrelated addition.\n",
+        encoding="utf-8",
+    )
+    _check_crosswalk_phase(f"[Phase]({destination})", expected, tmp_path)
+
+
+@pytest.mark.parametrize("expected", _UNRELEASED_CROSSWALK_PHASE_ENTRIES)
+@pytest.mark.parametrize(
+    ("destination", "section", "include_entry", "create_note"),
+    [
+        ("release-notes/v0.17.0.md#changed", "Changed", True, True),
+        ("release-notes/v0.17.2.md#changed", "Changed", True, True),
+        ("release-notes/v0.18.0.md#new", "Changed", True, True),
+        ("release-notes/v0.18.0.md", "Changed", True, True),
+        ("release-notes/v0.18.0.md#changed", "Changed", False, True),
+        ("release-notes/v0.18.0.md#changed", "New", True, True),
+        ("release-notes/v0.18.0.md#changed", "Changed", True, False),
+        ("release-notes/unreleased/other.md", "Changed", True, True),
+    ],
+)
+def test_command_name_crosswalk_rejects_incorrect_released_phase(
+    tmp_path: Path,
+    expected: str,
+    destination: str,
+    section: str,
+    include_entry: bool,
+    create_note: bool,
+) -> None:
+    if create_note:
+        note = tmp_path / destination.split("#")[0]
+        note.parent.mkdir(parents=True)
+        entry = (
+            _UNRELEASED_CROSSWALK_PHASE_ENTRIES[expected]
+            if include_entry
+            else "- An unrelated change."
+        )
+        note.write_text(f"## {section}\n\n{entry}\n", encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _check_crosswalk_phase(f"[Phase]({destination})", expected, tmp_path)
+
+
 def test_complete_command_name_crosswalk_matches_shipped_commands(
     _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
     text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
-    original, later = text.split("## Later commands and saved-name mappings")
-    row_pattern = r"^\| `([^`]+)` \| `([^`]+)` \|"
-    original_rows = re.findall(row_pattern, original, re.MULTILINE)
-    assert len(original_rows) == 181
-    rows = original_rows + re.findall(row_pattern, later, re.MULTILINE)
-    table = dict(rows)
-    assert len(table) == len(rows), "Each historical command needs exactly one row"
-    assert RENAMED_COMMANDS.keys() <= table.keys()
-    root, _ = _cli_parser_pair
-    current = {entry.path for entry in cli_help.command_index(root)}
-    for old, invocation in rows:
-        expected = RENAMED_COMMANDS.get(old, old)
-        assert expected in current, old
-        assert any(
-            action == expected or action.startswith(expected + " ")
-            for action in invocation.split("; ")
-        ), (old, invocation, expected)
-    entries = {entry.path: entry for entry in cli_help.command_index(root)}
-    for old, arguments in RENAMED_COMMAND_ARGUMENTS.items():
-        tokens = shlex.split(table[old])
-        entry = entries[RENAMED_COMMANDS[old]]
-        for name, value in arguments.items():
-            flag = "--" + name.replace("_", "-")
-            index = tokens.index(flag)
-            action = next(a for a in entry.parser._actions if flag in a.option_strings)
-            if action.nargs == 0:
-                assert index + 1 == len(tokens) or tokens[index + 1].startswith("--")
-            else:
-                assert tokens[index + 1] == str(value)
-    assert table["extract region"] == "reads region"
-    assert table["vcf clair3-onnx"] == "call clair3-onnx"
+    _check_command_name_crosswalk(text, _cli_parser_pair[0])
+
+
+def test_command_name_crosswalk_rejects_dfasta_wrong_phase(
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
+    wrong_phase, replacements = re.subn(
+        r"(?m)^(\| `consensus dfasta` \| `consensus cfasta` \| Later \| )[^|]+",
+        r"\g<1>[0.17.0](release-notes/v0.17.0.md#changed) ",
+        text,
+    )
+    assert replacements == 1
+    assert wrong_phase != text
+    with pytest.raises(AssertionError):
+        _check_command_name_crosswalk(wrong_phase, _cli_parser_pair[0])
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("`reads region` | Original", "`reads extract` | Original"),
+        ("`call clair3-onnx` | Original", "`call small --caller clair3` | Original"),
+        ("`reads convert --to cram`", "`reads convert --to bam`"),
+        ("data remove aadr`", "data remove missing-dataset`"),
+        ("`ref list; ref get; ref remove`", "`ref list; ref get; retired remove`"),
+        ("`microarray compare` | `microarray compare`", "`vcf sort` | `vcf sort`"),
+        (
+            "`raw compare` | `consensus compare` | Later",
+            "`raw compare` | `consensus compare` | Original",
+        ),
+        (
+            "[0.15.0](release-notes/v0.15.0.md#changed)",
+            "[0.15.0](release-notes/missing.md)",
+        ),
+    ],
+)
+def test_command_name_crosswalk_rejects_drift(
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+    before: str,
+    after: str,
+) -> None:
+    text = (ROOT / "docs/command-name-changes.md").read_text(encoding="utf-8")
+    assert before in text
+    with pytest.raises(AssertionError):
+        _check_command_name_crosswalk(
+            text.replace(before, after, 1), _cli_parser_pair[0]
+        )
 
 
 @pytest.mark.parametrize(
@@ -4150,6 +4552,209 @@ def test_2836_deepvariant_import_guard_accepts_task_and_format_helpers() -> None
     assert not _deepvariant_former_imports(text, "scripts/consumer.py")
 
 
+_NEEDS_RECHECK_MODULES = ("needs", "recheck")
+_NEEDS_RECHECK_FORMER_PATHS = tuple(
+    "src/wgsextract_cli/commands/ref/" + name + ".py" for name in _NEEDS_RECHECK_MODULES
+)
+
+
+def test_2836_needs_recheck_former_modules_are_import_only() -> None:
+    import ast
+
+    expected = {
+        "needs": [
+            "command_config",
+            "_with_config",
+            "check_command",
+            "_missing_tool",
+            "parse_command",
+            "parse_command_line",
+            "run_needs",
+        ],
+        "recheck": ["run_recheck"],
+    }
+    for relative in _NEEDS_RECHECK_FORMER_PATHS:
+        tree = ast.parse((ROOT / relative).read_bytes())
+        assert isinstance(tree.body[0], ast.Expr)
+        assert {
+            alias.name
+            for node in tree.body[1:]
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        } == set(expected[Path(relative).stem])
+        for node in tree.body[1:]:
+            assert isinstance(node, ast.ImportFrom), relative
+            assert node.level == 0
+            assert node.module is not None
+            assert (
+                node.module
+                == {
+                    "needs": "wgsextract_cli.commands.tools.needs",
+                    "recheck": "wgsextract_cli.commands.data_resources.recheck",
+                }[Path(relative).stem]
+            )
+            assert all(alias.name == alias.asname for alias in node.names)
+
+
+def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.ref"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name in _NEEDS_RECHECK_MODULES for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "ref"
+                )
+            elif any(
+                module == former_package + "." + name for name in _NEEDS_RECHECK_MODULES
+            ):
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif any(
+                    alias.name == former_package + "." + name
+                    for name in _NEEDS_RECHECK_MODULES
+                ):
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _NEEDS_RECHECK_MODULES:
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    if relative != "tests/test_command_renames.py":
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if any(
+                    "wgsextract_cli.commands.ref." + name in node.value
+                    for name in _NEEDS_RECHECK_MODULES
+                ):
+                    failures.append(node.lineno)
+    return failures
+
+
+def test_2836_needs_recheck_consumers_use_task_modules() -> None:
+    retired_references = tuple(
+        reference.encode()
+        for module in _NEEDS_RECHECK_MODULES
+        for reference in (
+            "wgsextract_cli.commands.ref." + module,
+            "wgsextract_cli/commands/ref/" + module.replace(".", "/") + ".py",
+        )
+    )
+    compatibility_paths = {
+        *_NEEDS_RECHECK_FORMER_PATHS,
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"needs" not in text and b"recheck" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _needs_recheck_former_imports(text, relative), relative
+            if relative == "tests/test_command_renames.py":
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(reference not in text for reference in retired_references), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .needs import check_command",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from . import needs as caller",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.ref import recheck as models",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.ref.needs as runtime",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import ref as former\nformer.recheck.run_recheck",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.ref as former\nformer.needs.check_command",
+        ),
+    ],
+)
+def test_2836_needs_recheck_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _needs_recheck_former_imports(text.encode(), relative)
+
+
+def test_2836_needs_recheck_import_guard_accepts_task_and_reference_helpers() -> None:
+    text = b"from wgsextract_cli.commands.tools import needs\nfrom wgsextract_cli.commands.data_resources import recheck\nfrom wgsextract_cli.commands.ref import managed_resources"
+    assert not _needs_recheck_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize("module", ["needs", "recheck"])
+def test_2836_needs_recheck_guard_rejects_dotted_monkeypatches(
+    module: str,
+) -> None:
+    reference = "wgsextract_cli.commands.ref." + module + ".run_" + module
+    assert _needs_recheck_former_imports(
+        ("monkeypatch.setattr(" + repr(reference) + ", fake)").encode(),
+        "tests/consumer.py",
+    )
+
+
+@pytest.mark.parametrize("module", ["needs", "recheck"])
+def test_2836_needs_recheck_guard_rejects_former_source_paths(
+    module: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    relative = "docs/consumer.md"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_text("src/wgsextract_cli/commands/ref/" + module + ".py")
+    monkeypatch.setattr(__name__ + ".ROOT", tmp_path)
+    monkeypatch.setattr(
+        __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+    )
+    with pytest.raises(AssertionError, match="docs/consumer.md"):
+        test_2836_needs_recheck_consumers_use_task_modules()
+
+
 _BCFTOOLS_MODULES = ("contig_calling", "call_cleanup")
 _BCFTOOLS_FORMER_PATHS = (
     "src/wgsextract_cli/commands/vcf/contig_calling.py",
@@ -4499,3 +5104,2009 @@ def test_2836_reference_genome_guard_allows_nonretired_consumers(
     )
 
     test_2836_reference_genome_consumers_use_task_module()
+
+
+def test_2836_test_genome_former_module_is_import_only() -> None:
+    import ast
+
+    relative = "src/wgsextract_cli/commands/ref/mini_genome.py"
+    tree = ast.parse((ROOT / relative).read_bytes())
+    assert isinstance(tree.body[0], ast.Expr)
+    assert len(tree.body) == 2
+    node = tree.body[1]
+    assert isinstance(node, ast.ImportFrom)
+    assert node.level == 0
+    assert node.module == "wgsextract_cli.commands.library.mini_genome"
+    assert [(alias.name, alias.asname) for alias in node.names] == [
+        ("run_test_genome", "run_test_genome")
+    ]
+
+
+def _test_genome_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.ref"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "mini_genome" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "ref"
+                )
+            elif module == former_package + ".mini_genome":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".mini_genome":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "mini_genome":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_test_genome_consumers_use_library_module() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/ref/mini_genome.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.ref.mini_genome",
+        b"wgsextract_cli/commands/ref/mini_genome.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"mini_genome" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _test_genome_former_imports(text, relative), relative
+            if relative == "tests/test_command_renames.py":
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(reference not in text for reference in retired_references), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .mini_genome import run_test_genome",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from . import mini_genome as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.ref import mini_genome as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.ref.mini_genome as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import ref as former\nformer.mini_genome.run_test_genome",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.ref as former\nformer.mini_genome.run_test_genome",
+        ),
+    ],
+)
+def test_2836_test_genome_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _test_genome_former_imports(text.encode(), relative)
+
+
+def test_2836_test_genome_import_guard_accepts_library_and_core_modules() -> None:
+    text = b"from wgsextract_cli.commands.library import mini_genome\nfrom wgsextract_cli.core import mini_genome as dataset"
+    assert not _test_genome_former_imports(text, "scripts/consumer.py")
+
+
+def test_2836_test_genome_guard_rejects_dotted_monkeypatch_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = ROOT / "tests/test_genome_consumer.py"
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: (
+            b'monkeypatch.setattr("wgsextract_cli.commands.ref.mini_genome.human_output", output)'
+        ),
+    )
+    with pytest.raises(AssertionError, match="tests/test_genome_consumer.py"):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: b"tests/test_genome_consumer.py\0",
+            )
+            test_2836_test_genome_consumers_use_library_module()
+
+
+def test_2836_bigwig_scores_former_module_is_import_only() -> None:
+    import ast
+
+    relative = "src/wgsextract_cli/commands/vcf/bigwig_scores.py"
+    tree = ast.parse((ROOT / relative).read_bytes())
+    assert isinstance(tree.body[0], ast.Expr)
+    assert len(tree.body) == 5
+    assert all(
+        isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module == "wgsextract_cli.commands.annotate.bigwig_scores"
+        for node in tree.body[1:]
+    )
+    assert {
+        (alias.name, alias.asname) for node in tree.body[1:] for alias in node.names
+    } == {
+        ("_WINDOW_SIZE", "_WINDOW_SIZE"),
+        ("_ScoreWindow", "_ScoreWindow"),
+        ("_score_rows", "_score_rows"),
+        ("annotate_from_bigwig", "annotate_from_bigwig"),
+    }
+
+
+def _bigwig_scores_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.vcf"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "bigwig_scores" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "vcf"
+                )
+            elif module == former_package + ".bigwig_scores":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".bigwig_scores":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "bigwig_scores":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_bigwig_scores_consumers_use_annotation_module() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/vcf/bigwig_scores.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.vcf.bigwig_scores",
+        b"wgsextract_cli/commands/vcf/bigwig_scores.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"bigwig_scores" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _bigwig_scores_former_imports(text, relative), relative
+            if relative == "tests/test_command_renames.py":
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(reference not in text for reference in retired_references), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from .bigwig_scores import annotate_from_bigwig",
+        ),
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from . import bigwig_scores as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.vcf import bigwig_scores as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.vcf.bigwig_scores as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import vcf as former\nformer.bigwig_scores.annotate_from_bigwig",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf as former\nformer.bigwig_scores.annotate_from_bigwig",
+        ),
+    ],
+)
+def test_2836_bigwig_scores_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _bigwig_scores_former_imports(text.encode(), relative)
+
+
+def test_2836_bigwig_scores_import_guard_accepts_annotation_and_format_modules() -> (
+    None
+):
+    text = b"from wgsextract_cli.commands.annotate import bigwig_scores\nfrom wgsextract_cli.commands.vcf import inputs as helpers"
+    assert not _bigwig_scores_former_imports(text, "scripts/consumer.py")
+
+
+def test_2836_bigwig_scores_guard_rejects_dotted_monkeypatch_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = ROOT / "tests/bigwig_scores_consumer.py"
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: (
+            b'monkeypatch.setattr("wgsextract_cli.commands.vcf.bigwig_scores.run_command", command)'
+        ),
+    )
+    with pytest.raises(AssertionError, match="tests/bigwig_scores_consumer.py"):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: b"tests/bigwig_scores_consumer.py\0",
+            )
+            test_2836_bigwig_scores_consumers_use_annotation_module()
+
+
+def test_2836_library_commands_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/ref/library_commands.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {(node.level, node.module) for node in imports} == {
+        (0, "wgsextract_cli.commands.data_resources.datasets"),
+        (1, "genomes"),
+    }
+    assert {
+        alias.name for node in imports if node.level == 0 for alias in node.names
+    } == {
+        "_DataOp",
+        "run_aadr",
+        "run_somalier",
+        "run_ancestry_reference",
+        "run_yleaf_reference",
+        "run_haplogrep_reference",
+        "run_gnomad_sv",
+        "_delete",
+        "run_imputation",
+        "run_ybrowse",
+        "_record_ybrowse_snapshot",
+        "run_gene_map",
+        "_download_gene_maps",
+        "_delete_gene_maps",
+        "_run_downloader",
+        "run_clinvar",
+        "run_dbsnp",
+        "run_revel",
+        "run_phylop",
+        "run_gnomad",
+        "_delete_resource",
+        "run_spliceai",
+        "run_alphamissense",
+        "run_pharmgkb",
+        "run_cadd",
+        "run_gerp",
+        "run_bootstrap",
+        "run_microarray_targets",
+        "check_gnomad",
+        "remove_library_dataset",
+    }
+
+
+def _library_commands_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.ref"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "library_commands" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "ref"
+                )
+            elif module == former_package + ".library_commands":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".library_commands":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "library_commands":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_library_commands_consumers_use_data_module() -> None:
+    compatibility_paths = {
+        "docs/internal-command-modules.md",
+        "src/wgsextract_cli/commands/ref/library_commands.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.ref.library_commands",
+        b"wgsextract_cli/commands/ref/library_commands.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"library_commands" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _library_commands_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(reference not in text for reference in retired_references), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .library_commands import run_aadr",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from . import library_commands as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.ref import library_commands as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.ref.library_commands as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import ref as former\nformer.library_commands.run_aadr",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.ref as former\nformer.library_commands.run_aadr",
+        ),
+    ],
+)
+def test_2836_library_commands_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _library_commands_former_imports(text.encode(), relative)
+
+
+def test_2836_library_commands_import_guard_accepts_data_and_reference_modules() -> (
+    None
+):
+    text = b"from wgsextract_cli.commands.data_resources import datasets\nfrom wgsextract_cli.commands.ref import genomes as helpers"
+    assert not _library_commands_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/library_commands_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.ref.library_commands.download_gnomad", downloader)',
+        ),
+        (
+            "paths.lock",
+            b"wgsextract_cli.commands.ref.library_commands:run_aadr",
+        ),
+        (
+            "paths.lock",
+            b"src/wgsextract_cli/commands/ref/library_commands.py",
+        ),
+    ],
+)
+def test_2836_library_commands_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text,
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_library_commands_consumers_use_data_module()
+
+
+def test_2836_status_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse((ROOT / "src/wgsextract_cli/commands/ref/status.py").read_bytes())
+    assert isinstance(tree.body[0], ast.Expr)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    exports = {}
+    for node in imports:
+        exports.setdefault(node.module, set()).update(
+            alias.name for alias in node.names
+        )
+    assert exports == {
+        "wgsextract_cli.commands.ref.library_status": {
+            "_mitoleaf_status",
+            "_annotation_label",
+            "build_ref_status",
+            "_genome_status",
+            "_ancestry_status",
+            "_acmg_status",
+            "_index_build_active",
+            "_bootstrap_status",
+            "_pharmcat_status",
+            "_ploidy_status",
+            "_ybrowse_status",
+            "resolve_status_library",
+            "ANNOTATION_DATA",
+            "_haplogrep_status",
+            "_build_ref_status",
+            "_vep_cache_status",
+            "_mappability_map_status",
+            "_json_bool",
+            "_cached_files",
+            "_yleaf_status",
+            "ref_status_values",
+            "_annotation_status",
+            "_local_index_file",
+            "_chromosome_span",
+            "print_ref_status",
+            "_status_label",
+            "_gnomad_release_status",
+            "_annotation_build_status",
+            "_path_status",
+        },
+        "wgsextract_cli.commands.ref.status_runner": {
+            "_cli_status",
+            "run_status",
+            "cmd_ref_status",
+        },
+        "wgsextract_cli.commands.data_resources.status": {"build_data_status"},
+    }
+
+
+def _status_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.ref"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "status" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "ref"
+                )
+            elif module == former_package + ".status":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".status":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "status":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_status_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "docs/internal-command-modules.md",
+        "src/wgsextract_cli/commands/ref/status.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.ref.status",
+        b"wgsextract_cli/commands/ref/status.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"status" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _status_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif _is_allowed(relative) or b"\0" in text:
+            continue
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from .status import build_data_status",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/consumer.py",
+            "from . import status as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.ref import status as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.ref.status as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import ref as former\nformer.status.build_data_status",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.ref as former\nformer.status.build_data_status",
+        ),
+    ],
+)
+def test_2836_status_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _status_former_imports(text.encode(), relative)
+
+
+def test_2836_status_import_guard_accepts_task_and_shared_modules() -> None:
+    text = b"from wgsextract_cli.commands.data_resources import status\nfrom wgsextract_cli.commands.ref import library_status as helpers\nfrom wgsextract_cli.commands.ref.status_runner import run_status"
+    assert not _status_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/status_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.ref.status._vep_cache_status", downloader)',
+        ),
+        (
+            "paths.lock",
+            b"wgsextract_cli.commands.ref.status:build_data_status",
+        ),
+        (
+            "paths.lock",
+            b"src/wgsextract_cli/commands/ref/status.py",
+        ),
+    ],
+)
+def test_2836_status_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text,
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_status_consumers_use_task_modules()
+
+
+def test_2836_resource_ref_check_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/vcf/resource_ref_check.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.annotate.resource_ref_check"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "_BUILD_SAMPLE_BLOCKS",
+        "record_count",
+        "check_table_build",
+        "_filename_major_build",
+        "check_contig_lengths",
+        "_WRONG_BUILD_MIN_RECORDS",
+        "check_bigwig_build_concordance",
+        "_combine_compatible_builds",
+        "_resolve_vcf_header_build",
+        "check_annotation_build_concordance",
+        "_builds_verified_match",
+        "_probe_indexed_out_of_bounds",
+        "_spread_lines",
+        "_TBI_MAX_COORD",
+        "_sample_table_lines",
+        "_builds_conflict",
+        "_FASTA_SUFFIX_RE",
+        "_table_build",
+        "_GNOMAD_V4_RE",
+        "_vcf_header_metadata_build",
+        "_warn_build_unverified",
+        "_is_bgzf_file",
+        "_known_primary_lengths",
+        "_BGZF_HEADER",
+        "_GNOMAD_V2_RE",
+        "_exact_assembly_build",
+        "_check_table_coordinate_bounds",
+        "_CSI_MAX_COORD",
+        "_collapse_build_set",
+        "_BUILD_SAMPLE_ROWS",
+        "warn_skipped_contigs",
+        "_PRIMARY_CONTIG_ORDER",
+        "_primary_build_from_lengths",
+        "_BARE_T2T_RE",
+        "_extract_major_builds",
+        "_BUILD_COLUMN_NAMES",
+        "reference_lengths",
+        "ref_mismatch_warning",
+        "_refuse_wrong_build",
+        "_MAJOR_BUILD_PATTERNS",
+    }
+
+
+def _resource_ref_check_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.vcf"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "resource_ref_check" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "vcf"
+                )
+            elif module == former_package + ".resource_ref_check":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".resource_ref_check":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "resource_ref_check":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_resource_ref_check_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "docs/internal-command-modules.md",
+        "src/wgsextract_cli/commands/vcf/resource_ref_check.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.vcf.resource_ref_check",
+        b"commands/vcf/resource_ref_check.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"resource_ref_check" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _resource_ref_check_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif b"\0" in text:
+            continue
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from .resource_ref_check import check_annotation_build_concordance",
+        ),
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from . import resource_ref_check as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.vcf import resource_ref_check as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.vcf.resource_ref_check as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import vcf as former\nformer.resource_ref_check.check_annotation_build_concordance",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf as former\nformer.resource_ref_check.check_annotation_build_concordance",
+        ),
+    ],
+)
+def test_2836_resource_ref_check_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _resource_ref_check_former_imports(text.encode(), relative)
+
+
+def test_2836_resource_ref_check_import_guard_accepts_task_and_shared_modules() -> None:
+    text = b"from wgsextract_cli.commands.annotate import resource_ref_check\nfrom wgsextract_cli.commands.vcf import inputs as helpers"
+    assert not _resource_ref_check_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/resource_ref_check_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.vcf.resource_ref_check.popen", downloader)',
+        ),
+        (
+            "paths.lock",
+            b"wgsextract_cli.commands.vcf.resource_ref_check:check_annotation_build_concordance",
+        ),
+        (
+            "paths.lock",
+            b"src/wgsextract_cli/commands/vcf/resource_ref_check.py",
+        ),
+        (
+            "docs/improvement-audit-2026-12.md",
+            b"commands/vcf/resource_ref_check.py:110",
+        ),
+    ],
+)
+def test_2836_resource_ref_check_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text,
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_resource_ref_check_consumers_use_task_modules()
+
+
+def test_2836_annotation_helpers_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/vcf/annotation_helpers.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.annotate.annotation_helpers"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "prepare_tabix_annotation",
+        "annotation_context",
+        "_with_original_ad",
+        "record_annotated",
+        "_prepare_plain_annotation",
+        "run_filter",
+        "annotate_vcf",
+        "resource",
+        "_move_into_place",
+        "require_annotation_file",
+        "_staged_output",
+        "run_min_score_filter",
+        "_split_and_count_non_snvs",
+        "_index_tabix_annotation",
+        "annotation_chromosomes",
+        "_contigs_by_size",
+        "_run_annotate",
+        "_GVCF_REF_ALTS",
+        "_is_unnormalized_non_snv",
+        "_clear_annotations",
+    }
+
+
+def test_2836_matching_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/vcf/matching.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.annotate.matching"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "normalized_inputs",
+        "_CLINICAL_TAGS",
+        "_normalized_query_file_identity",
+        "mark_query_normalized",
+        "_bcftools_at_least",
+        "_NORMALIZED_QUERY_CACHE_LIMIT",
+        "_compose",
+        "_sort_command",
+        "_write_vcf",
+        "_normalized_query_marker",
+        "_combined",
+        "_REF_BLOCK_ALTS",
+        "_stream_resource",
+        "_normalize_query",
+        "_normalize_resource",
+        "is_query_normalized",
+        "normalized_clinvar_resource",
+        "_NORMALIZED_QUERY_SCHEMA",
+        "_reuse_normalized_query",
+    }
+
+
+def test_2836_matching_tables_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/vcf/matching_tables.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.annotate.matching_tables"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "write_table",
+        "select_snv_rows",
+    }
+
+
+def test_2836_resource_cache_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/vcf/resource_cache.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.annotate.resource_cache"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "normalized_resource"
+    }
+
+
+_ANNOTATION_MATCHING_MODULES = {
+    "annotation_helpers",
+    "matching",
+    "matching_tables",
+    "resource_cache",
+}
+
+
+def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.vcf"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(
+                    alias.name in _ANNOTATION_MATCHING_MODULES for alias in node.names
+                ):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "vcf"
+                )
+            elif (
+                module.removeprefix(former_package + ".")
+                in _ANNOTATION_MATCHING_MODULES
+            ):
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif (
+                    alias.name.removeprefix(former_package + ".")
+                    in _ANNOTATION_MATCHING_MODULES
+                ):
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in _ANNOTATION_MATCHING_MODULES
+        ):
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_annotation_matching_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/vcf/annotation_helpers.py",
+        "src/wgsextract_cli/commands/vcf/matching.py",
+        "src/wgsextract_cli/commands/vcf/matching_tables.py",
+        "src/wgsextract_cli/commands/vcf/resource_cache.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.vcf.annotation_helpers",
+        b"wgsextract_cli.commands.vcf.matching",
+        b"wgsextract_cli.commands.vcf.matching_tables",
+        b"wgsextract_cli.commands.vcf.resource_cache",
+        b"commands/vcf/annotation_helpers.py",
+        b"commands/vcf/matching.py",
+        b"commands/vcf/matching_tables.py",
+        b"commands/vcf/resource_cache.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if path.suffix == ".py":
+            assert not _annotation_matching_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif b"\0" in text:
+            continue
+        if relative == "docs/improvement-audit-2026-12.md":
+            # Only these original, base-qualified evidence citations are historical.
+            for citation in (
+                b"`75aa5c97b:commands/vcf/annotation_helpers.py:367-386`",
+                b"`75aa5c97b:commands/vcf/annotation_helpers.py:387-395`",
+                b"`75aa5c97b:commands/vcf/matching.py:734-737`",
+                b"`75aa5c97b:commands/vcf/matching.py:219-239`",
+                b"`75aa5c97b:commands/vcf/matching.py:169-186`",
+            ):
+                text = text.replace(citation, b"")
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+
+
+@pytest.mark.parametrize("module", sorted(_ANNOTATION_MATCHING_MODULES))
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        ("src/wgsextract_cli/commands/vcf/consumer.py", "from .MODULE import function"),
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from . import MODULE as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.vcf import MODULE as runner",
+        ),
+        ("tests/consumer.py", "import wgsextract_cli.commands.vcf.MODULE as runner"),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import vcf as former\nformer.MODULE.function",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf as former\nformer.MODULE.function",
+        ),
+    ],
+)
+def test_2836_annotation_matching_import_guard_rejects_former_consumers(
+    module: str, relative: str, text: str
+) -> None:
+    assert _annotation_matching_former_imports(
+        text.replace("MODULE", module).encode(), relative
+    )
+
+
+def test_2836_annotation_matching_import_guard_accepts_task_and_format_modules() -> (
+    None
+):
+    text = b"from wgsextract_cli.commands.annotate import annotation_helpers, matching, matching_tables, resource_cache\nfrom wgsextract_cli.commands.vcf import inputs"
+    assert not _annotation_matching_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize("module", sorted(_ANNOTATION_MATCHING_MODULES))
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/annotation_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.vcf.MODULE.run_command", runner)',
+        ),
+        ("paths.lock", b"wgsextract_cli.commands.vcf.MODULE:function"),
+        ("paths.lock", b"src/wgsextract_cli/commands/vcf/MODULE.py"),
+        ("docs/improvement-audit-2026-12.md", b"commands/vcf/MODULE.py:110"),
+    ],
+)
+def test_2836_annotation_matching_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, module: str, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text.replace(b"MODULE", module.encode()),
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_annotation_matching_consumers_use_task_modules()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"wgsextract_cli.commands.annotate.annotation_helpers:annotate_vcf",
+        b"src/wgsextract_cli/commands/annotate/matching.py",
+        b"wgsextract_cli.commands.annotate.matching_tables:write_table",
+        b"src/wgsextract_cli/commands/annotate/resource_cache.py",
+        b"`75aa5c97b:commands/vcf/matching.py:169-186`",
+    ],
+)
+def test_2836_annotation_matching_guard_accepts_current_and_historical_references(
+    monkeypatch: pytest.MonkeyPatch, text: bytes
+) -> None:
+    relative = "docs/improvement-audit-2026-12.md"
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(path.__class__, "read_bytes", lambda self: text)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+        )
+        test_2836_annotation_matching_consumers_use_task_modules()
+
+
+def test_2836_fake_data_cmd_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/qc/fake_data_cmd.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.dev.fake_data_cmd"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "run_fake_data",
+        "cmd_fake_data",
+    }
+
+
+def test_2836_fake_data_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/qc/fake_data.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.dev.fake_data"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "fake_contig_name",
+        "_apply_legacy_variants",
+        "_random_calls",
+        "generate_fake_genomics_data",
+    }
+
+
+def test_2836_bam_writer_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/qc/bam_writer.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {
+        "wgsextract_cli.commands.dev.bam_writer"
+    }
+    assert {alias.name for node in imports for alias in node.names} == {
+        "_reference_backed_sequence_provider",
+        "_samtools_view_bam_writer_cmd",
+        "_write_sam_header",
+        "_fast_sam_record",
+        "_first_fast_bam_variant_pos",
+        "fast_bam_snps",
+        "_fast_bam_alt_base",
+        "_apply_fast_bam_variants",
+        "_stream_fast_bam_sam",
+        "_create_fast_fake_bam",
+        "_write_fake_reference",
+        "SamWriter",
+        "SequenceProvider",
+        "_FAST_BAM_VARIANT_SPACING",
+    }
+
+
+_SYNTHETIC_DATA_LOOKUPS = {
+    "fake_data_cmd",
+    "fake_data",
+    "bam_writer",
+    "cmd_fake_data",
+    "run_fake_data",
+    "generate_fake_genomics_data",
+}
+
+
+def _synthetic_data_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.qc"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name in _SYNTHETIC_DATA_LOOKUPS for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "qc"
+                )
+            elif module.removeprefix(former_package + ".") in _SYNTHETIC_DATA_LOOKUPS:
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif (
+                    alias.name.removeprefix(former_package + ".")
+                    in _SYNTHETIC_DATA_LOOKUPS
+                ):
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _SYNTHETIC_DATA_LOOKUPS:
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_synthetic_data_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/qc/fake_data_cmd.py",
+        "src/wgsextract_cli/commands/qc/fake_data.py",
+        "src/wgsextract_cli/commands/qc/bam_writer.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.qc.cmd_fake_data",
+        b"wgsextract_cli.commands.qc.run_fake_data",
+        b"wgsextract_cli.commands.qc.generate_fake_genomics_data",
+        b"wgsextract_cli.commands.qc.fake_data_cmd",
+        b"wgsextract_cli.commands.qc.fake_data",
+        b"wgsextract_cli.commands.qc.bam_writer",
+        b"commands/qc/fake_data_cmd.py",
+        b"commands/qc/fake_data.py",
+        b"commands/qc/bam_writer.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if path.suffix == ".py":
+            assert not _synthetic_data_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif b"\0" in text:
+            continue
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+        assert (
+            re.search(
+                rb"wgsextract_cli\.commands\.qc[\"']\s*,\s*[\"']"
+                rb"(?:cmd_fake_data|run_fake_data|generate_fake_genomics_data)[\"']",
+                text,
+            )
+            is None
+        ), relative
+
+
+@pytest.mark.parametrize("module", sorted(_SYNTHETIC_DATA_LOOKUPS))
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        ("src/wgsextract_cli/commands/qc/consumer.py", "from .MODULE import function"),
+        (
+            "src/wgsextract_cli/commands/qc/consumer.py",
+            "from . import MODULE as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.qc import MODULE as runner",
+        ),
+        ("tests/consumer.py", "import wgsextract_cli.commands.qc.MODULE as runner"),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import qc as former\nformer.MODULE.function",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.qc as former\nformer.MODULE.function",
+        ),
+    ],
+)
+def test_2836_synthetic_data_import_guard_rejects_former_consumers(
+    module: str, relative: str, text: str
+) -> None:
+    assert _synthetic_data_former_imports(
+        text.replace("MODULE", module).encode(), relative
+    )
+
+
+def test_2836_synthetic_data_import_guard_accepts_task_and_format_modules() -> None:
+    text = b"from wgsextract_cli.commands.dev import fake_data_cmd, fake_data, bam_writer\nfrom wgsextract_cli.commands.qc import coverage"
+    assert not _synthetic_data_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize("module", ["fake_data_cmd", "fake_data", "bam_writer"])
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/synthetic_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.qc.MODULE.run_command", runner)',
+        ),
+        ("paths.lock", b"wgsextract_cli.commands.qc.MODULE:function"),
+        ("paths.lock", b"src/wgsextract_cli/commands/qc/MODULE.py"),
+        ("docs/improvement-audit-2026-12.md", b"commands/qc/MODULE.py:110"),
+    ],
+)
+def test_2836_synthetic_data_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, module: str, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text.replace(b"MODULE", module.encode()),
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_synthetic_data_consumers_use_task_modules()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b'command_handler("wgsextract_cli.commands.qc", "cmd_fake_data")',
+        b'("wgsextract_cli.commands.qc", "run_fake_data")',
+        b'("wgsextract_cli.commands.qc", "generate_fake_genomics_data")',
+    ],
+)
+def test_2836_synthetic_data_guard_rejects_former_lazy_targets(
+    monkeypatch: pytest.MonkeyPatch, text: bytes
+) -> None:
+    relative = "paths.lock"
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(path.__class__, "read_bytes", lambda self: text)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+        )
+        with pytest.raises(AssertionError, match=re.escape(relative)):
+            test_2836_synthetic_data_consumers_use_task_modules()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"wgsextract_cli.commands.dev.fake_data_cmd:run_fake_data",
+        b"src/wgsextract_cli/commands/dev/fake_data.py",
+        b"wgsextract_cli.commands.dev.bam_writer:fast_bam_snps",
+        b'command_handler("wgsextract_cli.commands.dev", "cmd_fake_data")',
+        b'command_handler("wgsextract_cli.commands.qc.coverage", "cmd_coverage")',
+    ],
+)
+def test_2836_synthetic_data_guard_accepts_current_references(
+    monkeypatch: pytest.MonkeyPatch, text: bytes
+) -> None:
+    relative = "paths.lock"
+    path = ROOT / relative
+    monkeypatch.setattr(path.__class__, "is_file", lambda self: self == path)
+    monkeypatch.setattr(path.__class__, "read_bytes", lambda self: text)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
+        )
+        test_2836_synthetic_data_consumers_use_task_modules()
+
+
+def test_2836_vcf_info_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse((ROOT / "src/wgsextract_cli/commands/vcf/info.py").read_bytes())
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {"wgsextract_cli.commands.inspect.vcf"}
+    assert {alias.name for node in imports for alias in node.names} == {
+        "_MAX_UNINDEXED_SCAN_BYTES",
+        "_VCF_FORMAT_RE",
+        "_SOURCE_RE",
+        "_GATK_RE",
+        "_BCFTOOLS_RE",
+        "_index_kind",
+        "_parse_header_metadata",
+        "_indexed_counts",
+        "_unindexed_counts",
+        "_content_summary",
+        "_render_vcf_info",
+        "run_vcf_info",
+    }
+
+
+def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.vcf"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "info" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "vcf"
+                )
+            elif module == former_package + ".info":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".info":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "info":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_vcf_info_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/vcf/info.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.vcf.info",
+        b"commands/vcf/info.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"info" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _vcf_info_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif b"\0" in text:
+            continue
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from .info import run_vcf_info",
+        ),
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from . import info as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.vcf import info as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.vcf.info as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import vcf as former\nformer.info.run_vcf_info",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf as former\nformer.info.run_vcf_info",
+        ),
+    ],
+)
+def test_2836_vcf_info_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _vcf_info_former_imports(text.encode(), relative)
+
+
+def test_2836_vcf_info_import_guard_accepts_task_and_shared_modules() -> None:
+    text = b"from wgsextract_cli.commands.inspect import vcf\nfrom wgsextract_cli.commands.vcf import inputs as helpers"
+    assert not _vcf_info_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/vcf_info_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.vcf.info.run_command", downloader)',
+        ),
+        (
+            "paths.lock",
+            b"wgsextract_cli.commands.vcf.info:run_vcf_info",
+        ),
+        (
+            "paths.lock",
+            b"src/wgsextract_cli/commands/vcf/info.py",
+        ),
+        (
+            "docs/improvement-audit-2026-12.md",
+            b"commands/vcf/info.py:110",
+        ),
+        (
+            "docs/internal-command-modules.md",
+            b"commands/vcf/info.py",
+        ),
+    ],
+)
+def test_2836_vcf_info_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text,
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_vcf_info_consumers_use_task_modules()
+
+
+def test_2836_vcf_qc_former_module_is_import_only() -> None:
+    import ast
+
+    tree = ast.parse(
+        (ROOT / "src/wgsextract_cli/commands/vcf/qc_tools.py").read_bytes()
+    )
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+    imports = tree.body[1:]
+    assert all(isinstance(node, ast.ImportFrom) for node in imports)
+    assert all(node.level == 0 for node in imports)
+    assert all(alias.name == alias.asname for node in imports for alias in node.names)
+    assert {node.module for node in imports} == {"wgsextract_cli.commands.qc.vcf_tools"}
+    assert {alias.name for node in imports for alias in node.names} == {
+        "_vcf_stem",
+        "_discvrseq_argv",
+        "_granite_argv",
+        "_variantqc_label",
+        "_fresh_tbi",
+        "_variantqc_input",
+        "run_variantqc",
+        "_pedigree_gender",
+        "_pedigree_has_parents",
+        "_summarize_granite_json",
+        "_run_granite_with_diploid_fallback",
+        "run_granite_qc",
+    }
+
+
+def _vcf_qc_former_imports(text: bytes, relative: str) -> list[int]:
+    import ast
+    import importlib.util
+
+    tree = ast.parse(text, filename=relative)
+    former_package = "wgsextract_cli.commands.vcf"
+    package = ".".join(Path(relative).parent.parts[1:])
+    aliases = set()
+    failures = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, package
+                    )
+                except (ImportError, ValueError):
+                    continue
+            if module == former_package:
+                if any(alias.name == "qc_tools" for alias in node.names):
+                    failures.append(node.lineno)
+            elif module == "wgsextract_cli.commands":
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "vcf"
+                )
+            elif module == former_package + ".qc_tools":
+                failures.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == former_package:
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == former_package + ".qc_tools":
+                    failures.append(node.lineno)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "qc_tools":
+            if ast.unparse(node.value) in aliases:
+                failures.append(node.lineno)
+    return failures
+
+
+def test_2836_vcf_qc_consumers_use_task_modules() -> None:
+    compatibility_paths = {
+        "src/wgsextract_cli/commands/vcf/qc_tools.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    }
+    retired_references = (
+        b"wgsextract_cli.commands.vcf.qc_tools",
+        b"commands/vcf/qc_tools.py",
+    )
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if (
+            not path.is_file()
+            or relative in compatibility_paths
+            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
+        ):
+            continue
+        text = path.read_bytes()
+        if b"qc_tools" not in text:
+            continue
+        if path.suffix == ".py":
+            assert not _vcf_qc_former_imports(text, relative), relative
+            if relative in {
+                "tests/test_command_renames.py",
+                "tests/test_import_layers.py",
+            }:
+                continue
+        elif b"\0" in text:
+            continue
+        assert all(
+            re.search(re.escape(reference) + rb"(?![A-Za-z0-9_])", text) is None
+            for reference in retired_references
+        ), relative
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from .qc_tools import run_variantqc",
+        ),
+        (
+            "src/wgsextract_cli/commands/vcf/consumer.py",
+            "from . import qc_tools as runner",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands.vcf import qc_tools as runner",
+        ),
+        (
+            "tests/consumer.py",
+            "import wgsextract_cli.commands.vcf.qc_tools as runner",
+        ),
+        (
+            "src/wgsextract_cli/commands/consumer.py",
+            "from . import vcf as former\nformer.qc_tools.run_variantqc",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf as former\nformer.qc_tools.run_variantqc",
+        ),
+    ],
+)
+def test_2836_vcf_qc_import_guard_rejects_former_consumers(
+    relative: str, text: str
+) -> None:
+    assert _vcf_qc_former_imports(text.encode(), relative)
+
+
+def test_2836_vcf_qc_import_guard_accepts_task_and_shared_modules() -> None:
+    text = b"from wgsextract_cli.commands.qc import vcf_tools\nfrom wgsextract_cli.commands.vcf import inputs as helpers"
+    assert not _vcf_qc_former_imports(text, "scripts/consumer.py")
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        (
+            "tests/vcf_qc_consumer.py",
+            b'monkeypatch.setattr("wgsextract_cli.commands.vcf.qc_tools.get_tool_path", finder)',
+        ),
+        (
+            "paths.lock",
+            b"wgsextract_cli.commands.vcf.qc_tools:run_variantqc",
+        ),
+        (
+            "paths.lock",
+            b"src/wgsextract_cli/commands/vcf/qc_tools.py",
+        ),
+        (
+            "docs/improvement-audit-2026-12.md",
+            b"commands/vcf/qc_tools.py:110",
+        ),
+    ],
+)
+def test_2836_vcf_qc_guard_rejects_former_text_references(
+    monkeypatch: pytest.MonkeyPatch, relative: str, text: bytes
+) -> None:
+    path = ROOT / relative
+    monkeypatch.setattr(
+        path.__class__,
+        "is_file",
+        lambda self: True if self == path else False,
+    )
+    monkeypatch.setattr(
+        path.__class__,
+        "read_bytes",
+        lambda self: text,
+    )
+    with pytest.raises(AssertionError, match=re.escape(relative)):
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                __name__ + ".git_bytes",
+                lambda *args, **kwargs: relative.encode() + b"\0",
+            )
+            test_2836_vcf_qc_consumers_use_task_modules()

@@ -369,6 +369,8 @@ export interface WebUIState {
     storageSummary: StorageSummaryResponse | null;
     storageSummaryKey: string;
     loadingStorageSummary: boolean;
+    /** Whether the user asked for Settings storage use this bundle session; sizing a large workspace is slow. */
+    storageSummaryRequested: boolean;
     setupRevision: number;
     bundleGeneration: number;
     bundleStateStale: boolean;

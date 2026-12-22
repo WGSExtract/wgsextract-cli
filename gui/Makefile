@@ -74,8 +74,8 @@ package: ## Build Tauri distributables for this host into out/release/tauri.
 package-windows-cross: ## Cross-build the Windows NSIS installer from macOS/Linux.
 	$(TASKS) package tauri-windows-cross
 
-site: ## Regenerate the static project site into site/.
-	$(PYTHON) scripts/build_site.py
+site: ## Build the desktop and CLI website into ../site/.
+	cd .. && pixi run --locked -e dev site-build
 
 clean: ## Remove TypeScript, Tauri, and release build outputs.
 	$(TASKS) clean

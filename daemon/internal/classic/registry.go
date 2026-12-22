@@ -58,6 +58,15 @@ func HasBuiltinTransform(module, export string) bool {
 // ApplyTransform decodes raw JSON stdout (bounded to MaxTransformInputBytes) and executes
 // the matching built-in Classic UI transform.
 func ApplyTransform(sourcePath, module, export string, stdout []byte) (map[string]any, error) {
+	return ApplyTransformWithToolsStorage(sourcePath, module, export, stdout, nil)
+}
+
+// ToolsStorageFunc returns the "Tools storage" fact for a `tools list` tool list, as ToolsStorage does.
+type ToolsStorageFunc func(tools []map[string]any) string
+
+// ApplyTransformWithToolsStorage is ApplyTransform, except that the tools.mjs items export
+// takes its "Tools storage" fact from toolsStorage (nil: ToolsStorage walks the tool folders).
+func ApplyTransformWithToolsStorage(sourcePath, module, export string, stdout []byte, toolsStorage ToolsStorageFunc) (map[string]any, error) {
 	if len(stdout) > MaxTransformInputBytes {
 		return nil, fmt.Errorf("Data source %s output exceeds %d byte limit.", sourcePath, MaxTransformInputBytes)
 	}
@@ -116,7 +125,7 @@ func ApplyTransform(sourcePath, module, export string, stdout []byte) (map[strin
 	case "transforms/tools.mjs":
 		switch export {
 		case "items":
-			return ToolsItems(doc)
+			return ToolsItemsWithStorage(doc, toolsStorage)
 		case "toolStatus":
 			return ToolsToolStatus(doc)
 		}

@@ -20,7 +20,9 @@ Enter a gene symbol or alias (NCBI RefSeq, such as `BRCA1`) and, optionally:
 - **Variants (VCF)**: for the variant table. Choose the VCF your annotation
   steps wrote (VEP, ClinVar, gnomAD, ACMG) to fill those columns.
 - **Callable depth**: the reads an exon base needs to count as callable;
-  empty uses the `confidence_min_depth` setting.
+  empty uses the `confidence_min_depth` setting (halved automatically on
+  haploid loci: non-PAR chrY, chrM, and male non-PAR chrX when sample sex is
+  known).
 
 **Show gene** runs `wgsextract lookup gene` and shows:
 

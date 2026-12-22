@@ -125,6 +125,17 @@ Learn's bundled lessons and glossary use `/next/learn/<lesson>/<section>` and
 `/next/learn/glossary/<term>` for deep links. They fetch no public content;
 an explicit documentation click goes through the desktop's
 consent-gated `/api/docs/open` with an exact public URL allowlist.
+The project website renders the same lesson and glossary components with
+Svelte SSR (`scripts/build-learn-site.mjs` loads `routes/learn/site-render.ts`).
+That entry sets the website-mode context from `site-mode.ts`, so glossary terms
+become plain links with the definition as a title, `site-links.ts` points app
+links at website pages or names app-only tasks as desktop app text, and the
+build substitutes `SiteExternalLink.svelte` for `ExternalLink.svelte`, so
+documentation links become ordinary links. The app never sets that context.
+With `--client-dir`, the same script also builds one classic script per
+interactive island in `site-islands.ts` (Coverage breadth, Read support, the
+glossary search); `site-client.ts` hydrates the server-rendered island with its
+inlined strings, so the static HTML stays the no-JavaScript fallback.
 Long-running job state belongs to the data layer, not a particular route.
 
 The Next genome viewer entry opens the desktop host's existing `/viewer`

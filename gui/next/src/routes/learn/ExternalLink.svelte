@@ -5,7 +5,7 @@
   import { lineageLinkUrl } from "../../../../app/shared/lineage-links.ts";
   import { licenseTermsUrl } from "../../../../app/shared/policy.ts";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { desktopFetch, desktopToken } from "../../desktop-api.ts";
+  import { DesktopApiError, desktopRequest, desktopToken } from "../../desktop-api.ts";
   import { resolveExternalLinkAction } from "./external-link-mode.ts";
   import { text } from "./text.ts";
 
@@ -70,21 +70,18 @@
     }
     if (tab) tab.opener = null;
     try {
-      const response = await desktopFetch(tab ? "/api/next/docs/link" : "/api/docs/open", {
+      const response = await desktopRequest(tab ? "/api/next/docs/link" : "/api/docs/open", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ url: target.href }),
       });
-      if (!response.ok) {
-        tab?.close();
-        failure = response.status === 403 ? "blocked" : "open";
-      } else if (tab) {
+      if (tab) {
         const resolved = (await response.json()) as { href: string };
         tab.location.replace(resolved.href);
       }
-    } catch {
+    } catch (error) {
       tab?.close();
-      failure = "open";
+      failure = error instanceof DesktopApiError && error.status === 403 ? "blocked" : "open";
     } finally {
       pending = false;
     }

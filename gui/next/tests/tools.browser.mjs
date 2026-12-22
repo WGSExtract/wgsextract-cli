@@ -531,7 +531,13 @@ test(
     await triggerDebouncedEstimate(page, url, () =>
       page.getByRole("combobox", { name: "Change file for Child" }).selectOption("calls")
     );
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     assert.deepEqual(estimates[0].inputs, ["/allowed/child.vcf.gz"]);
     assert.equal(estimates[0].require_pair, true);
     await checkbox("Father").press("Space");
@@ -550,7 +556,13 @@ test(
     await triggerDebouncedEstimate(page, url, () => checkbox("Compare with family roles from your Library").check());
     await page.getByRole("row", { name: "Child Father Mother Unknown (0)" }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
     await page.getByText(/Parent links shown here are inferred/).waitFor();
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     assert.deepEqual(estimates.at(-1).inputs, [
       "/allowed/child.vcf.gz",
       "/allowed/father.bam",
@@ -567,7 +579,13 @@ test(
     await triggerDebouncedEstimate(page, url, () => picker.getByRole("button", { name: "Use this file name" }).click());
     await page.getByText("4 files selected", { exact: true }).waitFor();
     assert.equal(page.url(), link);
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     assert.equal(estimates.at(-1).inputs.at(-1), "/allowed/cousin.somalier");
     await assertMainFits(page);
 
@@ -579,7 +597,13 @@ test(
       page.getByRole("button", { name: "Select all", exact: true }).click()
     );
     await page.getByText("3 files selected", { exact: true }).waitFor();
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     const strip = page.getByRole("region", { name: "Tool actions" });
     const status = strip.getByRole("status");
     await strip.getByRole("button", { name: "Compare samples", exact: true }).click();
@@ -678,6 +702,58 @@ async function coverageFixture(page, { status = "ready" } = {}) {
   await page.route("**/v1/ops/lineage/y-str", (route) => route.fulfill({ json: describe("lineage/y-str") }));
 }
 
+test("#2907 A11: the Programs heading return action restores the unchanged task draft", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "dependency-draft-fixture";
+  });
+  await coverageFixture(page);
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        appVersion: "1.0.0",
+        workspace: "/fixture",
+        path: "/fixture/config.toml",
+        target: "/fixture/config.toml",
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        values: { output_directory: "", temp_directory: "", keep_awake: false },
+      },
+    })
+  );
+  await page.route("**/v1/estimate", (route) =>
+    route.fulfill({
+      json: {
+        ...ready,
+        ready: false,
+        diagnostics: [{ code: "tool_missing", severity: "error", tool: "samtools", message: "Missing samtools." }],
+      },
+    })
+  );
+  await page.goto(`${url}/next/task/check?tool=coverage-sample`);
+  const input = page.getByRole("textbox", { name: "Input file", exact: true });
+  await input.fill("/allowed/manual-draft.bam");
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  const dependency = page.locator('a[href^="/next/programs?tool=samtools&"]');
+  await dependency.waitFor();
+  const taskUrl = page.url();
+  await dependency.click();
+  const back = page
+    .locator(".tool-inventory .heading .utility-actions")
+    .getByRole("link", { name: "Back to your task", exact: true });
+  await back.waitFor();
+  assert.equal(await back.getAttribute("href"), new URL(taskUrl).pathname + new URL(taskUrl).search);
+  assert.equal(await back.count(), 1);
+  const check = page.getByRole("button", { name: "Check again", exact: true });
+  const backBox = await back.boundingBox();
+  const checkBox = await check.boundingBox();
+  assert.equal(backBox.height, checkBox.height);
+  await back.click();
+  await page.waitForURL(taskUrl);
+  assert.equal(await input.inputValue(), "/allowed/manual-draft.bam");
+});
+
 test(
   "#1993: a prefilled tool checks offline, debounces edits and ignores a stale preflight",
   { timeout: 45_000 },
@@ -724,6 +800,11 @@ test(
       await page.clock.runFor(450);
       await stale.promise;
       await strip.getByRole("status").filter({ hasText: "Checking…" }).waitFor();
+      // #2907 C5: the live status owns progress; disabled controls keep action names.
+      assert.equal(await strip.getByText("Checking…", { exact: true }).count(), 1);
+      assert.equal(await strip.getByRole("button", { name: "Recheck", exact: true }).isDisabled(), true);
+      assert.equal(await strip.getByRole("button", { name: "Checking…", exact: true }).count(), 0);
+
       await input.fill("");
       await page.clock.runFor(450);
       await strip.getByText("Incomplete", { exact: true }).waitFor();
@@ -883,14 +964,17 @@ test(
     let listUnavailable = false;
     let logRequests = 0;
     const releaseLog = Promise.withResolvers();
+    const releaseSubmission = Promise.withResolvers();
+    t.after(() => releaseSubmission.resolve());
     const recorded = "wgsextract --network off qc coverage --quick --input '/resolved/reads file.bam'";
-    await page.route(`**/v1/ops/${coverage}`, (route) => {
+    await page.route(`**/v1/ops/${coverage}`, async (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       const id = `sample-${++count}`;
       const created = new Date(Date.now() - 10_000).toISOString();
       const invocation = { shell: "posix", command: recorded };
       const job = { id, op: coverage, status: "running", started: created, created, invocation };
       jobs.set(id, job);
+      await releaseSubmission.promise;
       return route.fulfill({ status: 202, json: job });
     });
     // #2785: the strip follows the shared jobs store, so job state arrives through the
@@ -942,6 +1026,12 @@ test(
     await plan.getByText("No time or space estimate for this tool.").waitFor();
     assert.doesNotMatch(await plan.innerText(), /Unknown|No steps were estimated|Filesystem budget/i);
     await button("Estimate coverage").click();
+    // #2907 C5: Starting is announced once, with the disabled run action still identifiable.
+    await status.getByText("Starting…", { exact: true }).waitFor();
+    assert.equal(await strip.getByText("Starting…", { exact: true }).count(), 1);
+    assert.equal(await button("Estimate coverage").isDisabled(), true);
+    assert.equal(await button("Starting…").count(), 0);
+    releaseSubmission.resolve();
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByText(/elapsed/).waitFor();
     assert.doesNotMatch(await status.innerText(), /elapsed/);
@@ -984,7 +1074,13 @@ test(
     const input = page.getByRole("textbox", { name: "Input file" });
     assert.equal(await input.inputValue(), "/allowed/reads.bam");
     await triggerDebouncedEstimate(page, url, () => input.fill("/allowed/revised.bam"));
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     await strip.getByRole("progressbar").waitFor();
@@ -1024,7 +1120,13 @@ test(
     }
 
     await triggerDebouncedEstimate(page, url, () => button("Edit inputs").click());
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     await button("Estimate coverage").click();
     await button("Stop…").click();
     const dialog = page.getByRole("dialog", { name: "Stop this job?" });
@@ -1033,10 +1135,20 @@ test(
     await button("Stop…").click();
     await dialog.getByRole("button", { name: "Stop job" }).click();
     await status.getByText("Stopped", { exact: true }).waitFor();
+    // #2907 C7: the atomic live region retains Stopped without a second stopped sentence.
+    assert.equal(await status.innerText(), "Stopped");
+    assert.equal(await strip.getByText("The job was stopped.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C7 regression for removed duplicate text
+    assert.equal(await status.getAttribute("aria-atomic"), "true");
     assert.equal(stops, 1);
 
     await triggerDebouncedEstimate(page, url, () => button("Edit inputs").click());
-    await page.getByText(/Input checks passed/).waitFor();
+    // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("status")
+      .filter({ hasText: /^Ready$/ })
+      .waitFor();
+    assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
     jobs.get("sample-4").status = "interrupted";
@@ -1477,7 +1589,13 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
     () => page.goto(`${url}/next/task/indexes/${slugFor("fixture")}/${slugFor("alignment")}?op=reads%2Funindex`),
     { waitForReady: () => runButton.waitFor() }
   );
-  await page.getByText(/Input checks passed/).waitFor();
+  // #2907 C6: readiness is announced once in the action area, not repeated in preflight.
+  await page
+    .getByRole("region", { name: "Tool actions" })
+    .getByRole("status")
+    .filter({ hasText: /^Ready$/ })
+    .waitFor();
+  assert.equal(await page.getByText("Input checks passed.", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 C6 regression for removed duplicate text
   await runButton.click();
 
   const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" }); // locator-guard: dynamic — confirmation title composed with the tool action
@@ -2101,6 +2219,12 @@ test(
 
     await resend.click();
     await page.getByRole("link", { name: "View dry run", exact: true }).waitFor();
+    // #2907 D5: dry-run identity and live status remain distinct from saved results.
+    const dryReceipt = page.getByRole("region", { name: "Dry-run receipt", exact: true });
+    assert.equal(await dryReceipt.getByRole("heading", { name: "Dry run", exact: true }).count(), 1);
+    await dryReceipt.getByRole("status").filter({ hasText: "Succeeded" }).waitFor();
+    assert.equal(await dryReceipt.getByRole("status").innerText(), "Succeeded");
+    assert.equal(await dryReceipt.getByText("Result saved", { exact: true }).count(), 0); // locator-guard: dynamic — #2907 D5 removed duplicate label regression
     assert.equal(attempts.length, 2);
     assert.deepEqual(attempts[1], attempts[0]);
 

@@ -145,7 +145,7 @@ class LineageYParams(DownloadParams):
     build: str | None = _build_param()
     tree: str | None = param(
         None,
-        help="Y tree(s): yfull (default/config), ftdna, isogg (frozen 2020), or [y_trees.<id>].",
+        help="Y tree(s): yfull (default/config), theytree, ftdna, isogg (frozen 2020), or [y_trees.<id>].",
         config_key="y_tree",
         exclusive="tree",
     )

@@ -3,6 +3,7 @@ import type { PathPickResponse } from "../../../app/shared/types.js";
 import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
 import { message } from "../locale.ts";
 import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
   DesktopApiError,
   desktopBrowsePicker,
   desktopFetch,
@@ -62,6 +63,7 @@ export type DesktopSettings = {
   appVersion?: string;
   appVersionDev?: boolean;
   bundleVersion?: string;
+  daemonVersion?: string;
   cliVersion?: string;
   hostName?: string;
   remote?: boolean;
@@ -102,12 +104,41 @@ export function isAuthStatusError(error: unknown): boolean {
   );
 }
 
-async function post(path: string, body: object, signal?: AbortSignal, revision?: string) {
+// Adding a settings endpoint requires choosing its lifetime. null leaves cancellation
+// to the caller and daemon; a fetch deadline also aborts the response body.
+export const desktopTimeoutMs = {
+  "state/save": DEFAULT_REQUEST_TIMEOUT_MS,
+  "ui-preference": DEFAULT_REQUEST_TIMEOUT_MS,
+  "network-settings": DEFAULT_REQUEST_TIMEOUT_MS,
+  "open-bundle-workspace": DEFAULT_REQUEST_TIMEOUT_MS,
+  "next/setup": DEFAULT_REQUEST_TIMEOUT_MS,
+  "next/setup/job-server": DEFAULT_REQUEST_TIMEOUT_MS,
+  "next/settings": DEFAULT_REQUEST_TIMEOUT_MS,
+  "next/settings/save": DEFAULT_REQUEST_TIMEOUT_MS,
+  "next/problem-report/open": DEFAULT_REQUEST_TIMEOUT_MS,
+  "next/problem-report/preview": null, // CLI preview has its own 30 s limit.
+  "next/settings/allowed-roots": null, // Applying roots can restart the job server.
+  "path/pick": null, // The native dialog waits for the user for up to five minutes.
+  // Usage walks the workspace; placement only classifies paths.
+  "next/settings/storage": (body: object) =>
+    "usage" in body && body.usage === true ? null : DEFAULT_REQUEST_TIMEOUT_MS,
+  // Only the history read skips the daemon's 45 s tool probe.
+  "next/tools": (body: object) =>
+    "cachedOnly" in body && body.cachedOnly === true ? DEFAULT_REQUEST_TIMEOUT_MS : null,
+};
+
+async function post(
+  path: string,
+  body: object,
+  options: { timeoutMs: number | null; signal?: AbortSignal; revision?: string }
+) {
+  const { signal, revision, timeoutMs } = options;
   const response = await desktopFetch(`/api/${path}`, {
     method: "POST",
     headers: revisionHeaders(revision),
     body: JSON.stringify(body),
     signal,
+    timeoutMs,
   });
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized();
@@ -118,8 +149,15 @@ async function post(path: string, body: object, signal?: AbortSignal, revision?:
   return response;
 }
 
-export async function desktop<T>(path: string, body: object = {}, signal?: AbortSignal, revision?: string): Promise<T> {
-  return (await post(path, body, signal, revision)).json() as Promise<T>;
+export async function desktop<T>(
+  path: keyof typeof desktopTimeoutMs,
+  body: object = {},
+  signal?: AbortSignal,
+  revision?: string
+): Promise<T> {
+  const lifetime = desktopTimeoutMs[path];
+  const timeoutMs = typeof lifetime === "function" ? lifetime(body) : lifetime;
+  return (await post(path, body, { signal, revision, timeoutMs })).json() as Promise<T>;
 }
 
 export async function saveDesktopState<T = void>(
@@ -235,8 +273,8 @@ async function readWorkspaceMove(
   const response = await post(
     "workspace-location/move",
     { folder, ...(setting && { controlID: "wgs_settings", ...setting }) },
-    undefined,
-    revision
+    // Aborting the progress stream cancels the move and triggers rollback.
+    { revision, timeoutMs: null }
   );
   if (!response.body) throw new Error("Missing workspace move status");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -359,19 +397,53 @@ export type Tool = {
   environmentTools?: string[];
   downloadSize?: string;
 };
-export type Inventory =
+export type Inventory = { checkedAt?: string } & (
   | { status: "ok"; cliVersion?: string; tools: Tool[] }
-  | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };
+  | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" }
+);
 
-let lastToolsCache: { token: string; inventory: Extract<Inventory, { status: "ok" }> } | undefined;
+// Settings history is user-editable; do not render an unchecked saved record.
+export function isLastToolsCheck(value: unknown): value is Inventory {
+  if (!value || typeof value !== "object" || !("status" in value) || !("checkedAt" in value)) return false;
+  if (
+    typeof value.checkedAt !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value.checkedAt) ||
+    !Number.isFinite(new Date(value.checkedAt).getTime())
+  )
+    return false;
+  if (value.status === "ok") {
+    return (
+      "tools" in value &&
+      Array.isArray(value.tools) &&
+      value.tools.every(
+        (tool: unknown) =>
+          tool !== null &&
+          typeof tool === "object" &&
+          "name" in tool &&
+          typeof tool.name === "string" &&
+          "group" in tool &&
+          (tool.group === "mandatory" || tool.group === "optional") &&
+          "status" in tool &&
+          typeof tool.status === "string" &&
+          ["installed", "missing", "blocked", "unavailable"].includes(tool.status)
+      )
+    );
+  }
+  return (
+    typeof value.status === "string" &&
+    ["runtime_unavailable", "check_rejected", "check_failed", "check_timed_out"].includes(value.status)
+  );
+}
 
-export function cachedToolsInventory(): Extract<Inventory, { status: "ok" }> | undefined {
+export const toolsInventoryChanged = "wgse:tools-inventory-changed";
+let lastToolsCache: { token: string; inventory: Inventory } | undefined;
+
+export function cachedToolsInventory(): Inventory | undefined {
   const token = desktopToken();
   return lastToolsCache?.token === token ? lastToolsCache.inventory : undefined;
 }
 
 export function rememberToolsInventory(inventory: Inventory) {
-  if (inventory.status === "ok") {
-    lastToolsCache = { token: desktopToken(), inventory };
-  }
+  lastToolsCache = { token: desktopToken(), inventory };
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(toolsInventoryChanged));
 }

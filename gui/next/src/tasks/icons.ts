@@ -1,0 +1,63 @@
+import {
+  Archive,
+  ArrowRightLeft,
+  Combine,
+  Copy,
+  Eye,
+  FileDiff,
+  FileText,
+  HeartPulse,
+  ListChecks,
+  PawPrint,
+  Pill,
+  Scissors,
+  Search,
+  ShieldCheck,
+  Workflow,
+  Wrench,
+} from "@lucide/svelte";
+import type { WgseIconName } from "../icons/wgse-icons.ts";
+
+export type TaskIconDefinition = WgseIconName | typeof ListChecks;
+
+/** Shared by the person quick tasks and the full Tasks list. */
+export const taskIcons: Readonly<Record<string, TaskIconDefinition>> = {
+  microarray: "microarray",
+  haplogroups: "ancestry",
+  yfull: "yfull-upload",
+  convert: ArrowRightLeft,
+  variants: "vcf",
+  check: "coverage",
+  align: "reference-genome",
+  cfasta: "cfasta",
+  annotate: HeartPulse,
+  medicines: Pill,
+  relatives: "relatives",
+  "hirisplex-s": Eye,
+  "ftdna-repair": Wrench,
+  "raw-data": "microarray",
+  "personal-report": FileText,
+  "report-changes": FileDiff,
+  pgs: HeartPulse,
+  gene: Search,
+  "save-space": Archive,
+  signatures: ShieldCheck,
+  extract: Scissors,
+  "combine-split": Combine,
+  "long-reads": "fastq",
+  "gene-typing": "haplogroup",
+  trio: "relatives",
+  impute: "chromosome",
+  pet: PawPrint,
+  "several-people": "relatives",
+  indexes: ListChecks,
+  "reference-files": "reference-genome",
+  "copy-annotations": Copy,
+  "annotation-chain": Workflow,
+  "panel-audit": ListChecks,
+  "private-y": "y-chromosome",
+  roh: "chromosome",
+  "sample-facts": "person-genome",
+};
+
+export const taskIconFor = (id: string): TaskIconDefinition => taskIcons[id] ?? ListChecks;

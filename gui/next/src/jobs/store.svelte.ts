@@ -1,4 +1,4 @@
-import { getContext, setContext } from "svelte";
+import { getContext, setContext, untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { saveDesktopState } from "../settings/api.ts";
 import {
@@ -55,6 +55,9 @@ interface JobSubscriber {
 const FOCUS_DEBOUNCE_MS = 100;
 const WAIT_FOR_JOB_MAX_RETRIES = 3;
 const WAIT_FOR_JOB_RETRY_BASE_MS = 250;
+const MISSING_JOB_MAX_RETRIES = 5;
+const MISSING_JOB_RETRY_BASE_MS = 250;
+const MISSING_JOB_RETRY_MAX_MS = 2_000;
 
 function abortError(signal: AbortSignal, fallbackMessage = "Aborted"): Error {
   return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage, "AbortError");
@@ -550,19 +553,24 @@ export function createJobsStore(api: JobsApi) {
     };
   }
 
+  // Callers may subscribe inside effects; map reads and writes must not become
+  // dependencies that cause the effect to tear down and re-subscribe itself.
   function subscribeJob(id: string, listener: JobSubscriber): () => void {
-    let set = subscribers.get(id);
-    if (!set) {
-      set = new SvelteSet();
-      subscribers.set(id, set);
-    }
-    set.add(listener);
-    return () => {
-      const current = subscribers.get(id);
-      if (!current) return;
-      current.delete(listener);
-      if (current.size === 0) subscribers.delete(id);
-    };
+    return untrack(() => {
+      let set = subscribers.get(id);
+      if (!set) {
+        set = new SvelteSet();
+        subscribers.set(id, set);
+      }
+      set.add(listener);
+      return () =>
+        untrack(() => {
+          const current = subscribers.get(id);
+          if (!current) return;
+          current.delete(listener);
+          if (current.size === 0) subscribers.delete(id);
+        });
+    });
   }
 
   function watchJob(
@@ -571,69 +579,141 @@ export function createJobsStore(api: JobsApi) {
     onFinished: (status: TerminalStatus) => void,
     onStopped?: () => void
   ): () => void {
-    let done = false;
-    let unsub: () => void = () => {};
-    let sawMissingCount = 0;
+    return untrack(() => {
+      let done = false;
+      let unsub: () => void = () => {};
+      let checkedMissing = false;
+      let failures = 0;
+      let retryPending = false;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const finish = (status: TerminalStatus) => {
-      if (done) return;
-      done = true;
-      unsub();
-      onFinished(status);
-    };
+      const cancelRetry = () => {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        retryPending = false;
+      };
+      const cleanup = () => {
+        cancelRetry();
+        unsub();
+        scope.signal.removeEventListener("abort", onDispose);
+        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      };
+      const onDispose = () => {
+        done = true;
+        cleanup();
+      };
+      const scheduleRetry = () => {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        if (done || scope.signal.aborted || isHidden() || !retryPending) return;
+        const delay = Math.min(MISSING_JOB_RETRY_BASE_MS * 2 ** Math.max(0, failures - 1), MISSING_JOB_RETRY_MAX_MS);
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          if (isHidden()) return;
+          retryPending = false;
+          checkedMissing = false;
+          checkMissing();
+        }, delay);
+      };
+      const onVisibility = () => scheduleRetry();
 
-    const stop = () => {
-      if (done) return;
-      done = true;
-      unsub();
-      onStopped?.();
-    };
-
-    const existing = jobs.get(id);
-    if (existing) {
-      if (isTerminalStatus(existing.status)) {
-        queueMicrotask(() => finish(existing.status as TerminalStatus));
-        return () => {
-          done = true;
-        };
-      }
-      const liveProgress = updates.get(id) ?? existing.progress;
-      if (liveProgress) queueMicrotask(() => !done && onProgress(liveProgress));
-    }
-
-    unsub = subscribeJob(id, {
-      onProgress(progress) {
-        if (!done) onProgress(progress);
-      },
-      onStatus(status) {
-        if (!done && isTerminalStatus(status)) finish(status);
-      },
-      onSnapshot(job) {
+      const finish = (status: TerminalStatus) => {
         if (done) return;
-        if (!job) {
-          if (complete) {
-            sawMissingCount += 1;
-            if (sawMissingCount >= 2) stop();
-          }
+        done = true;
+        cleanup();
+        onFinished(status);
+      };
+
+      const stop = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        onStopped?.();
+      };
+
+      // A healthy global stream can suppress snapshots. Retry transient lookups
+      // independently, with a bounded backoff paused while this window is hidden.
+      const checkMissing = () => {
+        if (done || checkedMissing || !complete || scope.signal.aborted) return;
+        if (isHidden()) {
+          retryPending = true;
           return;
         }
-        sawMissingCount = 0;
-        if (isTerminalStatus(job.status)) {
-          finish(job.status);
-        } else if (job.progress) {
-          onProgress(updates.get(id) ?? job.progress);
+        cancelRetry();
+        checkedMissing = true;
+        void api
+          .get(id, scope.signal)
+          .then((job) => {
+            if (done || scope.signal.aborted) return;
+            if (isTerminalStatus(job.status)) finish(job.status);
+            else if (job.progress) onProgress(job.progress);
+          })
+          .catch((error: unknown) => {
+            if (done || scope.signal.aborted) return;
+            if (isNonRetryableFetchError(error)) stop();
+            else {
+              failures += 1;
+              if (failures <= MISSING_JOB_MAX_RETRIES) {
+                retryPending = true;
+                scheduleRetry();
+              } else {
+                checkedMissing = false;
+                failures = 0;
+              }
+            }
+          });
+      };
+
+      const existing = jobs.get(id);
+      if (existing) {
+        if (isTerminalStatus(existing.status)) {
+          queueMicrotask(() => finish(existing.status as TerminalStatus));
+          return () => {
+            done = true;
+          };
         }
-      },
+        const liveProgress = updates.get(id) ?? existing.progress;
+        if (liveProgress) queueMicrotask(() => !done && onProgress(liveProgress));
+      }
+
+      unsub = subscribeJob(id, {
+        onProgress(progress) {
+          if (!done) onProgress(progress);
+        },
+        onStatus(status) {
+          if (!done && isTerminalStatus(status)) finish(status);
+        },
+        onSnapshot(job) {
+          if (done) return;
+          if (!job) {
+            checkMissing();
+            return;
+          }
+          cancelRetry();
+          checkedMissing = false;
+          failures = 0;
+          if (isTerminalStatus(job.status)) {
+            finish(job.status);
+          } else if (job.progress) {
+            onProgress(updates.get(id) ?? job.progress);
+          }
+        },
+      });
+
+      scope.signal.addEventListener("abort", onDispose, { once: true });
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+
+      if (!existing) {
+        if (complete) checkMissing();
+        else if (started && !disconnected) void reconcile(false);
+      }
+
+      return () =>
+        untrack(() => {
+          done = true;
+          cleanup();
+        });
     });
-
-    if (!existing && started && !disconnected) {
-      void reconcile(false);
-    }
-
-    return () => {
-      done = true;
-      unsub();
-    };
   }
 
   function waitForJob(id: string, signal: AbortSignal): Promise<Job> {

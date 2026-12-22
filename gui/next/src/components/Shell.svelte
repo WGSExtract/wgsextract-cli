@@ -9,6 +9,7 @@
 
   let {
     bareSetup,
+    menuOpen = $bindable(false),
     focusMain,
     navigation,
     children,
@@ -17,13 +18,13 @@
     ...header
   }: Omit<ComponentProps<typeof TopBar>, "showMenu" | "menuOpen"> & {
     bareSetup: boolean;
+    menuOpen?: boolean;
     focusMain: () => void;
     navigation: Snippet<[compact: boolean]>;
     children: Snippet<[topBar: Snippet]>;
   } = $props();
 
   const compact = new MediaQuery("(max-width: 800px)");
-  let menuOpen = $state(false);
   $effect(() => {
     if (!compact.current || bareSetup) menuOpen = false;
   });

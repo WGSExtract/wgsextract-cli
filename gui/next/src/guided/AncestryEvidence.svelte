@@ -37,7 +37,7 @@
       </p>
     {/if}
     {#if counts.length}
-      <details class="guided-more">
+      <details class="guided-disclosure">
         <summary>{message("next.ui.guided.ancestryEvidence.evidence-reported-for-missing-variant-sites")}</summary>
         <table class="data-table">
           <thead>

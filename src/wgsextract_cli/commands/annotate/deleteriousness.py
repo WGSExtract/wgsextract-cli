@@ -6,7 +6,7 @@ from wgsextract_cli.api._specs.annotate import (
     AnnotateCaddParams,
     AnnotateGerpParams,
 )
-from wgsextract_cli.commands.vcf.annotation_helpers import (
+from wgsextract_cli.commands.annotate.annotation_helpers import (
     annotate_vcf,
     annotation_context,
     prepare_tabix_annotation,
@@ -14,7 +14,7 @@ from wgsextract_cli.commands.vcf.annotation_helpers import (
     resource,
     run_min_score_filter,
 )
-from wgsextract_cli.commands.vcf.bigwig_scores import annotate_from_bigwig
+from wgsextract_cli.commands.annotate.bigwig_scores import annotate_from_bigwig
 from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES

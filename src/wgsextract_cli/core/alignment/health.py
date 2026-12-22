@@ -15,6 +15,7 @@ from typing import Any
 from wgsextract_cli.core.alignment.alt_mapping import alt_unaware, alt_unaware_message
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.quality_binning import has_bin_quality_program
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import run_command
 
@@ -29,6 +30,7 @@ HEALTH_KEYS = (
     "duplicates_marked",
     "duplicate_pct",
     "quality_levels",
+    "quality_binned",
     "alt_aware",
     "map_quality",
     "base_quality",
@@ -74,19 +76,20 @@ def _sample_region(header: str) -> str | None:
 
 
 def alignment_health(alignment: PathInput, ref: str | None = None) -> dict[str, Any]:
-    """duplicates_marked, duplicate_pct, quality_levels, alt_aware, map_quality
-    (mean, sd) and base_quality (% of bases >=Q30, >=Q20), each None when the
-    sample can't say (no index or chr1, too few reads, long reads)."""
+    """Duplicates, quality levels, ALT awareness, MAPQ (mean, sd) and base quality
+    (% >=Q30, >=Q20), None when the sample can't say (no index or chr1, too few
+    reads, long reads). quality_binned records our @PG marker without sampling."""
     health: dict[str, Any] = dict.fromkeys(HEALTH_KEYS)
     unaware = alt_unaware(alignment, ref)
     health["alt_aware"] = None if unaware is None else not unaware
-    if not alignment_index(alignment):
-        return health
     cram = ["-T", ref] if ref else []
     try:
         header = run_command(
             ["samtools", "view", "-H", *cram, str(alignment)], capture_output=True
         ).stdout
+        health["quality_binned"] = has_bin_quality_program(header)
+        if not alignment_index(alignment):
+            return health
         region = _sample_region(header)
         if not region:
             return health

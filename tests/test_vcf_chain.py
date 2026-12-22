@@ -34,7 +34,7 @@ from tests.vcf_pipeline_helpers import (
     run_cli_in_process,
 )
 from wgsextract_cli.commands.annotate import chain as chain_mod
-from wgsextract_cli.commands.ref.needs import check_command
+from wgsextract_cli.commands.tools.needs import check_command
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock

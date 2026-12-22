@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { Database, Folder } from "@lucide/svelte";
+  import ActionMenu from "../components/ActionMenu.svelte";
   import StateSpinner from "../components/StateSpinner.svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import WgseIcon from "../icons/WgseIcon.svelte";
@@ -34,6 +35,7 @@
     actions?: Snippet;
   } = $props();
 
+  let dataPathsOpen = $state(false);
   const { remote } = desktopLocation();
   const folderLabel = $derived(section === "genomes" ? t.genomeRoot : t.dataRoot);
   const folderPath = $derived(
@@ -60,7 +62,29 @@
   </div>
   {#if actions && !demo}
     <div class="refresh-slot">
-      <div class="ref-actions">{@render actions()}</div>
+      <div class="ref-actions">
+        {@render actions()}
+        {#if section === "data"}
+          <ActionMenu label={t.view}>
+            {#snippet children(close: () => void)}
+              <a role="menuitem" href="/next/references/examples">{t.examplesLink}</a>
+              {#if folderPath && !remote()}
+                <a role="menuitem" href="/next/settings">{t.chooseFolder}</a>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    dataPathsOpen = !dataPathsOpen;
+                  }}
+                >
+                  {t.showPaths}
+                </button>
+              {/if}
+            {/snippet}
+          </ActionMenu>
+        {/if}
+      </div>
       {#if section !== "examples"}
         <div class="refresh-status" role="status" aria-live="polite">
           {#if loading && inventory}
@@ -74,7 +98,7 @@
 </div>
 
 {#if !demo && section !== "examples" && inventory}
-  {#if folderPath && !remote()}
+  {#if folderPath && !remote() && section !== "data"}
     <div class="folder-strip" aria-label={t.locations}>
       <a class="ui-button" data-size="small" href="/next/settings">
         <Folder size={16} aria-hidden="true" />
@@ -96,6 +120,15 @@
         </dl>
       </details>
     </div>
+  {/if}
+
+  {#if section === "data" && dataPathsOpen && folderPath && !remote()}
+    <dl class="folder-paths-list data-paths">
+      <div>
+        <dt>{folderLabel}</dt>
+        <dd><code>{folderPath}</code></dd>
+      </div>
+    </dl>
   {/if}
 
   {#if folderStatus}<p role="status">{folderStatus}</p>{/if}
@@ -198,6 +231,9 @@
   .folder-paths-list code {
     font-size: var(--fs-xs);
     color: var(--c-text-2);
+  }
+  .data-paths {
+    margin-block-end: var(--sp-3);
   }
   .folder-notice {
     padding: 12px 14px;

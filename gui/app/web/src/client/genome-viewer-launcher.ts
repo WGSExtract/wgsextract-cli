@@ -1,5 +1,5 @@
 import type { Labels } from "../../../shared/types.js";
-import type { LibraryViewerResult, RsidLookupResult } from "./genome-viewer-library.js";
+import type { AddLibraryTrackResult, LibraryTracksResponse, LibraryViewerResult, RsidLookupResult } from "./genome-viewer-library.js";
 import { api } from "./api.js";
 import { isViewerBuild } from "../../../shared/viewer-rows.js";
 import { postViewerRemote, type RemoteViewerResult } from "./genome-viewer-remote.js";
@@ -158,6 +158,34 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
                 body: { id: event.data.id, rsid: event.data.rsid },
             })
                 .catch((): RsidLookupResult => ({ problem: "rsidIndexInvalid" }))
+                .then(send);
+        }
+        if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "genomeViewerListLibraryTracks"
+            && typeof event.data.requestID === "string") {
+            const send = (result: LibraryTracksResponse) => {
+                if (!closed) frame.contentWindow?.postMessage({ type: "genomeViewerLibraryTracks", requestID: event.data.requestID, result }, location.origin);
+            };
+            void api<LibraryTracksResponse>("/api/viewer/library-tracks", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: {},
+            })
+                .catch((): LibraryTracksResponse => ({ groups: [] }))
+                .then(send);
+        }
+        if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "genomeViewerAddTrack"
+            && typeof event.data.requestID === "string" && typeof event.data.id === "string" && typeof event.data.path === "string") {
+            const send = (result: AddLibraryTrackResult) => {
+                if (!closed) frame.contentWindow?.postMessage({ type: "genomeViewerTrackAdded", requestID: event.data.requestID, result }, location.origin);
+            };
+            if (!sessions.has(event.data.id)) {
+                send({ problem: "libraryUnavailable" });
+                return;
+            }
+            void api<AddLibraryTrackResult>("/api/viewer/add-track", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: { id: event.data.id, path: event.data.path },
+            })
+                .catch((): AddLibraryTrackResult => ({ problem: "loadFailed" }))
                 .then(send);
         }
         if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "genomeViewerInstallResource"

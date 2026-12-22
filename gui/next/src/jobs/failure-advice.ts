@@ -32,6 +32,12 @@ const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
 };
 
 export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: FailureAdvice) {
+  if (
+    diagnostic?.message ===
+    "This file or its sorted copy is larger than 3 MiB. The sorted copy can't be checked for changes, so it isn't counted as covering this file."
+  ) {
+    return { title: message("next.jobs.failure.sortedCopyTooLarge") };
+  }
   const code = diagnostic?.code;
   if (code === "estimated_disk_shortfall") {
     return { title: message("next.jobs.failure.diskEstimate"), help: message("next.jobs.failure.diskHelp") };

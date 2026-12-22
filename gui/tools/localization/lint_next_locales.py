@@ -10,7 +10,8 @@ from pathlib import Path
 
 GUI = Path(__file__).resolve().parents[2]
 LOCALES = ("en", "de", "fr", "pt-BR")
-REFERENCE = re.compile(r"""["'](next\.[\w.-]+)["']""")
+# A literal ending in "." is a key prefix (for example in routes/learn/site-islands.ts), not a key.
+REFERENCE = re.compile(r"""["'](next\.[\w.-]*[\w-])["']""")
 PLACEHOLDER = re.compile(r"%\{(\w+)\}")
 MESSAGE_WITHOUT_VALUES = re.compile(
     r"""(?<![\w.])message\(\s*(["'`])(next\.[\w.-]+)\1\s*,?\s*\)"""

@@ -249,7 +249,8 @@ export function referenceIndexes(row?: LocalGenome) {
 }
 
 export function referenceBuild(row?: CatalogGenome) {
-  const build = row?.build;
+  const reported = row?.build;
+  const build = reported === "GRCh37" ? "hg19" : reported === "GRCh38" ? "hg38" : reported;
   return build ? (t.buildLabel[build] ?? build) : "";
 }
 

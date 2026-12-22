@@ -53,6 +53,25 @@ test("#1166: the gene page reads the CLI document and filters by the CLI's own t
     assert.equal(exonNumbers(doc.transcripts.items[0]).get("43124017-43125483"), 1);
     assert.throws(() => geneDocument({ ...page, schema: "wgsextract.lookup/1" }), GeneDocumentError);
     assert.throws(() => geneDocument({ ...page, gene: { ...page.gene, start: "43044295" } }), GeneDocumentError);
+    const haploidDoc = geneDocument({
+        ...page,
+        coverage: {
+            status: "ok", threshold: 5, ploidy: "haploid",
+            gene: { mean: 23, min: 6, callable_fraction: 1 }, bins: [], exons: [],
+        },
+    });
+    assert.equal(haploidDoc.coverage.ploidy, "haploid");
+    assert.equal(haploidDoc.coverage.threshold, 5);
+    const mixedDoc = geneDocument({
+        ...page,
+        coverage: {
+            status: "ok", threshold: 10, ploidy: "mixed", haploid_threshold: 5,
+            gene: { mean: 6, min: 6, callable_fraction: 0.5433 }, bins: [], exons: [],
+        },
+    });
+    assert.equal(mixedDoc.coverage.ploidy, "mixed");
+    assert.equal(mixedDoc.coverage.threshold, 10);
+    assert.equal(mixedDoc.coverage.haploidThreshold, 5);
 });
 
 async function context(t, cli) {

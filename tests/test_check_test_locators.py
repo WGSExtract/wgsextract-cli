@@ -400,14 +400,20 @@ def test_token_matches_scans_repeated_comparisons_once() -> None:
 
 
 @pytest.mark.parametrize(
-    "path",
-    ["gui/next/tests/jobs.browser.mjs", "gui/resources/BuiltinStrings/strings.en.toml"],
+    ("path", "expected"),
+    [
+        ("gui/next/tests/jobs.browser.mjs", {"docs"}),
+        # The Learn site also renders the English catalogue (#2871).
+        ("gui/resources/BuiltinStrings/strings.en.toml", {"docs", "site"}),
+    ],
 )
-def test_2452_gui_locator_guard_runs_in_required_docs_lane(path: str) -> None:
+def test_2452_gui_locator_guard_runs_in_required_docs_lane(
+    path: str, expected: set[str]
+) -> None:
     guard = "tests/test_check_test_locators.py"
     assert guard in select_tests([path])
     assert guard in docs_test_targets([path])
-    assert {area for area, enabled in routes([path]).items() if enabled} == {"docs"}
+    assert {area for area, enabled in routes([path]).items() if enabled} == expected
 
 
 def test_2452_locator_guard_script_change_runs_in_ci_policy() -> None:

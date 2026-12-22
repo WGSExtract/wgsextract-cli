@@ -52,8 +52,12 @@
 </script>
 
 {#if demo}
-  <h1>{route === "setup" ? t.setup : text.settings}</h1>
-  <p>{t.demo}</p>
+  <div class="heading">
+    <div>
+      <h1>{route === "setup" ? t.setup : text.settings}</h1>
+      <p>{t.demo}</p>
+    </div>
+  </div>
   {#if route === "settings"}
     <section class="utility-section">
       <h2>{t.display}</h2>

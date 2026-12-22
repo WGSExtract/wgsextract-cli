@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { launchBrowser, slugFor } from "./browser.mjs";
+import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
 
 const aliceId = "a".repeat(32);
@@ -195,7 +196,7 @@ test(
     await page.getByRole("heading", { name: "Alice Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // Trigger edit -> 409 library_changed -> click "Refresh library" (invokes App.svelte refreshLibrary()).
-    await page.getByRole("button", { name: "Rename, notes, remove", exact: true }).click();
+    await choosePersonAction(page, "Edit name and details…");
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Note").fill("Edited note");
     await dialog.getByRole("button", { name: "Done", exact: true }).click();

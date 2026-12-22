@@ -22,7 +22,7 @@
     person?: Person;
     manage?: LibraryManage;
     onManageError?: (message: string) => void;
-    review: (files: GenomeFile[]) => void;
+    review?: (files: GenomeFile[]) => void;
     unlist: (file: GenomeFile) => void;
     toggleOrigin?: (file: GenomeFile) => void;
     moveFile?: (file: GenomeFile) => void;
@@ -35,7 +35,9 @@
 {#if person && manage}
   <FileMetadataMenu {person} {files} {manage} {onDone} onError={onManageError} />
 {/if}
-{#if fixes.length}<button type="button" onclick={() => onAct(() => review(fixes))}>{text.reviewFix}</button>{/if}
+{#if review && fixes.length}<button type="button" onclick={() => onAct(() => review?.(fixes))}>
+    {text.reviewFix}
+  </button>{/if}
 {#each files as file (file.id)}
   {#if toggleOrigin && !(person && manage)}
     {@const originLabel = isGeneratedFile(file)

@@ -122,6 +122,86 @@ const pgsOp = {
 };
 
 test(
+  "task source picker search renders one field in light and dark themes at desktop and narrow widths",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.route(`${url}/v1/library*`, (route) => route.fulfill({ json: fixtureLibrary }));
+    await page.goto(`${url}/next/task/haplogroups/${slugFor("byron-1")}/${slugFor("byron-cram")}`);
+    await page.getByRole("button", { name: "Change person or file…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose a person and file" });
+    const search = dialog.getByRole("searchbox", {
+      name: "Filter by person, file name, format or reference build",
+    });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await search.focus();
+        const styles = await search.evaluate((input) => {
+          const box = input.parentElement;
+          const field = input.ownerDocument.defaultView.getComputedStyle(input);
+          const wrapper = input.ownerDocument.defaultView.getComputedStyle(box);
+          const icon = box.querySelector("svg").getBoundingClientRect();
+          const bounds = box.getBoundingClientRect();
+          return {
+            inputBorder: field.borderTopWidth,
+            fontSize: Number.parseFloat(field.fontSize),
+            inputBackground: field.backgroundColor,
+            inputOutline: field.outlineStyle,
+            inputShadow: field.boxShadow,
+            wrapperBorder: wrapper.borderTopWidth,
+            wrapperBackground: wrapper.backgroundColor,
+            wrapperOutline: wrapper.outlineStyle,
+            wrapperOutlineWidth: wrapper.outlineWidth,
+            overflow: box.scrollWidth > box.clientWidth,
+            iconInside: icon.left >= bounds.left && icon.right <= bounds.right,
+          };
+        });
+        if (width === 390)
+          assert.ok(
+            styles.fontSize >= 16,
+            `${theme}/${width}: search font keeps the 16px touch minimum (got ${styles.fontSize}px)`
+          );
+        assert.equal(styles.inputBorder, "0px", `${theme}/${width}: no inner border`);
+        assert.equal(styles.inputBackground, "rgba(0, 0, 0, 0)");
+        assert.equal(styles.inputOutline, "none", "Only the wrapper draws the focus indicator");
+        assert.equal(styles.inputShadow, "none");
+        assert.equal(styles.wrapperBorder, "1px");
+        assert.notEqual(styles.wrapperBackground, "rgba(0, 0, 0, 0)");
+        assert.equal(styles.wrapperOutline, "solid");
+        assert.equal(styles.wrapperOutlineWidth, "2px");
+        assert.equal(styles.overflow, false);
+        assert.equal(styles.iconInside, true);
+        // #2907 C3: no matches retains one accessible clear action and restores search focus.
+        await search.fill("no-such-source");
+        await dialog.getByText("No people or files match that search.", { exact: true }).waitFor();
+        const clear = dialog.getByRole("button", { name: "Clear search", exact: true });
+        assert.equal(await clear.count(), 1);
+        assert.equal(await clear.isVisible(), true);
+        // #2907 C3: the native X is not a second clear target at the input's trailing edge.
+        const inputBox = await search.boundingBox();
+        assert.ok(inputBox);
+        await search.click({ position: { x: inputBox.width - 8, y: inputBox.height / 2 } });
+        assert.equal(await search.inputValue(), "no-such-source");
+        await clear.click();
+        assert.equal(await search.inputValue(), "");
+        assert.equal(await search.evaluate((el) => document.activeElement === el), true);
+        await dialog.getByRole("heading").first().click();
+        assert.equal(
+          await search.evaluate(
+            (input) => input.ownerDocument.defaultView.getComputedStyle(input.parentElement).outlineStyle
+          ),
+          "none"
+        );
+      }
+    }
+  }
+);
+
+test(
   "task library source picker selects people, switches cleanly, and persists unassigned switches across reload",
   { timeout: 45_000 },
   async (t) => {

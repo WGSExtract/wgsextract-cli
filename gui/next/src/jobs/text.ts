@@ -225,9 +225,6 @@ export const jobsText = {
   get viewLog() {
     return message("next.jobs.viewLog");
   },
-  get hideLog() {
-    return message("next.jobs.hideLog");
-  },
   get logCopied() {
     return message("next.jobs.logCopied");
   },
@@ -385,9 +382,6 @@ export const jobsText = {
   },
   get pathIssue() {
     return message("next.jobs.pathIssue");
-  },
-  get previousJob() {
-    return message("next.jobs.previousJob");
   },
   get unknownDiagnostic() {
     return message("next.jobs.unknownDiagnostic");

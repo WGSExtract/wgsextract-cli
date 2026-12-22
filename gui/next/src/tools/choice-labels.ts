@@ -5,6 +5,8 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   // Sequencing platforms
   illumina: "next.data.recipe.illumina",
   ILLUMINA: "next.data.recipe.illumina",
+  illumina8: "next.data.choice.illumina8",
+  rta3: "next.data.choice.rta3",
   dnbseq: "next.data.recipe.dnbseq",
   DNBSEQ: "next.data.recipe.dnbseq",
   ultima: "next.data.recipe.ultima",

@@ -32,5 +32,8 @@ These rules apply to the CLI, Python API, server and both desktop views.
    output folder** action. Link results to the original files in the Library
    even when the files are stored elsewhere.
 
+Compressed primary inputs use the same rules, including FASTQ files ending in
+`.gz`, `.bgz` or `.bgzf`.
+
 Commands that do not process a primary lab file retain their documented
 locations. Use the shared resolver; do not calculate a default in the app.

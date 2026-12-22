@@ -23,6 +23,8 @@ from tests.microarray_template_cache import (
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
+from wgsextract_cli.core.microarray.raw_compare import compare_raw_files
+from wgsextract_cli.core.microarray.raw_info import analyze_raw_file, quick_raw_sex
 from wgsextract_cli.core.microarray.templates import (
     _PACKAGED_TEMPLATES,
     template_resource_paths,
@@ -897,6 +899,52 @@ def test_decode_ref_bases_rejects_malformed_payloads():
     for bad in malformed:
         with pytest.raises(WGSExtractError):
             decode_ref_bases(bad, "hg19")
+
+
+@pytest.mark.parametrize(
+    ("x_calls", "x_hets", "y_probes", "y_calls", "expected"),
+    [
+        pytest.param(100, 23, 100, 10, "Female (XX)", id="cross-hybridizing-y"),
+        pytest.param(100, 0, 100, 98, "Male (XY)", id="male"),
+        pytest.param(100, 23, 100, 98, None, id="heterozygous-x-high-y"),
+        pytest.param(100, 0, 100, 10, None, id="homozygous-x-low-y"),
+        pytest.param(100, 0, 100, 39, "Male (XY)", id="v3-male"),
+        pytest.param(100, 0, 100, 25, None, id="intermediate-y"),
+        pytest.param(100, 23, 100, 15, None, id="too-many-y-calls-for-xx"),
+        pytest.param(100, 7, 100, 0, None, id="intermediate-x"),
+        pytest.param(100, 0, 20, 9, None, id="too-few-y-calls"),
+        pytest.param(100, 23, 0, 0, "Female (XX)", id="no-y-probes"),
+        pytest.param(100, 0, 0, 0, None, id="homozygous-x-no-y-probes"),
+        pytest.param(100, 10, 2, 0, "Female (XX)", id="too-few-y-probes"),
+        pytest.param(100, 23, 9, 9, "Female (XX)", id="sparse-y-all-called"),
+        pytest.param(20, 5, 100, 10, None, id="too-few-x-calls"),
+    ],
+)
+def test_microarray_sex_from_nonpar_x_and_y_call_rate(
+    tmp_path: Path,
+    x_calls: int,
+    x_hets: int,
+    y_probes: int,
+    y_calls: int,
+    expected: str | None,
+) -> None:
+    raw = tmp_path / "microarray.txt"
+    rows = [
+        "# reference human assembly build 37",
+        "# rsid\tchromosome\tposition\tgenotype",
+        *(
+            f"rsx{i}\tX\t{3_000_000 + i}\t{'AG' if i < x_hets else 'AA'}"
+            for i in range(x_calls)
+        ),
+        *(
+            f"rsy{i}\tY\t{3_000_000 + i}\t{'A' if i < y_calls else '--'}"
+            for i in range(y_probes)
+        ),
+    ]
+    raw.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    assert quick_raw_sex(raw) == expected
+    assert analyze_raw_file(raw).inferred_sex == expected
+    assert compare_raw_files(raw, raw).file1.inferred_sex == expected
 
 
 def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached_cli):

@@ -348,7 +348,7 @@
   background: var(--c-surface);
   box-shadow: var(--shadow-2);
 }
-.file-overflow-menu button {
+.file-overflow-menu :is(button, a[role="menuitem"]) {
   padding: 6px 10px;
   min-block-size: calc(var(--v2-h) - 6px);
   border: 0;
@@ -362,7 +362,7 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.file-overflow-menu button:is(:hover, :focus-visible) {
+.file-overflow-menu :is(button, a[role="menuitem"]):is(:hover, :focus-visible) {
   background: var(--c-surface-2);
 }
 .file-overflow-menu button.file-overflow-danger {
@@ -506,7 +506,7 @@
   .file-overflow summary {
     inline-size: var(--touch-target);
   }
-  .file-overflow :is(summary, button) {
+  .file-overflow :is(summary, button, a[role="menuitem"]) {
     min-block-size: var(--touch-target);
   }
   .genome-sheet .person > a {

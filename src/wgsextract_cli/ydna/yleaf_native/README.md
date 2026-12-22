@@ -274,10 +274,10 @@ Sources and their licenses:
   chain files. Native Yleaf never reads them, so `scripts/sync_yleaf.py`
   leaves them out of the packs. Chains an older pack installed are left in
   place and ignored.
-* **theytree.com**: not supported. WGS Extract doesn't fetch or redistribute
-  it, because it has no known export or license
-  ([#584](https://github.com/WGSExtract/wgsextract-cli/issues/584)). A tree
-  file you obtained yourself can be registered like any other.
+* **TheYtree**: the built-in `theytree` modules (`v0.0.26`, Zenodo DOI
+  `10.5281/zenodo.23127326`) are CC-BY-4.0, downloaded at run time and pinned
+  by SHA-256. For a newer snapshot, convert it with
+  `scripts/build_theytree_tree.py y` and register it as a custom tree.
 
 ### Refreshing the YFull tree
 

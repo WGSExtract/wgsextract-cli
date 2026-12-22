@@ -14,7 +14,7 @@ from wgsextract_cli.api._specs.inspect import (
 )
 from wgsextract_cli.commands.inspect.fastq import run_fastq_info
 from wgsextract_cli.commands.inspect.runner import run_info
-from wgsextract_cli.commands.vcf.info import run_vcf_info
+from wgsextract_cli.commands.inspect.vcf import run_vcf_info
 from wgsextract_cli.core.input_kinds import detect_input_kind, input_kind
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import UsageError

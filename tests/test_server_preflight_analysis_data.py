@@ -138,8 +138,6 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
         assert not list(library.iterdir())
         tree = haplogrep_trees.DEFAULT_TREE.split("@", 1)[0]
         source = haplogrep_trees.MANIFEST["trees"][tree]["url"]
-        # Every run also needs the YFull tree, sized by its pin when not cached.
-        yfull = haplogrep_trees.MANIFEST["trees"]["yfull-mtree-rcrs"]["size"]
         (library / CACHE_FILE).write_text(
             json.dumps({source: {"bytes": 9182, "fetched_at": time.time()}}),
             encoding="utf-8",
@@ -154,8 +152,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
         )
         assert status == 200 and not body["ready"]
         assert (
-            body["download_bytes"] == 9182 + yfull
-            and "download_bytes" not in body["unknown"]
+            body["download_bytes"] == 9182 and "download_bytes" not in body["unknown"]
         )
         assert body["params"]["network"] == "off"
         assert list(library.iterdir()) == [library / CACHE_FILE]
@@ -174,7 +171,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
                 "params": {"input": str(calls), "ref": str(selected)},
             },
         )
-        assert status == 200 and body["download_bytes"] == 14520 + yfull
+        assert status == 200 and body["download_bytes"] == 14520
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
@@ -636,7 +633,6 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
             d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
         )
         assert "mitotree-rcrs@" in missing["message"]
-        assert "yfull-mtree-rcrs@" in missing["message"]
 
         # Review returns audited licence/terms metadata, never just the tree display name.
         for tree_id, expected_substring in (
@@ -673,8 +669,7 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
             },
         )
         assert status == 200
-        assert plan["licences"][0] == "licence: see source"
-        assert "YFullTeam/MTree" in plan["licences"][1]  # called on every run
+        assert plan["licences"] == ["licence: see source"]
 
 
 def _buildless_y_vcf_estimate(
@@ -754,7 +749,7 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
     import argparse
 
     from wgsextract_cli.api._specs.lineage import LineageYParams
-    from wgsextract_cli.commands.ref.status import _yleaf_status
+    from wgsextract_cli.commands.ref.library_status import _yleaf_status
     from wgsextract_cli.core.ref_library.needs import yleaf_need
     from wgsextract_cli.server.preflight_analysis_data import _yleaf_missing
     from wgsextract_cli.ydna.yleaf_native import data, trees

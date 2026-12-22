@@ -153,7 +153,13 @@
     onRawChange={update}
   />
 {:else if presentation.control === "checklist"}
-  <div class="recipe-checklist" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
+  <div
+    class="recipe-checklist"
+    class:inline={presentation.inline}
+    role="group"
+    aria-labelledby={`${id}-label`}
+    aria-describedby={description}
+  >
     {#each choices as item, index (item.value)}
       {@const itemRestriction = choiceRestriction(item.value)}
       {@const isChecked = list.values.includes(item.value)}
@@ -185,7 +191,7 @@
       <details class="other-choices">
         <summary>{presentation.editList}</summary>
         <label for={`${id}-custom`} class="visually-hidden">
-          {message("next.ui.tools.recipeChoice.comma-separated-format-ids")}
+          {presentation.editList}
         </label>
         <input
           id={`${id}-custom`}
@@ -313,6 +319,25 @@
     border: 1px solid var(--c-border);
     border-radius: var(--v2-r);
     overflow: clip;
+  }
+  .recipe-checklist.inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+  .recipe-checklist.inline .choice-item {
+    border-top: 0;
+    border-inline-end: 1px solid var(--c-border);
+  }
+  .recipe-checklist.inline .choice-item:last-child {
+    border-inline-end: 0;
+  }
+  .recipe-checklist.inline label {
+    padding: 8px 12px;
+    white-space: nowrap;
+  }
+  .recipe-checklist.inline .other-choices {
+    flex: 1 0 100%;
   }
   .recipe-checklist label {
     display: flex;

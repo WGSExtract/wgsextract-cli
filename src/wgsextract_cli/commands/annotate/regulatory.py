@@ -5,7 +5,7 @@ from io import TextIOWrapper
 from pathlib import Path
 
 from wgsextract_cli.api._specs.annotate import AnnotateRegulatoryParams
-from wgsextract_cli.commands.vcf.annotation_helpers import (
+from wgsextract_cli.commands.annotate.annotation_helpers import (
     annotation_context,
     record_annotated,
 )

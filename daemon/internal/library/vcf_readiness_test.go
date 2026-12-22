@@ -391,8 +391,7 @@ func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
 	write("orphan.vcf", []byte(simpleVCF))
 	write("orphan.vcf.gz.tbi", []byte("idx"))
 	write("orphan_sorted.vcf.gz.csi", []byte("idx"))
-	// A matching, indexed sorted sibling is not confirmed as a copy: only the byte-verified
-	// compressed copy covers a source.
+	// A matching, indexed sorted sibling without a recorded sort is not a confirmed copy.
 	write("matching.vcf", []byte(simpleVCF))
 	write("matching.vcf.gz", makeBGZFBlock([]byte(otherVCF), true))
 	write("matching_sorted.vcf.gz", makeBGZFBlock([]byte(simpleVCF), true))

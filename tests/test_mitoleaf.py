@@ -19,7 +19,7 @@ from wgsextract_cli.api.data import (
     DataRemoveParams,
     DataStatusParams,
 )
-from wgsextract_cli.commands.ref.status import _mitoleaf_status
+from wgsextract_cli.commands.ref.library_status import _mitoleaf_status
 from wgsextract_cli.core import mitoleaf
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.execution_context import bound

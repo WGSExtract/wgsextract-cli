@@ -14,58 +14,20 @@ import os
 import posixpath
 import re
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.site_layout import REPO as GITHUB_URL  # noqa: E402
+from scripts.site_layout import doc_page  # noqa: E402
+from scripts.site_links import published_link  # noqa: E402
+
 DEFAULT_OUTPUT_DIR = ROOT / "site"
-BASE_URL = "https://wgse.bio/wgsextract-cli"
-GITHUB_URL = "https://github.com/WGSExtract/wgsextract-cli"
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"})
-
-CLI_NAV = (
-    ("index.html", "Home"),
-    ("install.html", "Install CLI"),
-    ("gui.html", "GUI"),
-    ("cli.html", "CLI"),
-    ("workflows.html", "Workflows"),
-    ("wgs-guide.html", "WGS guide"),
-    ("reference.html", "Reference"),
-    ("docs/index.html", "Docs"),
-    ("app/mockups/preview/v2/index.html", "UI mockups"),
-)
-APP_NAV = (
-    ("index.html", "Home"),
-    ("architecture.html", "GUI Architecture"),
-    ("wgsextract.html", "WGSExtract"),
-    ("docs.html", "Docs"),
-    ("../index.html", "WGSExtract CLI"),
-    ("whats-different.html", "What's Different"),
-    ("mockups/preview/v2/index.html", "UI mockups"),
-)
-
-DOC_EXTRA_CSS = """
-.doc-breadcrumb { font-size: 0.9rem; color: var(--muted, #8a97a8); margin-bottom: 1rem; }
-.doc-breadcrumb a { color: inherit; text-decoration: none; }
-.doc-breadcrumb a:hover { text-decoration: underline; }
-.doc-article { padding: 2.2rem 0 3.5rem; }
-.doc-article h1 { font-size: clamp(1.85rem, 3vw, 2.5rem); margin: 0 0 1.25rem; line-height: 1.2; }
-.doc-article h2 { margin-top: 2.25rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--border, rgba(255,255,255,0.12)); }
-.doc-article h3 { margin-top: 1.6rem; }
-.doc-article h4, .doc-article h5, .doc-article h6 { margin-top: 1.25rem; }
-.doc-article p, .doc-article li { line-height: 1.65; }
-.doc-article ul, .doc-article ol { padding-left: 1.5rem; margin: 0.75rem 0 1rem; }
-.doc-article li + li { margin-top: 0.35rem; }
-.doc-article blockquote { margin: 1.1rem 0; padding: 0.85rem 1.15rem; border-left: 3px solid var(--accent, #38bdf8); background: rgba(127, 150, 180, 0.08); border-radius: 0 8px 8px 0; }
-.doc-article blockquote > :first-child { margin-top: 0; }
-.doc-article blockquote > :last-child { margin-bottom: 0; }
-.doc-article pre { overflow-x: auto; padding: 1rem 1.15rem; border-radius: 10px; }
-.doc-article img { max-width: 100%; height: auto; border-radius: 10px; margin: 1rem 0; }
-.doc-article hr { border: 0; border-top: 1px solid var(--border, rgba(255,255,255,0.12)); margin: 2rem 0; }
-.doc-article .table-wrap { overflow-x: auto; margin: 1.1rem 0; }
-.doc-article .heading-anchor { opacity: 0; margin-left: 0.4rem; text-decoration: none; font-weight: 400; font-size: 0.85em; }
-.doc-article h2:hover .heading-anchor, .doc-article h3:hover .heading-anchor, .doc-article h4:hover .heading-anchor { opacity: 0.65; }
-""".strip()
 
 
 @dataclass(frozen=True)
@@ -232,6 +194,12 @@ class DocMarkdownRenderer:
                 code_html = html.escape("\n".join(code_lines))
                 out.append(f"<pre><code{lang_attr}>{code_html}</code></pre>")
                 continue
+            # Some shipped doc links use a stable explicit anchor above a heading.
+            if re.fullmatch(r'<a id="[a-zA-Z0-9_-]+"></a>', stripped):
+                flush()
+                out.append(stripped)
+                idx += 1
+                continue
             heading = re.match(r"^(#{1,6})\s+(.+?)\s*#*$", stripped)
             if heading:
                 flush()
@@ -388,6 +356,8 @@ class DocMarkdownRenderer:
         if not href or href.startswith(("#", "mailto:")):
             return href, False
         if re.match(r"^https?://", href, re.IGNORECASE):
+            if local := published_link(href, self.entry.out_rel.as_posix()):
+                return local, False
             return href, True
         path_part, hash_sep, fragment = href.partition("#")
         suffix = f"#{fragment}" if hash_sep else ""
@@ -430,7 +400,9 @@ class DocMarkdownRenderer:
 
         def repl_image(match: re.Match[str]) -> str:
             alt = escape_attr(match.group(1))
-            src, _ = self.resolve_href(match.group(2))
+            src, external = self.resolve_href(match.group(2))
+            if external:
+                return stash(alt)
             return stash(f'<img src="{escape_attr(src)}" alt="{alt}" />')
 
         text = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", repl_image, text)
@@ -471,93 +443,21 @@ class DocMarkdownRenderer:
         return text
 
 
-def rel_from(out_rel: PurePosixPath, target_rel: str) -> str:
-    return posixpath.relpath(target_rel, out_rel.parent.as_posix())
-
-
-def render_doc_page(
-    entry: DocEntry,
-    body_html: str,
-    title: str,
-) -> str:
-    is_app = entry.section == "app"
-    site_prefix = "app" if is_app else ""
-    nav_items = APP_NAV if is_app else CLI_NAV
-    brand_name = "WGS Extract GUI" if is_app else "WGS Extract CLI"
-    brand_href = rel_from(entry.out_rel, "app/index.html" if is_app else "index.html")
-    css_href = rel_from(
-        entry.out_rel, "app/assets/site.css" if is_app else "assets/site.css"
-    )
-    canonical = f"{BASE_URL}/{entry.out_rel.as_posix()}"
-    source_url = f"{GITHUB_URL}/blob/main/{entry.repo_rel.as_posix()}"
-
-    nav_links: list[str] = []
-    for href, label in nav_items:
-        target = posixpath.normpath(f"{site_prefix}/{href}") if site_prefix else href
-        link_href = rel_from(entry.out_rel, target)
-        active = ' class="active"' if label == "Docs" else ""
-        nav_links.append(
-            f'<a{active} href="{escape_attr(link_href)}">{html.escape(label)}</a>'
-        )
-    nav_links.append(
-        f'<a href="{GITHUB_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>'
-    )
-
-    if is_app:
-        is_dev = entry.out_rel.parts[:2] == ("app", "devdocs")
-        index_target = "app/devdocs/index.html" if is_dev else "app/docs/index.html"
-        index_label = "Developer Docs" if is_dev else "User Docs"
-    else:
-        index_target = "docs/index.html"
-        index_label = "CLI Docs"
-    index_href = rel_from(entry.out_rel, index_target)
-    breadcrumb = (
-        f'<nav class="doc-breadcrumb" aria-label="Breadcrumb">'
-        f'<a href="{escape_attr(brand_href)}">{html.escape(brand_name)}</a>'
-        f' / <a href="{escape_attr(index_href)}">{html.escape(index_label)}</a>'
-        f" / <span>{html.escape(title)}</span></nav>"
-    )
-
-    return "\n".join(
-        [
-            "<!doctype html>",
-            '<html lang="en">',
-            "  <head>",
-            '    <meta charset="utf-8" />',
-            '    <meta name="viewport" content="width=device-width, initial-scale=1" />',
-            f"    <title>{html.escape(title)} | {html.escape(brand_name)}</title>",
-            f'    <link rel="canonical" href="{escape_attr(canonical)}" />',
-            f'    <link rel="stylesheet" href="{escape_attr(css_href)}" />',
-            f"    <style>{DOC_EXTRA_CSS}</style>",
-            "  </head>",
-            "  <body>",
-            '    <nav class="nav" aria-label="Primary navigation">',
-            '      <div class="wrap nav-inner">',
-            f'        <a class="brand" href="{escape_attr(brand_href)}">'
-            '<span class="brand-mark" aria-hidden="true"></span>'
-            f"<span>{html.escape(brand_name)}</span></a>",
-            f'        <div class="nav-links">{"".join(nav_links)}</div>',
-            "      </div>",
-            "    </nav>",
-            '    <main class="doc-article">',
-            '      <div class="wrap">',
-            f"        {breadcrumb}",
-            body_html,
-            "      </div>",
-            "    </main>",
-            '    <footer class="footer">',
-            '      <div class="wrap">',
-            f"        <div><strong>{html.escape(brand_name)}</strong>"
-            f"<p>Rendered from <code>{html.escape(entry.repo_rel.as_posix())}</code>.</p></div>",
-            f'        <p><a href="{escape_attr(source_url)}" target="_blank" '
-            'rel="noopener noreferrer">View Markdown source on GitHub</a></p>',
-            "      </div>",
-            "    </footer>",
-            "  </body>",
-            "</html>",
-            "",
-        ]
-    )
+def render_doc_page(entry: DocEntry, body_html: str, title: str) -> str:
+    name = entry.out_rel.as_posix()
+    group = "docs/index.html", "Command-line guides"
+    if name.startswith("app/devdocs/"):
+        group = "app/devdocs/index.html", "Desktop app developer docs"
+    elif entry.section == "app":
+        group = "app/docs/index.html", "Desktop app guide"
+    crumbs = [("docs.html", "Docs")]
+    if name.startswith("docs/release-notes/"):
+        crumbs = [("releases.html", "Releases")]
+    elif name != group[0]:
+        crumbs.append(group)
+    source = html.escape(entry.repo_rel.as_posix())
+    body_html += f'\n<p class="doc-source">From <a href="{GITHUB_URL}/blob/main/{source}">{source}</a></p>'
+    return doc_page(name, title, body_html, crumbs[0][0], crumbs)
 
 
 def escape_attr(value: str) -> str:

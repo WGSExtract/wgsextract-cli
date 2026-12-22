@@ -27,6 +27,7 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.prepared_data import cacheable_tool
+from tests.test_publication_pins import publication_handles as publication_handles
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     cached_lazy_parser,
@@ -1038,6 +1039,192 @@ def test_1231_retries_after_a_backdated_rewrite_during_publication(
 
 
 @needs_htslib
+@pytest.mark.parametrize(
+    "window",
+    [
+        pytest.param(
+            "unlink-recreate",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows may keep pinned names delete-pending"
+            ),
+        ),
+        pytest.param(
+            "windows-recreate",
+            marks=pytest.mark.skipif(os.name != "nt", reason="Windows sharing"),
+        ),
+        "replace",
+    ],
+)
+def test_2937_vcf_index_cleanup_preserves_other_writer(
+    rewritten_vcf, monkeypatch, publication_handles, window
+):
+    """Observe the pins at cleanup, then really unlink and recreate each index."""
+    vcf = rewritten_vcf
+    indexes = {Path(f"{vcf}.{ext}") for ext in ("csi", "tbi")}
+    replace, stat = os.replace, os.stat
+    published, checked, rejected = set(), set(), set()
+    pinned = []
+
+    def publish(src, dst):
+        replace(src, dst)
+        if Path(dst) in indexes:
+            published.add(Path(dst))
+            if published == indexes:
+                os.utime(vcf, ns=(1, 1))
+
+    def check(path, *args, **kwargs):
+        if (
+            isinstance(path, (str, os.PathLike))
+            and (index := Path(path)) in indexes
+            and published == indexes
+            and index not in checked
+        ):
+            checked.add(index)
+            identity = stat(index)
+            pinned.append(
+                any(
+                    not handle.closed
+                    and os.path.samestat(os.fstat(handle.fileno()), identity)
+                    for handle in publication_handles
+                )
+            )
+            try:
+                if window == "replace":
+                    replacement = vcf.parent / "other-index"
+                    replacement.write_bytes(b"other writer")
+                    replace(replacement, index)
+                else:
+                    index.unlink()
+                    index.write_bytes(b"other writer")
+            except OSError as error:
+                assert os.name == "nt"
+                assert isinstance(error, PermissionError) or error.winerror in (32, 33)
+                rejected.add(index)
+        return stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", publish)
+        patch.setattr(os, "stat", check)
+        with pytest.raises(WGSExtractError, match="changed while indexing"):
+            ensure_vcf_indexed(vcf)
+    assert checked == indexes
+    for index in indexes:
+        if index in rejected:
+            assert not index.exists()
+        else:
+            assert index.read_bytes() == b"other writer"
+    assert pinned == [True, True], "keep both index pins through the cleanup decision"
+    assert all(handle.closed for handle in publication_handles)
+    assert not list(vcf.parent.glob(".wgse-*"))
+
+
+@needs_htslib
+@pytest.mark.parametrize("failure", [None, OSError, KeyboardInterrupt])
+@pytest.mark.parametrize("changed", [False, True])
+def test_2937_vcf_index_pins_close_on_every_exit(
+    rewritten_vcf, monkeypatch, publication_handles, failure, changed
+):
+    vcf = rewritten_vcf
+    indexes = {Path(f"{vcf}.{ext}") for ext in ("csi", "tbi")}
+    replace, unlink = os.replace, os.unlink
+    published = []
+
+    def publish(src, dst):
+        if Path(dst) in indexes:
+            if published and failure is not None:
+                raise failure("second publication failed")
+            replace(src, dst)
+            published.append(Path(dst))
+            if changed:
+                os.utime(vcf, ns=(1, 1))
+        else:
+            replace(src, dst)
+
+    def remove(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and Path(path) in published:
+            identity = Path(path).stat()
+            assert not any(
+                not handle.closed
+                and os.path.samestat(os.fstat(handle.fileno()), identity)
+                for handle in publication_handles
+            ), "close the index pin before rollback unlink for Windows"
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", publish)
+    monkeypatch.setattr(os, "unlink", remove)
+    if changed:
+        with pytest.raises(WGSExtractError, match="changed while indexing"):
+            ensure_vcf_indexed(vcf)
+        assert all(not index.exists() for index in published)
+    elif failure is not None:
+        error = WGSExtractError if failure is OSError else failure
+        with pytest.raises(error, match="second publication failed"):
+            ensure_vcf_indexed(vcf)
+    else:
+        ensure_vcf_indexed(vcf)
+        for index in indexes:
+            assert _index_test_query(f"{vcf}##idx##{index}") == "rs50000\n"
+    assert publication_handles
+    assert all(handle.closed for handle in publication_handles)
+    assert not list(vcf.parent.glob(".wgse-*"))
+
+
+@needs_htslib
+@pytest.mark.parametrize("replacement", [False, True])
+def test_2937_vcf_index_identity_comes_from_pin_after_rename(
+    rewritten_vcf, monkeypatch, publication_handles, replacement
+):
+    """A renamed file ID can change; a destination name may already be replaced."""
+    vcf = rewritten_vcf
+    indexes = {Path(f"{vcf}.{ext}") for ext in ("csi", "tbi")}
+    replace, stat, fstat = os.replace, os.stat, os.fstat
+    renamed, replaced = [], set()
+
+    def renumber(info):
+        if any(os.path.samestat(info, identity) for identity in renamed):
+            fields = list(info)
+            fields[1] += 1000000  # Simulate a relocated FAT directory-entry ID.
+            return os.stat_result(fields)
+        return info
+
+    def publish(src, dst):
+        identity = stat(src)
+        replace(src, dst)
+        if (index := Path(dst)) in indexes:
+            renamed.append(identity)
+            os.utime(vcf, ns=(1, 1))
+            if replacement:
+                other = vcf.parent / "other-index"
+                other.write_bytes(b"other writer")
+                try:
+                    replace(other, index)
+                except OSError as error:
+                    assert os.name == "nt"
+                    assert isinstance(error, PermissionError) or error.winerror in (
+                        32,
+                        33,
+                    )
+                else:
+                    replaced.add(index)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", publish)
+        patch.setattr(os, "stat", lambda *a, **kw: renumber(stat(*a, **kw)))
+        patch.setattr(os, "fstat", lambda fd: renumber(fstat(fd)))
+        with pytest.raises(WGSExtractError, match="changed while indexing"):
+            ensure_vcf_indexed(vcf)
+    assert len(renamed) == 2
+    for index in indexes:
+        if index in replaced:
+            assert index.read_bytes() == b"other writer"
+        else:
+            assert not index.exists()
+    assert publication_handles
+    assert all(handle.closed for handle in publication_handles)
+    assert not list(vcf.parent.glob(".wgse-*"))
+
+
+@needs_htslib
 def test_1231_refresh_does_not_overwrite_a_siblings_short_index(rewritten_vcf):
     vcf = rewritten_vcf
     Path(f"{vcf}.csi").unlink()
@@ -1086,6 +1273,101 @@ def test_issue_1243_upper_case_vcf_refreshes_its_own_short_index(tmp_path):
     ensure_vcf_indexed(vcf)
 
     assert _index_test_query(str(vcf)) == "rs50000\n"
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "mode",
+    [
+        0o600,
+        pytest.param(
+            0o200,
+            marks=pytest.mark.skipif(
+                os.name == "nt" or getattr(os, "geteuid", lambda: -1)() == 0,
+                reason="Unreadable POSIX modes require an unprivileged user, not root",
+            ),
+        ),
+        pytest.param(
+            0o000,
+            marks=pytest.mark.skipif(
+                os.name == "nt" or getattr(os, "geteuid", lambda: -1)() == 0,
+                reason="Unreadable POSIX modes require an unprivileged user, not root",
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("outcome", ["success", "rollback", "other-writer"])
+def test_2937_refresh_pins_before_restricting_index_permissions(
+    rewritten_vcf, monkeypatch, publication_handles, mode, outcome
+):
+    vcf = rewritten_vcf
+    indexes = {Path(f"{vcf}.{ext}") for ext in ("csi", "tbi")}
+    for index in indexes:
+        index.chmod(mode)
+    expected_modes = {index: stat.S_IMODE(index.stat().st_mode) for index in indexes}
+    replace, unlink = os.replace, os.unlink
+    published = set()
+    replacements = set()
+
+    def publish(src, dst):
+        replace(src, dst)
+        if (index := Path(dst)) not in indexes:
+            return
+        published.add(index)
+        identity = index.stat()
+        assert stat.S_IMODE(identity.st_mode) == expected_modes[index]
+        handles = [
+            handle
+            for handle in publication_handles
+            if not handle.closed
+            and os.path.samestat(os.fstat(handle.fileno()), identity)
+        ]
+        assert len(handles) == 1, "keep the published index pinned despite chmod"
+        assert handles[0].read(1), "the pin must remain readable after chmod"
+        if outcome == "other-writer":
+            other = vcf.parent / "other-index"
+            other.write_bytes(b"other writer")
+            try:
+                replace(other, index)
+            except OSError as error:
+                assert os.name == "nt"
+                assert isinstance(error, PermissionError) or error.winerror in (32, 33)
+            else:
+                replacements.add(index)
+        if outcome != "success":
+            os.utime(vcf, ns=(1, 1))
+
+    def remove(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and Path(path) in published:
+            identity = Path(path).stat()
+            assert not any(
+                not handle.closed
+                and os.path.samestat(os.fstat(handle.fileno()), identity)
+                for handle in publication_handles
+            ), "close the pin before rollback unlink, including on Windows"
+        unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", publish)
+        patch.setattr(os, "unlink", remove)
+        if outcome == "success":
+            ensure_vcf_indexed(vcf)
+        else:
+            with pytest.raises(WGSExtractError, match="changed while indexing"):
+                ensure_vcf_indexed(vcf)
+    assert published == indexes
+    assert publication_handles
+    assert all(handle.closed for handle in publication_handles)
+    for index in indexes:
+        if outcome == "success":
+            assert stat.S_IMODE(index.stat().st_mode) == expected_modes[index]
+            index.chmod(0o600)
+            assert _index_test_query(f"{vcf}##idx##{index}") == "rs50000\n"
+        elif index in replacements:
+            assert index.read_bytes() == b"other writer"
+        else:
+            assert not index.exists()
+    assert not list(vcf.parent.glob(".wgse-*"))
 
 
 @needs_htslib

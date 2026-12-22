@@ -22,7 +22,7 @@ from tests.vcf_annotation_helpers import (
 )
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf.matching import normalized_inputs
+from wgsextract_cli.commands.annotate.matching import normalized_inputs
 from wgsextract_cli.core.utils import UsageError
 
 pytestmark = [
@@ -1035,7 +1035,7 @@ def test_2754_nonzero_bounds_probe_without_stdout_fails_instead_of_passing(
     raise an error rather than silently passing the bounds check."""
     import io
 
-    from wgsextract_cli.commands.vcf import resource_ref_check
+    from wgsextract_cli.commands.annotate import resource_ref_check
 
     query = Path(_grch38_snv_sample(tmp_path))
     resource = Path(

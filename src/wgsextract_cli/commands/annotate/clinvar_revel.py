@@ -8,7 +8,7 @@ from wgsextract_cli.api._specs.annotate import (
     AnnotateClinvarParams,
     AnnotateRevelParams,
 )
-from wgsextract_cli.commands.vcf.annotation_helpers import (
+from wgsextract_cli.commands.annotate.annotation_helpers import (
     annotate_vcf,
     annotation_context,
     prepare_tabix_annotation,
@@ -264,7 +264,7 @@ def pathogenic_sites(
     clinvar_vcf: str, include: str, reference: str, work: str
 ) -> Iterator[tuple[str, int, int]]:
     """The ClinVar records ``include`` selects, as (contig, start, end)."""
-    from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
+    from wgsextract_cli.commands.annotate.matching import normalized_clinvar_resource
 
     yield from _read_pathogenic_sites(
         normalized_clinvar_resource(clinvar_vcf, reference, work), include

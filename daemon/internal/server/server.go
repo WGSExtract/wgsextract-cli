@@ -110,9 +110,10 @@ type Config struct {
 	AppSupportDir string
 	// AppSettingsFilePath is the optional JSON file storing UI preference and network settings.
 	AppSettingsFilePath string
-	// AppVersion and CLIVersion are optional version strings reported by /api/next/settings.
-	AppVersion string
-	CLIVersion string
+	// Component versions are optional local metadata reported by /api/next/settings.
+	AppVersion    string
+	CLIVersion    string
+	DaemonVersion string
 	// OpenerLauncher overrides OS process launching for detached open/reveal routes (useful in tests).
 	OpenerLauncher opener.LaunchFunc
 	// EffectiveNetworkMode optionally overrides the effective network mode ("off", "low", "full") for guarded reruns.
@@ -406,6 +407,7 @@ type Server struct {
 	libraryScans        *libraryScanStore
 	refProbeCache       *referenceProbeCache
 	toolsProbeCache     *toolsProbeCache
+	classicToolsList    *classicToolsListCache
 	comparisonSlot      *comparisonSlot
 	mcpHandler          *mcp.Handler
 	mcpToken            string
@@ -599,6 +601,7 @@ func New(cfg Config) (*Server, error) {
 		libraryScans:         newLibraryScanStore(),
 		refProbeCache:        newReferenceProbeCache(),
 		toolsProbeCache:      newToolsProbeCache(),
+		classicToolsList:     newClassicToolsListCache(serverCtx),
 		comparisonSlot:       newComparisonSlot(),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
@@ -1545,6 +1548,8 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/viewer/check", handler: (*Server).handleViewerCheck},
 	{method: http.MethodPost, path: "/api/viewer/close", handler: (*Server).handleViewerClose},
 	{method: http.MethodPost, path: "/api/viewer/rsid", handler: (*Server).handleViewerRsid},
+	{method: http.MethodPost, path: "/api/viewer/library-tracks", handler: (*Server).handleViewerLibraryTracks},
+	{method: http.MethodPost, path: "/api/viewer/add-track", handler: (*Server).handleViewerAddTrack},
 	{method: http.MethodPost, path: "/api/viewer/remote/status", handler: (*Server).handleViewerRemoteStatus},
 	{method: http.MethodPost, path: "/api/viewer/remote/import", handler: (*Server).handleViewerRemoteImport},
 	{method: http.MethodPost, path: "/api/viewer/remote/forget", handler: (*Server).handleViewerRemoteForget},

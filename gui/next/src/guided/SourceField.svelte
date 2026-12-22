@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
+  import SourceCaveat from "./SourceCaveat.svelte";
   import { Users } from "@lucide/svelte";
   import Avatar from "../components/Avatar.svelte";
   import LibrarySourcePickerDialog from "../components/LibrarySourcePickerDialog.svelte";
@@ -27,6 +28,7 @@
     unavailable,
     onSelectSource,
     children,
+    caveat,
   }: {
     person?: Person;
     people?: readonly Person[];
@@ -41,6 +43,7 @@
     unavailable?: string;
     onSelectSource?: (choice: LibrarySourceChoice) => void;
     children?: Snippet;
+    caveat?: string;
   } = $props();
   const labelId = $props.id();
   const { remote } = desktopLocation();
@@ -103,53 +106,55 @@
   {#if person}
     <div class="guided-source-header">
       {#if selected}
-        <SourceSummary {person} file={selected} {label} />
+        <SourceSummary {person} file={selected} {label} {caveat} />
       {:else}
         <div class="guided-source-person-empty">
           <Avatar {person} size={64} class="guided-source-avatar" />
           <strong>{person.name}</strong>
+          {#if caveat}
+            <SourceCaveat {caveat} />
+          {/if}
         </div>
       {/if}
-      {#if canPickFromLibrary}
-        <button
-          type="button"
-          class="ui-button guided-source-picker-btn"
-          data-size="small"
-          onclick={() => (pickerOpen = true)}
-        >
-          <Users size={16} aria-hidden="true" />
-          {message("next.ui.guided.sourceField.change-person-or-file")}
-        </button>
-      {/if}
-    </div>
-    {#if candidates.length > 1 || !selected || manualHref}
-      <details class="guided-source-change">
-        <summary>{message("next.ui.guided.sourceField.change-source")}</summary>
-        {#if candidates.length > 1 || (!selected && candidates.length)}
-          <fieldset class="guided-choices">
-            <legend class="visually-hidden">{message("next.ui.guided.sourceField.assigned-files")}</legend>
-            {#each candidates as file (file.id)}
-              <label class="guided-choice">
-                <input
-                  type="radio"
-                  name={`${labelId}-source`}
-                  value={file.path}
-                  checked={file === selected}
-                  onchange={() => {
-                    if (file.path) input = file.path;
-                  }}
-                />
-                <span class="choice-copy">
-                  <strong>{file.tag} · {file.name}</strong>{#if fileIssue(file)}<small>{fileIssue(file)}</small>{/if}
-                </span>
-              </label>
-            {/each}
-          </fieldset>
+      <div class="guided-source-actions">
+        {#if canPickFromLibrary}
+          <button
+            type="button"
+            class="ui-button guided-source-picker-btn"
+            data-size="small"
+            onclick={() => (pickerOpen = true)}
+          >
+            <Users size={16} aria-hidden="true" />
+            {message("next.ui.guided.sourceField.change-person-or-file")}
+          </button>
         {/if}
         {#if manualHref}<a class="ui-button" data-size="small" href={manualHref}>
             {message("next.ui.guided.sourceField.use-a-different-file")}
           </a>{/if}
-      </details>
+      </div>
+    </div>
+    {#if !canPickFromLibrary && (candidates.length > 1 || (!selected && candidates.length))}
+      <div class="guided-source-fallback">
+        <fieldset class="guided-choices">
+          <legend class="visually-hidden">{message("next.ui.guided.sourceField.assigned-files")}</legend>
+          {#each candidates as file (file.id)}
+            <label class="guided-choice">
+              <input
+                type="radio"
+                name={`${labelId}-source`}
+                value={file.path}
+                checked={file === selected}
+                onchange={() => {
+                  if (file.path) input = file.path;
+                }}
+              />
+              <span class="choice-copy">
+                <strong>{file.tag} · {file.name}</strong>{#if fileIssue(file)}<small>{fileIssue(file)}</small>{/if}
+              </span>
+            </label>
+          {/each}
+        </fieldset>
+      </div>
     {/if}
   {:else}
     {#if canPickFromLibrary}
@@ -164,16 +169,19 @@
           {message("next.ui.guided.sourceField.choose-from-library")}
         </button>
         {#if matchedLibrarySource}
-          <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} />
+          <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} {caveat} />
         {/if}
       </div>
     {:else if matchedLibrarySource}
       <div class="guided-source-library-bar">
-        <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} />
+        <SourceSummary person={matchedLibrarySource.person} file={matchedLibrarySource.file} {label} {caveat} />
       </div>
     {/if}
     <div class="guided-source">
       <label for={`${labelId}-path`}>{label}</label>
+      {#if caveat && !matchedLibrarySource}
+        <SourceCaveat {caveat} />
+      {/if}
       <input
         id={`${labelId}-path`}
         type="text"

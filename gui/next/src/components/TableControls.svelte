@@ -8,6 +8,7 @@
     query = $bindable(""),
     searchLabel,
     disabled = false,
+    compact = false,
     sort = null,
     sortColumns = [],
     onSortChange,
@@ -24,6 +25,7 @@
     query?: string;
     searchLabel: string;
     disabled?: boolean;
+    compact?: boolean;
     sort?: TableSort<K> | null;
     sortColumns?: readonly SortOption<K>[];
     onSortChange?: (next: TableSort<K> | null) => void;
@@ -115,16 +117,18 @@
           </button>
         {/if}
       </div>
-      <button
-        type="button"
-        class="ui-button table-reset-order"
-        data-size="small"
-        disabled={disabled || !sort}
-        onclick={() => onSortChange?.(null)}
-      >
-        <RotateCcw size={16} aria-hidden="true" />
-        <span>{message("next.table.resetOrder")}</span>
-      </button>
+      {#if !compact || sort}
+        <button
+          type="button"
+          class="ui-button table-reset-order"
+          data-size="small"
+          disabled={disabled || !sort}
+          onclick={() => onSortChange?.(null)}
+        >
+          <RotateCcw size={16} aria-hidden="true" />
+          <span>{message("next.table.resetOrder")}</span>
+        </button>
+      {/if}
     {/if}
     <span
       class="table-match-count"
@@ -190,6 +194,9 @@
     margin: 0;
   }
   @media (max-width: 720px) {
+    .table-reset-order {
+      display: none;
+    }
     .table-mobile-sort {
       display: inline-flex;
       flex-wrap: wrap;

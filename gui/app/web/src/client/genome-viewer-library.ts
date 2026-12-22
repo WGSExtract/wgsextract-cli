@@ -1,8 +1,24 @@
-import type { LibraryViewerSession, ViewerProblem } from "../../../shared/genome-viewer.js";
+import type { LibraryViewerSession, LocalTrack, ViewerProblem } from "../../../shared/genome-viewer.js";
 import { api } from "./api.js";
 
 export type LibraryViewerResult = LibraryViewerSession | { problem: string; fileName?: string };
 export type RsidLookupResult = { locus: string; rsid: string } | { problem: ViewerProblem };
+export interface LibraryTrackItem {
+    name: string;
+    path: string;
+    kind: string;
+    build?: string;
+    status: string;
+}
+export interface LibraryTrackGroup {
+    id: string;
+    label: string;
+    tracks: LibraryTrackItem[];
+}
+export interface LibraryTracksResponse {
+    groups: LibraryTrackGroup[];
+}
+export type AddLibraryTrackResult = { track: LocalTrack<string> } | { problem: string; fileName?: string };
 
 const standaloneSessions = new Set<string>();
 let lifecycleBound = false;
@@ -99,5 +115,52 @@ export async function lookupLibraryRsid(id: string, rsid: string): Promise<RsidL
         };
         window.addEventListener("message", receive);
         window.parent.postMessage({ type: "genomeViewerLookupRsid", requestID, id, rsid }, location.origin);
+    });
+}
+
+export async function listLibraryTracks(): Promise<LibraryTracksResponse> {
+    if (window.parent === window) {
+        return api<LibraryTracksResponse>("/api/viewer/library-tracks", { body: {} });
+    }
+    return new Promise((resolve, reject) => {
+        const requestID = crypto.randomUUID();
+        const timer = window.setTimeout(() => {
+            window.removeEventListener("message", receive);
+            reject(new Error("Library track list request timed out."));
+        }, 15_000);
+        const receive = (event: MessageEvent) => {
+            if (event.origin !== location.origin || event.source !== window.parent || event.data?.type !== "genomeViewerLibraryTracks" || event.data.requestID !== requestID) {
+                return;
+            }
+            window.clearTimeout(timer);
+            window.removeEventListener("message", receive);
+            const result = event.data.result as LibraryTracksResponse | undefined;
+            resolve(result && Array.isArray(result.groups) ? result : { groups: [] });
+        };
+        window.addEventListener("message", receive);
+        window.parent.postMessage({ type: "genomeViewerListLibraryTracks", requestID }, location.origin);
+    });
+}
+
+export async function addLibraryTrack(id: string, path: string): Promise<AddLibraryTrackResult> {
+    if (window.parent === window) {
+        return api<AddLibraryTrackResult>("/api/viewer/add-track", { body: { id, path } });
+    }
+    return new Promise((resolve, reject) => {
+        const requestID = crypto.randomUUID();
+        const timer = window.setTimeout(() => {
+            window.removeEventListener("message", receive);
+            reject(new Error("Add track request timed out."));
+        }, 30_000);
+        const receive = (event: MessageEvent) => {
+            if (event.origin !== location.origin || event.source !== window.parent || event.data?.type !== "genomeViewerTrackAdded" || event.data.requestID !== requestID) {
+                return;
+            }
+            window.clearTimeout(timer);
+            window.removeEventListener("message", receive);
+            resolve(event.data.result as AddLibraryTrackResult);
+        };
+        window.addEventListener("message", receive);
+        window.parent.postMessage({ type: "genomeViewerAddTrack", requestID, id, path }, location.origin);
     });
 }

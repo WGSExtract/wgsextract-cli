@@ -42,7 +42,7 @@ base distinguishes confident/low-quality reference, uncovered, filtered,
 no-call or ploidy-excluded states. The extra bcftools pass roughly doubles
 SNP time and adds ~0.4 GB per 30x genome; other callers are to follow.
 See [reference evidence](reference-evidence.md), [ploidy](caller-ploidy.md)
-and the [BAQ/prior choices](variant-confidence.md#opt-in-baq-in-vcf-snp-and-vcf-indel).
+and the [BAQ/prior choices](variant-confidence.md#opt-in-baq-in-call-small-and-call-small---variants-indel).
 Callers and haplogroup commands share [low-depth warnings](genotype-qc.md);
 they do not change output.
 

@@ -463,7 +463,7 @@
           {#key id}<JobRelatedness {job} {api} {people} />{/key}
         {/if}
         {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
-          {#key id}<JobCoverage {id} {api} />{/key}
+          {#key id}<JobCoverage {id} {api} {job} />{/key}
         {/if}
         {#if job.status === "succeeded" && lineageKindForOp(job.op) === "y" && typeof job.result.metrics?.haplogroup === "string"}
           {@const historic = historicYResultNotice(job, person, sourceFile)}
@@ -476,13 +476,13 @@
               metrics={job.result.metrics}
               mode="inline"
             />
-            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} details={job.result.details} />
           </section>
         {:else if job.status === "succeeded" && lineageKindForOp(job.op) === "mt" && typeof job.result.metrics?.haplogroup === "string" && job.result.metrics.haplogroup.trim()}
           <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-mt-haplogroup")}>
             <h2>{message("next.ui.jobs.jobResult.saved-mt-haplogroup")}</h2>
             <p><strong class="lineage-mt"><bdi>{job.result.metrics.haplogroup}</bdi></strong></p>
-            <LineageExternalLinks op={job.op} metrics={job.result.metrics} />
+            <LineageExternalLinks op={job.op} metrics={job.result.metrics} details={job.result.details} />
           </section>
         {/if}
         {#if savedReader}<p>
@@ -512,7 +512,14 @@
       {:else}
         <StateNotice kind="info" title={text.unavailableResult} />
       {/if}
-      {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
+      {#if !active(job)}
+        <ResultOutcome
+          {job}
+          sourceName={source?.name}
+          {sourceFile}
+          showStatusTime={!!(exportRun && job.status === "succeeded" && kitCount)}
+        />
+      {/if}
       <section class="job-section result-details" aria-label={message("next.ui.jobs.jobResult.details")}>
         {#if copySummary}<p>{copySummary}</p>{/if}
         {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
@@ -539,7 +546,6 @@
             />
           {/key}
         </div>
-        {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>
       {#if !active(job) && job.lane !== "download" && job.op !== verifyOp && !remote()}
         <div class="job-row result-actions">

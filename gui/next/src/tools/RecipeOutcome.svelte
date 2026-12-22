@@ -103,7 +103,7 @@
     {#each scores as row, index (index)}{@render fields(row)}{/each}
     {#if tree}<p>{message("next.recipe.reportedTree", { tree })}</p>{/if}
     {#if forced}<p class="notice">{forced}</p>{/if}
-    <LineageExternalLinks op={job.op} metrics={job.result?.metrics} />
+    <LineageExternalLinks op={job.op} metrics={job.result?.metrics} details={job.result?.details} />
     {#if ancestry.length}
       <ul aria-label={message("next.recipe.ancestryEvidence")}>
         {#each ancestry as { key, label, share, interval } (key)}

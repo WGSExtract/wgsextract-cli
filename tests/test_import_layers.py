@@ -345,8 +345,32 @@ def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> N
             "wgsextract_cli.commands.data_resources.vep_rs_cache",
             "wgsextract_cli.commands.health",
             "wgsextract_cli.commands.ref.library_commands",
+            "wgsextract_cli.commands.data_resources.datasets",
             "wgsextract_cli.commands.ref.genomes",
             "wgsextract_cli.commands.ref.status",
+            "wgsextract_cli.commands.ref.library_status",
+            "wgsextract_cli.commands.ref.status_runner",
+            "wgsextract_cli.commands.data_resources.status",
+            "wgsextract_cli.commands.vcf.resource_ref_check",
+            "wgsextract_cli.commands.annotate.resource_ref_check",
+            "wgsextract_cli.commands.vcf.annotation_helpers",
+            "wgsextract_cli.commands.annotate.annotation_helpers",
+            "wgsextract_cli.commands.vcf.matching",
+            "wgsextract_cli.commands.annotate.matching",
+            "wgsextract_cli.commands.vcf.matching_tables",
+            "wgsextract_cli.commands.annotate.matching_tables",
+            "wgsextract_cli.commands.vcf.info",
+            "wgsextract_cli.commands.inspect.vcf",
+            "wgsextract_cli.commands.vcf.qc_tools",
+            "wgsextract_cli.commands.qc.vcf_tools",
+            "wgsextract_cli.commands.vcf.resource_cache",
+            "wgsextract_cli.commands.annotate.resource_cache",
+            "wgsextract_cli.commands.qc.fake_data_cmd",
+            "wgsextract_cli.commands.qc.fake_data",
+            "wgsextract_cli.commands.qc.bam_writer",
+            "wgsextract_cli.commands.dev.fake_data_cmd",
+            "wgsextract_cli.commands.dev.fake_data",
+            "wgsextract_cli.commands.dev.bam_writer",
         },
     )
     assert not violations, "\n".join(violations)
@@ -569,3 +593,30 @@ def test_2836_reference_dataset_runners_preserve_runtime_annotations() -> None:
         assert get_type_hints(runner)["params"] == (
             DataGetParams | DataCheckParams | DataRemoveParams
         )
+
+
+def test_2836_developer_package_keeps_synthetic_data_lazy() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from wgsextract_cli.commands import dev, qc
+
+for module in ("fake_data_cmd", "fake_data", "bam_writer"):
+    assert "wgsextract_cli.commands.dev." + module not in sys.modules
+    assert "wgsextract_cli.commands.qc." + module not in sys.modules
+assert set(dev.__all__) == {
+    "cmd_fake_data", "run_fake_data", "generate_fake_genomics_data"
+}
+for name in dev.__all__:
+    assert name in dir(dev)
+    assert not hasattr(qc, name)
+assert dev.run_fake_data.__module__ == "wgsextract_cli.commands.dev.fake_data_cmd"
+assert dev.generate_fake_genomics_data.__module__ == "wgsextract_cli.commands.dev.fake_data"
+""",
+        ],
+        cwd=SOURCE.parent,
+        check=True,
+    )

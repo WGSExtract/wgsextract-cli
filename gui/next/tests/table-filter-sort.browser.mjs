@@ -336,7 +336,9 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
           const genomesTable = page.getByRole("table", { name: "Reference genomes" });
           await genomesTable.waitFor();
           const genomeNames = () =>
-            genomesTable.locator('tbody tr th[scope="row"] .inventory-row-title > span:first-child').allTextContents();
+            genomesTable
+              .locator('tbody tr th[scope="row"]')
+              .evaluateAll((cells) => cells.map((cell) => cell.getAttribute("aria-label")));
           const defaultGenomes = await genomeNames();
           assert.equal(defaultGenomes.length, 4);
 
@@ -417,7 +419,7 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             .getByRole("status")
             .filter({ hasText: `Showing 1 of ${defaultData.length}` })
             .waitFor();
-          assert.deepEqual(await dataNames(), ["dbSNP common rsIDs · GRCh38"]);
+          assert.deepEqual(await dataNames(), ["dbSNP common rsIDs"]);
 
           await dataSearch.fill("no-matching-data");
           await page.getByText("No items match this filter.", { exact: true }).waitFor();
@@ -520,9 +522,22 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             .getByText("Install environment", { exact: true })
             .waitFor();
 
-          await snifflesRow.getByRole("button", { name: "Download and install" }).click();
+          await page
+            .locator("#tool-sniffles-install-disclosure")
+            .getByRole("button", { name: "Download and install" })
+            .click();
           await snifflesRow.getByRole("cell", { name: "Installed", exact: true }).waitFor();
           assert.deepEqual(received, [{ tool: "sniffles", action: "install" }]);
+          // Shared environment actions can target the same program, but belong to distinct rows.
+          const removeButtons = toolsTable.locator(".tool-action").filter({ hasText: "Remove environment" });
+          assert.equal(await removeButtons.count(), 2);
+          const ids = await removeButtons.evaluateAll((buttons) => buttons.map((button) => button.id));
+          assert.equal(new Set(ids).size, ids.length);
+          await snifflesRow.getByRole("button", { name: "Remove environment", exact: true }).click();
+          const snifflesRemoval = toolsTable.locator("#tool-sniffles-remove-disclosure");
+          await snifflesRemoval.getByRole("button", { name: "Remove environment", exact: true }).waitFor();
+          assert.equal(await toolsTable.locator("#tool-pbsv-remove-disclosure").isVisible(), false);
+          assert.equal(await snifflesRemoval.getAttribute("aria-labelledby"), "tool-sniffles-remove");
         }
       );
     }
@@ -546,8 +561,8 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             await genomesTable.waitFor();
             const genomeNames = () =>
               genomesTable
-                .locator('tbody tr th[scope="row"] .inventory-row-title > span:first-child')
-                .allTextContents();
+                .locator('tbody tr th[scope="row"]')
+                .evaluateAll((cells) => cells.map((cell) => cell.getAttribute("aria-label")));
             const defaultGenomes = await genomeNames();
 
             assert.equal(await genomesTable.getByRole("columnheader", { name: "Size" }).count(), 1);
@@ -564,8 +579,15 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
             await directionToggle.click();
             assert.match((await genomeNames())[0], /hs38(?!d1)/);
 
-            await page.getByRole("button", { name: "Reset order", exact: true }).click();
+            // #2907 E5: Default order is the mobile reset; the duplicate button is inaccessible here.
+            assert.equal(await page.getByRole("button", { name: "Reset order", exact: true }).count(), 0);
+            await sortSelect.selectOption({ label: "Default order" });
             assert.deepEqual(await genomeNames(), defaultGenomes);
+            assert.equal(await sortSelect.inputValue(), "");
+            assert.equal(
+              await page.getByRole("button", { name: "Sort direction: Descending", exact: true }).count(),
+              0
+            );
             await assertMainFits(page);
           }
         ),

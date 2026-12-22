@@ -1,12 +1,20 @@
 """Focused workflow paths regressions."""
 
 import ast
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from scripts.ci_changes import gui_ci_routes, routes, windows_arm64_routes
+from scripts.ci_changes import (
+    SITE_PREFIXES,
+    gui_ci_routes,
+    routes,
+    windows_arm64_routes,
+)
 from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
@@ -231,11 +239,51 @@ def test_1531_generated_inputs_and_helpers_trigger_pages_deployment() -> None:
         # Mockup git helper (#1778), shared site validator (#1781), screenshot & release helpers
         "scripts/maintainer_git.py",
         "scripts/site_source_validation.py",
+        "scripts/site_links.py",
+        "gui/next/scripts/build-learn-site.mjs",
+        "gui/next/src/routes/learn/Glossary.svelte",
+        "gui/next/src/locale.ts",
+        "gui/next/src/tasks/routes.ts",
+        "gui/next/src/json.ts",
+        "gui/resources/BuiltinStrings/strings.en.toml",
+        "site_src/get.html",
         "gui/app/scripts/capture-docs-screenshot.mjs",
         "scripts/update_site_release.py",
     )
     for path in paths:
         assert "pages.yml" in triggered_workflows([path]), path
+
+
+def test_2871_learn_modules_trigger_both_site_builds(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    next_ui = root / "gui/next"
+    if not shutil.which("node") or not (next_ui / "node_modules/vite").is_dir():
+        pytest.skip("Learn build needs Node and npm ci in gui/next")
+    output = tmp_path / "learn.json"
+    subprocess.run(
+        [
+            "node",
+            "scripts/build-learn-site.mjs",
+            str(output),
+            "--client-dir",
+            str(tmp_path),
+        ],
+        cwd=next_ui,
+        check=True,
+    )
+    modules = set(json.loads(output.read_text(encoding="utf-8"))["modules"])
+    # The inventory must include both Vite builds and imports outside gui/next.
+    assert {
+        "gui/next/src/routes/learn/site-render.ts",
+        "gui/next/src/routes/learn/site-client.ts",
+        "gui/app/shared/policy.ts",
+    } <= modules
+    filters = event_path_filters(root / ".github/workflows/pages.yml", "push")
+    assert filters is not None
+    assert not {
+        path for path in modules if not github_paths_select([path], filters["paths"])
+    }
+    assert not {path for path in modules if not path.startswith(SITE_PREFIXES)}
 
 
 def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:

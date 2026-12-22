@@ -132,7 +132,7 @@ class LookupGeneParams(Params):
     min_depth: float | None = param(
         None,
         help="Depth an exon base needs to count as callable (default: config "
-        "confidence_min_depth).",
+        "confidence_min_depth; halved on haploid loci).",
         flags=("--min-depth",),
         metavar="N",
         minimum=0,

@@ -41,10 +41,10 @@ from wgsextract_cli.commands.annotate import (
 )
 from wgsextract_cli.commands.call import clair3_models
 from wgsextract_cli.commands.data_resources import acmg_data as ref_acmg_data
+from wgsextract_cli.commands.data_resources import datasets
 from wgsextract_cli.commands.health import acmg, cyp2d6
 from wgsextract_cli.commands.health import pgs as health_pgs
 from wgsextract_cli.commands.reads import basecall
-from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core import (
     _acmg_data_build,
     _acmg_data_plan,
@@ -1127,7 +1127,7 @@ def test_haplogrep_ensure_trees_preflights_atomically_before_any_download(
 
         # Command entry point run_haplogrep_reference refuses atomically with zero downloads.
         with pytest.raises(UsageError) as exc_info:
-            library_commands.run_haplogrep_reference(
+            datasets.run_haplogrep_reference(
                 DataGetParams(dataset="haplogrep", ref=tmp_path / "reflib")
             )
         assert resource_license("mitotree_rcrs").license_url in str(exc_info.value)

@@ -4264,6 +4264,27 @@ def test_2836_deepvariant_task_modules_select_real_consumers(
 @pytest.mark.parametrize(
     ("path", "behavior_test"),
     [
+        ("src/wgsextract_cli/commands/tools/needs.py", "tests/test_ref_needs.py"),
+        ("src/wgsextract_cli/commands/tools/needs.py", "tests/test_vcf_chain.py"),
+        ("src/wgsextract_cli/commands/tools/needs.py", "tests/test_gtex.py"),
+        (
+            "src/wgsextract_cli/commands/data_resources/recheck.py",
+            "tests/test_release_recheck_delta.py",
+        ),
+    ],
+)
+def test_2836_needs_recheck_task_modules_select_real_consumers(
+    path: str, behavior_test: str
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    ("path", "behavior_test"),
+    [
         (
             "src/wgsextract_cli/commands/call/contig_calling.py",
             "tests/test_contig_calling.py",
@@ -4304,3 +4325,245 @@ def test_2836_reference_genome_split_selects_command_and_pickle_consumers() -> N
         "tests/test_online_only_reference_checksums.py",
         "tests/test_task_parameter_pickle_compatibility.py",
     } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    "behavior_test",
+    ["tests/test_ref_test_genome.py", "tests/test_examples_genome_config.py"],
+)
+def test_2836_library_test_genome_module_selects_real_consumers(
+    behavior_test: str,
+) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/library/mini_genome.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "behavior_test",
+    ["tests/test_vcf_bigwig_scores.py", "tests/test_annotator_fasta_build_checks.py"],
+)
+def test_2836_annotation_bigwig_scores_module_selects_real_consumers(
+    behavior_test: str,
+) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/annotate/bigwig_scores.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "behavior_test",
+    [
+        "tests/test_missing_reference_library.py",
+        "tests/test_online_only_reference_checksums.py",
+        "tests/test_use_type_policy.py",
+        "tests/test_ref_commands.py",
+        "tests/test_ref_library_deletes.py",
+    ],
+)
+def test_2836_library_dataset_module_selects_real_consumers(behavior_test: str) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/data_resources/datasets.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    ("source", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/ref/status_runner.py",
+            "tests/test_ref_status.py",
+        ),
+        ("src/wgsextract_cli/commands/ref/status_runner.py", "tests/test_api.py"),
+        (
+            "src/wgsextract_cli/commands/data_resources/status.py",
+            "tests/test_mitoleaf.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/ref/library_status.py",
+            "tests/test_ref_status.py",
+        ),
+        ("src/wgsextract_cli/commands/ref/library_status.py", "tests/test_dbsnp.py"),
+        (
+            "src/wgsextract_cli/commands/ref/library_status.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+    ],
+)
+def test_2836_status_modules_select_real_consumers(
+    source: str, behavior_test: str
+) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_annotator_fasta_build_checks.py",
+        "tests/test_resource_ref_mismatch.py",
+        "tests/test_vcf_bigwig_scores.py",
+        "tests/test_clinvar_matching.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_annotation_resource_ref_check_selects_consumers(expected: str) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/annotate/resource_ref_check.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert expected in selected
+
+
+@pytest.mark.parametrize(
+    ("source", "behavior_test"),
+    [
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_vcf_annotations.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_vcf_bcf_inputs.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_prepared_input_identity.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_online_only_reference_checksums.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+            "tests/test_vcf_acmg.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_clinvar_matching.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_resource_ref_mismatch.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_annotator_fasta_build_checks.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_vcf_annotations.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching.py",
+            "tests/test_analyze_workflows.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching_tables.py",
+            "tests/test_resource_ref_mismatch.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/matching_tables.py",
+            "tests/test_clinvar_matching.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/resource_cache.py",
+            "tests/test_clinvar_review_regressions.py",
+        ),
+        (
+            "src/wgsextract_cli/commands/annotate/resource_cache.py",
+            "tests/test_prepared_input_identity.py",
+        ),
+    ],
+)
+def test_2836_annotation_matching_modules_select_consumers(
+    source: str, behavior_test: str
+) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert behavior_test in selected
+    assert "tests/test_task_parameter_pickle_compatibility.py" in selected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "src/wgsextract_cli/commands/dev/fake_data_cmd.py",
+        "src/wgsextract_cli/commands/dev/fake_data.py",
+        "src/wgsextract_cli/commands/dev/bam_writer.py",
+    ],
+)
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_fake_data_generation.py",
+        "tests/test_fast_fake_bam.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_synthetic_data_modules_select_consumers(
+    source: str, expected: str
+) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert expected in selected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "src/wgsextract_cli/commands/dev/fake_data.py",
+        "src/wgsextract_cli/commands/dev/bam_writer.py",
+    ],
+)
+def test_2836_synthetic_data_helpers_select_lineage(source: str) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert isinstance(selected, list)
+    assert "tests/test_lineage_microarray_cleanup.py" in selected
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_vcf_info.py",
+        "tests/test_inspect_task_modules.py",
+        "tests/test_file_origin_detection.py",
+        "tests/test_api.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_inspect_vcf_selects_consumers(expected: str) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/inspect/vcf.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert expected in selected
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        "tests/test_vcf_info.py",
+        "tests/test_qc_commands.py",
+        "tests/test_online_only_approvals.py",
+        "tests/test_api.py",
+        "tests/test_task_parameter_pickle_compatibility.py",
+    ],
+)
+def test_2836_vcf_qc_engines_select_consumers(expected: str) -> None:
+    selected = select_tests(
+        ["src/wgsextract_cli/commands/qc/vcf_tools.py"], repository=ROOT
+    )
+    assert isinstance(selected, list)
+    assert expected in selected

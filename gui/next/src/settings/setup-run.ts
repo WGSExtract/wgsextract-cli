@@ -1,5 +1,5 @@
 import { holdLocalWork } from "./local-work.ts";
-import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import { desktopRequest } from "../desktop-api.ts";
 import { networkAllowed } from "../../../app/shared/network-settings.ts";
 import type { DesktopSettings, Network } from "./api.ts";
 import { setupLabel } from "./setup-labels.ts";
@@ -83,7 +83,8 @@ async function readSetupStream(
   revision: string | undefined,
   receive: (event: SetupEvent) => void
 ) {
-  const response = await desktopFetch(`/api/${path}`, {
+  const response = await desktopRequest(`/api/${path}`, {
+    timeoutMs: null,
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -92,10 +93,6 @@ async function readSetupStream(
     body: JSON.stringify(body),
     signal,
   });
-  if (!response.ok) {
-    const problem = await desktopJson<{ error?: string }>(response).catch(() => undefined);
-    throw new Error(problem?.error ?? `HTTP ${response.status}`);
-  }
   if (!response.body) throw new Error(setupLabel("noProgress", "No installation progress was received."));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";

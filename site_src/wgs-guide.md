@@ -1,17 +1,9 @@
 ---
-output: 'wgs-guide.html'
-title: 'Whole Genome Guide | WGS Extract CLI'
+output: guides/genome-files.html
 description: 'A friendly guide to whole genome sequencing concepts, file types, coverage, references, variants, SNP chips, and practical uses.'
-eyebrow: 'Genomics primer'
 heading: 'Whole genome sequencing, explained practically.'
 lede: 'WGS reads across nearly all of your DNA instead of checking only a small set of predefined markers. That makes it flexible: the same data can be revisited as reference genomes, callers, annotations, and research improve.'
-toc: 'Test types|types; File flow|files; Coverage|coverage; Variants|variants; References|references; Uses and limits|uses'
-footer_title: 'Whole Genome Guide'
-footer_text: 'Concepts for practical WGS work.'
-footer_link_text: 'Next: reference'
-footer_link_href: 'reference.html'
 ---
-
 ::: section id=types
 ::: wrap
 ::: section-head
@@ -148,14 +140,14 @@ If you receive a BAM, CRAM, or VCF from a lab, save any metadata that identifies
 
 ::: grid three
 ::: card
-### Build 37 (GRCh37 and hg19)
+### Build 37
 Older major build, still common in genealogy tools, legacy annotations, and consumer microarray coordinates.
 
 GRCh37 and UCSC hg19 share autosomal coordinates but differ in chromosome naming and mitochondrial sequence (rCRS versus Yoruba). Some third-party tools and older SNP chip layouts still expect build 37 coordinates; match the exact reference model your downstream tool expects.
 :::
 
 ::: card
-### Build 38 (GRCh38 and hg38)
+### Build 38
 Current mainstream major build for most short-read WGS pipelines and annotation resources.
 
 GRCh38 and UCSC hg38 differ in naming and accessory contigs, so record the exact model (such as `hs38` or `hs38DH`). If you are starting a new short-read workflow, build 38 is usually the practical default unless a downstream service requires another build.
@@ -167,7 +159,7 @@ T2T references cover many regions older references represented poorly, but tool 
 
 T2T can be valuable for difficult regions, but it may not be accepted by consumer tools, older annotation resources, or workflows that assume hg19/hg38 chromosome structures.
 
-WGS Extract's microarray projection supports one exact CHM13v2 analysis reference, not every T2T variant. See [microarray requirements](workflows.html#microarray){.inline-link} before choosing it.
+WGS Extract's microarray projection supports one exact CHM13v2 analysis reference, not every T2T variant. See [microarray requirements](../guides/workflows.html#microarray){.inline-link} before choosing it.
 :::
 :::
 

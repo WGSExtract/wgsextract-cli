@@ -297,7 +297,7 @@ wgsextract lineage y-private --input sample.vcf.gz --build t2t
 ```
 
 - **Novel** means the call's alleles are in no installed marker set: on GRCh38
-  (primary) the [YBrowse snapshot](#opt-in-ybrowse-y-snp-calling-grch38-only)
+  (primary) the [YBrowse snapshot](#opt-in-ybrowse-y-snp-calling-grch38-and-grch37-lifted-locally)
   and the `yfull-ybrowse-positions` module of the pinned YFull YTree; on
   T2T-CHM13v2.0 only the YFull positions, since the YBrowse snapshot is GRCh38
   only (`known_markers_partial` warning). A call at a known site with other

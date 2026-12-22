@@ -782,8 +782,7 @@ def ci_test_targets(
         for path in paths
     ) and target_exists(NATIVE_UPSTREAM_TEST, repository):
         selected = sorted({*selected, NATIVE_UPSTREAM_TEST})
-    if SITE_SOURCE_VALIDATORS.intersection(paths) and target_exists(
-        SITE_SOURCE_TEST, repository
-    ):
+    site_inputs = SITE_SOURCE_VALIDATORS | {"site_src/abbr.toml", "site_src/get.html"}
+    if site_inputs.intersection(paths) and target_exists(SITE_SOURCE_TEST, repository):
         return sorted({*selected, SITE_SOURCE_TEST})
     return selected

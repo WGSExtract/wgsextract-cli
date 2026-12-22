@@ -118,8 +118,8 @@ func TestLoadDefaultAndCanonicalValues(t *testing.T) {
 
 	// Owner-approved call 4: YFull + HRAS + FTDNA + TheYtree Y lineage templates,
 	// and YFull + HRAS + FTDNA mtDNA lineage templates.
-	if len(resolved.NetworkLinks.LineageLinks.YTemplates) != 4 || len(resolved.NetworkLinks.LineageLinks.MtTemplates) != 5 {
-		t.Fatalf("expected 4 Y (YFull, HRAS, FTDNA, TheYtree) and 5 mtDNA lineage templates (YFull, HRAS, FTDNA, PhyloTree, mitoLEAF)")
+	if len(resolved.NetworkLinks.LineageLinks.YTemplates) != 4 || len(resolved.NetworkLinks.LineageLinks.MtTemplates) != 6 {
+		t.Fatalf("expected 4 Y (YFull, HRAS, FTDNA, TheYtree) and 6 mtDNA lineage templates (YFull, HRAS, FTDNA, PhyloTree, mitoLEAF, TheYtree)")
 	}
 
 	// Owner-approved call 5: ancestry licence aligned with rights.json.

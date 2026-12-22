@@ -594,6 +594,8 @@
 "gene.col.status" = "État"  # i18n-source-hash:bae7d5be
 "gene.col.zygosity" = "Zygotie"  # i18n-source-hash:d01fe4c1
 "gene.coverageSummary" = "Profondeur moyenne %{mean}x ; %{fraction} des bases du gène ont au moins %{threshold} lectures."  # i18n-source-hash:53e345b3
+"gene.coverageSummaryHaploid" = "Profondeur moyenne %{mean}x ; %{fraction} des bases du gène ont au moins %{threshold} lectures (haploïde)."  # i18n-source-hash:82cc9f0b
+"gene.coverageSummaryMixed" = "Profondeur moyenne %{mean}x ; %{fraction} des bases du gène atteignent la profondeur exploitable (%{threshold}x PAR / %{haploidThreshold}x haploïde)."  # i18n-source-hash:c689d7f5
 "gene.coverageTitle" = "Couverture de lecture"  # i18n-source-hash:1b258e67
 "gene.diagram" = "Exons de %{accession} le long du gène, colorés selon la couverture de lecture, avec vos variants marqués au-dessus"  # i18n-source-hash:eb9d8980
 "gene.exonsBelow" = "%{count} des %{total} exons de ce transcrit ont des bases sous %{threshold} lectures."  # i18n-source-hash:bd30a964
@@ -909,10 +911,6 @@
 "next.coverage.nuclear" = "Chromosomes nucléaires"  # i18n-source-hash:8d4361c9
 "next.coverage.openResult" = "Voir le résultat enregistré"  # i18n-source-hash:e3ccace6
 "next.coverage.outcome" = "Résultat de couverture"  # i18n-source-hash:509929be
-"next.coverage.reads" = "Lectures"  # i18n-source-hash:1c6674de
-"next.coverage.readsPaired" = "Appariées · 2 × %{length} pb"  # i18n-source-hash:57e7cd10
-"next.coverage.readsSingle" = "Simples · %{length} pb"  # i18n-source-hash:ad6823a0
-"next.coverage.readsUnknown" = "%{length} pb"  # i18n-source-hash:1977da15
 "next.coverage.reference" = "Référence"  # i18n-source-hash:db1c7845
 "next.coverage.region" = "Région : %{region}"  # i18n-source-hash:238dd546
 "next.coverage.sampleBreadth" = "La couverture est estimée sur des fenêtres échantillonnées ; des lacunes locales peuvent passer inaperçues."  # i18n-source-hash:0ab4bc6a
@@ -1045,6 +1043,7 @@
 "next.data.choice.hs38dh" = "GRCh38 (hs38DH)"  # i18n-ignore
 "next.data.choice.https" = "HTTPS"  # i18n-ignore
 "next.data.choice.human" = "Humain"  # i18n-source-hash:e31663b1
+"next.data.choice.illumina8" = "Illumina 8 niveaux (avec perte)"  # i18n-source-hash:3a26d850
 "next.data.choice.imprinted-dmrs" = "DMR soumis à empreinte"  # i18n-source-hash:2abd3e6f
 "next.data.choice.ion-torrent" = "Ion Torrent"  # i18n-ignore
 "next.data.choice.keep" = "Conserver"  # i18n-source-hash:466fc492
@@ -1059,7 +1058,7 @@
 "next.data.choice.minimap2" = "Minimap2"  # i18n-ignore
 "next.data.choice.mirror-ebi" = "Ensembl EBI"  # i18n-ignore
 "next.data.choice.mirror-uk" = "Ensembl UK"  # i18n-ignore
-"next.data.choice.mitotree-rcrs" = "MitoTree (rCRS)"  # i18n-ignore
+"next.data.choice.mitotree-rcrs" = "FTDNA Mitotree"  # i18n-ignore
 "next.data.choice.mixed" = "Mixte"  # i18n-source-hash:c0dcb865
 "next.data.choice.multi-tester" = "Plusieurs personnes"  # i18n-source-hash:ebfe61c2
 "next.data.choice.none" = "Aucun"  # i18n-source-hash:6eef6648
@@ -1081,6 +1080,7 @@
 "next.data.choice.resource-microarray-targets" = "Cibles SNP microarray"  # i18n-source-hash:f71dd01b
 "next.data.choice.resource-ybrowse" = "YBrowse"  # i18n-ignore
 "next.data.choice.roche-454" = "Roche 454"  # i18n-ignore
+"next.data.choice.rta3" = "NovaSeq RTA3 4 niveaux (avec perte)"  # i18n-source-hash:4e8c30d6
 "next.data.choice.screen" = "ENCODE SCREEN"  # i18n-ignore
 "next.data.choice.shared" = "Variants partagés"  # i18n-source-hash:f9f9923b
 "next.data.choice.short-reads" = "Lectures courtes"  # i18n-source-hash:904937fa
@@ -1313,6 +1313,7 @@
 "next.data.field.include-filtered-help" = "Utiliser aussi les appels qui n’ont pas passé les filtres de l’outil d’appel (FILTER autre que PASS)."  # i18n-source-hash:0723fb20
 "next.data.field.include-help" = "Noms qui doivent porter l’allèle en mode partagé ou unique, un par ligne."  # i18n-source-hash:288b9550
 "next.data.field.input-build-help" = "Utilisé quand l’en-tête du fichier n’indique pas son build."  # i18n-source-hash:9b1ed8b2
+"next.data.field.input-r2" = "FASTQ d’entrée lecture 2"  # i18n-source-hash:1b5fb006
 "next.data.field.input-ref" = "Référence source"  # i18n-source-hash:3c71be9b
 "next.data.field.input-ref-help" = "La FASTA avec laquelle un CRAM d’entrée a été encodé, qui peut différer de la référence d’alignement. Laisser vide pour en choisir automatiquement une correspondante."  # i18n-source-hash:2f38ff75
 "next.data.field.install-test-genome" = "Installer le génome de test"  # i18n-source-hash:565aa679
@@ -1428,6 +1429,9 @@
 "next.data.field.prefer-native-gpu" = "Préférer le GPU natif"  # i18n-source-hash:3d03d73f
 "next.data.field.prefer-native-gpu-help" = "Sous Windows, CUDA est utilisé automatiquement dans les limites de mémoire ; le désactiver force le CPU. Ailleurs, l’activer peut outrepasser les limites de mémoire."  # i18n-source-hash:6d2d63b5
 "next.data.field.primary" = "Fichiers d’analyse par défaut"  # i18n-source-hash:bdb143f1
+"next.data.field.quality-bins" = "Classes de qualité personnalisées"  # i18n-source-hash:5bfc0806
+"next.data.field.quality-bins-help" = "Plages Q0–93 personnalisées BAS-HAUT=VALEUR (avec perte) ; mutuellement exclusif avec le préréglage."  # i18n-source-hash:40bbf9bc
+"next.data.field.quality-scheme" = "Préréglage de qualité"  # i18n-source-hash:c841c65b
 "next.data.field.quick" = "Estimation rapide"  # i18n-source-hash:38d246ee
 "next.data.field.quirks" = "Convention de brin du fournisseur"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Brin direct écrit les appels corrigés. Brin fournisseur conserve les appels sur le brin inverse lorsque le fabricant de la puce les a rapportés ainsi."  # i18n-source-hash:ba2fd436
@@ -1953,6 +1957,7 @@
 "next.data.recipe.optionally-compare-the-estimates-with-known" = "Comparaison facultative des estimations avec les rôles familiaux connus."  # i18n-source-hash:aff5686b
 "next.data.recipe.optionally-enter-comma-separated-styles-such" = "En option, entrez des styles séparés par des virgules tels que 23andme, ascendance, ftdna ou mon héritage."  # i18n-source-hash:e01cba58
 "next.data.recipe.other-format-ids" = "Autres identifiants de format"  # i18n-source-hash:a72efe5f
+"next.data.recipe.other-tree-ids" = "Autres identifiants d'arbre"  # i18n-source-hash:ce2aafb1
 "next.data.recipe.other-variant-files" = "Autres fichiers de variantes"  # i18n-source-hash:c98d16c7
 "next.data.recipe.output" = "Produit"  # i18n-source-hash:4bed3361
 "next.data.recipe.output-folder" = "Dossier de sortie"  # i18n-source-hash:0fba55f0
@@ -2557,6 +2562,7 @@
 "next.fileOrigin.source" = "Fichier"  # i18n-source-hash:2c3cafa4
 "next.fileOrigin.viewReport" = "Voir le rapport"  # i18n-source-hash:7398c9b7
 "next.files.actionFailed" = "Impossible d’ouvrir ou de télécharger ce fichier. Réessayez."  # i18n-source-hash:2ec0487a
+"next.files.allGeneratedHidden" = "Tous les fichiers répertoriés sont masqués par le filtre des fichiers générés."  # i18n-source-hash:d7106b3c
 "next.files.caller" = "Outil d’appel : %{caller}"  # i18n-source-hash:a03cd4b0
 "next.files.download" = "Télécharger"  # i18n-source-hash:a479c9c3
 "next.files.estimateProportions" = "Estimer le mélange"  # i18n-source-hash:807f9061
@@ -2579,6 +2585,7 @@
 "next.files.saveAs" = "Enregistrer sous…"  # i18n-source-hash:d2002547
 "next.files.saveExists" = "Choisissez un nouveau nom de fichier : ce chemin existe déjà."  # i18n-source-hash:f9d53071
 "next.files.saveNotAFile" = "Choisissez un nom de fichier : ce chemin est un dossier ou un lien."  # i18n-source-hash:cfb53535
+"next.files.showGenerated" = "Afficher les fichiers générés"  # i18n-source-hash:0396c176
 "next.files.staleIndex" = "L'index est plus ancien que le fichier"  # i18n-source-hash:d9851083
 "next.files.useForAncestry" = "Utiliser pour l’analyse d’ascendance"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Afficher"  # i18n-source-hash:69bd4ef9
@@ -2752,6 +2759,7 @@
 "next.jobs.failure.sortRepair" = "Ouvrir l’outil de tri"  # i18n-source-hash:fec7e165
 "next.jobs.failure.sortVcf" = "Ce VCF doit être trié avant de pouvoir être indexé"  # i18n-source-hash:cd5d731d
 "next.jobs.failure.sortVcfRepair" = "Vérifier le tri du VCF"  # i18n-source-hash:ba8ba12b
+"next.jobs.failure.sortedCopyTooLarge" = "Ce fichier ou sa copie triée dépasse 3 Mio. Il est impossible de vérifier si la copie triée a changé ; elle n’est donc pas considérée comme une copie utilisable de ce fichier." # i18n-source-hash:070d3854
 "next.jobs.failure.technical" = "Détails techniques"  # i18n-source-hash:4be37be9
 "next.jobs.failure.tools" = "Un programme nécessaire est manquant"  # i18n-source-hash:4ed00e12
 "next.jobs.failure.toolsHelp" = "Installez les programmes manquants dans Programmes installés, puis relancez le travail."  # i18n-source-hash:b5737e8a
@@ -2776,7 +2784,6 @@
 "next.jobs.headline.samples.other" = "%{count} échantillons"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Haplogroupe Y : %{haplogroup}"  # i18n-source-hash:f96a8f53
 "next.jobs.hideBackgroundChecks" = "Masquer les vérifications en arrière-plan"  # i18n-source-hash:169e0c25
-"next.jobs.hideLog" = "Masquer le journal"  # i18n-source-hash:3798b632
 "next.jobs.history" = "Historique"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Jusqu'à 50 sorties enregistrées, avec avertissements et liens vers les résultats."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} entrée retirée de l’historique. Les fichiers de sortie enregistrés ont été conservés."  # i18n-source-hash:7887716c
@@ -2836,7 +2843,6 @@
 "next.jobs.pathIssue" = "WGS Extract ne peut pas ouvrir un fichier en dehors de vos dossiers autorisés."  # i18n-source-hash:2dba918e
 "next.jobs.posixShell" = "shell POSIX"  # i18n-source-hash:69486ac5
 "next.jobs.powerShell" = "PowerShell 7"  # i18n-ignore
-"next.jobs.previousJob" = "Voir la tentative précédente"  # i18n-source-hash:a045ae2a
 "next.jobs.progressFor" = "Progrès réalisés pour %{op}"  # i18n-source-hash:f3521be2
 "next.jobs.queueAnalysisSlot" = "Attend une place libre pour l’analyse"  # i18n-source-hash:45de5d83
 "next.jobs.queueBatchPending" = "Attend que le lot soit prêt"  # i18n-source-hash:681bd08e
@@ -2935,6 +2941,7 @@
 "next.jobs.task.qcFakeData" = "Générer un génome de test"  # i18n-source-hash:5fe7a66e
 "next.jobs.task.qcSegments" = "Segments autosomiques partagés"  # i18n-source-hash:b03229e1
 "next.jobs.task.readsArchive" = "Archiver les lectures FASTQ"  # i18n-source-hash:ff144069
+"next.jobs.task.readsBinQuality" = "Regrouper les scores de qualité des lectures"  # i18n-source-hash:f3220de4
 "next.jobs.task.readsRestore" = "Restaurer l’archive FASTQ"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "Réorganiser %{person}"  # i18n-source-hash:fb431cb3
 "next.jobs.task.refAadr" = "Panels de référence AADR"  # i18n-source-hash:f193538f
@@ -4044,6 +4051,7 @@
 "next.libraryMeta.deleteOutputsPathBlocked" = "Suppression refusée pour un fichier hors des dossiers autorisés ou via un lien symbolique."  # i18n-source-hash:1ae5ba0c
 "next.libraryMeta.deleteOutputsToggle.one" = "Supprimer aussi %{count} fichier de sortie généré"  # i18n-source-hash:4e15f137
 "next.libraryMeta.deleteOutputsToggle.other" = "Supprimer aussi %{count} fichiers de sortie générés"  # i18n-source-hash:2a1d4b10
+"next.libraryMeta.editorOpenFailed" = "Impossible d’ouvrir l’éditeur. Réessayez."  # i18n-source-hash:e38b5103
 "next.libraryMeta.firstTested" = "Premier test"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "ex. 2021 ou 2021-06"  # i18n-source-hash:176beaf7
 "next.libraryMeta.loadingOutputs" = "Vérification des sorties générées…"  # i18n-source-hash:01c873ca
@@ -4073,6 +4081,9 @@
 "next.lineage.links.group" = "Liens externes pour %{haplogroup}"  # i18n-source-hash:c1cb6776
 "next.lineage.links.hras" = "HRAS"  # i18n-ignore
 "next.lineage.links.hrasTitle" = "Ouvre hras.yseq.net avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.theytree" = "TheYtree"  # i18n-ignore
+"next.lineage.links.theytreeMtTitle" = "Ouvre www.theytree.com (MT Tree) avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:8392c4a7
+"next.lineage.links.theytreeYTitle" = "Ouvre www.theytree.com (Y Tree) avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:f6362e0b
 "next.lineage.links.yfull" = "YFull"  # i18n-ignore
 "next.lineage.links.yfullMtTitle" = "Ouvre www.yfull.com (MTree) avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:fd5b20bb
 "next.lineage.links.yfullYTitle" = "Ouvre www.yfull.com (YTree) avec l’haplogroupe %{haplogroup}"  # i18n-source-hash:f5fc5488
@@ -4088,7 +4099,6 @@
 "next.microarrayStats.optionsAction" = "Options de puce"  # i18n-source-hash:b2cdac6a
 "next.microarrayStats.section" = "Statistiques de puce"  # i18n-source-hash:5837b11e
 "next.microarrayStats.sex" = "Sexe inféré"  # i18n-source-hash:27e3565f
-"next.microarrayStats.size" = "Taille"  # i18n-source-hash:b7152342
 "next.microarrayStats.source" = "Fichier de puce ADN"  # i18n-source-hash:33b73866
 "next.microarrayStats.zygosity" = "Zygosité"  # i18n-source-hash:d01fe4c1
 "next.microarrayStats.zygosityValue" = "%{percent} hét."  # i18n-source-hash:1e4b158d
@@ -4300,6 +4310,7 @@
 "next.recipe.yLesson" = "Les marqueurs Y retracent une lignée paternelle. La version de l’arbre et les marqueurs manquants influent sur la résolution."  # i18n-source-hash:1411b4f9
 "next.recipe.yOutput" = "Éléments sur l’haplogroupe paternel"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Les marqueurs Y retracent une lignée paternelle."  # i18n-source-hash:738a104d
+"next.recipe.yTreeHelp" = "Choisissez un ou plusieurs arbres d’haplogroupes Y-ADN pour la même exécution (par défaut : YFull). FamilyTreeDNA est réservé à un usage non commercial."  # i18n-source-hash:015c0f1a
 "next.referenceReadiness.downloadGenome" = "Vérifier et télécharger"  # i18n-source-hash:c51d5ee5
 "next.referenceReadiness.genomeAlreadyT2t" = "L’entrée est déjà sur T2T CHM13 — extrait chrY et chrM directement."  # i18n-source-hash:c3418cdc
 "next.referenceReadiness.genomeInstalled" = "Installé — prêt pour le réalignement."  # i18n-source-hash:1aa3277e
@@ -4307,6 +4318,7 @@
 "next.referenceReadiness.genomeUnindexed" = "Installé, mais ses fichiers d’index sont manquants."  # i18n-source-hash:de9141c9
 "next.references.aadr" = "Panels SNP AADR v66.p1 (HO, 1240K, 2M)"  # i18n-source-hash:6e3a1e88
 "next.references.action" = "Décision"  # i18n-source-hash:97c89a4d
+"next.references.actionsFor" = "Actions pour %{name}"  # i18n-source-hash:fd531094
 "next.references.activeTransfers" = "Téléchargements actifs"  # i18n-source-hash:91cd970d
 "next.references.aligner" = "Aligneur pour %{name}"  # i18n-source-hash:d59db651
 "next.references.allBuilds" = "Toutes les versions"  # i18n-source-hash:99fef0d3
@@ -4327,9 +4339,9 @@
 "next.references.browseDatasets" = "Parcourir les jeux de données"  # i18n-source-hash:dae107b5
 "next.references.build" = "Assemblage"  # i18n-source-hash:bbd80cf7
 "next.references.buildFor" = "Version du génome pour %{name}"  # i18n-source-hash:d21c6068
-"next.references.buildLabel.hg18" = "NCBI36"  # i18n-ignore
-"next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
-"next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
+"next.references.buildLabel.hg18" = "Build 36"  # i18n-ignore
+"next.references.buildLabel.hg19" = "Build 37"  # i18n-ignore
+"next.references.buildLabel.hg38" = "Build 38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
 "next.references.builds" = "Les différentes versions numérotent les positions différemment : GRCh37 (2009), GRCh38 (2013) et T2T-CHM13. Des modèles de référence d’une même version peuvent inclure différents leurres et séquences alternatives. Un autre modèle de la même version ne fonctionnera pas pour un CRAM."  # i18n-source-hash:40c13d65
 "next.references.bulk" = "Examiner %{label}…"  # i18n-source-hash:4b814176
@@ -4340,6 +4352,7 @@
 "next.references.catalogNote" = "Les tailles de téléchargement sont des estimations lorsqu’elles sont disponibles. Les fichiers et les index peuvent occuper plus d’espace disque."  # i18n-source-hash:7d2e3d8f
 "next.references.check" = "Vérifier le génome de test"  # i18n-source-hash:27f77c23
 "next.references.checkFailed" = "Impossible de démarrer la vérification. Actualisez la liste puis réessayez."  # i18n-source-hash:c425cb41
+"next.references.checking" = "Vérification…"  # i18n-source-hash:820d6004
 "next.references.checks" = "Vérifications et index"  # i18n-source-hash:af62739c
 "next.references.chooseFolder" = "Changer les dossiers des bibliothèques dans les Réglages"  # i18n-source-hash:2db7cef1
 "next.references.classic" = "Ouvert classique"  # i18n-source-hash:8c7bdf4e
@@ -4369,6 +4382,8 @@
 "next.references.downloadSize" = "Télécharger %{size}"  # i18n-source-hash:a75b6e86
 "next.references.downloadWith" = "Télécharger explicitement avec"  # i18n-source-hash:aa0d92f0
 "next.references.empty" = "Aucun génome de référence n'est installé dans cette bibliothèque."  # i18n-source-hash:ab413682
+"next.references.emptyData" = "Aucune donnée de référence répertoriée."  # i18n-source-hash:01adf23a
+"next.references.emptyExamples" = "Aucune donnée d’exemple publique répertoriée."  # i18n-source-hash:c33f22c1
 "next.references.engine" = "Moteur"  # i18n-source-hash:c1f65ddb
 "next.references.exactUnknown" = "Référence exacte non vérifiée"  # i18n-source-hash:c5991ee1
 "next.references.exampleFiles.one" = "Fichier %{count}"  # i18n-source-hash:765010c6
@@ -4523,6 +4538,7 @@
 "next.references.showPaths" = "Afficher les chemins"  # i18n-source-hash:6a3ad335
 "next.references.size" = "Taille"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Inconnue"  # i18n-source-hash:bc7819b3
+"next.references.someInstalled" = "En partie installé"  # i18n-source-hash:fb93cdb9
 "next.references.species" = "Espèce"  # i18n-source-hash:83a72388
 "next.references.startDownload" = "Autoriser et télécharger"  # i18n-source-hash:c74ccce2
 "next.references.startRefused" = "Le téléchargement n'a pas commencé. Passez-le à nouveau avant d'essayer."  # i18n-source-hash:7c7c325c
@@ -4532,7 +4548,7 @@
 "next.references.status.incomplete" = "Téléchargement partiel"  # i18n-source-hash:9cc31890
 "next.references.status.installed" = "Installé"  # i18n-source-hash:7bb4405c
 "next.references.status.missing" = "Non installé"  # i18n-source-hash:1aab9f18
-"next.references.status.unindexed" = "Indice des besoins"  # i18n-source-hash:640d8259
+"next.references.status.unindexed" = "Index nécessaires"  # i18n-source-hash:e54353ab
 "next.references.status.unknown" = "Non vérifié"  # i18n-source-hash:22705e73
 "next.references.stopFailed" = "Impossible d’arrêter ce téléchargement. Vérifiez son état dans Travaux."  # i18n-source-hash:bed09e6c
 "next.references.stopTransfer" = "Arrêter ce téléchargement ?"  # i18n-source-hash:d6cf0254
@@ -4566,6 +4582,7 @@
 "next.references.verify" = "Vérifier %{name}"  # i18n-source-hash:444666b0
 "next.references.verifyAction" = "Vérifier"  # i18n-source-hash:dda6ac27
 "next.references.versionPair" = "%{installed} installé · %{available} disponible"  # i18n-source-hash:20176986
+"next.references.view" = "Affichage"  # i18n-source-hash:69bd4ef9
 "next.references.viewerDataIntro" = "Les plages de gènes permettent d’accéder directement à un gène et les cytobandes étiquettent les régions du chromosome. Les chemins ci-dessous sont relatifs à votre bibliothèque de références configurée."  # i18n-source-hash:fd23ee36
 "next.references.viewerDataPrivacy" = "Les données d’annotation ACMG sont distinctes. Les requêtes gnomAD et SpliceAI nécessitent un consentement séparé pour chaque exécution, car elles envoient des positions de variants à Google Cloud Storage et à Ensembl."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Visualiseur"  # i18n-source-hash:dbad9f12
@@ -4670,6 +4687,32 @@
 "next.scan.scanning" = "Analyse du dossier…"  # i18n-source-hash:1f11010b
 "next.scan.skippedLinks" = "%{count} liens symboliques ignorés. Analysez séparément les dossiers vers lesquels ils pointent pour inclure leurs fichiers."  # i18n-source-hash:947034ab
 "next.scan.stale" = "La bibliothèque a changé depuis cette analyse. Actualisez-la pour mettre à jour ces propositions avant de les importer."  # i18n-source-hash:1eb2fbeb
+"next.sequencing.alignment" = "Alignement"  # i18n-source-hash:7f8c5176
+"next.sequencing.binned" = "%{count} niveaux (regroupés)"  # i18n-source-hash:abd8a4ce
+"next.sequencing.coverage" = "Bases couvertes"  # i18n-source-hash:eb1a86e7
+"next.sequencing.duplicates" = "Marquage des doublons"  # i18n-source-hash:8779a4a0
+"next.sequencing.duplicatesHelp" = "Marquages de doublons dans l’échantillon enregistré près de 20 Mb du chromosome 1. Leur absence ne prouve pas l’absence de doublons."  # i18n-source-hash:767fd2d8
+"next.sequencing.fullQuality" = "%{count} niveaux (résolution complète)"  # i18n-source-hash:fe1c4e69
+"next.sequencing.gigabases" = "Gigabases"  # i18n-ignore: scientific unit has the same spelling
+"next.sequencing.insert" = "Taille moyenne des fragments"  # i18n-source-hash:e3b91334
+"next.sequencing.layout" = "Organisation des lectures"  # i18n-source-hash:2c355f0b
+"next.sequencing.marked" = "Marqués"  # i18n-source-hash:99a86063
+"next.sequencing.nBases" = "Bases N de la référence"  # i18n-source-hash:03a7a9be
+"next.sequencing.nBasesHelp" = "Bases de référence notées N dans le total des chromosomes enregistré. Les régions N n’ont pas de séquence de référence connue."  # i18n-source-hash:741c46e3
+"next.sequencing.notMarked" = "Non marqués"  # i18n-source-hash:8c4cd1ca
+"next.sequencing.platform" = "Plateforme et lectures"  # i18n-source-hash:0a63922e
+"next.sequencing.quality" = "Valeurs de qualité des bases"  # i18n-source-hash:a034c942
+"next.sequencing.qualityHelp" = "Nombre de valeurs distinctes de qualité des bases dans l’échantillon enregistré. Huit niveaux ou moins indiquent un regroupement."  # i18n-source-hash:200da7ab
+"next.sequencing.readLength" = "Longueur moyenne des lectures"  # i18n-source-hash:7a9f723f
+"next.sequencing.section" = "Détails du séquençage"  # i18n-source-hash:09c5469a
+"next.sequencing.segments" = "Segments de lecture"  # i18n-source-hash:e8a82b7e
+"next.sequencing.segmentsHelp" = "Enregistrements d’alignement, y compris les segments supplémentaires. Ce n’est pas le nombre de lectures uniques ou de paires."  # i18n-source-hash:6ea71a67
+"next.sequencing.sequencer" = "Séquenceur probable (estimation)"  # i18n-source-hash:f7ed060d
+"next.sequencing.sequencerHelp" = "Estimé à partir des noms de lectures ou de l’en-tête enregistrés ; l’instrument n’est pas confirmé."  # i18n-source-hash:3b7c85c6
+"next.sequencing.sex" = "Sexe biologique (estimation)"  # i18n-source-hash:d12d6872
+"next.sequencing.sexGroup" = "Estimation du sexe"  # i18n-source-hash:9f70a1cc
+"next.sequencing.sexHelp" = "Estimation enregistrée à partir des chromosomes sexuels, et non un sexe déclaré ou une identité de genre."  # i18n-source-hash:928d7ef8
+"next.sequencing.yield" = "Quantité de données"  # i18n-source-hash:33b0fd0f
 "next.settings.about" = "À propos"  # i18n-source-hash:6b21fb79
 "next.settings.addFirst" = "Ajouter votre premier génome"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Ajouter un dossier..."  # i18n-source-hash:cb3c631a
@@ -4822,6 +4865,9 @@
 "next.settings.reportAttachImage" = "Joindre une image"  # i18n-source-hash:92c6d901
 "next.settings.reportCaptureScreen" = "Capturer l’écran"  # i18n-source-hash:22eb5d7c
 "next.settings.reportCapturingScreen" = "Capture en cours…"  # i18n-source-hash:d8f2a939
+"next.settings.reportDiscard" = "Supprimer le brouillon"  # i18n-source-hash:3a09ce0d
+"next.settings.reportDiscardTitle" = "Supprimer ce rapport non envoyé ?"  # i18n-source-hash:a04eff0c
+"next.settings.reportKeepEditing" = "Continuer la modification"  # i18n-source-hash:d4d9e382
 "next.settings.reportOpenDraftLink" = "Ouvrir le brouillon sur GitHub"  # i18n-source-hash:ca94e12a
 "next.settings.reportOpenExpired" = "Cet aperçu du rapport a expiré avant d’être ouvert. Actualisez le rapport pour créer un nouveau brouillon, ou copiez le texte du rapport et ouvrez GitHub manuellement."  # i18n-source-hash:924dc3c6
 "next.settings.reportOpenFallback" = "Impossible d’ouvrir le brouillon automatiquement. Copiez le texte du rapport et ouvrez manuellement un nouveau ticket GitHub."  # i18n-source-hash:a333e9a7
@@ -4830,6 +4876,7 @@
 "next.settings.reportOpenNetworkLink" = "Ouvrir les paramètres réseau"  # i18n-source-hash:9d5b4f58
 "next.settings.reportOpenNewIssueLink" = "Ouvrir un nouveau ticket sur GitHub"  # i18n-source-hash:77fd5d03
 "next.settings.reportOpenNewTabFallback" = "Si le brouillon ne s’est pas ouvert dans un nouvel onglet, ouvrez-le ici."  # i18n-source-hash:925c4569
+"next.settings.reportPageContext" = "Page : `%{page}`"  # i18n-source-hash:700394b3
 "next.settings.reportPageIntro" = "Préparez un rapport de diagnostic expurgé et des captures d’écran facultatives avant d’ouvrir un ticket GitHub. Rien n’est envoyé automatiquement."  # i18n-source-hash:eb4078b2
 "next.settings.reportPasteHint" = "Vous pouvez aussi coller une capture d’écran n’importe où sur cette page (Ctrl+V / Cmd+V). Jusqu’à %{max} images (PNG, JPEG ou WebP, %{maxSize} max par image)."  # i18n-source-hash:9947f54b
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05
@@ -4841,10 +4888,14 @@
 "next.settings.reportScreenshotErrorLimit" = "Vous pouvez joindre jusqu’à %{max} captures d’écran."  # i18n-source-hash:4233aaf0
 "next.settings.reportScreenshotErrorSize" = "Chaque capture d’écran doit faire %{maxSize} ou moins."  # i18n-source-hash:9902e130
 "next.settings.reportScreenshotErrorType" = "Seules les images PNG, JPEG et WebP sont prises en charge."  # i18n-source-hash:c58211db
+"next.settings.reportScreenshotNext" = "Capture suivante"  # i18n-source-hash:ea23b3e8
 "next.settings.reportScreenshotPreviewAlt" = "Aperçu de la capture d’écran : %{name}"  # i18n-source-hash:36895798
+"next.settings.reportScreenshotPrevious" = "Capture précédente"  # i18n-source-hash:0cd6661b
 "next.settings.reportScreenshotRemove" = "Retirer"  # i18n-source-hash:e963907d
 "next.settings.reportScreenshotRemoveLabel" = "Retirer %{name}"  # i18n-source-hash:9009b203
+"next.settings.reportScreenshotRetake" = "Reprendre la capture d’écran"  # i18n-source-hash:66a777a2
 "next.settings.reportScreenshotSave" = "Enregistrer en PNG"  # i18n-source-hash:14543945
+"next.settings.reportScreenshotView" = "Voir la capture d’écran : %{name}"  # i18n-source-hash:35735238
 "next.settings.reportScreenshots" = "Captures d’écran (facultatif)"  # i18n-source-hash:7200d38c
 "next.settings.reportScreenshotsPrivacy" = "Les captures d’écran restent sur cet ordinateur et ne sont jamais envoyées automatiquement. Vérifiez chaque image pour retirer tout nom ou détail personnel, puis collez-les (Ctrl+V / Cmd+V) ou glissez-les dans le formulaire GitHub après avoir ouvert le brouillon."  # i18n-source-hash:93a177bf
 "next.settings.restartRoots" = "Les modifications de dossier sont enregistrées. Une fois les tâches en cours terminées, choisissez « Appliquer maintenant » ou redémarrez WGS Extract."  # i18n-source-hash:058f8fca
@@ -4892,8 +4943,10 @@
 "next.settings.toolVersion" = "Version"  # i18n-ignore
 "next.settings.toolVersionUnknown" = "Version non publiée"  # i18n-source-hash:7bb5a7fc
 "next.settings.toolsAll" = "Tous"  # i18n-source-hash:6a720856
+"next.settings.toolsEmpty" = "Aucun programme répertorié."  # i18n-source-hash:8a62f6fc
 "next.settings.toolsFound" = "%{found} sur %{total} programmes requis trouvés."  # i18n-source-hash:6bf6e4fe
 "next.settings.toolsHelp" = "Programmes requis et facultatifs utilisés pour les analyses."  # i18n-source-hash:bacc37b2
+"next.settings.toolsLastChecked" = "Dernière vérification : %{time}"  # i18n-source-hash:7d42c79a
 "next.settings.toolsNoMatches" = "Aucun programme ne correspond à ce filtre."  # i18n-source-hash:295bf74d
 "next.settings.toolsNotInstalled" = "Non installés"  # i18n-source-hash:1aab9f18
 "next.settings.toolsUnavailable" = " Vérifiez ces programmes manquants ou inutilisables : %{names}."  # i18n-source-hash:f3bf632b
@@ -4915,16 +4968,17 @@
 "next.settings.useTypeSettingsHelp" = "Certains programmes tiers optionnels et jeux de données de référence sont réservés à un usage personnel ou académique. Il s’agit de votre propre déclaration ; elle reste sur cet ordinateur et prend effet immédiatement."  # i18n-source-hash:db341e11
 "next.settings.workspace" = "Votre dossier de fichiers"  # i18n-source-hash:f741c126
 "next.settings.workspaceHelp" = "Paramètres, Mes génomes, bibliothèques de références et fichiers temporaires. Déplacer ce dossier déplace les dossiers qu’il contient."  # i18n-source-hash:e9d9c22a
-"next.shell.aboutAppVersion" = "Version de l’application"  # i18n-source-hash:0e25be38
+"next.shell.aboutAppVersion" = "Application de bureau"  # i18n-source-hash:f7a44c6b
 "next.shell.aboutAppVersionDev" = "%{version} (dév.)"  # i18n-source-hash:290b4be0
-"next.shell.aboutBundleVersion" = "Version du paquet"  # i18n-source-hash:e03af119
-"next.shell.aboutCliVersion" = "Version de la CLI"  # i18n-source-hash:9d377be4
+"next.shell.aboutCliVersion" = "Ligne de commande"  # i18n-source-hash:f6fe35e2
 "next.shell.aboutCopyVersions" = "Copier les versions"  # i18n-source-hash:a9856a78
-"next.shell.aboutLicense" = "Licence MIT"  # i18n-source-hash:1268d843
+"next.shell.aboutDaemonVersion" = "Service en arrière-plan"  # i18n-source-hash:7048f675
+"next.shell.aboutLicense" = "Logiciel libre et open source sous la licence GPL-3.0-or-later. Le code de l’interface de bureau est également disponible sous la licence MIT."  # i18n-source-hash:1aa41aba
+"next.shell.aboutNotices" = "Mentions"  # i18n-source-hash:e94865d4
 "next.shell.aboutSource" = "Code source :"  # i18n-source-hash:61bd4dc6
 "next.shell.aboutTitle" = "À propos de WGS Extract"  # i18n-source-hash:bd72c7aa
 "next.shell.aboutVersion" = "Version %{version}"  # i18n-ignore
-"next.shell.aboutVersionUnavailable" = "Non disponible"  # i18n-source-hash:d1a17af1
+"next.shell.aboutVersionDetails" = "Détails des versions"  # i18n-source-hash:7745193a
 "next.shell.aboutVersionsCopied" = "Versions copiées."  # i18n-source-hash:63ad8622
 "next.shell.aboutVersionsCopyFailed" = "Impossible de copier les versions. Sélectionnez et copiez plutôt les informations de version."  # i18n-source-hash:04b33b0b
 "next.shell.actions" = "Actions"  # i18n-ignore
@@ -5022,7 +5076,7 @@
 "next.shell.dropFiles" = "Déposer des fichiers ou un dossier ici"  # i18n-source-hash:d3884dfc
 "next.shell.dropHelp" = "Les fichiers restent en place. Choisissez-les dans un dossier autorisé."  # i18n-source-hash:3dee096d
 "next.shell.droppedHelp" = "Confirmez les fichiers dans un dossier autorisé ci-dessous. Une goutte ne permet pas d'accéder à de nouveaux dossiers."  # i18n-source-hash:10176e5c
-"next.shell.editPerson" = "Renommer, noter, supprimer"  # i18n-source-hash:4baeb336
+"next.shell.editPerson" = "Modifier le nom et les détails…"  # i18n-source-hash:0d5e9823
 "next.shell.estimateDepth" = "Couverture estimée"  # i18n-source-hash:3397be56
 "next.shell.failed" = "Impossible de charger la bibliothèque."  # i18n-source-hash:0f7b6d11
 "next.shell.file" = "Fichier"  # i18n-source-hash:2c3cafa4
@@ -5109,13 +5163,13 @@
 "next.shell.people" = "Personnes"  # i18n-source-hash:b37554f6
 "next.shell.peopleCount.one" = "%{count} personne"  # i18n-source-hash:ea1ece31
 "next.shell.peopleCount.other" = "%{count} personnes"  # i18n-source-hash:1db8320b
-"next.shell.personEditHelp" = "L'enlèvement d'une personne désigne ses fichiers. Les fichiers génomiques et les résultats restent là où ils sont."  # i18n-source-hash:30537dc1
 "next.shell.personFolder" = "Dossier :"  # i18n-source-hash:57cb579c
 "next.shell.personName" = "Nom de la nouvelle personne"  # i18n-source-hash:10289172
 "next.shell.personNoFiles" = "Aucun fichier pour cette personne."  # i18n-source-hash:0c837388
 "next.shell.personRemoved" = "Les fichiers n'ont pas été touchés."  # i18n-source-hash:dd3bc1d1
 "next.shell.personRepairFile" = "%{name}=S %{kind}"  # i18n-source-hash:ab4c6dc7
 "next.shell.personSaved" = "Enregistrer"  # i18n-source-hash:c0ae8f6e
+"next.shell.personSettings" = "Paramètres de la personne"  # i18n-source-hash:977e009b
 "next.shell.personUnavailable" = "Cette personne n'est pas disponible dans la bibliothèque."  # i18n-source-hash:f7f1c671
 "next.shell.possibleVariantSources.named" = "Ce fichier semble provenir de %{names}, dans la bibliothèque de %{person}. Ces fichiers sont marqués comme prêts. Utilisez-les à la place de cette copie."  # i18n-source-hash:3dd88bae
 "next.shell.possibleVariantSources.unnamed" = "Ce fichier semble provenir de %{names}, dans la bibliothèque de la même personne. Ces fichiers sont marqués comme prêts. Utilisez-les à la place de cette copie."  # i18n-source-hash:2a348181
@@ -5661,7 +5715,6 @@
 "next.ui.guided.convert.reference" = "Référence"  # i18n-source-hash:db1c7845
 "next.ui.guided.convert.result" = "résultat"  # i18n-source-hash:37a5301a
 "next.ui.guided.convert.save-under" = "Enregistrer sous"  # i18n-source-hash:f26cefdd
-"next.ui.guided.convert.saved-conversion" = "Conversion sauvegardée ·"  # i18n-source-hash:cb81e8dc
 "next.ui.guided.convert.saved-conversions" = "Conversions enregistrées"  # i18n-source-hash:3e440d4e
 "next.ui.guided.convert.saved-conversions-couldn-t-be-checked" = "Les conversions sauvegardées ne pouvaient pas être vérifiées."  # i18n-source-hash:6e9c8c7e
 "next.ui.guided.convert.server-default" = "Par défaut"  # i18n-source-hash:808d7dca
@@ -5716,6 +5769,7 @@
 "next.ui.guided.dnaTest.aadr-panel-count.other" = "%{count} panels AADR (%{files} fichiers PLINK/EIGENSTRAT)"  # i18n-source-hash:30da5486
 "next.ui.guided.dnaTest.aadr-sample-label" = "Étiquette d’échantillon AADR"  # i18n-source-hash:59d86bde
 "next.ui.guided.dnaTest.aadr-sample-label-invalid" = "Utilisez 1 à 39 lettres ASCII, chiffres, points, traits de soulignement ou tirets, en commençant par une lettre ou un chiffre."  # i18n-source-hash:3601073d
+"next.ui.guided.dnaTest.about-reference-data" = "À propos des données de référence"  # i18n-source-hash:6972c1a2
 "next.ui.guided.dnaTest.absolute-path-to-a-bam-cram" = "Choisissez un fichier BAM, CRAM ou VCF"  # i18n-source-hash:8c2fdb8e
 "next.ui.guided.dnaTest.automatic-unless-specified" = "Automatique sauf indication contraire"  # i18n-source-hash:0a8fc764
 "next.ui.guided.dnaTest.blank-call-table" = " · Table d'appel à blanc"  # i18n-source-hash:7afed82f
@@ -5750,7 +5804,6 @@
 "next.ui.guided.dnaTest.open-jobs" = "Ouvrir les travaux"  # i18n-source-hash:46636a90
 "next.ui.guided.dnaTest.output-preview" = "Aperçu des produits"  # i18n-source-hash:26e3c9dc
 "next.ui.guided.dnaTest.preset-controls" = "Préréglages de sélection de formats"  # i18n-source-hash:67cf4653
-"next.ui.guided.dnaTest.recommended-summary" = "Recommandés : %{formats}"  # i18n-source-hash:d99466c0
 "next.ui.guided.dnaTest.reference-fasta" = "Référence FASTA"  # i18n-source-hash:3ebd4053
 "next.ui.guided.dnaTest.required-for-multi-sample-files" = "Requis pour les fichiers multi-échantillons"  # i18n-source-hash:423db8b9
 "next.ui.guided.dnaTest.resend-export" = "Renvoyez l'exportation"  # i18n-source-hash:fd85dde1
@@ -5804,7 +5857,6 @@
 "next.ui.guided.recoveryReceipt.recovery-path" = "Voie de récupération"  # i18n-source-hash:cced0cdb
 "next.ui.guided.sourceField.assigned-files" = "Fichiers attribués"  # i18n-source-hash:746b9b9d
 "next.ui.guided.sourceField.change-person-or-file" = "Changer de personne ou de fichier…"  # i18n-source-hash:6b2e497d
-"next.ui.guided.sourceField.change-source" = "Modifier la source"  # i18n-source-hash:6ea1a7ee
 "next.ui.guided.sourceField.choose-from-library" = "Choisir dans la bibliothèque…"  # i18n-source-hash:da76ffdf
 "next.ui.guided.sourceField.use-a-different-file" = "Utiliser un fichier différent"  # i18n-source-hash:54a39f47
 "next.ui.jobs.alternateOutput.check-a-different-folder-before-starting" = "Vérifiez un autre dossier avant de lancer un nouveau travail. Le travail et les fichiers d’origine restent en place."  # i18n-source-hash:3b46d901
@@ -6301,7 +6353,6 @@
 "next.ui.routes.index.going-further" = "Aller plus loin"  # i18n-source-hash:48136ddd
 "next.ui.routes.index.h600-project-wiki" = "wiki du projet H600"  # i18n-source-hash:f4f7ff4e
 "next.ui.routes.index.if-you-aren-t-sure-what" = "Si vous n'êtes pas sûr quel type de fichier le labo a envoyé"  # i18n-source-hash:c894b0c6
-"next.ui.routes.index.in-order-or-jump-to-any" = "Dans l'ordre, ou sauter à un"  # i18n-source-hash:07dcfd15
 "next.ui.routes.index.is-kept-by-one-of-wgs" = "est conservé par l'un des créateurs de WGS Extract. Il couvre les entreprises de test, les formats de fichiers et le génome construit dans plus de détails que ces leçons, et a un"  # i18n-source-hash:0eac7c45
 "next.ui.routes.index.itself" = "lui-même."  # i18n-source-hash:8cd5a170
 "next.ui.routes.index.page-on-wgs-extract" = "page sur WGS Extract"  # i18n-source-hash:964ea56c
@@ -6318,8 +6369,8 @@
 "next.ui.routes.libraryEmpty.add-files" = "Ajouter des fichiers"  # i18n-source-hash:c06342c8
 "next.ui.routes.libraryEmpty.add-your-first-genome" = "Ajouter votre premier génome"  # i18n-source-hash:8182d44a
 "next.ui.routes.libraryEmpty.try-an-example" = "Essayez un exemple"  # i18n-source-hash:7a6b6b95
-"next.ui.routes.libraryPage.of-genome-files" = "des fichiers génomiques"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Soumission de nouveaux essais"  # i18n-source-hash:4b484541
+"next.ui.routes.personAncestry.about-estimates" = "À propos de ces estimations d’ascendance"  # i18n-source-hash:96633022
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Résultats de l'ascendance et de la lignée"  # i18n-source-hash:32567e3d
 "next.ui.routes.personAncestry.ancestry-proportions" = "Ancestral Roots (un calculateur d’admixture)"  # i18n-source-hash:15012464
 "next.ui.routes.personAncestry.check-saved-results-again" = "Vérifiez à nouveau les résultats enregistrés"  # i18n-source-hash:390282bf
@@ -6344,17 +6395,15 @@
 "next.ui.routes.personResults.result" = "Valeur"  # i18n-source-hash:5faa59d4
 "next.ui.routes.personResults.what" = "Quoi ?"  # i18n-source-hash:97211a88
 "next.ui.routes.personResults.when" = "Lorsque"  # i18n-source-hash:769bb19e
-"next.ui.routes.personSex.confidence" = "confiance"  # i18n-source-hash:01656883
-"next.ui.routes.personSex.correct-sample-sex" = "Sexe de l'échantillon"  # i18n-source-hash:5f6d97ab
-"next.ui.routes.personSex.declared" = "Déclaré"  # i18n-source-hash:8df7435b
+"next.ui.routes.personSex.correct-sample-sex" = "Corriger le sexe de l’échantillon"  # i18n-source-hash:5f6d97ab
 "next.ui.routes.personSex.determine-failed" = "Impossible de déterminer le sexe de l’échantillon."  # i18n-source-hash:722a12d0
 "next.ui.routes.personSex.determine-inconclusive" = "Le sexe de l’échantillon n’a pas pu être déterminé à partir de ce fichier."  # i18n-source-hash:79f0d56c
 "next.ui.routes.personSex.determine-sample-sex" = "Déterminer le sexe de l’échantillon"  # i18n-source-hash:66721fc4
 "next.ui.routes.personSex.determining-sample-sex" = "Détermination du sexe de l’échantillon…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.redetermine-sample-sex" = "Redéterminer le sexe de l’échantillon"  # i18n-source-hash:ee524c41
-"next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon:"  # i18n-source-hash:b3a5cd67
-"next.ui.routes.personSex.sex-evidence-by-file" = "Preuves de sexe par dossier"  # i18n-source-hash:66b31bd2
+"next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon :"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-source" = "Source du sexe de l’échantillon"  # i18n-source-hash:01b94dee
+"next.ui.routes.personSex.sex-label" = "Sexe :"  # i18n-source-hash:e5af0395
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Un site manquant n'est pas le même qu'un appel de référence. Utilisez les appels où présents; la conversion, le réalignement et l'appel de variantes de lectures nécessite un BAM ou CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Les analyses utilisent %{file} ; gardez ces lectures au cas où vous voudriez les réaligner."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "La plupart des analyses nécessitent d’abord d’aligner ces lectures en BAM ou CRAM."  # i18n-source-hash:91683394
@@ -6725,7 +6774,6 @@
 "next.ui.tools.jobReceipt.no-summary-facts-reported" = "Aucun fait sommaire n'a été signalé."  # i18n-source-hash:b876fca9
 "next.ui.tools.jobReceipt.reading-job-status" = "Lire l'état d'avancement..."  # i18n-source-hash:e0329b7b
 "next.ui.tools.jobReceipt.refresh-status" = "Actualisation de l'état"  # i18n-source-hash:ade15a52
-"next.ui.tools.jobReceipt.result-saved" = "Résultat enregistré"  # i18n-source-hash:fde29e01
 "next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or" = "Ce reçu d'emploi n'est pas disponible ou appartient à une autre opération."  # i18n-source-hash:5c934f40
 "next.ui.tools.jobReceipt.view-dry-run" = "Affichage à sec"  # i18n-source-hash:c859e284
 "next.ui.tools.jobReceipt.view-job" = "Afficher le travail"  # i18n-source-hash:1c1b839b
@@ -6797,7 +6845,6 @@
 "next.ui.tools.preflight.no-time-or-space-estimate-for" = "Aucune estimation du temps ou de l'espace pour cet outil."  # i18n-source-hash:97040ae5
 "next.ui.tools.preflight.operation-value1" = "Fonctionnement : %{value1}"  # i18n-source-hash:587eeaf5
 "next.ui.tools.preflight.planned-steps" = "Étapes prévues"  # i18n-source-hash:142cd289
-"next.ui.tools.preflight.preflight-checks-passed" = "Les vérifications d’entrée ont réussi."  # i18n-source-hash:ef674909
 "next.ui.tools.preflight.preflight-details" = "Détails de la vérification"  # i18n-source-hash:82c31483
 "next.ui.tools.preflight.space-by-filesystem" = "Espace par système de fichiers"  # i18n-source-hash:c25adaff
 "next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline" = "WGS Extract vérifie vos entrées avant de pouvoir démarrer."  # i18n-source-hash:95f2fa50
@@ -6887,7 +6934,6 @@
 "next.ui.tools.toolRunStrip.stopped" = "Arrêts"  # i18n-source-hash:51e9111b
 "next.ui.tools.toolRunStrip.stopping" = "Arrêter..."  # i18n-source-hash:827c9721
 "next.ui.tools.toolRunStrip.stopping-may-leave-partial-output-this" = "Stopping peut laisser une sortie partielle. Cela ne supprime pas vos fichiers d'entrée."  # i18n-source-hash:112f93c4
-"next.ui.tools.toolRunStrip.the-job-was-stopped" = "Le travail a été arrêté."  # i18n-source-hash:78f0b75e
 "next.ui.tools.toolRunStrip.timerunning-elapsed" = " · %{timeRunning} s'est écoulé"  # i18n-source-hash:4cefc61d
 "next.ui.tools.toolRunStrip.view-job" = "Afficher le travail"  # i18n-source-hash:1c1b839b
 "next.ui.tools.toolRunStrip.view-result" = "Affichage du résultat"  # i18n-source-hash:a4a3e204
@@ -6973,10 +7019,20 @@
 "next.yfull.t2tLabel" = "Aligner sur T2T CHM13 v2.0 (préréglage YFull)"  # i18n-source-hash:4c449b18
 "next.yfull.uploadHint" = "Téléversez le BAM obtenu sur YFull :"  # i18n-source-hash:6db682ef
 "next.yfull.uploadInstructions" = "Instructions de téléversement YFull"  # i18n-source-hash:07c97f63
+"viewer.addTrack" = "Ajouter une piste"  # i18n-source-hash:316cad87
+"viewer.addTrackEmpty" = "Aucune piste de bibliothèque compatible trouvée."  # i18n-source-hash:c77153b4
+"viewer.addTrackFilter" = "Filtrer par personne, nom de fichier ou format…"  # i18n-source-hash:2b7924eb
+"viewer.addTrackLoaded" = "Chargée"  # i18n-source-hash:6db90a0a
+"viewer.addTrackLoading" = "Chargement des pistes de la bibliothèque…"  # i18n-source-hash:5ab05e69
+"viewer.addTrackNeedsFix" = "Index manquant"  # i18n-source-hash:640d8259
+"viewer.addTrackOnlineOnly" = "En ligne uniquement"  # i18n-source-hash:f79cb9ff
+"viewer.addTrackTitle" = "Ajouter une piste depuis la bibliothèque"  # i18n-source-hash:12902048
+"viewer.addTrackTooltip" = "Ajouter une autre piste depuis les bibliothèques de génomes disponibles."  # i18n-source-hash:8ebc71ac
 "viewer.ambiguousFile" = "Sélectionnez une seule référence et évitez les noms de fichiers en double. Ouvrez séparément les fichiers de dossiers différents."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Référence locale correspondante : %{file}."  # i18n-source-hash:6e650985
 "viewer.back" = "Retour à WGS Extract"  # i18n-source-hash:78623ef3
 "viewer.buildMismatch" = "La position de ce résultat est sur une autre version du génome que la référence associée au fichier de l’échantillon ; elle désignerait donc le mauvais endroit. Ouvrez un fichier d’échantillon aligné sur la version indiquée par le résultat."  # i18n-source-hash:161f9d0f
+"viewer.close" = "Fermer"  # i18n-source-hash:bbfa773e
 "viewer.cytobandBuildUnsupported" = "Les bandes nécessitent un seul chromosome 1 de longueur GRCh37/GRCh38 reconnue. Ouvrez une référence humaine installée correspondante après avoir téléchargé les bandes cytogénétiques depuis la page Données de référence. Les lectures et coordonnées restent utilisables."  # i18n-source-hash:6a80022f
 "viewer.cytobandContigsSkipped" = "Certains chromosomes de %{file} sont absents ou ambigus dans cette référence et n’ont pas d’idéogramme. Utilisez une référence avec des noms de chromosomes non ambigus ; les lectures et coordonnées restent utilisables."  # i18n-source-hash:080a2f20
 "viewer.cytobandInvalid" = "La ressource de bandes %{file} est incorrecte, tronquée ou trop volumineuse. Réinstallez-la depuis la page Données de référence, puis rouvrez ce fichier. Les lectures et coordonnées restent utilisables."  # i18n-source-hash:04d7f1f2
@@ -6988,7 +7044,7 @@
 "viewer.extraTracksHelp" = "Saisissez un chemin local complet par ligne, jusqu’à 16 pistes : BED, bedGraph ou bigWig (.bw/.bigwig). Les fichiers BED/bedGraph compressés exigent BGZF (.gz) et un index .tbi ou .csi adjacent. Les noms de chromosomes doivent correspondre exactement à la référence. Rouvrez le fichier pour modifier les pistes."  # i18n-source-hash:ad8a5512
 "viewer.geneBuildUnsupported" = "La carte de gènes exige un seul chromosome 1 de longueur GRCh37/GRCh38 reconnue. L’assemblage de cette référence ne peut pas être identifié sûrement. Utilisez une référence humaine installée correspondante ; les coordonnées restent utilisables."  # i18n-source-hash:850474cf
 "viewer.geneContigsSkipped" = "Certains gènes de %{file} ont des noms de contigs absents ou ambigus et ont été exclus de la piste et de la recherche. Utilisez une référence contenant ces contigs ou naviguez par coordonnées."  # i18n-source-hash:d459277e
-"viewer.geneHelp" = "Saisissez une position inclusive à base 1 ou un symbole RefSeq exact (sans distinction de casse). La recherche utilise uniquement la carte de gènes installée pour cette référence, sans recherche publique. Les étendues couvrent des gènes entiers ; les exons et transcrits figurent dans la piste Transcrits RefSeq une fois la carte de gènes installée depuis la page Données de référence."  # i18n-source-hash:5b08a883
+"viewer.geneHelp" = "Saisissez une position inclusive à base 1 ou un symbole RefSeq exact (sans distinction de casse). La recherche utilise uniquement la carte de gènes installée pour cette référence, sans recherche publique. Les étendues couvrent des gènes entiers ; les exons et transcrits figurent dans la piste Transcrits RefSeq une fois la carte de gènes installée."  # i18n-source-hash:24f1c146
 "viewer.geneMapInvalid" = "Impossible de lire la carte %{file} : données incorrectes, dupliquées, tronquées ou trop volumineuses. Réinstallez la carte de gènes depuis la page Données de référence, puis rouvrez ce fichier. Les coordonnées restent utilisables."  # i18n-source-hash:16b0acc0
 "viewer.geneMapMismatch" = "La carte %{file} ne correspond pas aux contigs ou aux limites de cette référence. Vérifiez l’assemblage et réinstallez la carte de gènes depuis la page Données de référence, puis rouvrez ce fichier."  # i18n-source-hash:e9dd8969
 "viewer.geneMapMissing" = "La carte de gènes %{file} n’est pas installée. Ouvrez la page Données de référence pour télécharger la carte de gènes, puis rouvrez ce fichier. Les coordonnées restent utilisables."  # i18n-source-hash:c47eabfe
@@ -6998,6 +7054,9 @@
 "viewer.geneTrack" = "Étendues de gènes RefSeq"  # i18n-source-hash:d2c94706
 "viewer.go" = "Aller"  # i18n-source-hash:2e0b45f2
 "viewer.headerToolMissing" = "La lecture de cet en-tête nécessite samtools (BAM/CRAM) ou bcftools (VCF), installés lors de la configuration de WGS Extract. Terminez la configuration, vérifiez ces outils, puis réessayez. Rien n’est installé automatiquement."  # i18n-source-hash:23d6688f
+"viewer.hideTrack" = "Masquer %{track}"  # i18n-source-hash:a8231c61
+"viewer.ideogram" = "Idéogramme"  # i18n-source-hash:9d7bf32b
+"viewer.ideogramTooltip" = "Afficher ou masquer l’aperçu de l’idéogramme chromosomique."  # i18n-source-hash:684d403f
 "viewer.indexMissing" = "Index manquant pour %{file}. Sélectionnez aussi son BAI/CSI, CRAI ou TBI/CSI. Créez d’abord l’index si nécessaire."  # i18n-source-hash:f6375924
 "viewer.invalidLocus" = "Saisissez chromosome:début-fin, avec des coordonnées en base 1 et bornes incluses (par exemple chr1:1000-2000). La recherche de gènes et de rsID n’est pas disponible."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Saisissez le chemin complet d’un BAM, CRAM ou VCF/gVCF bgzip indexé sur cet ordinateur. La référence installée est choisie d’après son en-tête. Laissez la position vide pour zoomer sur une région cartographiée de 100 pb du premier chromosome."  # i18n-source-hash:fc72741c
@@ -7069,9 +7128,11 @@
 "viewer.rsidNotFound" = "rsID introuvable dans l’index dbSNP des rsID courants installé pour cette référence. Vérifiez le rsID ou naviguez par symbole de gène ou coordonnées."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "La recherche par rsID nécessite la base dbSNP des rsID courants pour cet assemblage. Ouvrez la page Données de référence pour télécharger les rsID courants dbSNP, puis rouvrez ce fichier."  # i18n-source-hash:f1da0a0b
 "viewer.showInViewer" = "Afficher dans le visualiseur"  # i18n-source-hash:155bc8f9
+"viewer.showTrack" = "Afficher %{track}"  # i18n-source-hash:ebe7a7db
 "viewer.snapshot" = "Capture"  # i18n-source-hash:b08ae37e
 "viewer.snapshotTooltip" = "Enregistrer une image PNG du panneau complet du visualiseur de génome."  # i18n-source-hash:d081bd2e
 "viewer.title" = "Visualiseur de génome IGV"  # i18n-source-hash:7bd3d034
+"viewer.trackBarLabel" = "Pistes du visualiseur"  # i18n-source-hash:b5c76ab4
 "viewer.trackCompression" = "Compression non prise en charge pour %{file}. Utilisez BED/bedGraph sans compression, ou bgzip au format .bed.gz/.bedgraph.gz avec un index tabix adjacent utilisant le préréglage BED. bigWig ne doit pas être compressé avec gzip."  # i18n-source-hash:06dd70b7
 "viewer.trackContigs" = "Les noms ou longueurs de chromosomes de %{file} ne correspondent pas à la référence. Utilisez des pistes du même assemblage avec des noms identiques (par exemple chr1 ou 1) ; corrigez les noms et reconstruisez l’index si nécessaire."  # i18n-source-hash:c2936859
 "viewer.trackIndexMissing" = "Index tabix absent à côté de %{file}. BGZF BED/bedGraph exige un .tbi ou .csi adjacent correspondant. Créez-le avec tabix -p bed FILE.gz (ajoutez -C pour CSI), puis rouvrez le fichier de bibliothèque."  # i18n-source-hash:659a4642

@@ -98,6 +98,11 @@
         "id": "mitoleaf",
         "label": "mitoLEAF",
         "url_template": "https://forensicgenomics.github.io/mitoLeaf/nodeInfo.html?nodeId={haplogroup}"
+      },
+      {
+        "id": "theytree",
+        "label": "TheYtree mtDNA",
+        "url_template": "https://www.theytree.com/en/mtintro/{haplogroup}"
       }
     ],
     "tree_link_ids_mt": {
@@ -107,6 +112,7 @@
       "phylotree": ["phylotree", "hras"],
       "phylotree-fu-rcrs": ["phylotree", "hras"],
       "phylotree-rcrs": ["phylotree", "hras"],
+      "theytree": ["theytree"],
       "yfull-mtree-rcrs": ["yfull"]
     },
     "tree_link_ids_y": {

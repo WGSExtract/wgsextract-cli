@@ -106,7 +106,11 @@ try {
   await coverage.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
   await coverage.getByRole("link", { name: "Options…", exact: true }).waitFor();
   await coverage.getByText("Measured", { exact: true }).waitFor();
-  await coverage.getByText("Mean depth by chromosome.", { exact: false }).waitFor();
+  const chartInfo = coverage.getByRole("figure").getByRole("button", { name: "Mean depth", exact: true });
+  await chartInfo.focus();
+  await page.getByRole("tooltip").getByText("Mean depth by chromosome.", { exact: false }).waitFor();
+  await page.keyboard.press("Escape");
+  await chartInfo.evaluate((button) => button.blur());
   assert.equal(await coverage.getByText("With male sex evidence", { exact: false }).count(), 0);
   await shot("person-measured");
   await coverage.locator("summary").filter({ hasText: "Chromosome coverage" }).click();

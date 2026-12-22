@@ -1130,9 +1130,9 @@ test-input reads, selects each target independently:
 
 `DOCS_TEST_TARGETS` in `scripts/ci_test_dependencies.py` is the available target
 inventory, not an unconditional test batch. The router outputs `docs_tests`
-and `site_validation`. Prose outside `site_src/` and `gui/site_src/` selects
-only the repository guards; ordinary site prose also runs both source
-validators with system Python and no package installation. Reference page
+and `site_validation`. Prose outside `site_src/` selects
+only the repository guards; ordinary site prose also runs the source
+validator with system Python and no package installation. Reference page
 templates and the configuration guide also select the site generation test.
 Version/changelog prose does not run release-script tests.
 

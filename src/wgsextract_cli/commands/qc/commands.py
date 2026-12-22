@@ -16,9 +16,9 @@ from wgsextract_cli.api._specs.qc import (
     QcVcfParams,
 )
 from wgsextract_cli.commands._messages.qc import LOG_MESSAGES
+from wgsextract_cli.commands.qc.vcf_tools import run_granite_qc, run_variantqc
 from wgsextract_cli.commands.reads.align import reads_stem
 from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
-from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc, run_variantqc
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     _optional_pixi_env,
