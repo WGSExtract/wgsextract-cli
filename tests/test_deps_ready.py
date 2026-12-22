@@ -139,6 +139,12 @@ def _encode_tool_entry(
         return None
     exe_stamp = fingerprint[1]
     install_stamp = fingerprint[2]
+    # The disk decoder accepts integer stamps, not nested Pixi workspace metadata.
+    if install_stamp is not None and (
+        not isinstance(install_stamp, tuple)
+        or not all(isinstance(part, int) for part in install_stamp)
+    ):
+        return None
     extras = []
     for extra in fingerprint[3:]:
         if (
@@ -908,3 +914,27 @@ def test_2181_dense_sa_readiness_checks_wgse_bwa_only_for_build(
         )
         assert mode_code == 0, mode_details
         assert all(i["kind"] != "tool" for i in mode_details["items"])
+
+
+def test_2970_tool_cache_declines_nested_pixi_install_stamps(tmp_path: Path) -> None:
+    stamp = (1, 2, 3, 4, 5)
+    fingerprint = (tmp_path / "pixi", stamp, (tmp_path / "prefix", stamp))
+
+    assert _encode_tool_entry(("pixi", "run", "clair3"), fingerprint, "2.0.6") is None
+
+
+def test_2970_tool_cache_round_trips_supported_integer_install_stamps(
+    tmp_path: Path,
+) -> None:
+    stamp = (1, 2, 3, 4, 5)
+    command = ("tool", "--version")
+    fingerprint = (tmp_path / "tool", stamp, stamp)
+
+    entry = _encode_tool_entry(command, fingerprint, "1.0")
+
+    assert entry is not None
+    assert _decode_tool_entry(json.loads(json.dumps(entry))) == (
+        command,
+        fingerprint,
+        "1.0",
+    )
