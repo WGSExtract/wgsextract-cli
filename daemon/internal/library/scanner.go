@@ -954,12 +954,14 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	}
 	s.cache.mu.Unlock()
 
-	if candidate == nil || len(candidate.RootDiagnostics) > 0 {
+	if candidate == nil {
 		lib, err := s.Snapshot(ctx, snapOpts)
 		return lib, false, err
 	}
 
 	proj := projectSnapshot(candidate, snapOpts)
+	// Stale inventory is useful immediately; stale filesystem explanations are not.
+	proj.RootDiagnostics = nil
 	if s.cache.currentGen() != startGen {
 		lib, err := s.Snapshot(ctx, snapOpts)
 		return lib, false, err
@@ -2234,6 +2236,12 @@ func (s *Service) validateCachedTree(
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					if _, wasCached := pubDirs[root]; !wasCached {
+						for _, diagnostic := range pub.snapshot.RootDiagnostics {
+							if normalizeConfiguredPath(diagnostic.Root) == root && diagnostic.Reason != "missing" {
+								valid = false
+								return nil
+							}
+						}
 						continue
 					}
 				}
