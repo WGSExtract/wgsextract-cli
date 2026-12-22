@@ -5,7 +5,7 @@ from __future__ import annotations
 from wgsextract_cli.core.alignment.memory import available_memory
 
 GIB = 1024**3
-# A full two-worker run on 16 GiB peaked at 3.2 GiB of charged cgroup memory.
+# A full two-worker run on 16 GiB peaked at 3.6 GiB, including file cache.
 # Budget 1.25 GiB per worker plus 1 GiB for shared imports, the controller and
 # transient children (summed RSS double-counts shared pages). Node counterpart:
 # gui/app/scripts/test-workers.mjs.

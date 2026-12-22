@@ -254,7 +254,7 @@ Measurements with cached dependencies and small test data:
 | :--- | :--- | :--- |
 | Locked Pixi dev install / both `npm ci --ignore-scripts` installs | 0.3 / 0.4 GiB | 5 / 8 s |
 | `pixi run lint` / `pixi run typecheck` | 0.2 / 2.2 GiB | 10 / 37 s |
-| `pixi run test-ci` (two workers) | 3.2 GiB charged to the process group | about 11 min |
+| `pixi run test-ci` (two workers) | 3.6 GiB charged to the process group | about 10 min |
 | `go test ./...` from `daemon/` | 1.1 GiB | 46 s |
 | Web UI build (`npm --prefix gui/app run build` then `build:next`) | 1.0 GiB | 14 s |
 | Native desktop build (`npm --prefix gui/app run tauri:build`) | 2.7 GiB | about 5 min |
