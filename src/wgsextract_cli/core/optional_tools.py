@@ -478,7 +478,8 @@ def install(tool: str, *, accept_license: bool = False) -> dict[str, Any]:
         raise WGSExtractError(reason)
     if locked_for_platform(tool) is False:
         raise WGSExtractError(
-            f"No {tool} build is available for {host_label()}. {INSTALL_HINTS[tool]}"
+            f"No Pixi package for {tool} is available for {host_label()}. "
+            f"{INSTALL_HINTS[tool]}"
         )
     tools = environment_tools(env)
     logging.info(

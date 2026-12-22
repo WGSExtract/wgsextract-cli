@@ -989,3 +989,49 @@ def test_cli8_env_only_tool_still_uses_dedicated_pixi_env(
     assert command is not None
     assert pixi_tools.is_pixi_tool_command(command)
     assert _run(command, "-c", "import sys; print(sys.prefix)") == f"{cyrius_prefix}\n"
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"), [("osx-arm64", False), ("linux-64", None)]
+)
+def test_2968_pixi_distinguishes_incompatible_host_from_unknown_virtual_packages(
+    fake_pixi, host, expected
+):
+    from wgsextract_cli.core import optional_tools
+
+    prefix = fake_pixi.env("deepvariant", installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": host,
+                "environments_info": [
+                    {
+                        "name": "deepvariant",
+                        "prefix": str(prefix),
+                        "platforms": [
+                            {
+                                "name": "linux-64-cuda",
+                                "subdir": "linux-64",
+                                "virtual_packages": ["cuda=12"],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        list_returncode=1,
+        list_stdout="unsupported-platform",
+    )
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is expected
+    if expected is False:
+        assert optional_tools.installable("wgse-deepvariant") is False
+        assert pixi_tools.pixi_install_command("wgse-deepvariant") is None
+        from wgsextract_cli.core.tool_catalog import INSTALL_HINTS, host_label
+
+        with pytest.raises(api.CommandFailed) as error:
+            api.tools.install(api.ToolsInstallParams(tool="wgse-deepvariant"))
+        assert str(error.value) == (
+            f"No Pixi package for wgse-deepvariant is available for {host_label()}. "
+            f"{INSTALL_HINTS['wgse-deepvariant']}"
+        )
+        assert not fake_pixi.installed("deepvariant")
