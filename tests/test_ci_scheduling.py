@@ -882,9 +882,16 @@ def test_ci9_needs_tools_is_lazy_at_import_and_cached_per_session(
     assert probed == ["missing_tool_ci9", "present_tool"]
 
 
-@pytest.mark.parametrize("workers", ["auto", "logical", "5"])
+@pytest.mark.parametrize(
+    ("workers", "available", "expected"),
+    [("auto", 4, 2), ("logical", 4, 2), ("5", 4, 5), ("1", 1, 1)],
+)
 def test_2977_worker_defaults_use_memory_but_explicit_counts_only_warn(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, workers: str
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    workers: str,
+    available: int,
+    expected: int,
 ) -> None:
     _clear_outer_xdist_env(monkeypatch)
     pytester.makeconftest(
@@ -892,14 +899,16 @@ def test_2977_worker_defaults_use_memory_but_explicit_counts_only_warn(
         "from tests import worker_resources\n"
         "import psutil\n"
         "psutil.cpu_count = lambda logical=True: 8\n"
-        "worker_resources.available_test_memory = lambda: 4 * 1024**3\n"
+        f"worker_resources.available_test_memory = lambda: {available} * 1024**3\n"
     )
-    expected = 5 if workers == "5" else 2
     pytester.makepyfile(
         "def test_count(request):\n"
         f"    assert request.config.workerinput['workercount'] == {expected}\n"
     )
-    result = pytester.runpytest_subprocess("-p", "xdist", "-n", workers)
+    result = pytester.runpytest_subprocess("-p", "xdist", "-n", workers, "-Werror")
     result.assert_outcomes(passed=1)
     if workers == "5":
         assert "5 explicit pytest workers need about 7.25 GiB" in result.stderr.str()
+    elif workers == "1":
+        assert "1 explicit pytest worker needs about 2.25 GiB" in result.stderr.str()
+        assert "1.00 GiB is available" in result.stderr.str()

@@ -6,7 +6,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import warnings
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
@@ -248,19 +247,17 @@ def pytest_configure(config: pytest.Config) -> None:
             GIB,
             WORKER_BYTES,
             available_test_memory,
-            memory_worker_limit,
         )
 
         available = available_test_memory()
-        if workers > memory_worker_limit(available):
-            needed = CONTROLLER_BYTES + workers * WORKER_BYTES
-            warnings.warn(
-                pytest.PytestWarning(
-                    f"{workers} explicit pytest workers need about {needed / GIB:.2f} GiB; "
-                    f"{available / GIB:.2f} GiB is available. Keeping the override; "
-                    "use -n auto for memory-aware worker selection."
-                ),
-                stacklevel=2,
+        needed = CONTROLLER_BYTES + workers * WORKER_BYTES
+        if needed > available:
+            noun, verb = ("worker", "needs") if workers == 1 else ("workers", "need")
+            print(
+                f"Warning: {workers} explicit pytest {noun} {verb} about {needed / GIB:.2f} GiB; "
+                f"{available / GIB:.2f} GiB is available. Keeping the override; "
+                "use -n auto for memory-aware worker selection.",
+                file=sys.stderr,
             )
     from tests.fakes.in_process_callers import set_real_stand_ins
 
