@@ -39,17 +39,20 @@ export function setTrackViewVisible(trackView: IgvTrackViewLike | undefined, vis
     }
 }
 
+const HTML_ENTITY_DECODE: Record<string, string> = {
+    "&#38;": "&",
+    "&#60;": "<",
+    "&#62;": ">",
+    "&#34;": '"',
+    "&#39;": "'",
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&quot;": '"',
+};
+
 export function decodeTrackLabel(raw: string): string {
-    return raw
-        .replaceAll("&#38;", "&")
-        .replaceAll("&#60;", "<")
-        .replaceAll("&#62;", ">")
-        .replaceAll("&#34;", '"')
-        .replaceAll("&#39;", "'")
-        .replaceAll("&amp;", "&")
-        .replaceAll("&lt;", "<")
-        .replaceAll("&gt;", ">")
-        .replaceAll("&quot;", '"');
+    return raw.replace(/&(?:#38|#60|#62|#34|#39|amp|lt|gt|quot);/g, (entity) => HTML_ENTITY_DECODE[entity] ?? entity);
 }
 
 export interface ManagedTrackEntry {

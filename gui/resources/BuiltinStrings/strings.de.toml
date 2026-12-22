@@ -1043,6 +1043,7 @@
 "next.data.choice.hs38dh" = "GRCh38 (hs38DH)"  # i18n-ignore
 "next.data.choice.https" = "HTTPS"  # i18n-ignore
 "next.data.choice.human" = "Mensch"  # i18n-source-hash:e31663b1
+"next.data.choice.illumina8" = "Illumina 8-Stufen (verlustbehaftet)"  # i18n-source-hash:3a26d850
 "next.data.choice.imprinted-dmrs" = "Geprägte DMRs"  # i18n-source-hash:2abd3e6f
 "next.data.choice.ion-torrent" = "Ion Torrent"  # i18n-ignore
 "next.data.choice.keep" = "Behalten"  # i18n-source-hash:466fc492
@@ -1079,6 +1080,7 @@
 "next.data.choice.resource-microarray-targets" = "Microarray-SNP-Ziele"  # i18n-source-hash:f71dd01b
 "next.data.choice.resource-ybrowse" = "YBrowse"  # i18n-ignore
 "next.data.choice.roche-454" = "Roche 454"  # i18n-ignore
+"next.data.choice.rta3" = "NovaSeq RTA3 4-Stufen (verlustbehaftet)"  # i18n-source-hash:4e8c30d6
 "next.data.choice.screen" = "ENCODE SCREEN"  # i18n-ignore
 "next.data.choice.shared" = "Gemeinsame Varianten"  # i18n-source-hash:f9f9923b
 "next.data.choice.short-reads" = "Kurze Reads"  # i18n-source-hash:904937fa
@@ -1311,6 +1313,7 @@
 "next.data.field.include-filtered-help" = "Auch Aufrufe verwenden, die die Filter des Callers nicht bestanden haben (FILTER ungleich PASS)."  # i18n-source-hash:0723fb20
 "next.data.field.include-help" = "Namen, die das Allel im Modus für gemeinsame oder einzigartige Varianten tragen müssen, einer pro Zeile."  # i18n-source-hash:288b9550
 "next.data.field.input-build-help" = "Wird verwendet, wenn der Header der Datei ihren Build nicht angibt."  # i18n-source-hash:9b1ed8b2
+"next.data.field.input-r2" = "Read-2-Eingabe-FASTQ"  # i18n-source-hash:1b5fb006
 "next.data.field.input-ref" = "Quellreferenz"  # i18n-source-hash:3c71be9b
 "next.data.field.input-ref-help" = "Die FASTA, mit der eine Eingabe-CRAM kodiert wurde; sie kann von der Referenz abweichen, an der Sie ausrichten. Leer lassen, um automatisch eine passende zu wählen."  # i18n-source-hash:2f38ff75
 "next.data.field.install-test-genome" = "Testgenom installieren"  # i18n-source-hash:565aa679
@@ -1426,6 +1429,9 @@
 "next.data.field.prefer-native-gpu" = "Native GPU bevorzugen"  # i18n-source-hash:3d03d73f
 "next.data.field.prefer-native-gpu-help" = "Unter Windows wird CUDA innerhalb der Speichergrenzen automatisch genutzt; Ausschalten erzwingt die CPU. Anderswo kann Einschalten die Speichergrenzen übergehen."  # i18n-source-hash:6d2d63b5
 "next.data.field.primary" = "Standard-Analysedateien"  # i18n-source-hash:bdb143f1
+"next.data.field.quality-bins" = "Benutzerdefinierte Qualitätsstufen"  # i18n-source-hash:5bfc0806
+"next.data.field.quality-bins-help" = "Benutzerdefinierte Q0–93-Bereiche (VON-BIS=WERT, verlustbehaftet); schließt Qualitätsvorlage aus."  # i18n-source-hash:40bbf9bc
+"next.data.field.quality-scheme" = "Qualitätsvorlage"  # i18n-source-hash:c841c65b
 "next.data.field.quick" = "Schnellschätzung"  # i18n-source-hash:38d246ee
 "next.data.field.quirks" = "Strangkonvention des Anbieters"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Vorwärtsstrang schreibt korrigierte Aufrufe. Anbieter-Strang behält Aufrufe auf dem Rückwärtsstrang, wo der Chiphersteller sie so gemeldet hat."  # i18n-source-hash:ba2fd436
@@ -2934,6 +2940,7 @@
 "next.jobs.task.qcFakeData" = "Testgenom erzeugen"  # i18n-source-hash:5fe7a66e
 "next.jobs.task.qcSegments" = "Gemeinsame autosomale Segmente"  # i18n-source-hash:b03229e1
 "next.jobs.task.readsArchive" = "FASTQ-Reads archivieren"  # i18n-source-hash:ff144069
+"next.jobs.task.readsBinQuality" = "Read-Qualitätswerte bündeln"  # i18n-source-hash:f3220de4
 "next.jobs.task.readsRestore" = "FASTQ-Archiv wiederherstellen"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "%{person} ausrichten"  # i18n-source-hash:fb431cb3
 "next.jobs.task.refAadr" = "AADR-Referenzpanels"  # i18n-source-hash:f193538f
