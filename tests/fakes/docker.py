@@ -34,7 +34,9 @@ args, st = sys.argv[1:], state()
 running = os.path.join(ROOT, "running")
 if args[0] != "run":
     log({"cmd": args[0], "args": args})
-if args[0] == "info":
+if args[0] == "--version":
+    print("Docker version 27.3.1, build ce12230")
+elif args[0] == "info":
     if st["info_error"]:
         sys.exit(st["info_error"])
     print({"{{json .ServerVersion}}": '"27.3.1"', "{{.Architecture}}": st["arch"],
