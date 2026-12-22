@@ -32,6 +32,17 @@ func findRepoPythonForMigrationTest(t *testing.T) string {
 	)
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := runner.FindRuntime(cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.ContainsAny(cand, `/\`) {
 			var err error
 			abs, err = filepath.Abs(cand)

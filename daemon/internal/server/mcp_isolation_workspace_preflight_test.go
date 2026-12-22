@@ -19,6 +19,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func findRepoPythonForServerTest(t *testing.T) string {
@@ -30,6 +31,17 @@ func findRepoPythonForServerTest(t *testing.T) string {
 	}
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := runner.FindRuntime(cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.Contains(cand, string(filepath.Separator)) {
 			var err error
 			abs, err = filepath.Abs(cand)
