@@ -20,6 +20,7 @@ from wgsextract_cli.core.chromosomes import (
     match_chromosome_name,
 )
 from wgsextract_cli.core.errors import UsageError, WGSExtractError
+from wgsextract_cli.core.genotype_qc import TARGETS
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
 from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
@@ -158,8 +159,12 @@ def test_sex_is_measured_on_accession_named_chromosomes(monkeypatch):
     assert infer_sex_call(stats, alignment="sample.bam").sex == "Male"
 
 
-def test_sex_recorded_before_accessions_were_measured_is_detected_again(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("fact", "version", "value"),
+    [("sex", 9, "Unknown"), ("target_depths", 3, dict.fromkeys(TARGETS, 0.0))],
+)
+def test_facts_recorded_before_accessions_were_measured_are_detected_again(
+    fact, version, value, tmp_path, monkeypatch
 ):
     alignment = tmp_path / "sample.bam"
     alignment.write_bytes(b"reads")
@@ -167,15 +172,15 @@ def test_sex_recorded_before_accessions_were_measured_is_detected_again(
 
     def record():
         assert workspace.record(
-            "sex", alignment, "Unknown", method="sampling", confidence="low"
+            fact, alignment, value, method="sampling", confidence="low"
         )
-        return workspace.detected("sex", alignment)
+        return workspace.detected(fact, alignment)
 
     with monkeypatch.context() as older:
-        spec = sample_workspace.FACTS["sex"]
-        older.setitem(sample_workspace.FACTS, "sex", replace(spec, version=9))
+        spec = sample_workspace.FACTS[fact]
+        older.setitem(sample_workspace.FACTS, fact, replace(spec, version=version))
         assert record() is not None
-    assert workspace.detected("sex", alignment) is None
+    assert workspace.detected(fact, alignment) is None
     assert record() is not None
 
 
