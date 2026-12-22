@@ -50,5 +50,5 @@ export function viewerCytobandSource(features: ViewerCytoband[]) {
         });
         chromosomes.set(band.chr, bands);
     }
-    return { getCytobands: (chr: string) => chromosomes.get(chr) ?? [] };
+    return { getCytobands: (chr: string) => chromosomes.get(chr) };
 }

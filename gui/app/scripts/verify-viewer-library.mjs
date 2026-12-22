@@ -330,7 +330,12 @@ async function verifyLibrary() {
             await checkDrawing(page, "reads.bam");
             await page.locator("[data-cytoband-status]").filter({ hasText: "Cytoband resource cytobands_hg38.tsv is not installed" }).waitFor();
             assert.match(await page.locator("[data-cytoband-status]").innerText(), /Reference Data/);
-            assert.equal(await ideogram.count(), 0);
+            assert.equal(await ideogram.evaluateAll((canvases) => canvases.some((canvas) => {
+                const pixels = canvas.getContext("2d").getImageData(
+                    Math.floor(canvas.width * 0.75), Math.floor(canvas.height * 0.5), 3, 1,
+                ).data;
+                return pixels.some((value, i) => i % 4 === 3 && value > 0 && pixels[i - 3] < 128);
+            })), false, "Missing cytobands should draw only an unbanded ideogram outline, not filled bands.");
             await page.locator('[data-locus] [name="locus"]').fill(values["next-locus"]);
             await page.getByRole("button", { name: "Go", exact: true }).click();
             await page.locator("[data-viewer-status]").filter({ hasText: "Local tracks loaded" }).waitFor();

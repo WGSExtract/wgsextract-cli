@@ -4,9 +4,9 @@ import { localizedCopy, message } from "../locale.ts";
 export const choiceLabels: Readonly<Record<string, string>> = {
   // Sequencing platforms
   illumina: "next.data.recipe.illumina",
-  illumina8: "next.data.field.quality-illumina8",
-  rta3: "next.data.field.quality-rta3",
   ILLUMINA: "next.data.recipe.illumina",
+  illumina8: "next.data.choice.illumina8",
+  rta3: "next.data.choice.rta3",
   dnbseq: "next.data.recipe.dnbseq",
   DNBSEQ: "next.data.recipe.dnbseq",
   ultima: "next.data.recipe.ultima",

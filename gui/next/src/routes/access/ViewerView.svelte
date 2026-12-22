@@ -49,6 +49,7 @@
   let lastPosition = "";
   let trackVisible = $state(true);
   let trackPending = $state(false);
+  let ideogramVisible = $state(true);
   let guide = $state<HTMLHeadingElement>();
   let overlays = $state.raw<LocalTrack[]>([]);
   let overlayInput = $state<HTMLInputElement>();
@@ -78,6 +79,7 @@
     controls = undefined;
     trackVisible = true;
     trackPending = false;
+    ideogramVisible = true;
     busy = true;
     try {
       if (entry.source === "remote" && revoked.has(entry.presentation.id)) {
@@ -109,7 +111,7 @@
   function receive(event: MessageEvent<unknown>) {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow || !session) return;
     if (!isRecord(event.data)) return;
-    const { type, id, requestID, rsid, height, locus, label, placeholder, visible } = event.data;
+    const { type, id, requestID, rsid, path, height, locus, label, placeholder, visible } = event.data;
     if (type === "genomeViewerReady") {
       const tracks = session.files.tracks.map((track, index) =>
         index === 0 && entry.context ? { ...track, name: `${escapeHTML(entry.context)} · ${track.name}` } : track
@@ -152,6 +154,18 @@
     ) {
       const reply = (result: unknown) => send({ type: "genomeViewerRsid", requestID, result });
       void viewerPost("rsid", { id, rsid }).then(reply, () => reply({ problem: "rsidIndexInvalid" }));
+    } else if (type === "genomeViewerListLibraryTracks" && typeof requestID === "string") {
+      const reply = (result: unknown) => send({ type: "genomeViewerLibraryTracks", requestID, result });
+      void viewerPost("library-tracks", {}).then(reply, () => reply({ groups: [] }));
+    } else if (
+      type === "genomeViewerAddTrack" &&
+      session.id &&
+      id === session.id &&
+      typeof requestID === "string" &&
+      typeof path === "string"
+    ) {
+      const reply = (result: unknown) => send({ type: "genomeViewerTrackAdded", requestID, result });
+      void viewerPost("add-track", { id, path }).then(reply, () => reply({ problem: "loadFailed" }));
     }
   }
 
@@ -171,6 +185,7 @@
       controls = undefined;
       trackVisible = true;
       trackPending = false;
+      ideogramVisible = true;
       iframeVersion++;
     } catch (error) {
       overlayProblem = viewerFileProblem(error, labels?.strings);
@@ -290,6 +305,19 @@
           onclick={() => send({ type: "genomeViewerSnapshot" })}
         >
           {labels?.strings.snapshot ?? "Snapshot"}
+        </button>
+        <button
+          class="quiet"
+          type="button"
+          aria-pressed={ideogramVisible}
+          title={labels?.strings.ideogramTooltip}
+          disabled={!controls}
+          onclick={() => {
+            ideogramVisible = !ideogramVisible;
+            send({ type: "genomeViewerIdeogram", visible: ideogramVisible });
+          }}
+        >
+          {labels?.strings.ideogram ?? "Ideogram"}
         </button>
       </form>
     {/if}
