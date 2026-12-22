@@ -176,7 +176,7 @@ func (e *PythonPreflightEvaluator) resolvePreflightRuntime(extraArgs []string) (
 	if len(extraArgs) > 0 && len(e.Args) == 0 {
 		args = append(args, extraArgs...)
 	}
-	resolved, err := runner.PlatformCommand(executable, args)
+	resolved, err := runner.ResolvePlatformCommand(executable, args)
 	if err != nil {
 		return resolvedPreflightRuntime{}, &RequestError{
 			Status:  http.StatusServiceUnavailable,

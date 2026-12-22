@@ -89,3 +89,19 @@ func TestRuntimeDiscoveryAppliesToPreparedWrapper(t *testing.T) {
 		t.Fatalf("wrapper = %+v, %v", result, err)
 	}
 }
+
+func TestSetupCommandPreviewDoesNotRequireRuntime(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	cmd, err := SetupCommandForStep(SetupStep{Kind: "setupScript", Value: "example.py"}, dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "python3"
+	if runtime.GOOS == "windows" {
+		want = "python"
+	}
+	if cmd.Executable != want || len(cmd.Arguments) != 1 || cmd.Arguments[0] != filepath.Join(dir, "example.py") {
+		t.Fatalf("preview = %+v", cmd)
+	}
+}

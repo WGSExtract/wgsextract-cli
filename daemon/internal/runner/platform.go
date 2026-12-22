@@ -37,7 +37,12 @@ type ResolvedCommand struct {
 
 // PlatformCommand translates script and Unix-helper references into OS-native invocations.
 func PlatformCommand(executable string, args []string) (ResolvedCommand, error) {
-	resolved, err := platformCommandForOS(executable, args, runtime.GOOS)
+	return platformCommandForOS(executable, args, runtime.GOOS)
+}
+
+// ResolvePlatformCommand checks bare runtime names only when preparing to launch.
+func ResolvePlatformCommand(executable string, args []string) (ResolvedCommand, error) {
+	resolved, err := PlatformCommand(executable, args)
 	if err != nil {
 		return resolved, err
 	}
