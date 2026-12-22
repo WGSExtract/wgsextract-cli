@@ -1006,11 +1006,11 @@ def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
     [
         (
             "pharmcat_python",
-            "the installed PharmCAT environment does not include this platform",
+            "the PharmCAT Pixi environment does not provide it for this platform",
         ),
         (
             "cyrius",
-            "it needs pysam, the Python binding to htslib, which has no Windows build",
+            "the Cyrius Pixi environment does not provide it for this platform",
         ),
     ],
 )
