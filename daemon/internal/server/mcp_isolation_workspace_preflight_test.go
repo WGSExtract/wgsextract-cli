@@ -599,6 +599,15 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		if gotDir := srv.snapshotWorkspace().nativeJobs.JobsDir(); gotDir != filepath.Join(moveDest, "server", "jobs") {
 			t.Fatalf("expected rebound JobsDir=%s, got %s", filepath.Join(moveDest, "server", "jobs"), gotDir)
 		}
+		reopenOpts := srv.snapshotWorkspace().nativeJobs.RelocateOptions("", "")
+		if err := srv.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := jobs.NewManager(reopenOpts)
+		if err != nil {
+			t.Fatalf("server shutdown retained moved jobs store: %v", err)
+		}
+		defer reopened.Close(context.Background())
 	})
 }
 

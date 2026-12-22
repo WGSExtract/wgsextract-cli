@@ -315,6 +315,8 @@ type Server struct {
 
 	serverCtx    context.Context
 	serverCancel context.CancelFunc
+	closeOnce    sync.Once
+	closeErr     error
 
 	listenPort atomic.Int64
 
@@ -415,8 +417,10 @@ type Server struct {
 	mcpOwnedManager     *jobs.Manager
 	mcpTempDir          string
 
-	workspaceMu sync.RWMutex
-	workspace   workspaceSnapshot
+	workspaceMu       sync.RWMutex
+	workspace         workspaceSnapshot
+	ownedNativeJobs   map[*jobs.Manager]struct{}
+	nativeJobsClosing bool
 }
 
 // New constructs a Server, validates upstream configuration, opens confined os.Root handles
@@ -766,6 +770,12 @@ func New(cfg Config) (*Server, error) {
 // (strictly leaving detached opener launches alone), confined file handles, all workspace
 // contexts (including retained streams across workspace switches), and idle connections.
 func (s *Server) Close() error {
+	s.closeOnce.Do(func() { s.closeErr = s.close() })
+	return s.closeErr
+}
+
+func (s *Server) close() error {
+	ownedNativeJobs := s.takeOwnedNativeJobsForClose()
 	if s.remoteListener != nil {
 		s.remoteListener.Stop()
 	}
@@ -794,6 +804,9 @@ func (s *Server) Close() error {
 	defer cancel()
 	if s.mcpOwnedManager != nil {
 		_ = s.mcpOwnedManager.Close(shutdownCtx)
+	}
+	for _, manager := range ownedNativeJobs {
+		_ = manager.Close(shutdownCtx)
 	}
 	if s.mcpTempDir != "" {
 		_ = os.RemoveAll(s.mcpTempDir)
@@ -1113,8 +1126,16 @@ func (s *Server) detachNativeJobsForMove() {
 	s.workspaceMu.Unlock()
 }
 
-func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) {
+func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) error {
 	s.workspaceMu.Lock()
+	if s.nativeJobsClosing {
+		s.workspaceMu.Unlock()
+		return context.Canceled
+	}
+	if s.ownedNativeJobs == nil {
+		s.ownedNativeJobs = make(map[*jobs.Manager]struct{})
+	}
+	s.ownedNativeJobs[mgr] = struct{}{}
 	s.workspace.nativeJobs = mgr
 	s.workspace.nativeLibrary = lib
 	s.workspace.generation++
@@ -1124,6 +1145,7 @@ func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) {
 	}
 	s.invalidateReferencesCache()
 	s.invalidateToolsCache()
+	return nil
 }
 
 // publishNativeAllowedRootsIfGen publishes authoritative allowed roots to nativeLibrary
