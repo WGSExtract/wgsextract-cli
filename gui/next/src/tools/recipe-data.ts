@@ -572,6 +572,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       label: "next.data.recipe.reference-tree",
       control: "checklist",
       inline: true,
+      editList: "next.data.recipe.other-tree-ids",
       help: "next.data.field.mt-tree-help",
       choices: [
         choice("yfull-mtree-rcrs", "next.data.choice.yfull-mtree-rcrs"),

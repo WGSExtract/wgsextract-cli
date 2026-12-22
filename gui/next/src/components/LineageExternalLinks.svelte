@@ -41,10 +41,15 @@
   }
 </script>
 
-{#if links.length && haplogroup}
-  <div class="lineage-external-links" role="group" aria-label={message("next.lineage.links.group", { haplogroup })}>
+{#if links.length}
+  {@const groupHaplogroup = haplogroup ?? links[0]?.haplogroup ?? ""}
+  <div
+    class="lineage-external-links"
+    role="group"
+    aria-label={message("next.lineage.links.group", { haplogroup: groupHaplogroup })}
+  >
     {#each links as link (link.id)}
-      {@const disclosure = linkDescription(link.id, haplogroup)}
+      {@const disclosure = linkDescription(link.id, link.haplogroup)}
       <ExternalLink href={link.href} button sampleDerived title={disclosure} description={disclosure}>
         {linkLabel(link.id)}
         <ExternalIcon size={16} aria-hidden="true" />

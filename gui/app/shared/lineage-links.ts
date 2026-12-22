@@ -10,7 +10,7 @@ import { defaultPolicy, type LineageLinkTemplate } from "./policy.js";
 
 export type LineageKind = "y" | "mt";
 export type LineageExternalLinkId = "yfull" | "hras" | "ftdna" | "theytree";
-export type LineageExternalLink = { id: LineageExternalLinkId; href: string };
+export type LineageExternalLink = { id: LineageExternalLinkId; href: string; haplogroup: string };
 
 const lineagePolicy = defaultPolicy().network_links.lineage_links;
 
@@ -117,13 +117,14 @@ function isTheytreeId(treeId: unknown): boolean {
 }
 
 function theytreeTarget(kind: LineageKind, haplogroup: unknown): string | undefined {
-    const cleaned = normalizeHaplogroup(haplogroup);
-    if (!cleaned) return undefined;
-    if (kind === "y") {
-        const idx = cleaned.indexOf("*");
-        return normalizeHaplogroup(idx >= 0 ? cleaned.slice(0, idx) : cleaned);
+    if (typeof haplogroup !== "string" || hasControlChar(haplogroup) || hasLoneSurrogate(haplogroup)) {
+        return undefined;
     }
-    return cleaned;
+    if (kind === "y") {
+        const idx = haplogroup.indexOf("*");
+        return normalizeHaplogroup(idx >= 0 ? haplogroup.slice(0, idx) : haplogroup);
+    }
+    return normalizeHaplogroup(haplogroup);
 }
 
 function primaryTreeId(details: Record<string, unknown> | undefined): string | undefined {
@@ -133,6 +134,20 @@ function primaryTreeId(details: Record<string, unknown> | undefined): string | u
         if (typeof id === "string" && id.trim()) return id.trim();
     }
     return undefined;
+}
+
+function treeCallTarget(
+    kind: LineageKind,
+    entry: Record<string, unknown>,
+    treeId: string | undefined,
+): string | undefined {
+    if (kind === "y") {
+        if (isTheytreeId(treeId)) {
+            return theytreeTarget("y", entry["haplogroup"]);
+        }
+        return normalizeHaplogroup(entry["haplogroup_marker"]) ?? normalizeHaplogroup(entry["haplogroup"]);
+    }
+    return normalizeHaplogroup(entry["haplogroup"]);
 }
 
 function theytreeCallHaplogroup(
@@ -163,15 +178,21 @@ export function lineageExternalLinks(
     if (!cleaned) return [];
     const encoded = encodeHaplogroup(cleaned);
     const map = kind === "mt" ? lineagePolicy.tree_link_ids_mt : lineagePolicy.tree_link_ids_y;
-    const policyKey = isTheytreeId(treeId) ? "theytree" : "default";
-    const ids = map[policyKey] ?? map["default"] ?? [];
+    let ids: readonly string[];
+    if (typeof treeId === "string" && treeId.trim()) {
+        const normalizedId = treeId.trim().toLowerCase();
+        const policyKey = isTheytreeId(normalizedId) ? "theytree" : normalizedId;
+        ids = map[policyKey] ?? (kind === "mt" ? map["phylotree"] : undefined) ?? map["default"] ?? [];
+    } else {
+        ids = map["default"] ?? [];
+    }
     const templates = kind === "mt" ? mtTemplatesById : yTemplatesById;
     const links: LineageExternalLink[] = [];
     for (const id of ids) {
         if (!isLineageExternalLinkId(id)) continue;
         const tpl = templates.get(id);
         if (!tpl) continue;
-        links.push({ id, href: tpl.url_template.replace("{haplogroup}", encoded) });
+        links.push({ id, href: tpl.url_template.replace("{haplogroup}", encoded), haplogroup: cleaned });
     }
     return links;
 }
@@ -205,18 +226,38 @@ export function resultLineageLinks(
     const kind = lineageKindForOp(op);
     if (!kind || !metrics) return [];
     const treeId = primaryTreeId(details);
-    if (isTheytreeId(treeId)) {
-        return lineageExternalLinks(kind, metrics["haplogroup"], treeId);
-    }
-    const target = resultLinkHaplogroup(op, metrics, details);
-    const links = target ? lineageExternalLinks(kind, target) : [];
-    const theytreeHg = theytreeCallHaplogroup(kind, details);
-    if (theytreeHg) {
-        for (const extra of lineageExternalLinks(kind, theytreeHg, "theytree")) {
-            if (!links.some((item) => item.id === extra.id)) {
-                links.push(extra);
+    const links: LineageExternalLink[] = [];
+    const pushUnique = (candidates: LineageExternalLink[]) => {
+        for (const candidate of candidates) {
+            if (!links.some((item) => item.id === candidate.id)) {
+                links.push(candidate);
             }
         }
+    };
+    if (isTheytreeId(treeId)) {
+        pushUnique(lineageExternalLinks(kind, metrics["haplogroup"], treeId));
+        const calls = details?.["tree_calls"];
+        if (Array.isArray(calls)) {
+            for (const entry of calls) {
+                if (!entry || typeof entry !== "object") continue;
+                const rec = entry as Record<string, unknown>;
+                const callId = typeof rec["id"] === "string" ? rec["id"].trim() : "";
+                if (!callId || isTheytreeId(callId)) continue;
+                const callTarget = treeCallTarget(kind, rec, callId);
+                if (callTarget) {
+                    pushUnique(lineageExternalLinks(kind, callTarget, callId));
+                }
+            }
+        }
+        return links;
+    }
+    const target = resultLinkHaplogroup(op, metrics, details);
+    if (target) {
+        pushUnique(lineageExternalLinks(kind, target));
+    }
+    const theytreeHg = theytreeCallHaplogroup(kind, details);
+    if (theytreeHg) {
+        pushUnique(lineageExternalLinks(kind, theytreeHg, "theytree"));
     }
     return links;
 }

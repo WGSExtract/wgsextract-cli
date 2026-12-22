@@ -25,6 +25,9 @@ export const yHaplogroupRecipe: Recipe = {
       get help() {
         return message("next.recipe.yTreeHelp");
       },
+      get editList() {
+        return message("next.data.recipe.other-tree-ids");
+      },
       choices: [
         { value: "yfull", label: "YFull" },
         { value: "theytree", label: "TheYtree" },

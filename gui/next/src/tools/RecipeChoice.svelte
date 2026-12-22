@@ -191,7 +191,7 @@
       <details class="other-choices">
         <summary>{presentation.editList}</summary>
         <label for={`${id}-custom`} class="visually-hidden">
-          {message("next.ui.tools.recipeChoice.comma-separated-format-ids")}
+          {presentation.editList}
         </label>
         <input
           id={`${id}-custom`}
@@ -335,6 +335,9 @@
   .recipe-checklist.inline label {
     padding: 8px 12px;
     white-space: nowrap;
+  }
+  .recipe-checklist.inline .other-choices {
+    flex: 1 0 100%;
   }
   .recipe-checklist label {
     display: flex;

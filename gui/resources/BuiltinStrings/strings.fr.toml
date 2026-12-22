@@ -1953,6 +1953,7 @@
 "next.data.recipe.optionally-compare-the-estimates-with-known" = "Comparaison facultative des estimations avec les rôles familiaux connus."  # i18n-source-hash:aff5686b
 "next.data.recipe.optionally-enter-comma-separated-styles-such" = "En option, entrez des styles séparés par des virgules tels que 23andme, ascendance, ftdna ou mon héritage."  # i18n-source-hash:e01cba58
 "next.data.recipe.other-format-ids" = "Autres identifiants de format"  # i18n-source-hash:a72efe5f
+"next.data.recipe.other-tree-ids" = "Autres identifiants d'arbre"  # i18n-source-hash:ce2aafb1
 "next.data.recipe.other-variant-files" = "Autres fichiers de variantes"  # i18n-source-hash:c98d16c7
 "next.data.recipe.output" = "Produit"  # i18n-source-hash:4bed3361
 "next.data.recipe.output-folder" = "Dossier de sortie"  # i18n-source-hash:0fba55f0

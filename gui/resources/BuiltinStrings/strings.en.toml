@@ -1953,6 +1953,7 @@
 "next.data.recipe.optionally-compare-the-estimates-with-known" = "Optionally compare the estimates with known family roles."
 "next.data.recipe.optionally-enter-comma-separated-styles-such" = "Optionally enter comma-separated styles such as 23andme, ancestry, ftdna or myheritage."
 "next.data.recipe.other-format-ids" = "Other format IDs"
+"next.data.recipe.other-tree-ids" = "Other tree IDs"
 "next.data.recipe.other-variant-files" = "Other variant files"
 "next.data.recipe.output" = "Output"
 "next.data.recipe.output-folder" = "Output folder"
