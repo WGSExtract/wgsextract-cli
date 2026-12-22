@@ -171,8 +171,7 @@ _GLIMPSE2 = "GLIMPSE2 is built for x64 computers and for Linux and macOS on ARM6
 # available on <computer>" in `tools list` and the GUI's Tools page.
 UNAVAILABLE_WHY = {
     "bwa-mem3": f"{_BIOCONDA_ONLY}; bwa-mem2 aligns instead",
-    "sambamba": "only Linux uses it, since its Apple silicon build crashes on "
-    "start and Bioconda has no Windows build; samtools sorts instead",
+    "sambamba": "WGS Extract packages it for Linux x64 only; samtools sorts instead",
     "bonefish": "it has no native Windows release; run it under WSL, or align "
     "with minimap2",
     "cyrius": _NEEDS_PYSAM,
@@ -196,7 +195,8 @@ UNAVAILABLE_WHY = {
     "freebayes": _BIOCONDA_ONLY,
     "pbmm2": "PacBio publishes it on Bioconda for Linux x64 only",
     "pbsv": "PacBio publishes it on Bioconda for Linux x64 only",
-    "sniffles": _BIOCONDA_ONLY,
+    "sniffles": "WGS Extract packages it for Linux x64 and macOS, but not Linux "
+    "ARM64 or Windows",
     "run_clair3.sh": "Bioconda builds Clair3 2.0.5+ for Linux and Apple silicon "
     "Macs only",
     "run_deepvariant": "Google's DeepVariant image is x86-64 only; Apple "

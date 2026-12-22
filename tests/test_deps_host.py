@@ -337,3 +337,33 @@ def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
     assert packages[("gatk", "linux-64")] == frozenset({"gatk4"})
     assert sizes[("gatk", "linux-64")] == 123456789
     assert load_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("tool", "reason"),
+    [
+        (
+            "sambamba",
+            "WGS Extract packages it for Linux x64 only; samtools sorts instead",
+        ),
+        (
+            "sniffles",
+            "WGS Extract packages it for Linux x64 and macOS, but not Linux ARM64 or Windows",
+        ),
+    ],
+)
+def test_2959_linux_arm64_unavailable_tools_explain_packaged_platforms(
+    monkeypatch: pytest.MonkeyPatch, tool: str, reason: str
+) -> None:
+    from wgsextract_cli.core.optional_tools import unavailable_row
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    host_is_arm64.cache_clear()
+    try:
+        row = unavailable_row(tool)
+        assert row["status"] == "unavailable"
+        assert row["can_install"] is False
+        assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."
+    finally:
+        host_is_arm64.cache_clear()
