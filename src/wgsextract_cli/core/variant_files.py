@@ -234,6 +234,9 @@ def _publish_vcf_index(
     # Keep the staged index available for the other name of the same format.
     duplicate = source.with_name("publish")
     shutil.copy2(source, duplicate)
+    # Open while readable: an existing index may allow no reads at all.
+    stream = _pin_file(duplicate, pins)
+    assert stream is not None
     try:
         previous_mode = destination.stat().st_mode
     except FileNotFoundError:
@@ -241,8 +244,6 @@ def _publish_vcf_index(
         apply_source_read_mode(duplicate, vcf)
     else:
         duplicate.chmod(stat.S_IMODE(previous_mode))
-    stream = _pin_file(duplicate, pins)
-    assert stream is not None
     duplicate.replace(destination)
     # Read the pinned file, not a name another writer may already have replaced.
     # FAT/exFAT can change its directory-entry file ID during the rename.
