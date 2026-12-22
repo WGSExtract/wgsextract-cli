@@ -1,9 +1,14 @@
 """RefSeq and GenBank names stand for the chromosome of one assembly."""
 
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from wgsextract_cli.commands.ancestry import relate
+from wgsextract_cli.commands.health import acmg
+from wgsextract_cli.commands.vcf import merge
 from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
 from wgsextract_cli.core import sample_workspace, sex_inference
 from wgsextract_cli.core.alignment.metrics import infer_sex_call, is_primary_contig
@@ -14,7 +19,7 @@ from wgsextract_cli.core.chromosomes import (
     chromosome_rename_mapping,
     match_chromosome_name,
 )
-from wgsextract_cli.core.errors import UsageError
+from wgsextract_cli.core.errors import UsageError, WGSExtractError
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
 from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
@@ -166,3 +171,26 @@ def test_a_standard_region_refuses_accessions_of_two_assemblies():
     with pytest.raises(ValueError, match="Ambiguous contig alias 'chr1'"):
         resolved_region("chr1:10-20", lengths)
     assert resolved_region("NC_000001.11:10-20", lengths)[0] == "NC_000001.11"
+
+
+@pytest.mark.parametrize(
+    ("standard", "accession"),
+    [("chr1", "NC_000001.11"), ("chrX", "NC_000023.11"), ("MT", "NC_012920.1")],
+)
+def test_merge_sees_an_accession_as_the_same_contig(standard, accession):
+    assert merge._contig_key(standard) == merge._contig_key(accession)
+
+
+def test_acmg_refuses_accession_names_its_databases_lack():
+    """fastVEP looks variants up by plain name: each would read as absent."""
+    gnomad = acmg._Database(Path("g"), "gnomad", "GRCh38", frozenset({"1", "X"}))
+    assert acmg._unclassifiable([gnomad], ["chr1"]) == []
+    with pytest.raises(WGSExtractError, match="holds nothing of NC_000001.11"):
+        acmg._unclassifiable([gnomad], ["NC_000001.11"])
+
+
+def test_relate_has_no_sites_for_accession_names():
+    header = "@SQ\tSN:NC_000001.10\tLN:249250621\n"
+    item = SimpleNamespace(header=header, path="sample.bam")
+    with pytest.raises(WGSExtractError, match="no hg19 sites file for contigs"):
+        relate._sites_for(item, "library")

@@ -144,6 +144,13 @@ _ACCESSION_CHROMOSOMES = {
     for name in names
 }
 
+T2T_ACCESSIONS = frozenset(
+    name
+    for chrom, assemblies in _CHROMOSOME_ACCESSIONS.items()
+    if chrom != "M"
+    for name in assemblies[-1]
+)
+
 
 def accession_chromosome(name: str) -> str | None:
     """The bare chromosome (1, X, MT) a RefSeq or GenBank accession names, or

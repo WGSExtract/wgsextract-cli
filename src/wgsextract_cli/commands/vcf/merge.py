@@ -141,7 +141,7 @@ def _contig_lengths(vcf: str) -> dict[str, int]:
 def _contig_key(contig: str) -> str:
     """(AI): One name for a chromosome however a build spells it, so ``1`` and
     ``chr1`` (or ``MT`` and ``chrM``) are compared as the same contig."""
-    name = strip_chr_prefix(contig.lower())
+    name = strip_chr_prefix(contig, ignore_case=True).lower()
     return "m" if name == "mt" else name
 
 
