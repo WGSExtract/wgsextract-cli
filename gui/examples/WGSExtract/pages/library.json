@@ -63,11 +63,13 @@
             },
             {
               "id": "version",
-              "title": "columns.library.databases-tools.reference_data.version.title"
+              "title": "columns.library.databases-tools.reference_data.version.title",
+              "optional": true
             },
             {
               "id": "build",
-              "title": "columns.library.databases-tools.reference_data.build.title"
+              "title": "columns.library.databases-tools.reference_data.build.title",
+              "optional": true
             },
             {
               "id": "usedFor",
@@ -75,7 +77,8 @@
             },
             {
               "id": "size",
-              "title": "columns.library.databases-tools.reference_data.size.title"
+              "title": "columns.library.databases-tools.reference_data.size.title",
+              "optional": true
             }
           ],
           "rowTemplate": {

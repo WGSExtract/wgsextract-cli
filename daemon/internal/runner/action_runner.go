@@ -63,7 +63,8 @@ type ActionSpec struct {
 	VisibleWhen           []ConditionSpec `json:"visibleWhen,omitempty"`
 	DisabledWhen          []ConditionSpec `json:"disabledWhen,omitempty"`
 	DisabledTooltip       string          `json:"disabledTooltip,omitempty"`
-	PrerequisiteArguments []string        `json:"prerequisiteArguments,omitempty"`
+	PrerequisiteArguments           []string        `json:"prerequisiteArguments,omitempty"`
+	AllowContinueWithoutPrerequisites bool          `json:"allowContinueWithoutPrerequisites,omitempty"`
 	Precheck              *PrecheckSpec   `json:"precheck,omitempty"`
 	ServerOperation       map[string]any  `json:"serverOperation,omitempty"`
 }

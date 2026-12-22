@@ -28,6 +28,18 @@ export function bindLibraryEvents(root: HTMLElement) {
             return;
         }
         if (!(target instanceof Element)) return;
+        const colToggle = target.closest<HTMLButtonElement>("button[data-library-col-toggle]");
+        if (colToggle && root.contains(colToggle) && !colToggle.matches(":disabled") && !colToggle.closest("[inert]")) {
+            const { libraryColToggle, colId } = colToggle.dataset;
+            if (libraryColToggle && colId) {
+                const visible = state.libraryVisibleColumns.get(libraryColToggle) ?? new Set<string>();
+                if (visible.has(colId)) visible.delete(colId);
+                else visible.add(colId);
+                state.libraryVisibleColumns.set(libraryColToggle, visible);
+                scheduleRender();
+            }
+            return;
+        }
         const tabButton = target.closest<HTMLButtonElement>("button[data-library-tab]");
         if (tabButton && root.contains(tabButton) && !tabButton.matches(":disabled") && !tabButton.closest("[inert]")) {
             const { libraryTab, libraryTabId } = tabButton.dataset;
@@ -69,6 +81,14 @@ export function bindLibraryEvents(root: HTMLElement) {
         }
         if (target instanceof HTMLInputElement && target.dataset.libraryHideRows) {
             state.libraryHideRows.set(target.dataset.libraryHideRows, target.checked);
+            scheduleRender();
+            return;
+        }
+        if (target instanceof HTMLSelectElement && target.dataset.libraryRowOptionRow && target.dataset.libraryRowOptionKey) {
+            const rowID = target.dataset.libraryRowOptionRow;
+            const optKey = target.dataset.libraryRowOptionKey;
+            const existing = state.libraryRowOptions.get(rowID) ?? {};
+            state.libraryRowOptions.set(rowID, { ...existing, [optKey]: target.value });
             scheduleRender();
         }
     });

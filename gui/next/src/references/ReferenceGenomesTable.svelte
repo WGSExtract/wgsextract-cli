@@ -326,15 +326,6 @@
                           >
                             {message("next.references.verifyAction")}
                           </button>
-                          <button
-                            class="action-quiet"
-                            type="button"
-                            disabled={checkDisabled}
-                            aria-label={t.countNs(row.name)}
-                            onclick={() => check(row.file, "count-ns")}
-                          >
-                            {message("next.references.countNsAction")}
-                          </button>
                         {/if}
                         {#if canRemoveRow && row.catalog}
                           {@const removable = row.catalog}

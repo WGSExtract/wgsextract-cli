@@ -83,11 +83,23 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
 
     input_file = job.input
     vcf_inputs = list(job.vcf_inputs or ())
+    if job.entry and not batch_sample:
+        entry_alignment, entry_vcfs = _resolve_entry_inputs(job.entry)
+        if not input_file and entry_alignment:
+            input_file = entry_alignment
+        if not vcf_inputs and entry_vcfs:
+            vcf_inputs = entry_vcfs
+        if entry_alignment or entry_vcfs:
+            _print(
+                f"Using My Genomes entry '{job.entry}': "
+                f"alignment={Path(input_file).name if input_file else 'none'}, "
+                f"VCFs={len(vcf_inputs)}"
+            )
     # CLI alignment and VCF defaults can be configured together, but a selected
     # alignment (including --genome) must never borrow VCFs from that config.
     configured_vcfs = (
         settings.get("vcf_input_paths")
-        if not (vcf_inputs or batch_sample)
+        if not (vcf_inputs or batch_sample or job.entry)
         and (not input_file or job.input_from_config)
         else None
     )
@@ -152,6 +164,63 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
             vcfs_analyzed=len(results),
             significant_variants=sum(r["count"] for r in results),
         )
+
+
+def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
+    """Resolve the primary alignment and all sample VCF files for a My Genomes entry."""
+    from wgsextract_cli.core.mygenomes import catalog as mygenomes_catalog
+    from wgsextract_cli.core.mygenomes import library as mygenomes_library
+
+    ent = mygenomes_catalog.entry(entry_id)
+    views = mygenomes_library.entry_files(ent)
+
+    from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
+
+    alignment: str | None = None
+    primary = infer_typed_defaults([v.file for v in views if v.exists], ent.primary)
+    default_alignment = primary.get("alignment")
+    if default_alignment and default_alignment.is_file():
+        alignment = str(default_alignment)
+
+    vcfs: list[str] = []
+    seen_vcfs: set[str] = set()
+
+    def _maybe_add_vcf(path: Path) -> None:
+        lower = path.name.lower()
+        if lower.startswith(("significant_", "chain_annotated")):
+            return
+        if ".g.vcf" in lower or lower.endswith((".gvcf", ".gvcf.gz")):
+            return
+        key = mygenomes_catalog.path_key(path)
+        if key not in seen_vcfs and path.is_file():
+            seen_vcfs.add(key)
+            vcfs.append(str(path))
+
+    for slot in ("vcf", "vcf_snp", "vcf_indel", "vcf_cnv", "vcf_sv"):
+        if slot_path := primary.get(slot):
+            _maybe_add_vcf(slot_path)
+
+    lab_vcfs: list[Path] = []
+    other_vcfs: list[Path] = []
+    for view in views:
+        if not view.exists or view.online_only or view.file.hidden:
+            continue
+        if view.file.role == "alignment" and alignment is None:
+            alignment = str(view.file.path)
+        elif view.file.role == "vcf":
+            if view.file.origin == "lab":
+                lab_vcfs.append(view.file.path)
+            else:
+                other_vcfs.append(view.file.path)
+
+    # Prefer the sample's lab-delivered VCFs when present so old generated/subset VCFs aren't pulled in.
+    for path in lab_vcfs or other_vcfs:
+        _maybe_add_vcf(path)
+
+    return alignment, vcfs
+
+
+_resolve_entry_inputs = resolve_entry_inputs
 
 
 def _bind_vcf_samples(vcfs: Sequence[str], requested: str | None) -> dict[str, str]:

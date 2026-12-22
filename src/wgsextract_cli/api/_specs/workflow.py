@@ -73,6 +73,11 @@ class WorkflowRunParams(Params):
     force_steps: tuple[str, ...] | None = force_steps_param(ANALYZE_STEPS)
     dry_run: bool = dry_run_param()
     input: Path | None = optional_input_param("The sample's BAM or CRAM.")
+    entry: str | None = param(
+        None,
+        help="My Genomes library entry ID; automatically uses the sample's "
+        "alignment and VCF files when not explicitly specified.",
+    )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("the working folder for a batch")
     threads: int | None = threads_param()

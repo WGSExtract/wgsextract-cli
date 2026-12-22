@@ -42,6 +42,7 @@ from wgsextract_cli.core.mygenomes.files import (
     Role,
     classify,
     classify_stream,
+    classify_subtype,
     generated_origin,
     is_index,
 )
@@ -220,34 +221,103 @@ def _rank_size(f: CatalogFile) -> tuple[bool, bool, int]:
     return (f.origin != "lab", f.archive, -(f.size or 0))
 
 
-def choose_primary(target: Entry) -> None:
-    """Pick the alignment, VCF and read set ``--genome`` uses, where unset or
-    gone: the lab's own, and of several the largest (the whole genome, not a
-    chrY or mtDNA extract); a VCF of only CNVs, SVs or indels is passed over."""
-    usable = [
-        f for f in target.files if not f.hidden and not f.archive and f.path.is_file()
-    ]
-    chosen = target.primary
-    if "alignment" not in chosen or not chosen["alignment"].is_file():
+_TYPED_SLOTS = (
+    "alignment_chry",
+    "alignment_chrm",
+    "vcf_snp",
+    "vcf_indel",
+    "vcf_cnv",
+    "vcf_sv",
+    "vcf_chry",
+    "vcf_chrm",
+    "vcf_chry_annotated",
+    "fasta_mtdna",
+    "fasta_cfasta",
+)
+_PARTIAL_SUBTYPES = frozenset(
+    {
+        "vcf_cnv",
+        "vcf_sv",
+        "vcf_indel",
+        "vcf_chry",
+        "vcf_chrm",
+        "vcf_chry_annotated",
+        "vcf_gvcf",
+    }
+)
+
+
+def infer_typed_defaults(
+    files: list[CatalogFile], existing: dict[str, Path] | None = None
+) -> dict[str, Path]:
+    """Compute typed default slots for an entry's files without mutating it."""
+    usable = [f for f in files if not f.hidden and not f.archive and f.path.is_file()]
+    subtypes = {
+        path_key(f.path): classify_subtype(f.path, f.role, origin=f.origin)
+        for f in usable
+    }
+    chosen: dict[str, Path] = {
+        k: p for k, p in (existing or {}).items() if p.is_file()
+    }
+
+    if "alignment" not in chosen:
         alignments = sorted(
-            (f for f in usable if f.role == "alignment"), key=_rank_size
-        )
-        target.set_primary("alignment", alignments[0].path if alignments else None)
-    if "vcf" not in chosen or not chosen["vcf"].is_file():
-        vcfs = sorted(
-            (f for f in usable if f.role == "vcf"),
+            (f for f in usable if f.role == "alignment"),
             key=lambda f: (
-                any(p in f.path.name.lower() for p in _PARTIAL_VCF),
+                subtypes.get(path_key(f.path), "") in ("alignment_chry", "alignment_chrm"),
                 *_rank_size(f),
             ),
         )
-        target.set_primary("vcf", vcfs[0].path if vcfs else None)
-    if "fastq_r1" not in chosen or not chosen["fastq_r1"].is_file():
+        if alignments:
+            chosen["alignment"] = alignments[0].path
+
+    if "vcf" not in chosen:
+        vcfs = sorted(
+            (f for f in usable if f.role == "vcf"),
+            key=lambda f: (
+                subtypes.get(path_key(f.path), "") in _PARTIAL_SUBTYPES
+                or any(p in f.path.name.lower() for p in _PARTIAL_VCF),
+                *_rank_size(f),
+            ),
+        )
+        if vcfs:
+            chosen["vcf"] = vcfs[0].path
+
+    for slot in _TYPED_SLOTS:
+        if slot in chosen:
+            continue
+        matches = sorted(
+            (f for f in usable if subtypes.get(path_key(f.path), "") == slot),
+            key=_rank_size,
+        )
+        if matches:
+            chosen[slot] = matches[0].path
+
+    if "microarray" not in chosen:
+        raws = sorted((f for f in usable if f.role == "microarray"), key=_rank_size)
+        if raws:
+            chosen["microarray"] = raws[0].path
+
+    if "fastq_r1" not in chosen:
         reads = sorted((f for f in usable if f.role == "fastq"), key=_rank_size)
         pairs = fastq_pairs([f.path for f in reads])
-        r1, r2 = pairs[0] if pairs else (None, None)
-        target.set_primary("fastq_r1", r1)
-        target.set_primary("fastq_r2", r2)
+        if pairs:
+            r1, r2 = pairs[0]
+            if r1 is not None:
+                chosen["fastq_r1"] = r1
+            if r2 is not None:
+                chosen["fastq_r2"] = r2
+
+    return chosen
+
+
+def choose_primary(target: Entry) -> None:
+    """Pick the alignment, VCF (overall and SNP/InDel/CNV/SV/chrY/chrM), FASTA,
+    microarray, and read set defaults where unset or gone."""
+    inferred = infer_typed_defaults(target.files, target.primary)
+    for slot, path in inferred.items():
+        if slot not in target.primary or not target.primary[slot].is_file():
+            target.set_primary(slot, path)
 
 
 def _included_plan_files(item: dict[str, Any]) -> Iterator[tuple[Path, dict[str, Any]]]:
@@ -436,10 +506,15 @@ def _saved_changes(done: list[dict[str, Any]], made: Entry | None) -> str:
 
 def primary_slot(role: str, path: Path) -> str | None:
     """Which ``genome-config.toml`` primary slot a file fills, or None."""
+    sub = classify_subtype(path, role)
+    if sub in _TYPED_SLOTS:
+        return sub
     if role == "alignment":
         return "alignment"
     if role == "vcf":
         return "vcf"
+    if role == "microarray":
+        return "microarray"
     if role == "fastq":
         return "fastq_r2" if fastq_mate(path) == 2 else "fastq_r1"
     return None

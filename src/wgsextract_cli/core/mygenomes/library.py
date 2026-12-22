@@ -28,8 +28,10 @@ from wgsextract_cli.core.mygenomes.files import (
     Origin,
     classify,
     classify_stream,
+    classify_subtype,
     generated_origin,
     indexes_of,
+    infer_build_from_name,
     is_hidden,
     is_index,
     needs_contents,
@@ -302,10 +304,18 @@ class FileView:
 
     def to_json(self) -> dict[str, Any]:
         f = self.file
+        subtype = classify_subtype(
+            f.path, f.role, origin=f.origin, peek=self.exists and not self.online_only
+        )
+        stats = dict(f.stats)
+        if not stats.get("build"):
+            if inferred := infer_build_from_name(f.path.name):
+                stats["build"] = inferred
         shown: dict[str, Any] = {
             "path": str(f.path),
             "name": f.path.name,
             "role": f.role,
+            "subtype": subtype,
             "origin": f.origin,
             "size": f.size,
             "exists": self.exists,
@@ -313,7 +323,7 @@ class FileView:
             "user_added": f.user,
             "archive": f.archive,
             "indexes": [str(p) for p in self.indexes],
-            "stats": f.stats,
+            "stats": stats,
         }
         if self.online_only:
             shown["online_only"] = True
@@ -410,7 +420,9 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
     size = sum(v.file.size or 0 for v in present) + sum(
         p.stat().st_size for v in present for p in v.indexes
     )
-    primary = entry.primary
+    from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
+
+    primary = infer_typed_defaults([v.file for v in present], entry.primary)
     photo = detect_person_photo(entry.folder, person_name=entry.name)
     return {
         "id": entry.id,

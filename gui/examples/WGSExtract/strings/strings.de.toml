@@ -1515,7 +1515,7 @@
 "pages.vcf.header" = "VCF / gVCF: Analyse & Bericht"  # i18n-source-hash:b0581187
 "pages.raw.title" = "Analyse & Bericht"  # i18n-source-hash:69aaefca
 "pages.raw.summary" = "RAW-Genotypisierungsdateien von Chip-Microarrays und Konsens-FASTAs enthalten vollständig verarbeitete und qualifizierte Genotypdaten. Verwenden Sie diese Seite, um diese Dateien zu analysieren und auszuwerten."  # i18n-source-hash:a957c27a
-"pages.raw.header" = "RAW: Analyse & Bericht"  # i18n-source-hash:8eff80b9
+"pages.raw.header" = "RAW / cFASTA: Analyse & Bericht"
 "pages.extract-fastq.title" = "Extrahieren & Umwandeln"  # i18n-source-hash:6201136f
 "pages.extract-fastq.summary" = "FASTQ-Dateien enthalten rohe Sequenzer-Reads vor der Ausrichtung. Verwenden Sie diese Seite, um FASTQ-Dateien zusammenzuführen oder aufzuteilen, an einem Referenzgenom auszurichten, in ein nicht ausgerichtetes BAM umzuwandeln oder Nanopore-POD5-Signale zu Reads zu basecallen."  # i18n-source-hash:69ef90eb
 "pages.extract-fastq.header" = "FASTQ: Extrahieren & Umwandeln"  # i18n-source-hash:59f3131b
@@ -1525,7 +1525,7 @@
 "pages.extract-vcf.header" = "VCF / gVCF: Extrahieren & Umwandeln"  # i18n-source-hash:1d3576a5
 "pages.extract-raw.title" = "Extrahieren & Umwandeln"  # i18n-source-hash:6201136f
 "pages.extract-raw.summary" = "RAW-Genotypisierungsdateien von Chip-Microarrays und Konsens-FASTAs enthalten vollständig verarbeitete und qualifizierte Genotypdaten. Verwenden Sie diese Seite, um diese Dateien zu extrahieren und umzuwandeln."  # i18n-source-hash:3381cdaf
-"pages.extract-raw.header" = "RAW: Extrahieren & Umwandeln"  # i18n-source-hash:38a84835
+"pages.extract-raw.header" = "RAW / cFASTA: Extrahieren & Umwandeln"
 "sidebar.groups.explore" = "Erkunden"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Eingaben"  # i18n-source-hash:bbcf64a3
 

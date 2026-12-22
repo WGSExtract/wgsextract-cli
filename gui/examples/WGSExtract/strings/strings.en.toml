@@ -1537,7 +1537,7 @@
 "pages.vcf.header" = "VCF / gVCF: Analyze & Report"
 "pages.raw.title" = "Analyze & Report"
 "pages.raw.summary" = "Chip Microarray RAW genotyping files and consensus FASTAs contain fully processed and qualified genotype data. Use this page for analyzing and reporting with these files."
-"pages.raw.header" = "RAW: Analyze & Report"
+"pages.raw.header" = "RAW / cFASTA: Analyze & Report"
 "pages.extract-fastq.title" = "Extract & Transform"
 "pages.extract-fastq.summary" = "FASTQ files contain raw sequencer reads before alignment. Use this page to merge or split FASTQ files, align them to a reference genome, convert them to an unaligned BAM, or basecall Nanopore POD5 signal into reads."
 "pages.extract-fastq.header" = "FASTQ: Extract & Transform"
@@ -1547,7 +1547,7 @@
 "pages.extract-vcf.header" = "VCF / gVCF: Extract & Transform"
 "pages.extract-raw.title" = "Extract & Transform"
 "pages.extract-raw.summary" = "Chip Microarray RAW genotyping files and consensus FASTAs contain fully processed and qualified genotype data. Use this page for extracting and transforming with these files."
-"pages.extract-raw.header" = "RAW: Extract & Transform"
+"pages.extract-raw.header" = "RAW / cFASTA: Extract & Transform"
 "sidebar.groups.explore" = "Explore"
 "sections.vcf.vcf-inputs.title" = "Inputs"
 

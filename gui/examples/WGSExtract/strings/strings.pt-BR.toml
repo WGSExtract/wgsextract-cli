@@ -1515,7 +1515,7 @@
 "pages.vcf.header" = "VCF / gVCF: Analisar & relatar"  # i18n-source-hash:b0581187
 "pages.raw.title" = "Analisar & relatar"  # i18n-source-hash:69aaefca
 "pages.raw.summary" = "Arquivos RAW de genotipagem de chips de microarranjo e FASTAs de consenso contêm dados de genótipo totalmente processados e qualificados. Use esta página para analisar e relatar esses arquivos."  # i18n-source-hash:a957c27a
-"pages.raw.header" = "RAW: Analisar & relatar"  # i18n-source-hash:8eff80b9
+"pages.raw.header" = "RAW / cFASTA: Analisar & relatar"
 "pages.extract-fastq.title" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "pages.extract-fastq.summary" = "Arquivos FASTQ contêm leituras brutas do sequenciador antes do alinhamento. Use esta página para mesclar ou dividir arquivos FASTQ, alinhá-los a um genoma de referência, convertê-los em um BAM não alinhado ou fazer o basecalling do sinal Nanopore POD5 em leituras."  # i18n-source-hash:69ef90eb
 "pages.extract-fastq.header" = "FASTQ: Extrair & transformar"  # i18n-source-hash:59f3131b
@@ -1525,7 +1525,7 @@
 "pages.extract-vcf.header" = "VCF / gVCF: Extrair & transformar"  # i18n-source-hash:1d3576a5
 "pages.extract-raw.title" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "pages.extract-raw.summary" = "Arquivos RAW de genotipagem de chips de microarranjo e FASTAs de consenso contêm dados de genótipo totalmente processados e qualificados. Use esta página para extrair e transformar esses arquivos."  # i18n-source-hash:3381cdaf
-"pages.extract-raw.header" = "RAW: Extrair & transformar"  # i18n-source-hash:38a84835
+"pages.extract-raw.header" = "RAW / cFASTA: Extrair & transformar"
 "sidebar.groups.explore" = "Explorar"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Entradas"  # i18n-source-hash:bbcf64a3
 

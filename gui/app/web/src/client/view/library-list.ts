@@ -1,8 +1,9 @@
 import { conditionMatches, hydrateRows, rowContext, rowMatchesFilter, splitPathList } from "../../../../shared/rendering.js";
-import type { BundleManifest, CommandContext, ControlSpec, LibraryGroupBySpec, LibraryTabSpec, ManifestLocation, RowColumnSpec, RowSpec } from "../../../../shared/types.js";
+import type { BundleManifest, CommandContext, ControlSpec, LibraryGroupBySpec, LibraryTabSpec, ManifestLocation, RowColumnSpec, RowSpec, ValueMap } from "../../../../shared/types.js";
 import { actionTitledForUIMode, basicCommandPrefixes, commandRunBy, isShownInUIMode, visibleRows, type UIMode } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
+import { renderStopJob, runningJobControls } from "../job-controls.js";
 import { buildTagStyle, localizedStatus, localizedTag, renderLoadingBox, renderTooltip, tagStyle } from "../model.js";
 import { state } from "../state.js";
 import { renderActions } from "./actions.js";
@@ -87,6 +88,10 @@ export function activeLibraryTab(control: ControlSpec, context: CommandContext, 
 }
 
 export function filterRowsByTab(rows: RowSpec[], tab?: LibraryTabSpec): RowSpec[] {
+    if (tab?.statuses?.length) {
+        const allowed = new Set(tab.statuses);
+        return rows.filter((row) => allowed.has(String(row.status ?? "")));
+    }
     if (!tab?.tag) return rows;
     return rows.filter((row) => (row.tags ?? []).some((tag) => String(tag.id ?? "") === tab.tag));
 }
@@ -114,13 +119,22 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
     const listed = withoutRemovedRows(control, modeRows(control, state.manifest, state.uiMode));
     const key = `control:${control.id}`;
     const activeTab = activeLibraryTab(control, context, state.libraryTabs.get(key));
-    const tabRows = filterRowsByTab(listed, activeTab);
-    const hide = control.hideRows as { label?: unknown; tooltip?: unknown; advancedOnly?: boolean } | undefined;
-    const showHide = Boolean(!activeTab && listed.length && hide && typeof hide.label === "string" && isShownInUIMode(hide, state.uiMode));
+    const hide = control.hideRows as { label?: unknown; tooltip?: unknown; tags?: unknown; advancedOnly?: boolean } | undefined;
+    const hideTagList = Array.isArray(hide?.tags) ? hide.tags.map(String) : [];
+    const tabTags = new Set((control.tabs ?? []).map((t) => t.tag).filter(Boolean));
+    const hideOverlapsTab = hideTagList.length > 0 && hideTagList.every((t) => tabTags.has(t));
+    const showHide = Boolean((!activeTab || !hideOverlapsTab) && listed.length && hide && typeof hide.label === "string" && isShownInUIMode(hide, state.uiMode));
     const hiddenTags = showHide ? hiddenRowTags(control, state.libraryHideRows.get(key)) : [];
-    const columns = (control.columns ?? []).filter((column) => isShownInUIMode(column, state.uiMode));
+    const baseRows = hiddenTags.length
+        ? listed.filter((row) => !(row.tags ?? []).some((tag) => hiddenTags.includes(String(tag.id ?? ""))))
+        : listed;
+    const tabRows = filterRowsByTab(baseRows, activeTab);
+    const allModeColumns = (control.columns ?? []).filter((column) => isShownInUIMode(column, state.uiMode));
+    const optionalColumns = allModeColumns.filter((column) => Boolean(column.optional));
+    const visibleOptional = state.libraryVisibleColumns.get(key) ?? new Set<string>();
+    const columns = allModeColumns.filter((column) => !column.optional || visibleOptional.has(column.id));
     const sort = state.librarySorts.get(key);
-    const rows = sortedRows(tabRows.filter((row) => !(row.tags ?? []).some((tag) => hiddenTags.includes(String(tag.id ?? "")))), columns, sort);
+    const rows = sortedRows(tabRows, columns, sort);
     if (state.loadingDataSources.has(key) && !state.dataSourcePayloads.has(key)) {
         return `
       <div class="library-list">
@@ -141,25 +155,94 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
     const rowActions = control.rowActions ?? [];
     const leadingActions = rowActions.filter((action) => action.placement === "leading");
     const trailingActions = rowActions.filter((action) => action.placement !== "leading");
-    const actionCell = (actions: typeof rowActions, contextForRow: CommandContext, className: string) =>
-        `<td class="${className}"><div class="row-actions">${renderActions(actions.map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div></td>`;
+    const activeRowTransfer = (row: RowSpec) => {
+        const ref = String(row.values?.ref ?? "").trim();
+        const code = String(row.values?.code ?? "").trim();
+        const finalFile = String(row.values?.final ?? "").trim();
+        if (!ref && !code && !finalFile) return undefined;
+        return state.terminalEntries.find((entry) => {
+            if (entry.kind !== "command" || !runningJobControls.has(entry.id)) return false;
+            const hay = `${entry.command ?? ""} ${entry.title ?? ""}`;
+            if (ref && hay.includes(ref)) return true;
+            if (finalFile && hay.includes(finalFile)) return true;
+            if (code && new RegExp(`(?:^|\\s)${code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`).test(hay)) return true;
+            return false;
+        });
+    };
+    const transferProgressText = (text: string | undefined): string => {
+        const lines = String(text ?? "").split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean);
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+            const line = lines[i]!;
+            const pct = line.match(/(\d{1,3}(?:\.\d+)?%)/);
+            if (pct?.[1]) return pct[1];
+            if (/indexing|downloading|verifying|building/i.test(line)) {
+                return line.length > 36 ? `${line.slice(0, 35)}…` : line;
+            }
+        }
+        return "Running…";
+    };
+    const rowWithOptionsContext = (row: RowSpec): CommandContext => {
+        const base = rowContext(context, row);
+        const saved = state.libraryRowOptions.get(row.id) ?? {};
+        const merged: ValueMap = { ...(base.rowValues ?? {}) };
+        for (const action of rowActions) {
+            const opt = action.rowOption;
+            if (opt) {
+                merged[opt.key] = saved[opt.key] ?? opt.default ?? opt.options[0]?.id ?? "";
+            }
+        }
+        return { ...base, rowValues: merged };
+    };
+    const renderRowOptionControls = (actions: typeof rowActions, row: RowSpec, contextForRow: CommandContext, targetColumn?: string): string => {
+        const controls: string[] = [];
+        const seenKeys = new Set<string>();
+        for (const action of actions) {
+            const opt = action.rowOption;
+            if (!opt || seenKeys.has(opt.key)) continue;
+            if ((opt.column ?? "") !== (targetColumn ?? "")) continue;
+            if (!(action.visibleWhen ?? []).every((cond) => conditionMatches(cond, contextForRow))) continue;
+            seenKeys.add(opt.key);
+            const currentVal = String(contextForRow.rowValues?.[opt.key] ?? opt.default ?? "");
+            controls.push(
+                `<select class="library-row-select" aria-label="${escapeAttribute(opt.key)}" data-library-row-option-row="${escapeAttribute(row.id)}" data-library-row-option-key="${escapeAttribute(opt.key)}">${opt.options
+                    .map((choice) => `<option value="${escapeAttribute(choice.id)}"${choice.id === currentVal ? " selected" : ""}>${escapeHTML(choice.title)}</option>`)
+                    .join("")}</select>`,
+            );
+        }
+        return controls.join("");
+    };
+    const actionCell = (actions: typeof rowActions, row: RowSpec, contextForRow: CommandContext, className: string, allowTransfer: boolean) => {
+        if (allowTransfer) {
+            const running = activeRowTransfer(row);
+            if (running) {
+                const progress = transferProgressText(running.body);
+                const stopBtn = renderStopJob(running);
+                return `<td class="${className}"><div class="library-row-transfer"><span class="library-transfer-progress" role="status">${escapeHTML(progress)}</span>${stopBtn}</div></td>`;
+            }
+        }
+        const selects = allowTransfer ? renderRowOptionControls(actions, row, contextForRow) : "";
+        return `<td class="${className}"><div class="row-actions">${selects}${renderActions(actions.map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div></td>`;
+    };
     const filter = state.libraryFilters.get(key) ?? "";
     const matches = rows.filter((row) => rowMatchesFilter(rowFilterText(row, columns), filter)).length;
-    const suppressTag = activeTab?.tag;
+    const suppressTag = activeTab?.tag && activeTab.tag !== "needed" ? activeTab.tag : undefined;
     const renderDataRow = (row: RowSpec, extraClass = "") => {
-        const contextForRow = rowContext(context, row);
+        const contextForRow = rowWithOptionsContext(row);
         const filterText = rowFilterText(row, columns);
         return `<tr class="${extraClass}" data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
                       ${selectable ? checkCell(row) : ""}
-                      ${leadingActions.length ? actionCell(leadingActions, contextForRow, "row-actions-leading") : ""}
-                      ${columns.map((column) => `<td>${renderRowCell(row, column, suppressTag)}</td>`).join("")}
-                      ${trailingActions.length ? actionCell(trailingActions, contextForRow, "") : ""}
+                      ${leadingActions.length ? actionCell(leadingActions, row, contextForRow, "row-actions-leading", false) : ""}
+                      ${columns.map((column) => {
+                          const cellOption = renderRowOptionControls(trailingActions, row, contextForRow, column.id);
+                          return `<td>${renderRowCell(row, column, suppressTag)}${cellOption ? `<div class="library-cell-option">${cellOption}</div>` : ""}</td>`;
+                      }).join("")}
+                      ${trailingActions.length ? actionCell(trailingActions, row, contextForRow, "", true) : ""}
                     </tr>`;
     };
     const tabsHtml = activeTab && control.tabs?.length
         ? `<div class="library-tabs" role="tablist" aria-label="${escapeAttribute(control.label)}">
             ${control.tabs.map((tab) => {
-                const count = filterRowsByTab(listed, tab).length;
+                const count = filterRowsByTab(baseRows, tab).length;
                 const selected = tab.id === activeTab.id;
                 return `<button type="button" role="tab" class="library-tab${selected ? " active" : ""}" aria-selected="${selected}" data-library-tab="${escapeAttribute(key)}" data-library-tab-id="${escapeAttribute(tab.id)}">${escapeHTML(displayLabel(tab.label))} <span class="library-tab-count">${count}</span></button>`;
             }).join("")}
@@ -199,10 +282,21 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
                 : groupHeader;
         }).join("")
         : rows.map((row) => renderDataRow(row)).join("");
+    const columnTogglesHtml = optionalColumns.length && listed.length
+        ? `<span class="library-column-toggles" role="group" aria-label="Show optional columns">
+            <span class="library-column-toggles-label">Show:</span>
+            ${optionalColumns.map((col) => {
+                const active = visibleOptional.has(col.id);
+                return `<button type="button" class="library-col-toggle${active ? " active" : ""}" aria-pressed="${active}" data-library-col-toggle="${escapeAttribute(key)}" data-col-id="${escapeAttribute(col.id)}">${escapeHTML(String(col.title ?? col.id))}</button>`;
+            }).join("")}
+          </span>`
+        : "";
+    const factsHtml = renderLibraryFacts(control.facts);
+    const togglesInTopBar = Boolean(tabsHtml && columnTogglesHtml);
+    const hasTopBar = Boolean(factsHtml || tabsHtml);
     return `
     <div class="library-list">
-      ${renderLibraryFacts(control.facts)}
-      ${tabsHtml}
+      ${hasTopBar ? `<div class="library-facts-row">${factsHtml}${tabsHtml}${togglesInTopBar ? columnTogglesHtml : ""}</div>` : ""}
       <div class="library-list-header">
         <div class="control-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</div>
         ${listed.length
@@ -211,6 +305,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
               aria-label="${escapeAttribute(state.labels.libraryFilterLabel)}">
           ${renderDefaultSortButton(key, sort)}`
         : ""}
+        ${!togglesInTopBar ? columnTogglesHtml : ""}
         ${showHide
         ? `<label class="library-hide-rows"><input type="checkbox" data-library-hide-rows="${escapeAttribute(key)}" ${hiddenTags.length ? "checked" : ""}> ${escapeHTML(String(hide?.label ?? ""))}${typeof hide?.tooltip === "string" ? renderTooltip(hide.tooltip) : ""}</label>`
         : ""}

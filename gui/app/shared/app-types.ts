@@ -396,6 +396,10 @@ export interface WebUIState {
     libraryHideRows: Map<string, boolean>;
     /** Each table's column sort, until Default Sort clears it. */
     librarySorts: Map<string, LibrarySort>;
+    /** Per-table optional columns explicitly toggled visible by the user. */
+    libraryVisibleColumns: Map<string, Set<string>>;
+    /** Per-row inline option selections (e.g. aligner choice for a reference genome row). */
+    libraryRowOptions: Map<string, Record<string, string>>;
     /** Active tab id for a tabbed library list, by "control:<id>". */
     libraryTabs: Map<string, string>;
     /** Expanded auto-grouped row keys in a grouped library list. */

@@ -46,15 +46,24 @@ export async function installPendingPrerequisites() {
     await runIfInstalled(pending);
 }
 
-/** The dialog's "Continue", after the user installed the data themselves: runs the action if it is there now. */
+/** The dialog's "Continue": runs immediately if the action allows skipping missing reference data, else re-checks first. */
 export async function continuePendingPrerequisites() {
     if (!isBundleTokenCurrent(captureBundleToken())) {
         return;
     }
     const pending = takePending();
-    if (pending) {
-        await runIfInstalled(pending);
+    if (!pending) {
+        return;
     }
+    if (pending.action.allowContinueWithoutPrerequisites) {
+        await runAction(pending.action, pending.context, pending.reference, {
+            prerequisitesChecked: true,
+            ...(pending.skipExistingCheck ? { skipExistingCheck: true } : {}),
+            ...(pending.forceRerun ? { forceRerun: true } : {}),
+        });
+        return;
+    }
+    await runIfInstalled(pending);
 }
 
 export function cancelPendingPrerequisites() {

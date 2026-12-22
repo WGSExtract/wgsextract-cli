@@ -15,14 +15,26 @@ export function renderPrerequisitesDialog(): string {
     if (!pending) {
         return state.checkingPrerequisites ? renderCheckingNotice() : "";
     }
-    return renderPrerequisitesModal(pending.missing, pending.stillMissing);
+    return renderPrerequisitesModal(
+        pending.missing,
+        pending.stillMissing,
+        Boolean(pending.action.allowContinueWithoutPrerequisites),
+    );
 }
 
 /** Shared modal markup for missing reference data or tools (main actions and the gene page). */
-export function renderPrerequisitesModal(missing: MissingPrerequisite[], stillMissing: boolean): string {
+export function renderPrerequisitesModal(
+    missing: MissingPrerequisite[],
+    stillMissing: boolean,
+    allowContinueWithout = false,
+): string {
     const labels = state.labels;
     const installable = missing.every((item) => item.installArguments);
     const items = missing.map((item) => `<li>${escapeHTML(prerequisiteDescription(item))}</li>`).join("");
+    const note = allowContinueWithout
+        ? "Choose Download & Continue to download the missing files first, or Continue to run without them (steps that need missing reference data will be skipped)."
+        : labels.prerequisitesManualNote;
+    const installTitle = allowContinueWithout ? "Download & Continue" : labels.prerequisitesInstallButtonTitle;
     return `
     <div class="modal-backdrop" role="presentation">
       <section class="confirmation-modal prerequisites-modal" role="alertdialog" aria-modal="true" aria-labelledby="prerequisites-title" tabindex="-1" data-prerequisites-dialog>
@@ -30,11 +42,11 @@ export function renderPrerequisitesModal(missing: MissingPrerequisite[], stillMi
         <p>${escapeHTML(labels.prerequisitesMessage)}</p>
         <ul class="prerequisites-list">${items}</ul>
         ${stillMissing ? `<p class="prerequisites-still-missing" role="alert">${escapeHTML(labels.prerequisitesStillMissingMessage)}</p>` : ""}
-        <p class="prerequisites-note">${escapeHTML(labels.prerequisitesManualNote)}</p>
+        <p class="prerequisites-note">${escapeHTML(note)}</p>
         <div class="modal-actions">
           <button type="button" class="secondary-button" data-prerequisites-cancel>${escapeHTML(labels.prerequisitesCancelButtonTitle)}</button>
           <button type="button" class="secondary-button" data-prerequisites-continue>${escapeHTML(labels.prerequisitesContinueButtonTitle)}</button>
-          ${installable ? `<button type="button" class="action-button primary" data-prerequisites-install autofocus>${escapeHTML(labels.prerequisitesInstallButtonTitle)}</button>` : ""}
+          ${installable ? `<button type="button" class="action-button ready" data-prerequisites-install autofocus>${escapeHTML(installTitle)}</button>` : ""}
         </div>
       </section>
     </div>

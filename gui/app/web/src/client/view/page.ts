@@ -91,8 +91,13 @@ function renderSections(page: BundlePage, invocations: ActionInvocations, report
             }
         }
     }
-    const expandAll = state.uiMode === "advanced" && (page.id === "settings" || sections.some(isSectionCollapsible))
-        ? `<div><button type="button" class="secondary-button" data-expand-all-sections>${escapeHTML(state.labels.sectionExpandAllLabel)}</button></div>`
+    const collapsible = sections.filter((section) => !section.dialog && isSectionCollapsible(section));
+    const allExpanded = collapsible.length > 0 && collapsible.every((section) => isSectionExpanded(page, section));
+    const toggleLabel = allExpanded
+        ? (state.labels.sectionCollapseAllLabel || "Collapse all")
+        : state.labels.sectionExpandAllLabel;
+    const expandAll = state.uiMode === "advanced" && (page.id === "settings" || collapsible.length > 0)
+        ? `<div><button type="button" class="secondary-button" data-expand-all-sections data-expand-all-mode="${allExpanded ? "collapse" : "expand"}">${escapeHTML(toggleLabel)}</button></div>`
         : "";
     return `${expandAll}${rendered.join("")}`;
 }

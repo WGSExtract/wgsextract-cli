@@ -51,6 +51,8 @@ export interface RowColumnSpec {
     detail?: string;
     /** A row value shown when the pointer rests on the cell's value (a build's full name over its short label). */
     valueTooltip?: string;
+    /** When true, the column is hidden by default and can be toggled on via the table toolbar. */
+    optional?: boolean;
     [key: string]: unknown;
 }
 
@@ -85,6 +87,8 @@ export interface LibraryTabSpec {
     label: string;
     /** Show only rows carrying this tag id; omit for an "All" tab. */
     tag?: string;
+    /** Show only rows whose status is in this list (e.g. ["installed", "unindexed"]). */
+    statuses?: string[];
 }
 
 export interface LibraryGroupBySpec {
@@ -195,6 +199,15 @@ export interface ActionSpec {
     openPage?: string;
     /** Optional 1-based button row inside the section's actions area. */
     row?: number;
+    /** When true, clicking Continue in the missing-prerequisites dialog runs the action without downloading missing reference data. */
+    allowContinueWithoutPrerequisites?: boolean;
+    /** Optional per-row inline selector rendered beside this row action or below a named column cell (injects `row.<key>`). */
+    rowOption?: {
+        key: string;
+        column?: string;
+        default?: string;
+        options: Array<{ id: string; title: string }>;
+    };
     precheck?: LooseRecord;
     confirm?: ConfirmationSpec;
     /** A section's main action is `primary`; actions otherwise default to secondary styling. */

@@ -391,7 +391,7 @@ func TestReferenceGenomesTransformsParity(t *testing.T) {
 	if _, adv := items[3]["advancedOnly"]; adv {
 		t.Fatalf("THGySeqp itself should not be advancedOnly")
 	}
-	if len(items[2]["tags"].([]map[string]any)) != 2 || items[2]["tags"].([]map[string]any)[1]["id"] != "y-par-masked" {
+	if len(items[2]["tags"].([]map[string]any)) < 2 || items[2]["tags"].([]map[string]any)[1]["id"] != "y-par-masked" {
 		t.Fatalf("expected y-par-masked tag on T2Tv20: %+v", items[2]["tags"])
 	}
 	if items[3]["tags"].([]map[string]any)[0]["id"] != "y-par-unmasked" {

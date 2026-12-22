@@ -146,9 +146,47 @@ func myGenomesFileFolder(p string) string {
 	return p[:cut]
 }
 
+var subtypeKindLabels = map[string]string{
+	"vcf_snp":              "SNP VCF",
+	"vcf_indel":            "InDel VCF",
+	"vcf_cnv":              "CNV VCF",
+	"vcf_sv":               "SV VCF",
+	"vcf_gvcf":             "gVCF",
+	"vcf_chry":             "chrY VCF",
+	"vcf_chrm":             "chrM VCF",
+	"vcf_chry_annotated":   "chrY Ann. VCF",
+	"fasta_mtdna":          "mtDNA FASTA",
+	"fasta_cfasta":         "cFASTA",
+	"fasta_hfasta":         "hFASTA",
+	"microarray_generated": "Generated RAW",
+}
+
+var primarySlotLabels = map[string]string{
+	"alignment":          "Default",
+	"alignment_chry":     "Default chrY",
+	"alignment_chrm":     "Default chrM",
+	"vcf":                "Default",
+	"vcf_snp":            "Default SNP",
+	"vcf_indel":          "Default InDel",
+	"vcf_cnv":            "Default CNV",
+	"vcf_sv":             "Default SV",
+	"vcf_chry":           "Default chrY",
+	"vcf_chrm":           "Default chrM",
+	"vcf_chry_annotated": "Default chrY ann.",
+	"fasta_mtdna":        "Default mtDNA",
+	"fasta_cfasta":       "Default cFASTA",
+	"microarray":         "Default RAW",
+	"fastq_r1":           "Default",
+	"fastq_r2":           "Default",
+}
+
 func myGenomesFileKind(file map[string]any) string {
 	role := asString(file["role"])
+	subtype := asString(file["subtype"])
 	p := asString(file["path"])
+	if label, ok := subtypeKindLabels[subtype]; ok {
+		return label
+	}
 	if role == "other" {
 		if isTruthy(file["online_only"]) {
 			return ""
@@ -162,13 +200,20 @@ func myGenomesFileKind(file map[string]any) string {
 		return roleLabelMap[role]
 	}
 	name := strings.ToLower(myGenomesFileName(p))
+	base := "BAM"
 	switch {
 	case cramExtRe.MatchString(name):
-		return "CRAM"
+		base = "CRAM"
 	case samExtRe.MatchString(name):
-		return "SAM"
+		base = "SAM"
+	}
+	switch subtype {
+	case "alignment_chry":
+		return "chrY " + base
+	case "alignment_chrm":
+		return "chrM " + base
 	default:
-		return "BAM"
+		return base
 	}
 }
 
@@ -265,9 +310,12 @@ func MyGenomesFiles(doc map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	primarySet := make(map[string]struct{})
-	for _, v := range asMap(shown["primary"]) {
-		primarySet[asScalarString(v)] = struct{}{}
+	primarySlotsByPath := make(map[string][]string)
+	for slot, v := range asMap(shown["primary"]) {
+		p := asScalarString(v)
+		if p != "" {
+			primarySlotsByPath[p] = append(primarySlotsByPath[p], slot)
+		}
 	}
 	rawFiles := asSlice(shown["file_list"])
 	rows := make([]map[string]any, 0, len(rawFiles))
@@ -285,8 +333,15 @@ func MyGenomesFiles(doc map[string]any) (map[string]any, error) {
 		} else {
 			tags = append(tags, makeTag("generated", "Generated", "secondary"))
 		}
-		if _, ok := primarySet[filePath]; ok {
-			tags = append(tags, makeTag("default", "Default", "primary"))
+		if slots := primarySlotsByPath[filePath]; len(slots) > 0 {
+			label := "Default"
+			for _, s := range slots {
+				if l, ok := primarySlotLabels[s]; ok && l != "Default" {
+					label = l
+					break
+				}
+			}
+			tags = append(tags, makeTag("default", label, "primary"))
 		}
 		if isTruthy(file["online_only"]) {
 			tags = append(tags, makeTag("online_only", "Online only", "warning"))
