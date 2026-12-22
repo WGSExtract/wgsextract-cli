@@ -434,3 +434,23 @@ test("scrollIntoScrollParent scrolls inside dialog and does not leak to main beh
   assert.deepEqual(scrollableDialogBody.scrollCalls, [{ top: 400, behavior: "auto" }]);
   assert.equal(main.scrollCalls.length, 0);
 });
+
+test("scrollIntoScrollParent rounds fractional nearest offsets toward full visibility", () => {
+  const { body, makeElement } = createFakeDom();
+  const main = makeElement({
+    top: 453.5625,
+    height: 320,
+    clientHeight: 318,
+    clientTop: 1,
+    scrollTop: 258,
+    scrollHeight: 739,
+    style: { overflowY: "auto" },
+    parentElement: body,
+  });
+  const below = makeElement({ top: 693, height: 180, parentElement: main });
+  scrollIntoScrollParent(below as unknown as HTMLElement, { block: "nearest" });
+  assert.deepEqual(main.scrollCalls, [{ top: 359, behavior: "auto" }]);
+  const above = makeElement({ top: 400, height: 40, parentElement: main });
+  scrollIntoScrollParent(above as unknown as HTMLElement, { block: "nearest" });
+  assert.deepEqual(main.scrollCalls[1], { top: 304, behavior: "auto" });
+});
