@@ -1908,11 +1908,11 @@ func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testi
 			})
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -2038,7 +2038,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		t.Cleanup(fakeUp.Close)
 		upURL, _ := url.Parse(fakeUp.URL)
 
-		mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 			StateDir: filepath.Join(tmp, "jobs"),
 			Allowed:  []string{},
 			Spawner: &serverFakeSpawner{handler: func(jobs.WorkerLaunchSpec) jobs.WorkerProcess {
@@ -2050,7 +2050,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 					return 0
 				})
 			}},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}

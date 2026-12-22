@@ -126,13 +126,13 @@ func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
 	}
 
 	serverActDir := filepath.Join(t.TempDir(), "server-activity")
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:          t.TempDir(),
 		Allowed:           []string{},
 		Spawner:           spawner,
 		DesktopDataDir:    desktopDir,
 		ServerActivityDir: serverActDir,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 		t.Fatalf("unexpected exclusive lease name: %q", exclLease.Name())
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:          t.TempDir(),
 		Allowed:           []string{},
 		DesktopDataDir:    filepath.Join(t.TempDir(), "no-gui"),
@@ -215,7 +215,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 				})
 			},
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -299,10 +299,10 @@ func TestValidateAllowedRootsRejectsNetworkAndDevicePathsLexically(t *testing.T)
 		if err := ValidateAllowedRoots([]string{root}); err == nil {
 			t.Fatalf("expected ValidateAllowedRoots to reject %q", root)
 		}
-		if _, err := NewManager(ManagerOptions{
+		if _, err := NewManager(testManagerOptions(t, ManagerOptions{
 			StateDir: t.TempDir(),
 			Allowed:  []string{root},
-		}); err == nil {
+		})); err == nil {
 			t.Fatalf("expected NewManager to reject network/device allowed root %q", root)
 		}
 	}

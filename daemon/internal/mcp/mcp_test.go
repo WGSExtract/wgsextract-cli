@@ -194,11 +194,11 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -442,11 +442,11 @@ func TestMCPJSONRPCErrorCodesLimitsAndCancellation(t *testing.T) {
 	}
 
 	allowedDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -668,11 +668,11 @@ func TestInterleavingMCPSessionRegistryEvictionDeleteAndClose(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -831,7 +831,7 @@ func TestInterleavingMCPSSEProgressCancelBeforeAndAfterSetJobID(t *testing.T) {
 				})
 			},
 		}
-		mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir(), Allowed: []string{}, Spawner: spawner})
+		mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{StateDir: t.TempDir(), Allowed: []string{}, Spawner: spawner}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -931,7 +931,7 @@ func TestInterleavingMCPSSEProgressCancelBeforeAndAfterSetJobID(t *testing.T) {
 					})
 				},
 			}
-			mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir(), Allowed: []string{}, Spawner: spawner})
+			mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{StateDir: t.TempDir(), Allowed: []string{}, Spawner: spawner}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1039,11 +1039,11 @@ func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

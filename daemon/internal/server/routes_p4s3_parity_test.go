@@ -162,11 +162,11 @@ func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

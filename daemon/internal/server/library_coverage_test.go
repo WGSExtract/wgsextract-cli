@@ -303,10 +303,10 @@ func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
 		},
 	})
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,11 +532,11 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,7 +686,7 @@ func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
 		},
 	})
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}})
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -179,11 +179,11 @@ func TestNativeOpsEstimateSubmitSSEAndHeaders(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -378,11 +378,11 @@ func TestNativeOpsOptionBRefusalsEmptyAllowedAndOnlineOnly409(t *testing.T) {
 
 	// Part A: Non-nil empty Allowed []string{} MUST fail closed with 403 path_not_allowed
 	// and pass non-nil []string{} (not nil) to PreflightEvaluator.
-	denyMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	denyMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager deny: %v", err)
 	}
@@ -421,11 +421,11 @@ func TestNativeOpsOptionBRefusalsEmptyAllowedAndOnlineOnly409(t *testing.T) {
 	}
 
 	// Part B: Populated Allowed -> output_not_writable + online-only 409 approval flow.
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -547,11 +547,11 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
