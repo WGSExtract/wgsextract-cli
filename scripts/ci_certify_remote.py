@@ -23,6 +23,7 @@ from scripts.ci_certifications import (
     MACOS_PR_LAYERS,
     RELEASE_MACOS,
     CertificationTestFailure,
+    eligible_builds,
     gh_api,
     publish_certification,
 )
@@ -375,11 +376,21 @@ def certify_remote(
 ) -> None:
     if repository != REPOSITORY:
         raise ValueError("Unsupported remote certification repository")
+    builds = getattr(args, "builds", None)
+    if builds:
+        refused = set(builds) - eligible_builds(
+            repository, pr["base"]["sha"], sha, gh_api
+        )
+        if refused:
+            raise ValueError(
+                "Build setup or workflow changed or unverifiable; use hosted CI for "
+                + ", ".join(sorted(refused))
+            )
     hosts = hosts_for(args.remote, args.remote_config)
     summaries = []
 
     with remote_certification_host(hosts) as host:
-        if builds := getattr(args, "builds", None):
+        if builds:
             if host.platform != RELEASE_MACOS:
                 raise ValueError("PR builds require native macOS ARM64")
             for workflow in dict.fromkeys(builds):

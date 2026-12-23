@@ -855,7 +855,12 @@ a job on a leased Mac without posting anything, run
 The Ubuntu verifier runs only base-SHA code. It requires a same-repository
 PR, unchanged verifier, latest successful status from a current writer and
 matching job evidence. Missing, unreadable, stale or unsuccessful evidence
-retains the hosted job. Only the certified macOS row disappears; other
+retains the hosted job. Because local setup substitutes for hosted actions,
+the controller and verifier compare Git object IDs at base and head. Changes
+to `.github/actions/`, `scripts/ci_macos_pr_build.py`, the verifier or
+`verify-macos-build.yml` require hosted builds. Changes to an individual
+workflow, including action pins, require its hosted job. Only the certified
+macOS row disappears; other
 platforms, dispatches, releases and merge groups keep their checks. The
 ordinary `local-ci/macos-arm64` test status cannot replace a build.
 

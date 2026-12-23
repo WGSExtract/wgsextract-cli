@@ -57,6 +57,12 @@ def test_skipped_mac_verifier_cannot_suppress_dispatch_descendants(
         {"failed_latest": True},
         {"changed_verifier": True},
         {"missing_verifier": True},
+        {"changed_input": ".github/actions"},
+        {"changed_input": ".github/workflows/verify-macos-build.yml"},
+        {"changed_input": ".github/workflows/glimpse2.yml"},
+        {"changed_input": "scripts/ci_macos_pr_build.py"},
+        {"changed_input": "unavailable"},
+        {"changed_input": "truncated"},
     ],
 )
 def test_writer_build_evidence_is_bound_to_job_and_head(
@@ -71,6 +77,16 @@ def test_writer_build_evidence_is_bound_to_job_and_head(
     }
     assert not attestations(context=context, description=summary, **invalid)
     assert not attestations(context=context, description=summary[:-1])
+
+
+def test_unrelated_workflow_pin_does_not_block_build(tmp_path: Path) -> None:
+    log = tmp_path / "run.log"
+    log.write_bytes(b"tested")
+    assert attestations(
+        context="local-ci/macos/glimpse2/build-arm64",
+        description=remote.build_summary("mini", 42, log, "ab" * 32),
+        changed_input=".github/workflows/mimalloc.yml",
+    ) == {"macos/glimpse2/build-arm64"}
 
 
 @pytest.mark.parametrize("workflow", MACOS_PR_JOBS)
@@ -109,6 +125,34 @@ def test_only_certified_mac_row_is_omitted(workflow: str) -> None:
     others = [row for row in hosted if "macos-26" not in str(row)]
     assert len(others) == len(hosted) - 1
     assert rows("true") == others
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="Requires Bash")
+def test_gui_setup_propagates_path_and_environment_between_steps(
+    tmp_path: Path,
+) -> None:
+    workflow = tmp_path / ".github/workflows/gui-dev-setup.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        """jobs:
+  setup:
+    timeout-minutes: 1
+    steps:
+      - run: |
+          echo "$PWD/fresh home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$PWD/fresh home" >> "$GITHUB_ENV"
+          echo "trusted=false" >> "$GITHUB_OUTPUT"
+      - run: |
+          test ! -s "$GITHUB_OUTPUT"
+          test "${PATH%%:*}" = "$CARGO_HOME/bin"
+          test "$CARGO_HOME" = "$PWD/fresh home"
+          printf ready > smoke.log
+      - uses: actions/upload-artifact@sha
+        with: {path: smoke.log}
+""",
+        encoding="utf-8",
+    )
+    assert run_steps(tmp_path, "gui-dev-setup") == hashlib.sha256(b"ready").hexdigest()
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="Requires Bash")

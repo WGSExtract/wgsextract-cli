@@ -60,6 +60,46 @@ def setup_commands(action: str, options: dict[str, str]) -> list[str]:
     raise ValueError(f"Unsupported macOS setup: {action} {options}")
 
 
+def run_step(
+    commands: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    extra: dict[str, str],
+    timeout: int,
+) -> None:
+    # Actions gives each step fresh command files. The only output consumer in
+    # these jobs is the hosted Rust cache, which local builds never write.
+    with tempfile.TemporaryDirectory(dir=cwd) as work:
+        files = {f"GITHUB_{key}": Path(work, key) for key in ("PATH", "ENV", "OUTPUT")}
+        for path in files.values():
+            path.touch()
+        step_env = env | extra | {key: str(path) for key, path in files.items()}
+        for command in commands:
+            print("+", command, flush=True)
+            subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", command],
+                cwd=cwd,
+                env=step_env,
+                check=True,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+            )
+        for line in files["GITHUB_ENV"].read_text(encoding="utf-8").splitlines():
+            if not line:
+                continue
+            key, sep, value = line.partition("=")
+            if (
+                not sep
+                or not key.isidentifier()
+                or key.startswith(("GITHUB_", "RUNNER_"))
+            ):
+                raise ValueError("Unsupported GITHUB_ENV entry")
+            env[key] = value
+        for line in files["GITHUB_PATH"].read_text(encoding="utf-8").splitlines():
+            if line:
+                env["PATH"] = line + os.pathsep + env["PATH"]
+
+
 def run_steps(root: Path, workflow: str) -> str:
     source = root / ".github/workflows" / f"{workflow}.yml"
     spec = yaml.safe_load(source.read_text(encoding="utf-8"))
@@ -69,7 +109,7 @@ def run_steps(root: Path, workflow: str) -> str:
     for key in list(env):
         if key.startswith(("PIXI_PROJECT_", "GH_", "GITHUB_")):
             del env[key]
-    env.update(CI="true", GITHUB_WORKSPACE=str(root))
+    env.update(CI="true", GITHUB_WORKSPACE=str(root), GITHUB_EVENT_NAME="pull_request")
     if workflow == "gui-rust":
         env.update(
             PATH=f"{Path.home()}/.cargo/bin:{env['PATH']}",
@@ -105,16 +145,13 @@ def run_steps(root: Path, workflow: str) -> str:
             cwd = root / step.get("working-directory", directory)
             ran = True
         extra = {k: expand(v) for k, v in step.get("env", {}).items()}
-        for command in commands:
-            print("+", command, flush=True)
-            subprocess.run(
-                ["bash", "-eo", "pipefail", "-c", command],
-                cwd=cwd,
-                env=env | extra,
-                check=True,
-                stdin=subprocess.DEVNULL,
-                timeout=60 * step.get("timeout-minutes", job["timeout-minutes"]),
-            )
+        run_step(
+            commands,
+            cwd,
+            env,
+            extra,
+            60 * step.get("timeout-minutes", job["timeout-minutes"]),
+        )
         if action == "./.github/actions/setup-gui" and workflow == "gui-ci":
             env["PATH"] = f"{root}/.venv/bin:{env['PATH']}"
     if not ran or bool(artifacts) != (workflow in ARTIFACT_BUILDS):

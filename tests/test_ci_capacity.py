@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from scripts import ci_admission, ci_capacity, ci_capacity_macos
+from tests.ci_certify_helpers import build_tree
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -680,8 +681,21 @@ def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> N
         }, workflow
 
 
-def test_certified_build_only_releases_its_own_mac_slot(capsys: Any) -> None:
-    endpoints = mac_route("success", path=".github/actions/setup-pixi/action.yml")
+@pytest.mark.parametrize(
+    ("path", "eligible"),
+    [
+        (".github/actions/setup-pixi/action.yml", False),
+        ("packaging/glimpse2-arm64/recipe.yaml", True),
+    ],
+)
+def test_certified_build_only_releases_its_own_mac_slot(
+    capsys: Any, path: str, eligible: bool
+) -> None:
+    endpoints = mac_route("success", path=path)
+    endpoints[f"repos/{REPO}/git/trees/{PR_BASE}?recursive=1"] = build_tree()
+    endpoints[f"repos/{REPO}/git/trees/{PR_HEAD}?recursive=1"] = build_tree(
+        "" if eligible else ".github/actions"
+    )
     statuses = endpoints[f"repos/{REPO}/commits/{PR_HEAD}/statuses?per_page=100&page=1"]
     statuses.append(
         {
@@ -692,8 +706,9 @@ def test_certified_build_only_releases_its_own_mac_slot(capsys: Any) -> None:
     )
     fake = FakeActions(snapshot(endpoints=endpoints))
     _, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
-    assert "glimpse2.yml" not in report["macos"]["candidate"]
-    assert report["macos"]["candidate"]["mimalloc.yml"] == 1
+    assert ("glimpse2.yml" not in report["macos"]["candidate"]) is eligible
+    if not eligible:
+        assert report["macos"]["candidate"]["mimalloc.yml"] == 1
 
 
 @pytest.mark.parametrize(

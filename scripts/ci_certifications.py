@@ -28,6 +28,12 @@ MACOS_PR_LAYERS = {
 }
 ARTIFACT_BUILDS = {"glimpse2", "mimalloc", "fastvep", "vep_rs", "gui-dev-setup"}
 BUILD_CONTEXTS = {f"local-ci/{layer}" for layer in MACOS_PR_LAYERS.values()}
+BUILD_INPUTS = {
+    ".github/actions": "tree",
+    ".github/workflows/verify-macos-build.yml": "blob",
+    "scripts/ci_certifications.py": "blob",
+    "scripts/ci_macos_pr_build.py": "blob",
+}
 WRITERS = {"write", "maintain", "admin"}
 RELEASE_MACOS = "macos-arm64"
 RELEASE_TAG_PATTERN = r"v\d+\.\d+\.\d+"
@@ -192,6 +198,51 @@ def macos_release_certified(
     )
 
 
+def eligible_builds(
+    repository: str, base: str, sha: str, api: Callable[[str], Any] = gh_api
+) -> set[str]:
+    """Local setup substitutes for Actions only while its trusted inputs match."""
+
+    def inputs(revision: str) -> dict[str, str]:
+        tree = api(f"repos/{repository}/git/trees/{revision}?recursive=1")
+        if tree.get("truncated") is not False:
+            return {}
+        expected = {
+            **BUILD_INPUTS,
+            **{f".github/workflows/{name}.yml": "blob" for name in MACOS_PR_JOBS},
+        }
+        return {
+            item["path"]: item["sha"]
+            for item in tree["tree"]
+            if item["path"] in expected
+            and item["type"] == expected[item["path"]]
+            and isinstance(item["sha"], str)
+            and re.fullmatch(r"[a-f0-9]{40}", item["sha"])
+        }
+
+    try:
+        trusted, candidate = inputs(base), inputs(sha)
+    except (
+        subprocess.SubprocessError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        return set()
+
+    def unchanged(path: str) -> bool:
+        return path in trusted and trusted[path] == candidate.get(path)
+
+    if not all(unchanged(path) for path in BUILD_INPUTS):
+        return set()
+    # Compare the entire workflow blob, including uses: pins and setup options.
+    return {
+        name for name in MACOS_PR_JOBS if unchanged(f".github/workflows/{name}.yml")
+    }
+
+
 def certifications(
     repository: str,
     event: dict[str, Any],
@@ -234,6 +285,11 @@ def certifications(
                 description,
             ):
                 valid.discard(layer)
+        if valid.intersection(MACOS_PR_LAYERS.values()):
+            eligible = eligible_builds(repository, base, sha, api)
+            valid.difference_update(
+                layer for name, layer in MACOS_PR_LAYERS.items() if name not in eligible
+            )
         return valid
     except (
         subprocess.SubprocessError,
