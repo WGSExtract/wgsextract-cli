@@ -5,11 +5,12 @@
 KleidiAI `v1.30.0`. This is an optional source patch for native DeepVariant
 CPU inference. It does not change the installed runtime or CLI defaults.
 
-Apply it in a clean checkout of the pinned ONNX Runtime source:
+Apply the series in order in a clean checkout of the pinned ONNX Runtime source:
 
 ```sh
-git apply --check "$WGSE/packaging/arm64/onnxruntime/patches/0001-reuse-sme-convolution-filters.patch"
-git apply "$WGSE/packaging/arm64/onnxruntime/patches/0001-reuse-sme-convolution-filters.patch"
+for patch in "$WGSE"/packaging/arm64/onnxruntime/patches/*.patch; do
+    git apply --check "$patch" && git apply "$patch" || exit 1
+done
 ```
 
 Here `WGSE` is the path to this repository. Build the Arm64 CPU runtime
@@ -24,8 +25,11 @@ once per convolution call. The packed data never survives a call, so a
 later call can change weights at the same address. Other layouts, groups,
 small matrices and nonzero beta retain the existing path.
 
-With MLAS tests enabled, run the GoogleTest filter
-`Conv2d_Float.BatchedFilterPaddingTailsAndFallback`. It compares the enabled
-and disabled paths with unaligned buffers, padded inputs, partial tiles,
-grouped convolutions and changed weights. For release qualification, compare
+With `onnxruntime_BUILD_UNIT_TESTS=ON`, build `onnxruntime_mlas_test` and run
+`onnxruntime_mlas_test --gtest_filter='Conv2d_Float.BatchedFilterPaddingTailsAndFallback*'`.
+The tests count images that actually use the packed filter, with and without
+the MLAS thread pool. They check unaligned buffers, padding, partial tiles,
+grouped fallback, disabled KleidiAI and changed weights. They skip without
+SME or KleidiAI. The counter is absent from builds without test hooks.
+For release qualification, compare
 the complete VCF and gVCF bytes as well as the raw model probabilities.
