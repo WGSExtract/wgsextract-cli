@@ -1042,8 +1042,15 @@ def test_short_reads_get_a_warning_and_no_longphase(aligned, tmp_path):
     )
 
     if get_tool_path("longphase"):
-        with pytest.raises(api.CommandFailed, match="LongPhase phases Nanopore or"):
-            _phase((illumina, ref), tmp_path, phaser="longphase")
+        from wgsextract_cli.core.native_support import tool_unsupported_reason
+
+        if reason := tool_unsupported_reason("longphase"):
+            with pytest.raises(api.CommandFailed) as error:
+                _phase((illumina, ref), tmp_path, phaser="longphase")
+            assert str(error.value) == reason
+        else:
+            with pytest.raises(api.CommandFailed, match="LongPhase phases Nanopore or"):
+                _phase((illumina, ref), tmp_path, phaser="longphase")
     result = _phase((illumina, ref), tmp_path)
     assert result.metrics["phaser"] == "whatshap"
     assert [w.code for w in result.warnings] == ["short_read_phasing"]

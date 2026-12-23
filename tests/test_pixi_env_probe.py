@@ -1055,3 +1055,42 @@ def test_2968_same_os_other_architecture_defers_to_pixi(fake_pixi):
         list_stdout='[{"name": "wgse-deepvariant"}]',
     )
     assert pixi_tools.locked_for_platform("wgse-deepvariant") is True
+
+
+@pytest.mark.parametrize(
+    ("host", "platforms", "expected"),
+    [
+        ("linux-aarch64", [{"name": "linux-64", "subdir": "linux-64"}], False),
+        ("osx-arm64", [{"name": "osx-64", "subdir": "osx-64"}], None),
+        ("win-arm64", [{"name": "win-64", "subdir": "win-64"}], None),
+        ("linux-aarch64", [], None),
+        ("linux-aarch64", None, None),
+        ("linux-aarch64", [{}], None),
+        (
+            "linux-aarch64",
+            [
+                {
+                    "name": "linux-aarch64-custom",
+                    "subdir": "linux-aarch64",
+                    "virtual_packages": {"__cuda": "12"},
+                }
+            ],
+            None,
+        ),
+    ],
+)
+def test_2964_platform_exclusion_is_distinct_from_unknown_or_virtual_selection(
+    fake_pixi, host, platforms, expected
+):
+    fake_pixi.env("pharmcat", installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": host,
+                "environments_info": [{"name": "pharmcat", "platforms": platforms}],
+            }
+        ),
+        list_stdout="unavailable",
+        list_returncode=1,
+    )
+    assert pixi_tools.locked_for_platform("pharmcat_python") is expected
