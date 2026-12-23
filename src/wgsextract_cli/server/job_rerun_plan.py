@@ -263,10 +263,11 @@ def catalog_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, RefGetParams) and params.genome:
         from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
-        destination = Path(reference_genomes_dir(params.library()))
+        library = params.library()
+        destination = Path(reference_genomes_dir(library))
         return [
             (mirror["url"], destination / mirror["final"])
-            for mirror in library_mirrors(params.genome)
+            for mirror in library_mirrors(params.genome, reflib_dir=library)
         ]
     if isinstance(params, LibraryExamplesParams) and params.download:
         from wgsextract_cli.commands.library.examples import catalog_download_plan

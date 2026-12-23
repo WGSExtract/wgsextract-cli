@@ -796,3 +796,265 @@ def test_copilot_review_fixes_omitted_fields_cache_fallback_bootstrap_major_and_
     )
     assert merged_rel["genomes"][0]["url"] == "https://cdn.example.org/new-mirror.fa.gz"
     assert merged_rel["genomes"][0]["revision"] == 2
+
+
+def test_bootstrap_version_format_restricted() -> None:
+    for bad in ("v1.0.99", "1.1", "1.0.99-rc1"):
+        doc = _sample_catalog(
+            data_packs={
+                "bootstrap": {
+                    "version": bad,
+                    "min_app_version": "0.17.0",
+                    "url": "https://example.org/bootstrap.tar.gz",
+                    "sha256": SHA_A,
+                }
+            }
+        )
+        with pytest.raises(ValueError, match="major.minor.patch"):
+            data_catalog.validate_catalog_document(doc)
+
+    good = _sample_catalog(
+        data_packs={
+            "bootstrap": {
+                "version": "1.0.99",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/bootstrap.tar.gz",
+                "sha256": SHA_A,
+            }
+        }
+    )
+    validated = data_catalog.validate_catalog_document(good)
+    assert validated["data_packs"]["bootstrap"]["version"] == "1.0.99"
+
+
+def test_spliceai_comparable_baseline_version() -> None:
+    from wgsextract_cli.commands.ref.library_status import _bundled_mirror_version
+
+    baseline = _bundled_mirror_version("spliceai-hg38")
+    assert baseline == "1.4"
+    assert data_catalog.compare_versions("1.5", baseline) == 1
+    assert data_catalog.compare_versions("1.4", baseline) == 0
+
+
+def test_gene_map_updates_are_compared_per_build(tmp_path: Path) -> None:
+    from wgsextract_cli import api
+    from wgsextract_cli.api._specs.ref import RefStatusParams
+
+    reflib = tmp_path / "reflib"
+    gene_dir = reflib / "downloads"
+    gene_dir.mkdir(parents=True)
+    (gene_dir / "genes_hg19.tsv").write_text("hg19\n", encoding="utf-8")
+    (gene_dir / "genes_hg38.tsv").write_text("hg38\n", encoding="utf-8")
+    doc = _sample_catalog(
+        data_packs={
+            "gene-map-hg19": {
+                "version": "2099-01-01",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/genes_hg19.gtf.gz",
+                "sha256": SHA_A,
+                "size": 1234,
+            },
+            "gene-map-hg38": {
+                "version": "2020-01-01",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/genes_hg38.gtf.gz",
+                "sha256": SHA_B,
+                "size": 5678,
+            },
+        }
+    )
+    (reflib / data_catalog.CACHE_FILENAME).write_text(json.dumps(doc), encoding="utf-8")
+    data_catalog.clear_catalog_caches()
+
+    inv: dict[str, Any] = dict(
+        api.ref.status(RefStatusParams(ref=reflib, inventory_only=True)).details or {}
+    )
+    assert inv["managedResources"]["hg19"]["gene-map"] == "update"
+    assert inv["managedResources"]["hg38"]["gene-map"] == "installed"
+
+    full: dict[str, Any] = dict(
+        api.ref.status(RefStatusParams(ref=reflib)).details or {}
+    )
+    assert full["geneMap"]["updateAvailable"] is True
+    assert full["geneMap"]["availableVersion"] == "2099-01-01"
+    assert full["geneMap"]["downloadBytes"] == 1234
+
+
+def test_explicit_library_remote_genome_used_in_rerun_plan_and_checksums(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.api._specs.ref import RefGetParams
+    from wgsextract_cli.server.job_rerun_plan import catalog_files
+    from wgsextract_cli.server.reference_checksum_paths import _genome_checksum_paths
+
+    reflib = tmp_path / "custom_reflib"
+    reflib.mkdir()
+    doc = _sample_catalog(
+        genomes=[
+            {
+                "code": "CUSTOM_PLAN_99",
+                "tag": "custom99",
+                "source": "Example",
+                "final": "custom_plan_99.fa.gz",
+                "url": "https://example.org/custom_plan_99.fa.gz",
+                "label": "Custom Plan 99",
+                "sha256": SHA_A,
+                "size": 987654321,
+                "min_app_version": "0.17.0",
+            }
+        ]
+    )
+    (reflib / data_catalog.CACHE_FILENAME).write_text(json.dumps(doc), encoding="utf-8")
+    data_catalog.clear_catalog_caches()
+
+    params = RefGetParams(genome="CUSTOM_PLAN_99", ref=reflib)
+    planned = catalog_files(params)
+    assert planned == [
+        (
+            "https://example.org/custom_plan_99.fa.gz",
+            reflib / "genomes" / "custom_plan_99.fa.gz",
+        )
+    ]
+    checksum_paths = list(_genome_checksum_paths(params))
+    assert any(p.name.startswith("custom_plan_99.fa.gz") for p in checksum_paths)
+
+
+def test_ref_list_prefers_merged_catalog_size_over_pinned_fallback(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli import api
+    from wgsextract_cli.api._specs.ref import RefListParams
+    from wgsextract_cli.core.ref_library.catalog import (
+        PINNED_GENOME_SIZES,
+        get_available_genomes,
+    )
+
+    pinned = next(
+        g for g in get_available_genomes() if g.get("url") in PINNED_GENOME_SIZES
+    )
+    new_size = PINNED_GENOME_SIZES[pinned["url"]] + 4242
+    reflib = tmp_path / "reflib"
+    reflib.mkdir()
+    doc = _sample_catalog(
+        genomes=[
+            {
+                "code": pinned["code"],
+                "source": pinned["source"],
+                "final": pinned["final"],
+                "url": pinned["url"],
+                "label": pinned["label"],
+                "sha256": SHA_B,
+                "size": new_size,
+                "min_app_version": "0.17.0",
+            }
+        ]
+    )
+    (reflib / data_catalog.CACHE_FILENAME).write_text(json.dumps(doc), encoding="utf-8")
+    data_catalog.clear_catalog_caches()
+
+    details: dict[str, Any] = dict(
+        api.ref.list(RefListParams(ref=reflib)).details or {}
+    )
+    entry = next(g for g in details["genomes"] if g["code"] == pinned["code"])
+    assert entry["remote_bytes"] == new_size
+
+
+def test_bootstrap_upgrade_replaces_managed_files_and_keeps_user_files(
+    tmp_path: Path,
+) -> None:
+    import io
+    import tarfile
+
+    from wgsextract_cli.core.ref_library.bootstrap_scope import (
+        BOOTSTRAP_REPLACE_FILES,
+        BOOTSTRAP_REPLACE_PREFIXES,
+    )
+    from wgsextract_cli.core.ref_library.processing import extract_archive_keep_existing
+
+    reflib = tmp_path / "reflib"
+    (reflib / "microarray" / "raw_file_templates").mkdir(parents=True)
+    managed = reflib / "microarray" / "raw_file_templates" / "sample.csv"
+    managed.write_text("old-template\n", encoding="utf-8")
+    readme = reflib / "00README.txt"
+    readme.write_text("old-readme\n", encoding="utf-8")
+    user_file = reflib / "custom_user_notes.txt"
+    user_file.write_text("keep-me\n", encoding="utf-8")
+
+    archive = tmp_path / "bootstrap.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for arcname, payload in (
+            ("00README.txt", b"new-readme\n"),
+            ("microarray/raw_file_templates/sample.csv", b"new-template\n"),
+            ("custom_user_notes.txt", b"overwrite-attempt\n"),
+        ):
+            info = tarfile.TarInfo(name=arcname)
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+
+    extract_archive_keep_existing(
+        str(archive),
+        str(reflib),
+        replace_files=BOOTSTRAP_REPLACE_FILES,
+        replace_prefixes=BOOTSTRAP_REPLACE_PREFIXES,
+    )
+    assert readme.read_text(encoding="utf-8") == "new-readme\n"
+    assert managed.read_text(encoding="utf-8") == "new-template\n"
+    assert user_file.read_text(encoding="utf-8") == "keep-me\n"
+
+
+def test_cli_main_loads_config_network_mode_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from wgsextract_cli.core import config as core_config
+    from wgsextract_cli.core._context_state import ConfigState
+    from wgsextract_cli.core.execution_context import bound
+
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    cfg_path = cfg_dir / "config.toml"
+    cfg_path.write_text('network_mode = "off"\n', encoding="utf-8")
+    monkeypatch.setattr(core_config, "config_layer_paths", lambda: [cfg_path])
+    with bound(config=ConfigState(path=cfg_path, values={}, loaded=False)):
+        rc = data_catalog._cli_main(
+            [
+                "--allow-update-checks",
+                "--ref",
+                str(tmp_path),
+                "--url",
+                "https://127.0.0.1:1/data-catalog.json",
+            ]
+        )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "offline"
+
+
+def test_online_only_cache_and_ybrowse_manifest_do_not_recall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from wgsextract_cli.commands.ref.library_status import _ybrowse_snapshot_date
+    from wgsextract_cli.core import ybrowse as ybrowse_core
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+
+    reflib = tmp_path / "reflib"
+    reflib.mkdir()
+    cache = reflib / data_catalog.CACHE_FILENAME
+    cache.write_text(json.dumps(_sample_catalog()), encoding="utf-8")
+    data_catalog.clear_catalog_caches()
+
+    @contextmanager
+    def _raise_online_only(path: object) -> Iterator[None]:
+        raise OnlineOnlyError(str(path))
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(data_catalog, "reference_read", _raise_online_only)
+    assert data_catalog.load_cached_catalog(reflib) is None
+
+    snap = tmp_path / "2026-10-01"
+    snap.mkdir()
+    (snap / "manifest.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ybrowse_core, "reference_read", _raise_online_only)
+    assert _ybrowse_snapshot_date(snap) == "2026-10-01"

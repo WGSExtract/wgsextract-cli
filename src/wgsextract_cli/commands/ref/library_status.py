@@ -41,12 +41,14 @@ from wgsextract_cli.core.data_catalog import (
     data_pack_update,
     is_newer_version,
     load_cached_catalog,
+    mirror_pack_version,
     parse_version,
 )
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import held
-from wgsextract_cli.core.gene_map import are_gene_maps_installed
+from wgsextract_cli.core.gene_map import are_gene_maps_installed, gene_map_exists
 from wgsextract_cli.core.mini_genome import status as test_genome_status
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
@@ -108,11 +110,7 @@ def _bundled_mirror_version(catalog_id: str) -> str | None:
     )
     if not entry:
         return None
-    retrieved = entry.get("retrieved_at")
-    if isinstance(retrieved, str) and len(retrieved) >= 10:
-        return retrieved[:10]
-    version = entry.get("version")
-    return version if isinstance(version, str) and version.strip() else None
+    return mirror_pack_version(entry)
 
 
 def _overlay_remote_update(
@@ -206,16 +204,86 @@ def _data_catalog_summary(
 _CYTOBAND_BASELINE_VERSION = "2026-11-20"
 
 
+def _overlay_gene_map_updates(
+    reflib: str,
+    packs: dict[str, dict[str, Any]],
+    updates: dict[str, dict[str, Any]],
+    *,
+    managed: dict[str, dict[str, str]] | None = None,
+    gene_map: dict[str, Any] | None = None,
+) -> None:
+    per_build: list[tuple[str, str, dict[str, Any], str | None, bool]] = []
+    for build in ("hg19", "hg38"):
+        pack_id = (
+            f"gene-map-{build}"
+            if f"gene-map-{build}" in packs
+            else "gene-map"
+            if "gene-map" in packs
+            else None
+        )
+        if pack_id is None:
+            continue
+        baseline = _bundled_mirror_version(f"gene-map-{build}")
+        installed = (
+            managed.get(build, {}).get("gene-map") == "installed"
+            if managed is not None
+            else gene_map_exists(reflib, build)
+        )
+        info = data_pack_update(
+            pack_id,
+            baseline if installed else None,
+            bundled_version=baseline,
+            packs=packs,
+        )
+        per_build.append((build, pack_id, info, baseline, installed))
+        if pack_id != "gene-map":
+            updates[pack_id] = info
+        elif pack_id not in updates or info["updateAvailable"]:
+            updates[pack_id] = info
+        if (
+            managed is not None
+            and info["updateAvailable"]
+            and managed.get(build, {}).get("gene-map") == "installed"
+        ):
+            managed[build]["gene-map"] = "update"
+    if gene_map is None or not per_build:
+        return
+    updating = [item for item in per_build if item[2]["updateAvailable"]]
+    chosen = updating[0] if updating else per_build[0]
+    gene_map["availableVersion"] = chosen[2]["availableVersion"]
+    gene_map["updateAvailable"] = bool(updating)
+    installed_items = [item for item in per_build if item[4] and item[3]]
+    if installed_items:
+        gene_map["installedVersion"] = (
+            updating[0][3] if updating and updating[0][3] else installed_items[0][3]
+        )
+    byte_items = updating or per_build
+    seen_packs: set[str] = set()
+    total_bytes = 0
+    has_bytes = False
+    for _, pack_id, info, _, _ in byte_items:
+        if pack_id in seen_packs:
+            continue
+        seen_packs.add(pack_id)
+        size = info.get("downloadBytes")
+        if isinstance(size, int):
+            total_bytes += size
+            has_bytes = True
+    if has_bytes:
+        gene_map["downloadBytes"] = total_bytes
+
+
 def _ybrowse_snapshot_date(snapshot_dir: str | Path) -> str | None:
     """Read a comparable ISO date from a yBrowse snapshot's ``manifest.json``."""
-    import json
+    from wgsextract_cli.core import ybrowse as ybrowse_core
 
     folder = Path(snapshot_dir)
     manifest_file = folder / "manifest.json"
     if read_scope.may_follow(manifest_file) and manifest_file.is_file():
         try:
-            data = json.loads(manifest_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            with local_reads_only():
+                data = ybrowse_core.read_snapshot_manifest(folder, guard_reads=True)
+        except (OSError, ValueError, OnlineOnlyError):
             data = None
         if isinstance(data, dict):
             for key in ("source_date", "retrieved_at", "created_at", "built_at"):
@@ -294,28 +362,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                     if info["updateAvailable"]:
                         managed[build]["dbsnp"] = "update"
                     catalog_updates[pack_id] = info
-            gene_map_pack = (
-                "gene-map"
-                if "gene-map" in packs
-                else "gene-map-hg38"
-                if "gene-map-hg38" in packs
-                else "gene-map-hg19"
-                if "gene-map-hg19" in packs
-                else None
-            )
-            if gene_map_pack is not None:
-                gene_map_baseline = _bundled_mirror_version("gene-map-hg38")
-                info = data_pack_update(
-                    gene_map_pack,
-                    gene_map_baseline,
-                    bundled_version=gene_map_baseline,
-                    packs=packs,
-                )
-                catalog_updates[gene_map_pack] = info
-                if info["updateAvailable"]:
-                    for build in ("hg19", "hg38"):
-                        if managed.get(build, {}).get("gene-map") == "installed":
-                            managed[build]["gene-map"] = "update"
+            _overlay_gene_map_updates(reflib, packs, catalog_updates, managed=managed)
             if "microarray-targets" in packs:
                 local_bootstrap = (
                     bootstrap_installed_version(reflib)
@@ -577,22 +624,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             else None,
             updates=catalog_updates,
         )
-        gene_map_pack = (
-            "gene-map"
-            if "gene-map" in packs
-            else "gene-map-hg38"
-            if "gene-map-hg38" in packs
-            else "gene-map-hg19"
-        )
-        _overlay_remote_update(
-            gene_map,
-            gene_map_pack,
-            packs,
-            installed=bool(gene_map["installed"]),
-            installed_version=_bundled_mirror_version("gene-map-hg38"),
-            bundled_version=_bundled_mirror_version("gene-map-hg38"),
-            updates=catalog_updates,
-        )
+        _overlay_gene_map_updates(reflib, packs, catalog_updates, gene_map=gene_map)
         _overlay_remote_update(
             annotation_vcf_state,
             "microarray-targets",

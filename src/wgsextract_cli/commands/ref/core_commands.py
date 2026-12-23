@@ -422,8 +422,8 @@ def run_list(params: RefListParams) -> None:
                 else None,
                 "remote_bytes": (
                     remote.get(g.get("url") or "")
-                    or PINNED_GENOME_SIZES.get(g.get("url") or "")
                     or g.get("size")
+                    or PINNED_GENOME_SIZES.get(g.get("url") or "")
                 ),
                 # Bootstrap ships every catalog genome's N-counts; they matter
                 # once it's here.

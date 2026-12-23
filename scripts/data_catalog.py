@@ -62,11 +62,7 @@ def _valid_sha256(value: object) -> bool:
 
 
 def _mirror_pack_version(entry: Mapping[str, Any]) -> str | None:
-    retrieved = entry.get("retrieved_at")
-    if isinstance(retrieved, str) and len(retrieved) >= 10:
-        return retrieved[:10]
-    version = entry.get("version")
-    return version.strip() if isinstance(version, str) and version.strip() else None
+    return data_catalog.mirror_pack_version(entry)
 
 
 def build_catalog(

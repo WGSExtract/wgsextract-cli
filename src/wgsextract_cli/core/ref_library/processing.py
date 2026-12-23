@@ -913,7 +913,17 @@ def download_bootstrap(
 
     logging.info(f"Extracting bootstrap to {reflib_dir}...")
     try:
-        extract_archive_keep_existing(dest_path, reflib_dir)
+        from wgsextract_cli.core.ref_library.bootstrap_scope import (
+            BOOTSTRAP_REPLACE_FILES,
+            BOOTSTRAP_REPLACE_PREFIXES,
+        )
+
+        extract_archive_keep_existing(
+            dest_path,
+            reflib_dir,
+            replace_files=BOOTSTRAP_REPLACE_FILES,
+            replace_prefixes=BOOTSTRAP_REPLACE_PREFIXES,
+        )
         normalize_bootstrap_layout(reflib_dir)
         if not install_bootstrap_support_files(reflib_dir):
             return False
@@ -961,11 +971,31 @@ def _download_bootstrap_archive(
     return False
 
 
-def extract_archive_keep_existing(archive_path: str, dest_dir: str) -> None:
-    """Extract regular files and directories from a tar archive, never overwriting.
+def _should_replace_bootstrap_member(
+    name: PurePosixPath,
+    replace_files: frozenset[str],
+    replace_prefixes: tuple[str, ...],
+) -> bool:
+    rel = name.as_posix().removeprefix("reference/")
+    return rel in replace_files or any(
+        rel.startswith(prefix) for prefix in replace_prefixes
+    )
 
-    Equivalent to `tar -xkf` on every platform. Members that would land outside
-    dest_dir are rejected; links and special files are skipped, as is macOS
+
+def extract_archive_keep_existing(
+    archive_path: str,
+    dest_dir: str,
+    *,
+    replace_files: frozenset[str] = frozenset(),
+    replace_prefixes: tuple[str, ...] = (),
+) -> None:
+    """Extract regular files and directories from a tar archive.
+
+    Never overwrites existing files by default (equivalent to `tar -xkf` on
+    every platform). When ``replace_files`` or ``replace_prefixes`` are passed,
+    only matching regular bootstrap-managed files may be replaced while user
+    files and symlinks are preserved. Members that would land outside dest_dir
+    are rejected; links and special files are skipped, as is macOS
     AppleDouble/Finder metadata.
     """
     if not read_scope.may_follow(archive_path) or not read_scope.may_follow(dest_dir):
@@ -998,8 +1028,17 @@ def extract_archive_keep_existing(archive_path: str, dest_dir: str) -> None:
             if not member.isfile():
                 logging.warning("Skipping non-regular archive member: %s", member.name)
                 continue
-            if target.exists() or raw_target.is_symlink():
+            if raw_target.is_symlink():
                 continue
+            if target.exists():
+                if (
+                    target.is_symlink()
+                    or not target.is_file()
+                    or not _should_replace_bootstrap_member(
+                        name, replace_files, replace_prefixes
+                    )
+                ):
+                    continue
             source = archive.extractfile(member)
             if source is None:
                 continue

@@ -43,13 +43,15 @@ _ARCHIVE_LEFTOVERS = ("", ".partial", ".partial.segments", ".partial.source")
 # Bootstrap files and subtrees whose content legitimately updates between
 # bootstrap releases (e.g. v0.4.0 -> v1.0.0) and should replace the older copy
 # on flatten: the README, manifest, liftOver chains, templates and all-sites VCFs.
-_BOOTSTRAP_REPLACE_FILES = frozenset(
+BOOTSTRAP_REPLACE_FILES = frozenset(
     {"00README.txt", "bootstrap_manifest.json", *(c.name for c in CHAINS.values())}
 )
-_BOOTSTRAP_REPLACE_PREFIXES = (
+BOOTSTRAP_REPLACE_PREFIXES = (
     "microarray/raw_file_templates/",
     "microarray/all_sites/",
 )
+_BOOTSTRAP_REPLACE_FILES = BOOTSTRAP_REPLACE_FILES
+_BOOTSTRAP_REPLACE_PREFIXES = BOOTSTRAP_REPLACE_PREFIXES
 
 
 def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:

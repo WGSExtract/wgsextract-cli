@@ -26,6 +26,21 @@
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
       },
+      "properties": {
+        "bootstrap": {
+          "allOf": [
+            { "$ref": "#/$defs/dataPack" },
+            {
+              "properties": {
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                }
+              }
+            }
+          ]
+        }
+      },
       "additionalProperties": {
         "$ref": "#/$defs/dataPack"
       }

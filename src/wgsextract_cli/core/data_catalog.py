@@ -22,7 +22,9 @@ from urllib.request import Request
 from wgsextract_cli import __version__
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_network
+from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.runtime import app_data_root
 
@@ -41,6 +43,7 @@ MAX_CATALOG_BYTES = 4 * 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 8.0
 
 _PACK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_BOOTSTRAP_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _MD5_RE = re.compile(r"^[0-9a-f]{32}$")
 _APP_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)$")
@@ -298,6 +301,35 @@ def _reject_unknown_keys(
         raise ValueError(f"{label} contains unknown field(s): {names}.")
 
 
+_MIRROR_FALLBACK_VERSIONS: dict[str, str] = {
+    "spliceai-hg38": "1.4",
+    "spliceai-hg38.tbi": "1.4",
+    "revel-hg38": "1.3",
+    "revel-hg19": "1.3",
+    "gerp-hg19": "1.0",
+    "pharmgkb-clinical": "1.0",
+    "pharmgkb-variants": "1.0",
+}
+
+
+def mirror_pack_version(entry: Mapping[str, Any]) -> str | None:
+    """Return a stable comparable version for a bundled ``resource_mirrors.json`` entry."""
+    retrieved = entry.get("retrieved_at")
+    if isinstance(retrieved, str) and len(retrieved) >= 10:
+        candidate = retrieved[:10]
+        if compare_versions(candidate, candidate) is not None:
+            return candidate
+    version = entry.get("version")
+    if isinstance(version, str) and version.strip():
+        cleaned = version.strip()
+        if compare_versions(cleaned, cleaned) is not None:
+            return cleaned
+    pack_id = entry.get("id")
+    if isinstance(pack_id, str) and pack_id in _MIRROR_FALLBACK_VERSIONS:
+        return _MIRROR_FALLBACK_VERSIONS[pack_id]
+    return None
+
+
 def _validate_parts(
     raw_parts: object, label: str, total_size: int | None
 ) -> list[dict[str, Any]]:
@@ -332,6 +364,10 @@ def _validate_data_pack(pack_id: object, raw: object) -> tuple[str, dict[str, An
         raise ValueError(f"{label} must be an object.")
     _reject_unknown_keys(raw, _PACK_KEYS, label)
     version = _require_nonempty_str(raw.get("version"), f"{label}.version")
+    if pack_id == "bootstrap" and not _BOOTSTRAP_VERSION_RE.fullmatch(version):
+        raise ValueError(
+            f"{label}.version must use unprefixed major.minor.patch format, got {version!r}."
+        )
     min_ver, max_ver = _validate_version_bounds(raw, label)
     url = _require_url(raw.get("url"), f"{label}.url", schemes=("https",))
     sha256 = _require_sha256(raw.get("sha256"), f"{label}.sha256")
@@ -600,12 +636,12 @@ def _load_one_cache_file(path: Path) -> dict[str, Any] | None:
     if cached is not None:
         return cached
     try:
-        with path.open("rb") as stream:
+        with local_reads_only(), reference_read(path), path.open("rb") as stream:
             raw = stream.read(MAX_CATALOG_BYTES + 1)
         document = parse_catalog_bytes(raw)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, OnlineOnlyError) as exc:
         logging.warning(
-            "Ignoring invalid cached data catalog %s; falling back to bundled defaults: %s",
+            "Ignoring invalid or unavailable cached data catalog %s; falling back to bundled defaults: %s",
             path,
             exc,
         )
@@ -802,10 +838,11 @@ def _cli_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--url", default=DATA_CATALOG_URL)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     args = parser.parse_args(argv)
+    from wgsextract_cli.core.config import ensure_settings_loaded, settings
+
+    ensure_settings_loaded()
     reflib = args.ref
     if not reflib:
-        from wgsextract_cli.core.config import settings
-
         configured = settings.get("reference_library")
         if isinstance(configured, str) and configured.strip():
             candidate = Path(configured.strip())

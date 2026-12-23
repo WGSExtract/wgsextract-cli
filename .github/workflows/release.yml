@@ -272,9 +272,32 @@ jobs:
         run: |
           mkdir -p out
           existing_args=()
-          if gh release download data-catalog --repo "$GITHUB_REPOSITORY" \
-               -p data-catalog.json -O out/existing-data-catalog.json 2>/dev/null; then
-            existing_args=(--existing out/existing-data-catalog.json)
+          release_state=0
+          release_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/data-catalog" 2>out/data-catalog-api.err) || release_state=$?
+          if [ "$release_state" -eq 0 ]; then
+            has_asset=$(printf '%s' "$release_json" | python3 -c 'import json,sys; data=json.load(sys.stdin); print("yes" if any(a.get("name")=="data-catalog.json" for a in data.get("assets",[])) else "no")')
+            if [ "$has_asset" = "yes" ]; then
+              downloaded=0
+              for attempt in 1 2 3; do
+                if gh release download data-catalog --repo "$GITHUB_REPOSITORY" \
+                     -p data-catalog.json -O out/existing-data-catalog.json; then
+                  downloaded=1
+                  break
+                fi
+                sleep "$((attempt * 2))"
+              done
+              if [ "$downloaded" -ne 1 ]; then
+                echo "::error::Failed to download existing data-catalog.json from data-catalog release."
+                exit 1
+              fi
+              existing_args=(--existing out/existing-data-catalog.json)
+            fi
+          elif grep -qiE '(404|Not Found)' out/data-catalog-api.err; then
+            echo "No published data-catalog release exists yet; building initial catalog."
+          else
+            cat out/data-catalog-api.err >&2
+            echo "::error::Failed to inspect data-catalog release."
+            exit 1
           fi
           PYTHONPATH=src python3 run-helpers/scripts/data_catalog.py sync-release \
             --tag "$TAG" \
