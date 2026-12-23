@@ -115,31 +115,41 @@ for (const [kind, op, label] of [
   });
 }
 
+async function openIntake(t, source, assignedSource = () => source) {
+  const page = await openLibrary(t, source, false, false);
+  let registered = false;
+  await page.route("**/v1/library?*", (route) =>
+    route.fulfill({
+      json: {
+        version: registered ? "assigned" : "fixture",
+        people: [{ ...person, files: registered ? [assignedSource()] : [] }],
+        unassigned: registered ? [] : [source],
+      },
+    })
+  );
+  await page.route("**/v1/library/register", (route) => {
+    assert.equal(route.request().postDataJSON().person_id, person.id);
+    registered = true;
+    return route.fulfill({ json: { person_id: person.id, file_id: source.id, version: "assigned" } });
+  });
+  await page.goto(new URL(`/next/add/file/${slugFor(source.id)}`, page.url()).href);
+  await page.getByLabel("Whose is it?").selectOption(person.id);
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await page.getByRole("link", { name: "Open Synthetic sample", exact: true }).waitFor();
+  return page;
+}
+
+const intakeSource = {
+  ...file,
+  selection: { root: "fixture", path: file.name, file_version: file.id },
+};
+
 test(
   "#3015: AddGenome receipt index diagnostics open Sort VCF with the newly assigned source",
   { timeout: 45_000 },
   async (t) => {
-    const source = {
-      ...file,
-      readiness: { index: "missing" },
-      selection: { root: "fixture", path: file.name, file_version: file.id },
-    };
-    const page = await openLibrary(t, source, false, false);
-    let registered = false;
-    await page.route("**/v1/library?*", (route) =>
-      route.fulfill({
-        json: {
-          version: registered ? "assigned" : "fixture",
-          people: [{ ...person, files: registered ? [source] : [] }],
-          unassigned: registered ? [] : [source],
-        },
-      })
-    );
-    await page.route("**/v1/library/register", (route) => {
-      assert.equal(route.request().postDataJSON().person_id, person.id);
-      registered = true;
-      return route.fulfill({ json: { person_id: person.id, file_id: source.id, version: "assigned" } });
-    });
+    const source = { ...intakeSource, readiness: { index: "missing" } };
+    const page = await openIntake(t, source);
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
         json: {
@@ -161,10 +171,6 @@ test(
         },
       })
     );
-    await page.goto(new URL(`/next/add/file/${slugFor(source.id)}`, page.url()).href);
-    await page.getByLabel("Whose is it?").selectOption(person.id);
-    await page.getByRole("button", { name: "Add file", exact: true }).click();
-    await page.getByRole("link", { name: "Open Synthetic sample", exact: true }).waitFor();
     await page.getByRole("button", { name: "Review missing index…", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Create index", exact: true }).click();
     await page.getByRole("dialog").getByRole("link", { name: "Review VCF sort", exact: true }).press("Enter");
@@ -176,6 +182,45 @@ test(
     assert.equal(await selection.getByRole("combobox", { name: "Library file", exact: true }).inputValue(), source.id);
   }
 );
+
+test("#3003: intake keeps the sort receipt and job link after Library readiness changes", async (t) => {
+  const source = { ...intakeSource, readiness: { index: "missing", quick_sort: true, coordinate_sorted: false } };
+  let finished = false;
+  const page = await openIntake(t, source, () =>
+    finished ? { ...source, build: "GRCh38", readiness: { index: "missing" } } : source
+  );
+  const id = "intake-sort-job";
+  await page.route("**/v1/ops/vcf/sort", (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { input: source.location, new_copy: true });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.route("**/api/next/jobs?detail=1*", (route) =>
+    route.fulfill({
+      json: {
+        jobs: finished
+          ? [{ id, op: "vcf/sort", kind: "job", status: "succeeded", finished: "2099-01-01T00:00:00Z" }]
+          : [],
+      },
+    })
+  );
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Sort and index…", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Sort and index this VCF?", exact: true });
+  await confirm.getByRole("button", { name: "Sort and index", exact: true }).click();
+  const receipt = main.getByRole("status").filter({ has: page.locator(`a[href="/next/jobs/${id}"]`) });
+  await receipt.waitFor();
+  assert.match(await receipt.innerText(), /Sort and index queued\./);
+
+  finished = true;
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+  // The new build in the intake row confirms the refreshed snapshot has been rendered.
+  await main.getByText("GRCh38", { exact: true }).waitFor();
+  assert.match((await receipt.allTextContents()).join(" "), /Sort and index queued\./);
+  assert.equal(
+    await receipt.getByRole("link", { name: "View job", exact: true }).getAttribute("href"),
+    `/next/jobs/${id}`
+  );
+});
 
 test("#3015: FixReview FASTQ links retain the person and file", { timeout: 45_000 }, async (t) => {
   const source = { ...file, kind: "FASTQ", name: "reads # % + ü.fastq", readiness: { fastq_uncompressed: true } };
