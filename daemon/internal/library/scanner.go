@@ -5827,12 +5827,14 @@ func hasUnownedProcessingSegment(folder, root string) bool {
 
 func stampFromMeta(m confined.FileMeta) FileStamp {
 	return FileStamp{
-		Dev:         m.Dev,
-		Ino:         m.Ino,
-		Size:        m.Size,
-		MtimeNs:     m.MtimeNs,
-		CtimeNs:     m.CtimeNs,
-		BirthTimeNs: m.BirthTimeNs,
+		Dev:               m.Dev,
+		Ino:               m.Ino,
+		Ino128:            m.Ino128,
+		Ino128Unavailable: m.Ino128Unavailable,
+		Size:              m.Size,
+		MtimeNs:           m.MtimeNs,
+		CtimeNs:           m.CtimeNs,
+		BirthTimeNs:       m.BirthTimeNs,
 	}
 }
 
