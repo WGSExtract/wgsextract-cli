@@ -582,7 +582,8 @@ def fail_from_exception(
         and error.filename2
     ):
         message = (
-            f"Could not replace {error.filename2}. A file involved may be open in another program "
+            f"Could not move {error.filename or 'the file'} to {error.filename2}. "
+            f"Windows reported: {error}. A file involved may be open in another program "
             "or read-only, or you may not have permission to change it. "
             "Close programs using the file, check its read-only attribute and permissions, "
             "or choose another writable output location."

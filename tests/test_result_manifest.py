@@ -1231,3 +1231,21 @@ def test_2996_windows_replacement_error_names_destination_and_recovery(
     assert "open in another program" in result.error.message
     assert "permissions" in result.error.message
     assert "output location" in result.error.message
+
+
+@pytest.mark.parametrize("backup", [False, True])
+def test_windows_replacement_preserves_both_paths_and_original_error(tmp_path, backup):
+    source = tmp_path / ("sample.vcf.gz" if backup else "staged.partial")
+    destination = tmp_path / (".wgse_previous_x/0" if backup else "sample.vcf.gz")
+    error = PermissionError(13, "Access is denied", str(source))
+    error.filename2 = str(destination)
+    error.winerror = 5
+    result = results.CommandResult("vcf sort")
+
+    results.fail_from_exception(result, error)
+
+    assert result.error is not None
+    assert str(source) in result.error.message
+    assert str(destination) in result.error.message
+    assert str(error) in result.error.message
+    assert result.exit_code == 1
