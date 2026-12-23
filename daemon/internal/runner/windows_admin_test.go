@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -983,6 +984,33 @@ func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
 		}
 		return ResolvedCommand{Executable: "/bin/sh", Args: []string{"-c", "sleep 30"}}
 	}
+
+	t.Run("shutdown leaves unconfirmed elevation evidence and rejects later starts", func(t *testing.T) {
+		dir := t.TempDir()
+		cancelPath := filepath.Join(dir, "pending.cancel")
+		pm := NewProcessManager(ProcessManagerOptions{PrepareWindowsAdmin: func(ResolvedCommand, RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+			return sleepCmd(), &WindowsAdminArtifacts{RequestID: "pending", CancelPath: cancelPath, ExitCodePath: filepath.Join(dir, "exit-code.txt"), Cleanup: func() { _ = os.RemoveAll(dir) }}, nil
+		}})
+		handle, err := pm.Start(t.Context(), "ignored-tool", nil, RunOptions{RequiresAdmin: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		err = pm.Shutdown(ctx)
+		if err == nil || err.Error() != fmt.Sprintf("Elevated process %d did not confirm cancellation. Retained request pending.", handle.PID()) {
+			t.Errorf("shutdown result = %v", err)
+		}
+		if handle.TerminationState() != "failed" || pm.ActiveCount() != 1 {
+			t.Errorf("state = %s, active = %d", handle.TerminationState(), pm.ActiveCount())
+		}
+		if data, err := os.ReadFile(cancelPath); err != nil || string(data) != "cancelled\n" {
+			t.Fatalf("cancel record = %q, %v", data, err)
+		}
+		if _, err := pm.Start(t.Context(), "ignored-tool", nil, RunOptions{}); !errors.Is(err, ErrProcessManagerClosed) {
+			t.Errorf("late start = %v", err)
+		}
+	})
 
 	t.Run("signals cancelPath FIRST and waits for elevated exit-code confirmation before terminating wrapper and cleanup", func(t *testing.T) {
 		var (

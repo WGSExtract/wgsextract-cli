@@ -725,7 +725,7 @@ func PrepareWindowsAdminCommand(cmd ResolvedCommand, opts RunOptions) (ResolvedC
 // (childExitedCh closing) without a valid exit-code file never confirms elevated completion;
 // polling continues until a valid exit code appears or grace expires. Once a valid exit code
 // is observed, it gives the wrapper a brief drain window to exit cleanly before returning true.
-func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-chan struct{}, grace time.Duration) bool {
+func (pm *ProcessManager) waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-chan struct{}, grace time.Duration) bool {
 	if artifacts == nil || grace <= 0 {
 		return false
 	}
@@ -759,6 +759,9 @@ func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-cha
 		case <-deadline.C:
 			return artifacts.ConfirmedCompleteOrNeverLaunched()
 		case <-ticker.C:
+			if stop := pm.shutdownDeadline.Load(); stop != nil && time.Until(*stop) <= terminationExitBudget {
+				return artifacts.ConfirmedCompleteOrNeverLaunched()
+			}
 			if artifacts.ConfirmedCompleteOrNeverLaunched() {
 				waitWrapperDrain()
 				return true
