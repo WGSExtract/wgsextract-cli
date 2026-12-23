@@ -679,6 +679,11 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+  /* A large import can leave thousands of files unlisted. */
+  .scan-omitted-files ul {
+    max-block-size: 12rem;
+    overflow-y: auto;
+  }
   .folder-scan {
     display: grid;
     gap: 0.9rem;
