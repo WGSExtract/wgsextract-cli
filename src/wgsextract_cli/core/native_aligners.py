@@ -497,7 +497,10 @@ def _bioconda_bwa_mem3(instead: str) -> NativeAligner | None:
     """Bioconda's bwa-mem3 from PATH or its Pixi environment, when it is
     0.16.0 or later and runs; otherwise None, with a warning when installed."""
     from wgsextract_cli.core.dependencies import get_tool_path
-    from wgsextract_cli.core.dependency_checks import get_tool_version
+    from wgsextract_cli.core.dependency_checks import (
+        UNKNOWN_TOOL_VERSION,
+        get_tool_version,
+    )
 
     path = get_tool_path("bwa-mem3")
     if path is None:
@@ -513,10 +516,9 @@ def _bioconda_bwa_mem3(instead: str) -> NativeAligner | None:
     parsed = _version_tuple(version)
     if parsed is None or parsed < BIOCONDA_BWA_MEM3_MINIMUM:
         minimum = ".".join(map(str, BIOCONDA_BWA_MEM3_MINIMUM))
-        # get_tool_version says "Available" when it found no version.
         detail = (
             "no recognizable version"
-            if version in (None, "", "Available")
+            if version in (None, "", UNKNOWN_TOOL_VERSION)
             else str(version).removeprefix("Error: ")
         )
         problem = (

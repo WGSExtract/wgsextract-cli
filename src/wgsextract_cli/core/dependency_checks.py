@@ -193,45 +193,88 @@ VERSION_ARGS = {
 }
 # samtools 1.10 added --write-index and the file##idx##index output name.
 MINIMUM_VERSIONS = {"bcftools": (1, 0), "samtools": (1, 10)}
-# Tools whose banner names them differently ("Haplogrep 3 3.2.2").
+# Version gates and journaled annotation aliases must not use a dependency banner.
+NAMED_VERSION_TOOLS = frozenset(
+    {
+        *MINIMUM_VERSIONS,
+        "bonefish",
+        "fastvep",
+        "run_clair3.sh",
+        "gatk",
+        "rgatk",
+        "samblaster",
+        "vep",
+        "vep-rs",
+    }
+)
+# Aliases needed for version gates, multiword/usage banners, or undotted Java.
 VERSION_BANNER_NAMES = {
     "haplogrep3": "haplogrep 3",
-    "python3": "python",
     "java": "openjdk|java",
     "java17": "openjdk|java",
+    "run-t1k": "t1k",
+    "run_clair3.sh": "clair3",
     "vep": "ensembl-vep|vep",
     "vep-rs": "vep",
-    "sniffles": "sniffles2|sniffles",
-    "run_clair3.sh": "clair3",
-    "run-t1k": "t1k",
-    "plink2": "plink",
     "gatk": "gatk|rgatk|(?:the )?genome analysis toolkit",
-    "run_deepvariant": "deepvariant",
-    "wgse-deepvariant": "deepvariant|wgse-deepvariant",
 }
+UNKNOWN_TOOL_VERSION = "Unknown"
 
 
 def _version_banner(tool: str, output: str) -> str:
-    """Keep a version-bearing banner, not startup diagnostics or help text.
+    """Prefer named/labelled versions, then a plain dotted banner, else unknown.
 
-    Some tools log their version after a logger prefix. Keep subsequent lines
-    for callers that request bundled-library versions with full_banner=True.
+    Keep subsequent lines for callers requesting bundled-library versions.
     """
     name = VERSION_BANNER_NAMES.get(tool, re.escape(tool))
     number = r"v?\d+(?:\.\d+)+[\w.+-]*"
-    labelled = r"(?:version|release|ver)\s*[:=]?\s*[\"']?v?\d[\w.+-]*"
+    label = r"(?:version|release|ver)\s*[:=]?\s*[\"']?"
+    labelled = rf"{label}v?\d[\w.+-]*"
+    named_number = number
+    if tool in {"java", "java17"}:
+        named_number = rf"(?:{number}|\d+(?=\s+\d{{4}}-\d{{2}}-\d{{2}}(?:\s|$)))"
+    named = (
+        rf"(?:{name})(?:\s+\([^)]*\))?[\s,:]+"
+        rf"(?:{labelled}|[(\"']?{named_number})"
+    )
     pattern = re.compile(
-        rf"(?:^|>\s+|\[Starting\s+)(?P<banner>"
-        rf"(?:(?:{name})(?:\s+\([^)]*\))?[\s,:]+"
-        rf"(?:{labelled}|[(\"']?{number})|{labelled}|{number}$).*)",
+        rf"(?:^|>\s+|(?P<starting>\[Starting\s+))(?P<banner>{named}.*)"
+        rf"|^(?P<labelled>{labelled}.*)",
         re.IGNORECASE,
     )
     lines = output.splitlines()
     for index, line in enumerate(lines):
-        # Logger prefixes can include the tool name, timestamps and severity.
         if match := pattern.search(line):
-            return "\n".join([match.group("banner"), *lines[index + 1 :]])
-    return "Unknown"
+            banner = match.group("banner") or match.group("labelled")
+            if match.group("starting"):
+                banner = banner.removesuffix("]")
+            return "\n".join([banner, *lines[index + 1 :]])
+
+    for index, line in enumerate(lines):
+        if re.fullmatch(number, line):
+            return "\n".join(lines[index:])
+    if tool in NAMED_VERSION_TOOLS:
+        return UNKNOWN_TOOL_VERSION
+
+    # Plain banners allow up to four words/one qualifier before a dotted version,
+    # but not path/URL/timestamp prefixes or diagnostic words anywhere in the line.
+    plain = re.compile(
+        rf"^(?:[a-z][\w-]*(?:[ \t]+[a-z][\w-]*){{0,3}}"
+        rf"(?:\s+\([^)]*\))?[\s,:]+)?"
+        rf"(?:{label})?[(\"']?{number}(?=$|[\s)\"',;]).*",
+        re.IGNORECASE,
+    )
+    diagnostic = re.compile(
+        r"\b(?:requires?|required|warning|warn|error|failed|failure|traceback|"
+        r"usage|exception|missing|using|loading|building|compiled|preparing|"
+        r"install|installed)\b"
+        r"|^\d{4}\.\d{1,2}\.\d{1,2}(?:\s|$)",
+        re.IGNORECASE,
+    )
+    for index, line in enumerate(lines):
+        if plain.fullmatch(line) and not diagnostic.search(line):
+            return "\n".join(lines[index:])
+    return UNKNOWN_TOOL_VERSION
 
 
 def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
@@ -250,7 +293,7 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
-_VERSION_CACHE_SCHEMA = 3
+_VERSION_CACHE_SCHEMA = 4
 _VERSION_CACHE_LOCK = threading.Lock()
 _SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
