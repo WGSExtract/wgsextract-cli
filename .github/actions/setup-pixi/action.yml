@@ -68,14 +68,7 @@ runs:
       env:
         ENVIRONMENTS: ${{ inputs.environments }}
         LOCKED: ${{ inputs.locked }}
-      run: |
-        flags=()
-        if [ "$LOCKED" = true ]; then flags+=(--locked); fi
-        for environment in $ENVIRONMENTS; do
-          echo "::group::pixi install -e $environment ${flags[*]}"
-          pixi install -e "$environment" "${flags[@]}"
-          echo "::endgroup::"
-        done
+      run: bash "$GITHUB_ACTION_PATH/pixi-install.sh"
     - name: Publish environment cache hit
       if: inputs.install == 'true'
       shell: bash
