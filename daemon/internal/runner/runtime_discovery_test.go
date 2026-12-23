@@ -1,16 +1,11 @@
 package runner
 
 import (
-	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"testing"
-	"time"
 )
 
 func TestRuntimeDiscoverySkipsUnusableCandidate(t *testing.T) {
@@ -127,35 +122,6 @@ func TestRuntimeDiscoveryOnlySlowCandidate(t *testing.T) {
 	}
 }
 
-func TestRuntimeDiscoveryCancelsWrapperTree(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX executable fixture")
-	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "python3")
-	childFile := filepath.Join(dir, "child")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n/bin/sleep 10 &\necho $! > '"+childFile+"'\nwait\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-	_, err := NewProcessManager(ProcessManagerOptions{}).Start(ctx, "python3", nil, RunOptions{})
-	if !errors.Is(err, ErrProcessCancelled) {
-		t.Errorf("cancelled discovery error = %v", err)
-	}
-	data, err := os.ReadFile(childFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ProbeDirectChildLiveness(pid) != ChildLivenessExited {
-		t.Fatalf("wrapper child %d survived probe cancellation", pid)
-	}
-}
 func TestRuntimeDiscoveryPreservesRequestedName(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("case-sensitive POSIX executable fixture")

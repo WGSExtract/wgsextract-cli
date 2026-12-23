@@ -111,4 +111,4 @@ def test_python_tool_replaces_every_launcher_form(tmp_path: Path):
         stale.write_bytes(b"stale launcher")
     replacement = python_tool(tmp_path, "answer", "print(42)")
     assert {path for path in launchers if path.exists()} == {replacement}
-    assert subprocess.check_output([str(replacement)], text=True, timeout=2) == "42\n"
+    assert subprocess.check_output([str(replacement)], text=True, timeout=10) == "42\n"

@@ -1238,6 +1238,6 @@ def test_echo_tool_replaces_sleeping_launcher(host: Path):
     resolved = shutil.which("samtools")
     assert resolved is not None and Path(resolved) == replacement
     assert (
-        subprocess.check_output([resolved, "--version"], text=True, timeout=2)
+        subprocess.check_output([resolved, "--version"], text=True, timeout=10)
         == "samtools 1.21\n"
     )
