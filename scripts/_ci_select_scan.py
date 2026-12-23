@@ -14,7 +14,6 @@ from scripts._ci_select_ast import (
     _bound_literal_attrs,
     _call_argument,
     _dotted_chain_attrs,
-    _enclosing_function,
     _index_name_uses,
     _is_module_level,
     _is_non_name_rebind,
@@ -81,11 +80,9 @@ def _checkout_file(key: ast.expr | None) -> bool:
 
 _SCRIPT = "tests._embedded_script"
 _HOLE = "__ci_interpolation__"
-_ALIAS_HOLE = "__ci_unresolved_import_alias__"
-_IMPORT_MODULE_ALIAS = re.compile(r"\bimport_module\s+as\s+\w+")
-_PAREN_IMPORT_START = r"from[ \t]+[^;\n]+?[ \t]+import[ \t]*\("
 _IMPORT_STATEMENT = re.compile(
-    rf"(?m)(?:^|;)[ \t]*({_PAREN_IMPORT_START}(?:#[^\n]*\n|[^)#])*\)"
+    r"(?m)(?:^|;)[ \t]*("
+    r"from[ \t]+[^;\n]+?[ \t]+import[ \t]*\([^)]*\)"
     r"|(?:from|import)[ \t]+[^;\n]*)"
 )
 _IMPORT_FORMAT = re.compile(
@@ -97,49 +94,32 @@ def _literal_script_fragments(
     names: dict[str, list[ast.Name]],
     parents: dict[ast.AST, ast.AST],
     shadowed: set[str],
-) -> dict[ast.Name, ast.Constant]:
-    fragments: dict[ast.Name, ast.Constant] = {}
-    for name, uses in names.items():
+) -> dict[str, ast.Constant]:
+    fragments: dict[str, ast.Constant] = {}
+    for name in names.keys() - shadowed:
+        uses = names[name]
         bindings = [use for use in uses if not isinstance(use.ctx, ast.Load)]
-        by_scope: dict[ast.AST | None, list[ast.Constant | None]] = {}
-        for binding in bindings:
-            scope = _enclosing_function(binding, parents)
-            parent = parents.get(binding)
-            value = None
-            if (
-                isinstance(parent, (ast.Assign, ast.AnnAssign))
-                and isinstance(parent.value, ast.Constant)
-                and isinstance(parent.value.value, (str, bytes))
-            ):
-                value = parent.value
-            by_scope.setdefault(scope, []).append(value)
-        if not any(
-            value is not None for values in by_scope.values() for value in values
-        ):
+        if len(bindings) != 1:
             continue
-        for use in uses:
-            if not isinstance(use.ctx, ast.Load):
-                continue
-            scope = _enclosing_function(use, parents)
-            while scope is not None and scope not in by_scope:
-                scope = _enclosing_function(scope, parents)
-            values = by_scope.get(scope, [])
-            if name not in shadowed and len(values) == 1 and values[0] is not None:
-                fragments[use] = values[0]
-            elif any(
-                value is not None
-                and isinstance(value.value, str)
-                and _IMPORT_MODULE_ALIAS.search(value.value)
-                for value in values
-            ):
-                fragments[use] = ast.Constant(_ALIAS_HOLE)
+        parent = parents.get(bindings[0])
+        if (
+            isinstance(parent, (ast.Assign, ast.AnnAssign))
+            and isinstance(parent.value, ast.Constant)
+            and isinstance(parent.value.value, (str, bytes))
+            and (
+                bindings[0] in parent.targets
+                if isinstance(parent, ast.Assign)
+                else parent.target is bindings[0]
+            )
+        ):
+            fragments[name] = parent.value
     return fragments
 
 
-def _script_text(node: ast.AST, fragments: dict[ast.Name, ast.Constant]) -> str:
+def _script_text(node: ast.AST, fragments: dict[str, ast.Constant]) -> str:
     """Keep substitutions visible, including those inside a module name."""
-    if isinstance(node, ast.Name) and node in fragments:
-        node = fragments[node]
+    if isinstance(node, ast.Name) and node.id in fragments:
+        node = fragments[node.id]
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bytes):
             return node.value.decode(errors="replace")
@@ -147,16 +127,6 @@ def _script_text(node: ast.AST, fragments: dict[ast.Name, ast.Constant]) -> str:
             return node.value
     if isinstance(node, ast.JoinedStr):
         return "".join(_script_text(part, fragments) for part in node.values)
-    if (
-        isinstance(node, ast.FormattedValue)
-        and node.conversion == -1
-        and node.format_spec is None
-    ):
-        value = node.value
-        if isinstance(value, ast.Name) and value in fragments:
-            value = fragments[value]
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            return value.value
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         return _script_text(node.left, fragments) + _script_text(node.right, fragments)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
@@ -187,13 +157,13 @@ def _script_text(node: ast.AST, fragments: dict[ast.Name, ast.Constant]) -> str:
 
 
 def _embedded_scan(
-    node: ast.AST, parent: ast.AST | None, fragments: dict[ast.Name, ast.Constant]
+    node: ast.AST, parent: ast.AST | None, fragments: dict[str, ast.Constant]
 ) -> FileScan | None:
     """Scan scripts such as ``python -c`` without executing the source."""
     if isinstance(parent, (ast.Expr, ast.JoinedStr)):
         return None
     text = _script_text(node, fragments)
-    if text in {_HOLE, _ALIAS_HOLE}:
+    if text == _HOLE:
         return None
     dynamic = "(" in text and any(
         name in text for name in ("import_module", "__import__", "command_handler")
@@ -219,27 +189,18 @@ def _embedded_scan(
         return None
     # A setup snippet may end with a newline before the first import.
     text = re.sub(rf"(?m)^{_HOLE}(?=(?:from|import)\s)", "", text)
-    unsafe = _ALIAS_HOLE in text or (
-        _HOLE in text
-        and (
-            bool(_IMPORT_MODULE_ALIAS.search(text))
-            or (dynamic and isinstance(node, ast.JoinedStr))
-        )
-    )
+    unsafe = dynamic and isinstance(node, ast.JoinedStr)
     try:
         tree = ast.parse(textwrap.dedent(text))
     except (SyntaxError, ValueError):
         # A template or shell wrapper may still contain complete import statements.
         unsafe |= dynamic or bool(re.search(r"\brun_module\s*\(", text))
         tree = ast.Module(body=[], type_ignores=[])
-        logical_text = re.sub(r"(#[^\n]*)|\\\r?\n", lambda match: match[1] or " ", text)
-        for statement in _IMPORT_STATEMENT.findall(logical_text):
+        for statement in _IMPORT_STATEMENT.findall(text):
             try:
                 tree.body.extend(ast.parse(_IMPORT_FORMAT.sub(_HOLE, statement)).body)
             except (SyntaxError, ValueError):
-                if re.match(_PAREN_IMPORT_START, statement) or re.fullmatch(
-                    r"import\s+", statement
-                ):
+                if re.fullmatch(r"import\s+", statement):
                     unsafe = True
     if not tree.body and not unsafe:
         return None

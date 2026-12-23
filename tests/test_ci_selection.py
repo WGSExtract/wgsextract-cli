@@ -2135,37 +2135,6 @@ subprocess.run([sys.executable, "-c", code], check=True)
 '''
         },
         {
-            "tests/test_child.py": '''
-code = """
-from wgsextract_cli.cli.registration import (
-    vcf,  # noqa (x)
-)
-vcf.register(%s)
-""" % name
-subprocess.run([sys.executable, "-c", code], check=True)
-'''
-        },
-        {
-            "tests/test_child.py": r'''
-code = """
-from wgsextract_cli.cli.registration \\
-    import \\
-    vcf
-vcf.register(%s)
-""" % name
-subprocess.run([sys.executable, "-c", code], check=True)
-'''
-        },
-        {
-            "tests/test_child.py": '''
-code = """
-from wgsextract_cli.cli.registration import (
-    %s
-""" % (name + ")")
-subprocess.run([sys.executable, "-c", code], check=True)
-'''
-        },
-        {
             "tests/test_child.py": """
 code = "import wgsextract_cli.cli.registration.MODULE".replace("MODULE", name)
 subprocess.run([sys.executable, "-c", code], check=True)
@@ -2187,49 +2156,15 @@ subprocess.run([sys.executable, "-c", code, name], check=True)
         },
         {
             "tests/test_child.py": """
-def test_vcf():
-    setup = "import sys; from importlib import import_module as load; "
-    code = setup + "load(sys.argv[1])"
-    subprocess.run([sys.executable, "-c", code, name], check=True)
-
-def test_registered():
-    setup = "import sys; from importlib import import_module as load; "
-    code = setup + "load(sys.argv[1])"
-    subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
-setup = "import sys; from importlib import import_module as load; "
-code = f"{setup}load(sys.argv[1])"
-subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
-setup = "import sys; from importlib import import_module as load; "
-body = sys.argv[2]
-code = setup + body
-subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
 subprocess.run([sys.executable, "-m", f"wgsextract_cli.cli.registration.{name}"], check=True)
 """
         },
     ],
     ids=[
         "multiline-template",
-        "commented-parenthesis",
-        "backslash-continuations",
-        "unparsed-parenthesized-import",
         "replace",
         "dollar-template",
         "concat-alias",
-        "local-concat-alias",
-        "f-string-alias",
-        "unresolved-alias-body",
         "computed-module",
     ],
 )
