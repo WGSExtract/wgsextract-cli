@@ -103,3 +103,12 @@ time.sleep(60)
         for child in children:
             if child.is_running():
                 child.kill()
+
+
+def test_python_tool_replaces_every_launcher_form(tmp_path: Path):
+    launchers = {tmp_path / ("answer" + suffix) for suffix in ("", ".cmd", ".exe")}
+    for stale in launchers:
+        stale.write_bytes(b"stale launcher")
+    replacement = python_tool(tmp_path, "answer", "print(42)")
+    assert {path for path in launchers if path.exists()} == {replacement}
+    assert subprocess.check_output([str(replacement)], text=True, timeout=2) == "42\n"
