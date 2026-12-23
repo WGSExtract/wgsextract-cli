@@ -141,3 +141,33 @@ def test_windows_arm64_pins_notice_version_or_build_string_drift(
     builds, pins = _arm64_recipe_builds(tmp_path), _arm64_candidate_pins()
     assert builds.keys() == pins.keys()
     assert {name for name in pins if pins[name] != builds[name]} == changed
+
+
+@pytest.mark.parametrize(
+    ("package", "sources"),
+    [
+        (
+            "bwa-mem2",
+            {
+                "src/FMI_search.h",
+                "src/FMI_search.cpp",
+                "src/bntseq.cpp",
+                "src/fastmap.cpp",
+            },
+        ),
+        ("bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
+        ("wgse-bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
+    ],
+)
+def test_2993_3000_aligner_index_paths_have_no_fixed_buffers(package, sources):
+    recipe = PACKAGING / "windows/recipes" / package / "recipe.yaml"
+    source = yaml.safe_load(recipe.read_text(encoding="utf-8"))["source"]
+    patches = [
+        (recipe.parent / patch).resolve()
+        for item in (source if isinstance(source, list) else [source])
+        for patch in item.get("patches", [])
+        if patch.endswith("-length-sized-index-paths.patch")
+    ]
+    assert len(patches) == 1, f"{package} must size index paths from their length"
+    text = patches[0].read_text(encoding="utf-8")
+    assert sources <= set(re.findall(r"^\+\+\+ b/(\S+)", text, re.M))
