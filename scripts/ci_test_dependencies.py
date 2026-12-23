@@ -210,6 +210,7 @@ PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
     "src/wgsextract_cli/assets/reference/seed_genomes.csv": (
         "src/wgsextract_cli/core/ref_library/catalog.py",
         "src/wgsextract_cli/core/issue_report/runs.py",
+        "scripts/data_catalog.py",
         "scripts/gen_reference_ncounts.py",
         "scripts/mirror_reference_genomes.py",
         "scripts/reference_signatures.py",

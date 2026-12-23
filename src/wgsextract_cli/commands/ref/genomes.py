@@ -18,7 +18,10 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_library_of,
     resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+from wgsextract_cli.core.ref_library.catalog import (
+    available_genomes_for,
+    get_available_genomes,
+)
 from wgsextract_cli.core.ref_library.catalog import library_mirrors as library_mirrors
 from wgsextract_cli.core.reference_processing import download_and_process_genome
 from wgsextract_cli.core.results import (
@@ -82,7 +85,7 @@ def _catalog_genome(
     name: str, reflib_dir: str | Path | None = None
 ) -> Mapping[str, str]:
     """The catalog genome a code (any case) or file name names."""
-    for genome in get_available_genomes(reflib_dir):
+    for genome in available_genomes_for(get_available_genomes, reflib_dir):
         if name.upper() == genome["code"].upper() or name == genome["final"]:
             return genome
     raise UsageError(

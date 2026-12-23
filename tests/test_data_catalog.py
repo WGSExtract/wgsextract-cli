@@ -523,12 +523,7 @@ def test_effective_bootstrap_release_uses_same_major_remote_and_rejects_new_majo
     assert size == 12_345_678
 
     # `ref get` mirror lookup sees remote genomes with pinned sha256.
-    monkeypatch.setattr(
-        "wgsextract_cli.core.ref_library.catalog._configured_catalog_library",
-        lambda: str(reflib),
-    )
-    data_catalog.clear_catalog_caches()
-    mirrors = library_mirrors("T2Tv99")
+    mirrors = library_mirrors("T2Tv99", reflib_dir=reflib)
     assert len(mirrors) == 1
     assert mirrors[0]["sha256"] == SHA_C
     assert mirrors[0]["url"] == "https://example.org/chm13v99.fa.gz"
