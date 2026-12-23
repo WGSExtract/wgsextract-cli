@@ -267,6 +267,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     compressed_copy_id: str
     origin: Literal["lab", "generated"]
     primary: bool
+    ownership_conflict: bool
 
 
 AvatarMediaType = Literal[

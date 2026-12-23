@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -661,7 +662,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 	// If this person corresponds to a My Genomes catalog folder, verify it is readable before mutating.
 	var catalogEntry *MyGenomesEntry
 	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-		ov := inv.catalogByFolder[pair[0]]
+		ov := inv.catalogByFolder[PathKey(pair[0])]
 		if err := requireWritableCatalog(inv, pair[0], ov, "updating this person"); err != nil {
 			return nil, err
 		}
@@ -808,7 +809,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	// Pre-validate catalog readability and persistence backing BEFORE deleting outputs or mutating state.
 	var personCatalog *MyGenomesEntry
 	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-		ov := inv.catalogByFolder[pair[0]]
+		ov := inv.catalogByFolder[PathKey(pair[0])]
 		if err := requireWritableCatalog(inv, pair[0], ov, "removing this person"); err != nil {
 			return nil, err
 		}
@@ -1011,7 +1012,7 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 	// Pre-validate catalog readability before mutating any maps.
 	var catalogEntry *MyGenomesEntry
 	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-		ov := inv.catalogByFolder[pair[0]]
+		ov := inv.catalogByFolder[PathKey(pair[0])]
 		if err := requireWritableCatalog(inv, pair[0], ov, "setting default files"); err != nil {
 			return nil, err
 		}
@@ -1631,7 +1632,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			return nil, errNotFound("That file or destination person was not found.")
 		}
 		destName = destP.Name
-		if destPersonID == currentOwnerID {
+		if destPersonID == currentOwnerID && !inv.hasOtherClaim(loc, destPersonID) {
 			return &LibraryFileMoved{Version: inv.lib.Version, PersonID: destPersonID}, nil
 		}
 	}
@@ -1649,7 +1650,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 		var destEntry *MyGenomesEntry
 		if destPersonID != "" {
 			if pair, ok := inv.personFolders[destPersonID]; ok && pair[0] != "" {
-				ov := inv.catalogByFolder[pair[0]]
+				ov := inv.catalogByFolder[PathKey(pair[0])]
 				if err := requireWritableCatalog(inv, pair[0], ov, "moving files"); err != nil {
 					return nil, err
 				}
@@ -1797,7 +1798,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 	if selection.FileVersion != req.FileVersion {
 		return nil, errFileChanged()
 	}
-	fileID := PathID(selection.Path)
+	selectedID := PathID(selection.Path)
 
 	// Canonical request hash for idempotent registration replay.
 	reqMap := map[string]any{
@@ -1821,10 +1822,23 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
 		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
-	if saved := inv.reg.Registration; saved != nil && saved.Request == requestID && saved.FileID == fileID {
+	// A Windows browse root can spell the My Genomes folder differently.
+	// Keep the scanned spelling for the catalog and receipt, or the external
+	// catalog pass will list the same file under a second, case-sensitive ID.
+	fileID, catalogPath := selectedID, selection.Path
+	if runtime.GOOS == "windows" && inv.normMG != "" && inv.locations[fileID] == "" {
+		key := PathKey(selection.Path)
+		for id, path := range inv.locations {
+			if PathKey(path) == key && inv.stamps[id] == selection.Stamp {
+				fileID, catalogPath = id, path
+				break
+			}
+		}
+	}
+	if saved := inv.reg.Registration; saved != nil && saved.Request == requestID && (saved.FileID == fileID || saved.FileID == selectedID) {
 		return &LibraryRegistration{
 			PersonID: saved.PersonID,
-			FileID:   fileID,
+			FileID:   saved.FileID,
 			Version:  saved.Version,
 		}, nil
 	}
@@ -1837,10 +1851,10 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 			return nil, errFileUnlisted()
 		}
 	}
-	if vis, ok := inv.reg.Visibility[fileID]; ok && vis.Hidden {
+	if inv.reg.Visibility[fileID].Hidden || inv.reg.Visibility[selectedID].Hidden {
 		return nil, errFileUnlisted()
 	}
-	if err := s.completeOwnership(ctx, inv, selection.Path, req.PersonID); err != nil {
+	if err := s.completeOwnership(ctx, inv, catalogPath, req.PersonID); err != nil {
 		return nil, err
 	}
 
@@ -1866,14 +1880,14 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 		var targetEntry *MyGenomesEntry
 		if personID != "" {
 			if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-				ov := inv.catalogByFolder[pair[0]]
+				ov := inv.catalogByFolder[PathKey(pair[0])]
 				if err := requireWritableCatalog(inv, pair[0], ov, "registering files"); err != nil {
 					return nil, err
 				}
 				targetEntry = ov
 			}
 		}
-		sources, err := inv.ownershipSources(selection.Path, targetEntry, "registering files")
+		sources, err := inv.ownershipSources(catalogPath, targetEntry, "registering files")
 		if err != nil {
 			return nil, err
 		}
@@ -1886,11 +1900,11 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 			}
 			personID = PathID(targetEntry.Folder)
 		}
-		origin := EffectiveOriginWithIdentity(fileID, selection.Path, fileIdentityFromStamp(selection.Stamp), inv.reg.Origins, inv.allOverlays, inv.prot)
+		origin := EffectiveOriginWithIdentity(fileID, catalogPath, fileIdentityFromStamp(selection.Stamp), inv.reg.Origins, inv.allOverlays, inv.prot)
 		sz := selection.Stamp.Size
 		mt := selection.Stamp.MtimeNs / 1e9
 		rec := CatalogFileRecord{
-			Path:   selection.Path,
+			Path:   catalogPath,
 			Role:   kindToCatalogRole(selection.Kind),
 			Origin: origin,
 			Size:   &sz,
@@ -2031,7 +2045,7 @@ func (s *Service) SetFileFactOverrides(ctx context.Context, fileID string, req S
 			}
 		}
 	}
-	_, hasCatalog := inv.catalogByFolder[folder]
+	_, hasCatalog := inv.catalogByFolder[PathKey(folder)]
 	if !hasCatalog {
 		_, hasCatalog = inv.unreadableCatalogs[folder]
 	}

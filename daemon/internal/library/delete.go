@@ -871,7 +871,7 @@ func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPath
 		if !isAuthorizedCatalogDir(folder, inv.normRoots, inv.normMG) {
 			continue
 		}
-		ov, ok := inv.catalogByFolder[folder]
+		ov, ok := inv.catalogByFolder[PathKey(folder)]
 		if !ok || ov == nil || ov.Malformed || ov.ConfigOnlineOnly {
 			continue
 		}
