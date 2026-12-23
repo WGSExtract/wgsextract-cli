@@ -15,11 +15,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-const (
-	// MaxBrowseEntries matches MAX_BROWSE_ENTRIES in library_browse.py.
-	MaxBrowseEntries = 2_000
-	maxSymlinkHops   = 40
-)
+const maxSymlinkHops = 40
 
 type dirDevIno struct {
 	dev uint64
