@@ -7,9 +7,11 @@
 
   let { settings, onSetup }: { settings: DesktopSettings; onSetup: boolean } = $props();
   let setup = $state<SetupRun>();
+  const workspaceRevision = $derived(settings.workspaceRevision);
+  const consent = $derived(settings.network.consent);
   $effect(() => {
-    const revision = settings.workspaceRevision;
-    if (settings.network.consent === "pending") return;
+    const revision = workspaceRevision;
+    if (consent === "pending") return;
     setup = undefined;
     return pollWhileVisible(
       async (signal) => {
@@ -33,7 +35,11 @@
 {#if needed && !onSetup && !setup?.running && !$localWorkBusy}
   <aside class="notice setup-notice">
     <div role="status">
-      <strong>{message("app.nextSetup.updateNeeded")}</strong>
+      <strong>
+        {message(
+          setup?.cliRuntimeErrorCode === "setup_required" ? "app.nextSetup.failed" : "app.nextSetup.updateNeeded"
+        )}
+      </strong>
       {#if !installAllowed(settings.network)}<p>{message("app.nextSetup.updateOffline")}</p>{/if}
     </div>
     <a class="ui-button" data-size="small" href="/next/setup">{message("next.settings.setupLink")}</a>

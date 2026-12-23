@@ -4,7 +4,7 @@ import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
-const noticeText = "The analysis tools need an update. Run Setup to finish updating WGS Extract.";
+const noticeText = "The analysis tools need Setup. Run Setup to finish preparing WGS Extract.";
 
 async function fixture(t, { offline = false, ready = false, consent = "accepted", controlledClock = false } = {}) {
   const url = await startPreview(t, [], {}, { dev: true });
@@ -33,7 +33,7 @@ async function fixture(t, { offline = false, ready = false, consent = "accepted"
       route.fulfill({
         json: {
           network: { mode: offline ? "off" : "full", consent, detectedCost: "unconstrained" },
-          values: {},
+          values: { keep_awake: false },
           setupRevision: 1,
           workspaceRevision: "1",
         },
@@ -175,5 +175,36 @@ test(
     await page.clock.runFor(15000);
     assert.equal(reads(), initialReads + 3, "completion pauses polling again without a reload");
     assert.equal(await notice.count(), 0);
+  }
+);
+
+test(
+  "#3017 deferred first install, repair advice and unrelated settings preserve the notice",
+  { timeout: 30000 },
+  async (t) => {
+    const { open, state, reads } = await fixture(t, { consent: "deferred", controlledClock: true });
+    const page = await open("settings");
+    const notice = page.locator(".setup-notice");
+    await notice.getByText(noticeText, { exact: true }).waitFor();
+    const element = await notice.elementHandle();
+    const before = reads();
+    await page.route("**/api/next/settings/save", (route) => route.fulfill({ json: { values: { keep_awake: true } } }));
+    await page.locator("#desktop-awake").check();
+    await page.locator('form button[type="submit"]').click();
+    await page.getByRole("status").filter({ hasText: "Settings saved" }).waitFor();
+    assert.equal(
+      await element.evaluate((node) => node.isConnected),
+      true,
+      "unrelated settings must not recreate the status region"
+    );
+    assert.equal(reads(), before, "unrelated settings must not refresh Setup status");
+    state.cliRuntimeErrorCode = "setup_required";
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await notice
+      .getByText("WGS Extract couldn’t start its bundled programs. Open Setup to check the installation.", {
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await notice.getByText(noticeText, { exact: true }).count(), 0);
   }
 );

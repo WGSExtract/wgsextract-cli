@@ -692,6 +692,8 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		sw.Close()
 	}()
 
+	var installStepID string
+	installedCLI := false
 	runOpts := runner.SetupRunOptions{
 		UsersWorkspace: s.activeWorkspaceDir(),
 		AppDataDir:     s.cfg.AppSupportDir,
@@ -701,8 +703,12 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 				return nil, herr
 			}
 			if isSetup && isBootstrapLibraryCmd(executable, args) {
-				if herr := s.requireCurrentCLI(runCtx, snap); herr != nil {
-					return nil, herr
+				// Setup may install a candidate SHA or use Pixi without a saved
+				// activation. Its successful install is sufficient for later steps.
+				if !installedCLI {
+					if herr := s.requireCurrentCLI(runCtx, snap); herr != nil {
+						return nil, herr
+					}
 				}
 				if confirmedLargeDownload {
 					return append(append([]string(nil), args...), "--allow-large-download"), nil
@@ -723,6 +729,14 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		s.invalidateReferencesCache()
 	}()
 	emitStepEvent := func(ev runner.SetupEvent) {
+		if isSetup && ev.Type == "step-start" && ev.Step != nil &&
+			isSetupScriptCmd(ev.Step.Executable, ev.Step.Arguments, "setup-wgsextract-pixi") {
+			installStepID = ev.Step.ID
+		}
+		if isSetup && ev.Type == "step-complete" && ev.StepResult != nil &&
+			installStepID != "" && ev.StepResult.ID == installStepID {
+			installedCLI = ev.StepResult.Status == "ok"
+		}
 		s.setupEventLog.append(ev)
 		if ev.Type == "complete" {
 			// Drop cached tool lists before the client hears setup ended and loads them again.
@@ -793,10 +807,13 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 }
 
 func isBootstrapLibraryCmd(executable string, args []string) bool {
+	return isSetupScriptCmd(executable, args, "bootstrap-reference-library")
+}
+
+func isSetupScriptCmd(executable string, args []string, name string) bool {
 	check := func(s string) bool {
-		lower := strings.ToLower(s)
-		return strings.HasSuffix(lower, "bootstrap-reference-library.sh") ||
-			strings.HasSuffix(lower, "bootstrap-reference-library.ps1")
+		base := strings.ToLower(filepath.Base(strings.ReplaceAll(s, `\`, "/")))
+		return base == name+".sh" || base == name+".ps1"
 	}
 	if check(executable) {
 		return true
