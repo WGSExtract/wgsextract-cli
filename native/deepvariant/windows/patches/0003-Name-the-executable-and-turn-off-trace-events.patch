@@ -1,0 +1,72 @@
+Subject: [PATCH] Name the running executable and turn off runtime trace events (#1120)
+
+run --dry_run prints the stage commands with the path of the executable, which
+WGS Extract then runs one by one: Linux reads it from /proc. ONNX Runtime's
+Windows builds record usage events by default; switch them off.
+
+--- a/deepvariant/native/cli.cc
++++ b/deepvariant/native/cli.cc
+@@ -11,6 +11,8 @@
+ #if defined(__APPLE__)
+ #include <mach-o/dyld.h>
+ #include <sys/sysctl.h>
++#elif defined(_WIN32)
++#include <windows.h>
+ #else
+ #include <unistd.h>
+ #endif
+@@ -204,15 +206,24 @@
+   std::string path(size, '\0');
+   if (_NSGetExecutablePath(path.data(), &size) != 0) return "deepvariant";
+   path.resize(std::strlen(path.c_str()));
++#elif defined(_WIN32)
++  std::wstring image(32768, L'\0');
++  const DWORD length = GetModuleFileNameW(
++      nullptr, image.data(), static_cast<DWORD>(image.size()));
++  if (length == 0 || length == image.size()) return "deepvariant";
++  image.resize(length);
++  return std::filesystem::path(image).u8string();
+ #else
+   std::error_code read_ec;
+   const std::string path =
+       std::filesystem::read_symlink("/proc/self/exe", read_ec).string();
+   if (read_ec) return "deepvariant";
+ #endif
++#if !defined(_WIN32)
+   std::error_code ec;
+   auto canonical = std::filesystem::weakly_canonical(path, ec);
+   return ec ? path : canonical.string();
++#endif
+ }
+
+ std::string ShellQuote(const std::string& s) {
+--- a/deepvariant/native/onnx_inference.cc
++++ b/deepvariant/native/onnx_inference.cc
+@@ -1,5 +1,9 @@
+ #include "deepvariant/native/onnx_inference.h"
+
++#if defined(_WIN32)
++#include <windows.h>
++#endif
++
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdlib>
+@@ -224,7 +228,18 @@
+ Ort::Env& Environment() {
+   // Fatal only: cuDNN's exhaustive algorithm search logs every convolution
+   // plan it can't use as an error. Real failures reach us as exceptions.
++#if defined(_WIN32)
++  // Microsoft's Windows builds record usage events unless told not to. The
++  // variable covers builds that upload them; the API, Windows' trace events.
++  static Ort::Env env = [] {
++    _putenv_s("ORT_DISABLE_TELEMETRY", "1");
++    Ort::Env quiet(ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant");
++    quiet.DisableTelemetryEvents();
++    return quiet;
++  }();
++#else
+   static Ort::Env env(ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant");
++#endif
+   return env;
+ }

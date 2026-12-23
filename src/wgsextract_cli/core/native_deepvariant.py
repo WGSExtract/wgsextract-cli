@@ -2,14 +2,15 @@
 
 ``wgse-deepvariant`` runs DeepVariant 1.10.0 natively and calls the same
 sites, genotypes and filters as Google's x86-64 image: the WGS model on Apple
-Silicon with call_variants on the Metal GPU, and the WGS and ONT_R104 models
+Silicon with call_variants on the Metal GPU, the WGS and ONT_R104 models
 on Linux x86-64 with call_variants on the CPU or, for ``--gpu``, an NVIDIA GPU
-through CUDA. ``call small --caller deepvariant`` uses it when it is on PATH; its weights
+through CUDA, and the WGS model on Windows x64 on the CPU. ``call small --caller deepvariant`` uses it when it is on PATH; its weights
 (converted from Google's image) are a separate download whose folder the
 ``deepvariant_weights`` setting names. ``deepvariant_native = "off"`` in
-config.toml keeps the Docker (or Parabricks) path instead. Neither is ever
-installed here, and the weights are checked against their published hashes
-before every run.
+config.toml keeps the Docker (or Parabricks) path instead (on Windows, which
+has neither, DeepVariant is then refused). Neither is ever installed here, and
+the weights are checked against their published hashes before every run. For
+Windows they are converted on the user's computer (deepvariant_weights.py).
 """
 
 from __future__ import annotations
@@ -36,8 +37,9 @@ from wgsextract_cli.core.utils import WGSExtractError
 BINARY = "wgse-deepvariant"
 PIXI_ENVIRONMENT = "deepvariant"
 # The oldest usable build: 0.1.1 is the first Mac one that matches Google's
-# calls on a whole genome (#647); 0.2.0 is the first Linux one.
-MINIMUM_VERSION = {"darwin": (0, 1, 1), "linux": (0, 2, 0)}
+# calls on a whole genome (#647); 0.2.0 is the first Linux one, 0.4.1 the
+# first Windows one (#1120).
+MINIMUM_VERSION = {"darwin": (0, 1, 1), "linux": (0, 2, 0), "win32": (0, 4, 1)}
 # The first build whose make_examples matches Google's for a model's reads:
 # 0.3.0 phases ONT reads as Google's does (#739).
 MODEL_MINIMUM_VERSION = {"ONT_R104": (0, 3, 0)}
@@ -53,6 +55,16 @@ INSTALL_HINT = (
     "native/deepvariant/README.md "
     "(https://github.com/WGSExtract/wgsextract-cli/blob/main/native/deepvariant/"
     "README.md#installing)."
+)
+WINDOWS_INSTALL_HINT = (
+    "On Windows x64, DeepVariant needs the optional CPU-only wgse-deepvariant "
+    "package, which has not been released yet: for now, build it on your "
+    "computer from packaging/windows/recipes/wgse-deepvariant and put it on "
+    "PATH. Then convert Google's WGS model with `wgsextract tools model "
+    "deepvariant` and set deepvariant_weights in config.toml to the folder it "
+    "wrote: see docs/windows.md "
+    "(https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/windows.md"
+    "#deepvariant-on-windows-x64)."
 )
 # The weights published with macos-deepvariant and linux-deepvariant releases
 # (native/deepvariant/weights-sha256.txt, which the release builds check),
@@ -106,8 +118,37 @@ _VERSION = re.compile(r"^\S+ (\d+)\.(\d+)\.(\d+) ")
 def models() -> tuple[str, ...]:
     """The DeepVariant models wgse-deepvariant is qualified for: WGS, and on
     Linux ONT_R104 too (#739: its calls match Google's image on HG002 ONT).
-    The Mac's Metal call_variants hasn't been checked on ONT examples."""
-    return ("WGS",) if sys.platform == "darwin" else tuple(WEIGHTS_SHA256)
+    The Mac's Metal call_variants and the Windows build haven't been checked
+    on ONT examples."""
+    return ("WGS",) if native_only() else tuple(WEIGHTS_SHA256)
+
+
+def native_only() -> bool:
+    """Whether wgse-deepvariant is the only DeepVariant for this system:
+    Google's image needs an x86-64 Linux Docker engine."""
+    return sys.platform in ("darwin", "win32")
+
+
+def refuse_pacbio(platform: str | None) -> None:
+    """Refuse reads detected as PacBio (HiFi or CLR) when the installed build
+    would call them: it has no PacBio model, and its WGS model is for short
+    reads. Only reads that no option chose a model for come here."""
+    if platform not in ("pacbio", "clr") or not installed():
+        return
+    kind = "PacBio CLR" if platform == "clr" else "PacBio"
+    advice = (
+        "DeepVariant has no model for CLR reads."
+        if platform == "clr"
+        else "Call HiFi reads with --pacbio and Google's image on x86-64 Linux."
+    )
+    raise WGSExtractError(
+        f"These are {kind} reads, and {BINARY} would call them with its "
+        f"short-read WGS model. {advice}"
+    )
+
+
+def install_hint() -> str:
+    return WINDOWS_INSTALL_HINT if sys.platform == "win32" else INSTALL_HINT
 
 
 @dataclass(frozen=True)
@@ -165,9 +206,10 @@ def default_batch_size() -> int:
 
 
 def installed() -> str | None:
-    """wgse-deepvariant's path when it's on PATH of an Apple Silicon Mac or
-    a Linux x86-64 computer (with deepvariant_weights set), or there in its
-    Pixi environment, and the deepvariant_native setting doesn't turn it off."""
+    """wgse-deepvariant's path when it's on PATH of an Apple Silicon Mac, a
+    Windows x64 or a Linux x86-64 computer (with deepvariant_weights set), or
+    there in its Pixi environment, and the deepvariant_native setting doesn't
+    turn it off."""
     setting = str(settings.get(ENGINE_SETTING) or "auto").lower()
     if setting not in ENGINE_CHOICES:
         raise WGSExtractError(
@@ -179,11 +221,11 @@ def installed() -> str | None:
     if sys.platform == "darwin" and not is_arm64_docker_host():
         return None
     if sys.platform != "darwin" and (
-        not sys.platform.startswith("linux")
+        not (sys.platform.startswith("linux") or sys.platform == "win32")
         or platform.machine().lower() not in {"x86_64", "amd64"}
         # Linux has Google's image and Parabricks: without the weights set,
         # an installed build isn't chosen.
-        or not settings.get(WEIGHTS_SETTING)
+        or not (native_only() or settings.get(WEIGHTS_SETTING))
     ):
         return None
     return shutil.which(BINARY) or (None if sys.platform == "darwin" else _pixi_build())
@@ -191,7 +233,7 @@ def installed() -> str | None:
 
 def _pixi_build() -> str | None:
     """wgse-deepvariant in the opt-in ``deepvariant`` Pixi environment
-    (``pixi install -e deepvariant``, Linux x86-64), run by its path: its
+    (``pixi install -e deepvariant``), run by its path: its
     libraries load from the environment without activating it. Only a
     finished install counts: Pixi marks one with conda-meta/pixi."""
     from wgsextract_cli.core.pixi_tools import pixi_env_prefix
@@ -199,7 +241,10 @@ def _pixi_build() -> str | None:
     prefix = pixi_env_prefix(PIXI_ENVIRONMENT)
     if not prefix or not (prefix / "conda-meta" / "pixi").is_file():
         return None
-    binary = prefix / "bin" / BINARY
+    if sys.platform == "win32":
+        binary = prefix / "Library" / "bin" / f"{BINARY}.exe"
+    else:
+        binary = prefix / "bin" / BINARY
     return str(binary) if binary.is_file() and os.access(binary, os.X_OK) else None
 
 
@@ -252,11 +297,11 @@ def require(
     ``weights``: the reads may choose another model); refuses an older build
     or weights that are missing or not the published ones."""
     version, lines = _probe(path)
-    minimum = MINIMUM_VERSION["darwin" if sys.platform == "darwin" else "linux"]
+    minimum = MINIMUM_VERSION[sys.platform if native_only() else "linux"]
     if version < minimum:
         raise WGSExtractError(
             f"{BINARY} {'.'.join(map(str, version))} is too old; "
-            f"{'.'.join(map(str, minimum))} or later is needed. {INSTALL_HINT}"
+            f"{'.'.join(map(str, minimum))} or later is needed. {install_hint()}"
         )
     # "native port — x86_64, Linux (call_variants: ONNX Runtime 1.31.1, CUDA or CPU)"
     cuda = len(lines) > 1 and "CUDA" in lines[1]
@@ -308,7 +353,7 @@ def _checked_weights(model_type: str) -> Path:
     configured = settings.get(WEIGHTS_SETTING)
     if evidence["verified"] is None:
         raise WGSExtractError(
-            f"{BINARY} is on PATH but {WEIGHTS_SETTING} isn't set. {INSTALL_HINT}"
+            f"{BINARY} is on PATH but {WEIGHTS_SETTING} isn't set. {install_hint()}"
         )
     weights = Path(evidence["path"])
     for name, expected in evidence["published_sha256"].items():
@@ -317,11 +362,11 @@ def _checked_weights(model_type: str) -> Path:
         if found is None:
             raise WGSExtractError(
                 f"DeepVariant weight file {path} is missing ({WEIGHTS_SETTING} "
-                f"= {configured}). {INSTALL_HINT}"
+                f"= {configured}). {install_hint()}"
             )
         if found != expected:
             raise WGSExtractError(
                 f"DeepVariant weight file {path} isn't the published one "
-                f"(SHA-256 {found}, expected {expected}). {INSTALL_HINT}"
+                f"(SHA-256 {found}, expected {expected}). {install_hint()}"
             )
     return weights
