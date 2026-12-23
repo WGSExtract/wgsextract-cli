@@ -67,6 +67,18 @@ install_exe() {
     done
 }
 
+# Default Windows tools opt into the path/record gate. Optional consumers of
+# install_exe (GLIMPSE2) retain their separate qualification and release pipeline.
+install_path_aware_exe() {
+    local exe dest
+    for exe in "$@"; do
+        dest="$BIN/$(basename "${exe%.exe}").exe"
+        "$(cygpath -u "$BUILD_PREFIX")/python.exe" "$COMPAT/../native_paths.py" \
+            "$exe" "$dest" --result "$SRC_DIR/out/native-paths/$(basename "${exe%.exe}").json"
+        check_system_dlls "$dest"
+    done
+}
+
 # build_htslib DIR [CODEC_LINK_LIBS]: build static libhts and test its codecs
 # with any additional allocator link libraries. Uses htslib's own
 # MinGW support; regex from libsystre). Remote file access (libcurl, S3, GCS)
