@@ -1,5 +1,6 @@
 """Regression coverage for Windows native tool recipe wiring."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -49,3 +50,31 @@ def test_3001_glimpse_recipe_installs_path_aware_executables():
     assert not any(
         dep.split()[0] == "python" for dep in recipe["requirements"].get("run", [])
     )
+
+
+@pytest.mark.parametrize(
+    ("package", "sources"),
+    [
+        (
+            "bwa-mem2",
+            {
+                "src/FMI_search.h",
+                "src/FMI_search.cpp",
+                "src/bntseq.cpp",
+                "src/fastmap.cpp",
+            },
+        ),
+    ],
+)
+def test_2993_3000_aligner_index_paths_have_no_fixed_buffers(package, sources):
+    recipe = PACKAGING / "windows/recipes" / package / "recipe.yaml"
+    source = yaml.safe_load(recipe.read_text(encoding="utf-8"))["source"]
+    patches = [
+        (recipe.parent / patch).resolve()
+        for item in (source if isinstance(source, list) else [source])
+        for patch in item.get("patches", [])
+        if patch.endswith("-length-sized-index-paths.patch")
+    ]
+    assert len(patches) == 1, f"{package} must size index paths from their length"
+    text = patches[0].read_text(encoding="utf-8")
+    assert sources <= set(re.findall(r"^\+\+\+ b/(\S+)", text, re.M))

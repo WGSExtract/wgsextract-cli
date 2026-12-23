@@ -255,6 +255,20 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
                 f"{name} did not publish its reference indexes beside the input"
             )
         records = record_lines(command("mem", "-t", "1", reference, fastq))
+        prefix = root / "custom-prefix"
+        command("index", "-p", prefix, reference)
+        for suffix in suffixes:
+            if (
+                Path(str(prefix) + suffix).read_bytes()
+                != Path(str(reference) + suffix).read_bytes()
+            ):
+                raise AssertionError(f"{name} -p wrote a different {suffix} index")
+        # Without the .alt file the aligner carries on, so check its effect.
+        Path(str(reference) + ".alt").write_bytes(b"ref\n")
+        alternate = record_lines(command("mem", "-t", "1", reference, fastq))
+        if b"\tAH:*\n" not in alternate:
+            raise AssertionError(f"{name} ignored the reference's .alt file")
+        records += alternate
         indexes = [Path(str(reference) + suffix).read_bytes() for suffix in suffixes]
         return (
             b"".join(struct.pack("<Q", len(data)) + data for data in indexes) + records
@@ -298,10 +312,12 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
     if list(cwd.iterdir()):
         raise AssertionError("Baseline left index files in its working directory")
     cases = [root / "plain", root / "accent-é", root / "日本_данные"]
-    long = root / "long"
-    while len(str(long)) <= 1100:
-        long /= "component-" + "x" * 70
-    cases.append(long)
+    # Just past MAX_PATH, then past the 1024-byte buffers some tools use.
+    for minimum in (300, 1100):
+        long = root / f"long-{minimum}"
+        while len(str(long)) <= minimum:
+            long /= "component-" + "x" * 70
+        cases.append(long)
     for path in cases:
         actual = exercise(candidate, path, cwd=cwd)
         if list(cwd.iterdir()):
@@ -322,7 +338,9 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
             raise AssertionError(
                 "Long-path dispatcher installation changed records or left stray files"
             )
-    result["runtime"] = "passed: ASCII, accented, non-Latin, >1100-character paths"
+    result["runtime"] = (
+        "passed: ASCII, accented, non-Latin, >300- and >1100-character paths"
+    )
     return result
 
 
