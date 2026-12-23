@@ -6,7 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +73,26 @@ def _parse_ci_shard(value: str) -> tuple[int, int] | None:
     if not index.isdecimal() or not count.isdecimal() or int(index) >= int(count):
         raise ValueError("expected 0 <= shard index < shard count")
     return int(index), int(count)
+
+
+_AUTO_WORKERS = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(optionalhook=True, wrapper=True)
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int, int]:
+    from tests.worker_resources import available_test_memory, memory_worker_limit
+
+    cores = yield
+    override = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
+    if override is not None:
+        try:
+            int(override)
+        except ValueError:
+            pass  # xdist diagnoses invalid values and chooses its normal default.
+        else:
+            return cores
+    config.stash[_AUTO_WORKERS] = True
+    return min(cores, memory_worker_limit(available_test_memory()))
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
@@ -223,6 +243,30 @@ def _check_needs_tools(item: pytest.Item) -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     configure_stderr_fd(config)
+    workers = config.getoption("numprocesses", None)
+    if not hasattr(config, "workerinput") and isinstance(workers, int) and workers > 0:
+        from tests.worker_resources import (
+            CONTROLLER_BYTES,
+            GIB,
+            WORKER_BYTES,
+            available_test_memory,
+        )
+
+        maximum = config.getoption("maxprocesses", None)
+        selected = min(workers, maximum) if maximum else workers
+        automatic = config.stash.get(_AUTO_WORKERS, False)
+        mode = "automatic" if automatic else "explicit"
+        print(f"pytest workers: {selected} ({mode})", file=sys.stderr)
+        available = available_test_memory()
+        needed = CONTROLLER_BYTES + selected * WORKER_BYTES
+        if not automatic and needed > available:
+            noun, verb = ("worker", "needs") if selected == 1 else ("workers", "need")
+            print(
+                f"Warning: {selected} explicit pytest {noun} {verb} about {needed / GIB:.2f} GiB; "
+                f"{available / GIB:.2f} GiB is available. Keeping the override; "
+                "use -n auto for memory-aware worker selection.",
+                file=sys.stderr,
+            )
     from tests.fakes.in_process_callers import set_real_stand_ins
 
     set_real_stand_ins(bool(config.getoption("--real-stand-ins", False)))
@@ -532,6 +576,14 @@ def short_tmp_path() -> Iterator[Path]:
         f"{tempfile.gettempdir()} is too long to build 175-character paths "
         "under; point TMPDIR (TEMP on Windows) at a shorter folder."
     )
+
+
+@pytest.fixture
+def reference_memory_capacity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tiny reference workflows test output, not the host/container RAM floor."""
+    from wgsextract_cli.core.alignment import memory
+
+    monkeypatch.setattr(memory, "total_memory", lambda: 16 * 1024**3)
 
 
 @pytest.fixture

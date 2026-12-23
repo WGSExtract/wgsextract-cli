@@ -46,7 +46,7 @@ def execute(
     base: str,
     name: str,
     platform: str,
-    workers: int,
+    workers: int | None,
     *,
     prepared_only: bool = False,
 ) -> tuple[int, int]:
@@ -102,6 +102,10 @@ def execute(
     return outcome.pytest_count, outcome.duration_s
 
 
+# Capability marker read by newer bootstraps before invoking historical heads.
+AUTO_WORKERS_PROTOCOL = 1
+
+
 def main() -> int:
     import argparse
     import json
@@ -109,7 +113,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("sha", "base", "layer", "platform"):
         parser.add_argument(argument)
-    parser.add_argument("workers", type=int)
+    parser.add_argument(
+        "workers", type=lambda value: None if value == "auto" else int(value)
+    )
     parser.add_argument("--prepared-only", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--weights-url", default="")
