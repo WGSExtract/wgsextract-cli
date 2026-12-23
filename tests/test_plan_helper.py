@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import select
 import signal
 import sqlite3
 import subprocess
@@ -519,8 +520,13 @@ def test_serve_helper_retains_sigterm_handling_during_imports() -> None:
     ) as proc:
         try:
             assert proc.stdout is not None and proc.stderr is not None
-            assert json.loads(proc.stdout.readline())["ready"] is True
             assert proc.stderr.readline() == "import started\n"
+            # The import now waits on stdin, so the banner must already be here;
+            # reading first would hang instead of failing when it is late.
+            assert select.select([proc.stdout], [], [], 0)[0], (
+                "no banner before imports"
+            )
+            assert json.loads(proc.stdout.readline())["ready"] is True
             proc.send_signal(signal.SIGTERM)
             assert proc.wait(timeout=20) == -signal.SIGTERM
         finally:
