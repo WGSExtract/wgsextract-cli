@@ -51,3 +51,45 @@ counts and `-K` for both binaries. The scalar build tests the fallback
 occurrence counts; unrelated upstream ARM kernels still use baseline NEON.
 The smoke test compares every ordered SAM line except `@PG`, including
 tags, reads touching both contig ends and reads containing N.
+
+## ARM Linux measurements
+
+Keep all three steps for the experiment. Each reduced peak resident
+memory on chr1–3, and no paired run on either input added more than 8.12%
+user cycles. The limit was 10%. The last step saved little on chr20, but
+saved 5.18% on chr1–3.
+
+The inputs are the [public benchmark data](../../bench/data.tsv): all
+114,120 chr20 pairs and the first 30,000 chr1–3 pairs. Run upstream
+0.16.0 and each cumulative step with GCC 16, NEON, mimalloc 3.3.0,
+`mem --compat=bwa-mem -K 100000000 -t 2`, in forward, reverse, then
+forward order. The table shows median process peak RSS (`wait4`, including
+resident file-backed pages) and user-mode cycles (`perf_event_open`,
+including worker threads). Percentages are medians of the three paired
+changes from the preceding row, not ratios of medians.
+
+| Build | chr20 MiB | chr20 Gcycles | chr1–3 MiB | chr1–3 Gcycles | chr1–3 RSS change | chr1–3 cycle change |
+|---|---:|---:|---:|---:|---:|---:|
+| Stock | 1034.3 | 39.888 | 2573.1 | 10.889 | | |
+| Compact checkpoints | 980.4 | 29.160 | 1946.4 | 6.991 | −24.83% | −36.62% |
+| Stride 16 | 940.3 | 30.466 | 1540.3 | 7.394 | −20.87% | +5.36% |
+| Packed high bits | 938.6 | 30.297 | 1460.4 | 7.422 | −5.18% | +1.02% |
+
+All twelve runs per input matched the ordered SAM SHA-256 (excluding only
+`@PG`), including every alignment tag:
+
+- chr20, 228,844 records: `0059c6944ace6ba99d4907ab52c56b49c785ebdd6408650a145f6df674764c5b`
+- chr1–3, 60,097 records: `aef62c253d2062dbf2ad405c8e7f3d05150996a304e07594efde7d56820549ae`
+
+In a separate exclusive chr20 run, stock and the final build ran in
+three interleaved pairs at each thread count. Median elapsed time includes
+index loading and SAM writes, but not hashing. All digests matched.
+
+| Threads | Stock → compact seconds | µs per input read | Peak RSS MiB |
+|---|---:|---:|---:|
+| 4 | 2.596 → 2.124 | 11.375 → 9.306 | 1160.6 → 1074.8 |
+| 12 | 1.358 → 1.216 | 5.949 → 5.326 | 1544.7 → 1461.8 |
+
+Building the chr20 index once with stock `index -t 4` took 3.845 seconds,
+peaked at 703,100 KiB RSS and wrote 225,556,085 bytes across four files.
+The subgenome runs do not establish a whole-hs38 memory limit.
