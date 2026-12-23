@@ -548,7 +548,9 @@ def _file_identity(path: Path) -> tuple[int, int] | None:
 
 
 def _extract_nvidia_smi_gpus(launcher: Path) -> Path | None:
-    script = launcher.with_suffix(".py") if launcher.suffix == ".cmd" else launcher
+    script = (
+        launcher.with_suffix(".py") if launcher.suffix in {".cmd", ".exe"} else launcher
+    )
     try:
         for line in script.read_text(encoding="utf-8").splitlines():
             if line.startswith("GPUS = "):

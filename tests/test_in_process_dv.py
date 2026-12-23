@@ -609,7 +609,7 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
         pytest.fail("stream-delivery test escaped the in-process stand-in")
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", unexpected_spawn)
-    enable_in_process_dv(monkeypatch, docker, gpus=gpus, force=True)
+    enable_in_process_dv(monkeypatch, docker, force=True)
 
     for text_flag in (False, True):
         with (
@@ -700,8 +700,7 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
         text_buf = io.StringIO()
         bin_buf = io.BytesIO()
         assert (
-            process_registry.proc_registry.spawn(
-                "stream-delivery",
+            popen(
                 ["docker", "info", "--format", "{{.Architecture}}"],
                 stdout=text_buf,
                 text=text_flag,
@@ -709,8 +708,7 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             == 0
         )
         assert (
-            process_registry.proc_registry.spawn(
-                "stream-delivery",
+            popen(
                 ["docker", "info", "--format", "{{.Architecture}}"],
                 stdout=bin_buf,
                 text=text_flag,
@@ -924,3 +922,14 @@ def test_alignment_semantic_sha256_hashes_complete_records_ignoring_pg(
     assert base != diff_mate_pos
     assert base != diff_tlen
     assert base != diff_bq
+
+
+@pytest.mark.parametrize("suffix", [".cmd", ".exe"])
+def test_nvidia_smi_launcher_reads_gpu_path_from_python_sidecar(tmp_path, suffix):
+    from tests.fakes.in_process_dv import _extract_nvidia_smi_gpus
+
+    launcher = tmp_path / f"nvidia-smi{suffix}"
+    launcher.write_bytes(b"\x00\xff")
+    gpus = tmp_path / "gpu state.json"
+    launcher.with_suffix(".py").write_text(f"GPUS = {str(gpus)!r}\n", encoding="utf-8")
+    assert _extract_nvidia_smi_gpus(launcher) == gpus
